@@ -18,7 +18,9 @@ var keysRemote keys.Remote
 
 const hostHelp = "A host is what ssh takes: an alias from ~/.ssh/config, user@host, or ssh://user@host:port.\n" +
 	"ssh logs in with your usual config and keys and asks for a password on the terminal if it must.\n" +
-	"An unknown host key is asked about as ssh does; a changed one stops everything."
+	"An unknown host key is asked about as ssh does; a changed one stops everything.\n" +
+	"The file is always ~/.ssh/authorized_keys in your home on the server, even if its sshd\n" +
+	"reads keys from somewhere else (AuthorizedKeysFile); ferrybox does not read sshd_config."
 
 func keysInstall(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("keys install", stderr)

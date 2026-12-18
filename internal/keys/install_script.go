@@ -1,51 +1,144 @@
 package keys
 
-import "strings"
+import (
+	"fmt"
+	"strings"
 
-// remoteScript runs on the server under `sh -c`, with $1 = install,
-// uninstall or uninstall-force and the public key (one authorized_keys line)
-// on stdin. The key never appears in argv or in the script.
+	"github.com/Phuzle/ferrybox/internal/remotesh"
+)
+
+// remoteScript runs on the server under sh (sent with remotesh, so the
+// user's login shell does not matter), with the public key (one
+// authorized_keys line) on stdin. The key never appears in argv or in the
+// script. @MODE@ is install, uninstall or uninstall-force.
 //
 // It prints one result line, "ferrybox:<word>", and exits 0 (added, present,
-// removed, absent), 3 (badkey: stdin is not a public key line) or 4 (last:
+// removed, absent), 3 (badkey: stdin is not a public key line), 4 (last:
 // uninstall would leave authorized_keys with no key; uninstall-force
-// overrides).
+// overrides) or 5 (link: authorized_keys is a symlink, which uninstall does
+// not replace).
 //
-// The script must survive the user's login shell, which parses the
-// remote command before sh sees it (bash, zsh, fish, csh, tcsh): it is one
-// line in single quotes, so it holds no single quote, no backslash, no
-// newline and no "!" (csh and tcsh expand history even there)
-// (TestRemoteScriptQuoting checks). A key is matched by its type
-// and base64 blob ("ssh-ed25519 AAAA…"), whatever its comment or options.
-var remoteScript = strings.Join([]string{
-	`m=$1; umask 077; set -f;`,
-	`k=; IFS= read -r k; set -- $k;`,
-	`if [ $# -lt 2 ]; then echo ferrybox:badkey; exit 3; fi;`,
-	`t=$1; b=$2;`,
-	`if [ -z "$t" ] || [ -n "$(printf "%s" "$t" | tr -d a-z0-9@.-)" ]; then echo ferrybox:badkey; exit 3; fi;`,
-	`if [ -z "$b" ] || [ -n "$(printf "%s" "$b" | tr -d A-Za-z0-9+/=)" ]; then echo ferrybox:badkey; exit 3; fi;`,
-	`cd || exit 1;`,
-	`f=.ssh/authorized_keys;`,
-	`if [ "$m" = install ]; then`,
-	`[ -d .ssh ] || { mkdir .ssh && chmod 700 .ssh; } || exit 1;`,
-	`[ -f "$f" ] || { : > "$f" && chmod 600 "$f"; } || exit 1;`,
-	`if grep -q -F -e "$t $b" "$f"; then echo ferrybox:present; exit 0; fi;`,
-	`if [ -s "$f" ] && [ -n "$(tail -c 1 "$f")" ]; then echo >> "$f" || exit 1; fi;`,
-	`{ printf "%s" "$k" && echo; } >> "$f" || exit 1;`,
-	`if command -v restorecon >/dev/null 2>&1; then restorecon -F .ssh "$f" >/dev/null 2>&1; fi;`,
-	`echo ferrybox:added; exit 0;`,
-	`fi;`,
-	`[ -f "$f" ] && grep -q -F -e "$t $b" "$f" || { echo ferrybox:absent; exit 0; };`,
-	`r=$f.ferrybox-tmp;`,
-	`grep -v -F -e "$t $b" "$f" > "$r";`,
-	`n=$(grep -v -e "^[[:space:]]*#" "$r" | grep -c "[^[:space:]]");`,
-	`if [ "$n" = 0 ] && [ "$m" = uninstall ]; then rm -f "$r"; echo ferrybox:last; exit 4; fi;`,
-	`cat "$r" > "$f" || { rm -f "$r"; exit 1; };`,
-	`rm -f "$r"; echo ferrybox:removed`,
-}, " ")
+// A line holds our key when, as sshd reads it, its key type and base64 blob
+// are ours: comment lines do not count, fields may be split by spaces or
+// tabs, and leading options are stepped over (quotes and \" inside them
+// included), so a key named inside another line's options is not ours.
+//
+// Uninstall never writes authorized_keys in place: it writes the new
+// contents to a temporary file next to it (mktemp), checks that it has
+// exactly the old line count minus the removed lines, gives it the old
+// file's mode, and renames it over the old file. Any failure leaves the old
+// file as it was.
+const remoteScript = `m=@MODE@
+umask 077
+set -f
+k=
+IFS= read -r k
+set -- $k
+if [ $# -lt 2 ]; then echo ferrybox:badkey; exit 3; fi
+t=$1
+b=$2
+case $t in ''|*[!a-z0-9@.-]*) echo ferrybox:badkey; exit 3 ;; esac
+case $b in ''|*[!A-Za-z0-9+/=]*) echo ferrybox:badkey; exit 3 ;; esac
+cd || exit 1
+f=.ssh/authorized_keys
+
+p='
+function skipopts(l,   i, c, q) {
+	q = 0
+	for (i = 1; i <= length(l); i++) {
+		c = substr(l, i, 1)
+		if (q && c == "\\") { i++; continue }
+		if (c == "\"") q = !q
+		else if (!q && (c == " " || c == "\t")) break
+	}
+	return substr(l, i)
+}
+function ours(l,   n, f) {
+	sub(/\r$/, "", l)
+	sub(/^[ \t]+/, "", l)
+	if (l == "" || substr(l, 1, 1) == "#") return 0
+	n = split(l, f, /[ \t]+/)
+	if (n >= 2 && f[1] == t && f[2] == b) return 1
+	l = skipopts(l)
+	sub(/^[ \t]+/, "", l)
+	n = split(l, f, /[ \t]+/)
+	return n >= 2 && f[1] == t && f[2] == b
+}
+function iskey(l) {
+	sub(/\r$/, "", l)
+	return l !~ /^[ \t]*(#|$)/
+}
+act == "find" { if (ours($0)) { found = 1; exit } }
+act == "count" { total++; if (ours($0)) removed++ }
+act == "filter" { if (!ours($0)) print }
+act == "keys" { if (iskey($0)) keys++ }
+END {
+	if (act == "find") exit !found
+	if (act == "count") print total + 0, removed + 0
+	if (act == "keys") print keys + 0
+}'
+
+# has: 0 if the file holds our key, 1 if not, 2 or more on an error.
+has() {
+	awk -v act=find -v t="$t" -v b="$b" "$p" "$f"
+}
+
+if [ "$m" = install ]; then
+	[ -d .ssh ] || { mkdir .ssh && chmod 700 .ssh; } || exit 1
+	[ -f "$f" ] || { : > "$f" && chmod 600 "$f"; } || exit 1
+	has
+	s=$?
+	if [ $s = 0 ]; then echo ferrybox:present; exit 0; fi
+	if [ $s != 1 ]; then echo "ferrybox: cannot read $f" >&2; exit 1; fi
+	if [ -s "$f" ] && [ -n "$(tail -c 1 "$f")" ]; then echo >> "$f" || exit 1; fi
+	{ printf '%s\n' "$k"; } >> "$f" || exit 1
+	if command -v restorecon >/dev/null 2>&1; then restorecon -F .ssh "$f" >/dev/null 2>&1; fi
+	echo ferrybox:added
+	exit 0
+fi
+
+if [ ! -f "$f" ]; then echo ferrybox:absent; exit 0; fi
+has
+s=$?
+if [ $s = 1 ]; then echo ferrybox:absent; exit 0; fi
+if [ $s != 0 ]; then echo "ferrybox: cannot read $f" >&2; exit 1; fi
+if [ -L "$f" ]; then echo ferrybox:link; exit 5; fi
+
+c=$(awk -v act=count -v t="$t" -v b="$b" "$p" "$f") || exit 1
+set -- $c
+total=$1
+removed=$2
+if [ "$removed" -lt 1 ]; then echo "ferrybox: cannot read $f" >&2; exit 1; fi
+
+r=$(mktemp "$f.ferrybox-XXXXXX") || { echo "ferrybox: cannot make a temporary file next to $f" >&2; exit 1; }
+trap 'rm -f "$r"' EXIT
+awk -v act=filter -v t="$t" -v b="$b" "$p" "$f" > "$r" || { echo "ferrybox: cannot write $r" >&2; exit 1; }
+n=$(wc -l < "$r") || exit 1
+if [ $((n + 0)) -ne $((total - removed)) ]; then
+	echo "ferrybox: the new $f came out with $((n + 0)) lines, not $((total - removed)); nothing changed" >&2
+	exit 1
+fi
+left=$(awk -v act=keys "$p" "$r") || exit 1
+if [ "$left" = 0 ] && [ "$m" = uninstall ]; then echo ferrybox:last; exit 4; fi
+mode=$(ls -ld "$f" | awk '{ s = substr($1, 2, 9); v = 0; for (i = 1; i <= 9; i++) { v = v * 2; if (substr(s, i, 1) ~ /[rwxst]/) v++ } printf "%o", v }')
+case $mode in ''|*[!0-7]*) echo "ferrybox: cannot read the mode of $f" >&2; exit 1 ;; esac
+chmod "$mode" "$r" || exit 1
+mv -f "$r" "$f" || exit 1
+if command -v restorecon >/dev/null 2>&1; then restorecon -F "$f" >/dev/null 2>&1; fi
+echo ferrybox:removed
+`
 
 // remoteCommand is the command line given to ssh for mode. Only fixed text
 // goes in it.
 func remoteCommand(mode string) string {
-	return "exec sh -c '" + remoteScript + "' ferrybox " + mode
+	switch mode {
+	case "install", "uninstall", "uninstall-force":
+	default:
+		panic(fmt.Sprintf("keys: bad remote mode %q", mode))
+	}
+	cmd, err := remotesh.Command(strings.Replace(remoteScript, "@MODE@", mode, 1))
+	if err != nil {
+		panic(err) // a fixed script
+	}
+	return cmd
 }

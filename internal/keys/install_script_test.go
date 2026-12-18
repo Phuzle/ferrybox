@@ -7,12 +7,20 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Phuzle/ferrybox/internal/remotesh"
 )
 
-func TestRemoteScriptQuoting(t *testing.T) {
-	for _, bad := range []string{"'", `\`, "\n", "!"} {
-		if strings.Contains(remoteScript, bad) {
-			t.Errorf("remote script contains %q; it must survive the remote login shell inside single quotes", bad)
+func TestRemoteCommand(t *testing.T) {
+	for _, mode := range []string{"install", "uninstall", "uninstall-force"} {
+		cmd := remoteCommand(mode)
+		digits, ok := strings.CutPrefix(cmd, remotesh.Bootstrap+" ")
+		if !ok {
+			t.Fatalf("%s: not sent through remotesh: %.80s", mode, cmd)
+		}
+		script, err := remotesh.Decode(digits)
+		if err != nil || !strings.HasPrefix(script, "m="+mode+"\n") {
+			t.Errorf("%s: script starts %.20q (%v)", mode, script, err)
 		}
 	}
 }
@@ -123,9 +131,7 @@ func TestRemoteScript(t *testing.T) {
 			if st, _ := os.Stat(auth); st.Mode().Perm() != 0o640 {
 				t.Errorf("uninstall changed the mode to %v", st.Mode().Perm())
 			}
-			if _, err := os.Stat(auth + ".ferrybox-tmp"); err == nil {
-				t.Error("temporary file left behind")
-			}
+			noTemp(t, home)
 			out, code = runScript(t, sh, home, "uninstall", key2+"\n")
 			if code != 0 || !strings.Contains(out, "ferrybox:absent") {
 				t.Errorf("uninstall absent: %d %q", code, out)
@@ -161,4 +167,134 @@ func TestRemoteScript(t *testing.T) {
 			}
 		})
 	}
+}
+
+// noTemp fails if a temporary file is left in home's .ssh.
+func noTemp(t *testing.T, home string) {
+	t.Helper()
+	left, _ := filepath.Glob(filepath.Join(home, ".ssh", "*ferrybox*"))
+	if len(left) > 0 {
+		t.Errorf("temporary files left behind: %v", left)
+	}
+}
+
+// From the T-06 review: matching is by fields as sshd reads them, and a
+// failed uninstall never damages authorized_keys.
+func TestRemoteScriptReview(t *testing.T) {
+	g, _ := Generate(nil, Ed25519, 0, "", nil)
+	key := AuthorizedLine(g.Pub, "me")
+	f := strings.Fields(key)
+	typ, blob := f[0], f[1]
+	other := "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQ== theirs"
+
+	write := func(t *testing.T, home, content string) string {
+		t.Helper()
+		os.MkdirAll(filepath.Join(home, ".ssh"), 0o700)
+		auth := filepath.Join(home, ".ssh", "authorized_keys")
+		if err := os.WriteFile(auth, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return auth
+	}
+
+	for _, sh := range shells(t) {
+		t.Run(filepath.Base(sh), func(t *testing.T) {
+			// A commented-out copy is not "present": install adds the key.
+			home := t.TempDir()
+			write(t, home, "# "+key+"\n"+other+"\n")
+			if out, code := runScript(t, sh, home, "install", key+"\n"); code != 0 || !strings.Contains(out, "ferrybox:added") {
+				t.Errorf("commented copy: %d %q", code, out)
+			}
+			if got := readAuth(t, home); got != "# "+key+"\n"+other+"\n"+key+"\n" {
+				t.Errorf("commented copy: file %q", got)
+			}
+
+			// A key named inside another line's options is not ours: install
+			// adds it, uninstall then removes only the real line.
+			home = t.TempDir()
+			optLine := `command="echo ` + typ + " " + blob + `",no-pty ` + other
+			write(t, home, optLine+"\n")
+			if out, code := runScript(t, sh, home, "install", key+"\n"); code != 0 || !strings.Contains(out, "ferrybox:added") {
+				t.Errorf("key in options: install %d %q", code, out)
+			}
+			if out, code := runScript(t, sh, home, "uninstall", key+"\n"); code != 0 || !strings.Contains(out, "ferrybox:removed") {
+				t.Errorf("key in options: uninstall %d %q", code, out)
+			}
+			if got := readAuth(t, home); got != optLine+"\n" {
+				t.Errorf("key in options: file %q", got)
+			}
+
+			// Tabs, double spaces, CRLF, quoted options with spaces and \":
+			// all of these are our key and are removed; the rest stays.
+			home = t.TempDir()
+			keep := "# " + typ + " " + blob + " commented\n" + other + "\n"
+			write(t, home, keep[:0]+
+				typ+"\t"+blob+"\ttabbed\n"+
+				"# "+typ+" "+blob+" commented\n"+
+				"  "+typ+"  "+blob+"\r\n"+
+				other+"\n"+
+				`from="10.0.0.1",command="echo \"a b\" c" `+typ+" "+blob+" opts\n"+
+				`no-pty,environment="X=1 2"`+"\t"+typ+" "+blob)
+			if out, code := runScript(t, sh, home, "uninstall", key+"\n"); code != 0 || !strings.Contains(out, "ferrybox:removed") {
+				t.Errorf("variants: %d %q", code, out)
+			}
+			if got := readAuth(t, home); got != keep {
+				t.Errorf("variants: file %q\nwant %q", got, keep)
+			}
+			noTemp(t, home)
+
+			// A symlinked authorized_keys is not replaced by uninstall.
+			home = t.TempDir()
+			os.MkdirAll(filepath.Join(home, ".ssh"), 0o700)
+			real := filepath.Join(home, "dotfiles-keys")
+			os.WriteFile(real, []byte(key+"\n"+other+"\n"), 0o600)
+			os.Symlink(real, filepath.Join(home, ".ssh", "authorized_keys"))
+			if out, code := runScript(t, sh, home, "uninstall", key+"\n"); code != 5 || !strings.Contains(out, "ferrybox:link") {
+				t.Errorf("symlink: %d %q", code, out)
+			}
+			if got, _ := os.ReadFile(real); string(got) != key+"\n"+other+"\n" {
+				t.Errorf("symlink target changed: %q", got)
+			}
+
+			// ~/.ssh not writable: uninstall fails and the file is intact.
+			if os.Geteuid() != 0 {
+				home = t.TempDir()
+				auth := write(t, home, key+"\n")
+				os.Chmod(filepath.Join(home, ".ssh"), 0o500)
+				out, code := runScript(t, sh, home, "uninstall-force", key+"\n")
+				os.Chmod(filepath.Join(home, ".ssh"), 0o700)
+				if code == 0 || strings.Contains(out, "ferrybox:removed") {
+					t.Errorf("read-only .ssh: %d %q", code, out)
+				}
+				if got, _ := os.ReadFile(auth); string(got) != key+"\n" {
+					t.Errorf("read-only .ssh: file now %q", got)
+				}
+			}
+		})
+	}
+}
+
+// A short write (a full disk) is caught by the line count: the old file
+// stays. wc is replaced by one that reports a wrong count.
+func TestRemoteScriptShortWrite(t *testing.T) {
+	g, _ := Generate(nil, Ed25519, 0, "", nil)
+	key := AuthorizedLine(g.Pub, "me")
+	other := "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQ== theirs"
+	home := t.TempDir()
+	os.MkdirAll(filepath.Join(home, ".ssh"), 0o700)
+	auth := filepath.Join(home, ".ssh", "authorized_keys")
+	os.WriteFile(auth, []byte(key+"\n"+other+"\n"), 0o600)
+	bin := t.TempDir()
+	os.WriteFile(filepath.Join(bin, "wc"), []byte("#!/bin/sh\necho 0\n"), 0o755)
+	cmd := exec.Command("sh", "-c", remoteCommand("uninstall-force"))
+	cmd.Env = []string{"HOME=" + home, "PATH=" + bin + ":" + os.Getenv("PATH")}
+	cmd.Stdin = strings.NewReader(key + "\n")
+	out, err := cmd.CombinedOutput()
+	if err == nil || strings.Contains(string(out), "ferrybox:removed") {
+		t.Errorf("short write not caught: %v %s", err, out)
+	}
+	if got, _ := os.ReadFile(auth); string(got) != key+"\n"+other+"\n" {
+		t.Errorf("file changed: %q", got)
+	}
+	noTemp(t, home)
 }

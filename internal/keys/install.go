@@ -130,8 +130,12 @@ func (r Remote) run(ctx context.Context, host, mode string, k Key) (InstallResul
 		return "", fmt.Errorf("keys: %q has no usable public key", k.Name)
 	}
 	bin := firstNonEmpty(r.SSH, "ssh")
-	args := append([]string{"-T", "-o", "RequestTTY=no", "-o", "StrictHostKeyChecking=ask", "-o", "LogLevel=ERROR"}, r.Args...)
-	args = append(args, "--", host, remoteCommand(mode))
+	args := []string{"-T", "-o", "RequestTTY=no", "-o", "LogLevel=ERROR"}
+	if looseHostKeys(r.sshConfig(ctx, host)["stricthostkeychecking"]) {
+		// Only ever tighten: a user's "yes" stays yes.
+		args = append(args, "-o", "StrictHostKeyChecking=ask")
+	}
+	args = append(append(args, r.Args...), "--", host, remoteCommand(mode))
 	var stdout, stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Stdin = strings.NewReader(line + "\n")
@@ -152,6 +156,8 @@ func (r Remote) run(ctx context.Context, host, mode string, k Key) (InstallResul
 		}
 	case "last":
 		return "", fmt.Errorf("%w on %s: removing %q would leave no key, which can lock you out (use -force to remove it anyway)", ErrLastKey, host, k.Name)
+	case "link":
+		return "", fmt.Errorf("keys: on %s, ~/.ssh/authorized_keys is a symlink; ferrybox will not replace it, so remove %q's line by hand", host, k.Name)
 	case "badkey":
 		return "", fmt.Errorf("keys: the server did not accept %q's public key line", k.Name)
 	}
@@ -193,23 +199,41 @@ func (r Remote) hostKeyChanged(ctx context.Context, host, stderr string) *HostKe
 	return e
 }
 
-// knownFingerprints asks `ssh -G` how host is named in known_hosts and
-// which files those are, then `ssh-keygen -F -l` for the fingerprints.
-func (r Remote) knownFingerprints(ctx context.Context, host string) (string, []string) {
+// sshConfig is `ssh -G` for host with r.Args: what ssh will use, keywords
+// in lower case, first value of each (nil if ssh -G fails).
+func (r Remote) sshConfig(ctx context.Context, host string) map[string]string {
 	bin := firstNonEmpty(r.SSH, "ssh")
 	args := append(append([]string{"-G"}, r.Args...), "--", host)
 	out, err := exec.CommandContext(ctx, bin, args...).Output()
 	if err != nil {
-		return "", nil
+		return nil
 	}
 	cfg := map[string]string{}
 	for _, l := range strings.Split(string(out), "\n") {
-		if key, val, ok := strings.Cut(l, " "); ok {
+		if key, val, ok := strings.Cut(strings.TrimSpace(l), " "); ok {
 			if _, seen := cfg[key]; !seen {
 				cfg[key] = val
 			}
 		}
 	}
+	return cfg
+}
+
+// looseHostKeys reports whether a StrictHostKeyChecking value (as ssh -G
+// prints it) would accept a new or changed host key without asking, or is
+// unknown: then ferrybox asks for "ask".
+func looseHostKeys(v string) bool {
+	switch strings.ToLower(v) {
+	case "true", "yes", "ask":
+		return false
+	}
+	return true
+}
+
+// knownFingerprints asks `ssh -G` how host is named in known_hosts and
+// which files those are, then `ssh-keygen -F -l` for the fingerprints.
+func (r Remote) knownFingerprints(ctx context.Context, host string) (string, []string) {
+	cfg := r.sshConfig(ctx, host)
 	name := firstNonEmpty(cfg["hostkeyalias"], cfg["hostname"])
 	if name == "" {
 		return "", nil
