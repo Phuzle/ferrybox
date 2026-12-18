@@ -124,6 +124,11 @@ func (s *Service) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 	return func(ctx context.Context) error {
 		cancel()
 		err := srv.Shutdown(ctx)
+		if err != nil {
+			// Requests still running past the deadline: cut them off before
+			// the daemon closes the database under them.
+			srv.Close()
+		}
 		wg.Wait()
 		return err
 	}, nil

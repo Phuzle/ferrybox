@@ -94,3 +94,18 @@ func TestTenants(t *testing.T) {
 		t.Errorf("sizeText: %s %s %s", sizeText(512), sizeText(1536), sizeText(3<<30))
 	}
 }
+
+func TestPushURLHost(t *testing.T) {
+	for in, want := range map[string]string{
+		"127.0.0.1:7320": "127.0.0.1:7320",
+		"0.0.0.0:7320":   "127.0.0.1:7320",
+		":7320":          "127.0.0.1:7320",
+		"[::]:7320":      "[::1]:7320",
+		"10.0.0.5:7320":  "10.0.0.5:7320",
+		"nonsense":       "nonsense",
+	} {
+		if got := pushURLHost(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}

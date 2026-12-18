@@ -67,6 +67,10 @@ func OpenFile(ctx context.Context, path string, r *Registry) (*DB, error) {
 	q.Add("_pragma", "foreign_keys(1)")
 	q.Add("_pragma", "journal_mode(WAL)")
 	q.Add("_pragma", "synchronous(NORMAL)")
+	// On macOS fsync can leave writes in the drive's cache; these make
+	// SQLite use F_FULLFSYNC for its syncs and checkpoints (no-ops elsewhere).
+	q.Add("_pragma", "fullfsync(1)")
+	q.Add("_pragma", "checkpoint_fullfsync(1)")
 	q.Set("_txlock", "immediate")
 	dsn := "file:" + (&url.URL{Path: path}).EscapedPath() + "?" + q.Encode()
 

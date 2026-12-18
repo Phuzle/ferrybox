@@ -154,12 +154,39 @@ func (s *Store) Sweep(ctx context.Context) (SweepStats, error) {
 }
 
 func (s *Store) sweepTenant(ctx context.Context, tenant string, st *SweepStats) error {
+	now := s.now()
+	s.removeTenantTemps(tenant, now)
+
+	// Read the manifests under the shared lock, so uploads and commits go
+	// on meanwhile; then take the lock alone to delete. A commit in between
+	// changes the snapshot generation, and the tenant waits for the next
+	// sweep.
 	tl := s.tenantLock(tenant)
+	tl.RLock()
+	gen, err := s.snapshotGeneration(ctx, tenant)
+	var used map[string]bool
+	if err == nil {
+		used, err = s.referenced(ctx, tenant)
+		if err != nil {
+			tl.RUnlock()
+			s.log.Error("sync: sweep skipped a tenant: a manifest cannot be read", "tenant", tenant, "err", err)
+			st.Skipped = append(st.Skipped, tenant)
+			return nil
+		}
+	}
+	tl.RUnlock()
+	if err != nil {
+		return err
+	}
+
 	tl.Lock()
 	defer tl.Unlock()
-	now := s.now()
-	removeStaleTemps(s.tmpDir(tenant), now, tmpMaxAge)
-
+	if now2, err := s.snapshotGeneration(ctx, tenant); err != nil {
+		return err
+	} else if now2 != gen {
+		s.log.Info("sync: sweep of a tenant postponed: a snapshot was committed during it", "tenant", tenant)
+		return nil
+	}
 	type cand struct {
 		digest string
 		stored int64
@@ -176,23 +203,15 @@ func (s *Store) sweepTenant(ctx context.Context, tenant string, st *SweepStats) 
 			rows.Close()
 			return err
 		}
-		cands = append(cands, c)
+		if !used[c.digest] {
+			cands = append(cands, c)
+		}
 	}
 	rows.Close()
-	if err := rows.Err(); err != nil || len(cands) == 0 {
+	if err := rows.Err(); err != nil {
 		return err
 	}
-
-	used, err := s.referenced(ctx, tenant)
-	if err != nil {
-		s.log.Error("sync: sweep skipped a tenant: a manifest cannot be read", "tenant", tenant, "err", err)
-		st.Skipped = append(st.Skipped, tenant)
-		return nil
-	}
 	for _, c := range cands {
-		if used[c.digest] {
-			continue
-		}
 		if _, err := s.db.ExecContext(ctx, `DELETE FROM sync_blobs WHERE tenant = ? AND digest = ?`, tenant, c.digest); err != nil {
 			return err
 		}
@@ -205,8 +224,30 @@ func (s *Store) sweepTenant(ctx context.Context, tenant string, st *SweepStats) 
 	return nil
 }
 
+// snapshotGeneration changes whenever a snapshot of tenant is committed or
+// deleted.
+func (s *Store) snapshotGeneration(ctx context.Context, tenant string) (string, error) {
+	var n, last int64
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(MAX(committed_ns), 0) FROM sync_snapshots WHERE tenant = ?`,
+		tenant).Scan(&n, &last)
+	return fmt.Sprintf("%d/%d", n, last), err
+}
+
+// removeTenantTemps deletes what crashed writes left: uploads in tmp/ and
+// .tmp-* files next to snapshot and latest files.
+func (s *Store) removeTenantTemps(tenant string, now time.Time) {
+	removeStaleTemps(s.tmpDir(tenant), "", now, tmpMaxAge)
+	jobs, _ := os.ReadDir(filepath.Join(s.tenantDir(tenant), "jobs"))
+	for _, j := range jobs {
+		if j.IsDir() {
+			removeStaleTemps(s.jobDir(tenant, j.Name()), ".tmp-", now, tmpMaxAge)
+			removeStaleTemps(filepath.Join(s.jobDir(tenant, j.Name()), "snapshots"), ".tmp-", now, tmpMaxAge)
+		}
+	}
+}
+
 // referenced returns every blob the tenant's snapshots use, manifests
-// included. Called with the tenant's lock held.
+// included. Called with the tenant's lock held (shared is enough).
 func (s *Store) referenced(ctx context.Context, tenant string) (map[string]bool, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT manifest FROM sync_snapshots WHERE tenant = ?`, tenant)
 	if err != nil {

@@ -80,6 +80,12 @@ func (s *Store) HasBlob(ctx context.Context, tenant, digest string) (bool, error
 	l := s.tenantLock(tenant)
 	l.RLock()
 	defer l.RUnlock()
+	return s.touchBlob(ctx, tenant, digest)
+}
+
+// touchBlob renews a stored blob's lease and reports whether it is stored.
+// Called with the tenant's lock held.
+func (s *Store) touchBlob(ctx context.Context, tenant, digest string) (bool, error) {
 	res, err := s.db.ExecContext(ctx, `UPDATE sync_blobs SET seen = ? WHERE tenant = ? AND digest = ?`,
 		s.now().Unix(), tenant, digest)
 	if err != nil {
@@ -110,7 +116,7 @@ func (s *Store) PutBlob(ctx context.Context, tenant, digest string, size int64, 
 	}
 
 	tmpDir := s.tmpDir(tenant)
-	if err := os.MkdirAll(tmpDir, 0o700); err != nil {
+	if err := mkdirAllSync(tmpDir); err != nil {
 		return false, err
 	}
 	f, err := os.CreateTemp(tmpDir, "blob-*")
@@ -142,8 +148,16 @@ func (s *Store) PutBlob(ctx context.Context, tenant, digest string, size int64, 
 	l := s.tenantLock(tenant)
 	l.RLock()
 	defer l.RUnlock()
+	// Two uploads of one blob may both get here (two clients, or a retry
+	// racing the original). The first stores it; the second finds the row
+	// and drops its copy, so the file on disk always matches the row.
+	unlock := s.lockDigest(tenant, digest)
+	defer unlock()
+	if ok, err := s.touchBlob(ctx, tenant, digest); err != nil || ok {
+		return false, err
+	}
 	final := s.blobPath(tenant, digest)
-	if err := os.MkdirAll(filepath.Dir(final), 0o700); err != nil {
+	if err := mkdirAllSync(filepath.Dir(final)); err != nil {
 		return false, err
 	}
 	if err := os.Rename(tmp, final); err != nil {
@@ -152,9 +166,7 @@ func (s *Store) PutBlob(ctx context.Context, tenant, digest string, size int64, 
 	if err := syncDir(filepath.Dir(final)); err != nil {
 		return false, err
 	}
-	_, err = s.db.ExecContext(ctx, `
-		INSERT INTO sync_blobs (tenant, digest, size, stored_size, seen) VALUES (?, ?, ?, ?, ?)
-		ON CONFLICT (tenant, digest) DO UPDATE SET seen = excluded.seen`,
+	_, err = s.db.ExecContext(ctx, `INSERT INTO sync_blobs (tenant, digest, size, stored_size, seen) VALUES (?, ?, ?, ?, ?)`,
 		tenant, digest, size, stored, s.now().Unix())
 	if err != nil {
 		return false, err

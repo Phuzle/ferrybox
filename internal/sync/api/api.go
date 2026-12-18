@@ -22,9 +22,18 @@ import (
 	"syscall"
 	"time"
 
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
+
 	"github.com/Phuzle/ferrybox/internal/sync/protocol"
 	"github.com/Phuzle/ferrybox/internal/sync/store"
 )
+
+// isSQLiteFull reports whether err is SQLite's "database or disk is full".
+func isSQLiteFull(err error) bool {
+	var se *sqlite.Error
+	return errors.As(err, &se) && se.Code()&0xff == sqlite3.SQLITE_FULL
+}
 
 // JSONMaxBytes caps JSON request bodies (protocol.md, section 7.3).
 const JSONMaxBytes = 1 << 20
@@ -47,6 +56,9 @@ type Handler struct {
 	log *slog.Logger
 	now func() time.Time
 
+	// Work in flight, across all clients: past these, 503 with Retry-After.
+	uploads, downloads, commits chan struct{}
+
 	mu       sync.Mutex
 	failures map[string]*failCount
 }
@@ -61,7 +73,40 @@ func NewHandler(st *store.Store, log *slog.Logger) *Handler {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Handler{st: st, log: log, now: time.Now, failures: map[string]*failCount{}}
+	return &Handler{st: st, log: log, now: time.Now, failures: map[string]*failCount{},
+		uploads: make(chan struct{}, MaxUploads), downloads: make(chan struct{}, MaxDownloads),
+		commits: make(chan struct{}, MaxCommits)}
+}
+
+// Caps on work in flight. An upload holds a zstd decoder (up to 8 MiB of
+// window) and a temp file; a commit may hold a 64 MiB manifest.
+const (
+	MaxUploads   = 32
+	MaxDownloads = 32
+	MaxCommits   = 4
+)
+
+// Deadlines: every request gets RequestTimeout to send its headers-to-body
+// and receive its answer; blob transfers get more, at MinTransferRate.
+const (
+	RequestTimeout  = time.Minute
+	MinTransferRate = 32 << 10 // bytes per second
+)
+
+// transferDeadline is how long moving n bytes may take.
+func transferDeadline(n int64) time.Duration {
+	return RequestTimeout + time.Duration(n/MinTransferRate)*time.Second
+}
+
+// acquire takes a slot of sem, or answers 503 when every slot is taken.
+func acquire(q *request, sem chan struct{}, what string) (release func(), err error) {
+	select {
+	case sem <- struct{}{}:
+		return func() { <-sem }, nil
+	default:
+		q.w.Header().Set("Retry-After", "5")
+		return nil, newErr(http.StatusServiceUnavailable, "UNAVAILABLE", "too many %s in progress; retry shortly", what)
+	}
 }
 
 // apiError is one entry of an error response.
@@ -110,7 +155,7 @@ func (h *Handler) fail(q *request, err error) {
 	e, ok := store.AsError(err)
 	switch {
 	case ok:
-	case errors.Is(err, syscall.ENOSPC):
+	case errors.Is(err, syscall.ENOSPC) || isSQLiteFull(err):
 		e = newErr(http.StatusInsufficientStorage, "STORAGE_FULL", "the daemon's disk is full")
 		q.w.Header().Set("Retry-After", "600")
 	case errors.Is(err, context.Canceled):
@@ -156,6 +201,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Ferrybox-Protocol", strconv.Itoa(protocol.Version))
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	rc := http.NewResponseController(w)
+	rc.SetReadDeadline(start.Add(RequestTimeout))
+	rc.SetWriteDeadline(start.Add(RequestTimeout))
 	defer func() {
 		h.log.Debug("sync api", "request", q.id, "method", r.Method, "path", r.URL.Path, "tenant", q.tenant,
 			"status", q.status, "ms", h.now().Sub(start).Milliseconds())
@@ -236,24 +284,13 @@ func methodNotAllowed(q *request, allow string) error {
 	return newErr(http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "use %s", allow)
 }
 
-// authenticate returns the tenant of the request's bearer token. Addresses
-// that keep failing are slowed down with 429.
+// authenticate returns the tenant of the request's bearer token. The token
+// is always checked first, so a valid one is never refused because others
+// failed from the same address (behind a tunnel every client is 127.0.0.1).
+// Failures are counted per address; past authMaxFailures a minute they are
+// answered 429 instead of 401, which tells a misconfigured client to back
+// off.
 func (h *Handler) authenticate(q *request) (string, bool, error) {
-	ip := remoteIP(q.r)
-	h.mu.Lock()
-	fc := h.failures[ip]
-	now := h.now()
-	if fc != nil && now.Sub(fc.since) > authWindow {
-		delete(h.failures, ip)
-		fc = nil
-	}
-	limited := fc != nil && fc.n >= authMaxFailures
-	h.mu.Unlock()
-	if limited {
-		q.w.Header().Set("Retry-After", strconv.Itoa(int(authWindow/time.Second)))
-		return "", false, newErr(http.StatusTooManyRequests, "TOO_MANY_REQUESTS", "too many failed authentications; wait and retry")
-	}
-
 	token, ok := bearer(q.r.Header.Get("Authorization"))
 	var tenant string
 	var disabled bool
@@ -261,26 +298,43 @@ func (h *Handler) authenticate(q *request) (string, bool, error) {
 	if ok {
 		tenant, disabled, err = h.st.Authenticate(q.r.Context(), token)
 	}
-	if !ok || errors.Is(err, store.ErrUnauthorized) {
-		h.mu.Lock()
-		if fc := h.failures[ip]; fc != nil {
-			fc.n++
-		} else {
-			if len(h.failures) >= authMaxTracked {
-				for k, v := range h.failures {
-					if now.Sub(v.since) > authWindow {
-						delete(h.failures, k)
-					}
+	if ok && !errors.Is(err, store.ErrUnauthorized) {
+		return tenant, disabled, err
+	}
+	if h.countFailure(remoteIP(q.r)) {
+		q.w.Header().Set("Retry-After", strconv.Itoa(int(authWindow/time.Second)))
+		return "", false, newErr(http.StatusTooManyRequests, "TOO_MANY_REQUESTS", "too many failed authentications; check the token, wait and retry")
+	}
+	return "", false, newErr(http.StatusUnauthorized, "UNAUTHORIZED", "send Authorization: Bearer <the tenant's token>")
+}
+
+// countFailure records a failed authentication from ip and reports whether
+// that address is over the limit.
+func (h *Handler) countFailure(ip string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := h.now()
+	fc := h.failures[ip]
+	if fc != nil && now.Sub(fc.since) > authWindow {
+		delete(h.failures, ip)
+		fc = nil
+	}
+	if fc == nil {
+		if len(h.failures) >= authMaxTracked {
+			for k, v := range h.failures {
+				if now.Sub(v.since) > authWindow {
+					delete(h.failures, k)
 				}
 			}
-			if len(h.failures) < authMaxTracked {
-				h.failures[ip] = &failCount{n: 1, since: now}
-			}
 		}
-		h.mu.Unlock()
-		return "", false, newErr(http.StatusUnauthorized, "UNAUTHORIZED", "send Authorization: Bearer <the tenant's token>")
+		if len(h.failures) >= authMaxTracked {
+			return true // too many addresses failing at once: slow them all
+		}
+		fc = &failCount{since: now}
+		h.failures[ip] = fc
 	}
-	return tenant, disabled, err
+	fc.n++
+	return fc.n > authMaxFailures
 }
 
 func bearer(h string) (string, bool) {
@@ -397,7 +451,7 @@ func (h *Handler) putBlob(q *request, digest string) error {
 		return newErr(http.StatusUnsupportedMediaType, "UNSUPPORTED_MEDIA_TYPE",
 			"a blob is application/zstd or application/octet-stream")
 	}
-	if r.ContentLength < 0 {
+	if r.ContentLength < 0 || r.Header.Get("Content-Length") == "" {
 		return newErr(http.StatusLengthRequired, "LENGTH_REQUIRED", "send Content-Length; chunked uploads are not taken")
 	}
 	if r.ContentLength > store.BlobMaxBodyBytes {
@@ -411,6 +465,12 @@ func (h *Handler) putBlob(q *request, digest string) error {
 		return newErr(http.StatusBadRequest, "SIZE_INVALID",
 			"an application/octet-stream body is the content: Content-Length %d, Ferrybox-Blob-Size %d", r.ContentLength, size)
 	}
+	release, err := acquire(q, h.uploads, "uploads")
+	if err != nil {
+		return err
+	}
+	defer release()
+	http.NewResponseController(q.w).SetReadDeadline(time.Now().Add(transferDeadline(r.ContentLength)))
 	body := http.MaxBytesReader(q.w, r.Body, store.BlobMaxBodyBytes)
 	created, err := h.st.PutBlob(r.Context(), q.tenant, digest, size, enc, body)
 	var be *store.BodyError
@@ -479,6 +539,11 @@ func (h *Handler) getBlob(q *request, digest string) error {
 		return newErr(http.StatusNotAcceptable, "NOT_ACCEPTABLE", "a blob is sent as application/zstd or application/octet-stream")
 	}
 	raw := qr > qz
+	release, err := acquire(q, h.downloads, "downloads")
+	if err != nil {
+		return err
+	}
+	defer release()
 	b, err := h.st.OpenBlob(q.r.Context(), q.tenant, digest)
 	if err != nil {
 		return err
@@ -496,6 +561,7 @@ func (h *Handler) getBlob(q *request, digest string) error {
 		hd.Set("Content-Type", "application/zstd")
 	}
 	hd.Set("Content-Length", strconv.FormatInt(n, 10))
+	http.NewResponseController(q.w).SetWriteDeadline(time.Now().Add(transferDeadline(n)))
 	q.status = http.StatusOK
 	q.w.WriteHeader(http.StatusOK)
 	if q.r.Method == http.MethodHead {
@@ -530,6 +596,11 @@ func (h *Handler) commit(q *request, job, tag string) error {
 	if body.Manifest == nil || body.Size == nil {
 		return newErr(http.StatusBadRequest, "BAD_REQUEST", `the body needs "manifest" and "size"`)
 	}
+	release, err := acquire(q, h.commits, "commits")
+	if err != nil {
+		return err
+	}
+	defer release()
 	receipt, created, err := h.st.Commit(q.r.Context(), q.tenant, job, tag, *body.Manifest, *body.Size)
 	if err != nil {
 		return err

@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"path/filepath"
 	"text/tabwriter"
 
@@ -146,7 +147,7 @@ func printToken(ctx context.Context, w io.Writer, ws daemon.Workspace, st *syncs
 	if cfg, err := daemon.LoadConfig(ws.ConfigPath()); err == nil {
 		addr = cfg.PushAddr
 	}
-	fmt.Fprintf(w, "Push URL:      http://%s (from another machine, use HTTPS through a tunnel)\n", addr)
+	fmt.Fprintf(w, "Push URL:      http://%s (from another machine, use HTTPS through a tunnel)\n", pushURLHost(addr))
 	keys, err := st.ReceiptKeys(ctx)
 	switch {
 	case err != nil || len(keys) == 0:
@@ -220,4 +221,20 @@ func sizeText(n int64) string {
 		i++
 	}
 	return fmt.Sprintf("%.1f %s", f, units[i])
+}
+
+// pushURLHost turns the address the push API listens on into one a client
+// on this machine can use: a wildcard host becomes 127.0.0.1 (or [::1]).
+func pushURLHost(addr string) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return addr
+	}
+	switch host {
+	case "", "0.0.0.0":
+		host = "127.0.0.1"
+	case "::":
+		host = "::1"
+	}
+	return net.JoinHostPort(host, port)
 }

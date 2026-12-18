@@ -57,9 +57,6 @@ func (s *Store) Commit(ctx context.Context, tenant, job, tag, manifest string, s
 	if !protocol.ValidDigest(manifest) {
 		return nil, false, digestInvalid(manifest)
 	}
-	if size < 1 || size > BlobMaxBytes {
-		return nil, false, errorf(http.StatusBadRequest, "SIZE_INVALID", "a manifest is 1 to %d bytes, not %d", BlobMaxBytes, size)
-	}
 
 	jl := s.jobLock(tenant, job)
 	jl.Lock()
@@ -87,7 +84,11 @@ func (s *Store) Commit(ctx context.Context, tenant, job, tag, manifest string, s
 		return nil, false, err
 	}
 
-	// 3. The manifest.
+	// 3. The manifest. (The size is checked here, not earlier: a retry of a
+	// committed tag gets its receipt whatever it says, as section 7.10 orders.)
+	if size < 1 || size > BlobMaxBytes {
+		return nil, false, errorf(http.StatusBadRequest, "SIZE_INVALID", "a manifest is 1 to %d bytes, not %d", BlobMaxBytes, size)
+	}
 	msize, _, ok, err := blobSize(ctx, s.db, tenant, manifest)
 	if err != nil {
 		return nil, false, err
@@ -177,7 +178,10 @@ func (s *Store) Commit(ctx context.Context, tenant, job, tag, manifest string, s
 		return err
 	})
 	if err != nil {
-		os.Remove(filepath.Join(snapDir, tag+".json"))
+		if rerr := os.Remove(filepath.Join(snapDir, tag+".json")); rerr != nil {
+			s.log.Warn("sync: a commit failed and its receipt file could not be removed; the next commit of the tag replaces it",
+				"tenant", tenant, "job", job, "tag", tag, "err", rerr)
+		}
 		return nil, false, err
 	}
 	if err := writeFileAtomic(s.jobDir(tenant, job), "latest", []byte(tag+"\n")); err != nil {

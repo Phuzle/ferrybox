@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"os"
@@ -749,5 +750,131 @@ func TestConcurrentUploadsAndCommits(t *testing.T) {
 	}
 	if _, err := f.s.readBlob(ctx, "acme", d); err != nil {
 		t.Error(err)
+	}
+}
+
+// Two uploads of one blob at once, one raw and one zstd (so their stored
+// sizes differ), must leave a file that matches the row (review of
+// T-18/T-19, item 1): the file is read back whole and checked.
+func TestConcurrentSameBlob(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	f.tenant(t, "acme")
+	for round := range 20 {
+		data := bytes.Repeat([]byte(fmt.Sprintf("blob %d ", round)), 20_000)
+		d := protocol.Digest(data)
+		z := zst(t, data)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		created := make([]bool, 6)
+		for i := range created {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				var err error
+				if i%2 == 0 {
+					created[i], err = f.s.PutBlob(ctx, "acme", d, int64(len(data)), Raw, bytes.NewReader(data))
+				} else {
+					created[i], err = f.s.PutBlob(ctx, "acme", d, int64(len(data)), Zstd, bytes.NewReader(z))
+				}
+				if err != nil {
+					t.Errorf("upload %d: %v", i, err)
+				}
+			}()
+		}
+		close(start)
+		wg.Wait()
+		n := 0
+		for _, c := range created {
+			if c {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Fatalf("round %d: %d uploads report creating the blob, want 1", round, n)
+		}
+		b, err := f.s.OpenBlob(ctx, "acme", d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fi, _ := b.File.Stat()
+		b.File.Close()
+		if fi.Size() != b.StoredSize {
+			t.Fatalf("round %d: the row says %d bytes stored, the file has %d", round, b.StoredSize, fi.Size())
+		}
+		if got, err := f.s.readBlob(ctx, "acme", d); err != nil || !bytes.Equal(got, data) {
+			t.Fatalf("round %d: read back: %v", round, err)
+		}
+	}
+	f.s.mu.Lock()
+	left := len(f.s.blobs)
+	f.s.mu.Unlock()
+	if left != 0 {
+		t.Errorf("%d digest locks left behind", left)
+	}
+}
+
+func TestMkdirAllSync(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "a", "b", "c")
+	if err := mkdirAllSync(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := mkdirAllSync(dir); err != nil {
+		t.Fatalf("existing folder: %v", err)
+	}
+	fi, err := os.Stat(dir)
+	if err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o700 {
+		t.Errorf("made %v %v", fi, err)
+	}
+	os.WriteFile(filepath.Join(root, "file"), nil, 0o600)
+	if err := mkdirAllSync(filepath.Join(root, "file", "x")); err == nil {
+		t.Errorf("a folder under a file was made")
+	}
+}
+
+// A sweep postpones a tenant when a snapshot is committed while it reads
+// the manifests, and still never deletes what a snapshot uses.
+func TestSweepGeneration(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	f.tenant(t, "acme")
+	g1, err := f.s.snapshotGeneration(ctx, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	man, size := f.push(t, "acme", map[string][]byte{"a": []byte("one")})
+	if _, _, err := f.s.Commit(ctx, "acme", "app", "20261218T100000Z", man, size); err != nil {
+		t.Fatal(err)
+	}
+	g2, _ := f.s.snapshotGeneration(ctx, "acme")
+	if g1 == g2 {
+		t.Errorf("a commit left the generation at %q", g1)
+	}
+}
+
+func TestStaleTemps(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	f.tenant(t, "acme")
+	man, size := f.push(t, "acme", map[string][]byte{"a": []byte("one")})
+	if _, _, err := f.s.Commit(ctx, "acme", "app", "20261218T100000Z", man, size); err != nil {
+		t.Fatal(err)
+	}
+	snaps := filepath.Join(f.s.jobDir("acme", "app"), "snapshots")
+	stale := filepath.Join(snaps, ".tmp-123")
+	keep := filepath.Join(snaps, "keep.json.note")
+	os.WriteFile(stale, []byte("x"), 0o600)
+	os.WriteFile(keep, []byte("x"), 0o600)
+	f.advance(48 * time.Hour)
+	if _, err := f.s.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stale); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("stale temp file left: %v", err)
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Errorf("a non-temp file was removed: %v", err)
 	}
 }

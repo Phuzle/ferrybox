@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -70,6 +71,7 @@ type Store struct {
 	mu      sync.Mutex
 	tenants map[string]*sync.RWMutex // per tenant: sweeps exclude everything else
 	jobs    map[string]*sync.Mutex   // per tenant/job: commits are serialized
+	blobs   map[string]*digestLock   // per tenant/digest while an upload stores it
 
 	keysMu sync.Mutex
 	keyIDs []string // the key ids keys was loaded for, in signing order
@@ -89,7 +91,7 @@ func Open(opts Options) (*Store, error) {
 	}
 	s := &Store{
 		dir: opts.Dir, db: opts.DB, secrets: opts.Secrets, log: opts.Log, now: opts.Now,
-		tenants: map[string]*sync.RWMutex{}, jobs: map[string]*sync.Mutex{},
+		tenants: map[string]*sync.RWMutex{}, jobs: map[string]*sync.Mutex{}, blobs: map[string]*digestLock{},
 	}
 	if s.log == nil {
 		s.log = slog.New(slog.DiscardHandler)
@@ -132,6 +134,35 @@ func (s *Store) jobLock(tenant, job string) *sync.Mutex {
 	return l
 }
 
+// digestLock serializes the uploads of one blob; refs counts the holders and
+// waiters, so the map entry goes when the last one is done.
+type digestLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+// lockDigest locks one blob of a tenant and returns the unlock func.
+func (s *Store) lockDigest(tenant, digest string) func() {
+	k := tenant + "/" + digest
+	s.mu.Lock()
+	l := s.blobs[k]
+	if l == nil {
+		l = &digestLock{}
+		s.blobs[k] = l
+	}
+	l.refs++
+	s.mu.Unlock()
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		s.mu.Lock()
+		if l.refs--; l.refs == 0 {
+			delete(s.blobs, k)
+		}
+		s.mu.Unlock()
+	}
+}
+
 // Error is a refusal the protocol names: the API sends Status with
 // {"errors":[{"code":Code,"message":Message,"detail":Detail}]}.
 type Error struct {
@@ -162,7 +193,7 @@ var errNameInvalid = func(what, name string) *Error {
 // renamed into place, and the folder fsynced, so a crash leaves the old file
 // or the new one.
 func writeFileAtomic(dir, name string, data []byte) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := mkdirAllSync(dir); err != nil {
 		return err
 	}
 	f, err := os.CreateTemp(dir, ".tmp-*")
@@ -188,6 +219,36 @@ func writeFileAtomic(dir, name string, data []byte) error {
 	return syncDir(dir)
 }
 
+// mkdirAllSync is os.MkdirAll (0700) that also fsyncs the parent of every
+// folder it creates, so a file written into a new folder is still reachable
+// after a power cut.
+func mkdirAllSync(dir string) error {
+	var made []string
+	for d := filepath.Clean(dir); ; d = filepath.Dir(d) {
+		if _, err := os.Lstat(d); err == nil {
+			break
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		made = append(made, d)
+		if filepath.Dir(d) == d {
+			break
+		}
+	}
+	if len(made) == 0 {
+		return nil
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	for _, d := range made { // deepest first; each parent once is enough
+		if err := syncDir(filepath.Dir(d)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func syncDir(dir string) error {
 	d, err := os.Open(dir)
 	if err != nil {
@@ -200,15 +261,15 @@ func syncDir(dir string) error {
 	return nil
 }
 
-// removeStaleTemps deletes temporary files in dir older than age, left by a
-// crash during a write.
-func removeStaleTemps(dir string, now time.Time, age time.Duration) {
+// removeStaleTemps deletes files in dir whose name starts with prefix and
+// that are older than age: temporary files left by a crash during a write.
+func removeStaleTemps(dir, prefix string, now time.Time, age time.Duration) {
 	ents, err := os.ReadDir(dir)
 	if err != nil {
 		return
 	}
 	for _, e := range ents {
-		if e.IsDir() {
+		if e.IsDir() || !strings.HasPrefix(e.Name(), prefix) {
 			continue
 		}
 		if fi, err := e.Info(); err == nil && now.Sub(fi.ModTime()) > age {

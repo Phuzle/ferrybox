@@ -726,4 +726,13 @@ func TestAPIErrors(t *testing.T) {
 	if last.Header.Get("Retry-After") == "" {
 		t.Errorf("no Retry-After")
 	}
+	// ...but a valid token from the same address still works: every client
+	// behind a tunnel shares 127.0.0.1 (review of T-18/T-19, item 2).
+	svc.Store().SetTenantDisabled(ctx, "acme", false)
+	resp, body, _ = c.do("GET", "/blobs/"+d, nil, nil)
+	if resp.StatusCode != 200 {
+		t.Errorf("a valid token after others failed: %d %s", resp.StatusCode, body)
+	}
+	resp, body = raw("GET", "/v1/acme/jobs/app/snapshots", map[string]string{"Authorization": "Bearer fbx_wrong"}, nil)
+	check("still limited", resp, body, 429, "TOO_MANY_REQUESTS")
 }

@@ -481,7 +481,7 @@ status for codes they do not know.
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | wrong `Content-Type`, or a `Content-Encoding` other than identity |
 | 429 | `TOO_MANY_REQUESTS` | slow down; honour `Retry-After` |
 | 500 | `INTERNAL` | daemon bug |
-| 503 | `UNAVAILABLE` | starting, shutting down or in maintenance; honour `Retry-After` |
+| 503 | `UNAVAILABLE` | starting, shutting down, in maintenance, or too busy (too many uploads, downloads or commits at once); honour `Retry-After` |
 | 507 | `STORAGE_FULL` | the daemon's disk is full |
 
 ### 7.5 Limits
@@ -939,6 +939,12 @@ lease (section 7.12) has run out; if any manifest of a tenant cannot be read, th
 
 Protocol 1 has no released implementation yet, so these revisions changed it in place, without a version bump. Once a
 daemon or client is released, changes follow section 10.
+
+**Revision 4** (2026-12-18, T-25, from the review of T-18/T-19 in `.hq/docs/reviews/T-18-T-19.md`):
+
+- **Errors** (section 7.4): 503 `UNAVAILABLE` also means the daemon is busy (too many transfers or commits at once).
+  Clients already retry it.
+- Nothing a client sends or verifies changed; the vectors are unchanged.
 
 **Revision 3** (2026-12-18, T-18 and T-19, the daemon's side):
 
