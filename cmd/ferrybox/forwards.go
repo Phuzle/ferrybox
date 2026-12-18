@@ -180,9 +180,21 @@ func forwardsList(args []string, stdout, stderr io.Writer) int {
 			if len(lastErr) > 70 {
 				lastErr = lastErr[:67] + "..."
 			}
-			fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%d\t%s\n", f.ID, f.Host, f.String(), f.State, since, f.Retries, lastErr)
+			spec := f.String()
+			if f.Public {
+				spec += " (public)"
+			}
+			fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%d\t%s\n", f.ID, f.Host, spec, f.State, since, f.Retries, lastErr)
 		}
-		return tw.Flush()
+		if err := tw.Flush(); err != nil {
+			return err
+		}
+		for _, f := range list {
+			if f.Warning != "" {
+				fmt.Fprintf(stdout, "\nwarning: forward %d: %s\n", f.ID, f.Warning)
+			}
+		}
+		return nil
 	})
 }
 
@@ -210,8 +222,9 @@ func forwardsAdd(args []string, stdout, stderr io.Writer) int {
 	r := fs.String("R", "", "`[bind:]port:host:hostport`: a port on the server to an address seen from here")
 	d := fs.String("D", "", "`[bind:]port`: a SOCKS proxy here that connects from the server")
 	off := fs.Bool("off", false, "save it switched off")
+	public := fs.Bool("public", false, "allow a bind address other machines can reach (0.0.0.0, *, a LAN address)")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: ferrybox forwards add <host> -L|-R|-D <spec> [-off]")
+		fmt.Fprintln(stderr, "Usage: ferrybox forwards add <host> -L|-R|-D <spec> [-off] [-public]")
 		fs.PrintDefaults()
 	}
 	// The host may come before or after the flags.
@@ -246,7 +259,7 @@ func forwardsAdd(args []string, stdout, stderr io.Writer) int {
 			if err != nil {
 				return err
 			}
-			f.Enabled = !*off
+			f.Enabled, f.Public = !*off, *public
 			if f, err = fc.offline.Add(ctx, f); err != nil {
 				return err
 			}
@@ -255,7 +268,7 @@ func forwardsAdd(args []string, stdout, stderr io.Writer) int {
 			return nil
 		}
 		var resp sshm.AddForwardResponse
-		err := fc.c.Do(ctx, http.MethodPost, "/v1/forwards", sshm.AddForwardRequest{Host: host, Kind: kind, Spec: spec, Off: *off}, &resp)
+		err := fc.c.Do(ctx, http.MethodPost, "/v1/forwards", sshm.AddForwardRequest{Host: host, Kind: kind, Spec: spec, Off: *off, Public: *public}, &resp)
 		if err != nil {
 			return err
 		}

@@ -25,6 +25,18 @@ func TestForwardsOffline(t *testing.T) {
 	if code != exitOK || !strings.Contains(out, "Saved forward 1: web -L 18080:localhost:80") || !strings.Contains(out, "not running") {
 		t.Fatalf("add: %d %q %q", code, out, errOut)
 	}
+	if code, _, errOut := cli("add", "db", "-D", "0.0.0.0:18090"); code != exitError || !strings.Contains(errOut, "-public") {
+		t.Errorf("an exposed bind without -public: %d %q", code, errOut)
+	}
+	if code, out, errOut := cli("add", "db", "-D", "0.0.0.0:18090", "-public", "-off"); code != exitOK || !strings.Contains(out, "Saved forward") {
+		t.Fatalf("with -public: %d %q %q", code, out, errOut)
+	}
+	if _, out, _ := cli("ls"); !strings.Contains(out, "-D 0.0.0.0:18090 (public)") {
+		t.Errorf("ls does not show public: %q", out)
+	}
+	if code, _, _ := cli("rm", "2"); code != exitOK {
+		t.Fatal("rm the public one")
+	}
 	if code, _, errOut := cli("add", "-D", "18080", "db"); code != exitError || !strings.Contains(errOut, "saved forward") {
 		t.Errorf("conflicting add: %d %q", code, errOut)
 	}

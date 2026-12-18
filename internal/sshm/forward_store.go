@@ -27,6 +27,19 @@ var forwardMigrations = []db.Migration{
 			enabled     INTEGER NOT NULL DEFAULT 1,
 			created_at  TEXT NOT NULL
 		) STRICT`},
+	// public: binds other machines can reach need the user's say-so (forwards
+	// saved before keep running and show as public). ssh_forward_procs: the
+	// ssh processes running, so a daemon that crashed stops them next start.
+	{Version: 2, Name: "public forwards and running ssh", SQL: `
+		ALTER TABLE ssh_forwards ADD COLUMN public INTEGER NOT NULL DEFAULT 0;
+		UPDATE ssh_forwards SET public = 1
+			WHERE NOT (bind_addr = '' OR lower(bind_addr) = 'localhost' OR bind_addr LIKE '127.%' OR bind_addr = '::1');
+		CREATE TABLE ssh_forward_procs (
+			pid        INTEGER PRIMARY KEY,
+			forward_id INTEGER NOT NULL,
+			command    TEXT NOT NULL,
+			started_at TEXT NOT NULL
+		) STRICT`},
 }
 
 func init() { db.Register(ForwardsDomain, forwardMigrations...) }
@@ -51,11 +64,11 @@ type ForwardStore struct {
 // migrations applied.
 func NewForwardStore(d *sql.DB) *ForwardStore { return &ForwardStore{DB: d, Now: time.Now} }
 
-const forwardCols = `id, host, kind, bind_addr, bind_port, target_host, target_port, enabled, created_at`
+const forwardCols = `id, host, kind, bind_addr, bind_port, target_host, target_port, public, enabled, created_at`
 
 func scanForward(sc interface{ Scan(...any) error }) (Forward, error) {
 	var f Forward
-	err := sc.Scan(&f.ID, &f.Host, &f.Kind, &f.BindAddr, &f.BindPort, &f.TargetHost, &f.TargetPort, &f.Enabled, &f.Created)
+	err := sc.Scan(&f.ID, &f.Host, &f.Kind, &f.BindAddr, &f.BindPort, &f.TargetHost, &f.TargetPort, &f.Public, &f.Enabled, &f.Created)
 	return f, err
 }
 
@@ -108,9 +121,13 @@ func (s *ForwardStore) conflict(ctx context.Context, tx *sql.Tx, f Forward) (*Fo
 }
 
 // Add saves f (its ID and Created are set) and returns it. A forward that
-// wants a port another saved forward has is ErrForwardConflict.
+// wants a port another saved forward has is ErrForwardConflict; one that
+// binds where other machines can reach it, without Public, ErrNotPublic.
 func (s *ForwardStore) Add(ctx context.Context, f Forward) (Forward, error) {
 	if err := f.validate(); err != nil {
+		return f, err
+	}
+	if err := f.checkPublic(); err != nil {
 		return f, err
 	}
 	f.ID = 0
@@ -125,8 +142,8 @@ func (s *ForwardStore) Add(ctx context.Context, f Forward) (Forward, error) {
 	} else if o != nil {
 		return f, fmt.Errorf("%s: %w (%d: %s %s)", f, ErrForwardConflict, o.ID, o.Host, o)
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO ssh_forwards (host, kind, bind_addr, bind_port, target_host, target_port, enabled, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, f.Host, f.Kind, f.BindAddr, f.BindPort, f.TargetHost, f.TargetPort, f.Enabled, f.Created)
+	res, err := tx.ExecContext(ctx, `INSERT INTO ssh_forwards (host, kind, bind_addr, bind_port, target_host, target_port, public, enabled, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, f.Host, f.Kind, f.BindAddr, f.BindPort, f.TargetHost, f.TargetPort, f.Public, f.Enabled, f.Created)
 	if err != nil {
 		return f, err
 	}
@@ -158,4 +175,41 @@ func (s *ForwardStore) SetEnabled(ctx context.Context, id int64, on bool) (Forwa
 		return Forward{}, fmt.Errorf("forward %d: %w", id, ErrForwardUnknown)
 	}
 	return s.Get(ctx, id)
+}
+
+// recordProc remembers a running ssh, by pid (its process group) and the
+// command line ps shows for it.
+func (s *ForwardStore) recordProc(ctx context.Context, pid int, id int64, command string) error {
+	_, err := s.DB.ExecContext(ctx, `INSERT OR REPLACE INTO ssh_forward_procs (pid, forward_id, command, started_at) VALUES (?, ?, ?, ?)`,
+		pid, id, command, s.Now().UTC().Format(time.RFC3339))
+	return err
+}
+
+// forgetProc drops a recorded ssh once it has ended.
+func (s *ForwardStore) forgetProc(ctx context.Context, pid int) error {
+	_, err := s.DB.ExecContext(ctx, `DELETE FROM ssh_forward_procs WHERE pid = ?`, pid)
+	return err
+}
+
+type procRow struct {
+	pid     int
+	command string
+}
+
+// procs lists the recorded ssh processes.
+func (s *ForwardStore) procs(ctx context.Context) ([]procRow, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT pid, command FROM ssh_forward_procs ORDER BY pid`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []procRow
+	for rows.Next() {
+		var p procRow
+		if err := rows.Scan(&p.pid, &p.command); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
 }

@@ -20,6 +20,8 @@ type AddForwardRequest struct {
 	Spec string `json:"spec"` // ssh's syntax, e.g. 8080:localhost:80
 	// Off saves it switched off.
 	Off bool `json:"off,omitempty"`
+	// Public allows a bind address other machines can reach (Forward.Public).
+	Public bool `json:"public,omitempty"`
 }
 
 // AddForwardResponse is the answer to POST /v1/forwards.
@@ -115,11 +117,14 @@ func (s *Forwards) handleAdd(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadRequest, err)
 		return
 	}
-	f.Enabled = !req.Off
+	f.Enabled, f.Public = !req.Off, req.Public
 	if f, err = st.Add(r.Context(), f); err != nil {
 		code := http.StatusInternalServerError
-		if errors.Is(err, ErrForwardConflict) {
+		switch {
+		case errors.Is(err, ErrForwardConflict):
 			code = http.StatusConflict
+		case errors.Is(err, ErrNotPublic):
+			code = http.StatusBadRequest
 		}
 		apiError(w, code, err)
 		return

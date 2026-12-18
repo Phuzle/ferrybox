@@ -1,13 +1,13 @@
 package sshm
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
 	"net"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -42,6 +42,9 @@ type ForwardStatus struct {
 	LastErrorAt string `json:"lastErrorAt,omitempty"`
 	// NextTry is when it starts again, while retrying.
 	NextTry string `json:"nextTry,omitempty"`
+	// Warning is about the host's ssh config: forwards of its own that run
+	// alongside this one.
+	Warning string `json:"warning,omitempty"`
 }
 
 // Forwards is the daemon service that runs every enabled saved forward as a
@@ -71,6 +74,18 @@ type Forwards struct {
 	// PortFree reports whether a local forward's port can be bound; nil
 	// means a real listen check.
 	PortFree func(f Forward) error
+	// Config returns the host's ssh configuration as `ssh -G` prints it
+	// (lower-case keys); nil means running ssh -G.
+	Config func(ctx context.Context, f Forward) (map[string][]string, error)
+	// MaxStarting caps how many ssh may be logging in at once (after a
+	// network change every forward starts again). Default 4.
+	MaxStarting int
+	// Askpass, when set, sends ssh's questions (a password, a new host key)
+	// to the user instead of failing them: ssh runs without BatchMode and
+	// with Askpass.Env.
+	Askpass *Askpass
+
+	starting chan struct{} // MaxStarting slots
 
 	mu      sync.Mutex
 	store   *ForwardStore
@@ -110,6 +125,13 @@ func (s *Forwards) defaults() {
 	if s.PortFree == nil {
 		s.PortFree = portFree
 	}
+	if s.Config == nil {
+		s.Config = s.sshConfig
+	}
+	if s.MaxStarting <= 0 {
+		s.MaxStarting = 4
+	}
+	s.starting = make(chan struct{}, s.MaxStarting)
 }
 
 // Start implements daemon.Service: it starts the enabled forwards and
@@ -123,6 +145,7 @@ func (s *Forwards) Start(ctx context.Context, h daemon.Host) (func(context.Conte
 	s.ctx = ctx
 	s.runners = map[int64]*runner{}
 	s.mu.Unlock()
+	s.reapOrphans(ctx)
 	if err := s.Reload(ctx); err != nil {
 		cancel()
 		return nil, err
@@ -251,7 +274,17 @@ func (s *Forwards) watchNetwork(ctx context.Context) {
 	}
 }
 
-// networkState lists the up, non-loopback interfaces and their addresses.
+// virtualIfaces are interface name prefixes whose churn says nothing about
+// the route to a server: VPN and tunnel devices (utun, gif, stf, tun, tap),
+// Apple peer-to-peer links (awdl, llw, ap, anpi, p2p), bridges and virtual
+// machines' and containers' links.
+var virtualIfaces = []string{"utun", "awdl", "llw", "ap", "anpi", "p2p", "gif", "stf", "bridge", "br-", "virbr",
+	"docker", "veth", "vmnet", "vmenet", "vboxnet", "tun", "tap", "zt", "tailscale", "wg"}
+
+// networkState describes the physical network: the up, non-loopback,
+// non-virtual interfaces with their IPv4 addresses and IPv6 /64 prefixes,
+// leaving out link-local addresses. A prefix, not the address, because
+// macOS and Linux rotate temporary IPv6 addresses within it.
 func networkState() string {
 	ifs, err := net.Interfaces()
 	if err != nil {
@@ -259,13 +292,15 @@ func networkState() string {
 	}
 	var parts []string
 	for _, i := range ifs {
-		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagLoopback != 0 {
+		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagLoopback != 0 || virtualIface(i.Name) {
 			continue
 		}
 		addrs, _ := i.Addrs()
 		var as []string
 		for _, a := range addrs {
-			as = append(as, a.String())
+			if k := addrKey(a); k != "" && !slices.Contains(as, k) {
+				as = append(as, k)
+			}
 		}
 		if len(as) == 0 {
 			continue
@@ -275,6 +310,98 @@ func networkState() string {
 	}
 	slices.Sort(parts)
 	return strings.Join(parts, " ")
+}
+
+func virtualIface(name string) bool {
+	for _, p := range virtualIfaces {
+		if strings.HasPrefix(name, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// addrKey is what of an interface address counts: an IPv4 address, or an
+// IPv6 /64; "" for link-local ones.
+func addrKey(a net.Addr) string {
+	ipn, ok := a.(*net.IPNet)
+	if !ok {
+		return a.String()
+	}
+	ip := ipn.IP
+	if ip.IsLinkLocalUnicast() || ip.IsLoopback() {
+		return ""
+	}
+	if v4 := ip.To4(); v4 != nil {
+		return v4.String()
+	}
+	return (&net.IPNet{IP: ip.Mask(net.CIDRMask(64, 128)), Mask: net.CIDRMask(64, 128)}).String()
+}
+
+// reapOrphans stops ssh processes a daemon that crashed left running: each
+// was recorded with its command line when it started, and is stopped (its
+// whole process group) only if that pid still runs that command.
+func (s *Forwards) reapOrphans(ctx context.Context) {
+	procs, err := s.store.procs(ctx)
+	if err != nil {
+		s.log.Warn("could not read the ssh processes of the last run", "err", err)
+		return
+	}
+	var left []int
+	for _, p := range procs {
+		if commandOf(ctx, p.pid) == p.command {
+			s.log.Warn("stopping an ssh left running by a daemon that did not stop cleanly", "pid", p.pid)
+			signalGroup(p.pid, sigTerm)
+			left = append(left, p.pid)
+		}
+		s.store.forgetProc(ctx, p.pid)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for len(left) > 0 && time.Now().Before(deadline) {
+		left = slices.DeleteFunc(left, func(pid int) bool { return !groupAlive(pid) })
+		time.Sleep(50 * time.Millisecond)
+	}
+	for _, pid := range left {
+		signalGroup(pid, sigKill)
+	}
+}
+
+// sshConfig runs `ssh -G` for the forward's host: what ssh will use,
+// including forwards the user's config adds.
+func (s *Forwards) sshConfig(ctx context.Context, f Forward) (map[string][]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	args := append(append([]string(nil), s.Args...), "-G", "--", f.Host)
+	out, err := exec.CommandContext(ctx, s.SSH, args...).Output()
+	if err != nil {
+		return nil, err
+	}
+	cfg := map[string][]string{}
+	for _, l := range strings.Split(string(out), "\n") {
+		k, v, _ := strings.Cut(strings.TrimSpace(l), " ")
+		if k != "" {
+			cfg[strings.ToLower(k)] = append(cfg[strings.ToLower(k)], v)
+		}
+	}
+	return cfg, nil
+}
+
+// configWarning names the forwards a host's ssh config opens by itself.
+// They cannot be turned off for our ssh alone (ClearAllForwardings would
+// clear ours too), so the user is told.
+func configWarning(cfg map[string][]string) string {
+	var fw []string
+	for _, k := range [][2]string{{"localforward", "LocalForward"}, {"remoteforward", "RemoteForward"}, {"dynamicforward", "DynamicForward"}} {
+		for _, v := range cfg[k[0]] {
+			fw = append(fw, k[1]+" "+v)
+		}
+	}
+	if len(fw) == 0 {
+		return ""
+	}
+	return "the ssh config of this host opens forwards of its own (" + strings.Join(fw, ", ") +
+		"); they run with this one, and when one fails ssh exits and this forward restarts. " +
+		"Move them out of the Host block, or into a host alias used only by plain ssh."
 }
 
 // portFree checks that a local forward's port can be bound, by binding it
@@ -408,13 +535,40 @@ func (r *runner) loop(parent context.Context, s *Forwards) {
 	}
 }
 
-// sshArgs are the arguments of the ssh that runs f.
-func (s *Forwards) sshArgs(f Forward) []string {
+// sshArgs are the arguments of the ssh that runs f, for an ssh that knows
+// ForkAfterAuthentication (OpenSSH 8.7 and later).
+func (s *Forwards) sshArgs(f Forward) []string { return s.sshArgsFor(f, true) }
+
+// sshArgsFor builds ssh's arguments. Options on the command line win over
+// the user's ssh config (ssh takes the first value it reads), so these also
+// undo settings a config may have for the host:
+//   - GatewayPorts=no: a forward without a bind address listens on
+//     loopback, never on every interface (a SOCKS proxy open to the LAN).
+//     A bind address the user gave (-public) is still used as given.
+//   - ForkAfterAuthentication=no: ssh stays the daemon's child.
+//   - ClearAllForwardings=no, ExitOnForwardFailure=yes: the forward is set
+//     up, or ssh exits and is started again.
+//   - ForwardAgent, ForwardX11, Tunnel off: a long-lived connection made
+//     for a port gives the server nothing else.
+//   - BatchMode=yes, unless Askpass sends ssh's questions to the user.
+func (s *Forwards) sshArgsFor(f Forward, fork bool) []string {
 	args := append([]string(nil), s.Args...)
-	return append(args,
+	args = append(args,
 		"-N", "-T",
 		"-o", "ExitOnForwardFailure=yes",
-		"-o", "BatchMode=yes", // never wait on a prompt nobody sees
+		"-o", "ClearAllForwardings=no",
+		"-o", "GatewayPorts=no",
+	)
+	if fork {
+		args = append(args, "-o", "ForkAfterAuthentication=no")
+	}
+	if s.Askpass == nil {
+		args = append(args, "-o", "BatchMode=yes") // never wait on a prompt nobody sees
+	}
+	return append(args,
+		"-o", "ForwardAgent=no",
+		"-o", "ForwardX11=no",
+		"-o", "Tunnel=no",
 		"-o", "ServerAliveInterval=15",
 		"-o", "ServerAliveCountMax=3",
 		"-o", "ConnectTimeout=20",
@@ -426,23 +580,87 @@ func (s *Forwards) sshArgs(f Forward) []string {
 	)
 }
 
+// stderrLines reads ssh's stderr as it is written: it notices the login
+// and keeps the last few lines that are not debug output, for the error.
+type stderrLines struct {
+	onAuth func()
+	mu     sync.Mutex
+	part   []byte
+	tail   []string
+}
+
+func (w *stderrLines) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	w.part = append(w.part, p...)
+	var auth bool
+	for {
+		i := slices.Index(w.part, '\n')
+		if i < 0 {
+			break
+		}
+		l := strings.TrimSpace(string(w.part[:i]))
+		w.part = w.part[i+1:]
+		switch {
+		case strings.HasPrefix(l, "Authenticated to "):
+			auth = true
+		case l == "" || strings.HasPrefix(l, "debug") || strings.HasPrefix(l, "Authenticated using"):
+		default:
+			w.tail = append(w.tail, l)
+			if len(w.tail) > 4 {
+				w.tail = w.tail[1:]
+			}
+		}
+	}
+	w.mu.Unlock()
+	if auth {
+		w.onAuth()
+	}
+	return len(p), nil
+}
+
+func (w *stderrLines) lines() []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	out := slices.Clone(w.tail)
+	if l := strings.TrimSpace(string(w.part)); l != "" && !strings.HasPrefix(l, "debug") {
+		out = append(out, l)
+	}
+	return out
+}
+
 // runOnce runs ssh until it ends, ctx ends or the runner is kicked. It
 // returns how long it was connected and why it ended.
 func (r *runner) runOnce(ctx context.Context, s *Forwards, log *slog.Logger) (connected time.Duration, kicked bool, err error) {
-	cmd := exec.Command(s.SSH, s.sshArgs(r.f)...)
-	setProcessGroup(cmd)
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		return 0, false, err
+	// What the user's ssh config adds for this host.
+	// ForkAfterAuthentication=no is left out only for an ssh whose -G does
+	// not know the option (before OpenSSH 8.7, which would refuse it).
+	fork := true
+	warning := ""
+	if cfg, cerr := s.Config(ctx, r.f); cerr == nil {
+		_, fork = cfg["forkafterauthentication"]
+		warning = configWarning(cfg)
 	}
-	if err := cmd.Start(); err != nil {
-		return 0, false, fmt.Errorf("starting ssh: %w", err)
+	if prev := r.status().Warning; warning != prev && warning != "" {
+		log.Warn("ssh config adds forwards", "warning", warning)
 	}
-	log.Debug("ssh started", "pid", cmd.Process.Pid)
+	r.set(func(st *ForwardStatus) { st.Warning = warning })
+
+	// At most MaxStarting logins at once.
+	select {
+	case s.starting <- struct{}{}:
+	case <-ctx.Done():
+		return 0, false, ctx.Err()
+	case <-r.kickc:
+		return 0, true, errors.New("restarted: the network changed")
+	}
+	var once sync.Once
+	release := func() { once.Do(func() { <-s.starting }) }
+	defer release()
 
 	var mu sync.Mutex
 	var connectedAt time.Time
 	markConnected := func() {
+		release()
 		mu.Lock()
 		defer mu.Unlock()
 		if !connectedAt.IsZero() {
@@ -454,29 +672,33 @@ func (r *runner) runOnce(ctx context.Context, s *Forwards, log *slog.Logger) (co
 		})
 		log.Info("forward connected")
 	}
-	lines := make(chan []string, 1)
-	go func() {
-		var tail []string
-		sc := bufio.NewScanner(stderr)
-		for sc.Scan() {
-			l := strings.TrimSpace(sc.Text())
-			switch {
-			case strings.HasPrefix(l, "Authenticated to "):
-				markConnected()
-			case l == "" || strings.HasPrefix(l, "debug") || strings.HasPrefix(l, "Authenticated using"):
-			default:
-				tail = append(tail, l)
-				if len(tail) > 4 {
-					tail = tail[1:]
-				}
-			}
-		}
-		lines <- tail
-	}()
+	out := &stderrLines{onAuth: markConnected}
+	cmd := exec.Command(s.SSH, s.sshArgsFor(r.f, fork)...)
+	cmd.Stderr = out
+	// A ProxyCommand that outlives ssh keeps stderr open; do not wait on it.
+	cmd.WaitDelay = 2 * time.Second
+	if s.Askpass != nil {
+		cmd.Env = append(os.Environ(), s.Askpass.Env(r.f.Host, fmt.Sprintf("forward %d", r.f.ID))...)
+	}
+	setProcessGroup(cmd)
+	if err := cmd.Start(); err != nil {
+		return 0, false, fmt.Errorf("starting ssh: %w", err)
+	}
+	pid := cmd.Process.Pid
+	bg := context.WithoutCancel(ctx)
+	if err := s.store.recordProc(bg, pid, r.f.ID, strings.Join(cmd.Args, " ")); err != nil {
+		log.Warn("could not record the ssh process", "err", err)
+	}
+	defer s.store.forgetProc(bg, pid)
+	log.Debug("ssh started", "pid", pid)
+
 	waitc := make(chan error, 1)
 	go func() {
-		tail := <-lines // read stderr to the end before Wait closes it
 		werr := cmd.Wait()
+		tail := out.lines()
+		if errors.Is(werr, exec.ErrWaitDelay) {
+			werr = nil
+		}
 		if werr != nil && len(tail) > 0 {
 			werr = fmt.Errorf("%w: %s", werr, strings.Join(tail, "; "))
 		} else if werr == nil {
@@ -487,21 +709,39 @@ func (r *runner) runOnce(ctx context.Context, s *Forwards, log *slog.Logger) (co
 		}
 		waitc <- werr
 	}()
+	// stop ends ssh and its group: SIGTERM, then SIGKILL after 3 s if ssh
+	// has not exited. A group is signalled only while a process is left in
+	// it, so its id cannot have been reused.
+	stop := func() error {
+		signalGroup(pid, sigTerm)
+		killCmd(cmd)
+		select {
+		case e := <-waitc:
+			if groupAlive(pid) {
+				signalGroup(pid, sigKill)
+			}
+			return e
+		case <-time.After(3 * time.Second):
+			signalGroup(pid, sigKill)
+			return <-waitc
+		}
+	}
 	grace := time.NewTimer(s.ConnectGrace)
 	defer grace.Stop()
 	for {
 		select {
 		case err = <-waitc:
+			if groupAlive(pid) { // ssh is gone; a ProxyCommand child may not be
+				signalGroup(pid, sigTerm)
+			}
 		case <-grace.C:
 			markConnected()
 			continue
 		case <-ctx.Done():
-			killProcessGroup(cmd)
-			<-waitc
+			stop()
 			return 0, false, ctx.Err()
 		case <-r.kickc:
-			killProcessGroup(cmd)
-			<-waitc
+			stop()
 			kicked = true
 			err = errors.New("restarted: the network changed")
 		}

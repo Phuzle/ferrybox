@@ -8,9 +8,12 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -32,6 +35,11 @@ func TestMain(m *testing.M) {
 // "fake <spec>" to each connection) and waits to be killed; "fail" fails
 // like a host key mismatch. Every start is appended to FB_FAKE_SSH_LOG.
 func fakeForwardSSH(args []string) int {
+	if slices.Contains(args, "-G") { // ssh -G: the host's config
+		fmt.Print(os.Getenv("FB_FAKE_SSH_CONFIG"))
+		fmt.Println("forkafterauthentication no")
+		return 0
+	}
 	if p := os.Getenv("FB_FAKE_SSH_LOG"); p != "" {
 		f, _ := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 		fmt.Fprintln(f, strings.Join(args, " "))
@@ -47,6 +55,12 @@ func fakeForwardSSH(args []string) int {
 			host = args[i+1]
 			i = len(args)
 		}
+	}
+	switch os.Getenv("FB_FAKE_SSH_MODE") {
+	case "silent": // never logs in (a slow handshake)
+		select {}
+	case "stubborn": // ignores SIGTERM
+		signal.Ignore(syscall.SIGTERM)
 	}
 	if os.Getenv("FB_FAKE_SSH_MODE") == "fail" {
 		fmt.Fprintln(os.Stderr, "debug1: noise")
@@ -150,6 +164,8 @@ func mustParse(t *testing.T, host, kind, spec string) Forward {
 	return f
 }
 
+func public(f Forward) Forward { f.Public = true; return f }
+
 func TestForwardStore(t *testing.T) {
 	ctx := context.Background()
 	st := NewForwardStore(testDB(t).DB)
@@ -158,9 +174,9 @@ func TestForwardStore(t *testing.T) {
 		t.Fatalf("add: %+v %v", a, err)
 	}
 	conflicts := []Forward{
-		mustParse(t, "db", "L", "8080:localhost:5432"),         // same loopback port, another host
-		mustParse(t, "db", "D", "127.0.0.1:8080"),              // a -D on it
-		mustParse(t, "db", "L", "0.0.0.0:8080:localhost:5432"), // every interface includes loopback
+		mustParse(t, "db", "L", "8080:localhost:5432"),                 // same loopback port, another host
+		mustParse(t, "db", "D", "127.0.0.1:8080"),                      // a -D on it
+		public(mustParse(t, "db", "L", "0.0.0.0:8080:localhost:5432")), // every interface includes loopback
 	}
 	for _, f := range conflicts {
 		if _, err := st.Add(ctx, f); !errors.Is(err, ErrForwardConflict) {
@@ -169,9 +185,9 @@ func TestForwardStore(t *testing.T) {
 	}
 	fine := []Forward{
 		mustParse(t, "web", "L", "8081:localhost:80"),
-		mustParse(t, "web", "R", "8080:localhost:80"),  // a remote port is not a local one
-		mustParse(t, "db", "R", "8080:localhost:80"),   // another server
-		mustParse(t, "web", "L", "10.9.9.9:8080:a:80"), // a specific non-loopback address
+		mustParse(t, "web", "R", "8080:localhost:80"),          // a remote port is not a local one
+		mustParse(t, "db", "R", "8080:localhost:80"),           // another server
+		public(mustParse(t, "web", "L", "10.9.9.9:8080:a:80")), // a specific non-loopback address
 	}
 	for _, f := range fine {
 		if _, err := st.Add(ctx, f); err != nil {

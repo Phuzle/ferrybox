@@ -26,8 +26,33 @@ type Forward struct {
 	// as seen from the server for L and from this machine for R.
 	TargetHost string `json:"targetHost,omitempty"`
 	TargetPort int    `json:"targetPort,omitempty"`
-	Enabled    bool   `json:"enabled"`
-	Created    string `json:"created"`
+	// Public says the user asked for a bind address that other machines
+	// can reach (anything but loopback; see Exposed). Saving such a forward
+	// without it is refused.
+	Public  bool   `json:"public,omitempty"`
+	Enabled bool   `json:"enabled"`
+	Created string `json:"created"`
+}
+
+// Exposed reports whether the forward listens where other machines can
+// connect: a bind address that is not loopback (for L and D on this
+// machine; for R on the server).
+func (f Forward) Exposed() bool { return !loopbackBind(f.BindAddr) }
+
+// ErrNotPublic: a forward binds where other machines can reach it, and the
+// user did not say -public.
+var ErrNotPublic = errors.New("listens where other machines can connect")
+
+// checkPublic refuses an exposed forward not marked Public.
+func (f Forward) checkPublic() error {
+	if f.Exposed() && !f.Public {
+		where := "this machine's network"
+		if f.Kind == "R" {
+			where = "the server's network"
+		}
+		return fmt.Errorf("%s %w (bind address %s, open to %s); add -public if that is what you want", f, ErrNotPublic, f.BindAddr, where)
+	}
+	return nil
 }
 
 // Spec is the forward in ssh's syntax, the argument of -L, -R or -D.
