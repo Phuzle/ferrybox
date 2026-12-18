@@ -115,6 +115,9 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
+	// AWS tools and ~/.aws/config.
+	awsDoctor(ctx, add)
+
 	// Service.
 	svc, err := serviceState(ctx, ws)
 	switch {

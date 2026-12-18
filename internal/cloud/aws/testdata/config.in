@@ -1,0 +1,39 @@
+# My AWS config. Keep this comment.
+; and this one
+
+[default]
+region = eu-west-1
+output=json
+cli_pager =
+
+[profile dev]   
+region = us-east-1
+sso_session = corp
+sso_account_id = 111111111111
+sso_role_name = Developer
+# a comment inside a section
+s3 =
+    max_concurrent_requests = 20
+    signature_version = s3v4
+some_future_key = keep me exactly   
+
+[sso-session corp]
+sso_start_url = https://example.awsapps.com/start
+sso_region = eu-west-1
+sso_registration_scopes = sso:account:access
+
+# about the next profile
+[profile   ops]
+role_arn = arn:aws:iam::222222222222:role/Ops
+source_profile = dev
+Region: ap-south-1
+
+# managed by ferrybox
+[profile old]
+region = us-west-2
+
+[services local]
+s3 =
+  endpoint_url = http://localhost:4566
+[plugins]
+cli_legacy_plugin_path = /opt/x

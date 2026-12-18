@@ -52,6 +52,7 @@ var commands = []command{
 	{"ssh", "connect to a host: like ssh, plus containers, login commands and terminal apps", runSSH},
 	{"hosts", "list and edit SSH hosts", runHosts},
 	{"knownhosts", "list, check and remove known_hosts entries", runKnownHosts},
+	{"aws", "AWS profiles and tools: ~/.aws/config, aws, session-manager-plugin, kubectl", runAWS},
 	{"drop", "copy files to a host's drop folder", runDrop},
 	{"prompts", "answer the password and host key questions held by the daemon", runPrompts},
 	{"password", "set the dashboard password", runPassword},

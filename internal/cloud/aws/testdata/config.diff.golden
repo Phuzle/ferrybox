@@ -1,0 +1,37 @@
+  [default]
+  region = eu-west-1
+- output=json
++ output=text
+  cli_pager =
+  
+  [profile dev]   
+- region = us-east-1
++ region = eu-central-1
+  sso_session = corp
+  sso_account_id = 111111111111
+...
+      signature_version = s3v4
+  some_future_key = keep me exactly   
++ duration_seconds = 3600
+  
+  [sso-session corp]
+...
+  role_arn = arn:aws:iam::222222222222:role/Ops
+  source_profile = dev
+- Region: ap-south-1
+- 
+- # managed by ferrybox
+- [profile old]
+- region = us-west-2
++ Region: us-east-2
+  
+  [services local]
+- s3 =
+-   endpoint_url = http://localhost:4566
+  [plugins]
+  cli_legacy_plugin_path = /opt/x
++ 
++ # managed by ferrybox
++ [sso-session ferry]
++ sso_region = eu-west-1
++ sso_start_url = https://fake.awsapps.com/start

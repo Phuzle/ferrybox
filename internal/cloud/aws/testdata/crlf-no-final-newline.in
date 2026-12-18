@@ -1,0 +1,6 @@
+[profile crlf]
+region = x
+
+# c
+[default]
+region = y

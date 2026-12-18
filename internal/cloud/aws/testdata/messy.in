@@ -1,0 +1,7 @@
+stray = before any section
+[profile a]
+region = x
+just some words
+[profile a]
+region = y
+[profile]
