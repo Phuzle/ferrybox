@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -39,11 +40,18 @@ type Config struct {
 	// be a non-loopback address, for a daemon that apps push to over the
 	// network (clients still require HTTPS there, e.g. through a tunnel).
 	PushAddr string `json:"push_addr"`
+	// Terminal is the app SSH connections open in (ferrybox ssh -open, the
+	// dashboard, the menu bar): one of Terminals ("" is "terminal").
+	Terminal string `json:"terminal"`
 }
+
+// Terminals are the values of the terminal setting: macOS Terminal,
+// iTerm2, Ghostty, Warp, or print (print the command instead).
+var Terminals = []string{"terminal", "iterm2", "ghostty", "warp", "print"}
 
 // DefaultConfig is written to config.json the first time the daemon runs.
 func DefaultConfig() Config {
-	return Config{HTTPAddr: DefaultHTTPAddr, AllowedHosts: []string{}, LogLevel: "info", PushAddr: DefaultPushAddr}
+	return Config{HTTPAddr: DefaultHTTPAddr, AllowedHosts: []string{}, LogLevel: "info", PushAddr: DefaultPushAddr, Terminal: "terminal"}
 }
 
 // hostRE is a DNS name: dot-separated labels of letters, digits and inner
@@ -108,6 +116,9 @@ func (c Config) Validate() error {
 	}
 	if _, port, err := net.SplitHostPort(c.PushAddr); err != nil || port == "" {
 		return fmt.Errorf("push_addr: %q is not host:port", c.PushAddr)
+	}
+	if c.Terminal != "" && !slices.Contains(Terminals, c.Terminal) {
+		return fmt.Errorf("terminal: %q is not one of %s", c.Terminal, strings.Join(Terminals, ", "))
 	}
 	return nil
 }

@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -28,6 +29,8 @@ var hostsCommands = []command{
 	{"edit", "change one of ferrybox's hosts, or any host's group or container", hostsEdit},
 	{"rm", "remove ferrybox's hosts (asks first)", hostsRemove},
 	{"check", "log in to a host with ssh (no prompts) to see whether keys and host key work", hostsCheck},
+	{"login", "commands and environment variables to run on login, per host or group", hostsLogin},
+	{"keepalive", "switch keep-alive on or off for ferrybox's hosts", hostsKeepAlive},
 	{"move", "move a host from your ~/.ssh/config into ferrybox's file (asks first)", hostsMove},
 	{"link", "add the Include line for ferrybox's file to ~/.ssh/config (asks first)", hostsLink},
 	{"unlink", "remove that Include line again (asks first)", hostsUnlink},
@@ -384,7 +387,7 @@ type hostFlags struct {
 	hostname, user, jump       string
 	port                       int
 	identities, options, unset listFlag
-	group, container           string
+	group, container, key      string
 	agent                      bool
 }
 
@@ -403,6 +406,7 @@ func newHostFlags(name string, stderr io.Writer, edit bool) *hostFlags {
 	f.fs.Var(&f.options, "o", `any other ssh_config `+"`option`"+`, as "Keyword value"; repeat for more`)
 	f.fs.StringVar(&f.group, "group", "", "put the host in this `group` (made if new)")
 	f.fs.StringVar(&f.container, "container", "", "a Docker `container` to open after logging in")
+	f.fs.StringVar(&f.key, "key", "", "log in with this ferrybox `key` only (IdentityFile its .pub, IdentitiesOnly yes, through the agent)")
 	agentHelp := "point ssh at the ferrybox agent for this host (IdentityAgent)"
 	if edit {
 		f.fs.Var(&f.unset, "unset", "remove an ssh_config `keyword` from the host; repeat for more")
@@ -429,6 +433,9 @@ func (f *hostFlags) changes() (set []sshm.Option, unset []string, meta bool, err
 			return nil, nil, false, fmt.Errorf("-port %d: use 1 to 65535", f.port)
 		}
 		add("Port", strconv.Itoa(f.port))
+	}
+	if given["key"] && len(f.identities) > 0 {
+		return nil, nil, false, errors.New("give -key or -i, not both")
 	}
 	for _, i := range f.identities {
 		add("IdentityFile", i)
@@ -488,7 +495,7 @@ func saveMeta(ctx context.Context, name string, f *hostFlags) error {
 
 func hostsAdd(args []string, stdout, stderr io.Writer) int {
 	f := newHostFlags("add", stderr, false)
-	hostsUsage(f.fs, stderr, "add name [-hostname address] [-user user] [-port n] [-i file]... [-jump hosts] [-o 'Keyword value']... [-group g] [-container c] [-agent=false]")
+	hostsUsage(f.fs, stderr, "add name [-hostname address] [-user user] [-port n] [-i file]... [-key name] [-jump hosts] [-o 'Keyword value']... [-group g] [-container c] [-agent=false]")
 	pos, code, ok := parseAnyOrder(f.fs, args)
 	if !ok {
 		return code
@@ -508,6 +515,13 @@ func hostsAdd(args []string, stdout, stderr io.Writer) int {
 			return hostsFail(stderr, "add", err)
 		}
 		set = append(set, o)
+	}
+	if f.key != "" {
+		o, err := hostKeyOptions(f.key, f.agent)
+		if err != nil {
+			return hostsFail(stderr, "add", err)
+		}
+		set = append(set, o...)
 	}
 	c, err := loadSSH()
 	if err != nil {
@@ -543,7 +557,7 @@ func hostsAdd(args []string, stdout, stderr io.Writer) int {
 
 func hostsEdit(args []string, stdout, stderr io.Writer) int {
 	f := newHostFlags("edit", stderr, true)
-	hostsUsage(f.fs, stderr, "edit name [-hostname address] [-user user] [-port n] [-i file]... [-jump hosts] [-o 'Keyword value']... [-unset Keyword]... [-group g] [-container c] [-agent[=false]]")
+	hostsUsage(f.fs, stderr, "edit name [-hostname address] [-user user] [-port n] [-i file]... [-key name] [-jump hosts] [-o 'Keyword value']... [-unset Keyword]... [-group g] [-container c] [-agent[=false]]")
 	pos, code, ok := parseAnyOrder(f.fs, args)
 	if !ok {
 		return code
@@ -557,12 +571,20 @@ func hostsEdit(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return hostsFail(stderr, "edit", err)
 	}
-	if f.agentWanted() {
+	agentOff := slices.Contains(unset, "IdentityAgent")
+	if f.agentWanted() || (f.key != "" && !agentOff) {
 		o, err := agentOption()
 		if err != nil {
 			return hostsFail(stderr, "edit", err)
 		}
 		set = append(set, o)
+	}
+	if f.key != "" {
+		o, err := hostKeyOptions(f.key, !agentOff)
+		if err != nil {
+			return hostsFail(stderr, "edit", err)
+		}
+		set = append(set, o...)
 	}
 	if len(set) == 0 && len(unset) == 0 && !meta {
 		return hostsFail(stderr, "edit", errors.New("nothing to change; see ferrybox hosts edit -h"))
@@ -632,8 +654,10 @@ func hostsRemove(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx := context.Background()
 	if meta, closeFn, err := openMeta(ctx, false); err == nil && meta != nil {
+		logins := sshm.NewLoginStore(meta.DB)
 		for _, name := range names {
 			meta.Delete(ctx, name)
+			logins.DeleteHost(ctx, name)
 		}
 		closeFn()
 	}

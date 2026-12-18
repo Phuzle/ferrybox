@@ -42,7 +42,7 @@ var commands = []command{
 	{"keys", "generate, import, list and install SSH keys", runKeys},
 	{"agent", "print the lines that point ssh at the ferrybox agent", runAgent},
 	{"tenants", "add and list the apps that push backups, and their tokens", runTenants},
-	{"ssh", "connect to a host through the ferrybox agent", stub("ssh")},
+	{"ssh", "connect to a host: like ssh, plus containers, login commands and terminal apps", runSSH},
 	{"hosts", "list and edit SSH hosts", runHosts},
 	{"version", "print the version", runVersion},
 }
