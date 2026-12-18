@@ -1,7 +1,12 @@
 package main
 
 import (
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -245,5 +250,60 @@ func TestKeysImportEncryptedNeedsPassphrase(t *testing.T) {
 	mustRun(t, "keys", "import", "-passphrase-file", "-", path)
 	if out := mustRun(t, "keys", "show", "enc"); !strings.Contains(out, "yes (kept in the store)") {
 		t.Errorf("show enc:\n%s", out)
+	}
+}
+
+func TestKeysReviewFixes(t *testing.T) {
+	keysEnv(t)
+
+	// A store that is not encrypted at rest is pointed out on new and import.
+	plain, err := store.NewFile(filepath.Join(t.TempDir(), "secrets"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	openSecrets = func(string) (store.Store, error) { return plain, nil }
+	code, _, errOut := runCLI("keys", "new", "k1")
+	if code != exitOK || !strings.Contains(errOut, "warning: secrets are stored unencrypted") {
+		t.Errorf("new on the file store: exit %d, stderr %q", code, errOut)
+	}
+
+	// Export refuses the terminal unless -o is given.
+	old := stdoutIsTTY
+	t.Cleanup(func() { stdoutIsTTY = old })
+	stdoutIsTTY = func(io.Writer) bool { return true }
+	code, out, errOut := runCLI("keys", "export", "-y", "k1")
+	if code != exitError || out != "" || !strings.Contains(errOut, "terminal") {
+		t.Errorf("export to a terminal: exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	mustRun(t, "keys", "export", "-y", "-o", filepath.Join(t.TempDir(), "k1"), "k1")
+	stdoutIsTTY = old
+
+	// RSA 2048 imports with a warning.
+	k, _ := rsa.GenerateKey(rand.Reader, 2048)
+	p := filepath.Join(t.TempDir(), "rsa2048")
+	os.WriteFile(p, pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(k)}), 0o600)
+	if code, _, errOut := runCLI("keys", "import", p); code != exitOK || !strings.Contains(errOut, "RSA 2048") {
+		t.Errorf("import RSA 2048: exit %d, stderr %q", code, errOut)
+	}
+}
+
+func TestReadPassphraseFile(t *testing.T) {
+	keysEnv(t)
+	setStdin("first line\r\nsecond\n")
+	got, err := readPassphraseFile("-")
+	if err != nil || string(got) != "first line" {
+		t.Errorf("got %q, %v", got, err)
+	}
+	setStdin(strings.Repeat("x", maxPassphrase+1))
+	if _, err := readPassphraseFile("-"); err == nil {
+		t.Error("over-long passphrase accepted")
+	}
+	setStdin("\n")
+	if _, err := readPassphraseFile("-"); err == nil {
+		t.Error("empty passphrase accepted")
+	}
+	setStdin("no newline")
+	if got, err := readPassphraseFile("-"); err != nil || string(got) != "no newline" {
+		t.Errorf("no newline: %q, %v", got, err)
 	}
 }

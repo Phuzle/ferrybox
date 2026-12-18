@@ -60,15 +60,22 @@ type Key struct {
 	Hosts []string `json:"hosts"`
 }
 
+// RSA sizes: ferrybox refuses RSA keys under RSAMinBits and warns under
+// RSAWarnBits (it only generates 3072 and 4096).
+const (
+	RSAMinBits  = 2048
+	RSAWarnBits = 3072
+)
+
 // Errors returned by this package. Match them with errors.Is.
 var (
-	ErrNotFound          = errors.New("keys: no such key")
-	ErrAmbiguous         = errors.New("keys: more than one key matches")
-	ErrExists            = errors.New("keys: key already exists")
-	ErrNameTaken         = errors.New("keys: name already in use")
-	ErrPassphraseNeeded  = errors.New("keys: the private key is passphrase protected")
-	ErrWrongPassphrase   = errors.New("keys: wrong passphrase")
-	ErrUnsupported       = errors.New("keys: unsupported key")
-	ErrNoPrivateKey      = errors.New("keys: no private key held for this key")
-	ErrSecurityKeyExport = errors.New("keys: a security key's private key cannot be exported")
+	ErrNotFound         = errors.New("keys: no such key")
+	ErrAmbiguous        = errors.New("keys: more than one key matches")
+	ErrExists           = errors.New("keys: key already exists")
+	ErrNameTaken        = errors.New("keys: name already in use")
+	ErrPassphraseNeeded = errors.New("keys: the private key is passphrase protected")
+	ErrWrongPassphrase  = errors.New("keys: wrong passphrase")
+	ErrUnsupported      = errors.New("keys: unsupported key")
+	ErrNoPrivateKey     = errors.New("keys: no private key held for this key")
+	ErrWeakKey          = errors.New("keys: key too weak")
 )

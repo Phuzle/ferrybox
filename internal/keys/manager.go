@@ -121,6 +121,7 @@ func (m *Manager) New(ctx context.Context, req NewRequest) (Key, error) {
 		return Key{}, err
 	}
 	k.Encrypted = len(req.Passphrase) > 0
+	defer store.Wipe(g.PEM)
 	return m.save(k, g.PEM, req.Passphrase)
 }
 
@@ -137,7 +138,7 @@ type ImportRequest struct {
 // its passphrase; a .pub on its own is recorded as a public key only
 // (Location PublicOnly pointing at that file), useful to install on servers.
 func (m *Manager) Import(ctx context.Context, req ImportRequest) (Key, error) {
-	data, err := os.ReadFile(req.Path)
+	data, err := readKeyFile(req.Path)
 	if err != nil {
 		return Key{}, fmt.Errorf("keys: import: %w", err)
 	}
@@ -166,7 +167,7 @@ func (m *Manager) Import(ctx context.Context, req ImportRequest) (Key, error) {
 	// encrypted PEM key that cannot be read otherwise.
 	var sibPub ssh.PublicKey
 	var sibComment string
-	if pdata, err := os.ReadFile(req.Path + ".pub"); err == nil {
+	if pdata, err := readKeyFile(req.Path + ".pub"); err == nil {
 		sibPub, sibComment, _ = ParsePublic(pdata)
 	}
 
@@ -209,6 +210,9 @@ func (m *Manager) newKey(pub ssh.PublicKey, name, comment string, loc Location) 
 	info, err := Describe(pub)
 	if err != nil {
 		return Key{}, err
+	}
+	if info.Type == RSA && info.Bits < RSAMinBits {
+		return Key{}, fmt.Errorf("%w: RSA %d (ferrybox needs %d bits or more; make an Ed25519 key instead)", ErrWeakKey, info.Bits, RSAMinBits)
 	}
 	if old, err := m.Repo.Get(info.ID); err == nil {
 		return Key{}, fmt.Errorf("%w: this key is already in ferrybox as %q", ErrExists, old.Name)
@@ -275,7 +279,7 @@ func (m *Manager) writeKeyFile(k Key, private []byte) (string, error) {
 		werr = cerr
 	}
 	if werr == nil {
-		werr = os.WriteFile(path+".pub", []byte(k.PublicKey+"\n"), 0o644)
+		werr = writeNew(path+".pub", []byte(k.PublicKey+"\n"), 0o644)
 	}
 	if werr != nil {
 		os.Remove(path)
@@ -464,9 +468,13 @@ func (m *Manager) Signer(k Key) (ssh.Signer, error) {
 	return ssh.NewSignerFromSigner(p.Key)
 }
 
-// Remove deletes the key from ferrybox: its metadata, the private key and
-// passphrase in the store, and its file under FileDir if it has one. Files
+// Remove deletes the key from ferrybox: the private key and passphrase in
+// the store, its file under FileDir if it has one, then its metadata. Files
 // a key was imported from are never touched.
+//
+// The secrets go first on purpose: if a step fails, the key is still listed
+// and `ferrybox keys rm` can be run again (missing secrets are skipped),
+// rather than leaving a secret in the store that nothing lists.
 func (m *Manager) Remove(k Key) error {
 	for _, id := range []string{privateID(k.ID), passphraseID(k.ID)} {
 		if err := m.Store.Delete(id); err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -481,6 +489,49 @@ func (m *Manager) Remove(k Key) error {
 		}
 	}
 	return m.Repo.Delete(k.ID)
+}
+
+// readKeyFile reads a key file: a regular file (after following links, so
+// no FIFOs or devices) of at most store.MaxSecretSize bytes.
+func readKeyFile(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	if st.Size() > store.MaxSecretSize {
+		return nil, fmt.Errorf("%s is too large for a key (%d bytes)", path, st.Size())
+	}
+	data, err := io.ReadAll(io.LimitReader(f, store.MaxSecretSize+1))
+	if err != nil {
+		store.Wipe(data)
+		return nil, err
+	}
+	if len(data) > store.MaxSecretSize {
+		store.Wipe(data)
+		return nil, fmt.Errorf("%s is too large for a key", path)
+	}
+	return data, nil
+}
+
+// writeNew writes a new file, refusing to replace one that exists.
+func writeNew(path string, data []byte, perm os.FileMode) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+	if err != nil {
+		return err
+	}
+	_, werr := f.Write(data)
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	return werr
 }
 
 func firstPub(keys ...ssh.PublicKey) ssh.PublicKey {

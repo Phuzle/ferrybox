@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -35,15 +36,16 @@ var keysCommands = []command{
 }
 
 // Seams for tests: where prompts are read from, how passphrases are read
-// without echo, and how the secret store is opened. FERRYBOX_SECRET_STORE
-// (keychain or file) overrides the backend until config.json has a setting.
+// without echo, and how the secret store is opened.
 var (
 	keysStdin    io.Reader = os.Stdin
 	stdinIsTTY             = func() bool { return terminal.IsTerminal(int(os.Stdin.Fd())) }
 	readPassword           = func() ([]byte, error) { return terminal.ReadPassword(int(os.Stdin.Fd())) }
-	openSecrets            = func(workspace string) (store.Store, error) {
-		return store.Open(store.Options{Backend: os.Getenv("FERRYBOX_SECRET_STORE"), Dir: filepath.Join(workspace, "secrets")})
+	stdoutIsTTY            = func(w io.Writer) bool {
+		f, ok := w.(*os.File)
+		return ok && terminal.IsTerminal(int(f.Fd()))
 	}
+	openSecrets = keys.OpenStore
 )
 
 // keysWorkspace is the -workspace flag of `ferrybox keys`.
@@ -56,10 +58,6 @@ func openKeys(ctx context.Context) (*keys.Manager, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil, nil, err
-	}
 	d, err := db.Open(ctx, ws.Dir)
 	if err != nil {
 		return nil, nil, err
@@ -69,7 +67,12 @@ func openKeys(ctx context.Context) (*keys.Manager, func(), error) {
 		d.Close()
 		return nil, nil, err
 	}
-	return keys.NewManager(st, keys.NewSQLRepo(d.DB), home), func() { d.Close() }, nil
+	m, err := keys.OpenManager(st, d.DB)
+	if err != nil {
+		d.Close()
+		return nil, nil, err
+	}
+	return m, func() { d.Close() }, nil
 }
 
 func runKeys(args []string, stdout, stderr io.Writer) int {
@@ -152,6 +155,11 @@ func (p *passphraseFlags) get(stderr io.Writer, confirm bool) ([]byte, error) {
 	return nil, nil
 }
 
+// maxPassphrase bounds a passphrase read from a file or stdin.
+const maxPassphrase = 1024
+
+// readPassphraseFile returns the first line of path ("-" for stdin). It reads
+// byte by byte, so no buffer keeps a copy, and wipes what it read.
 func readPassphraseFile(path string) ([]byte, error) {
 	var r io.Reader
 	if path == "-" {
@@ -164,15 +172,34 @@ func readPassphraseFile(path string) ([]byte, error) {
 		defer f.Close()
 		r = f
 	}
-	line, err := bufio.NewReader(r).ReadBytes('\n')
-	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, err
+	buf := make([]byte, 0, maxPassphrase)
+	one := make([]byte, 1)
+	for {
+		n, err := r.Read(one)
+		if n == 1 {
+			if one[0] == '\n' {
+				break
+			}
+			if len(buf) == maxPassphrase {
+				store.Wipe(buf[:cap(buf)])
+				return nil, fmt.Errorf("the passphrase is longer than %d bytes", maxPassphrase)
+			}
+			buf = append(buf, one[0])
+		}
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			store.Wipe(buf[:cap(buf)])
+			return nil, err
+		}
 	}
-	line = []byte(strings.TrimRight(string(line), "\r\n"))
-	if len(line) == 0 {
+	one[0] = 0
+	buf = bytes.TrimSuffix(buf, []byte("\r"))
+	if len(buf) == 0 {
 		return nil, errors.New("the passphrase file is empty")
 	}
-	return line, nil
+	return buf, nil
 }
 
 func promptPassphrase(stderr io.Writer, prompt string, confirm bool) ([]byte, error) {
@@ -183,6 +210,7 @@ func promptPassphrase(stderr io.Writer, prompt string, confirm bool) ([]byte, er
 	pass, err := readPassword()
 	fmt.Fprintln(stderr)
 	if err != nil {
+		store.Wipe(pass)
 		return nil, err
 	}
 	if len(pass) == 0 {
@@ -192,10 +220,13 @@ func promptPassphrase(stderr io.Writer, prompt string, confirm bool) ([]byte, er
 		fmt.Fprint(stderr, "Same passphrase again: ")
 		again, err := readPassword()
 		fmt.Fprintln(stderr)
-		if err != nil {
-			return nil, err
-		}
-		if string(again) != string(pass) {
+		same := err == nil && bytes.Equal(again, pass)
+		store.Wipe(again)
+		if !same {
+			store.Wipe(pass)
+			if err != nil {
+				return nil, err
+			}
 			return nil, errors.New("the passphrases do not match")
 		}
 	}
@@ -270,6 +301,7 @@ func keysNew(args []string, stdout, stderr io.Writer) int {
 			return keysFail(stderr, "new", err)
 		}
 		fmt.Fprintf(stderr, "Created %s key %q, %s.\n", describeType(k), k.Name, where(m, k))
+		warnKey(stderr, m, k)
 		fmt.Fprintln(stdout, k.Fingerprint)
 		fmt.Fprintln(stdout, k.PublicKey)
 		return exitOK
@@ -327,10 +359,25 @@ func keysImport(args []string, stdout, stderr io.Writer) int {
 				continue
 			}
 			fmt.Fprintf(stderr, "Imported %s as %q, %s. %s is unchanged.\n", describeType(k), k.Name, where(m, k), path)
+			warnKey(stderr, m, k)
 			fmt.Fprintln(stdout, k.Fingerprint, k.Name)
 		}
 		return code
 	})
+}
+
+// warnKey prints what the user should know about a key just added: a weak
+// RSA size, and a secret store that is not encrypted at rest.
+func warnKey(stderr io.Writer, m *keys.Manager, k keys.Key) {
+	if k.Type == keys.RSA && k.Bits < keys.RSAWarnBits {
+		fmt.Fprintf(stderr, "warning: %q is RSA %d; use %d bits or more, or Ed25519, for new keys.\n", k.Name, k.Bits, keys.RSAWarnBits)
+	}
+	if k.Location == keys.PublicOnly {
+		return
+	}
+	if w := store.Warning(m.Store); w != "" {
+		fmt.Fprintln(stderr, "warning: "+w)
+	}
 }
 
 func describeType(k keys.Key) string {
@@ -566,6 +613,9 @@ func keysExport(args []string, stdout, stderr io.Writer) int {
 		k, err := m.Resolve(ref)
 		if err != nil {
 			return keysFail(stderr, "export", err)
+		}
+		if *out == "" && stdoutIsTTY(stdout) {
+			return keysFail(stderr, "export", errors.New("refusing to print a private key on the terminal: use -o file, or redirect the output"))
 		}
 		dest := "standard output"
 		if *out != "" {
