@@ -557,3 +557,48 @@ func TestDashboardServed(t *testing.T) {
 		t.Error("the socket serves /")
 	}
 }
+
+// streamService serves a response that lasts until the daemon's Closing.
+type streamService struct{ closing <-chan struct{} }
+
+func (s *streamService) Name() string { return "stream" }
+func (s *streamService) Start(_ context.Context, h Host) (func(context.Context) error, error) {
+	s.closing = h.(interface{ Closing() <-chan struct{} }).Closing()
+	return nil, nil
+}
+func (s *streamService) Routes() []api.Route {
+	return []api.Route{{Pattern: "GET /v1/stream", Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(200)
+		http.NewResponseController(w).Flush()
+		select {
+		case <-s.closing:
+		case <-r.Context().Done():
+		}
+	})}}
+}
+
+// Closing lets long-lived responses end, so Shutdown does not wait them out.
+func TestClosingEndsStreams(t *testing.T) {
+	d, err := Start(context.Background(), Options{Workspace: Workspace{Dir: shortTempDir(t)}, HTTPAddr: "127.0.0.1:0", Services: []Service{&streamService{}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hc := webtest.SignIn(t, d.DB().DB, d.HTTPAddr())
+	resp, err := hc.Get("http://" + d.HTTPAddr() + "/v1/stream")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	select {
+	case <-d.Closing():
+		t.Fatal("Closing closed before Shutdown")
+	default:
+	}
+	start := time.Now()
+	if err := d.Shutdown(context.Background()); err != nil {
+		t.Errorf("Shutdown: %v", err)
+	}
+	if took := time.Since(start); took > ShutdownTimeout/2 {
+		t.Errorf("Shutdown took %v with a stream open", took)
+	}
+}

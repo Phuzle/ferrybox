@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -13,12 +14,14 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/api"
+	"github.com/Phuzle/ferrybox/internal/notify"
 )
 
 func TestSplitJump(t *testing.T) {
@@ -350,5 +353,72 @@ func TestCheckSaysHello(t *testing.T) {
 	addr, _ = serve(t, "HTTP/1.1 400 Bad Request\r\n\r\n", false)
 	if h := hc.check(context.Background(), addr); h.State != Down || !strings.Contains(h.Error, "not as an SSH server") {
 		t.Errorf("http server: %+v", h)
+	}
+}
+
+// A host going down and coming back is posted; its first result is not.
+func TestHealthCheckerNotifies(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			io.WriteString(c, "SSH-2.0-fake\r\n")
+			c.Close()
+		}
+	}()
+	_, port, _ := net.SplitHostPort(ln.Addr().String())
+	p := tempHome(t)
+	write(t, p.UserConfig(), fmt.Sprintf("Host vps vps-alias\n  HostName 127.0.0.1\n  Port %s\nHost inner\n  ProxyJump vps\n", port))
+	var down atomic.Bool
+	var d net.Dialer
+	dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if down.Load() {
+			return nil, errors.New("connection refused")
+		}
+		return d.DialContext(ctx, network, addr)
+	}
+	host := fakeHost{slog.New(slog.DiscardHandler)}
+	w := &Watcher{Paths: p, Interval: 10 * time.Millisecond}
+	stopW, err := w.Start(context.Background(), host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	notes := &fakeNotifier{}
+	hc := &HealthChecker{Watcher: w, Interval: time.Hour, Dial: dial, Notify: notes}
+	stopH, err := hc.Start(context.Background(), host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stopH(context.Background()); stopW(context.Background()) })
+
+	waitHealth(t, hc, "vps", func(h Health) bool { return h.State == Up })
+	hc.CheckNow() // up again: no news
+	time.Sleep(100 * time.Millisecond)
+	down.Store(true)
+	hc.CheckNow()
+	waitHealth(t, hc, "vps", func(h Health) bool { return h.State == Down })
+	eventually(t, "a down event", func() bool { return len(notes.kinds()) == 1 })
+	down.Store(false)
+	hc.CheckNow()
+	waitHealth(t, hc, "vps", func(h Health) bool { return h.State == Up })
+	eventually(t, "an up event", func() bool { return len(notes.kinds()) == 2 })
+
+	notes.mu.Lock()
+	ev := slices.Clone(notes.events)
+	notes.mu.Unlock()
+	addr := "127.0.0.1:" + port
+	if ev[0].Kind != notify.HostDown || ev[0].Title != "ferrybox: vps, vps-alias is down" || ev[0].Key != "host:"+addr ||
+		!strings.Contains(ev[0].Body, "connection refused") || ev[0].Severity != notify.Error {
+		t.Errorf("down event %+v", ev[0])
+	}
+	if ev[1].Kind != notify.HostUp || ev[1].Key != ev[0].Key || !strings.Contains(ev[1].Title, "back up") {
+		t.Errorf("up event %+v", ev[1])
 	}
 }

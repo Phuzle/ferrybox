@@ -21,6 +21,7 @@ import (
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	"github.com/Phuzle/ferrybox/internal/keys"
 	"github.com/Phuzle/ferrybox/internal/keys/store"
+	"github.com/Phuzle/ferrybox/internal/notify"
 	"github.com/Phuzle/ferrybox/internal/setup"
 )
 
@@ -50,8 +51,9 @@ import (
 type Askpass struct {
 	// OpenStore opens the secret store; nil means keys.OpenStore.
 	OpenStore func(dir string) (store.Store, error)
-	// Notifier shows notifications; nil means Osascript.
-	Notifier Notifier
+	// Notify gets a notify.PromptWaiting event for each held prompt; nil
+	// means a desktop alert only (notify.AlertOnly).
+	Notify notify.Poster
 	// HoldFor is how long a prompt waits for the user; 0 means the
 	// hold_for setting in config.json.
 	HoldFor time.Duration
@@ -228,8 +230,8 @@ func (a *Askpass) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 		}
 		a.Executable = exe
 	}
-	if a.Notifier == nil {
-		a.Notifier = Osascript{}
+	if a.Notify == nil {
+		a.Notify = notify.AlertOnly{Alerter: notify.Desktop()}
 	}
 	if a.Settings == nil {
 		a.Settings = func(ctx context.Context, host string) (map[string]string, error) {
@@ -594,7 +596,7 @@ func (a *Askpass) Ask(sshPID int, direct bool, r AskRequest) (AskResponse, error
 		a.mu.Unlock()
 		// Information only (e.g. "touch your security key"): ssh does not
 		// wait for an answer. The server's text is not shown.
-		go a.notify(host, "ssh is waiting on you, e.g. to touch your security key.")
+		go a.notify(host, "touch:"+host, "ssh is waiting on you, e.g. to touch your security key.")
 		return AskResponse{Kind: kind, State: StateAnswered}, nil
 	}
 	target := promptTargetKey(text)
@@ -667,7 +669,7 @@ func (a *Askpass) Ask(sshPID int, direct bool, r AskRequest) (AskResponse, error
 	}
 	a.prompts[p.ID] = p
 	a.log.Info("askpass: holding a prompt", "id", p.ID, "host", host, "job", job, "kind", kind)
-	go a.notify(host, fmt.Sprintf("%s is waiting for you: %s Answer with: ferrybox prompts answer %s", orHost(host), describe(kind), p.ID))
+	go a.notify(host, "prompt:"+p.ID, fmt.Sprintf("%s is waiting for you: %s Answer with: ferrybox prompts answer %s", orHost(host), describe(kind), p.ID))
 	return AskResponse{ID: p.ID, Token: token, Kind: kind, State: StatePending}, nil
 }
 
@@ -692,11 +694,12 @@ func describe(k PromptKind) string {
 	return "an answer."
 }
 
-func (a *Askpass) notify(host, body string) {
+func (a *Askpass) notify(host, key, body string) {
 	a.mu.Lock()
-	ctx, n, log := a.ctx, a.Notifier, a.log
+	ctx, n, log := a.ctx, a.Notify, a.log
 	a.mu.Unlock()
-	if err := n.Notify(ctx, "ferrybox: "+orHost(host), body); err != nil {
+	e := notify.Event{Kind: notify.PromptWaiting, Severity: notify.Warning, Title: "ferrybox: " + orHost(host), Body: body, Key: key}
+	if err := n.Post(ctx, e); err != nil {
 		log.Warn("askpass: notification failed", "err", err)
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/Phuzle/ferrybox/internal/api"
 	"github.com/Phuzle/ferrybox/internal/daemon"
+	"github.com/Phuzle/ferrybox/internal/notify"
 )
 
 // State is a host's health.
@@ -117,6 +119,10 @@ type HealthChecker struct {
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
 	// SSH is the ssh binary for handshake checks (default "ssh").
 	SSH string
+	// Notify, when set, gets notify.HostDown and notify.HostUp when an
+	// address checked before changes between down and up (or slow). The
+	// first result of an address is not news.
+	Notify notify.Poster
 
 	log     *slog.Logger
 	meta    *MetaStore
@@ -227,8 +233,13 @@ func (hc *HealthChecker) round(ctx context.Context, c *Config) {
 				return
 			}
 			hc.mu.Lock()
+			prev, had := hc.results[addr]
 			hc.results[addr] = h // shown as soon as it is known
+			names := directHosts(hc.plan, addr)
 			hc.mu.Unlock()
+			if had {
+				hc.notifyChange(ctx, addr, names, prev, h)
+			}
 		}()
 	}
 	wg.Wait()
@@ -241,6 +252,41 @@ func (hc *HealthChecker) round(ctx context.Context, c *Config) {
 	}
 	hc.mu.Unlock()
 	hc.log.Debug("health round", "addresses", len(addrs))
+}
+
+// directHosts are the names of the hosts checked at addr itself, not
+// through a jump host, sorted.
+func directHosts(plan map[string]target, addr string) []string {
+	var out []string
+	for name, t := range plan {
+		if t.addr == addr && t.via == "" {
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// notifyChange posts a host going down or coming back.
+func (hc *HealthChecker) notifyChange(ctx context.Context, addr string, names []string, prev, h Health) {
+	if hc.Notify == nil || len(names) == 0 || prev.State == Unknown || h.State == Unknown || (prev.State == Down) == (h.State == Down) {
+		return
+	}
+	who := strings.Join(names, ", ")
+	e := notify.Event{Key: "host:" + addr, Link: "/ssh/hosts"}
+	if h.State == Down {
+		e.Kind, e.Severity, e.Title = notify.HostDown, notify.Error, "ferrybox: "+who+" is down"
+		e.Body = addr + " did not answer"
+		if h.Error != "" {
+			e.Body += ": " + h.Error
+		}
+	} else {
+		e.Kind, e.Severity, e.Title = notify.HostUp, notify.Success, "ferrybox: "+who+" is back up"
+		e.Body = addr + " answers again."
+	}
+	if err := hc.Notify.Post(ctx, e); err != nil {
+		hc.log.Warn("notification failed", "err", err)
+	}
 }
 
 // check visits addr once, the way a polite SSH client that changes its mind

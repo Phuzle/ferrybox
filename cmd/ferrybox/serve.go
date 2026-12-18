@@ -38,6 +38,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		Services: []daemon.Service{&keysagent.Service{}, &syncapi.Service{}, sshConfig, &sshm.HealthChecker{Watcher: sshConfig},
 			askpass, &sshm.Forwards{Askpass: askpass}},
 		Dashboard: ui.App()}
+	opts.Services = withNotifications(opts.Services)
 	if !*quiet {
 		opts.Stderr = stderr
 	}

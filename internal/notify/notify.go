@@ -1,0 +1,109 @@
+// Package notify is ferrybox's one notification service. Every event is kept
+// in the metadata database (the dashboard's bell, list and toasts, with read
+// and dismissed), and, per the user's settings for its kind, also shown as a
+// desktop alert: osascript's display notification on macOS, notify-send on
+// Linux. Events with the same dedupe key are folded together and alerts are
+// rate limited, so a flapping host does not flood the user.
+package notify
+
+import (
+	"context"
+	"fmt"
+	"strings"
+)
+
+// Kind says what an event is about. Settings are per kind.
+type Kind string
+
+// The kinds of v0.1 (plan 12a).
+const (
+	AWSSessionExpiring Kind = "aws.session.expiring"
+	AWSSessionExpired  Kind = "aws.session.expired"
+	HostDown           Kind = "host.down"
+	HostUp             Kind = "host.up"
+	PromptWaiting      Kind = "prompt.waiting" // a password or host-key question held for the user
+	KeyInstalled       Kind = "key.installed"
+	KeyInstallFailed   Kind = "key.install_failed"
+	ForwardDropped     Kind = "forward.dropped" // a saved forward or SSM tunnel went down
+	ForwardBack        Kind = "forward.back"
+)
+
+// Kinds lists every kind, in the order settings show them.
+var Kinds = []Kind{PromptWaiting, HostDown, HostUp, ForwardDropped, ForwardBack, AWSSessionExpiring,
+	AWSSessionExpired, KeyInstalled, KeyInstallFailed}
+
+// Severity is how much an event matters.
+type Severity string
+
+const (
+	Info    Severity = "info"
+	Success Severity = "success"
+	Warning Severity = "warning"
+	Error   Severity = "error"
+)
+
+// Mode is the setting for a kind.
+type Mode string
+
+const (
+	Off   Mode = "off"    // neither kept nor shown
+	InApp Mode = "in-app" // kept for the dashboard only
+	Alert Mode = "alert"  // kept, and shown as a desktop alert
+)
+
+// DefaultModes are the settings until the user changes them: what needs the
+// user, or went wrong, is an alert; good news is in-app only.
+var DefaultModes = map[Kind]Mode{
+	PromptWaiting: Alert, HostDown: Alert, HostUp: InApp, ForwardDropped: Alert, ForwardBack: InApp,
+	AWSSessionExpiring: Alert, AWSSessionExpired: Alert, KeyInstalled: InApp, KeyInstallFailed: Alert,
+}
+
+// Event is what a caller posts.
+type Event struct {
+	Kind     Kind
+	Severity Severity // "" means Info
+	Title    string
+	Body     string
+	// Link is a dashboard path to open, e.g. "/ssh/hosts/vps".
+	Link string
+	// Key folds events about one thing together, e.g. "host:vps": an event
+	// with the key of one not yet dismissed updates it instead of adding a
+	// row, and alerts for a key are rate limited. "" never folds.
+	Key string
+}
+
+// Poster takes events. *Service is one; so is AlertOnly.
+type Poster interface {
+	Post(ctx context.Context, e Event) error
+}
+
+// PostFunc makes a function a Poster.
+type PostFunc func(ctx context.Context, e Event) error
+
+func (f PostFunc) Post(ctx context.Context, e Event) error { return f(ctx, e) }
+
+// AlertOnly is a Poster that keeps nothing: it shows each event as a desktop
+// alert, for code running without the daemon's service.
+type AlertOnly struct{ Alerter Alerter }
+
+func (a AlertOnly) Post(ctx context.Context, e Event) error {
+	if a.Alerter == nil {
+		return nil
+	}
+	return a.Alerter.Alert(ctx, e.Title, e.Body)
+}
+
+func (e Event) check() error {
+	if e.Kind == "" || e.Title == "" {
+		return fmt.Errorf("notify: an event needs a kind and a title")
+	}
+	if strings.ContainsAny(string(e.Kind), " \t\n") {
+		return fmt.Errorf("notify: bad kind %q", e.Kind)
+	}
+	switch e.Severity {
+	case "", Info, Success, Warning, Error:
+	default:
+		return fmt.Errorf("notify: bad severity %q", e.Severity)
+	}
+	return nil
+}

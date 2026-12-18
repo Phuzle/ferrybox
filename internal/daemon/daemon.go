@@ -59,7 +59,8 @@ type Daemon struct {
 	prevLogOut   io.Writer
 	prevLogFlags int
 
-	errc         chan error // serve errors
+	errc         chan error    // serve errors
+	closing      chan struct{} // closed when Shutdown begins
 	shutdownOnce sync.Once
 	shutdownErr  error
 }
@@ -98,7 +99,8 @@ func Start(ctx context.Context, opts Options) (_ *Daemon, err error) {
 		return nil, err
 	}
 
-	d := &Daemon{ws: ws, version: opts.Version, commit: opts.Commit, started: time.Now(), errc: make(chan error, 2)}
+	d := &Daemon{ws: ws, version: opts.Version, commit: opts.Commit, started: time.Now(), errc: make(chan error, 2),
+		closing: make(chan struct{})}
 	// Undo whatever was set up if a later step fails.
 	defer func() {
 		if err != nil {
@@ -215,6 +217,12 @@ func (d *Daemon) DB() *db.DB { return d.db }
 // Logger is the daemon's logger.
 func (d *Daemon) Logger() *slog.Logger { return d.log }
 
+// Closing is closed when Shutdown begins, before it waits for requests in
+// flight: long-lived responses (event streams) end on it, so they do not
+// hold the shutdown up. Services find it with an interface check on their
+// Host, as test hosts may not have it.
+func (d *Daemon) Closing() <-chan struct{} { return d.closing }
+
 // Status implements api.Backend.
 func (d *Daemon) Status(ctx context.Context) (api.Status, error) {
 	schema, err := d.db.Applied(ctx)
@@ -239,6 +247,7 @@ func (d *Daemon) Status(ctx context.Context) (api.Status, error) {
 // more than once.
 func (d *Daemon) Shutdown(ctx context.Context) error {
 	d.shutdownOnce.Do(func() {
+		close(d.closing)
 		var errs []error
 		for _, srv := range []*http.Server{d.sockSrv, d.httpSrv} {
 			if err := srv.Shutdown(ctx); err != nil {

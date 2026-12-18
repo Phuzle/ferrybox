@@ -21,6 +21,7 @@ import (
 	"github.com/Phuzle/ferrybox/internal/api"
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	"github.com/Phuzle/ferrybox/internal/db"
+	"github.com/Phuzle/ferrybox/internal/notify"
 	"github.com/Phuzle/ferrybox/internal/web/webtest"
 )
 
@@ -64,6 +65,11 @@ func fakeForwardSSH(args []string) int {
 	switch os.Getenv("FB_FAKE_SSH_MODE") {
 	case "silent": // never logs in (a slow handshake)
 		select {}
+	case "drop": // logs in, then the connection drops after a moment
+		fmt.Fprintf(os.Stderr, "Authenticated to %s ([127.0.0.1]:22) using \"publickey\".\n", host)
+		time.Sleep(150 * time.Millisecond)
+		fmt.Fprintln(os.Stderr, "Connection to "+host+" closed by remote host.")
+		return 255
 	case "stubborn": // ignores SIGTERM
 		signal.Ignore(syscall.SIGTERM)
 	case "askpass": // asks for a password with SSH_ASKPASS; "pw" logs in
@@ -321,8 +327,16 @@ func TestForwardsSupervisor(t *testing.T) {
 	t.Setenv("FB_FAKE_SSH_MODE", "ok")
 	var network atomic.Value
 	network.Store("wifi-1")
+	notes := &fakeNotifier{}
 	svc := &Forwards{SSH: os.Args[0], MinBackoff: 50 * time.Millisecond, MaxBackoff: 400 * time.Millisecond,
-		NetInterval: 20 * time.Millisecond, Network: func() string { return network.Load().(string) }}
+		NetInterval: 20 * time.Millisecond, Network: func() string { return network.Load().(string) }, Notify: notes}
+	// Restarts on purpose (network change, off, remove) and a busy port
+	// are not drops.
+	defer func() {
+		if k := notes.kinds(); len(k) != 0 {
+			t.Errorf("notifications without a drop: %v", k)
+		}
+	}()
 	c := forwardsDaemon(t, svc)
 	ctx := context.Background()
 
@@ -426,6 +440,37 @@ func waitPortFree(t *testing.T, port int) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatalf("port %d was not freed", port)
+}
+
+// A connected forward that drops posts ForwardDropped, and ForwardBack when
+// it connects again: one of each per drop.
+func TestForwardsNotifyDrops(t *testing.T) {
+	t.Setenv("FB_FAKE_SSH", "1")
+	t.Setenv("FB_FAKE_SSH_MODE", "drop")
+	notes := &fakeNotifier{}
+	svc := &Forwards{SSH: os.Args[0], MinBackoff: 20 * time.Millisecond, MaxBackoff: 40 * time.Millisecond, Notify: notes}
+	c := forwardsDaemon(t, svc)
+	var added AddForwardResponse
+	if err := c.Do(context.Background(), http.MethodPost, "/v1/forwards", AddForwardRequest{Host: "web", Kind: "R", Spec: "9000:localhost:80"}, &added); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "two drops", func() bool { return len(notes.kinds()) >= 3 })
+	k := notes.kinds()
+	for i, kind := range k {
+		want := notify.ForwardDropped
+		if i%2 == 1 {
+			want = notify.ForwardBack
+		}
+		if kind != want {
+			t.Fatalf("kinds %v: not drop, back, drop…", k)
+		}
+	}
+	notes.mu.Lock()
+	e := notes.events[0]
+	notes.mu.Unlock()
+	if e.Key != fmt.Sprintf("forward:%d", added.Forward.ID) || !strings.Contains(e.Title, "web") || !strings.Contains(e.Body, "closed by remote host") {
+		t.Errorf("drop event %+v", e)
+	}
 }
 
 func TestForwardsBackoff(t *testing.T) {

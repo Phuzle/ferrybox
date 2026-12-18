@@ -1,0 +1,25 @@
+package main
+
+import (
+	"github.com/Phuzle/ferrybox/internal/daemon"
+	"github.com/Phuzle/ferrybox/internal/notify"
+	"github.com/Phuzle/ferrybox/internal/sshm"
+)
+
+// withNotifications puts the notification service first in services, so it
+// starts before (and stops after) the services that post to it, and hands
+// it to each of them. A new service that posts gets a case here.
+func withNotifications(services []daemon.Service) []daemon.Service {
+	n := &notify.Service{}
+	for _, s := range services {
+		switch s := s.(type) {
+		case *sshm.Askpass:
+			s.Notify = n
+		case *sshm.HealthChecker:
+			s.Notify = n
+		case *sshm.Forwards:
+			s.Notify = n
+		}
+	}
+	return append([]daemon.Service{n}, services...)
+}

@@ -10,12 +10,14 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/daemon"
+	"github.com/Phuzle/ferrybox/internal/notify"
 )
 
 // Forward states, as ForwardStatus.State shows them.
@@ -87,6 +89,10 @@ type Forwards struct {
 	// to the user instead of failing them: ssh runs without BatchMode and
 	// with Askpass.Env.
 	Askpass *Askpass
+	// Notify, when set, gets notify.ForwardDropped when a connected forward
+	// goes down (not when it is restarted on purpose) and
+	// notify.ForwardBack when it connects again.
+	Notify notify.Poster
 
 	starting chan struct{} // MaxStarting slots
 
@@ -438,8 +444,9 @@ type runner struct {
 	done   chan struct{} // closed when loop returns
 	prev   chan struct{} // the previous runner of this forward, if any
 
-	mu sync.Mutex
-	st ForwardStatus
+	mu      sync.Mutex
+	st      ForwardStatus
+	dropped bool // a drop was posted and no "back" yet
 }
 
 func newRunner(f Forward) *runner {
@@ -456,6 +463,32 @@ func (r *runner) set(fn func(st *ForwardStatus)) {
 	r.mu.Lock()
 	fn(&r.st)
 	r.mu.Unlock()
+}
+
+// post sends a drop (once until the forward is back) or a "back" (only
+// after a drop) to s.Notify.
+func (r *runner) post(ctx context.Context, s *Forwards, log *slog.Logger, kind notify.Kind, err error) {
+	if s.Notify == nil {
+		return
+	}
+	r.mu.Lock()
+	send := (kind == notify.ForwardDropped) != r.dropped
+	r.dropped = kind == notify.ForwardDropped
+	r.mu.Unlock()
+	if !send {
+		return
+	}
+	e := notify.Event{Kind: kind, Key: "forward:" + strconv.FormatInt(r.f.ID, 10), Link: "/ssh/forwards"}
+	if kind == notify.ForwardDropped {
+		e.Severity, e.Title = notify.Warning, "ferrybox: forward to "+r.f.Host+" dropped"
+		e.Body = r.f.String() + ": " + err.Error() + ". ferrybox keeps trying."
+	} else {
+		e.Severity, e.Title = notify.Success, "ferrybox: forward to "+r.f.Host+" is back"
+		e.Body = r.f.String()
+	}
+	if err := s.Notify.Post(context.WithoutCancel(ctx), e); err != nil {
+		log.Warn("notification failed", "err", err)
+	}
 }
 
 func (r *runner) stop() {
@@ -526,6 +559,9 @@ func (r *runner) loop(parent context.Context, s *Forwards) {
 		})
 		if !kicked {
 			log.Warn("forward stopped", "err", err, "retry_in", wait.Round(time.Millisecond))
+			if connectedFor > 0 {
+				r.post(ctx, s, log, notify.ForwardDropped, err)
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -687,6 +723,7 @@ func (r *runner) runOnce(ctx context.Context, s *Forwards, log *slog.Logger) (co
 			st.State, st.Since, st.NextTry = StateConnected, connectedAt.UTC().Format(time.RFC3339), ""
 		})
 		log.Info("forward connected")
+		r.post(ctx, s, log, notify.ForwardBack, nil)
 	}
 	out := &stderrLines{onAuth: markConnected}
 	cmd := exec.Command(s.SSH, s.sshArgsFor(r.f, fork)...)

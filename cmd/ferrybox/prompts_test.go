@@ -20,6 +20,7 @@ import (
 	"github.com/Phuzle/ferrybox/internal/db"
 	"github.com/Phuzle/ferrybox/internal/keys"
 	"github.com/Phuzle/ferrybox/internal/keys/store"
+	"github.com/Phuzle/ferrybox/internal/notify"
 	"github.com/Phuzle/ferrybox/internal/sshm"
 )
 
@@ -28,7 +29,11 @@ type recNotifier struct {
 	sent []string
 }
 
-func (n *recNotifier) Notify(_ context.Context, title, body string) error {
+func (n *recNotifier) Post(ctx context.Context, e notify.Event) error {
+	return n.Alert(ctx, e.Title, e.Body)
+}
+
+func (n *recNotifier) Alert(_ context.Context, title, body string) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.sent = append(n.sent, title+": "+body)
@@ -63,7 +68,7 @@ func promptsEnv(t *testing.T) (a *sshm.Askpass, secrets store.Store, ws string) 
 	t.Cleanup(func() { os.RemoveAll(ws) })
 	t.Setenv("FERRYBOX_WORKSPACE", ws)
 	a = &sshm.Askpass{
-		OpenStore: func(string) (store.Store, error) { return secrets, nil }, Notifier: &recNotifier{},
+		OpenStore: func(string) (store.Store, error) { return secrets, nil }, Notify: &recNotifier{},
 		HoldFor: time.Hour, Executable: "/opt/fb/ferrybox",
 		Settings: func(_ context.Context, host string) (map[string]string, error) {
 			return map[string]string{"user": "me", "hostname": host}, nil

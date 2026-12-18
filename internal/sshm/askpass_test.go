@@ -23,19 +23,32 @@ import (
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	"github.com/Phuzle/ferrybox/internal/db"
 	"github.com/Phuzle/ferrybox/internal/keys/store"
+	"github.com/Phuzle/ferrybox/internal/notify"
 )
 
 // fakeNotifier records notifications instead of showing them.
 type fakeNotifier struct {
-	mu   sync.Mutex
-	sent []string
+	mu     sync.Mutex
+	sent   []string
+	events []notify.Event
 }
 
-func (n *fakeNotifier) Notify(_ context.Context, title, body string) error {
+func (n *fakeNotifier) Post(_ context.Context, e notify.Event) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	n.sent = append(n.sent, title+": "+body)
+	n.sent = append(n.sent, e.Title+": "+e.Body)
+	n.events = append(n.events, e)
 	return nil
+}
+
+func (n *fakeNotifier) kinds() []notify.Kind {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	var out []notify.Kind
+	for _, e := range n.events {
+		out = append(out, e.Kind)
+	}
+	return out
 }
 
 func (n *fakeNotifier) all() []string {
@@ -111,7 +124,7 @@ func startAskpass(t *testing.T, hold time.Duration) *askpassEnv {
 	e := &askpassEnv{st: store.NewMemory(), n: &fakeNotifier{}, now: time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC), pid: 90000}
 	e.a = &Askpass{
 		OpenStore:  func(string) (store.Store, error) { return e.st, nil },
-		Notifier:   e.n,
+		Notify:     e.n,
 		HoldFor:    hold,
 		Executable: "/opt/ferrybox/bin/ferrybox",
 		Settings:   testSettings,

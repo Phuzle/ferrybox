@@ -10,6 +10,7 @@ import (
 
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	"github.com/Phuzle/ferrybox/internal/db"
+	"github.com/Phuzle/ferrybox/internal/notify"
 	"github.com/Phuzle/ferrybox/internal/sshm"
 )
 
@@ -22,7 +23,7 @@ var (
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, stdout, stderr
 		return cmd.Run()
 	}
-	dropNotifier sshm.Notifier = sshm.Osascript{}
+	dropNotifier notify.Alerter = notify.Desktop()
 )
 
 func runDrop(args []string, stdout, stderr io.Writer) int {
@@ -78,7 +79,7 @@ func runDrop(args []string, stdout, stderr io.Writer) int {
 	}
 	if err := dropRun("scp", scpArgs, stdout, stderr); err != nil {
 		if *notify {
-			dropNotifier.Notify(ctx, "ferrybox: drop failed", fmt.Sprintf("Copying to %s failed: %v", d.Where(), err))
+			dropNotifier.Alert(ctx, "ferrybox: drop failed", fmt.Sprintf("Copying to %s failed: %v", d.Where(), err))
 		}
 		return fail(fmt.Errorf("copying to %s: %w", d.Where(), err))
 	}
@@ -88,7 +89,7 @@ func runDrop(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "Dropped %s on %s\n", what, d.Where())
 	if *notify {
-		if err := dropNotifier.Notify(ctx, "ferrybox: dropped on "+d.Host, fmt.Sprintf("%s copied to %s", what, d.Where())); err != nil {
+		if err := dropNotifier.Alert(ctx, "ferrybox: dropped on "+d.Host, fmt.Sprintf("%s copied to %s", what, d.Where())); err != nil {
 			fmt.Fprintf(stderr, prog+" drop: %v\n", err)
 		}
 	}
