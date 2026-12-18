@@ -127,9 +127,11 @@ func (s *Forwards) command(f Forward, fork bool) *exec.Cmd {
 	return cmd
 }
 
-// interpreterRE matches the programs that run scripts: Homebrew's aws is
-// a Python script, so ps shows "…/python3.12 /opt/homebrew/bin/aws ssm …".
-var interpreterRE = regexp.MustCompile(`^(python[0-9.]*|sh|bash|dash|zsh|ksh|perl[0-9.]*|ruby[0-9.]*|node)$`)
+// interpreterRE matches the programs that run scripts, in any case:
+// Homebrew's aws is a Python script, and its Python shows in ps as
+// "…/Python.app/Contents/MacOS/Python /opt/homebrew/bin/aws ssm …"
+// (elsewhere "…/python3.12 …").
+var interpreterRE = regexp.MustCompile(`(?i)^(python[0-9.]*|sh|bash|dash|zsh|ksh|perl[0-9.]*|ruby[0-9.]*|node)$`)
 
 // sameCommand reports whether ps's command line for a process is the
 // command recorded when it was started: the same, or the same run by an

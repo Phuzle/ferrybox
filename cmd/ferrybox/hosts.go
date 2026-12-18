@@ -614,11 +614,11 @@ func hostsEdit(args []string, stdout, stderr io.Writer) int {
 	if !found {
 		return hostsFail(stderr, "edit", fmt.Errorf("no host named %q (names are case-sensitive)", name))
 	}
-	ssmEditWarning(stderr, h, set)
 	if len(set) > 0 || len(unset) > 0 {
 		if h.Source != sshm.FromFerrybox {
 			return hostsFail(stderr, "edit", fmt.Errorf("%s is in your config (%s:%d), which ferrybox does not edit; move it into ferrybox first with: "+prog+" hosts move %s", name, h.File, h.Line, name))
 		}
+		ssmEditWarning(stderr, h, set)
 		nf, err := c.Ferrybox.SetHost(name, set, unset)
 		if err != nil {
 			return hostsFail(stderr, "edit", err)

@@ -302,10 +302,14 @@ func TestSameCommand(t *testing.T) {
 		"/opt/homebrew/Cellar/python@3.12/3.12.7/bin/python3.12 " + rec: true,
 		"/opt/homebrew/opt/python@3.12/bin/python3.12 -E -s " + rec:     true,
 		"/bin/sh " + rec: true,
+		// Homebrew's Python on macOS, as ps shows it running aws:
+		"/opt/homebrew/Cellar/python@3.15/3.15.0/Frameworks/Python.framework/Versions/3.15/Resources/Python.app/Contents/MacOS/Python " + rec: true,
+		"/usr/local/bin/Python3.12 " + rec:                                                  true,
+		"/Applications/Vim.app/Contents/MacOS/Vim " + rec:                                   false,
 		"/bin/sh /tmp/other/aws ssm start-session --profile p --target i-0123456789abcdef0": false, // another script
-		"/bin/sh " + rec + " --extra": false,
-		"vim " + rec:                  false, // not an interpreter
-		"/opt/homebrew/bin/aws ssm start-session --profile q --target i-0": false,
+		"/bin/sh " + rec + " --extra":                                                       false,
+		"vim " + rec:                                                                        false, // not an interpreter
+		"/opt/homebrew/bin/aws ssm start-session --profile q --target i-0":                  false,
 		"": false,
 	} {
 		if got := sameCommand(ps, rec); got != want {
