@@ -40,6 +40,7 @@ var commands = []command{
 	{"status", "show what the daemon is doing", runStatus},
 	{"doctor", "check this machine and explain what is wrong", runDoctor},
 	{"keys", "generate, import, list and install SSH keys", runKeys},
+	{"agent", "print the lines that point ssh at the ferrybox agent", runAgent},
 	{"ssh", "connect to a host through the ferrybox agent", stub("ssh")},
 	{"hosts", "list and edit SSH hosts", stub("hosts")},
 	{"version", "print the version", runVersion},

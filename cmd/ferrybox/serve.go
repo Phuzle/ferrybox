@@ -9,6 +9,7 @@ import (
 	"syscall"
 
 	"github.com/Phuzle/ferrybox/internal/daemon"
+	keysagent "github.com/Phuzle/ferrybox/internal/keys/agent"
 )
 
 func runServe(args []string, stdout, stderr io.Writer) int {
@@ -28,7 +29,8 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "ferrybox serve: %v\n", err)
 		return exitError
 	}
-	opts := daemon.Options{Workspace: ws, HTTPAddr: *httpAddr, Version: version, Commit: commit}
+	opts := daemon.Options{Workspace: ws, HTTPAddr: *httpAddr, Version: version, Commit: commit,
+		Services: []daemon.Service{&keysagent.Service{}}}
 	if !*quiet {
 		opts.Stderr = stderr
 	}
