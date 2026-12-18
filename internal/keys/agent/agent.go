@@ -30,6 +30,10 @@ type Keys interface {
 }
 
 // Request describes one signature the agent is about to make.
+//
+// TODO(M6): before a real prompt (Touch ID) uses this, add who is asking
+// (the peer's pid and uid from the socket) and what is being signed (the
+// session's user and host, parsed from data), so the prompt can say so.
 type Request struct {
 	Key keys.Key
 	// Algorithm is the signature algorithm asked for, e.g. "ssh-ed25519" or
@@ -74,7 +78,11 @@ type Agent struct {
 	keys    Keys
 	confirm Confirmer
 	log     *slog.Logger
-	now     func() time.Time
+	// ctx is cancelled by Stop (Server.Close), so a pending confirmation
+	// ends at shutdown instead of holding the server open.
+	ctx  context.Context
+	stop context.CancelFunc
+	now  func() time.Time
 }
 
 // New returns an agent on k. A nil confirm means AllowAll; a nil log
@@ -86,10 +94,23 @@ func New(k Keys, confirm Confirmer, log *slog.Logger) *Agent {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Agent{keys: k, confirm: confirm, log: log, now: time.Now}
+	ctx, stop := context.WithCancel(context.Background())
+	return &Agent{keys: k, confirm: confirm, log: log, now: time.Now, ctx: ctx, stop: stop}
 }
 
 var _ sshagent.ExtendedAgent = (*Agent)(nil)
+
+// Stop cancels pending and future confirmations; signing fails from then
+// on. Server.Close calls it.
+func (a *Agent) Stop() { a.stop() }
+
+// ErrStopped: the agent is shutting down.
+var ErrStopped = errors.New("ferrybox agent: shutting down")
+
+// ErrSHA1 is returned for an ssh-rsa signature request without a SHA-2
+// flag: ferrybox does not make SHA-1 signatures (OpenSSH 8.8+ always asks
+// for rsa-sha2-256 or -512).
+var ErrSHA1 = errors.New("ferrybox agent: refusing a SHA-1 (ssh-rsa) signature; use an ssh that asks for rsa-sha2-256 or rsa-sha2-512")
 
 // usable reports whether the agent can sign with k: it needs the private key
 // in ferrybox. Public-only keys have none, and ssh signs with security keys
@@ -140,12 +161,21 @@ func (a *Agent) SignWithFlags(key ssh.PublicKey, data []byte, flags sshagent.Sig
 			algo = ssh.KeyAlgoRSASHA512
 		case flags&sshagent.SignatureFlagRsaSha256 != 0:
 			algo = ssh.KeyAlgoRSASHA256
+		default:
+			a.log.Warn("agent: refused a SHA-1 signature", "key", k.Name, "fingerprint", k.Fingerprint)
+			return nil, ErrSHA1
 		}
 	}
+	if a.ctx.Err() != nil {
+		return nil, ErrStopped
+	}
 	req := Request{Key: k, Algorithm: algo, DataLen: len(data), Time: a.now()}
-	ctx, cancel := context.WithTimeout(context.Background(), ConfirmTimeout)
+	ctx, cancel := context.WithTimeout(a.ctx, ConfirmTimeout)
 	err = a.confirm.Confirm(ctx, req)
 	cancel()
+	if err == nil && a.ctx.Err() != nil {
+		err = ErrStopped // a confirmer that ignored its context
+	}
 	if err != nil {
 		a.log.Warn("agent: signature denied", "key", k.Name, "fingerprint", k.Fingerprint, "err", err)
 		return nil, fmt.Errorf("%w: %v", ErrDenied, err)
@@ -156,10 +186,12 @@ func (a *Agent) SignWithFlags(key ssh.PublicKey, data []byte, flags sshagent.Sig
 		return nil, err
 	}
 	var sig *ssh.Signature
-	if as, ok := signer.(ssh.AlgorithmSigner); ok && algo != key.Type() {
+	if algo == key.Type() {
+		sig, err = signer.Sign(nil, data)
+	} else if as, ok := signer.(ssh.AlgorithmSigner); ok {
 		sig, err = as.SignWithAlgorithm(nil, data, algo)
 	} else {
-		sig, err = signer.Sign(nil, data)
+		err = fmt.Errorf("ferrybox agent: %q cannot sign with %s", k.Name, algo)
 	}
 	if err != nil {
 		a.log.Error("agent: sign", "key", k.Name, "err", err)

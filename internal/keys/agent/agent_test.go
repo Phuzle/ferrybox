@@ -138,7 +138,11 @@ func TestAgentListAndSign(t *testing.T) {
 
 	data := make([]byte, 32)
 	rand.Read(data)
-	for _, k := range []keys.Key{fx.ed, fx.ec, fx.f, fx.rsa} {
+	// No SHA-1: ssh-rsa without a SHA-2 flag is refused.
+	if _, err := client.Sign(pubOf(t, fx.rsa), data); err == nil {
+		t.Error("made a SHA-1 ssh-rsa signature")
+	}
+	for _, k := range []keys.Key{fx.ed, fx.ec, fx.f} {
 		pub := pubOf(t, k)
 		sig, err := client.Sign(pub, data)
 		if err != nil {

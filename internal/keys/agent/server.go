@@ -8,9 +8,13 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"path/filepath"
 	"sync"
+	"time"
 
 	sshagent "golang.org/x/crypto/ssh/agent"
+
+	"github.com/Phuzle/ferrybox/internal/fsperm"
 )
 
 // SocketName is the agent socket's name in the workspace.
@@ -29,11 +33,33 @@ type Server struct {
 	wg     sync.WaitGroup
 }
 
+// MaxConns caps open agent connections; more are closed at once. ssh keeps
+// one open per session at most, so this is far above normal use.
+const MaxConns = 128
+
+// IdleTimeout closes a connection that sends no request for this long (a
+// var for tests).
+var IdleTimeout = 10 * time.Minute
+
+// idleConn sets a read deadline before every read, so a client that stops
+// talking does not hold a connection (and Close) forever.
+type idleConn struct{ net.Conn }
+
+func (c idleConn) Read(p []byte) (int, error) {
+	c.SetReadDeadline(time.Now().Add(IdleTimeout))
+	return c.Conn.Read(p)
+}
+
 // Listen creates the socket at path (0600) and returns a Server ready to
-// Serve. A socket left at path by an agent that did not exit cleanly is
-// replaced; any other file there is an error. The caller must make sure no
-// other agent uses path (the daemon holds the workspace lock).
+// Serve. The folder holding path must be private (fsperm: yours, no access
+// for others), so nobody else can reach the socket in the moment before it
+// is chmodded. A socket left at path by an agent that did not exit cleanly
+// is replaced; any other file there is an error. The caller must make sure
+// no other agent uses path (the daemon holds the workspace lock).
 func Listen(path string, a *Agent) (*Server, error) {
+	if err := fsperm.Check(filepath.Dir(path)); err != nil {
+		return nil, fmt.Errorf("agent: socket folder: %w", err)
+	}
 	if st, err := os.Lstat(path); err == nil {
 		if st.Mode()&fs.ModeSocket == 0 {
 			return nil, fmt.Errorf("agent: %s exists and is not a socket", path)
@@ -42,7 +68,7 @@ func Listen(path string, a *Agent) (*Server, error) {
 			return nil, fmt.Errorf("agent: %w", err)
 		}
 	}
-	ln, err := listenUnix(path)
+	ln, err := net.Listen("unix", path)
 	if err != nil {
 		return nil, fmt.Errorf("agent: %w", err)
 	}
@@ -80,6 +106,12 @@ func (s *Server) Serve() error {
 			c.Close()
 			return nil
 		}
+		if len(s.conns) >= MaxConns {
+			s.mu.Unlock()
+			s.log.Warn("agent: too many connections; closing a new one", "max", MaxConns)
+			c.Close()
+			continue
+		}
 		s.conns[c] = struct{}{}
 		s.wg.Add(1)
 		s.mu.Unlock()
@@ -96,7 +128,7 @@ func (s *Server) handle(c net.Conn) {
 		c.Close()
 	}()
 	// ServeAgent returns io.EOF when the client hangs up.
-	if err := sshagent.ServeAgent(s.agent, c); err != nil && !isClosed(err) {
+	if err := sshagent.ServeAgent(s.agent, idleConn{c}); err != nil && !isClosed(err) {
 		s.log.Debug("agent: connection ended", "err", err)
 	}
 }
@@ -105,8 +137,10 @@ func isClosed(err error) bool {
 	return errors.Is(err, net.ErrClosed) || errors.Is(err, io.EOF)
 }
 
-// Close stops accepting, closes open connections, waits for them and removes
-// the socket. It is safe to call more than once.
+// Close stops accepting, cancels pending confirmations, closes open
+// connections and waits for their handlers. Closing the listener removes the
+// socket; nothing else is removed later, so a slow Close cannot delete the
+// socket of a daemon started after it. It is safe to call more than once.
 func (s *Server) Close() error {
 	s.mu.Lock()
 	if s.closed {
@@ -114,15 +148,13 @@ func (s *Server) Close() error {
 		return nil
 	}
 	s.closed = true
-	err := s.ln.Close() // removes the socket file
+	s.agent.Stop()
+	err := s.ln.Close() // unlinks the socket
 	for c := range s.conns {
 		c.Close()
 	}
 	s.mu.Unlock()
 	s.wg.Wait()
-	if rerr := os.Remove(s.path); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) && err == nil {
-		err = rerr
-	}
 	return err
 }
 

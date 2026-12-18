@@ -41,6 +41,21 @@ func TestAgentCommand(t *testing.T) {
 	}
 }
 
+func TestAgentCommandEscaping(t *testing.T) {
+	ws := filepath.Join(t.TempDir(), "100% ws")
+	t.Setenv("FERRYBOX_WORKSPACE", ws)
+	if _, out, _ := runCLI("agent", "-config"); out != `IdentityAgent "`+strings.ReplaceAll(filepath.Join(ws, "agent.sock"), "%", "%%")+`"`+"\n" {
+		t.Errorf("-config with %%: %q", out)
+	}
+	if _, out, _ := runCLI("agent"); !strings.HasPrefix(out, "SSH_AUTH_SOCK='"+filepath.Join(ws, "agent.sock")+"'") {
+		t.Errorf("SSH_AUTH_SOCK must not be %%-escaped: %q", out)
+	}
+	t.Setenv("FERRYBOX_WORKSPACE", filepath.Join(t.TempDir(), `say "hi"`))
+	if code, _, errOut := runCLI("agent"); code != exitError || !strings.Contains(errOut, "quote") {
+		t.Errorf("quote in path: exit %d, %q", code, errOut)
+	}
+}
+
 func TestAgentCommandListening(t *testing.T) {
 	dir, err := os.MkdirTemp("", "fbc") // short, for the socket path
 	if err != nil {

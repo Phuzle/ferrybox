@@ -45,7 +45,12 @@ func runAgent(args []string, stdout, stderr io.Writer) int {
 	} else {
 		c.Close()
 	}
-	identityAgent := "IdentityAgent " + configQuote(sock)
+	quoted, err := configQuote(sock)
+	if err != nil {
+		fmt.Fprintf(stderr, "ferrybox agent: %v\n", err)
+		return exitError
+	}
+	identityAgent := "IdentityAgent " + quoted
 	switch {
 	case *config:
 		fmt.Fprintln(stdout, identityAgent)
@@ -68,10 +73,16 @@ func shQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// configQuote quotes s for ssh_config when it has spaces.
-func configQuote(s string) string {
-	if strings.ContainsAny(s, " \t\"") {
-		return `"` + s + `"`
+// configQuote writes s as an ssh_config argument: % escaped as %% (ssh
+// expands % tokens in IdentityAgent), quoted when it has spaces. ssh_config
+// has no way to escape a double quote, so a path with one is refused.
+func configQuote(s string) (string, error) {
+	if strings.ContainsAny(s, "\"\r\n") {
+		return "", fmt.Errorf("the agent socket path %q cannot be written in ssh_config (it has a quote or a newline); use another workspace", s)
 	}
-	return s
+	s = strings.ReplaceAll(s, "%", "%%")
+	if strings.ContainsAny(s, " \t") {
+		return `"` + s + `"`, nil
+	}
+	return s, nil
 }
