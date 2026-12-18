@@ -70,6 +70,13 @@ type Event struct {
 	// with the key of one not yet dismissed updates it instead of adding a
 	// row, and alerts for a key are rate limited. "" never folds.
 	Key string
+	// NoAlert keeps the event (the dashboard's list) but never shows it as
+	// a desktop alert, e.g. one host's row when a summary alerts for many.
+	NoAlert bool
+	// NoRow shows the event only as a desktop alert (if its kind is set to
+	// alert and the limits allow) and keeps nothing, e.g. a summary of rows
+	// posted with NoAlert.
+	NoRow bool
 }
 
 // Poster takes events. *Service is one; so is AlertOnly.
@@ -87,7 +94,7 @@ func (f PostFunc) Post(ctx context.Context, e Event) error { return f(ctx, e) }
 type AlertOnly struct{ Alerter Alerter }
 
 func (a AlertOnly) Post(ctx context.Context, e Event) error {
-	if a.Alerter == nil {
+	if a.Alerter == nil || e.NoAlert {
 		return nil
 	}
 	return a.Alerter.Alert(ctx, e.Title, e.Body)

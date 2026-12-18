@@ -501,3 +501,28 @@ func TestStream(t *testing.T) {
 		t.Errorf("stream after stop: %d", resp.StatusCode)
 	}
 }
+
+// NoAlert keeps a row without an alert; NoRow alerts without a row, and only
+// when its kind is set to alert.
+func TestNoAlertNoRow(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	if err := e.s.Post(ctx, Event{Kind: HostDown, Title: "a is down", Key: "host:a", NoAlert: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.s.Post(ctx, Event{Kind: HostDown, Title: "2 hosts down", NoRow: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.s.Post(ctx, Event{Kind: HostUp, Title: "in-app kind", NoRow: true}); err != nil {
+		t.Fatal(err)
+	}
+	if l, _ := e.list(t, false); len(l) != 1 || l[0].Title != "a is down" || l[0].Alerted {
+		t.Errorf("rows %+v", l)
+	}
+	if got := e.alerts(); len(got) != 1 || !strings.HasPrefix(got[0], "2 hosts down") {
+		t.Errorf("alerts %q", got)
+	}
+	if err := (AlertOnly{Alerter: e.a}).Post(ctx, Event{Kind: HostDown, Title: "quiet", NoAlert: true}); err != nil || len(e.alerts()) != 1 {
+		t.Errorf("AlertOnly showed a NoAlert event: %v", err)
+	}
+}

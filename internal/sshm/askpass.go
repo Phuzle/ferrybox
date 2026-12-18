@@ -596,7 +596,7 @@ func (a *Askpass) Ask(sshPID int, direct bool, r AskRequest) (AskResponse, error
 		a.mu.Unlock()
 		// Information only (e.g. "touch your security key"): ssh does not
 		// wait for an answer. The server's text is not shown.
-		go a.notify(host, "touch:"+host, "ssh is waiting on you, e.g. to touch your security key.")
+		go a.notify(host, "touch:"+host, "ssh is waiting on you, e.g. to touch your security key.", nil)
 		return AskResponse{Kind: kind, State: StateAnswered}, nil
 	}
 	target := promptTargetKey(text)
@@ -669,7 +669,7 @@ func (a *Askpass) Ask(sshPID int, direct bool, r AskRequest) (AskResponse, error
 	}
 	a.prompts[p.ID] = p
 	a.log.Info("askpass: holding a prompt", "id", p.ID, "host", host, "job", job, "kind", kind)
-	go a.notify(host, "prompt:"+p.ID, fmt.Sprintf("%s is waiting for you: %s Answer with: ferrybox prompts answer %s", orHost(host), describe(kind), p.ID))
+	go a.notify(host, "prompt:"+p.ID, fmt.Sprintf("%s is waiting for you: %s Answer with: ferrybox prompts answer %s", orHost(host), describe(kind), p.ID), p.done)
 	return AskResponse{ID: p.ID, Token: token, Kind: kind, State: StatePending}, nil
 }
 
@@ -694,13 +694,35 @@ func describe(k PromptKind) string {
 	return "an answer."
 }
 
-func (a *Askpass) notify(host, key, body string) {
+// notify posts a prompt's notification. done, if not nil, is closed when
+// the prompt ends: finish dismisses the row then, but its dismiss may run
+// before this Post has made the row (a prompt answered within
+// milliseconds), so a prompt already done here is dismissed again after
+// the Post. Either the Post comes before finish's dismiss, or finish closed
+// done before this check sees it.
+func (a *Askpass) notify(host, key, body string, done <-chan struct{}) {
 	a.mu.Lock()
 	ctx, n, log := a.ctx, a.Notify, a.log
 	a.mu.Unlock()
 	e := notify.Event{Kind: notify.PromptWaiting, Severity: notify.Warning, Title: "ferrybox: " + orHost(host), Body: body, Key: key}
 	if err := n.Post(ctx, e); err != nil {
 		log.Warn("askpass: notification failed", "err", err)
+		return
+	}
+	if done == nil {
+		return
+	}
+	select {
+	case <-done:
+	default:
+		return
+	}
+	if d, ok := n.(interface {
+		DismissKey(ctx context.Context, key string) error
+	}); ok {
+		if err := d.DismissKey(ctx, key); err != nil {
+			log.Warn("askpass: dismissing the prompt's notification", "err", err)
+		}
 	}
 }
 

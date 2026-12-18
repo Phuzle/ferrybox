@@ -405,17 +405,32 @@ func TestHealthCheckerGroupsARound(t *testing.T) {
 	}
 	down.Store(true)
 	hc.CheckNow()
-	eventually(t, "a down event", func() bool { return len(notes.kinds()) == 1 })
+	// A row per host (no alert each) and one summary alert (no row).
+	eventually(t, "the down events", func() bool { return len(notes.kinds()) == 4 })
 	down.Store(false)
 	hc.CheckNow()
-	eventually(t, "an up event", func() bool { return len(notes.kinds()) == 2 })
+	eventually(t, "an up event", func() bool { return len(notes.kinds()) == 5 })
 	time.Sleep(50 * time.Millisecond)
 	notes.mu.Lock()
 	ev := slices.Clone(notes.events)
 	notes.mu.Unlock()
-	if len(ev) != 2 || ev[0].Kind != notify.HostDown || ev[0].Title != "ferrybox: 3 hosts down" || ev[0].Body != "a; b; c did not answer." ||
-		ev[1].Kind != notify.HostUp || ev[1].Title != "ferrybox: 3 hosts back up" || ev[0].Key != ev[1].Key {
-		t.Errorf("events %+v", ev)
+	if len(ev) != 5 {
+		t.Fatalf("events %+v", ev)
+	}
+	for i, n := range []string{"a", "b", "c"} {
+		if e := ev[i]; e.Kind != notify.HostDown || e.Title != "ferrybox: "+n+" is down" || !e.NoAlert || e.NoRow ||
+			e.Key != "host:127.0.0.1:"+ports[i] {
+			t.Errorf("row %d: %+v", i, e)
+		}
+	}
+	if e := ev[3]; e.Kind != notify.HostDown || e.Title != "ferrybox: 3 hosts down" || e.Body != "a; b; c did not answer." || !e.NoRow || e.Key != "" {
+		t.Errorf("summary %+v", e)
+	}
+	if e := ev[4]; e.Kind != notify.HostUp || e.Title != "ferrybox: 3 hosts back up" || e.Key != "" {
+		t.Errorf("up %+v", e)
+	}
+	if got := notes.dismissedKeys(); len(got) != 3 {
+		t.Errorf("dismissed %q, want the 3 hosts' rows", got)
 	}
 }
 
@@ -481,7 +496,10 @@ func TestHealthCheckerNotifies(t *testing.T) {
 		!strings.Contains(ev[0].Body, "connection refused") || ev[0].Severity != notify.Error {
 		t.Errorf("down event %+v", ev[0])
 	}
-	if ev[1].Kind != notify.HostUp || ev[1].Key != ev[0].Key || !strings.Contains(ev[1].Title, "back up") {
+	if ev[1].Kind != notify.HostUp || ev[1].Key != "up:"+addr || !strings.Contains(ev[1].Title, "back up") {
 		t.Errorf("up event %+v", ev[1])
+	}
+	if got := notes.dismissedKeys(); !slices.Equal(got, []string{"host:" + addr}) {
+		t.Errorf("dismissed %q: the down row goes when the host is back", got)
 	}
 }

@@ -192,7 +192,15 @@ func (s *Service) Post(ctx context.Context, e Event) error {
 	if err != nil {
 		return err
 	}
-	if mode == Off {
+	if mode == Off || (e.NoRow && (mode != Alert || e.NoAlert)) {
+		return nil
+	}
+	if e.NoRow {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.db != nil {
+			s.alert(e, s.Now())
+		}
 		return nil
 	}
 	n, err := s.keep(ctx, d, e)
@@ -205,14 +213,8 @@ func (s *Service) Post(ctx context.Context, e Event) error {
 	if s.db == nil {
 		return nil // stopped meanwhile
 	}
-	if mode == Alert && s.allowAlert(e.Kind, e.Key, n.UpdatedAt) {
-		n.Alerted = true
-		alerter, actx, log := s.Alerter, s.ctx, s.log
-		s.wg.Go(func() {
-			if err := alerter.Alert(actx, e.Title, e.Body); err != nil && actx.Err() == nil {
-				log.Warn("desktop alert failed", "kind", e.Kind, "err", err)
-			}
-		})
+	if mode == Alert && !e.NoAlert {
+		n.Alerted = s.alert(e, n.UpdatedAt)
 	}
 	for c := range s.subs {
 		select {
@@ -221,6 +223,21 @@ func (s *Service) Post(ctx context.Context, e Event) error {
 		}
 	}
 	return nil
+}
+
+// alert shows e as a desktop alert in the background if the limits allow,
+// and reports whether it did. The caller holds s.mu.
+func (s *Service) alert(e Event, now time.Time) bool {
+	if !s.allowAlert(e.Kind, e.Key, now) {
+		return false
+	}
+	alerter, actx, log := s.Alerter, s.ctx, s.log
+	s.wg.Go(func() {
+		if err := alerter.Alert(actx, e.Title, e.Body); err != nil && actx.Err() == nil {
+			log.Warn("desktop alert failed", "kind", e.Kind, "err", err)
+		}
+	})
+	return true
 }
 
 // allowAlert applies the per-key and overall alert limits. A prompt waiting

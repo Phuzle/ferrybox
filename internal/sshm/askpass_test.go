@@ -279,7 +279,8 @@ func TestAskpassHoldAnswer(t *testing.T) {
 		t.Error("answered prompt still listed")
 	}
 	// Its notification is dismissed with it.
-	eventually(t, "the notification dismissed", func() bool { return slices.Equal(e.n.dismissedKeys(), []string{"prompt:" + r1.ID}) })
+	// (Twice is fine: notify dismisses again if it sees the prompt done.)
+	eventually(t, "the notification dismissed", func() bool { return slices.Contains(e.n.dismissedKeys(), "prompt:"+r1.ID) })
 	if err := e.a.Answer(r1.ID, []byte("again"), false); !errors.Is(err, ErrNoPrompt) {
 		t.Errorf("answered twice: %v", err)
 	}
