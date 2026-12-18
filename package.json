@@ -1,0 +1,8 @@
+{
+  "name": "ferrybox",
+  "private": true,
+  "workspaces": [
+    "web",
+    "clients/js"
+  ]
+}

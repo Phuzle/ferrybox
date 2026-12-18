@@ -1,0 +1,22 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "ferrybox",
+    },
+    "clients/js": {
+      "name": "@phuzle/ferrybox",
+      "version": "0.0.0",
+    },
+    "web": {
+      "name": "@ferrybox/web",
+      "version": "0.0.0",
+    },
+  },
+  "packages": {
+    "@ferrybox/web": ["@ferrybox/web@workspace:web"],
+
+    "@phuzle/ferrybox": ["@phuzle/ferrybox@workspace:clients/js"],
+  }
+}

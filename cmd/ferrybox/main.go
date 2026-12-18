@@ -1,0 +1,139 @@
+// Command ferrybox is the ferrybox daemon and CLI: keys, SSH hosts and backups
+// on your own machine.
+//
+// Each subcommand parses its own flags with the standard library flag package.
+// Most are stubs until their milestone lands; see the plan on the HQ board.
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+)
+
+// Set at release time with -ldflags "-X main.version=... -X main.commit=... -X main.date=...".
+var (
+	version = "dev"
+	commit  = "none"
+	date    = "unknown"
+)
+
+// exit codes
+const (
+	exitOK    = 0
+	exitError = 1
+	exitUsage = 2
+)
+
+type command struct {
+	name    string
+	summary string
+	run     func(args []string, stdout, stderr io.Writer) int
+}
+
+// commands lists the subcommands in the order help shows them.
+var commands = []command{
+	{"serve", "run the daemon in the foreground", stub("serve")},
+	{"setup", "set up the workspace, service and local HTTPS", stub("setup")},
+	{"status", "show what the daemon is doing", stub("status")},
+	{"doctor", "check this machine and explain what is wrong", stub("doctor")},
+	{"keys", "generate, import, list and install SSH keys", stub("keys")},
+	{"ssh", "connect to a host through the ferrybox agent", stub("ssh")},
+	{"hosts", "list and edit SSH hosts", stub("hosts")},
+	{"version", "print the version", runVersion},
+}
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+// run dispatches args (without the program name) to a subcommand and returns
+// the process exit code.
+func run(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		usage(stderr)
+		return exitUsage
+	}
+	name := args[0]
+	switch name {
+	case "help", "-h", "-help", "--help":
+		usage(stdout)
+		return exitOK
+	case "-v", "-version", "--version":
+		return runVersion(nil, stdout, stderr)
+	}
+	for _, c := range commands {
+		if c.name == name {
+			return c.run(args[1:], stdout, stderr)
+		}
+	}
+	fmt.Fprintf(stderr, "ferrybox: unknown command %q\n\n", name)
+	usage(stderr)
+	return exitUsage
+}
+
+func usage(w io.Writer) {
+	fmt.Fprintln(w, "Usage: ferrybox <command> [flags]")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Commands:")
+	for _, c := range commands {
+		fmt.Fprintf(w, "  %-8s  %s\n", c.name, c.summary)
+	}
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, `Run "ferrybox <command> -h" for a command's flags.`)
+}
+
+// newFlagSet returns a flag set for a subcommand that writes its output to
+// stderr and returns errors instead of exiting.
+func newFlagSet(name string, stderr io.Writer) *flag.FlagSet {
+	fs := flag.NewFlagSet("ferrybox "+name, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	return fs
+}
+
+// parse parses args and maps the result to an exit code; ok is false when the
+// caller should return code straight away (help asked for, or bad flags).
+func parse(fs *flag.FlagSet, args []string) (code int, ok bool) {
+	err := fs.Parse(args)
+	switch {
+	case err == nil:
+		return exitOK, true
+	case errors.Is(err, flag.ErrHelp):
+		return exitOK, false
+	default:
+		return exitUsage, false
+	}
+}
+
+// stub returns a subcommand that accepts -h and otherwise reports that it is
+// not built yet.
+func stub(name string) func([]string, io.Writer, io.Writer) int {
+	return func(args []string, stdout, stderr io.Writer) int {
+		fs := newFlagSet(name, stderr)
+		if code, ok := parse(fs, args); !ok {
+			return code
+		}
+		fmt.Fprintf(stderr, "ferrybox %s: not implemented yet\n", name)
+		return exitError
+	}
+}
+
+func runVersion(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("version", stderr)
+	short := fs.Bool("short", false, "print only the version number")
+	if code, ok := parse(fs, args); !ok {
+		return code
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(stderr, "ferrybox version: unexpected argument %q\n", fs.Arg(0))
+		return exitUsage
+	}
+	if *short {
+		fmt.Fprintln(stdout, version)
+		return exitOK
+	}
+	fmt.Fprintf(stdout, "ferrybox %s (commit %s, built %s)\n", version, commit, date)
+	return exitOK
+}

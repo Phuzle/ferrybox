@@ -1,0 +1,100 @@
+package main
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+)
+
+func runCLI(args ...string) (code int, stdout, stderr string) {
+	var out, errOut bytes.Buffer
+	code = run(args, &out, &errOut)
+	return code, out.String(), errOut.String()
+}
+
+func TestVersion(t *testing.T) {
+	code, out, errOut := runCLI("version")
+	if code != exitOK {
+		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitOK, errOut)
+	}
+	want := "ferrybox " + version + " (commit " + commit + ", built " + date + ")\n"
+	if out != want {
+		t.Errorf("stdout = %q, want %q", out, want)
+	}
+}
+
+func TestVersionShort(t *testing.T) {
+	for _, args := range [][]string{{"version", "-short"}, {"version", "--short"}} {
+		code, out, _ := runCLI(args...)
+		if code != exitOK || out != version+"\n" {
+			t.Errorf("%v: code %d, stdout %q; want %d, %q", args, code, out, exitOK, version+"\n")
+		}
+	}
+}
+
+func TestVersionFlagAliases(t *testing.T) {
+	for _, arg := range []string{"-v", "--version"} {
+		code, out, _ := runCLI(arg)
+		if code != exitOK || !strings.HasPrefix(out, "ferrybox "+version) {
+			t.Errorf("%s: code %d, stdout %q", arg, code, out)
+		}
+	}
+}
+
+func TestVersionRejectsArgs(t *testing.T) {
+	if code, _, _ := runCLI("version", "extra"); code != exitUsage {
+		t.Errorf("exit code = %d, want %d", code, exitUsage)
+	}
+	if code, _, _ := runCLI("version", "-nope"); code != exitUsage {
+		t.Errorf("bad flag: exit code = %d, want %d", code, exitUsage)
+	}
+}
+
+func TestNoArgsPrintsUsage(t *testing.T) {
+	code, _, errOut := runCLI()
+	if code != exitUsage {
+		t.Errorf("exit code = %d, want %d", code, exitUsage)
+	}
+	if !strings.Contains(errOut, "Usage: ferrybox") {
+		t.Errorf("stderr missing usage: %q", errOut)
+	}
+}
+
+func TestHelpListsEveryCommand(t *testing.T) {
+	code, out, _ := runCLI("help")
+	if code != exitOK {
+		t.Fatalf("exit code = %d, want %d", code, exitOK)
+	}
+	for _, name := range []string{"serve", "setup", "status", "doctor", "keys", "ssh", "hosts", "version"} {
+		if !strings.Contains(out, "  "+name+" ") {
+			t.Errorf("help does not list %q:\n%s", name, out)
+		}
+	}
+}
+
+func TestUnknownCommand(t *testing.T) {
+	code, _, errOut := runCLI("frobnicate")
+	if code != exitUsage {
+		t.Errorf("exit code = %d, want %d", code, exitUsage)
+	}
+	if !strings.Contains(errOut, `unknown command "frobnicate"`) {
+		t.Errorf("stderr = %q", errOut)
+	}
+}
+
+func TestStubs(t *testing.T) {
+	for _, c := range commands {
+		if c.name == "version" {
+			continue
+		}
+		t.Run(c.name, func(t *testing.T) {
+			code, _, errOut := runCLI(c.name)
+			if code != exitError || !strings.Contains(errOut, "not implemented yet") {
+				t.Errorf("code %d, stderr %q", code, errOut)
+			}
+			if code, _, _ := runCLI(c.name, "-h"); code != exitOK {
+				t.Errorf("-h: exit code = %d, want %d", code, exitOK)
+			}
+		})
+	}
+}
