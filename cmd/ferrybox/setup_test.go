@@ -215,6 +215,15 @@ func TestDoctor(t *testing.T) {
 	if code != exitError || !strings.Contains(out, "not a loopback") {
 		t.Errorf("bad config: code %d\n%s", code, out)
 	}
+	// An open workspace is a warning, and doctor leaves the mode alone.
+	os.Chmod(empty, 0o755)
+	_, out, _ = runCLI("doctor", "-workspace", empty)
+	if !strings.Contains(out, "warn  folder open to other users") || !strings.Contains(out, "can be used by other users") {
+		t.Errorf("open workspace:\n%s", out)
+	}
+	if fi, _ := os.Stat(empty); fi.Mode().Perm() != 0o755 {
+		t.Errorf("doctor changed the workspace mode to %o", fi.Mode().Perm())
+	}
 	missing := filepath.Join(empty, "nope")
 	runCLI("doctor", "-workspace", missing)
 	if _, err := os.Stat(missing); !errors.Is(err, os.ErrNotExist) {

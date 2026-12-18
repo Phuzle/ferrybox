@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/api"
 	"github.com/Phuzle/ferrybox/internal/daemon"
+	"github.com/Phuzle/ferrybox/internal/fsperm"
 	"github.com/Phuzle/ferrybox/internal/setup"
 )
 
@@ -41,18 +43,22 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	var results []checkResult
 	add := func(level, what, fix string) { results = append(results, checkResult{level, what, fix}) }
 
-	// Workspace. Doctor only reads: it creates nothing.
-	switch fi, err := os.Stat(ws.Dir); {
-	case errors.Is(err, os.ErrNotExist):
-		add("fail", "workspace "+ws.Dir+" does not exist", "ferrybox setup --service-only")
-	case err != nil:
-		add("fail", "workspace "+ws.Dir+": "+err.Error(), "")
-	case !fi.IsDir():
-		add("fail", "workspace "+ws.Dir+" is not a folder", "")
-	case fi.Mode().Perm()&0o077 != 0:
-		add("warn", fmt.Sprintf("workspace %s can be read by other users (mode %o)", ws.Dir, fi.Mode().Perm()), "chmod 700 "+ws.Dir)
-	default:
-		add("ok", "workspace "+ws.Dir, "")
+	// Workspace and secrets folder. Doctor only reads: it creates and
+	// changes nothing.
+	for _, dir := range []struct{ what, path string }{{"workspace", ws.Dir}, {"secrets folder", filepath.Join(ws.Dir, "secrets")}} {
+		err := fsperm.Check(dir.path)
+		switch {
+		case errors.Is(err, os.ErrNotExist) && dir.what == "workspace":
+			add("fail", "workspace "+ws.Dir+" does not exist", "ferrybox setup --service-only")
+		case errors.Is(err, os.ErrNotExist):
+			// no file-backed secrets yet
+		case errors.Is(err, fsperm.ErrOpen):
+			add("warn", err.Error(), "chmod 700 "+dir.path+" (ferrybox does it when it next opens the folder)")
+		case err != nil:
+			add("fail", dir.what+": "+err.Error(), "")
+		default:
+			add("ok", dir.what+" "+dir.path, "")
+		}
 	}
 	if _, err := os.Stat(ws.ConfigPath()); err == nil {
 		if _, err := daemon.LoadConfig(ws.ConfigPath()); err != nil {

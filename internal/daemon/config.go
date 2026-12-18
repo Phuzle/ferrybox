@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"regexp"
 )
 
 // DefaultHTTPAddr is where the dashboard and its API listen unless
@@ -21,13 +22,31 @@ type Config struct {
 	// HTTPAddr is the dashboard's listen address. It must be a loopback
 	// address: the dashboard is local only.
 	HTTPAddr string `json:"http_addr"`
+	// AllowedHosts are extra Host names the dashboard answers to, besides
+	// localhost, 127.0.0.1, ::1 and http_addr's host: e.g.
+	// "ferrybox.localhost" behind a local proxy. Exact names, no wildcards.
+	AllowedHosts []string `json:"allowed_hosts"`
 	// LogLevel is debug, info, warn or error.
 	LogLevel string `json:"log_level"`
 }
 
 // DefaultConfig is written to config.json the first time the daemon runs.
 func DefaultConfig() Config {
-	return Config{HTTPAddr: DefaultHTTPAddr, LogLevel: "info"}
+	return Config{HTTPAddr: DefaultHTTPAddr, AllowedHosts: []string{}, LogLevel: "info"}
+}
+
+// hostRE is a DNS name: dot-separated labels of letters, digits and inner
+// hyphens.
+var hostRE = regexp.MustCompile(`^(?i)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$`)
+
+// HTTPHosts are the Host names, beyond the API's defaults, that the HTTP
+// listener at addr answers to.
+func (c Config) HTTPHosts(addr string) []string {
+	hosts := append([]string(nil), c.AllowedHosts...)
+	if h, _, err := net.SplitHostPort(addr); err == nil {
+		hosts = append(hosts, h)
+	}
+	return hosts
 }
 
 // LoadConfig reads path, writing DefaultConfig there (0600) if it does not
@@ -60,6 +79,11 @@ func LoadConfig(path string) (Config, error) {
 func (c Config) Validate() error {
 	if err := checkLoopback(c.HTTPAddr); err != nil {
 		return fmt.Errorf("http_addr: %w", err)
+	}
+	for _, h := range c.AllowedHosts {
+		if net.ParseIP(h) == nil && !hostRE.MatchString(h) {
+			return fmt.Errorf("allowed_hosts: %q is not a host name (no ports, schemes or wildcards)", h)
+		}
 	}
 	if _, err := c.slogLevel(); err != nil {
 		return err

@@ -82,7 +82,7 @@ func Start(ctx context.Context, opts Options) (_ *Daemon, err error) {
 	if ws.Dir == "" {
 		return nil, errors.New("daemon: no workspace")
 	}
-	openToOthers, err := ws.ensure()
+	tightened, err := ws.ensure()
 	if err != nil {
 		return nil, err
 	}
@@ -114,8 +114,8 @@ func Start(ctx context.Context, opts Options) (_ *Daemon, err error) {
 	if err := d.openLog(cfg, opts.Stderr); err != nil {
 		return nil, err
 	}
-	if openToOthers {
-		d.log.Warn("workspace can be read by other users; chmod 700 it", "dir", ws.Dir)
+	if tightened {
+		d.log.Warn("workspace was open to other users; set it to 0700", "dir", ws.Dir)
 	}
 
 	if d.db, err = db.Open(ctx, ws.Dir); err != nil {
@@ -130,7 +130,7 @@ func Start(ctx context.Context, opts Options) (_ *Daemon, err error) {
 	}
 	h := api.NewHandler(d)
 	d.sockSrv = &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second, ErrorLog: slog.NewLogLogger(d.log.Handler(), slog.LevelWarn)}
-	d.httpSrv = &http.Server{Handler: api.LocalOnly(h), ReadHeaderTimeout: 10 * time.Second, ErrorLog: slog.NewLogLogger(d.log.Handler(), slog.LevelWarn)}
+	d.httpSrv = &http.Server{Handler: api.ForHTTP(h, cfg.HTTPHosts(d.HTTPAddr())), ReadHeaderTimeout: 10 * time.Second, ErrorLog: slog.NewLogLogger(d.log.Handler(), slog.LevelWarn)}
 	go d.serve(d.sockSrv, d.sockLn)
 	go d.serve(d.httpSrv, d.httpLn)
 

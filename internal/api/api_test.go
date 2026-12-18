@@ -61,18 +61,22 @@ func TestStatusEndpointErrors(t *testing.T) {
 	}
 }
 
-func TestLocalOnly(t *testing.T) {
-	h := LocalOnly(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+func TestForHTTPHosts(t *testing.T) {
+	h := ForHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }), []string{"ferrybox.localhost", "My-Mac.local"})
 	for host, ok := range map[string]bool{
 		"127.0.0.1:7319":          true,
 		"127.0.0.1":               true,
 		"[::1]:7319":              true,
 		"localhost:7319":          true,
 		"LOCALHOST":               true,
-		"ferrybox.localhost":      true,
+		"localhost.":              true,
+		"ferrybox.localhost":      true, // configured
 		"ferrybox.localhost.:443": true,
+		"my-mac.local:7319":       true, // configured, any case
+		"other.localhost":         false,
 		"evil.example:7319":       false,
 		"localhost.evil.example":  false,
+		"127.0.0.2:7319":          false,
 		"192.168.1.5:7319":        false,
 		"":                        false,
 	} {
@@ -82,6 +86,36 @@ func TestLocalOnly(t *testing.T) {
 		h.ServeHTTP(rec, req)
 		if got := rec.Code == http.StatusNoContent; got != ok {
 			t.Errorf("Host %q: code %d, allowed = %v, want %v", host, rec.Code, got, ok)
+		}
+	}
+}
+
+func TestForHTTPCrossOrigin(t *testing.T) {
+	h := ForHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }), nil)
+	for _, tc := range []struct {
+		name, method string
+		headers      map[string]string
+		ok           bool
+	}{
+		{"cli POST, no browser headers", "POST", nil, true},
+		{"same-origin POST", "POST", map[string]string{"Sec-Fetch-Site": "same-origin", "Origin": "http://127.0.0.1:7319"}, true},
+		{"cross-site POST", "POST", map[string]string{"Sec-Fetch-Site": "cross-site"}, false},
+		{"same-site POST from another port", "DELETE", map[string]string{"Sec-Fetch-Site": "same-site"}, false},
+		{"foreign Origin, old browser", "POST", map[string]string{"Origin": "https://evil.example"}, false},
+		{"cross-site GET is safe", "GET", map[string]string{"Sec-Fetch-Site": "cross-site"}, true},
+	} {
+		req := httptest.NewRequest(tc.method, "/v1/x", nil)
+		req.Host = "127.0.0.1:7319"
+		for k, v := range tc.headers {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if got := rec.Code == http.StatusNoContent; got != tc.ok {
+			t.Errorf("%s: code %d %s, allowed = %v, want %v", tc.name, rec.Code, rec.Body.String(), got, tc.ok)
+		}
+		if !tc.ok && (rec.Header().Get("Content-Type") != "application/json" || !strings.Contains(rec.Body.String(), "cross-origin")) {
+			t.Errorf("%s: refusal is not a JSON error: %q", tc.name, rec.Body.String())
 		}
 	}
 }

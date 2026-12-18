@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -157,7 +158,7 @@ func TestLoadConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg != DefaultConfig() {
+	if !reflect.DeepEqual(cfg, DefaultConfig()) {
 		t.Errorf("first load = %+v", cfg)
 	}
 	fi, err := os.Stat(path)
@@ -169,15 +170,19 @@ func TestLoadConfig(t *testing.T) {
 	}
 
 	for body, wantErr := range map[string]string{
-		`{"log_level": "debug"}`:            "",
-		`{"http_addr": "[::1]:9000"}`:       "",
-		`{"http_addr": "localhost:9000"}`:   "",
-		`{"http_addr": "0.0.0.0:7319"}`:     "not a loopback",
-		`{"http_addr": "192.168.1.2:7319"}`: "not a loopback",
-		`{"http_addr": "7319"}`:             "http_addr",
-		`{"log_level": "loud"}`:             "log_level",
-		`{"htp_addr": "127.0.0.1:1"}`:       "unknown field",
-		`{`:                                 "unexpected EOF",
+		`{"log_level": "debug"}`:                                           "",
+		`{"http_addr": "[::1]:9000"}`:                                      "",
+		`{"http_addr": "localhost:9000"}`:                                  "",
+		`{"http_addr": "0.0.0.0:7319"}`:                                    "not a loopback",
+		`{"http_addr": "192.168.1.2:7319"}`:                                "not a loopback",
+		`{"http_addr": "7319"}`:                                            "http_addr",
+		`{"log_level": "loud"}`:                                            "log_level",
+		`{"allowed_hosts": ["ferrybox.localhost", "my-mac.local", "::1"]}`: "",
+		`{"allowed_hosts": ["*.localhost"]}`:                               "allowed_hosts",
+		`{"allowed_hosts": ["ferrybox.localhost:443"]}`:                    "allowed_hosts",
+		`{"allowed_hosts": ["http://x"]}`:                                  "allowed_hosts",
+		`{"htp_addr": "127.0.0.1:1"}`:                                      "unknown field",
+		`{`:                                                                "unexpected EOF",
 	} {
 		os.WriteFile(path, []byte(body), 0o600)
 		_, err := LoadConfig(path)
@@ -379,4 +384,50 @@ func TestServices(t *testing.T) {
 		t.Errorf("socket left after failed start")
 	}
 	startT(t, dir) // lock was released
+}
+
+func TestWorkspaceTightenedAndSymlinkRefused(t *testing.T) {
+	dir := shortTempDir(t)
+	os.Chmod(dir, 0o755)
+	d := startT(t, dir)
+	fi, _ := os.Stat(dir)
+	if fi.Mode().Perm() != 0o700 {
+		t.Errorf("workspace mode = %o, want 700", fi.Mode().Perm())
+	}
+	d.Shutdown(context.Background())
+	logData, _ := os.ReadFile(Workspace{Dir: dir}.LogPath())
+	if !strings.Contains(string(logData), "workspace was open to other users") {
+		t.Errorf("no warning in log:\n%s", logData)
+	}
+
+	link := filepath.Join(shortTempDir(t), "ws")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Start(context.Background(), Options{Workspace: Workspace{Dir: link}, HTTPAddr: "127.0.0.1:0"})
+	if err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatalf("symlinked workspace: %v", err)
+	}
+}
+
+func TestAllowedHostsFromConfig(t *testing.T) {
+	dir := shortTempDir(t)
+	os.WriteFile(Workspace{Dir: dir}.ConfigPath(), []byte(`{"allowed_hosts": ["ferrybox.localhost"]}`), 0o600)
+	d := startT(t, dir)
+	// A private client whose idle connections are closed before Shutdown,
+	// which otherwise waits up to 5 s on a connection it has not read from.
+	client := &http.Client{Transport: &http.Transport{}}
+	defer client.CloseIdleConnections()
+	for host, want := range map[string]int{"ferrybox.localhost": 200, "other.localhost": 403} {
+		req, _ := http.NewRequest("GET", "http://"+d.HTTPAddr()+"/v1/status", nil)
+		req.Host = host
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("Host %s: %d, want %d", host, resp.StatusCode, want)
+		}
+	}
 }

@@ -73,30 +73,46 @@ type codeWriter struct {
 func (c *codeWriter) WriteHeader(code int)        { c.code = code }
 func (c *codeWriter) Write(b []byte) (int, error) { return len(b), nil }
 
-// LocalOnly refuses requests whose Host header is not a loopback address or
-// a .localhost name, so a web page cannot reach the daemon through DNS
-// rebinding. It is not authentication: the dashboard password comes later.
-func LocalOnly(next http.Handler) http.Handler {
+// DefaultHosts are the Host names the HTTP API always answers to.
+var DefaultHosts = []string{"localhost", "127.0.0.1", "::1"}
+
+// ForHTTP wraps the API for the loopback HTTP listener, which a browser can
+// reach:
+//   - the Host header must be one of DefaultHosts or extraHosts (names set
+//     in config, the listen address), so a web page cannot reach the daemon
+//     through DNS rebinding;
+//   - non-safe methods (POST, PUT, DELETE…) from another origin are refused
+//     (http.CrossOriginProtection: Sec-Fetch-Site, or Origin against Host),
+//     so a web page cannot make the browser send writes (CSRF).
+//
+// It is not authentication: the dashboard password comes later. Until then,
+// routes that change anything belong on the unix socket only.
+func ForHTTP(next http.Handler, extraHosts []string) http.Handler {
+	allowed := map[string]bool{}
+	for _, h := range append(append([]string(nil), DefaultHosts...), extraHosts...) {
+		allowed[normalizeHost(h)] = true
+	}
+	cop := http.NewCrossOriginProtection()
+	cop.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusForbidden, Error{"cross-origin request refused"})
+	}))
+	protected := cop.Handler(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !isLocalHost(r.Host) {
+		if !allowed[normalizeHost(r.Host)] {
 			writeJSON(w, http.StatusForbidden, Error{"host not allowed"})
 			return
 		}
-		next.ServeHTTP(w, r)
+		protected.ServeHTTP(w, r)
 	})
 }
 
-func isLocalHost(hostport string) bool {
+// normalizeHost drops the port, IPv6 brackets, case and a trailing dot.
+func normalizeHost(hostport string) string {
 	host := hostport
 	if h, _, err := net.SplitHostPort(hostport); err == nil {
 		host = h
 	}
-	host = strings.TrimSuffix(strings.ToLower(strings.Trim(host, "[]")), ".")
-	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
+	return strings.TrimSuffix(strings.ToLower(strings.Trim(host, "[]")), ".")
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

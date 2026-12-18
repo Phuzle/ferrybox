@@ -4,11 +4,12 @@
 package daemon
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/Phuzle/ferrybox/internal/fsperm"
 )
 
 // WorkspaceEnv names the environment variable that sets the workspace when
@@ -68,21 +69,24 @@ func ResolveWorkspace(flagValue string) (Workspace, error) {
 // 104 bytes with the trailing NUL); Linux allows 107.
 const maxSocketPath = 103
 
-// ensure creates the workspace and its logs folder (0700) and reports
-// whether the workspace can be read by other users.
-func (w Workspace) ensure() (openToOthers bool, err error) {
+// ensure creates the workspace and its logs folder (0700). An existing
+// workspace must be a real folder (not a symlink) owned by this user; if
+// others have access it is tightened to 0700 and tightened is true.
+func (w Workspace) ensure() (tightened bool, err error) {
 	if n := len(w.SocketPath()); n > maxSocketPath {
 		return false, fmt.Errorf("workspace path is too long for a unix socket (%d bytes, at most %d): %s", n, maxSocketPath, w.SocketPath())
+	}
+	if err := os.MkdirAll(w.Dir, 0o700); err != nil {
+		return false, fmt.Errorf("workspace: %w", err)
+	}
+	if tightened, err = fsperm.PrivateDir(w.Dir); err != nil {
+		return false, fmt.Errorf("workspace: %w", err)
 	}
 	if err := os.MkdirAll(w.LogDir(), 0o700); err != nil {
 		return false, fmt.Errorf("workspace: %w", err)
 	}
-	fi, err := os.Stat(w.Dir)
-	if err != nil {
+	if _, err := fsperm.PrivateDir(w.LogDir()); err != nil {
 		return false, fmt.Errorf("workspace: %w", err)
 	}
-	if !fi.IsDir() {
-		return false, errors.New("workspace: not a folder: " + w.Dir)
-	}
-	return fi.Mode().Perm()&0o077 != 0, nil
+	return tightened, nil
 }
