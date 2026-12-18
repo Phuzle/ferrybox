@@ -53,6 +53,57 @@ jobs:
       - name: go test
         run: go test -race ./...
 
+  js:
+    name: JS client (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Node 20
+            node: "20"
+            run: node
+          - name: Node 22
+            node: "22"
+            run: node
+          - name: bun
+            run: bun
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: clients/js
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - uses: actions/setup-node@v5
+        if: matrix.node
+        with:
+          node-version: ${{ matrix.node }}
+
+      # The end-to-end test builds the daemon and pushes to it.
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: bun install
+        working-directory: .
+        run: bun install --frozen-lockfile
+
+      - name: typecheck
+        run: bun run typecheck
+
+      - name: build
+        run: bun run build
+
+      - name: tests and vectors
+        run: ${{ matrix.run }} test/run.mjs
+
+      - name: end to end against ferrybox serve
+        run: ${{ matrix.run }} test/e2e.mjs
+
   web:
     name: Dashboard
     runs-on: ubuntu-latest

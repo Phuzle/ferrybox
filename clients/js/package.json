@@ -1,5 +1,40 @@
 {
   "name": "@phuzle/ferrybox",
-  "version": "0.0.0",
-  "private": true
+  "version": "0.1.0",
+  "private": true,
+  "description": "Client and CLI for ferrybox Sync: back up files, folders, stdin and SQLite to a ferrybox daemon.",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.mjs",
+  "types": "./dist/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "import": "./dist/index.mjs",
+      "require": "./dist/index.cjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "ferrybox-client": "./dist/cli.mjs"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "rm -rf dist && bun build src/index.ts --target=node --format=esm --outfile=dist/index.mjs && bun build src/index.ts --target=node --format=cjs --outfile=dist/index.cjs && bun build src/cli.ts --target=node --format=esm --outfile=dist/cli.mjs && tsc -p tsconfig.json --emitDeclarationOnly --outDir dist/types",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node test/run.mjs",
+    "test:bun": "bun test/run.mjs",
+    "test:e2e": "node test/e2e.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "typescript": "~6.0.2"
+  }
 }

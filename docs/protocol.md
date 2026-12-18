@@ -13,7 +13,7 @@ ferrybox does today and may change without a protocol version bump.
 - Chunker: **`fastcdc-v1`**
 - Manifest: **`application/vnd.ferrybox.manifest.v1+json`**, `schemaVersion` 1
 - Receipt: **`ferrybox.receipt.v1`**
-- Document revision **3** (2026-12-18); changes are listed in section 14
+- Document revision **6** (2026-12-18); changes are listed in section 14
 - Reference code: `internal/sync/chunk` (chunker), `internal/sync/protocol` (canonical JSON, manifest, receipts),
   `internal/sync/store` and `internal/sync/api` (the daemon's side)
 
@@ -837,6 +837,11 @@ A pending record:
 
 A failed record is the pending record plus `"failed"` (a time) and `"reason"`.
 
+Readers ignore fields they do not know. Two optional ones: `offeredKeys`, the receipt keys the daemon offered when
+none was trusted (section 8.4), and fields private to one client, such as the TypeScript client's `reread` (where to
+read again a file its index reused, see the exception below). A client that does not know them drains the record all
+the same; it only cannot re-read such a file.
+
 **Writes are atomic**: write into `tmp/`, fsync, rename into place, fsync the folder. Outbox folders are 0700 and files
 0600.
 
@@ -947,6 +952,11 @@ verify` check what they read the way section 7.11 orders a client to.
 
 Protocol 1 has no released implementation yet, so these revisions changed it in place, without a version bump. Once a
 daemon or client is released, changes follow section 10.
+
+**Revision 6** (2026-12-18, T-20, the TypeScript client):
+
+- **Outbox** (section 11): readers ignore unknown record fields; `offeredKeys` and client-private fields are named.
+- Nothing a client sends or verifies changed; the vectors are unchanged.
 
 **Revision 5** (2026-12-18, T-26):
 

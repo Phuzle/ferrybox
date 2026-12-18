@@ -7,7 +7,14 @@
     },
     "clients/js": {
       "name": "@phuzle/ferrybox",
-      "version": "0.0.0",
+      "version": "0.1.0",
+      "bin": {
+        "ferrybox-client": "./dist/cli.mjs",
+      },
+      "devDependencies": {
+        "@types/node": "^24",
+        "typescript": "~6.0.2",
+      },
     },
     "web": {
       "name": "@ferrybox/web",
