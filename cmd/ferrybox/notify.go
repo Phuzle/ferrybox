@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/Phuzle/ferrybox/internal/cloud/aws"
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	"github.com/Phuzle/ferrybox/internal/keys/keysapi"
 	"github.com/Phuzle/ferrybox/internal/notify"
@@ -21,6 +22,8 @@ func withNotifications(services []daemon.Service) []daemon.Service {
 		case *sshm.Forwards:
 			s.Notify = n
 		case *keysapi.Service:
+			s.Notify = n
+		case *aws.Sessions:
 			s.Notify = n
 		}
 	}

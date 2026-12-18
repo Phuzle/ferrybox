@@ -22,9 +22,12 @@ type Profile struct {
 	Region string `json:"region,omitempty"`
 	// SSOSession names the [sso-session] block, for KindSSO.
 	SSOSession string `json:"sso_session,omitempty"`
-	AccountID  string `json:"account_id,omitempty"`
-	RoleName   string `json:"role_name,omitempty"`
-	RoleARN    string `json:"role_arn,omitempty"`
+	// StartURL is a legacy SSO profile's sso_start_url (one with no
+	// [sso-session] block).
+	StartURL  string `json:"sso_start_url,omitempty"`
+	AccountID string `json:"account_id,omitempty"`
+	RoleName  string `json:"role_name,omitempty"`
+	RoleARN   string `json:"role_arn,omitempty"`
 	// Config and Credentials are the profile's sections (nil when absent).
 	Config      *Section `json:"-"`
 	Credentials *Section `json:"-"`
@@ -93,11 +96,14 @@ func (c *Config) Profile(name string) (Profile, bool) {
 	}
 	p.Region = get("region")
 	p.SSOSession = get("sso_session")
+	if p.SSOSession == "" {
+		p.StartURL = get("sso_start_url")
+	}
 	p.AccountID = get("sso_account_id")
 	p.RoleName = get("sso_role_name")
 	p.RoleARN = get("role_arn")
 	switch {
-	case p.SSOSession != "" || get("sso_start_url") != "":
+	case p.SSOSession != "" || p.StartURL != "":
 		p.Kind = KindSSO
 	case p.RoleARN != "":
 		p.Kind = KindRole

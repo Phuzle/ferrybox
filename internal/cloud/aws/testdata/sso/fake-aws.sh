@@ -1,7 +1,9 @@
 #!/bin/sh
 # A fake aws CLI for tests: sso login, list-accounts, list-account-roles,
-# answering from the recorded JSON next to it. The token must come on
-# stdin, never in arguments.
+# answering from the recorded JSON next to it, and sts get-caller-identity
+# as the file $FAKE_STS says: ok (or no file), expired, fail, or
+# "refresh <time>" (renews the cached token to expire then). The token
+# must come on stdin, never in arguments.
 echo "$*" >> "$FAKE_LOG"
 for a in "$@"; do
 	case "$a" in *"$FAKE_TOKEN"*) echo "token in argv" >&2; exit 99 ;; esac
@@ -36,6 +38,25 @@ case "$1 $2" in
 		fi
 		if [ -f "$FAKE_DIR/roles-$acct.json" ]; then cat "$FAKE_DIR/roles-$acct.json"; else echo '{"roleList": []}'; fi
 	fi
+	;;
+"sts get-caller-identity")
+	[ "$3" = --profile ] || { echo "bad args: $*" >&2; exit 2; }
+	mode=ok
+	[ -n "$FAKE_STS" ] && [ -f "$FAKE_STS" ] && mode=$(cat "$FAKE_STS")
+	case "$mode" in
+	expired)
+		echo "Error when retrieving token from sso: Token has expired and refresh failed" >&2
+		exit 255
+		;;
+	fail)
+		echo "Could not connect to the endpoint URL: \"https://sts.amazonaws.com/\"" >&2
+		exit 255
+		;;
+	"refresh "*)
+		printf '{"startUrl":"x","region":"eu-west-1","accessToken":"%s","expiresAt":"%s"}' "$FAKE_TOKEN" "${mode#refresh }" > "$FAKE_CACHE"
+		;;
+	esac
+	printf '{"UserId":"AROAEXAMPLE:me","Account":"111111111111","Arn":"arn:aws:sts::111111111111:assumed-role/Admin/me"}\n'
 	;;
 *)
 	echo "unexpected: $*" >&2

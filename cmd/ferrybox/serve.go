@@ -36,9 +36,11 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	}
 	sshConfig := &sshm.Watcher{}
 	askpass := &sshm.Askpass{}
+	forwards := &sshm.Forwards{Askpass: askpass, AWS: aws.AWSPath, AWSEnv: aws.ToolEnv}
+	awsSessions := &aws.Sessions{OnSignIn: forwards.AWSSignedIn}
 	opts := daemon.Options{Workspace: ws, HTTPAddr: *httpAddr, Version: version, Commit: commit,
 		Services: []daemon.Service{&keysagent.Service{}, &syncapi.Service{}, sshConfig, &sshm.HealthChecker{Watcher: sshConfig},
-			askpass, &sshm.Forwards{Askpass: askpass, AWS: aws.AWSPath, AWSEnv: aws.ToolEnv}, &aws.Watcher{}},
+			askpass, forwards, &aws.Watcher{}, awsSessions},
 		Dashboard: ui.App()}
 	opts.Services = append(opts.Services, &keysapi.Service{Askpass: askpass})
 	opts.Services = withNotifications(opts.Services)

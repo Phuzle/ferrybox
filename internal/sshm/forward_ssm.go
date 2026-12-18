@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -203,4 +204,20 @@ func ssmError(err error) error {
 		}
 	}
 	return err
+}
+
+// AWSSignedIn starts again now the SSM forwards of these AWS profiles that
+// are waiting in StateNeedsAWSSignIn (instead of at their next retry).
+// aws.Sessions calls it when a profile's sign-in comes back.
+func (s *Forwards) AWSSignedIn(profiles []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, r := range s.runners {
+		if r.f.Via != ViaSSM || !slices.Contains(profiles, r.f.Host) {
+			continue
+		}
+		if r.status().State == StateNeedsAWSSignIn {
+			r.kick()
+		}
+	}
 }

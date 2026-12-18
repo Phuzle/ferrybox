@@ -346,3 +346,26 @@ func TestSSMBindAndLines(t *testing.T) {
 		t.Error("ssh login")
 	}
 }
+
+// AWSSignedIn kicks only the SSM forwards of those profiles that wait for
+// a sign-in.
+func TestAWSSignedIn(t *testing.T) {
+	mk := func(id int64, via, host, state string) *runner {
+		r := newRunner(Forward{ID: id, Via: via, Host: host, Instance: "i-0123456789abcdef0"})
+		r.st.State = state
+		return r
+	}
+	s := &Forwards{runners: map[int64]*runner{
+		1: mk(1, ViaSSM, "dev", StateNeedsAWSSignIn),
+		2: mk(2, ViaSSM, "dev", StateConnected),       // running: leave it
+		3: mk(3, ViaSSM, "prod", StateNeedsAWSSignIn), // another profile
+		4: mk(4, "", "dev", StateNeedsAWSSignIn),      // an ssh forward to a host named dev
+		5: mk(5, ViaSSM, "ops", StateNeedsAWSSignIn),
+	}}
+	s.AWSSignedIn([]string{"dev", "ops"})
+	for id, want := range map[int64]bool{1: true, 2: false, 3: false, 4: false, 5: true} {
+		if got := len(s.runners[id].kickc) == 1; got != want {
+			t.Errorf("forward %d kicked: %v", id, got)
+		}
+	}
+}
