@@ -68,7 +68,7 @@ func (s e2eSSH) start(host string) chan e2eResult {
 	run.Started(cmd.Process.Pid)
 	go func() {
 		err := cmd.Wait()
-		run.Done()
+		run.Done(err == nil)
 		done <- e2eResult{out.String(), err}
 	}()
 	return done

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"time"
 )
 
 // PeerPID is the process id of the other end of a unix socket connection,
@@ -29,4 +30,16 @@ func PeerPID(c net.Conn) (int, error) {
 		return 0, errors.New("peer pid unknown")
 	}
 	return pid, nil
+}
+
+// procStat is what askpass needs to know about a process.
+type procStat struct {
+	ppid int
+	name string
+	// start is when the process started (wall clock; on Linux within
+	// about 10 ms). startID is the kernel's own start stamp, equal for the
+	// same process every time it is read, so a pid that was reused has
+	// another one.
+	start   time.Time
+	startID int64
 }

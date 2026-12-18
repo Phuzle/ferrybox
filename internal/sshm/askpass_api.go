@@ -121,12 +121,12 @@ func (a *Askpass) handleDismiss(w http.ResponseWriter, r *http.Request) {
 // caller finds the registered ssh behind the request's socket peer, or
 // answers 403.
 func (a *Askpass) caller(w http.ResponseWriter, r *http.Request) (int, bool, bool) {
-	c := api.Conn(r.Context())
+	c, accepted := api.Conn(r.Context())
 	if c == nil {
 		apiError(w, http.StatusForbidden, ErrNotOurSSH)
 		return 0, false, false
 	}
-	pid, direct, err := a.whoAsks(c)
+	pid, direct, err := a.whoAsks(c, accepted)
 	if err != nil {
 		a.mu.Lock()
 		log := a.log

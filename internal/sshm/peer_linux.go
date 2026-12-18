@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 )
 
 func peerPID(fd int) (int, error) {
@@ -16,22 +17,44 @@ func peerPID(fd int) (int, error) {
 	return int(u.Pid), nil
 }
 
-// procParent is pid's parent and program name, from /proc/<pid>/stat.
-func procParent(pid int) (ppid int, name string, err error) {
+// clockTicks is USER_HZ, the unit of /proc/<pid>/stat starttime: 100 on
+// every Linux architecture Go supports.
+const clockTicks = 100
+
+// procInfo reads pid's parent, name and start time from /proc.
+func procInfo(pid int) (procStat, error) {
+	if pid <= 0 {
+		return procStat{}, fmt.Errorf("process %d: bad pid", pid)
+	}
 	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 	if err != nil {
-		return 0, "", fmt.Errorf("process %d: %w", pid, err)
+		return procStat{}, fmt.Errorf("process %d: %w", pid, err)
 	}
+	now := time.Now()
 	s := string(b)
-	// pid (comm) state ppid ...; comm may hold spaces and parentheses.
+	// pid (comm) state ppid ... starttime(22) ...; comm may hold spaces
+	// and parentheses.
 	open, end := strings.IndexByte(s, '('), strings.LastIndexByte(s, ')')
 	if open < 0 || end < open {
-		return 0, "", fmt.Errorf("process %d: bad stat", pid)
+		return procStat{}, fmt.Errorf("process %d: bad stat", pid)
 	}
 	f := strings.Fields(s[end+1:])
-	if len(f) < 2 {
-		return 0, "", fmt.Errorf("process %d: bad stat", pid)
+	if len(f) < 20 {
+		return procStat{}, fmt.Errorf("process %d: bad stat", pid)
 	}
-	ppid, err = strconv.Atoi(f[1])
-	return ppid, s[open+1 : end], err
+	ppid, err1 := strconv.Atoi(f[1])
+	ticks, err2 := strconv.ParseInt(f[19], 10, 64)
+	if err1 != nil || err2 != nil {
+		return procStat{}, fmt.Errorf("process %d: bad stat", pid)
+	}
+	up, err := os.ReadFile("/proc/uptime")
+	if err != nil {
+		return procStat{}, err
+	}
+	secs, err := strconv.ParseFloat(strings.Fields(string(up))[0], 64)
+	if err != nil {
+		return procStat{}, fmt.Errorf("/proc/uptime: %w", err)
+	}
+	ago := time.Duration((secs - float64(ticks)/clockTicks) * float64(time.Second))
+	return procStat{ppid: ppid, name: s[open+1 : end], start: now.Add(-ago), startID: ticks}, nil
 }

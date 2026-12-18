@@ -84,18 +84,16 @@ func promptsEnv(t *testing.T) (a *sshm.Askpass, secrets store.Store, ws string) 
 	return a, secrets, ws
 }
 
-var fakeSSHPID = 70000
-
-// askInBackground asks as the helper of a registered (fake) ssh for host
-// would, and returns the result on a channel: exit code, stdout.
+// askInBackground asks as the helper of a registered ssh for host would
+// (the test process stands in for the ssh: Started reads a real process),
+// and returns the result on a channel: exit code, stdout.
 func askInBackground(a *sshm.Askpass, host, prompt string) chan [2]string {
-	fakeSSHPID++
-	pid := fakeSSHPID
+	pid := os.Getpid()
 	run := a.Prepare(host, "forward 1")
 	run.Started(pid)
 	done := make(chan [2]string, 1)
 	go func() {
-		defer run.Done()
+		defer run.Done(true)
 		res, err := a.Ask(pid, true, sshm.AskRequest{Prompt: prompt})
 		for err == nil && res.State == sshm.StatePending {
 			id, token := res.ID, res.Token

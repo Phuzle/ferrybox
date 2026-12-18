@@ -169,6 +169,8 @@ type prompt struct {
 	answer   []byte
 	done     chan struct{}
 	saveable bool // a password the host's own ssh asked for its own user and host
+	saving   bool // an answer is being saved: not dismissed or expired meanwhile
+	target   string
 	askers   map[*AskpassRun]bool
 }
 
@@ -270,8 +272,8 @@ func (a *Askpass) sweep() {
 	defer a.mu.Unlock()
 	now := a.now()
 	for _, p := range a.prompts {
-		if p.State == StatePending && !now.Before(p.Expires) {
-			a.dismissed[dismissKey(p.Host, p.Kind)] = now.Add(a.HoldFor)
+		if p.State == StatePending && !p.saving && !now.Before(p.Expires) {
+			a.dismissed[dismissKey(p.Host, p.Kind, p.target)] = now.Add(a.HoldFor)
 			a.finish(p, StateExpired, nil)
 		}
 	}
@@ -286,6 +288,7 @@ type AskpassRun struct {
 	pid       int
 	gave      *[32]byte // hash of the saved password this ssh got
 	target    map[string]string
+	startID   int64 // the ssh's kernel start stamp (see procStat)
 }
 
 // Prepare registers an ssh about to run for host (a Host alias) and job
@@ -317,17 +320,25 @@ func (r *AskpassRun) Env() []string {
 	}
 }
 
-// Started records the ssh's pid: only helpers under it are answered.
+// Started records the ssh's pid and start stamp: only helpers under that
+// very process are answered (a later process given the same pid is not).
 func (r *AskpassRun) Started(pid int) {
 	if r == nil || pid <= 0 {
 		return
 	}
+	info, err := procInfo(pid)
 	r.a.mu.Lock()
 	defer r.a.mu.Unlock()
 	if r.a.runs == nil {
 		return
 	}
-	r.pid = pid
+	if err != nil {
+		if r.a.log != nil {
+			r.a.log.Warn("askpass: cannot identify the ssh; its questions will not be answered", "pid", pid, "err", err)
+		}
+		return
+	}
+	r.pid, r.startID = pid, info.startID
 	r.a.runs[pid] = r
 }
 
@@ -347,8 +358,12 @@ func (r *AskpassRun) Waiting() bool {
 	return false
 }
 
-// Done forgets the ssh (call it once the ssh has exited).
-func (r *AskpassRun) Done() {
+// Done forgets the ssh: call it as soon as cmd.Wait returns (its pid is
+// free from then on), with whether ssh logged "Authenticated to". An ssh
+// that got the saved password and never authenticated marks that password
+// refused for the host, so the next ssh (a forward's restart) does not
+// send it again; saving another password clears that.
+func (r *AskpassRun) Done(authenticated bool) {
 	if r == nil {
 		return
 	}
@@ -356,6 +371,12 @@ func (r *AskpassRun) Done() {
 	defer r.a.mu.Unlock()
 	if r.pid != 0 && r.a.runs[r.pid] == r {
 		delete(r.a.runs, r.pid)
+	}
+	if r.gave != nil && !authenticated && r.a.refused != nil {
+		r.a.refused[r.host] = *r.gave
+		if r.a.log != nil {
+			r.a.log.Warn("askpass: ssh did not log in with the saved password; not sending it again until another is saved", "host", r.host, "job", r.job)
+		}
 	}
 }
 
@@ -396,44 +417,93 @@ func newID(n int) string {
 	return hex.EncodeToString(b)
 }
 
-func dismissKey(host string, kind PromptKind) string { return host + "\x00" + string(kind) }
+// dismissKey: a dismissal holds back the same question, asked for the same
+// host alias and naming the same user@host (so a jump host's dismissed
+// password question does not fail the target's own).
+func dismissKey(host string, kind PromptKind, target string) string {
+	return host + "\x00" + string(kind) + "\x00" + target
+}
 
-// whoAsks finds the registered ssh a socket client runs under: the
-// client's parent must be an ssh, which is a registered ssh (direct) or
-// runs under one within a few levels (a ProxyJump's ssh -W, started by the
-// target's ssh). It waits a little for a just-started ssh's registration.
-func (a *Askpass) whoAsks(c net.Conn) (int, bool, error) {
+// promptTargetKey is "user@host" from a password prompt, or "".
+func promptTargetKey(text string) string {
+	if u, h := PromptTarget(text); u != "" {
+		return u + "@" + h
+	}
+	return ""
+}
+
+// peerStartSlack: a client process may not have started later than this
+// after its connection was accepted (Linux start times are within ~10 ms).
+const peerStartSlack = 50 * time.Millisecond
+
+// whoAsks finds the registered ssh a socket client runs under, checked
+// against pid reuse:
+//
+//   - the client (the kernel's peer pid) must have started before its
+//     connection was accepted (accepted), so a process that got the pid of
+//     a client that connected and exited is refused;
+//   - its parent must be a registered ssh (direct), or a program named ssh
+//     that runs under one within a few levels (a ProxyJump's ssh -W,
+//     started by the target's ssh);
+//   - the registered pid must still be the process Started saw (same start
+//     stamp).
+//
+// It fails at once unless the chain reaches a child of the daemon that is
+// not registered yet (an ssh asking right after it started), which it
+// waits for briefly.
+func (a *Askpass) whoAsks(c net.Conn, accepted time.Time) (int, bool, error) {
 	if a.peer != nil {
 		return a.peer(c)
+	}
+	if accepted.IsZero() {
+		return 0, false, fmt.Errorf("%w (no connection time)", ErrNotOurSSH)
 	}
 	pid, err := PeerPID(c)
 	if err != nil {
 		return 0, false, err
 	}
-	sshPID, _, err := procParent(pid)
+	me, err := procInfo(pid)
 	if err != nil {
-		return 0, false, err
+		return 0, false, fmt.Errorf("%w: %v", ErrNotOurSSH, err)
 	}
-	if _, name, err := procParent(sshPID); err != nil || name != "ssh" {
-		return 0, false, fmt.Errorf("%w (the client's parent is %q, not ssh)", ErrNotOurSSH, name)
+	if me.start.After(accepted.Add(peerStartSlack)) {
+		return 0, false, fmt.Errorf("%w (the client started after it connected: a reused pid)", ErrNotOurSSH)
 	}
+	parent, err := procInfo(me.ppid)
+	if err != nil {
+		return 0, false, fmt.Errorf("%w: %v", ErrNotOurSSH, err)
+	}
+	daemonPID := os.Getpid()
 	for try := 0; ; try++ {
-		cur := sshPID
+		ours := false
+		cur, info := me.ppid, parent
 		for depth := 0; depth < 5 && cur > 1; depth++ {
 			a.mu.Lock()
-			_, ok := a.runs[cur]
+			run := a.runs[cur]
 			a.mu.Unlock()
-			if ok {
+			if run != nil {
+				if run.startID != info.startID {
+					return 0, false, fmt.Errorf("%w (pid %d is no longer the ssh the daemon started)", ErrNotOurSSH, cur)
+				}
 				return cur, depth == 0, nil
 			}
-			if cur, _, err = procParent(cur); err != nil {
+			if depth == 0 && parent.name != "ssh" {
+				return 0, false, fmt.Errorf("%w (the client's parent is %q, not ssh)", ErrNotOurSSH, parent.name)
+			}
+			if info.ppid == daemonPID {
+				ours = true // the daemon's child, perhaps not registered yet
 				break
 			}
+			next := info.ppid
+			if info, err = procInfo(next); err != nil {
+				break
+			}
+			cur = next
 		}
-		if try >= 20 {
+		if !ours || try >= 10 {
 			return 0, false, ErrNotOurSSH
 		}
-		time.Sleep(100 * time.Millisecond)
+		time.Sleep(50 * time.Millisecond)
 	}
 }
 
@@ -496,12 +566,13 @@ func (a *Askpass) Ask(sshPID int, direct bool, r AskRequest) (AskResponse, error
 		go a.notify(host, "ssh is waiting on you, e.g. to touch your security key.")
 		return AskResponse{Kind: kind, State: StateAnswered}, nil
 	}
-	if until, ok := a.dismissed[dismissKey(host, kind)]; ok {
+	target := promptTargetKey(text)
+	if until, ok := a.dismissed[dismissKey(host, kind, target)]; ok {
 		if now.Before(until) {
 			a.mu.Unlock()
 			return AskResponse{Kind: kind, State: StateDismissed}, nil
 		}
-		delete(a.dismissed, dismissKey(host, kind))
+		delete(a.dismissed, dismissKey(host, kind, target))
 	}
 	a.mu.Unlock()
 
@@ -520,9 +591,11 @@ func (a *Askpass) Ask(sshPID int, direct bool, r AskRequest) (AskResponse, error
 	}
 	var saved []byte // read outside the lock: the Keychain may be slow
 	if forHost {
+		passwordMu.RLock()
 		if pw, err := a.st.Get(passwordID(host)); err == nil {
 			saved = pw
 		}
+		passwordMu.RUnlock()
 	}
 	defer store.Wipe(saved)
 
@@ -559,6 +632,7 @@ func (a *Askpass) Ask(sshPID int, direct bool, r AskRequest) (AskResponse, error
 		askers:   map[*AskpassRun]bool{run: true},
 		done:     make(chan struct{}),
 		saveable: forHost,
+		target:   target,
 	}
 	a.prompts[p.ID] = p
 	a.log.Info("askpass: holding a prompt", "id", p.ID, "host", host, "job", job, "kind", kind)
@@ -674,11 +748,12 @@ func (a *Askpass) Prompts() []PromptView {
 // the host's own ssh asked it for the host's user and name: never a jump
 // host's.
 func (a *Askpass) Answer(id string, answer []byte, save bool) error {
+	notPending := func() error { return fmt.Errorf("%w %q (answered, dismissed or expired?)", ErrNoPrompt, id) }
 	a.mu.Lock()
 	p, ok := a.prompts[id]
-	if !ok || p.State != StatePending {
+	if !ok || p.State != StatePending || p.saving {
 		a.mu.Unlock()
-		return fmt.Errorf("%w %q (answered, dismissed or expired?)", ErrNoPrompt, id)
+		return notPending()
 	}
 	kind, host, saveable := p.Kind, p.Host, p.saveable
 	a.mu.Unlock()
@@ -703,18 +778,32 @@ func (a *Askpass) Answer(id string, answer []byte, save bool) error {
 		case !saveable:
 			return fmt.Errorf("this password was not asked by %s itself for its own user (a jump host?), so it is not saved for %s; answer without -save", host, host)
 		}
-		// Outside the lock: the Keychain may be slow.
-		if err := savePassword(a.st, host, answer); err != nil {
+		// Claim the prompt (still pending: not dismissed, expired or
+		// answered meanwhile), then save outside the lock (the Keychain
+		// may be slow).
+		a.mu.Lock()
+		if p.State != StatePending || p.saving {
+			a.mu.Unlock()
+			return notPending()
+		}
+		p.saving = true
+		a.mu.Unlock()
+		err := savePassword(a.st, host, answer)
+		a.mu.Lock()
+		p.saving = false
+		a.mu.Unlock()
+		if err != nil {
 			return err
 		}
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if p.State != StatePending {
-		return fmt.Errorf("%w %q (answered, dismissed or expired?)", ErrNoPrompt, id)
+		return notPending()
 	}
 	if save {
-		delete(a.dismissed, dismissKey(host, KindPassword))
+		delete(a.dismissed, dismissKey(host, KindPassword, p.target))
+		delete(a.refused, host)
 	}
 	a.finish(p, StateAnswered, append([]byte(nil), answer...))
 	return nil
@@ -726,10 +815,10 @@ func (a *Askpass) Dismiss(id string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	p, ok := a.prompts[id]
-	if !ok || p.State != StatePending {
+	if !ok || p.State != StatePending || p.saving {
 		return fmt.Errorf("%w %q (answered, dismissed or expired?)", ErrNoPrompt, id)
 	}
-	a.dismissed[dismissKey(p.Host, p.Kind)] = a.now().Add(a.HoldFor)
+	a.dismissed[dismissKey(p.Host, p.Kind, p.target)] = a.now().Add(a.HoldFor)
 	a.finish(p, StateDismissed, nil)
 	return nil
 }
@@ -757,12 +846,39 @@ func savePassword(st store.Store, host string, password []byte) error {
 	if len(password) == 0 || strings.ContainsAny(string(password), "\r\n\x00") {
 		return errors.New("a password must be one line, not empty")
 	}
+	// The store only adds (Put never overwrites), so replacing is Delete
+	// then Put. Saves in this process are serialized (and Ask reads under
+	// the same lock), and if the Put fails the old password is put back.
+	passwordMu.Lock()
+	defer passwordMu.Unlock()
 	id := passwordID(host)
-	if err := st.Delete(id); err != nil && !errors.Is(err, store.ErrNotFound) {
+	old, err := st.Get(id)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		old = nil
+	case err != nil:
 		return err
 	}
-	return st.Put(id, password)
+	defer store.Wipe(old)
+	if old != nil {
+		if err := st.Delete(id); err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+	}
+	if err := st.Put(id, password); err != nil {
+		if old != nil {
+			if rerr := st.Put(id, old); rerr != nil {
+				return fmt.Errorf("%w (and the old password could not be put back: %v)", err, rerr)
+			}
+		}
+		return err
+	}
+	return nil
 }
+
+// passwordMu serializes password saves, and keeps Ask from reading between
+// a save's Delete and Put.
+var passwordMu sync.RWMutex
 
 // DeletePassword forgets host's saved password (store.ErrNotFound if none).
 func DeletePassword(st store.Store, host string) error { return st.Delete(passwordID(host)) }

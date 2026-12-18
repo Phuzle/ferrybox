@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -89,7 +90,11 @@ func (e *askpassEnv) advance(d time.Duration) {
 func (e *askpassEnv) register(host, job string) (int, *AskpassRun) {
 	e.pid++
 	r := e.a.Prepare(host, job)
-	r.Started(e.pid)
+	// Started reads the real process; a fake pid is registered directly.
+	e.a.mu.Lock()
+	r.pid = e.pid
+	e.a.runs[e.pid] = r
+	e.a.mu.Unlock()
 	return e.pid, r
 }
 
@@ -179,13 +184,13 @@ func TestAskpassEnv(t *testing.T) {
 	if r.Env() != nil || r.Waiting() {
 		t.Error("nil run")
 	}
-	r.Done()
+	r.Done(false)
 	// Unregistered pids get nothing.
 	if _, err := e.a.Ask(4242, true, AskRequest{Prompt: "me@web.example.net's password: "}); !errors.Is(err, ErrNotOurSSH) {
 		t.Errorf("unregistered: %v", err)
 	}
 	pid, run2 := e.register("web", "y")
-	run2.Done()
+	run2.Done(true)
 	if _, err := e.a.Ask(pid, true, AskRequest{Prompt: "x"}); !errors.Is(err, ErrNotOurSSH) {
 		t.Errorf("after Done: %v", err)
 	}
@@ -514,9 +519,56 @@ func TestPeerPID(t *testing.T) {
 	if err != nil || pid != os.Getpid() {
 		t.Fatalf("PeerPID = %d %v, want %d", pid, err, os.Getpid())
 	}
-	ppid, name, err := procParent(os.Getpid())
-	if err != nil || ppid != os.Getppid() || name == "" {
-		t.Errorf("procParent = %d %q %v, want %d", ppid, name, err, os.Getppid())
+	me, err := procInfo(os.Getpid())
+	if err != nil || me.ppid != os.Getppid() || me.name == "" {
+		t.Fatalf("procInfo = %+v %v, want ppid %d", me, err, os.Getppid())
+	}
+	if again, _ := procInfo(os.Getpid()); again.startID != me.startID {
+		t.Errorf("start stamp changed: %d then %d", me.startID, again.startID)
+	}
+	if d := time.Since(me.start); d < 0 || d > time.Hour {
+		t.Errorf("started %v ago", d)
+	}
+	// A child started now has a later start, and another stamp.
+	child := exec.Command("sleep", "5")
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer child.Process.Kill()
+	ci, err := procInfo(child.Process.Pid)
+	if err != nil || ci.ppid != os.Getpid() || ci.startID == me.startID || ci.start.Before(me.start) {
+		t.Errorf("child procInfo = %+v %v", ci, err)
+	}
+
+	// S1: a client that started after its connection was accepted (a
+	// reused pid) is refused, and so is one with no accept time.
+	a := &Askpass{}
+	if _, _, err := a.whoAsks(c, me.start.Add(-time.Second)); err == nil || !strings.Contains(err.Error(), "reused pid") {
+		t.Errorf("late client: %v", err)
+	}
+	if _, _, err := a.whoAsks(c, time.Time{}); !errors.Is(err, ErrNotOurSSH) {
+		t.Errorf("no accept time: %v", err)
+	}
+	// N5: not under ssh: refused at once.
+	start := time.Now()
+	if _, _, err := a.whoAsks(c, time.Now()); !errors.Is(err, ErrNotOurSSH) || time.Since(start) > time.Second {
+		t.Errorf("not under ssh: %v after %v", err, time.Since(start))
+	}
+	// Started records the real start stamp.
+	e := startAskpass(t, time.Hour)
+	run := e.a.Prepare("web", "x")
+	run.Started(child.Process.Pid)
+	if run.startID != ci.startID || e.a.runs[child.Process.Pid] != run {
+		t.Errorf("Started: %d, want %d", run.startID, ci.startID)
+	}
+	run.Done(true)
+	if e.a.runs[child.Process.Pid] != nil {
+		t.Error("Done kept the run")
+	}
+	gone := e.a.Prepare("web", "x")
+	gone.Started(1 << 30) // no such process: not registered
+	if gone.pid != 0 {
+		t.Error("registered a pid it could not identify")
 	}
 }
 
@@ -657,3 +709,120 @@ func (r *recorder) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 func (r *recorder) WriteHeader(c int) { r.code = c }
+
+// S2: an ssh that got the saved password and never authenticated (the
+// server hung up after one try) marks it refused for the next ssh; one that
+// authenticated does not; saving another clears it.
+func TestAskpassRefusedAcrossRestarts(t *testing.T) {
+	e := startAskpass(t, time.Hour)
+	SavePassword(e.st, "web", []byte("hunter2"))
+	q := AskRequest{Prompt: "me@web.example.net's password: "}
+	pid, run := e.register("web", "forward 1")
+	if r, _ := e.a.Ask(pid, true, q); r.Answer != "hunter2" {
+		t.Fatalf("first: %+v", r)
+	}
+	run.Done(true)
+	pid, run = e.register("web", "forward 1")
+	if r, _ := e.a.Ask(pid, true, q); r.Answer != "hunter2" {
+		t.Fatalf("after an authenticated run: %+v", r)
+	}
+	run.Done(false) // hung up after the one try
+	for i := 0; i < 3; i++ {
+		pid, run = e.register("web", "forward 1")
+		r, _ := e.a.Ask(pid, true, q)
+		if r.State != StatePending || r.Answer != "" {
+			t.Fatalf("restart %d resent the refused password: %+v", i, r)
+		}
+		e.a.Dismiss(r.ID)
+		e.advance(2 * time.Hour)
+		run.Done(false)
+	}
+	SavePassword(e.st, "web", []byte("new one"))
+	pid, _ = e.register("web", "forward 1")
+	if r, _ := e.a.Ask(pid, true, q); r.Answer != "new one" {
+		t.Errorf("after saving another: %+v", r)
+	}
+}
+
+// N4: a dismissal holds back the same user@host's question only: a
+// dismissed jump host question does not fail the target's own.
+func TestAskpassDismissByTarget(t *testing.T) {
+	e := startAskpass(t, time.Hour)
+	pid, _ := e.register("web", "forward 1")
+	r, _ := e.a.Ask(pid, false, AskRequest{Prompt: "me@jumpbox's password: "})
+	e.a.Dismiss(r.ID)
+	if again, _ := e.a.Ask(pid, false, AskRequest{Prompt: "me@jumpbox's password: "}); again.State != StateDismissed {
+		t.Errorf("same question: %+v", again)
+	}
+	if own, _ := e.a.Ask(pid, true, AskRequest{Prompt: "me@web.example.net's password: "}); own.State != StatePending {
+		t.Errorf("the target's own question: %+v", own)
+	}
+}
+
+// blockingStore lets a test hold Put, or fail it once.
+type blockingStore struct {
+	*store.Memory
+	block   chan struct{}
+	failPut bool
+}
+
+func (b *blockingStore) Put(id string, v []byte) error {
+	if b.block != nil {
+		<-b.block
+	}
+	if b.failPut {
+		b.failPut = false
+		return errors.New("keychain says no")
+	}
+	return b.Memory.Put(id, v)
+}
+
+// N3: while -save writes, the prompt cannot be dismissed or expire; a
+// failed write puts the old password back.
+func TestAskpassSaveClaimsPrompt(t *testing.T) {
+	e := startAskpass(t, time.Hour)
+	bs := &blockingStore{Memory: e.st}
+	e.a.st = bs
+	SavePassword(bs, "web", []byte("old"))
+	pid, _ := e.register("web", "forward 1")
+	r, _ := e.a.Ask(pid, true, AskRequest{Prompt: "me@web.example.net's password: "})
+	if r.State != StateAnswered { // old is offered first
+		t.Fatalf("%+v", r)
+	}
+	r, _ = e.a.Ask(pid, true, AskRequest{Prompt: "me@web.example.net's password: "})
+
+	bs.block = make(chan struct{})
+	done := make(chan error)
+	go func() { done <- e.a.Answer(r.ID, []byte("new pass"), true) }()
+	eventually(t, "the save to start", func() bool {
+		e.a.mu.Lock()
+		defer e.a.mu.Unlock()
+		return e.a.prompts[r.ID].saving
+	})
+	if err := e.a.Dismiss(r.ID); err == nil {
+		t.Error("dismissed while saving")
+	}
+	e.advance(2 * time.Hour)
+	e.a.sweep()
+	if err := e.a.Answer(r.ID, []byte("other"), false); err == nil {
+		t.Error("answered twice while saving")
+	}
+	close(bs.block)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if res, _ := e.a.Wait(context.Background(), r.ID, r.Token, time.Second); res.State != StateAnswered || res.Answer != "new pass" {
+		t.Errorf("after the save: %+v", res)
+	}
+	if v, _ := bs.Get(passwordID("web")); string(v) != "new pass" {
+		t.Errorf("saved %q", v)
+	}
+
+	bs.failPut = true
+	if err := SavePassword(bs, "web", []byte("third")); err == nil {
+		t.Fatal("failed Put reported success")
+	}
+	if v, _ := bs.Get(passwordID("web")); string(v) != "new pass" {
+		t.Errorf("after a failed save: %q", v)
+	}
+}

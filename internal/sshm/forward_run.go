@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -678,7 +679,10 @@ func (r *runner) runOnce(ctx context.Context, s *Forwards, log *slog.Logger) (co
 		})
 		log.Info("forward connected")
 	}
-	out := &stderrLines{onAuth: markConnected}
+	// authed: ssh logged "Authenticated to" (askpass marks a saved password
+	// refused when an ssh that got it never did).
+	var authed atomic.Bool
+	out := &stderrLines{onAuth: func() { authed.Store(true); markConnected() }}
 	cmd := exec.Command(s.SSH, s.sshArgsFor(r.f, fork)...)
 	cmd.Stderr = out
 	// A ProxyCommand that outlives ssh keeps stderr open; do not wait on it.
@@ -694,7 +698,6 @@ func (r *runner) runOnce(ctx context.Context, s *Forwards, log *slog.Logger) (co
 	}
 	pid := cmd.Process.Pid
 	ask.Started(pid)
-	defer ask.Done()
 	bg := context.WithoutCancel(ctx)
 	if err := s.store.recordProc(bg, pid, r.f.ID, strings.Join(cmd.Args, " ")); err != nil {
 		log.Warn("could not record the ssh process", "err", err)
@@ -705,6 +708,7 @@ func (r *runner) runOnce(ctx context.Context, s *Forwards, log *slog.Logger) (co
 	waitc := make(chan error, 1)
 	go func() {
 		werr := cmd.Wait()
+		ask.Done(authed.Load()) // at once: the pid is free from here on
 		tail := out.lines()
 		if errors.Is(werr, exec.ErrWaitDelay) {
 			werr = nil
