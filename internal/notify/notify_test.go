@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -264,6 +265,44 @@ func TestAlertLimits(t *testing.T) {
 	}
 }
 
+// A prompt waiting for the user alerts even when the budget is spent (a
+// network drop just used it) and however often its key alerted.
+func TestPromptAlertsBypassLimits(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	for i := range DefaultAlertsPerMinute + 2 {
+		e.s.Post(ctx, Event{Kind: HostDown, Title: "down", Key: string(rune('a' + i))})
+	}
+	for range 3 {
+		e.s.Post(ctx, Event{Kind: PromptWaiting, Title: "prompt", Key: "touch:web"})
+	}
+	got := e.alerts()
+	if n := len(got); n != DefaultAlertsPerMinute+3 {
+		t.Errorf("%d alerts, want %d: %q", n, DefaultAlertsPerMinute+3, got)
+	}
+	// Prompts did not use the budget: still none for others this minute.
+	e.s.Post(ctx, Event{Kind: HostDown, Title: "more", Key: "z"})
+	if n := len(e.alerts()); n != DefaultAlertsPerMinute+3 {
+		t.Errorf("after the prompts: %d alerts", n)
+	}
+}
+
+func TestDismissKey(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.s.Post(ctx, Event{Kind: PromptWaiting, Title: "p1", Key: "prompt:1"})
+	e.s.Post(ctx, Event{Kind: PromptWaiting, Title: "p2", Key: "prompt:2"})
+	if err := e.s.DismissKey(ctx, "prompt:1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.s.DismissKey(ctx, "prompt:none"); err != nil {
+		t.Errorf("unknown key: %v", err)
+	}
+	if l, unread := e.list(t, false); len(l) != 1 || l[0].Key != "prompt:2" || unread != 1 {
+		t.Errorf("open after DismissKey: %+v %d", l, unread)
+	}
+}
+
 func TestNotRunning(t *testing.T) {
 	e := newEnv(t)
 	if err := e.stop(context.Background()); err != nil {
@@ -396,6 +435,26 @@ func waitEnd(t *testing.T, lines <-chan string, what string) {
 	}
 }
 
+// A stream ends at the first ping after its session does.
+func TestStreamEndsWithTheSession(t *testing.T) {
+	old := streamPing
+	streamPing = 20 * time.Millisecond
+	t.Cleanup(func() { streamPing = old })
+	e := newEnv(t)
+	var signedIn atomic.Bool
+	signedIn.Store(true)
+	h := api.NewHTTPHandler(testHost{}, e.s.Routes()...)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.ServeHTTP(w, r.WithContext(api.WithStillAuthorized(r.Context(), func(context.Context) bool { return signedIn.Load() })))
+	}))
+	defer srv.Close()
+	resp, lines := openStream(t, srv.URL)
+	defer resp.Body.Close()
+	waitLine(t, lines, ": ping")
+	signedIn.Store(false)
+	waitEnd(t, lines, "sign-out")
+}
+
 func TestStream(t *testing.T) {
 	e := newEnv(t)
 	srv := httptest.NewServer(api.NewHTTPHandler(testHost{}, e.s.Routes()...))
@@ -410,6 +469,19 @@ func TestStream(t *testing.T) {
 	var n Notification
 	if err := json.Unmarshal([]byte(strings.TrimPrefix(data, "data: ")), &n); err != nil || n.Title != "vps is down" || !n.Alerted {
 		t.Errorf("streamed %s: %v", data, err)
+	}
+
+	// Every stream past maxSubs is refused.
+	var extra []*http.Response
+	for range maxSubs - 1 {
+		r, _ := openStream(t, srv.URL)
+		extra = append(extra, r)
+	}
+	if resp, _ := req(t, "GET", srv.URL+"/v1/notifications/stream", ""); resp.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("stream %d: %d", maxSubs+1, resp.StatusCode)
+	}
+	for _, r := range extra {
+		r.Body.Close()
 	}
 
 	// The daemon beginning to shut down ends the stream.

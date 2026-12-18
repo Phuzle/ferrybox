@@ -205,7 +205,7 @@ func (s *Service) Post(ctx context.Context, e Event) error {
 	if s.db == nil {
 		return nil // stopped meanwhile
 	}
-	if mode == Alert && s.allowAlert(e.Key, n.UpdatedAt) {
+	if mode == Alert && s.allowAlert(e.Kind, e.Key, n.UpdatedAt) {
 		n.Alerted = true
 		alerter, actx, log := s.Alerter, s.ctx, s.log
 		s.wg.Go(func() {
@@ -223,9 +223,14 @@ func (s *Service) Post(ctx context.Context, e Event) error {
 	return nil
 }
 
-// allowAlert applies the per-key and overall alert limits. The caller holds
-// s.mu.
-func (s *Service) allowAlert(key string, now time.Time) bool {
+// allowAlert applies the per-key and overall alert limits. A prompt waiting
+// for the user is never held back: ssh is stuck until they answer, and a
+// burst of other alerts (a network drop) must not hide it. Prompts do not
+// count against the limits either. The caller holds s.mu.
+func (s *Service) allowAlert(kind Kind, key string, now time.Time) bool {
+	if kind == PromptWaiting {
+		return true
+	}
 	if key != "" {
 		if last, ok := s.lastAlert[key]; ok && now.Sub(last) < s.AlertEvery {
 			return false
@@ -405,6 +410,22 @@ func (s *Service) mark(ctx context.Context, column string, id int64) error {
 // MarkRead marks a notification read; id 0 marks every open one.
 func (s *Service) MarkRead(ctx context.Context, id int64) error { return s.mark(ctx, "read_at", id) }
 
+// DismissKey dismisses the open notifications with key, e.g. a prompt's
+// once it is answered. A key with none is not an error.
+func (s *Service) DismissKey(ctx context.Context, key string) error {
+	if key == "" {
+		return nil
+	}
+	d, err := s.running()
+	if err != nil {
+		return err
+	}
+	now := s.Now().UnixMilli()
+	_, err = d.ExecContext(ctx, `UPDATE notifications SET read_at = coalesce(read_at, ?), dismissed_at = ?
+		WHERE dedupe_key = ? AND dismissed_at IS NULL`, now, now, key)
+	return err
+}
+
 // Dismiss dismisses a notification; id 0 dismisses every open one.
 func (s *Service) Dismiss(ctx context.Context, id int64) error {
 	return s.mark(ctx, "dismissed_at", id)
@@ -500,6 +521,12 @@ func (s *Service) mode(ctx context.Context, d *sql.DB, k Kind) (Mode, error) {
 	return m, err
 }
 
+// ErrTooManyStreams is returned by subscribe when maxSubs streams are open.
+var ErrTooManyStreams = errors.New("too many notification streams are open")
+
+// maxSubs caps open streams (a tab each).
+const maxSubs = 16
+
 // subscribe returns a channel of new notifications, closed when the service
 // stops, and a func to stop receiving.
 func (s *Service) subscribe() (<-chan Notification, func(), error) {
@@ -507,6 +534,9 @@ func (s *Service) subscribe() (<-chan Notification, func(), error) {
 	defer s.mu.Unlock()
 	if s.db == nil {
 		return nil, nil, ErrNotRunning
+	}
+	if len(s.subs) >= maxSubs {
+		return nil, nil, ErrTooManyStreams
 	}
 	c := make(chan Notification, subBuffer)
 	s.subs[c] = struct{}{}

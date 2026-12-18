@@ -28,9 +28,10 @@ import (
 
 // fakeNotifier records notifications instead of showing them.
 type fakeNotifier struct {
-	mu     sync.Mutex
-	sent   []string
-	events []notify.Event
+	mu        sync.Mutex
+	sent      []string
+	events    []notify.Event
+	dismissed []string // keys from DismissKey
 }
 
 func (n *fakeNotifier) Post(_ context.Context, e notify.Event) error {
@@ -39,6 +40,19 @@ func (n *fakeNotifier) Post(_ context.Context, e notify.Event) error {
 	n.sent = append(n.sent, e.Title+": "+e.Body)
 	n.events = append(n.events, e)
 	return nil
+}
+
+func (n *fakeNotifier) DismissKey(_ context.Context, key string) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.dismissed = append(n.dismissed, key)
+	return nil
+}
+
+func (n *fakeNotifier) dismissedKeys() []string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return slices.Clone(n.dismissed)
 }
 
 func (n *fakeNotifier) kinds() []notify.Kind {
@@ -264,6 +278,8 @@ func TestAskpassHoldAnswer(t *testing.T) {
 	if len(e.a.Prompts()) != 0 || run1.Waiting() {
 		t.Error("answered prompt still listed")
 	}
+	// Its notification is dismissed with it.
+	eventually(t, "the notification dismissed", func() bool { return slices.Equal(e.n.dismissedKeys(), []string{"prompt:" + r1.ID}) })
 	if err := e.a.Answer(r1.ID, []byte("again"), false); !errors.Is(err, ErrNoPrompt) {
 		t.Errorf("answered twice: %v", err)
 	}
@@ -466,6 +482,7 @@ func TestAskpassDismissExpire(t *testing.T) {
 	if res, _ := e.a.Wait(context.Background(), r.ID, r.Token, time.Second); res.State != StateExpired {
 		t.Errorf("not expired: %+v", res)
 	}
+	eventually(t, "expired prompt's notification dismissed", func() bool { return slices.Contains(e.n.dismissedKeys(), "prompt:"+r.ID) })
 	if again, _ := e.a.Ask(pidX, true, AskRequest{Prompt: "Verification code: "}); again.State != StateDismissed {
 		t.Errorf("asked again after expiry: %+v", again)
 	}

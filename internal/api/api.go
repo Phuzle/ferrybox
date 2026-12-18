@@ -38,11 +38,29 @@ type Route struct {
 	// Pattern is a ServeMux pattern with a method: "GET /v1/hosts".
 	Pattern string
 	Handler http.Handler
-	// SocketOnly keeps the route off the HTTP address. HTTP routes are
-	// behind the dashboard password (internal/web); routes that change
-	// anything or run commands still stay socket-only until a dashboard
-	// screen needs them.
+	// SocketOnly keeps the route off the HTTP address. Every HTTP route is
+	// behind the dashboard session (internal/web), as well as the Host
+	// allowlist and cross-origin check (ForHTTP), so routes a dashboard
+	// screen needs go there, including ones that change things. SocketOnly
+	// is for what the browser must not do: routes that carry secrets in
+	// (a prompt's password answer) or run commands only the CLI should.
 	SocketOnly bool
+}
+
+type stillAuthorizedKey struct{}
+
+// WithStillAuthorized gives a long-lived request (an event stream) a way to
+// ask whether whoever opened it may still see it: internal/web adds one
+// that checks the dashboard session again.
+func WithStillAuthorized(ctx context.Context, f func(context.Context) bool) context.Context {
+	return context.WithValue(ctx, stillAuthorizedKey{}, f)
+}
+
+// StillAuthorized runs the check WithStillAuthorized added; without one
+// (the socket, which only the user can open) it is true.
+func StillAuthorized(ctx context.Context) bool {
+	f, ok := ctx.Value(stillAuthorizedKey{}).(func(context.Context) bool)
+	return !ok || f(ctx)
 }
 
 // NewHandler returns the API routes for the unix socket: every route.

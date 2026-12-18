@@ -218,6 +218,8 @@ func (hc *HealthChecker) round(ctx context.Context, c *Config) {
 
 	sem := make(chan struct{}, MaxChecks)
 	var wg sync.WaitGroup
+	var chMu sync.Mutex
+	var changes []hostChange
 	for addr := range addrs {
 		wg.Add(1)
 		go func() {
@@ -237,12 +239,17 @@ func (hc *HealthChecker) round(ctx context.Context, c *Config) {
 			hc.results[addr] = h // shown as soon as it is known
 			names := directHosts(hc.plan, addr)
 			hc.mu.Unlock()
-			if had {
-				hc.notifyChange(ctx, addr, names, prev, h)
+			if had && len(names) > 0 && prev.State != Unknown && h.State != Unknown && (prev.State == Down) != (h.State == Down) {
+				chMu.Lock()
+				changes = append(changes, hostChange{addr, names, h})
+				chMu.Unlock()
 			}
 		}()
 	}
 	wg.Wait()
+	if ctx.Err() == nil {
+		hc.notifyChanges(ctx, changes)
+	}
 	// Forget addresses no host uses any more.
 	hc.mu.Lock()
 	for addr := range hc.results {
@@ -267,25 +274,62 @@ func directHosts(plan map[string]target, addr string) []string {
 	return out
 }
 
-// notifyChange posts a host going down or coming back.
-func (hc *HealthChecker) notifyChange(ctx context.Context, addr string, names []string, prev, h Health) {
-	if hc.Notify == nil || len(names) == 0 || prev.State == Unknown || h.State == Unknown || (prev.State == Down) == (h.State == Down) {
+// hostChange is an address that went down or came back in a round.
+type hostChange struct {
+	addr  string
+	names []string
+	h     Health
+}
+
+// notifyChanges posts a round's changes: one event per direction, so a
+// network drop that takes every host down is one notification ("3 hosts
+// down"), not one per host using up the alert budget. A single host keeps
+// its own key ("host:<addr>"), so its down and up fold together.
+func (hc *HealthChecker) notifyChanges(ctx context.Context, changes []hostChange) {
+	if hc.Notify == nil || len(changes) == 0 {
 		return
 	}
-	who := strings.Join(names, ", ")
-	e := notify.Event{Key: "host:" + addr, Link: "/ssh/hosts"}
-	if h.State == Down {
-		e.Kind, e.Severity, e.Title = notify.HostDown, notify.Error, "ferrybox: "+who+" is down"
-		e.Body = addr + " did not answer"
-		if h.Error != "" {
-			e.Body += ": " + h.Error
+	sort.Slice(changes, func(i, j int) bool { return changes[i].names[0] < changes[j].names[0] })
+	var down, up []hostChange
+	for _, c := range changes {
+		if c.h.State == Down {
+			down = append(down, c)
+		} else {
+			up = append(up, c)
 		}
-	} else {
-		e.Kind, e.Severity, e.Title = notify.HostUp, notify.Success, "ferrybox: "+who+" is back up"
-		e.Body = addr + " answers again."
 	}
-	if err := hc.Notify.Post(ctx, e); err != nil {
-		hc.log.Warn("notification failed", "err", err)
+	post := func(e notify.Event) {
+		if err := hc.Notify.Post(ctx, e); err != nil {
+			hc.log.Warn("notification failed", "err", err)
+		}
+	}
+	names := func(cs []hostChange) string {
+		var all []string
+		for _, c := range cs {
+			all = append(all, strings.Join(c.names, ", "))
+		}
+		return strings.Join(all, "; ")
+	}
+	switch {
+	case len(down) == 1:
+		c := down[0]
+		body := c.addr + " did not answer"
+		if c.h.Error != "" {
+			body += ": " + c.h.Error
+		}
+		post(notify.Event{Kind: notify.HostDown, Severity: notify.Error, Title: "ferrybox: " + names(down) + " is down",
+			Body: body, Key: "host:" + c.addr, Link: "/ssh/hosts"})
+	case len(down) > 1:
+		post(notify.Event{Kind: notify.HostDown, Severity: notify.Error, Title: fmt.Sprintf("ferrybox: %d hosts down", len(down)),
+			Body: names(down) + " did not answer.", Key: "hosts:round", Link: "/ssh/hosts"})
+	}
+	switch {
+	case len(up) == 1:
+		post(notify.Event{Kind: notify.HostUp, Severity: notify.Success, Title: "ferrybox: " + names(up) + " is back up",
+			Body: up[0].addr + " answers again.", Key: "host:" + up[0].addr, Link: "/ssh/hosts"})
+	case len(up) > 1:
+		post(notify.Event{Kind: notify.HostUp, Severity: notify.Success, Title: fmt.Sprintf("ferrybox: %d hosts back up", len(up)),
+			Body: names(up) + " answer again.", Key: "hosts:round", Link: "/ssh/hosts"})
 	}
 }
 

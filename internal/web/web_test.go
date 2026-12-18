@@ -521,3 +521,27 @@ func TestHandlerSessions(t *testing.T) {
 		t.Errorf("after https logout: %d", code)
 	}
 }
+
+// A long-lived request can ask whether its session still holds: after a
+// sign-out it does not (api.StillAuthorized, used by event streams).
+func TestStillAuthorizedFollowsTheSession(t *testing.T) {
+	a, _ := newAuthT(t)
+	a.Now = time.Now
+	a.SetPassword(context.Background(), "dashboard pw")
+	tok, err := a.Login(context.Background(), "dashboard pw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var before, after bool
+	check := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		before = api.StillAuthorized(r.Context())
+		a.Logout(r.Context(), tok)
+		after = api.StillAuthorized(r.Context())
+	})
+	srv := httptest.NewServer(Handler(check, a, nil))
+	defer srv.Close()
+	do(t, srv.Client(), "GET", srv.URL+"/v1/anything", "", "Cookie", CookieName+"="+tok)
+	if !before || after {
+		t.Errorf("before sign-out %v, after %v", before, after)
+	}
+}

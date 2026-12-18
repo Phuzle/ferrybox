@@ -356,6 +356,69 @@ func TestCheckSaysHello(t *testing.T) {
 	}
 }
 
+// Hosts that change in one round are one event per direction: a network
+// drop does not use up the alert budget host by host.
+func TestHealthCheckerGroupsARound(t *testing.T) {
+	var ports []string
+	for range 3 {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ln.Close()
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				io.WriteString(c, "SSH-2.0-fake\r\n")
+				c.Close()
+			}
+		}()
+		_, p, _ := net.SplitHostPort(ln.Addr().String())
+		ports = append(ports, p)
+	}
+	p := tempHome(t)
+	write(t, p.UserConfig(), fmt.Sprintf("Host a\n  HostName 127.0.0.1\n  Port %s\nHost b\n  HostName 127.0.0.1\n  Port %s\nHost c\n  HostName 127.0.0.1\n  Port %s\n",
+		ports[0], ports[1], ports[2]))
+	var down atomic.Bool
+	var d net.Dialer
+	dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if down.Load() {
+			return nil, errors.New("network is unreachable")
+		}
+		return d.DialContext(ctx, network, addr)
+	}
+	host := fakeHost{slog.New(slog.DiscardHandler)}
+	w := &Watcher{Paths: p, Interval: 10 * time.Millisecond}
+	stopW, _ := w.Start(context.Background(), host)
+	notes := &fakeNotifier{}
+	hc := &HealthChecker{Watcher: w, Interval: time.Hour, Dial: dial, Notify: notes}
+	stopH, err := hc.Start(context.Background(), host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stopH(context.Background()); stopW(context.Background()) })
+	for _, n := range []string{"a", "b", "c"} {
+		waitHealth(t, hc, n, func(h Health) bool { return h.State == Up })
+	}
+	down.Store(true)
+	hc.CheckNow()
+	eventually(t, "a down event", func() bool { return len(notes.kinds()) == 1 })
+	down.Store(false)
+	hc.CheckNow()
+	eventually(t, "an up event", func() bool { return len(notes.kinds()) == 2 })
+	time.Sleep(50 * time.Millisecond)
+	notes.mu.Lock()
+	ev := slices.Clone(notes.events)
+	notes.mu.Unlock()
+	if len(ev) != 2 || ev[0].Kind != notify.HostDown || ev[0].Title != "ferrybox: 3 hosts down" || ev[0].Body != "a; b; c did not answer." ||
+		ev[1].Kind != notify.HostUp || ev[1].Title != "ferrybox: 3 hosts back up" || ev[0].Key != ev[1].Key {
+		t.Errorf("events %+v", ev)
+	}
+}
+
 // A host going down and coming back is posted; its first result is not.
 func TestHealthCheckerNotifies(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

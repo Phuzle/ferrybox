@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -118,6 +119,11 @@ func Handler(apiHandler http.Handler, a *Auth, app fs.FS) http.Handler {
 				api.WriteJSON(w, http.StatusUnauthorized, api.Error{Error: "sign in to the dashboard first"})
 				return
 			}
+			// Long-lived responses check the session again (see api.StillAuthorized).
+			r = r.WithContext(api.WithStillAuthorized(r.Context(), func(ctx context.Context) bool {
+				ok, err := signedIn(a, r.WithContext(ctx))
+				return err == nil && ok
+			}))
 			apiHandler.ServeHTTP(w, r)
 		default:
 			static.ServeHTTP(w, r)

@@ -56,7 +56,7 @@ func writeErr(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, ErrNotFound):
 		code = http.StatusNotFound
-	case errors.Is(err, ErrNotRunning):
+	case errors.Is(err, ErrNotRunning), errors.Is(err, ErrTooManyStreams):
 		code = http.StatusServiceUnavailable
 	}
 	api.WriteJSON(w, code, api.Error{Error: err.Error()})
@@ -128,8 +128,14 @@ func (s *Service) servePutPrefs(w http.ResponseWriter, r *http.Request) {
 	s.servePrefs(w, r)
 }
 
+// streamWrite bounds one write to a stream, so a client that stopped
+// reading cannot hold a handler (and the daemon's shutdown) up.
+var streamWrite = 10 * time.Second
+
 // serveStream sends each new notification as a server-sent event until the
-// client goes, the service stops or the daemon begins to shut down.
+// client goes, the service stops, the daemon begins to shut down, or (on
+// the dashboard) the session ends: it is checked again on every ping, so
+// signing out or a new password ends the stream within streamPing.
 func (s *Service) serveStream(w http.ResponseWriter, r *http.Request) {
 	c, unsub, err := s.subscribe()
 	if err != nil {
@@ -147,6 +153,7 @@ func (s *Service) serveStream(w http.ResponseWriter, r *http.Request) {
 	h.Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 	send := func(format string, args ...any) bool {
+		rc.SetWriteDeadline(time.Now().Add(streamWrite)) // ErrNotSupported: nothing to bound
 		if _, err := fmt.Fprintf(w, format, args...); err != nil {
 			return false
 		}
@@ -164,7 +171,7 @@ func (s *Service) serveStream(w http.ResponseWriter, r *http.Request) {
 		case <-closing:
 			return
 		case <-ping.C:
-			if !send(": ping\n\n") {
+			if !api.StillAuthorized(r.Context()) || !send(": ping\n\n") {
 				return
 			}
 		case n, ok := <-c:

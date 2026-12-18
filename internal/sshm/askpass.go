@@ -713,6 +713,17 @@ func (a *Askpass) finish(p *prompt, state string, answer []byte) {
 	}
 	p.State, p.answer = state, answer
 	close(p.done)
+	// Its notification is done with too (the dashboard's bell).
+	if d, ok := a.Notify.(interface {
+		DismissKey(ctx context.Context, key string) error
+	}); ok {
+		ctx, log, key := a.ctx, a.log, "prompt:"+p.ID
+		go func() {
+			if err := d.DismissKey(ctx, key); err != nil && log != nil {
+				log.Warn("askpass: dismissing the prompt's notification", "err", err)
+			}
+		}()
+	}
 	time.AfterFunc(time.Minute, func() {
 		a.mu.Lock()
 		defer a.mu.Unlock()
