@@ -16,6 +16,9 @@ import (
 // ErrNotPrivate is wrapped by every refusal.
 var ErrNotPrivate = errors.New("not a private folder")
 
+// ErrSymlink is also wrapped when the path is a symlink.
+var ErrSymlink = errors.New("is a symlink")
+
 // PrivateDir makes sure dir is a real folder owned by this user and only
 // usable by them. It looks at dir itself with Lstat, so a symlink is refused
 // rather than followed. If group or others have any access, it chmods dir to
@@ -59,7 +62,7 @@ func check(dir string) (fs.FileInfo, error) {
 	}
 	switch {
 	case fi.Mode()&fs.ModeSymlink != 0:
-		return nil, fmt.Errorf("%w: %s is a symlink; point ferrybox at the real folder instead", ErrNotPrivate, dir)
+		return nil, fmt.Errorf("%w: %s %w; point ferrybox at the real folder instead", ErrNotPrivate, dir, ErrSymlink)
 	case !fi.IsDir():
 		return nil, fmt.Errorf("%w: %s is not a folder", ErrNotPrivate, dir)
 	}

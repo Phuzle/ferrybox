@@ -4,6 +4,7 @@
 package daemon
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -79,7 +80,10 @@ func (w Workspace) ensure() (tightened bool, err error) {
 	if err := os.MkdirAll(w.Dir, 0o700); err != nil {
 		return false, fmt.Errorf("workspace: %w", err)
 	}
-	if tightened, err = fsperm.PrivateDir(w.Dir); err != nil {
+	if tightened, err = fsperm.PrivateDir(w.Dir); errors.Is(err, fsperm.ErrSymlink) {
+		target, _ := filepath.EvalSymlinks(w.Dir)
+		return false, fmt.Errorf("workspace %s is a symlink to %s; ferrybox needs the real folder, so point -workspace or %s at %s", w.Dir, target, WorkspaceEnv, target)
+	} else if err != nil {
 		return false, fmt.Errorf("workspace: %w", err)
 	}
 	if err := os.MkdirAll(w.LogDir(), 0o700); err != nil {

@@ -7,11 +7,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/api"
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	"github.com/Phuzle/ferrybox/internal/fsperm"
+	"github.com/Phuzle/ferrybox/internal/keys"
+	"github.com/Phuzle/ferrybox/internal/keys/store"
 	"github.com/Phuzle/ferrybox/internal/setup"
 )
 
@@ -66,6 +69,21 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		} else {
 			add("ok", "config "+ws.ConfigPath(), "")
 		}
+	}
+
+	// Secret store. Described, not opened: opening the file store would
+	// create its folder.
+	switch backend := os.Getenv(keys.SecretStoreEnv); {
+	case (backend == "" || backend == "keychain") && store.KeychainBuilt():
+		add("ok", "secret store: macOS Keychain", "")
+	case backend == "keychain":
+		add("fail", "secret store: "+keys.SecretStoreEnv+"=keychain, but this build has no Keychain", "install a release build of ferrybox")
+	case backend == "" && runtime.GOOS == "darwin":
+		add("fail", store.ErrNoKeychain.Error(), "")
+	case backend == "" || backend == "file":
+		add("warn", "secret store: unencrypted files in "+filepath.Join(ws.Dir, "secrets")+" (0600, only you can read them)", "")
+	default:
+		add("fail", fmt.Sprintf("secret store: %s=%q is not keychain or file", keys.SecretStoreEnv, backend), "")
 	}
 
 	// Daemon.

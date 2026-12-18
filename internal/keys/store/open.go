@@ -1,6 +1,10 @@
 package store
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+	"runtime"
+)
 
 // Options choose a backend for Open.
 type Options struct {
@@ -14,19 +18,33 @@ type Options struct {
 	Service string
 }
 
+// ErrNoKeychain means this is a macOS build without the Keychain (built
+// without cgo): secrets would land in unencrypted files where the user
+// expects the Keychain, so ferrybox asks them to say so first.
+var ErrNoKeychain = errors.New("secret store: this ferrybox was built without cgo, so it cannot use the macOS Keychain. " +
+	"Install a release build, or set FERRYBOX_SECRET_STORE=file to keep secrets in unencrypted files (0600)")
+
 // Open returns the store o asks for. It never falls back silently: asking for
 // "keychain" where there is none fails with ErrUnavailable, and "" picks the
-// file backend only on builds without a Keychain, which Encrypted() and
-// `ferrybox doctor` make visible.
+// file backend only off macOS (Encrypted() and `ferrybox doctor` make that
+// visible). On macOS a build without the Keychain fails with ErrNoKeychain
+// unless "file" is asked for by name.
 func Open(o Options) (Store, error) {
+	return open(o, runtime.GOOS, keychainBuilt)
+}
+
+func open(o Options, goos string, haveKeychain bool) (Store, error) {
 	switch o.Backend {
 	case "keychain":
 		return NewKeychain(o.Service)
 	case "file":
 		return NewFile(o.Dir)
 	case "":
-		if keychainBuilt {
+		if haveKeychain {
 			return NewKeychain(o.Service)
+		}
+		if goos == "darwin" {
+			return nil, ErrNoKeychain
 		}
 		return NewFile(o.Dir)
 	default:
@@ -47,3 +65,7 @@ func Warning(s Store) string {
 	return "secrets are stored unencrypted" + where + " (files readable only by you, 0600). " +
 		"Anyone with your user account or root can read them. On macOS, ferrybox uses the Keychain instead."
 }
+
+// KeychainBuilt reports whether this build has the Keychain backend (macOS
+// with cgo).
+func KeychainBuilt() bool { return keychainBuilt }

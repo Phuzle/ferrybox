@@ -51,7 +51,7 @@ func TestPrivateDirRefusesSymlink(t *testing.T) {
 	if err := os.Symlink(real, link); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := PrivateDir(link); !errors.Is(err, ErrNotPrivate) {
+	if _, err := PrivateDir(link); !errors.Is(err, ErrNotPrivate) || !errors.Is(err, ErrSymlink) {
 		t.Errorf("symlink: %v, want ErrNotPrivate", err)
 	}
 	if err := Check(link); !errors.Is(err, ErrNotPrivate) {

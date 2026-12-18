@@ -48,6 +48,10 @@ type Daemon struct {
 	sockSrv        *http.Server
 	services       []runningService
 
+	stdlog       *stdlogWriter
+	prevLogOut   io.Writer
+	prevLogFlags int
+
 	errc         chan error // serve errors
 	shutdownOnce sync.Once
 	shutdownErr  error
@@ -155,6 +159,7 @@ func (d *Daemon) openLog(cfg Config, stderr io.Writer) error {
 		h = slog.NewMultiHandler(h, slog.NewTextHandler(stderr, opts))
 	}
 	d.log = slog.New(h)
+	d.captureStdlog()
 	return nil
 }
 
@@ -254,6 +259,7 @@ func (d *Daemon) close() error {
 	if d.db != nil {
 		errs = append(errs, d.db.Close())
 	}
+	d.restoreStdlog()
 	if d.logFile != nil {
 		errs = append(errs, d.logFile.Close())
 	}

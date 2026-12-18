@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	stdlog "log"
 	"net/http"
 	"os"
 	"os/exec"
@@ -405,7 +406,7 @@ func TestWorkspaceTightenedAndSymlinkRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := Start(context.Background(), Options{Workspace: Workspace{Dir: link}, HTTPAddr: "127.0.0.1:0"})
-	if err == nil || !strings.Contains(err.Error(), "symlink") {
+	if err == nil || !strings.Contains(err.Error(), "is a symlink to") || !strings.Contains(err.Error(), "-workspace or FERRYBOX_WORKSPACE") {
 		t.Fatalf("symlinked workspace: %v", err)
 	}
 }
@@ -429,5 +430,20 @@ func TestAllowedHostsFromConfig(t *testing.T) {
 		if resp.StatusCode != want {
 			t.Errorf("Host %s: %d, want %d", host, resp.StatusCode, want)
 		}
+	}
+}
+
+func TestStdlogGoesToSlog(t *testing.T) {
+	dir := shortTempDir(t)
+	before := stdlog.Writer()
+	d := startT(t, dir)
+	stdlog.Printf("agent %d: some x/crypto complaint", 7)
+	d.Shutdown(context.Background())
+	if stdlog.Writer() != before {
+		t.Error("log output not restored after shutdown")
+	}
+	logData, _ := os.ReadFile(Workspace{Dir: dir}.LogPath())
+	if !strings.Contains(string(logData), `"level":"WARN","msg":"agent 7: some x/crypto complaint","from":"log"`) {
+		t.Errorf("stdlib log line not in the daemon log:\n%s", logData)
 	}
 }
