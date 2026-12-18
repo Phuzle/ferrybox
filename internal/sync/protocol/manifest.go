@@ -51,10 +51,10 @@ type Entry struct {
 	Path   string    `json:"path"`
 	Type   string    `json:"type"` // "file", "dir" or "symlink"
 	Mode   *uint32   `json:"mode,omitempty"`
-	Mtime  string    `json:"mtime,omitempty"`
+	Mtime  *string   `json:"mtime,omitempty"`
 	Size   *int64    `json:"size,omitempty"`
 	Blobs  []BlobRef `json:"blobs,omitempty"`
-	Target string    `json:"target,omitempty"`
+	Target *string   `json:"target,omitempty"`
 }
 
 // A BlobRef is one blob of a file, in order.
@@ -69,8 +69,8 @@ func (e Entry) MarshalJSON() ([]byte, error) {
 	if e.Mode != nil {
 		m["mode"] = *e.Mode
 	}
-	if e.Mtime != "" {
-		m["mtime"] = e.Mtime
+	if e.Mtime != nil {
+		m["mtime"] = *e.Mtime
 	}
 	if e.Size != nil {
 		m["size"] = *e.Size
@@ -82,8 +82,8 @@ func (e Entry) MarshalJSON() ([]byte, error) {
 		}
 		m["blobs"] = blobs
 	}
-	if e.Target != "" {
-		m["target"] = e.Target
+	if e.Target != nil {
+		m["target"] = *e.Target
 	}
 	return json.Marshal(m)
 }
@@ -114,7 +114,7 @@ func ParseManifest(b []byte) (*Manifest, error) {
 		return nil, fmt.Errorf("manifest: %w", err)
 	}
 	g, _ := decode(b) // cannot fail after CheckCanonical
-	if err := checkKeys(g); err != nil {
+	if err := checkKeys(g, knownKeys); err != nil {
 		return nil, fmt.Errorf("manifest: %w", err)
 	}
 	var m Manifest
@@ -170,6 +170,9 @@ func (m *Manifest) Validate() error {
 		kinds[s.Name] = s.Kind
 	}
 
+	if m.Entries == nil {
+		return fail("no entries field (an empty snapshot has \"entries\":[])")
+	}
 	if len(m.Entries) > ManifestMaxEntries {
 		return fail("%d entries, at most %d", len(m.Entries), ManifestMaxEntries)
 	}
@@ -199,6 +202,24 @@ func (m *Manifest) Validate() error {
 			return fail("%q: %v", e.Path, err)
 		}
 	}
+	// Every ancestor of an entry is a dir entry or absent: nothing lives
+	// under a file or a symlink (a restore would write through the link).
+	types := make(map[string]string, len(m.Entries))
+	for _, e := range m.Entries {
+		types[e.Path] = e.Type
+	}
+	for _, e := range m.Entries {
+		for p := e.Path; ; {
+			i := strings.LastIndexByte(p, '/')
+			if i < 0 {
+				break
+			}
+			p = p[:i]
+			if t, ok := types[p]; ok && t != "dir" {
+				return fail("%q is under %q, which is a %s", e.Path, p, t)
+			}
+		}
+	}
 	return nil
 }
 
@@ -208,22 +229,22 @@ func (m *Manifest) Validate() error {
 var knownKeys = []string{"schemaVersion", "mediaType", "chunker", "created", "client", "labels", "sources",
 	"entries", "name", "version", "kind", "path", "type", "mode", "mtime", "size", "blobs", "target", "digest"}
 
-func checkKeys(v any) error {
+func checkKeys(v any, known []string) error {
 	switch v := v.(type) {
 	case map[string]any:
 		for k, e := range v {
-			for _, known := range knownKeys {
-				if k != known && strings.EqualFold(k, known) {
-					return fmt.Errorf("key %q differs from %q only in case", k, known)
+			for _, kk := range known {
+				if k != kk && strings.EqualFold(k, kk) {
+					return fmt.Errorf("key %q differs from %q only in case", k, kk)
 				}
 			}
-			if err := checkKeys(e); err != nil {
+			if err := checkKeys(e, known); err != nil {
 				return err
 			}
 		}
 	case []any:
 		for _, e := range v {
-			if err := checkKeys(e); err != nil {
+			if err := checkKeys(e, known); err != nil {
 				return err
 			}
 		}
@@ -247,12 +268,12 @@ func validEntry(e Entry) error {
 	if e.Mode != nil && *e.Mode > 0o7777 {
 		return fmt.Errorf("mode %o has bits beyond 07777", *e.Mode)
 	}
-	if e.Mtime != "" && !isCanonicalTime(e.Mtime) {
-		return fmt.Errorf("mtime %q is not a canonical UTC time", e.Mtime)
+	if e.Mtime != nil && !isCanonicalTime(*e.Mtime) {
+		return fmt.Errorf("mtime %q is not a canonical UTC time", *e.Mtime)
 	}
 	switch e.Type {
 	case "file":
-		if e.Size == nil || e.Blobs == nil || e.Target != "" {
+		if e.Size == nil || e.Blobs == nil || e.Target != nil {
 			return errors.New("a file has size and blobs, and no target")
 		}
 		var sum int64
@@ -269,14 +290,15 @@ func validEntry(e Entry) error {
 			return fmt.Errorf("blob sizes add up to %d, size says %d", sum, *e.Size)
 		}
 	case "dir":
-		if e.Size != nil || e.Blobs != nil || e.Target != "" {
+		if e.Size != nil || e.Blobs != nil || e.Target != nil {
 			return errors.New("a dir has no size, blobs or target")
 		}
 	case "symlink":
 		if e.Size != nil || e.Blobs != nil {
 			return errors.New("a symlink has no size or blobs")
 		}
-		if e.Target == "" || len(e.Target) > PathMaxBytes || !utf8.ValidString(e.Target) || strings.ContainsRune(e.Target, 0) {
+		if e.Target == nil || *e.Target == "" || len(*e.Target) > PathMaxBytes || !utf8.ValidString(*e.Target) ||
+			strings.ContainsRune(*e.Target, 0) {
 			return errors.New("a symlink target is 1 to 4096 bytes of UTF-8 without NUL")
 		}
 	default:

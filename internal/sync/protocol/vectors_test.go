@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -75,6 +76,13 @@ func checkCases() []checkCase {
 		c("byte order mark", "\ufeff{}", false),
 		{Name: "invalid UTF-8", InputHex: "5b22ff225d", Canonical: false},
 		c("two values", `{}{}`, false),
+		c("zero with a fraction", `{"a":0.0}`, false),
+		c("exponent 1e0", `{"a":1e0}`, false),
+		c("exponent 1E0", `{"a":1E0}`, false),
+		c("negative zero fraction", `{"a":-0.0}`, false),
+		c("lone low surrogate", `["\udc00"]`, false),
+		c("unpaired high surrogate at the end", `["x\ud83d"]`, false),
+		c("surrogates in the wrong order", `["\ude00\ud83d"]`, false),
 	}
 }
 
@@ -154,6 +162,7 @@ type manifestFile struct {
 
 func u32(v uint32) *uint32 { return &v }
 func i64(v int64) *int64   { return &v }
+func str(v string) *string { return &v }
 
 // sampleManifest builds the manifest of a small job: a SQLite source and a
 // folder source, with every entry type and the path-order traps.
@@ -179,11 +188,11 @@ func sampleManifest() (*Manifest, map[string][]segment) {
 		Sources:       []Source{{Name: "db", Kind: "sqlite"}, {Name: "images", Kind: "folder"}},
 	}
 	add := func(e Entry) { m.Entries = append(m.Entries, e) }
-	add(Entry{Path: "images", Type: "dir", Mode: u32(0o755), Mtime: "2026-12-17T09:00:00Z"})
-	add(Entry{Path: "images/link", Type: "symlink", Target: "a.jpg"})
+	add(Entry{Path: "images", Type: "dir", Mode: u32(0o755), Mtime: str("2026-12-17T09:00:00Z")})
+	add(Entry{Path: "images/link", Type: "symlink", Target: str("a.jpg")})
 	add(Entry{Path: "images/sub", Type: "dir", Mode: u32(0o700)})
 	for path := range files {
-		add(Entry{Path: path, Type: "file", Mode: u32(0o644), Mtime: mtime})
+		add(Entry{Path: path, Type: "file", Mode: u32(0o644), Mtime: str(mtime)})
 	}
 	slicesSortEntries(m.Entries)
 	for i, e := range m.Entries {
@@ -204,7 +213,7 @@ func sampleManifest() (*Manifest, map[string][]segment) {
 			data = data[n:]
 		}
 	}
-	m.Entries[0].Mtime = "" // db/app.sqlite: a dump has no mtime of its own
+	m.Entries[0].Mtime = nil // db/app.sqlite: a dump has no mtime of its own
 	m.Entries[0].Mode = nil
 	return m, files
 }
@@ -215,6 +224,19 @@ func slicesSortEntries(es []Entry) {
 			es[j], es[j-1] = es[j-1], es[j]
 		}
 	}
+}
+
+// insertAfter adds an empty file entry at path right after the entry after.
+func insertAfter(m map[string]any, after, path string) {
+	e := m["entries"].([]any)
+	for i, x := range e {
+		if x.(map[string]any)["path"] == after {
+			extra := map[string]any{"path": path, "type": "file", "size": 0, "blobs": []any{}}
+			m["entries"] = append(append(append([]any{}, e[:i+1]...), extra), e[i+1:]...)
+			return
+		}
+	}
+	panic("no entry " + after)
 }
 
 // mutate re-encodes the canonical manifest after f changes its generic form.
@@ -282,7 +304,7 @@ func buildManifests(t *testing.T) (manifestFile, *Manifest, string) {
 			}
 			e[sub], e[subTxt] = e[subTxt], e[sub]
 		}},
-		{"path with ..", func(m map[string]any) { entry(m, "images/sub.txt")["path"] = "images/../sub.txt" }},
+		{"path with ..", func(m map[string]any) { entry(m, "images/a.jpg")["path"] = "images/../a.jpg" }},
 		{"path under no source", func(m map[string]any) {
 			e := entries(m)
 			e[len(e)-1].(map[string]any)["path"] = "zzz/x"
@@ -306,6 +328,45 @@ func buildManifests(t *testing.T) (manifestFile, *Manifest, string) {
 			m["entries"] = append([]any{e[0], extra}, e[1:]...)
 		}},
 		{"key differs only in case", func(m map[string]any) { entry(m, "images/a.jpg")["Size"] = 1 }},
+		// Path rules (section 5.4, rule 5). Each keeps the entries sorted, so
+		// only the path rule is broken.
+		{"absolute path", func(m map[string]any) { entry(m, "db/app.sqlite")["path"] = "/db/app.sqlite" }},
+		{"empty segment", func(m map[string]any) { entry(m, "images/a.jpg")["path"] = "images//a.jpg" }},
+		{"trailing slash", func(m map[string]any) { entry(m, "images/a.jpg")["path"] = "images/a.jpg/" }},
+		{"dot segment", func(m map[string]any) { entry(m, "images/a.jpg")["path"] = "images/./a.jpg" }},
+		{"NUL in a path", func(m map[string]any) { entry(m, "images/a.jpg")["path"] = "images/a\x00.jpg" }},
+		{"segment over 255 bytes", func(m map[string]any) {
+			entry(m, "images/a.jpg")["path"] = "images/" + strings.Repeat("a", 256)
+		}},
+		{"path over 4096 bytes", func(m map[string]any) {
+			entry(m, "images/a.jpg")["path"] = "images/" + strings.Repeat(strings.Repeat("a", 200)+"/", 21) + "a"
+		}},
+		{"duplicate path", func(m map[string]any) {
+			e := entries(m)
+			for i, x := range e {
+				if x.(map[string]any)["path"] == "images/a.jpg" {
+					m["entries"] = append(e[:i+1:i+1], e[i:]...)
+					return
+				}
+			}
+		}},
+		// Entry shapes (rule 7).
+		{"symlink with a size", func(m map[string]any) { entry(m, "images/link")["size"] = 0 }},
+		{"dir with blobs", func(m map[string]any) { entry(m, "images/sub")["blobs"] = []any{} }},
+		{"file with a target", func(m map[string]any) { entry(m, "images/a.jpg")["target"] = "x" }},
+		{"empty mtime", func(m map[string]any) { entry(m, "images/a.jpg")["mtime"] = "" }},
+		{"empty symlink target", func(m map[string]any) { entry(m, "images/link")["target"] = "" }},
+		{"no entries field", func(m map[string]any) { delete(m, "entries") }},
+		{"65 labels", func(m map[string]any) {
+			l := map[string]any{}
+			for i := range 65 {
+				l[fmt.Sprintf("l%02d", i)] = "x"
+			}
+			m["labels"] = l
+		}},
+		// Ancestors (rule 6): nothing lives under a file or a symlink.
+		{"entry under a symlink", func(m map[string]any) { insertAfter(m, "images/link", "images/link/x") }},
+		{"entry under a file", func(m map[string]any) { insertAfter(m, "images/a.jpg", "images/a.jpg/x") }},
 	}
 	for _, b := range bad {
 		s := mutate(t, canon, b.f)
@@ -322,80 +383,162 @@ func buildManifests(t *testing.T) (manifestFile, *Manifest, string) {
 
 // --- receipts -------------------------------------------------------------
 
+type receiptKey struct {
+	Name    string `json:"name"`
+	SeedHex string `json:"seedHex"`
+	Key     string `json:"key"`
+}
+
 type receiptCase struct {
-	Name  string `json:"name"`
-	Body  string `json:"body"`
-	Valid bool   `json:"valid"`
+	Name    string   `json:"name"`
+	Body    string   `json:"body"`
+	Expect  Expect   `json:"expect"`
+	Trusted []string `json:"trusted"`
+	Valid   bool     `json:"valid"`
 }
 
 type receiptFile struct {
-	Comment   string        `json:"comment"`
-	KeySeed   string        `json:"keySeedHex"`
-	Key       string        `json:"key"`
-	Message   string        `json:"message"`
-	Signature string        `json:"signature"`
-	Cases     []receiptCase `json:"cases"`
+	Comment string        `json:"comment"`
+	Keys    []receiptKey  `json:"keys"`
+	Message string        `json:"message"`
+	Cases   []receiptCase `json:"cases"`
+}
+
+func keySeed(name string) []byte {
+	s := sha256.Sum256([]byte("ferrybox receipt test key " + name))
+	return s[:]
 }
 
 // testKey is a throwaway Ed25519 key for the vectors, derived at run time.
-func testKey() ed25519.PrivateKey {
-	seed := sha256.Sum256([]byte("ferrybox receipt test key v1"))
-	return ed25519.NewKeyFromSeed(seed[:])
-}
+func testKey() ed25519.PrivateKey { return ed25519.NewKeyFromSeed(keySeed("v1")) }
 
-func buildReceipts(t *testing.T, m *Manifest, digest string) receiptFile {
-	priv := testKey()
-	pub := priv.Public().(ed25519.PublicKey)
-	files, size, blobs := m.Stats()
-	sr, err := SignReceipt(priv, Receipt{Tenant: "acme-web", Job: "app-db", Tag: "20261218T100000Z",
-		Manifest: digest, Files: int64(files), Bytes: size, Blobs: int64(len(blobs)), Committed: "2026-12-18T10:00:02.5Z"})
+// signGeneric signs any receipt object, valid or not, the way a daemon would.
+func signGeneric(t *testing.T, rg map[string]any, keys ...ed25519.PrivateKey) string {
+	c, err := Canonical(rg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	canon, _ := Marshal(sr.Receipt)
-	body, _ := Marshal(sr)
-
-	// The same receipt, pretty-printed with keys out of order: still valid,
-	// because the signature covers the canonical form.
-	var pretty bytes.Buffer
-	pretty.WriteString("{\n  \"signature\": \"" + sr.Signature + "\",\n  \"receipt\": ")
-	_ = json.Indent(&pretty, canon, "  ", "  ")
-	pretty.WriteString("\n}\n")
-
-	// A field this version does not know, signed: valid.
-	g, _ := decode(canon)
-	g.(map[string]any)["note"] = "from a newer daemon"
-	extra, _ := Canonical(g)
-	sig := ed25519.Sign(priv, append([]byte(ReceiptPrefix), extra...))
-	withExtra := `{"receipt":` + string(extra) + `,"signature":"` + b64(sig) + `"}`
-
-	other := ed25519.NewKeyFromSeed(make([]byte, 32))
-	otherSigned, _ := SignReceipt(other, sr.Receipt)
-	otherBody, _ := Marshal(otherSigned)
-
-	f := receiptFile{
-		Comment:   "Signed receipts (docs/protocol.md, section 8). Trust only key. message is the signed bytes for the first case. Generated by internal/sync/protocol.",
-		KeySeed:   hex.EncodeToString(func() []byte { s := sha256.Sum256([]byte("ferrybox receipt test key v1")); return s[:] }()),
-		Key:       KeyID(pub),
-		Message:   ReceiptPrefix + string(canon),
-		Signature: sr.Signature,
-		Cases: []receiptCase{
-			{"canonical body", string(body), true},
-			{"pretty body, keys out of order", pretty.String(), true},
-			{"unknown field, signed", withExtra, true},
-			{"bytes changed", strings.Replace(string(body), `"files":`+itoa(files), `"files":`+itoa(files+1), 1), false},
-			{"unknown field added after signing", strings.Replace(string(body), `{"blobs"`, `{"a":"b","blobs"`, 1), false},
-			{"signed by an untrusted key", string(otherBody), false},
-		},
+	msg := append([]byte(ReceiptPrefix), c...)
+	var sigs []any
+	for _, k := range keys {
+		sigs = append(sigs, map[string]any{
+			"key":       KeyID(k.Public().(ed25519.PublicKey)),
+			"signature": b64(ed25519.Sign(k, msg)),
+		})
 	}
-	for _, c := range f.Cases {
-		_, err := VerifyReceipt([]byte(c.Body), pub)
+	b, err := Canonical(map[string]any{"receipt": rg, "signatures": sigs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func buildReceipts(t *testing.T, m *Manifest, digest string) receiptFile {
+	oldKey, newKey := testKey(), ed25519.NewKeyFromSeed(keySeed("v2"))
+	other := ed25519.NewKeyFromSeed(make([]byte, 32))
+	id := func(k ed25519.PrivateKey) string { return KeyID(k.Public().(ed25519.PublicKey)) }
+
+	files, size, blobs := m.Stats()
+	r := Receipt{Tenant: "acme-web", Job: "app-db", Tag: "20261218T100000Z", Manifest: digest,
+		Files: int64(files), Bytes: size, Blobs: int64(len(blobs)), Committed: "2026-12-18T10:00:02.5Z"}
+	body, err := SignReceipt(r, oldKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	both, err := SignReceipt(r, newKey, oldKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Type, r.Protocol = ReceiptType, Version
+	canon, _ := Marshal(r)
+	base := func() map[string]any { g, _ := decode(canon); return g.(map[string]any) }
+	with := func(f func(map[string]any)) map[string]any { g := base(); f(g); return g }
+
+	// Pretty-printed with keys out of order: the same receipt, but not
+	// canonical bytes, so it is refused.
+	var pretty bytes.Buffer
+	_ = json.Indent(&pretty, body, "", "  ")
+
+	// A good signature by the old key next to a broken one by the new key.
+	mixed := obj(both)
+	sigs := mixed["signatures"].([]any)
+	sigs[0].(map[string]any)["signature"] = b64(make([]byte, 64))
+	brokenNew, _ := Canonical(mixed)
+
+	// A good old-key signature plus a broken one by a key nobody trusts.
+	ignored := obj(body)
+	ignored["signatures"] = append(ignored["signatures"].([]any),
+		map[string]any{"key": id(other), "signature": b64(make([]byte, 64))})
+	ignoredBody, _ := Canonical(ignored)
+
+	dup := obj(body)
+	dup["signatures"] = append(dup["signatures"].([]any), dup["signatures"].([]any)[0])
+	dupBody, _ := Canonical(dup)
+
+	none := obj(body)
+	none["signatures"] = []any{}
+	noneBody, _ := Canonical(none)
+
+	exp := Expect{Tenant: r.Tenant, Job: r.Job, Tag: r.Tag, Manifest: r.Manifest}
+	withExp := func(f func(*Expect)) Expect { e := exp; f(&e); return e }
+	o, n := id(oldKey), id(newKey)
+	cases := []receiptCase{
+		{"canonical body, one key", string(body), exp, []string{o}, true},
+		{"rotation: signed by both, trust the new key", string(both), exp, []string{n}, true},
+		{"rotation: signed by both, trust the old key", string(both), exp, []string{o}, true},
+		{"a bad signature by an untrusted key is ignored", string(ignoredBody), exp, []string{o}, true},
+		{"unknown field, signed", signGeneric(t, with(func(g map[string]any) { g["note"] = "from a newer daemon" }), oldKey), exp, []string{o}, true},
+		{"GET of latest: tag and manifest not known in advance", string(body), Expect{Tenant: r.Tenant, Job: r.Job}, []string{o}, true},
+
+		{"pretty-printed body", pretty.String(), exp, []string{o}, false},
+		{"bytes changed", strings.Replace(string(body), `"files":`+itoa(files), `"files":`+itoa(files+1), 1), exp, []string{o}, false},
+		{"unknown field added after signing", strings.Replace(string(body), `{"blobs"`, `{"a":"b","blobs"`, 1), exp, []string{o}, false},
+		{"signed by an untrusted key only", signGeneric(t, base(), other), exp, []string{o}, false},
+		{"a trusted key's signature is bad", string(brokenNew), exp, []string{o, n}, false},
+		{"two signatures by one key", string(dupBody), exp, []string{o}, false},
+		{"no signatures", string(noneBody), exp, []string{o}, false},
+		{"another tenant", string(body), withExp(func(e *Expect) { e.Tenant = "acme-api" }), []string{o}, false},
+		{"another job", string(body), withExp(func(e *Expect) { e.Job = "images" }), []string{o}, false},
+		{"another tag", string(body), withExp(func(e *Expect) { e.Tag = "20261218T100001Z" }), []string{o}, false},
+		{"another manifest", string(body), withExp(func(e *Expect) { e.Manifest = Digest(nil) }), []string{o}, false},
+		{"protocol 2", signGeneric(t, with(func(g map[string]any) { g["protocol"] = 2 }), oldKey), exp, []string{o}, false},
+		{"wrong type", signGeneric(t, with(func(g map[string]any) { g["type"] = "ferrybox.receipt.v2" }), oldKey), exp, []string{o}, false},
+		{"missing field", signGeneric(t, with(func(g map[string]any) { delete(g, "files") }), oldKey), exp, []string{o}, false},
+		{"field of the wrong JSON type", signGeneric(t, with(func(g map[string]any) { g["files"] = itoa(files) }), oldKey), exp, []string{o}, false},
+		{"negative count", signGeneric(t, with(func(g map[string]any) { g["bytes"] = -1 }), oldKey), exp, []string{o}, false},
+		{"tag latest", signGeneric(t, with(func(g map[string]any) { g["tag"] = "latest" }), oldKey), withExp(func(e *Expect) { e.Tag = "" }), []string{o}, false},
+		{"key differs only in case", signGeneric(t, with(func(g map[string]any) { g["Tenant"] = "acme-api" }), oldKey), exp, []string{o}, false},
+		{"fraction in a count", strings.Replace(string(body), `"files":`+itoa(files), `"files":`+itoa(files)+".0", 1), exp, []string{o}, false},
+		{"exponent in a count", strings.Replace(string(body), `"files":`+itoa(files), `"files":`+itoa(files)+"e0", 1), exp, []string{o}, false},
+	}
+	for _, c := range cases {
+		var trusted []ed25519.PublicKey
+		for _, k := range c.Trusted {
+			p, err := ParseKeyID(k)
+			if err != nil {
+				t.Fatal(err)
+			}
+			trusted = append(trusted, p)
+		}
+		_, err := VerifyReceipt([]byte(c.Body), c.Expect, trusted...)
 		if (err == nil) != c.Valid {
 			t.Errorf("receipt case %q: err = %v, want valid = %v", c.Name, err, c.Valid)
 		}
 	}
-	return f
+	return receiptFile{
+		Comment: "Signed receipts (docs/protocol.md, section 8). For each case, verify body against expect, trusting only the keys in trusted; valid says whether it must pass. message is the signed bytes of the first case. Generated by internal/sync/protocol.",
+		Keys: []receiptKey{
+			{"old (v1)", hex.EncodeToString(keySeed("v1")), o},
+			{"new (v2)", hex.EncodeToString(keySeed("v2")), n},
+			{"untrusted", hex.EncodeToString(make([]byte, 32)), id(other)},
+		},
+		Message: ReceiptPrefix + string(canon),
+		Cases:   cases,
+	}
 }
+
+// obj decodes canonical JSON into a generic object, keeping integers exact.
+func obj(b []byte) map[string]any { g, _ := decode(b); return g.(map[string]any) }
 
 func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 

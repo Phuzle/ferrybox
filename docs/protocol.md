@@ -13,13 +13,15 @@ ferrybox does today and may change without a protocol version bump.
 - Chunker: **`fastcdc-v1`**
 - Manifest: **`application/vnd.ferrybox.manifest.v1+json`**, `schemaVersion` 1
 - Receipt: **`ferrybox.receipt.v1`**
+- Document revision **2** (2026-12-18); changes are listed in section 14
 - Reference code: `internal/sync/chunk` (chunker), `internal/sync/protocol` (canonical JSON, manifest, receipts)
 
 Contents: 1 [Overview](#1-overview) · 2 [Blobs](#2-blobs) · 3 [Chunking](#3-chunking-fastcdc-v1) ·
 4 [Canonical JSON, times and names](#4-canonical-json-times-and-names) · 5 [Manifest](#5-manifest) ·
 6 [Snapshots and tags](#6-snapshots-and-tags) · 7 [HTTP API](#7-http-api) · 8 [Receipts](#8-receipts) ·
 9 [Test vectors](#9-test-vectors) · 10 [Versioning](#10-versioning) · 11 [Client outbox](#11-client-outbox) ·
-12 [Daemon store](#12-daemon-store-informative) · 13 [Security](#13-security) · A [Gear table](#appendix-a-gear-table) ·
+12 [Daemon store](#12-daemon-store-informative) · 13 [Security](#13-security) · 14 [Changelog](#14-changelog) ·
+A [Gear table](#appendix-a-gear-table) ·
 B [Client checklist](#appendix-b-checklist-for-the-typescript-client)
 
 ## 1. Overview
@@ -39,7 +41,7 @@ B [Client checklist](#appendix-b-checklist-for-the-typescript-client)
 A backup, from the client's side:
 
 1. Read each source as a stream and cut it into chunks (section 3). Each chunk is a blob; its id is the SHA-256 of its
-   bytes (section 2).
+   bytes (section 2). Every blob is written to the client's outbox before it is sent (section 11).
 2. Ask the daemon which blob ids it lacks (`POST /v1/{tenant}/blobs/missing`), then upload only those
    (`PUT /v1/{tenant}/blobs/{digest}`), up to 6 at a time, zstd-compressed when the client can.
 3. Build the manifest (section 5), encode it as canonical JSON, and upload it as a blob too.
@@ -226,7 +228,13 @@ Not allowed: `null` (leave the member out), fractions, exponents, numbers beyond
 anything before or after the value.
 
 A document is canonical if and only if `encode(parse(bytes)) == bytes`. The daemon MUST check this for every manifest
-and refuse others (`MANIFEST_INVALID`); the check also catches duplicate keys, whatever the parser does with them.
+and refuse others (`MANIFEST_INVALID`); clients MUST check it for every receipt body (section 8.2). The check also
+catches duplicate keys, whatever the parser does with them.
+
+This byte-for-byte comparison is what makes a lenient parser strict. JavaScript's `JSON.parse` reads `0.0`, `1e0`,
+`-0.0` and lone surrogate escapes without complaint, but re-encoding them gives `0`, `1`, `0` or an error, so the
+bytes differ and the document is refused. Implementations MUST compare the bytes, never parsed values, and MUST NOT
+accept a document their encoder cannot reproduce. `canonical-json.json` has vectors for each of these.
 
 Notes for implementers:
 
@@ -330,13 +338,14 @@ New kinds may appear within version 1 (they match the source-name grammar); read
 | --- | --- | --- | --- | --- | --- |
 | `path` | string | yes | yes | yes | `<source>/<relative path>`, section 5.4 |
 | `type` | string | `file` | `dir` | `symlink` | |
-| `mode` | integer | opt | opt | opt | permission bits `mode & 0o7777` (setuid, setgid, sticky kept), e.g. 420 = 0644 |
-| `mtime` | time | opt | opt | opt | modification time |
+| `mode` | integer | opt | opt | opt | permission bits `mode & 0o7777`, e.g. 420 = 0644. setuid, setgid and sticky are recorded; a restore drops setuid and setgid unless asked (section 13) |
+| `mtime` | time | opt | opt | opt | modification time; never `""` (leave it out instead) |
 | `size` | integer | yes | — | — | the file's length in bytes |
 | `blobs` | array | yes | — | — | the file's chunks in order: `{"digest", "size"}`; `[]` for an empty file |
-| `target` | string | — | — | yes | the link's target as stored, 1 to 4096 bytes of UTF-8 without NUL; may be absolute |
+| `target` | string | — | — | yes | the link's target as stored, 1 to 4096 bytes of UTF-8 without NUL (never `""`); may be absolute |
 
-"—" means the field MUST be absent. `mode` and `mtime` are left out when the source has none (a database dump, stdin);
+"—" means the field MUST be absent. The top-level `entries` field is always present: `[]` for a snapshot with no
+entries. `mode` and `mtime` are left out when the source has none (a database dump, stdin);
 a restore then uses 0644 for files, 0755 for dirs and the restore time. Owner and group are not recorded in v1.
 
 ### 5.4 Rules
@@ -352,15 +361,31 @@ restoring from a manifest.
    default string order (which compares UTF-16 code units: U+FF5E sorts after U+1F600 there, before it in UTF-8).
    In JavaScript, sort with `Buffer.compare` on the encoded paths.
 5. A path is 1 to 4096 bytes of valid UTF-8 with no NUL, split by `/` into segments of 1 to 255 bytes, none `.` or `..`,
-   and no leading or trailing `/`. Paths are stored as the file system gave them: no Unicode normalization.
+   and no leading or trailing `/`. Paths are stored as the file system gave them: no Unicode normalization, and no
+   other characters refused (section 5.5).
 6. The first segment of every path names a source; the per-kind shapes of section 5.2 hold.
-7. Every entry has the fields its type requires and none it forbids; `mode` is at most `0o7777`.
+7. Every entry has the fields its type requires and none it forbids; `mode` is at most `0o7777`; `mtime` and `target`
+   are never empty strings; `entries` is present.
 8. Every blob reference has a valid digest and a size from 1 to 4 194 304; a file's blob sizes add up to its `size`.
 9. Object keys that differ from a defined field name only in letter case (`Size`, `PATH`) are refused: Go's decoder
    would match them and JavaScript's would not.
+10. Nothing lives under a file or a symlink: every proper ancestor of an entry's path (`images/sub` for
+    `images/sub/b.png`) is either absent or a `dir` entry. Otherwise a restore could write through a symlink.
 
 Unknown fields are otherwise allowed and ignored (section 10). The daemon stores the manifest bytes as received, so
 nothing is lost.
+
+`manifest.json` has one invalid manifest per rule, each otherwise valid and sorted, so it fails for that rule alone.
+
+### 5.5 Names other systems cannot hold
+
+A Linux or macOS file name may contain `\`, `:`, a trailing dot or space, or be `CON` or `aux.txt`; two names may
+differ only in letter case or Unicode normalization. These are real files, and a backup MUST NOT refuse them, so the
+manifest accepts every name rule 5 allows. The danger is at restore time, and section 13 sets the rules there:
+a restore treats `/` as the only separator, never interprets `\`, creates every file and folder exclusively
+(`O_CREAT|O_EXCL`, no following of symlinks), and reports an entry it cannot create (a case or normalization
+collision on APFS, a name the destination file system cannot hold) instead of overwriting or renaming silently.
+Windows restores are not in v1; when they come, they refuse such names or restore them into a `.tar`.
 
 ## 6. Snapshots and tags
 
@@ -398,8 +423,8 @@ Authorization: Bearer <token>
   base64url characters (32 random bytes). The daemon stores only its SHA-256 and compares in constant time.
 - Missing, malformed or unknown token: **401** `UNAUTHORIZED`, with `WWW-Authenticate: Bearer realm="ferrybox"`.
 - A valid token used on another tenant's path, or a disabled tenant: **403** `DENIED`.
-- In a pull, the daemon gives the client its URL and token on stdin or in a file readable only by the client's user,
-  never on a command line (section 13).
+- In a pull, the daemon gives the client its URL, token and receipt keys as one JSON object on stdin (section 8.3),
+  never on a command line or in the environment (section 13).
 
 ### 7.3 Headers
 
@@ -486,11 +511,13 @@ No authentication. Lets a client check the version and learn the receipt keys be
   "limits": { "blobMaxBytes": 67108864, "blobMaxBodyBytes": 68157440, "chunkMaxBytes": 4194304,
               "missingMaxDigests": 10000, "manifestMaxEntries": 1000000, "listMaxResults": 1000,
               "uploadConcurrency": 6 },
-  "receiptKeys": ["ed25519:9_V_4a2gIGcTzYkuKEE5h-fXEMipIvtkNXfbtiC6CMU"]
+  "receiptKeys": [ { "key": "ed25519:1zGhq6Ji5asRcqHf-dZRa0hBewQmjFCoSjPXPegRB2M", "status": "active" },
+                   { "key": "ed25519:9_V_4a2gIGcTzYkuKEE5h-fXEMipIvtkNXfbtiC6CMU", "status": "retired" } ]
 }
 ```
 
-`200`. A client MUST NOT trust `receiptKeys` from here on its own: see section 8.3.
+`200`. `receiptKeys` lists every key the daemon signs with (section 8.4): one `active`, and any `retired` ones it still
+holds. A client MUST NOT trust them from here on its own: see section 8.3.
 
 ### 7.7 Which blobs are missing: `POST /v1/{tenant}/blobs/missing`
 
@@ -556,17 +583,22 @@ Request:
    (400 `MANIFEST_INVALID`);
 4. checks every blob the manifest names is stored and verified (400 `BLOB_UNKNOWN` with `detail.missing`);
 5. creates the job if it does not exist and the tenant allows it (else 404 `JOB_UNKNOWN`);
-6. writes the snapshot durably and atomically, moves `latest`, and answers **201** with a signed receipt:
+6. writes the snapshot durably and atomically, moves `latest`, and answers **201** with a signed receipt (section 8),
+   as canonical JSON. Pretty-printed here; the real body has no whitespace:
 
 ```json
 {
   "receipt": {
     "blobs": 11, "bytes": 6598801, "committed": "2026-12-18T10:00:02.5Z", "files": 8, "job": "app-db",
-    "key": "ed25519:9_V_4a2gIGcTzYkuKEE5h-fXEMipIvtkNXfbtiC6CMU",
     "manifest": "sha256:b0cbd51f82c8cf8e2b3ce6c5b095e622ed954dcc929c0aafd760b2717c78f609",
     "protocol": 1, "tag": "20261218T100000Z", "tenant": "acme-web", "type": "ferrybox.receipt.v1"
   },
-  "signature": "Qx1oNVKCdT6wh2W1w3oDe-p8QQ_2kIXgwVqcrN3nYVE0pHgeCRlQQ-lw3YEqqz7NA65XLr4Xka08Ksmhuz6wAA"
+  "signatures": [
+    { "key": "ed25519:1zGhq6Ji5asRcqHf-dZRa0hBewQmjFCoSjPXPegRB2M",
+      "signature": "iHbVvsCtzY4Lr4QFtDMeAJgnSAd8Vjo9Yt51maxGCGA9ovO2r3lkf02NFxt1nkrgYdTEux6znilS9OE1Y61-BQ" },
+    { "key": "ed25519:9_V_4a2gIGcTzYkuKEE5h-fXEMipIvtkNXfbtiC6CMU",
+      "signature": "dEvoW0bS5VraY6i09WF2HgaONCAPloocJjOidM1zogCaupSpksuORkKn4HeMys4XfZz5-tSOu0uz0SZSOcqaCg" }
+  ]
 }
 ```
 
@@ -574,9 +606,13 @@ Two commits of different tags of one job may run at the same time; the daemon se
 
 ### 7.11 Read snapshots
 
-`GET /v1/{tenant}/jobs/{job}/snapshots/{tag}`: `200` with the snapshot's signed receipt, exactly as the commit returned
-it (`latest` resolves to the real tag). 404 `JOB_UNKNOWN` or `SNAPSHOT_UNKNOWN`. To restore, fetch the manifest blob
-named in the receipt, check its id, parse it (section 5.4), then fetch its blobs.
+`GET /v1/{tenant}/jobs/{job}/snapshots/{tag}`: `200` with the snapshot's receipt, signed now with every key the
+daemon holds (section 8.4), as canonical JSON. The receipt's fields are the ones stored at commit; `latest` resolves to
+the real tag. 404 `JOB_UNKNOWN` or `SNAPSHOT_UNKNOWN`.
+
+To restore, a client first verifies the receipt (section 8.2) for the tenant and job it asked for, and for the tag
+unless it asked for `latest`; then fetches the manifest blob the receipt names, checks its id, parses it (section 5.4),
+and fetches its blobs, checking each one (section 2.3).
 
 `GET /v1/{tenant}/jobs/{job}/snapshots?n=100&last=<tag>`: `200` with the newest snapshots first:
 
@@ -592,7 +628,8 @@ named in the receipt, check its id, parse it (section 5.4), then fetch its blobs
 Resumption works per blob: every blob is at most 4 MiB (the manifest at most 64 MiB), so an interrupted upload costs at
 most one blob, and nothing finer-grained is needed. A client:
 
-1. chunks and hashes its sources, keeping the blob list (in memory, or in the outbox when spooling);
+1. chunks and hashes its sources, writing every blob, then the manifest blob and the pending record, to the outbox
+   (section 11); uploads may start as soon as a blob is in the outbox;
 2. calls `blobs/missing` for all blob ids of the snapshot, in batches of up to 10 000;
 3. uploads the missing ones, at most `uploadConcurrency` at a time, each verified by the daemon on arrival;
 4. uploads the manifest blob (asking `blobs/missing` for it first is optional);
@@ -602,13 +639,14 @@ After any interruption, the client starts again at step 2 with the same manifest
 Every request is idempotent, so retrying any of them is safe.
 
 **Blob lease.** The daemon MUST keep every blob for at least **7 days** after it was last uploaded or last reported
-present by `blobs/missing`, even when no snapshot uses it, so an unfinished snapshot can still be committed. Beyond
-that, unreferenced blobs may be swept.
+present by `blobs/missing`, even when no snapshot uses it. Beyond that, unreferenced blobs may be swept. The lease only
+saves re-uploads: the outbox holds every blob of an unfinished snapshot, so a client offline for longer than the lease
+still commits it, uploading what was swept.
 
 **Retries.** Clients retry network errors, 408, 429, 500, 502, 503, 504 and 507, with exponential backoff from 1 s
 doubling to 60 s, with full jitter, honouring `Retry-After` (capped at 10 minutes), up to 8 attempts per request in one
-run. Other 4xx errors are not retried within the run. Whatever the failure, an unfinished snapshot goes to the outbox
-(section 11).
+run. Other 4xx errors are not retried within the run. Whatever the failure, the unfinished snapshot stays in the outbox
+(section 11) and the next run finishes it.
 
 ## 8. Receipts
 
@@ -617,45 +655,92 @@ run. Other 4xx errors are not retried within the run. Whatever the failure, an u
 A receipt is the daemon's signed statement that a snapshot is committed: the manifest and every blob it names are
 stored and verified. Fields (all required):
 
-| Field | Meaning |
-| --- | --- |
-| `type` | `ferrybox.receipt.v1` |
-| `protocol` | `1` |
-| `key` | the signing key, `ed25519:<unpadded base64url of the 32-byte public key>` |
-| `tenant`, `job`, `tag` | where the snapshot is committed |
-| `manifest` | the manifest blob id |
-| `files` | number of `file` entries |
-| `bytes` | sum of their `size` (logical bytes, before deduplication and compression) |
-| `blobs` | number of distinct blob ids the file entries use (the manifest itself not counted) |
-| `committed` | commit time (section 4.2) |
+| Field | JSON type | Meaning |
+| --- | --- | --- |
+| `type` | string | `ferrybox.receipt.v1` |
+| `protocol` | integer | `1` |
+| `tenant`, `job` | string | where the snapshot is committed (section 4.3) |
+| `tag` | string | the snapshot's tag; never `latest` |
+| `manifest` | string | the manifest blob id |
+| `files` | integer | number of `file` entries |
+| `bytes` | integer | sum of their `size` (logical bytes, before deduplication and compression) |
+| `blobs` | integer | number of distinct blob ids the file entries use (the manifest itself not counted) |
+| `committed` | string | commit time (section 4.2) |
 
-### 8.2 Signature
+Counts are 0 to 2^53 − 1. A later daemon may add fields (section 10); they are signed like the others.
 
-The daemon signs with Ed25519 (RFC 8032). The signed message is the 19 ASCII bytes `ferrybox-receipt-v1` and a
-line feed (20 bytes), then the canonical JSON (section 4.1) of the `receipt` object:
+### 8.2 Signatures and verification
+
+A commit (section 7.10) or snapshot read (section 7.11) answers with a body in canonical JSON:
 
 ```
-message   = "ferrybox-receipt-v1\n" || canonical(receipt)
-signature = Ed25519-Sign(daemon key, message)          # 64 bytes, sent as unpadded base64url
+{"receipt":{…},"signatures":[{"key":"ed25519:…","signature":"…"}, …]}
 ```
 
-To verify, a client takes the `receipt` object **as received**, including fields it does not know, encodes it
-canonically, prepends the prefix, and checks the signature with the key named in `key`, which MUST be a trusted key.
-It then checks that `receipt.tenant`, `job`, `tag` and `manifest` are the ones it committed. Only then may it clear the
-snapshot from its outbox. Node verifies with `crypto.verify(null, message, publicKey, signature)`, where the public key
-comes from `crypto.createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x }, format: "jwk" })`.
+with 1 to 8 signatures, by distinct keys. `key` is `ed25519:` followed by the raw 32-byte Ed25519 public key in
+unpadded base64url; `signature` is the 64-byte Ed25519 (RFC 8032) signature in unpadded base64url, of
+
+```
+message = "ferrybox-receipt-v1\n" || canonical(receipt)       # 19 ASCII bytes and a line feed, then the receipt
+```
+
+where `canonical(receipt)` is the `receipt` object exactly as it appears in the body, unknown fields included.
+
+A client MUST check, in this order, and refuse the receipt if any check fails:
+
+1. The body is at most 1 MiB and is canonical JSON, byte for byte (section 4.1).
+2. No key differs from a defined name (`receipt`, `signatures`, `key`, `signature`, the fields of 8.1) only in case.
+3. The receipt has every field of 8.1 with its JSON type; `type` and `protocol` have the values above; names, tag,
+   manifest id and time are valid; counts are not negative; `tag` is not `latest`.
+4. `tenant` and `job` are the ones the client committed to or asked for. `tag` and `manifest` are the ones it
+   committed, whenever it knows them (always after a commit; a `GET` of `latest` knows neither).
+5. There are 1 to 8 signatures with distinct, well-formed keys. Every signature by a trusted key (section 8.3)
+   verifies, and there is at least one. Signatures by keys the client does not trust are ignored.
+
+Only then may the client clear the snapshot from its outbox (section 11) or restore from it (section 7.11).
+
+In Node, verify with `crypto.verify(null, message, publicKey, signature)`, where the public key comes from
+`crypto.createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x }, format: "jwk" })` and `x` is the part after
+`ed25519:`. `internal/sync/protocol.VerifyReceipt` is the Go reference.
 
 ### 8.3 Which keys to trust
 
-The daemon has one receipt key, kept in the Keychain (or its secret store on Linux). The client trusts, in order:
+A client trusts a **list** of receipt keys, so a rotation (section 8.4) never strands it:
 
-1. the key in its configuration (`receiptKey`, or the `FERRYBOX_RECEIPT_KEY` environment variable), which the dashboard
-   and `ferrybox setup` show next to the tenant's token;
-2. otherwise, on first use, a key from `GET /v1/` over HTTPS or loopback, which it then pins in its state directory
-   (trust on first use). A pinned key never changes silently: a receipt signed by another key is refused, and the user
-   has to update the configuration.
+1. **Configured keys**: `receiptKeys` in the client's configuration, or `FERRYBOX_RECEIPT_KEYS` (comma-separated). The
+   dashboard and `ferrybox setup` show the daemon's current keys next to the tenant's token, ready to copy.
+2. **Pull mode**: the daemon starts the client with one JSON object on its stdin,
+   `{"url": …, "token": …, "receiptKeys": [ … ]}`, holding every key it signs with. Nothing travels on a command line
+   or in the environment.
+3. **Trust on first use**, only when neither of the above gives keys: the client reads `GET /v1/` over HTTPS or
+   loopback and pins every key listed there. The pin is keyed by the daemon's **origin** (scheme, host and port of the
+   push URL) and stored in the client's state folder (`<state>/receipt-keys.json`, `{"<origin>": ["ed25519:…"]}`).
+   A pinned origin is never re-pinned silently: a receipt signed only by other keys is refused, and the user updates
+   the configuration or removes the pin. Loopback origins are never pinned (a pull's tunnel port changes every run).
 
 A receipt proves the daemon committed the snapshot. It does not prove where the data came from; that is the token's job.
+
+### 8.4 Key rotation
+
+The daemon has one **active** receipt key and may keep up to 7 **retired** ones. It signs every receipt it sends,
+fresh at send time, with all of them: on the first commit, on a repeated commit of the same tag (section 6), and on
+`GET`. A client that trusts any one of those keys verifies the receipt.
+
+To rotate:
+
+1. Make a new key (dashboard or CLI). It becomes active; the old one becomes retired. Receipts now carry both
+   signatures. Secrets stay in the daemon's secret store (Keychain on macOS).
+2. Give clients the new key. Pull clients get it on stdin at their next run. Push clients need their configuration
+   updated; until then they keep verifying with the old key, which still signs.
+3. When no client needs it, delete the retired key. From then on its signature is gone from every receipt, including
+   receipts of older snapshots.
+
+If a client only trusts keys the daemon no longer holds, verification fails. The client then keeps the snapshot in
+its outbox (never deleting data), records `lastError: "RECEIPT_KEY_UNTRUSTED"` with the keys the daemon offered, and
+reports it on every run until the configuration is fixed. The next drain then repeats the commit (an idempotent `200`
+with the stored receipt, freshly signed) and finishes. A snapshot never stays pending silently.
+
+If a key may have leaked, skip the wait: make a new key and delete the old one at once, then update the clients.
 
 ## 9. Test vectors
 
@@ -689,9 +774,9 @@ Each vector also gives the input's total `length` and `sha256`, so a client can 
 | File | What it pins |
 | --- | --- |
 | `chunk.json` | the parameters, gear table hash, and for 14 inputs (empty, edge sizes around MinSize, AvgSize and MaxSize, byte runs, a 32 MiB base and three edits of it) every chunk's `offset`, `length` and `digest` |
-| `canonical-json.json` | `encode`: JSON text → canonical text; `check`: bytes (`inputHex`) → canonical or not (whitespace, key order, escapes, numbers, `null`, BOM, invalid UTF-8, lone surrogates, duplicate keys) |
-| `manifest.json` | `valid`: a manifest with every entry type and the path-order traps, its file inputs, its canonical bytes and digest; `invalid`: manifests a daemon must refuse, one rule each |
-| `receipt.json` | a throwaway Ed25519 key (seed = SHA-256("ferrybox receipt test key v1")), the exact signed message and signature, and commit bodies that must verify or fail |
+| `canonical-json.json` | `encode`: JSON text → canonical text; `check`: bytes (`inputHex`) → canonical or not (whitespace, key order, escapes, numbers including `0.0`, `1e0` and `-0.0`, `null`, BOM, invalid UTF-8, lone and misordered surrogates, duplicate keys) |
+| `manifest.json` | `valid`: a manifest with every entry type and the path-order traps, its file inputs, its canonical bytes and digest; `invalid`: 36 manifests a daemon must refuse, each breaking one rule of section 5.4 |
+| `receipt.json` | three throwaway Ed25519 keys (seeds = SHA-256("ferrybox receipt test key v1"), the same with `v2`, and 32 zero bytes), the exact signed message, and 26 bodies, each with the `expect` and `trusted` keys to verify it with and whether it must pass: rotation, ignored untrusted signatures, wrong tenant, job, tag or manifest, protocol 2, missing or mistyped fields, `latest`, case-variant keys, non-canonical numbers |
 
 A client passes when it reproduces every `chunk.json` vector byte for byte, matches both canonical JSON lists, encodes
 the valid manifest to the given bytes and digest and refuses every invalid one, and gets the stated result for every
@@ -715,18 +800,20 @@ receipt case.
 
 ## 11. Client outbox
 
-The outbox keeps snapshots the daemon has not confirmed, so a failed or offline backup is never lost. It lives on the
-tenant's machine, in `$FERRYBOX_OUTBOX`, else `$XDG_STATE_HOME/ferrybox/outbox`, else `~/.local/state/ferrybox/outbox`
-(inside a container, on a volume that outlives the container). Every client version must be able to drain an outbox
-an older one wrote, so its layout is part of the protocol:
+The outbox holds **every blob of every unfinished snapshot**, so a failed or offline backup is never lost, however
+long the daemon is away: point-in-time data (a database dump, stdin) cannot be made again. It lives on the tenant's
+machine, in `$FERRYBOX_OUTBOX`, else `$XDG_STATE_HOME/ferrybox/outbox`, else `~/.local/state/ferrybox/outbox` (inside a
+container, on a volume that outlives the container). Every client version must be able to drain an outbox an older one
+wrote, so its layout is part of the protocol:
 
 ```
 <outbox>/v1/
-  lock                                       held while a client writes or drains
+  lock                                       held, with a heartbeat, by the one client using the outbox
   blobs/sha256/<first 2 hex>/<64 hex>.zst    a blob as zstd frames
   blobs/sha256/<first 2 hex>/<64 hex>        or as raw bytes (a client without zstd)
   pending/<tenant>/<job>/<tag>.json          a snapshot waiting to be committed
-  done/<tenant>/<job>/<tag>.json             the verified commit response (receipt + signature)
+  failed/<tenant>/<job>/<tag>.json           a snapshot that cannot be committed (see Draining)
+  done/<tenant>/<job>/<tag>.json             the verified commit response (receipt and signatures)
   tmp/                                       files being written
 ```
 
@@ -738,26 +825,58 @@ A pending record:
   "attempts": 3, "lastAttempt": "2026-12-18T11:00:00Z", "lastError": "UNAVAILABLE" }
 ```
 
-Rules:
+A failed record is the pending record plus `"failed"` (a time) and `"reason"`.
 
-- **Writes are atomic**: write into `tmp/`, fsync, rename into place. Blob files (including the manifest blob) are
-  written before the pending record that names them; the pending record is the commit point.
-- **What is spooled**: when a run cannot finish, the client writes the manifest blob, every blob of the snapshot the
-  daemon has not confirmed in this run (by `blobs/missing`, 200 or 201), and the pending record. Blobs the daemon
-  confirmed are covered by its 7-day lease (section 7.12).
-- **One writer**: the lock file is created with `O_CREAT|O_EXCL` and holds `{"pid": …, "host": …, "started": …}`. A
-  lock whose process is gone (same host) or older than 6 hours is stale and may be removed.
-- **Draining** (at the start of every run, and when the daemon pulls): for each pending record, oldest `created`
-  first, follow section 7.12 from step 2, reading blobs from the outbox. After a verified receipt, write it to `done/`,
-  delete the pending record, then delete blob files that no pending record uses and that `keep_remote_days` does not
-  keep. If the daemon reports a blob missing that the outbox does not have (its lease ran out), the snapshot cannot be
-  finished: rename the record to `<tag>.failed.json`, report it, and go on; the next backup makes a fresh snapshot.
-- **`keep_remote_days`** (default 0): keep `done/` records and their blobs for that many days, as a local copy.
-- Outbox files are private to the client's user (directories 0700, files 0600).
+**Writes are atomic**: write into `tmp/`, fsync, rename into place, fsync the folder. Outbox folders are 0700 and files
+0600.
+
+**A run**, in order:
+
+1. Take the lock (below).
+2. Drain the pending records already there (below), oldest `created` first.
+3. Chunk the sources. Write each blob to `blobs/` **before** sending it anywhere; a blob whose file already exists is
+   not written again. Uploads (section 7.12) may run while chunking continues.
+4. Write the manifest blob, then the pending record. The pending record is the commit point: from here on the snapshot
+   survives any crash or outage.
+5. Drain this record.
+
+A crash before step 4 leaves only blob files no record names; the sweep removes them.
+
+The one exception to "every blob" is a file the client did not re-read because its index says it is unchanged (below).
+Its blobs come from the job's newest committed snapshot, whose receipt the client verified; the daemon keeps them,
+because retention never deletes a job's newest snapshot (section 6) and each job has one writing client. If the daemon
+still reports one of them missing at drain time, the client re-reads the file; if its chunks no longer match, the
+snapshot moves to `failed/`.
+
+**The lock** is created with `O_CREAT|O_EXCL` and holds `{"pid": …, "host": …, "started": …, "heartbeat": …}`. Its
+holder rewrites it (temp file and rename) with a fresh `heartbeat` at least every 60 seconds for as long as it runs,
+however long the run takes. A lock is stale only when its `heartbeat` is more than 10 minutes old, or when it is on the
+same host and its `pid` is not running. A client that finds a stale lock removes it and takes the lock with `O_EXCL`
+again, so two clients cannot both win. A holder that finds its lock changed (another `pid` or `started`) when it
+heartbeats stops at once and deletes nothing.
+
+**Draining** a pending record: follow section 7.12 from step 2, reading blobs from the outbox. Then:
+
+- on a receipt that verifies (section 8.2): write the response to `done/`, then delete the pending record;
+- on 400 `BLOB_UNKNOWN` for a blob the outbox does not have and the client cannot re-read (see the exception above):
+  move the record to `failed/` with the reason, and report it;
+- on anything else: update `attempts`, `lastAttempt` and `lastError`, keep the record, and go on with the next one.
+
+**The sweep** runs after draining, only by the lock holder:
+
+1. Read every record in `pending/`, `failed/` and `done/`, and the manifest each names. If any record or manifest
+   cannot be read or parsed, skip the whole sweep and report it: a blob is never deleted on a guess.
+2. Delete a blob file only if no manifest read in step 1 names it (a record's manifest blob counts as named), **and**
+   it is more than 24 hours old.
+3. Delete `done/` records older than `keep_remote_days` (default 0). Their blobs go at the next sweep.
+
+`failed/` records and their blobs stay until the user discards them; the client reports them on every run. Because
+failed records live in their own folder, any valid tag works in every folder.
 
 **The client's file index** (*informative*): to skip re-reading unchanged files, the client may keep a private index
-from (source, path, size, mtime, inode, ctime) to the file's blob list. It is local, not part of the protocol, and MUST
-be dropped when the chunker id changes. Before reusing an entry, the client still asks `blobs/missing`.
+from (source, path, size, mtime, inode, ctime) to the file's blob list. It is local and not part of the protocol. It is
+updated only from snapshots whose receipt verified, MUST be dropped when the chunker id changes, and the client still
+asks `blobs/missing` before reusing an entry.
 
 ## 12. Daemon store (informative)
 
@@ -784,11 +903,45 @@ tokens, schedules, retention) only indexes these files. M3 may refine this layou
   own tenant, so one tenant cannot learn whether another holds some content.
 - **Untrusted input**: the daemon treats manifests and blobs as hostile: it enforces every size limit while reading,
   refuses oversized zstd windows, and never uses manifest paths to build its own storage paths.
-- **Restores** treat manifests as hostile too: paths are checked (section 5.4) and joined under the destination,
-  symlinks are created last and never followed while restoring, and no file is written outside the destination.
+- **Restores** treat manifests as hostile too, even after the receipt verifies:
+  - paths are checked (section 5.4) and joined under the destination with `/` as the only separator;
+  - every file and folder is created exclusively (`O_CREAT|O_EXCL` for files, `mkdir` that fails on an existing
+    path), never through a symlink (`O_NOFOLLOW`, or `openat` relative to folders ferrybox created); symlinks are
+    created last;
+  - an entry that cannot be created (a name that collides by case or Unicode normalization on APFS, or that the
+    destination cannot hold) is reported and skipped, never overwritten, renamed or merged silently; restoring into a
+    `.tar` instead keeps every name;
+  - setuid and setgid (`0o6000`) are dropped unless the user asks to keep them; sticky and permission bits are kept;
+  - no file is written outside the destination.
 - **Receipts** are signed with a key that never leaves the daemon's secret store. A client clears its outbox only
   after verifying a receipt from a trusted key that names exactly what it committed.
 - **Not in v1**: encryption at rest for backups (plan, section 12). Blobs are compressed, not encrypted.
+
+## 14. Changelog
+
+Protocol 1 has no released implementation yet, so these revisions changed it in place, without a version bump. Once a
+daemon or client is released, changes follow section 10.
+
+**Revision 2** (2026-12-18, T-09, from the review of T-08 in `.hq/docs/reviews/T-08.md`):
+
+- **Receipts** (section 8): the response carries `signatures` (one per daemon key) instead of `signature`, and the
+  receipt drops its `key` field. The body must be canonical JSON. Verification now checks every field, `protocol`,
+  and the expected tenant, job, tag and manifest. Clients trust a list of keys; pins are keyed by origin; a pull passes
+  the keys on stdin; key rotation is specified (8.4). `receiptKeys` in `GET /v1/` became objects with a `status`.
+- **Outbox** (section 11): every blob is written to the outbox before it is sent, not only on failure. The lock has a
+  heartbeat and is stale only when the heartbeat is old. The sweep skips everything if any record is unreadable and
+  only deletes blobs older than 24 hours. Failed snapshots move to `failed/` (no more `<tag>.failed.json`).
+- **Manifest** (section 5): nothing may live under a file or a symlink (rule 10). `mtime` and `target` are never empty.
+  `entries` is required. Section 5.5 says why unusual names are accepted and where they are handled.
+- **Restores** (sections 7.11 and 13): verify the receipt first; create files exclusively without following symlinks;
+  report collisions; drop setuid and setgid by default.
+- **Canonical JSON** (section 4.1): the byte comparison is what makes parsing strict; this is now said outright.
+- **Vectors**: `canonical-json.json` has 7 more check cases; `manifest.json` has 36 invalid manifests (was 19);
+  `receipt.json` uses the new format, with 3 keys and 26 cases. `chunk.json`, and the valid manifest's bytes and
+  digest, are unchanged.
+
+**Revision 1** (2026-12-18, T-08): first version.
+
 
 ## Appendix A: gear table
 
@@ -874,10 +1027,15 @@ Choices the client must follow to interoperate with the daemon:
 4. Canonical JSON (section 4.1): ASCII keys sorted, `JSON.stringify` for strings after `isWellFormed()`, safe
    integers only, no `null`. Decode with `TextDecoder("utf-8", { fatal: true, ignoreBOM: true })`.
 5. Times as section 4.2: UTC, trimmed fraction, `Z`.
-6. Sort manifest entries with `Buffer.compare` on UTF-8 paths, never with the default `sort()`.
-7. Leave out `mode` and `mtime` for stream sources; always write `size` and `blobs` (even `[]`) on files.
+6. Sort manifest entries with `Buffer.compare` on UTF-8 paths, never with the default `sort()`. Nothing under a
+   file or symlink entry.
+7. Leave out `mode` and `mtime` for stream sources (never write `""`); always write `size` and `blobs` (even `[]`) on
+   files, and `entries` (even `[]`).
 8. Commit with the time tag; on `TAG_EXISTS` append `.1`, `.2`, …
-9. Verify receipts against a pinned key, over the receipt object as received (section 8.2), before clearing the outbox.
-10. Keep the outbox layout of section 11, so the daemon-driven pull can drain what a failed push left.
-11. Refuse plain HTTP to non-loopback hosts; send `Ferrybox-Protocol: 1` on every request.
-12. Pass every file in `testdata/vectors/` (section 9).
+9. Verify receipts as section 8.2 says: canonical body, every field, the tenant, job, tag and manifest you committed,
+   `protocol` 1, and a good signature by a trusted key; only then clear the outbox. Trust a list of keys (section 8.3).
+10. Write every blob to the outbox before sending it, and keep the outbox layout and lock of section 11, so the
+    daemon-driven pull can drain what a failed push left.
+11. Restore with exclusive creates and no symlink following, and drop setuid/setgid by default (section 13).
+12. Refuse plain HTTP to non-loopback hosts; send `Ferrybox-Protocol: 1` on every request.
+13. Pass every file in `testdata/vectors/` (section 9).

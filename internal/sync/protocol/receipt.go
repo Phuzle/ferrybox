@@ -15,14 +15,18 @@ const (
 	// ReceiptPrefix comes before the receipt's canonical JSON in the signed
 	// message, so a receipt signature can never pass for another message.
 	ReceiptPrefix = "ferrybox-receipt-v1\n"
+	// ReceiptMaxSignatures is how many signatures one receipt may carry (one
+	// per daemon key during a rotation).
+	ReceiptMaxSignatures = 8
+	// ReceiptMaxBytes caps a receipt body, like any JSON body (section 7.3).
+	ReceiptMaxBytes = 1 << 20
 )
 
-// A Receipt is the daemon's signed promise that a snapshot is committed: the
-// manifest and every blob it names are stored and verified.
+// A Receipt is the daemon's signed statement that a snapshot is committed:
+// the manifest and every blob it names are stored and verified.
 type Receipt struct {
 	Type      string `json:"type"`
 	Protocol  int    `json:"protocol"`
-	Key       string `json:"key"`
 	Tenant    string `json:"tenant"`
 	Job       string `json:"job"`
 	Tag       string `json:"tag"`
@@ -33,11 +37,18 @@ type Receipt struct {
 	Committed string `json:"committed"`
 }
 
-// A SignedReceipt is what the daemon returns when it commits a snapshot.
-type SignedReceipt struct {
-	Receipt   Receipt `json:"receipt"`
-	Signature string  `json:"signature"`
+// A Signature is one daemon key's signature of a receipt.
+type Signature struct {
+	Key       string `json:"key"`
+	Signature string `json:"signature"`
 }
+
+// receiptFields are the receipt's required fields; receiptKeys every key a
+// receipt body may use, for the case check.
+var (
+	receiptFields = []string{"type", "protocol", "tenant", "job", "tag", "manifest", "files", "bytes", "blobs", "committed"}
+	receiptKeys   = append([]string{"receipt", "signatures", "key", "signature"}, receiptFields...)
+)
 
 // KeyID names an Ed25519 public key: "ed25519:" and the raw 32-byte key in
 // unpadded base64url.
@@ -58,64 +69,156 @@ func ParseKeyID(s string) (ed25519.PublicKey, error) {
 	return ed25519.PublicKey(b), nil
 }
 
-// SignReceipt fills in the type, protocol and key, and signs r.
-func SignReceipt(priv ed25519.PrivateKey, r Receipt) (SignedReceipt, error) {
+func (r *Receipt) validate() error {
+	switch {
+	case r.Type != ReceiptType:
+		return fmt.Errorf("type %q, want %q", r.Type, ReceiptType)
+	case r.Protocol != Version:
+		return fmt.Errorf("protocol %d, want %d", r.Protocol, Version)
+	case !ValidName(r.Tenant) || !ValidName(r.Job):
+		return errors.New("bad tenant or job")
+	case !ValidTag(r.Tag) || r.Tag == "latest":
+		return fmt.Errorf("bad tag %q", r.Tag)
+	case !ValidDigest(r.Manifest):
+		return fmt.Errorf("bad manifest %q", r.Manifest)
+	case r.Files < 0 || r.Bytes < 0 || r.Blobs < 0:
+		return errors.New("negative count")
+	case !isCanonicalTime(r.Committed):
+		return fmt.Errorf("committed %q is not a canonical UTC time", r.Committed)
+	}
+	return nil
+}
+
+// SignReceipt fills in the type and protocol, signs r with every key (the
+// active key and any older ones still held), and returns the canonical
+// response body.
+func SignReceipt(r Receipt, keys ...ed25519.PrivateKey) ([]byte, error) {
 	r.Type = ReceiptType
 	r.Protocol = Version
-	r.Key = KeyID(priv.Public().(ed25519.PublicKey))
-	if !ValidName(r.Tenant) || !ValidName(r.Job) || !ValidTag(r.Tag) || !ValidDigest(r.Manifest) ||
-		!isCanonicalTime(r.Committed) {
-		return SignedReceipt{}, errors.New("receipt: bad tenant, job, tag, manifest or committed time")
+	if err := r.validate(); err != nil {
+		return nil, fmt.Errorf("receipt: %w", err)
+	}
+	if len(keys) == 0 || len(keys) > ReceiptMaxSignatures {
+		return nil, fmt.Errorf("receipt: 1 to %d keys, got %d", ReceiptMaxSignatures, len(keys))
 	}
 	c, err := Marshal(r)
 	if err != nil {
-		return SignedReceipt{}, err
+		return nil, err
 	}
-	sig := ed25519.Sign(priv, append([]byte(ReceiptPrefix), c...))
-	return SignedReceipt{Receipt: r, Signature: base64.RawURLEncoding.EncodeToString(sig)}, nil
+	msg := append([]byte(ReceiptPrefix), c...)
+	sigs := make([]Signature, len(keys))
+	for i, k := range keys {
+		sigs[i] = Signature{
+			Key:       KeyID(k.Public().(ed25519.PublicKey)),
+			Signature: base64.RawURLEncoding.EncodeToString(ed25519.Sign(k, msg)),
+		}
+	}
+	return Marshal(struct {
+		Receipt    Receipt     `json:"receipt"`
+		Signatures []Signature `json:"signatures"`
+	}{r, sigs})
 }
 
-// VerifyReceipt checks a commit response body ({"receipt": {...},
-// "signature": "..."}) against the trusted keys, and returns the receipt.
-//
-// The signature covers the canonical JSON of the receipt object as received,
-// fields this version does not know included.
-func VerifyReceipt(body []byte, trusted ...ed25519.PublicKey) (*Receipt, error) {
-	var raw struct {
-		Receipt   json.RawMessage `json:"receipt"`
-		Signature string          `json:"signature"`
+// Expect is what the client committed or asked for. Tenant and Job are
+// required; Tag and Manifest are checked when set (a GET of "latest" knows
+// neither).
+type Expect struct {
+	Tenant   string `json:"tenant"`
+	Job      string `json:"job"`
+	Tag      string `json:"tag,omitempty"`
+	Manifest string `json:"manifest,omitempty"`
+}
+
+// VerifyReceipt checks a commit or snapshot response body against what the
+// client expects and the keys it trusts, and returns the receipt
+// (docs/protocol.md, section 8.2):
+//   - the body must be canonical JSON, byte for byte;
+//   - the receipt must have every field, valid, and match want;
+//   - at least one signature must be by a trusted key, and every signature by
+//     a trusted key must verify. Signatures by other keys are ignored.
+func VerifyReceipt(body []byte, want Expect, trusted ...ed25519.PublicKey) (*Receipt, error) {
+	fail := func(format string, a ...any) (*Receipt, error) {
+		return nil, fmt.Errorf("receipt: "+format, a...)
 	}
-	if err := json.Unmarshal(body, &raw); err != nil {
-		return nil, fmt.Errorf("receipt: %w", err)
+	if want.Tenant == "" || want.Job == "" {
+		return fail("caller must say which tenant and job it expects")
 	}
-	g, err := decode(raw.Receipt)
+	if len(trusted) == 0 {
+		return fail("no trusted keys")
+	}
+	if len(body) > ReceiptMaxBytes {
+		return fail("%d bytes, over the %d limit", len(body), ReceiptMaxBytes)
+	}
+	if err := CheckCanonical(body); err != nil {
+		return fail("%v", err)
+	}
+	g, _ := decode(body) // cannot fail after CheckCanonical
+	if err := checkKeys(g, receiptKeys); err != nil {
+		return fail("%v", err)
+	}
+	top, ok := g.(map[string]any)
+	if !ok {
+		return fail("body is not an object")
+	}
+	rg, ok := top["receipt"].(map[string]any)
+	if !ok {
+		return fail("no receipt object")
+	}
+	for _, f := range receiptFields {
+		if _, ok := rg[f]; !ok {
+			return fail("missing field %q", f)
+		}
+	}
+	c, err := Canonical(rg)
 	if err != nil {
-		return nil, fmt.Errorf("receipt: %w", err)
-	}
-	c, err := Canonical(g)
-	if err != nil {
-		return nil, fmt.Errorf("receipt: %w", err)
+		return fail("%v", err)
 	}
 	var r Receipt
 	if err := json.Unmarshal(c, &r); err != nil {
-		return nil, fmt.Errorf("receipt: %w", err)
+		return fail("%v", err)
 	}
-	if r.Type != ReceiptType {
-		return nil, fmt.Errorf("receipt: type %q, want %q", r.Type, ReceiptType)
+	if err := r.validate(); err != nil {
+		return fail("%v", err)
 	}
-	pub, err := ParseKeyID(r.Key)
-	if err != nil {
-		return nil, err
+	switch {
+	case r.Tenant != want.Tenant:
+		return fail("for tenant %q, want %q", r.Tenant, want.Tenant)
+	case r.Job != want.Job:
+		return fail("for job %q, want %q", r.Job, want.Job)
+	case want.Tag != "" && r.Tag != want.Tag:
+		return fail("for tag %q, want %q", r.Tag, want.Tag)
+	case want.Manifest != "" && r.Manifest != want.Manifest:
+		return fail("for manifest %s, want %s", r.Manifest, want.Manifest)
 	}
-	if !trustedKey(pub, trusted) {
-		return nil, fmt.Errorf("receipt: signed by %s, which is not trusted", r.Key)
+
+	var sigs []Signature
+	raw, _ := json.Marshal(top["signatures"])
+	if err := json.Unmarshal(raw, &sigs); err != nil || len(sigs) == 0 || len(sigs) > ReceiptMaxSignatures {
+		return fail("want 1 to %d signatures", ReceiptMaxSignatures)
 	}
-	sig, err := base64.RawURLEncoding.Strict().DecodeString(raw.Signature)
-	if err != nil || len(sig) != ed25519.SignatureSize {
-		return nil, errors.New("receipt: signature must be 64 bytes of unpadded base64url")
+	msg := append([]byte(ReceiptPrefix), c...)
+	seen := map[string]bool{}
+	good := 0
+	for _, s := range sigs {
+		pub, err := ParseKeyID(s.Key)
+		if err != nil {
+			return fail("%v", err)
+		}
+		if seen[s.Key] {
+			return fail("two signatures by %s", s.Key)
+		}
+		seen[s.Key] = true
+		if !trustedKey(pub, trusted) {
+			continue
+		}
+		sig, err := base64.RawURLEncoding.Strict().DecodeString(s.Signature)
+		if err != nil || len(sig) != ed25519.SignatureSize || !ed25519.Verify(pub, msg, sig) {
+			return fail("bad signature by %s", s.Key)
+		}
+		good++
 	}
-	if !ed25519.Verify(pub, append([]byte(ReceiptPrefix), c...), sig) {
-		return nil, errors.New("receipt: bad signature")
+	if good == 0 {
+		return fail("no signature by a trusted key")
 	}
 	return &r, nil
 }
