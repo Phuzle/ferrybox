@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -66,6 +65,9 @@ func promptsEnv(t *testing.T) (a *sshm.Askpass, secrets store.Store, ws string) 
 	a = &sshm.Askpass{
 		OpenStore: func(string) (store.Store, error) { return secrets, nil }, Notifier: &recNotifier{},
 		HoldFor: time.Hour, Executable: "/opt/fb/ferrybox",
+		Settings: func(_ context.Context, host string) (map[string]string, error) {
+			return map[string]string{"user": "me", "hostname": host}, nil
+		},
 	}
 	w := daemon.Workspace{Dir: ws}
 	stop, err := a.Start(context.Background(), promptHost{w})
@@ -76,25 +78,34 @@ func promptsEnv(t *testing.T) (a *sshm.Askpass, secrets store.Store, ws string) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := &http.Server{Handler: api.NewHandler(okBackend{}, a.Routes()...)}
+	srv := &http.Server{Handler: api.NewHandler(okBackend{}, a.Routes()...), ConnContext: api.ConnContext}
 	go srv.Serve(l)
 	t.Cleanup(func() { srv.Close(); stop(context.Background()) })
 	return a, secrets, ws
 }
 
-// askInBackground runs the askpass helper as ssh would and returns its
-// result on a channel.
-func askInBackground(a *sshm.Askpass, host, prompt string, extra ...string) chan [3]string {
-	env := map[string]string{}
-	for _, kv := range append(a.Env(host, "forward 1"), extra...) {
-		k, v, _ := strings.Cut(kv, "=")
-		env[k] = v
-	}
-	done := make(chan [3]string, 1)
+var fakeSSHPID = 70000
+
+// askInBackground asks as the helper of a registered (fake) ssh for host
+// would, and returns the result on a channel: exit code, stdout.
+func askInBackground(a *sshm.Askpass, host, prompt string) chan [2]string {
+	fakeSSHPID++
+	pid := fakeSSHPID
+	run := a.Prepare(host, "forward 1")
+	run.Started(pid)
+	done := make(chan [2]string, 1)
 	go func() {
-		var out, errOut bytes.Buffer
-		code := sshm.RunAskpassHelper([]string{prompt}, func(k string) string { return env[k] }, &out, &errOut)
-		done <- [3]string{string(rune('0' + code)), out.String(), errOut.String()}
+		defer run.Done()
+		res, err := a.Ask(pid, true, sshm.AskRequest{Prompt: prompt})
+		for err == nil && res.State == sshm.StatePending {
+			id, token := res.ID, res.Token
+			res, err = a.Wait(context.Background(), id, token, time.Minute)
+		}
+		if err != nil || res.State != sshm.StateAnswered {
+			done <- [2]string{"1", ""}
+			return
+		}
+		done <- [2]string{"0", res.Answer + "\n"}
 	}()
 	return done
 }
@@ -138,7 +149,7 @@ func TestPromptsCLI(t *testing.T) {
 	}
 
 	// -save keeps it for the next ssh.
-	done = askInBackground(a, "web", "Password: ")
+	done = askInBackground(a, "web", "me@web's password: ")
 	p = onlyPrompt(t, a)
 	setStdin("pw two\n")
 	mustRun(t, "prompts", "answer", p.ID, "-save")

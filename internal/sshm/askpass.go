@@ -3,15 +3,20 @@ package sshm
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	"github.com/Phuzle/ferrybox/internal/keys"
@@ -19,22 +24,28 @@ import (
 )
 
 // Askpass makes ferrybox the SSH_ASKPASS helper of the ssh runs the daemon
-// starts (forwards, installs...). When such an ssh asks for something:
+// starts (forwards...). Each such ssh is registered (Prepare, Started); the
+// helper ssh runs (ferrybox itself, with FERRYBOX_ASKPASS=1) asks the
+// daemon over its unix socket, and the daemon answers only a helper whose
+// parent is an ssh at or under a registered one, found from the kernel's
+// peer pid of the socket. Host and job come from that registration, never
+// from the request.
 //
-//   - a password for a host with a saved one (in the secret store, see
-//     SavePassword) is answered at once, once per ssh process, so a wrong
-//     saved password is not tried again and again;
-//   - anything else is held: a pending prompt (GET /v1/prompts), a desktop
-//     notification, and the ssh waits until the user answers (ferrybox
-//     prompts answer, the dashboard or the menu bar), dismisses it, or
-//     HoldFor passes. A dismissed or expired prompt fails the ssh, and the
-//     same question for that host then fails at once, with no new
-//     notification, until HoldFor passes or a password is saved.
+// When such an ssh asks something:
 //
-// ssh runs the helper (ferrybox itself, with FERRYBOX_ASKPASS=1) with only
-// the prompt text; the helper talks to the daemon over its unix socket
-// (socket-only routes), and the answer goes back on the helper's stdout to
-// ssh. A password is never in argv or the environment.
+//   - its host's password question, asked by the registered ssh itself and
+//     naming the user and host ssh -G gives for it, is answered with the
+//     host's saved password (secret store, see SavePassword), once per ssh.
+//     A saved password a server refused is not offered again until another
+//     one is saved;
+//   - anything else (a jump host's password, a passphrase, a new host key)
+//     is held: a pending prompt (GET /v1/prompts), a desktop notification,
+//     and the ssh waits until the user answers (ferrybox prompts answer),
+//     dismisses it, or HoldFor passes (by the wall clock). A dismissed or
+//     expired prompt fails the ssh, and the same question for that host
+//     then fails at once until HoldFor passes.
+//
+// A password is never in argv or the environment.
 type Askpass struct {
 	// OpenStore opens the secret store; nil means keys.OpenStore.
 	OpenStore func(dir string) (store.Store, error)
@@ -45,17 +56,29 @@ type Askpass struct {
 	HoldFor time.Duration
 	// Executable is the helper program; "" means this program.
 	Executable string
-	// Now is the clock (tests); nil means time.Now.
+	// Now is the wall clock (tests); nil means time.Now.
 	Now func() time.Time
+	// Settings is `ssh -G host` (to know which user and host a password
+	// question must name); nil runs ssh -G.
+	Settings func(ctx context.Context, host string) (map[string]string, error)
+	// SweepEvery is how often held prompts are checked against the wall
+	// clock (timers stop while the Mac sleeps); 0 means 30 s.
+	SweepEvery time.Duration
+
+	// peer finds the registered ssh a socket client runs under, and
+	// whether it is that ssh's own helper (direct) or a hop's (a
+	// ProxyJump's ssh); nil means whoAsks. Tests replace it.
+	peer func(c net.Conn) (sshPID int, direct bool, err error)
 
 	mu        sync.Mutex
 	ctx       context.Context
 	st        store.Store
 	log       *slog.Logger
 	sock      string
+	runs      map[int]*AskpassRun  // registered ssh processes, by pid
 	prompts   map[string]*prompt   // by ID
-	dismissed map[string]time.Time // dismissKey -> until
-	usedSaved map[string]time.Time // "job\x00host" that got the saved password, when
+	dismissed map[string]time.Time // dismissKey -> until (wall clock)
+	refused   map[string][32]byte  // host -> hash of the saved password a server refused
 }
 
 var (
@@ -94,6 +117,43 @@ func ClassifyPrompt(text, askpassPrompt string) PromptKind {
 	return KindOther
 }
 
+// The prompts ssh writes for a login password: "user@host's password: "
+// and, for keyboard-interactive, "(user@host) Password: ". The host is the
+// HostName (or HostKeyAlias); a user may hold @, a host may not.
+var (
+	passwordPromptRE = regexp.MustCompile(`^(\S+)@([^@\s]+)'s password: ?$`)
+	kbdPromptRE      = regexp.MustCompile(`^\((\S+)@([^@\s)]+)\) Password: ?$`)
+)
+
+// PromptTarget is the user and host a password prompt names ("", "" if it
+// names none).
+func PromptTarget(text string) (user, host string) {
+	if m := passwordPromptRE.FindStringSubmatch(text); m != nil {
+		return m[1], m[2]
+	}
+	if m := kbdPromptRE.FindStringSubmatch(text); m != nil {
+		return m[1], m[2]
+	}
+	return "", ""
+}
+
+// cleanPrompt makes text sent by a server safe to show in a terminal:
+// control characters (ESC sequences, bidi marks...) become ?, except
+// newlines; tabs become spaces.
+func cleanPrompt(text string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n':
+			return r
+		case r == '\t':
+			return ' '
+		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == unicode.ReplacementChar:
+			return '?'
+		}
+		return r
+	}, text)
+}
+
 // Prompt states.
 const (
 	StatePending   = "pending"
@@ -105,10 +165,11 @@ const (
 
 type prompt struct {
 	PromptView
-	token  string // given to the helpers waiting on it; needed to read the answer
-	answer []byte
-	done   chan struct{}
-	timer  *time.Timer
+	tokens   [][]byte // one per waiting helper; needed to read the answer
+	answer   []byte
+	done     chan struct{}
+	saveable bool // a password the host's own ssh asked for its own user and host
+	askers   map[*AskpassRun]bool
 }
 
 // PromptView is a prompt as GET /v1/prompts shows it. It never holds the
@@ -122,17 +183,19 @@ type PromptView struct {
 	State   string     `json:"state"`
 	Created time.Time  `json:"created"`
 	Expires time.Time  `json:"expires"`
-	// Note says why it was not answered from the saved password.
+	// Note says why the saved password was not used, or who asks.
 	Note string `json:"note,omitempty"`
 }
 
 func (a *Askpass) Name() string { return "askpass" }
 
+// now is the wall clock, without the monotonic reading (which stops
+// while the machine sleeps).
 func (a *Askpass) now() time.Time {
 	if a.Now != nil {
-		return a.Now()
+		return a.Now().Round(0)
 	}
-	return time.Now()
+	return time.Now().Round(0)
 }
 
 // Start implements daemon.Service.
@@ -164,11 +227,32 @@ func (a *Askpass) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 	if a.Notifier == nil {
 		a.Notifier = Osascript{}
 	}
+	if a.Settings == nil {
+		a.Settings = func(ctx context.Context, host string) (map[string]string, error) {
+			return SSHSettings(ctx, "", host)
+		}
+	}
+	every := a.SweepEvery
+	if every <= 0 {
+		every = 30 * time.Second
+	}
 	sctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	a.mu.Lock()
 	a.ctx, a.st, a.log, a.sock = sctx, st, h.Logger(), ws.SocketPath()
-	a.prompts, a.dismissed, a.usedSaved = map[string]*prompt{}, map[string]time.Time{}, map[string]time.Time{}
+	a.runs, a.prompts, a.dismissed, a.refused = map[int]*AskpassRun{}, map[string]*prompt{}, map[string]time.Time{}, map[string][32]byte{}
 	a.mu.Unlock()
+	go func() {
+		t := time.NewTicker(every)
+		defer t.Stop()
+		for {
+			select {
+			case <-sctx.Done():
+				return
+			case <-t.C:
+				a.sweep()
+			}
+		}
+	}()
 	return func(context.Context) error {
 		cancel()
 		a.mu.Lock()
@@ -180,30 +264,98 @@ func (a *Askpass) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 	}, nil
 }
 
-// Env is what to add to the environment of an ssh the daemon runs, so its
-// questions come to ferrybox: SSH_ASKPASS (this program),
-// SSH_ASKPASS_REQUIRE=force, and which daemon, host and job they are for.
-// It holds no secret. ssh must not get BatchMode=yes, which turns askpass
-// off.
-func (a *Askpass) Env(host, job string) []string {
-	clean := func(s string) string {
-		return strings.Map(func(r rune) rune {
-			if r < 0x20 || r == 0x7f {
-				return ' '
-			}
-			return r
-		}, s)
-	}
+// sweep expires the prompts whose time has passed on the wall clock.
+func (a *Askpass) sweep() {
 	a.mu.Lock()
-	sock := a.sock
-	a.mu.Unlock()
+	defer a.mu.Unlock()
+	now := a.now()
+	for _, p := range a.prompts {
+		if p.State == StatePending && !now.Before(p.Expires) {
+			a.dismissed[dismissKey(p.Host, p.Kind)] = now.Add(a.HoldFor)
+			a.finish(p, StateExpired, nil)
+		}
+	}
+}
+
+// AskpassRun is one ssh the daemon runs with askpass: Prepare it, give the
+// ssh its Env, then call Started with the ssh's pid and Done when it has
+// exited. A nil *AskpassRun (from a nil *Askpass) does nothing.
+type AskpassRun struct {
+	a         *Askpass
+	host, job string
+	pid       int
+	gave      *[32]byte // hash of the saved password this ssh got
+	target    map[string]string
+}
+
+// Prepare registers an ssh about to run for host (a Host alias) and job
+// (shown to the user, e.g. "forward 3").
+func (a *Askpass) Prepare(host, job string) *AskpassRun {
+	if a == nil {
+		return nil
+	}
+	oneLine := func(s string) string { return cleanPrompt(strings.ReplaceAll(s, "\n", " ")) }
+	return &AskpassRun{a: a, host: oneLine(host), job: oneLine(job)}
+}
+
+// Env is what to add to the ssh's environment so its questions come to
+// ferrybox: SSH_ASKPASS (this program), SSH_ASKPASS_REQUIRE=force and the
+// daemon's socket. It holds no secret. ssh must not get BatchMode=yes,
+// which turns askpass off.
+func (r *AskpassRun) Env() []string {
+	if r == nil {
+		return nil
+	}
+	r.a.mu.Lock()
+	sock := r.a.sock
+	r.a.mu.Unlock()
 	return []string{
-		"SSH_ASKPASS=" + a.Executable,
+		"SSH_ASKPASS=" + r.a.Executable,
 		"SSH_ASKPASS_REQUIRE=force",
 		AskpassEnv + "=1",
 		AskpassSocketEnv + "=" + sock,
-		AskpassHostEnv + "=" + clean(host),
-		AskpassJobEnv + "=" + clean(job),
+	}
+}
+
+// Started records the ssh's pid: only helpers under it are answered.
+func (r *AskpassRun) Started(pid int) {
+	if r == nil || pid <= 0 {
+		return
+	}
+	r.a.mu.Lock()
+	defer r.a.mu.Unlock()
+	if r.a.runs == nil {
+		return
+	}
+	r.pid = pid
+	r.a.runs[pid] = r
+}
+
+// Waiting reports whether the ssh is waiting on a prompt held for the
+// user.
+func (r *AskpassRun) Waiting() bool {
+	if r == nil {
+		return false
+	}
+	r.a.mu.Lock()
+	defer r.a.mu.Unlock()
+	for _, p := range r.a.prompts {
+		if p.State == StatePending && p.askers[r] {
+			return true
+		}
+	}
+	return false
+}
+
+// Done forgets the ssh (call it once the ssh has exited).
+func (r *AskpassRun) Done() {
+	if r == nil {
+		return
+	}
+	r.a.mu.Lock()
+	defer r.a.mu.Unlock()
+	if r.pid != 0 && r.a.runs[r.pid] == r {
+		delete(r.a.runs, r.pid)
 	}
 }
 
@@ -211,16 +363,10 @@ func (a *Askpass) Env(host, job string) []string {
 const (
 	AskpassEnv       = "FERRYBOX_ASKPASS"
 	AskpassSocketEnv = "FERRYBOX_ASKPASS_SOCKET"
-	AskpassHostEnv   = "FERRYBOX_ASKPASS_HOST"
-	AskpassJobEnv    = "FERRYBOX_ASKPASS_JOB"
 )
 
-// AskRequest is the body of POST /v1/askpass: what one ssh asks.
+// AskRequest is the body of POST /v1/askpass: what ssh asks.
 type AskRequest struct {
-	Host string `json:"host"`
-	// Job names the daemon's work and the ssh process ("forward 3 #4711"):
-	// a saved password is offered once per Job.
-	Job    string `json:"job"`
 	Prompt string `json:"prompt"`
 	// SSHPrompt is ssh's SSH_ASKPASS_PROMPT: "confirm", "none" or "".
 	SSHPrompt string `json:"ssh_prompt,omitempty"`
@@ -236,8 +382,13 @@ type AskResponse struct {
 	Answer string     `json:"answer,omitempty"`
 }
 
-// errNotStarted answers before Start.
-var errNotStarted = errors.New("askpass is not running yet")
+var (
+	// errNotStarted answers before Start.
+	errNotStarted = errors.New("askpass is not running yet")
+	// ErrNotOurSSH means the client is not an askpass helper of an ssh
+	// the daemon runs.
+	ErrNotOurSSH = errors.New("askpass answers only the ssh runs of the daemon")
+)
 
 func newID(n int) string {
 	b := make([]byte, n)
@@ -247,76 +398,172 @@ func newID(n int) string {
 
 func dismissKey(host string, kind PromptKind) string { return host + "\x00" + string(kind) }
 
-// Ask handles one question from a helper: answered at once, refused at
-// once, or held (pending: wait with Wait).
-func (a *Askpass) Ask(r AskRequest) (AskResponse, error) {
-	if len(r.Prompt) > 4096 || len(r.Host) > 1024 || len(r.Job) > 1024 {
+// whoAsks finds the registered ssh a socket client runs under: the
+// client's parent must be an ssh, which is a registered ssh (direct) or
+// runs under one within a few levels (a ProxyJump's ssh -W, started by the
+// target's ssh). It waits a little for a just-started ssh's registration.
+func (a *Askpass) whoAsks(c net.Conn) (int, bool, error) {
+	if a.peer != nil {
+		return a.peer(c)
+	}
+	pid, err := PeerPID(c)
+	if err != nil {
+		return 0, false, err
+	}
+	sshPID, _, err := procParent(pid)
+	if err != nil {
+		return 0, false, err
+	}
+	if _, name, err := procParent(sshPID); err != nil || name != "ssh" {
+		return 0, false, fmt.Errorf("%w (the client's parent is %q, not ssh)", ErrNotOurSSH, name)
+	}
+	for try := 0; ; try++ {
+		cur := sshPID
+		for depth := 0; depth < 5 && cur > 1; depth++ {
+			a.mu.Lock()
+			_, ok := a.runs[cur]
+			a.mu.Unlock()
+			if ok {
+				return cur, depth == 0, nil
+			}
+			if cur, _, err = procParent(cur); err != nil {
+				break
+			}
+		}
+		if try >= 20 {
+			return 0, false, ErrNotOurSSH
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// promptIsFor reports whether a password prompt names the user and host
+// ssh -G gives for run's host.
+func (a *Askpass) promptIsFor(run *AskpassRun, text string) bool {
+	user, host := PromptTarget(text)
+	if user == "" {
+		return false
+	}
+	a.mu.Lock()
+	cfg := run.target
+	a.mu.Unlock()
+	if cfg == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		var err error
+		if cfg, err = a.Settings(ctx, run.host); err != nil {
+			return false
+		}
+		a.mu.Lock()
+		run.target = cfg
+		a.mu.Unlock()
+	}
+	if user != cfg["user"] {
+		return false
+	}
+	for _, k := range []string{"hostname", "hostkeyalias"} {
+		if v := cfg[k]; v != "" && v != "none" && strings.EqualFold(v, host) {
+			return true
+		}
+	}
+	return false
+}
+
+// Ask handles one question from the helper of registered ssh sshPID
+// (direct: asked by that ssh itself, not a hop): answered at once, refused
+// at once, or held (pending: wait with Wait).
+func (a *Askpass) Ask(sshPID int, direct bool, r AskRequest) (AskResponse, error) {
+	if len(r.Prompt) > 4096 {
 		return AskResponse{}, errors.New("askpass: request too long")
 	}
-	kind := ClassifyPrompt(r.Prompt, r.SSHPrompt)
+	text := cleanPrompt(r.Prompt)
+	kind := ClassifyPrompt(text, r.SSHPrompt)
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	if a.ctx == nil {
+		a.mu.Unlock()
 		return AskResponse{}, errNotStarted
 	}
-	now := a.now()
+	run := a.runs[sshPID]
+	if run == nil {
+		a.mu.Unlock()
+		return AskResponse{}, ErrNotOurSSH
+	}
+	host, job, now := run.host, run.job, a.now()
 	if r.SSHPrompt == "none" {
-		// Information only (e.g. "touch your security key"): show it, ssh
-		// does not wait for an answer.
-		go a.notify(r.Host, r.Prompt)
+		a.mu.Unlock()
+		// Information only (e.g. "touch your security key"): ssh does not
+		// wait for an answer. The server's text is not shown.
+		go a.notify(host, "ssh is waiting on you, e.g. to touch your security key.")
 		return AskResponse{Kind: kind, State: StateAnswered}, nil
 	}
-	// An ssh asks again within seconds when a password is refused; forget
-	// which jobs used the saved one after a day (ssh processes come and go).
-	for k, at := range a.usedSaved {
-		if now.Sub(at) > 24*time.Hour {
-			delete(a.usedSaved, k)
-		}
-	}
-	note := ""
-	if kind == KindPassword && r.Host != "" {
-		_, used := a.usedSaved[r.Job+"\x00"+r.Host]
-		if pw, err := a.st.Get(passwordID(r.Host)); err == nil {
-			if !used {
-				a.usedSaved[r.Job+"\x00"+r.Host] = now
-				ans := string(pw)
-				store.Wipe(pw)
-				return AskResponse{Kind: kind, State: StateAnswered, Answer: ans}, nil
-			}
-			store.Wipe(pw)
-			note = "the saved password was refused"
-		}
-	}
-	if until, ok := a.dismissed[dismissKey(r.Host, kind)]; ok {
+	if until, ok := a.dismissed[dismissKey(host, kind)]; ok {
 		if now.Before(until) {
+			a.mu.Unlock()
 			return AskResponse{Kind: kind, State: StateDismissed}, nil
 		}
-		delete(a.dismissed, dismissKey(r.Host, kind))
+		delete(a.dismissed, dismissKey(host, kind))
 	}
-	// The same question for the same host waits on the same prompt.
+	a.mu.Unlock()
+
+	// The saved password goes only to the host's own ssh, asking for the
+	// user and host it was saved for.
+	note, forHost := "", false
+	if kind == KindPassword {
+		switch {
+		case !direct:
+			note = "asked by a jump host (ProxyJump) on the way to " + host
+		case !a.promptIsFor(run, text):
+			note = "it names another user or host than " + host + " resolves to"
+		default:
+			forHost = true
+		}
+	}
+	var saved []byte // read outside the lock: the Keychain may be slow
+	if forHost {
+		if pw, err := a.st.Get(passwordID(host)); err == nil {
+			saved = pw
+		}
+	}
+	defer store.Wipe(saved)
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if saved != nil {
+		sum := sha256.Sum256(saved)
+		switch {
+		case run.gave != nil && *run.gave == sum:
+			// Asked again after the saved password: the server refused it.
+			a.refused[host] = sum
+			note = "the saved password was refused; it is not tried again until another is saved"
+		case a.refused[host] == sum:
+			note = "the saved password was refused earlier; it is not tried again until another is saved"
+		default:
+			run.gave = &sum
+			return AskResponse{Kind: kind, State: StateAnswered, Answer: string(saved)}, nil
+		}
+	}
+	token := newID(16)
+	// The same question for the same host waits on the same prompt; each
+	// helper has its own token.
 	for _, p := range a.prompts {
-		if p.State == StatePending && p.Host == r.Host && p.Kind == kind && p.Text == r.Prompt {
-			return AskResponse{ID: p.ID, Token: p.token, Kind: kind, State: StatePending}, nil
+		if p.State == StatePending && p.Host == host && p.Kind == kind && p.Text == text && p.saveable == forHost {
+			p.tokens = append(p.tokens, []byte(token))
+			p.askers[run] = true
+			return AskResponse{ID: p.ID, Token: token, Kind: kind, State: StatePending}, nil
 		}
 	}
 	p := &prompt{
-		PromptView: PromptView{ID: newID(8), Host: r.Host, Job: r.Job, Kind: kind, Text: r.Prompt,
+		PromptView: PromptView{ID: newID(8), Host: host, Job: job, Kind: kind, Text: text,
 			State: StatePending, Created: now, Expires: now.Add(a.HoldFor), Note: note},
-		token: newID(16),
-		done:  make(chan struct{}),
+		tokens:   [][]byte{[]byte(token)},
+		askers:   map[*AskpassRun]bool{run: true},
+		done:     make(chan struct{}),
+		saveable: forHost,
 	}
 	a.prompts[p.ID] = p
-	p.timer = time.AfterFunc(a.HoldFor, func() {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		if p.State == StatePending {
-			a.dismissed[dismissKey(p.Host, p.Kind)] = a.now().Add(a.HoldFor)
-			a.finish(p, StateExpired, nil)
-		}
-	})
-	a.log.Info("askpass: holding a prompt", "id", p.ID, "host", p.Host, "job", p.Job, "kind", kind)
-	go a.notify(r.Host, fmt.Sprintf("%s is waiting for you: %s Answer with: ferrybox prompts answer %s", orHost(r.Host), describe(kind), p.ID))
-	return AskResponse{ID: p.ID, Token: p.token, Kind: kind, State: StatePending}, nil
+	a.log.Info("askpass: holding a prompt", "id", p.ID, "host", host, "job", job, "kind", kind)
+	go a.notify(host, fmt.Sprintf("%s is waiting for you: %s Answer with: ferrybox prompts answer %s", orHost(host), describe(kind), p.ID))
+	return AskResponse{ID: p.ID, Token: token, Kind: kind, State: StatePending}, nil
 }
 
 func orHost(h string) string {
@@ -357,9 +604,6 @@ func (a *Askpass) finish(p *prompt, state string, answer []byte) {
 		return
 	}
 	p.State, p.answer = state, answer
-	if p.timer != nil {
-		p.timer.Stop()
-	}
 	close(p.done)
 	time.AfterFunc(time.Minute, func() {
 		a.mu.Lock()
@@ -373,12 +617,21 @@ func (a *Askpass) finish(p *prompt, state string, answer []byte) {
 // ErrNoPrompt means no prompt has that ID (or the token is wrong).
 var ErrNoPrompt = errors.New("no such prompt")
 
+// hasToken compares in constant time.
+func (p *prompt) hasToken(token string) bool {
+	ok := 0
+	for _, t := range p.tokens {
+		ok |= subtle.ConstantTimeCompare(t, []byte(token))
+	}
+	return ok == 1 && token != ""
+}
+
 // Wait waits up to max for prompt id to end and returns its state; the
-// answer only goes to a caller with the prompt's token.
+// answer only goes to a caller with one of the prompt's tokens.
 func (a *Askpass) Wait(ctx context.Context, id, token string, max time.Duration) (AskResponse, error) {
 	a.mu.Lock()
 	p, ok := a.prompts[id]
-	if !ok || token == "" || p.token != token {
+	if !ok || !p.hasToken(token) {
 		a.mu.Unlock()
 		return AskResponse{}, ErrNoPrompt
 	}
@@ -417,15 +670,19 @@ func (a *Askpass) Prompts() []PromptView {
 
 // Answer answers prompt id. A host key prompt takes yes, no or the key's
 // fingerprint, as ssh does; a confirm prompt yes or no. With save, a
-// password is also saved for the host (replacing a saved one).
+// password is also saved for the host (replacing a saved one), only when
+// the host's own ssh asked it for the host's user and name: never a jump
+// host's.
 func (a *Askpass) Answer(id string, answer []byte, save bool) error {
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	p, ok := a.prompts[id]
 	if !ok || p.State != StatePending {
+		a.mu.Unlock()
 		return fmt.Errorf("%w %q (answered, dismissed or expired?)", ErrNoPrompt, id)
 	}
-	switch p.Kind {
+	kind, host, saveable := p.Kind, p.Host, p.saveable
+	a.mu.Unlock()
+	switch kind {
 	case KindHostKey:
 		s := string(answer)
 		if s != "yes" && s != "no" && !strings.HasPrefix(s, "SHA256:") {
@@ -440,20 +697,31 @@ func (a *Askpass) Answer(id string, answer []byte, save bool) error {
 		return errors.New("the answer has a newline or NUL")
 	}
 	if save {
-		if p.Kind != KindPassword {
+		switch {
+		case kind != KindPassword:
 			return errors.New("only a password can be saved")
+		case !saveable:
+			return fmt.Errorf("this password was not asked by %s itself for its own user (a jump host?), so it is not saved for %s; answer without -save", host, host)
 		}
-		if err := savePassword(a.st, p.Host, answer); err != nil {
+		// Outside the lock: the Keychain may be slow.
+		if err := savePassword(a.st, host, answer); err != nil {
 			return err
 		}
-		delete(a.dismissed, dismissKey(p.Host, KindPassword))
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if p.State != StatePending {
+		return fmt.Errorf("%w %q (answered, dismissed or expired?)", ErrNoPrompt, id)
+	}
+	if save {
+		delete(a.dismissed, dismissKey(host, KindPassword))
 	}
 	a.finish(p, StateAnswered, append([]byte(nil), answer...))
 	return nil
 }
 
 // Dismiss skips prompt id: its ssh fails, and the same question for that
-// host fails at once until HoldFor passes or a password is saved.
+// host fails at once until HoldFor passes.
 func (a *Askpass) Dismiss(id string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()

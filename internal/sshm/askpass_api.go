@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 
@@ -44,8 +43,12 @@ var waitMax = 25 * time.Second
 //
 //	POST /v1/prompts/{id}/answer   answer one (AnswerRequest)            socket only
 //	POST /v1/prompts/{id}/dismiss  skip one                              socket only
-//	POST /v1/askpass               the helper asks (AskRequest)          socket only
-//	POST /v1/askpass/{id}/wait     the helper waits (WaitRequest)        socket only
+//	POST /v1/askpass               the helper asks (AskRequest)          socket only, peer checked
+//	POST /v1/askpass/{id}/wait     the helper waits (WaitRequest)        socket only, peer checked
+//
+// The askpass routes answer only a client whose parent is an ssh the
+// daemon registered (or a hop under one), from the socket's peer pid;
+// anything else gets 403.
 func (a *Askpass) Routes() []api.Route {
 	sock := func(pattern string, h http.HandlerFunc) api.Route {
 		return api.Route{Pattern: pattern, Handler: h, SocketOnly: true}
@@ -82,6 +85,8 @@ func promptErr(w http.ResponseWriter, err error) {
 		apiError(w, http.StatusNotFound, err)
 	case errors.Is(err, errNotStarted):
 		apiError(w, http.StatusServiceUnavailable, err)
+	case errors.Is(err, ErrNotOurSSH):
+		apiError(w, http.StatusForbidden, err)
 	default:
 		apiError(w, http.StatusBadRequest, err)
 	}
@@ -113,13 +118,42 @@ func (a *Askpass) handleDismiss(w http.ResponseWriter, r *http.Request) {
 	writeAPI(w, http.StatusOK, map[string]string{"state": StateDismissed})
 }
 
+// caller finds the registered ssh behind the request's socket peer, or
+// answers 403.
+func (a *Askpass) caller(w http.ResponseWriter, r *http.Request) (int, bool, bool) {
+	c := api.Conn(r.Context())
+	if c == nil {
+		apiError(w, http.StatusForbidden, ErrNotOurSSH)
+		return 0, false, false
+	}
+	pid, direct, err := a.whoAsks(c)
+	if err != nil {
+		a.mu.Lock()
+		log := a.log
+		a.mu.Unlock()
+		if log != nil {
+			log.Warn("askpass: refused a client", "err", err)
+		}
+		if !errors.Is(err, ErrNotOurSSH) {
+			err = fmt.Errorf("%w: %v", ErrNotOurSSH, err)
+		}
+		apiError(w, http.StatusForbidden, err)
+		return 0, false, false
+	}
+	return pid, direct, true
+}
+
 func (a *Askpass) handleAsk(w http.ResponseWriter, r *http.Request) {
 	var req AskRequest
 	if err := readJSON(r, &req); err != nil {
 		apiError(w, http.StatusBadRequest, err)
 		return
 	}
-	res, err := a.Ask(req)
+	pid, direct, ok := a.caller(w, r)
+	if !ok {
+		return
+	}
+	res, err := a.Ask(pid, direct, req)
 	if err != nil {
 		promptErr(w, err)
 		return
@@ -133,6 +167,9 @@ func (a *Askpass) handleWait(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadRequest, err)
 		return
 	}
+	if _, _, ok := a.caller(w, r); !ok {
+		return
+	}
 	res, err := a.Wait(r.Context(), r.PathValue("id"), req.Token, waitMax)
 	if err != nil {
 		promptErr(w, err)
@@ -143,7 +180,8 @@ func (a *Askpass) handleWait(w http.ResponseWriter, r *http.Request) {
 
 // RunAskpassHelper is ferrybox run by ssh as SSH_ASKPASS (FERRYBOX_ASKPASS
 // is set): args is the prompt text. It asks the daemon on the socket in
-// FERRYBOX_ASKPASS_SOCKET and waits (as long as the prompt is held). An
+// FERRYBOX_ASKPASS_SOCKET and waits (as long as the prompt is held). The
+// daemon answers only when this process's parent is an ssh it runs. An
 // answer goes to stdout for ssh (a confirm question is answered by the exit
 // status); anything else exits 1, which ssh takes as "cancelled".
 func RunAskpassHelper(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
@@ -153,12 +191,9 @@ func RunAskpassHelper(args []string, getenv func(string) string, stdout, stderr 
 		return 1
 	}
 	c := api.NewSocketClient(sock)
-	req := AskRequest{
-		Host:      getenv(AskpassHostEnv),
-		Job:       fmt.Sprintf("%s #%d", getenv(AskpassJobEnv), os.Getppid()),
-		Prompt:    strings.Join(args, " "),
-		SSHPrompt: getenv("SSH_ASKPASS_PROMPT"),
-	}
+	// Which host and job this is, the daemon knows from the ssh it started
+	// (found from this process on the socket); it is not ours to say.
+	req := AskRequest{Prompt: strings.Join(args, " "), SSHPrompt: getenv("SSH_ASKPASS_PROMPT")}
 	var res AskResponse
 	ask := func() error {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

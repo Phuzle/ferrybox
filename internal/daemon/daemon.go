@@ -134,7 +134,7 @@ func Start(ctx context.Context, opts Options) (_ *Daemon, err error) {
 		return nil, err
 	}
 	h := api.NewHandler(d, d.routes...)
-	d.sockSrv = &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second, ErrorLog: slog.NewLogLogger(d.log.Handler(), slog.LevelWarn)}
+	d.sockSrv = &http.Server{Handler: h, ConnContext: api.ConnContext, ReadHeaderTimeout: 10 * time.Second, ErrorLog: slog.NewLogLogger(d.log.Handler(), slog.LevelWarn)}
 	d.httpSrv = &http.Server{Handler: api.ForHTTP(api.NewHTTPHandler(d, d.routes...), cfg.HTTPHosts(d.HTTPAddr())), ReadHeaderTimeout: 10 * time.Second, ErrorLog: slog.NewLogLogger(d.log.Handler(), slog.LevelWarn)}
 	go d.serve(d.sockSrv, d.sockLn)
 	go d.serve(d.httpSrv, d.httpLn)

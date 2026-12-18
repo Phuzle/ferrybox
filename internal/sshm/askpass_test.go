@@ -76,6 +76,7 @@ type askpassEnv struct {
 	now   time.Time
 	nowMu sync.Mutex
 	stop  func(context.Context) error
+	pid   int
 }
 
 func (e *askpassEnv) advance(d time.Duration) {
@@ -84,14 +85,30 @@ func (e *askpassEnv) advance(d time.Duration) {
 	e.nowMu.Unlock()
 }
 
+// register registers a fake ssh for host and returns its pid.
+func (e *askpassEnv) register(host, job string) (int, *AskpassRun) {
+	e.pid++
+	r := e.a.Prepare(host, job)
+	r.Started(e.pid)
+	return e.pid, r
+}
+
+// testSettings is ssh -G for the tests: host H logs in as "me" to
+// H.example.net.
+func testSettings(_ context.Context, host string) (map[string]string, error) {
+	return map[string]string{"user": "me", "hostname": host + ".example.net", "hostkeyalias": "none"}, nil
+}
+
 func startAskpass(t *testing.T, hold time.Duration) *askpassEnv {
 	t.Helper()
-	e := &askpassEnv{st: store.NewMemory(), n: &fakeNotifier{}, now: time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)}
+	e := &askpassEnv{st: store.NewMemory(), n: &fakeNotifier{}, now: time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC), pid: 90000}
 	e.a = &Askpass{
 		OpenStore:  func(string) (store.Store, error) { return e.st, nil },
 		Notifier:   e.n,
 		HoldFor:    hold,
 		Executable: "/opt/ferrybox/bin/ferrybox",
+		Settings:   testSettings,
+		SweepEvery: time.Hour,
 		Now: func() time.Time {
 			e.nowMu.Lock()
 			defer e.nowMu.Unlock()
@@ -125,47 +142,87 @@ func TestClassifyPrompt(t *testing.T) {
 	}
 }
 
+func TestPromptTarget(t *testing.T) {
+	for _, c := range []struct{ text, user, host string }{
+		{"me@web.example.net's password: ", "me", "web.example.net"},
+		{"a@b@10.0.0.1's password: ", "a@b", "10.0.0.1"},
+		{"me@::1's password: ", "me", "::1"},
+		{"(me@web) Password: ", "me", "web"},
+		{"Password: ", "", ""},
+		{"me@web's password: and more", "", ""},
+		{"Enter passphrase for me@web's password: ", "", ""},
+	} {
+		if u, h := PromptTarget(c.text); u != c.user || h != c.host {
+			t.Errorf("PromptTarget(%q) = %q %q", c.text, u, h)
+		}
+	}
+	if got := cleanPrompt("a\x1b[31mred\x07\tb‮c\nd\x9b"); got != "a?[31mred? b?c\nd?" {
+		t.Errorf("cleanPrompt %q", got)
+	}
+}
+
 func TestAskpassEnv(t *testing.T) {
 	e := startAskpass(t, time.Hour)
-	env := e.a.Env("web\nx", "forward 3\x1b")
-	want := []string{
-		"SSH_ASKPASS=/opt/ferrybox/bin/ferrybox", "SSH_ASKPASS_REQUIRE=force", "FERRYBOX_ASKPASS=1",
-		"FERRYBOX_ASKPASS_SOCKET=" + e.a.sock, "FERRYBOX_ASKPASS_HOST=web x", "FERRYBOX_ASKPASS_JOB=forward 3 ",
-	}
-	if !slices.Equal(env, want) {
+	_, run := e.register("web", "forward 3")
+	want := []string{"SSH_ASKPASS=/opt/ferrybox/bin/ferrybox", "SSH_ASKPASS_REQUIRE=force", "FERRYBOX_ASKPASS=1", "FERRYBOX_ASKPASS_SOCKET=" + e.a.sock}
+	if env := run.Env(); !slices.Equal(env, want) {
 		t.Errorf("Env:\n%q\nwant\n%q", env, want)
 	}
 	SavePassword(e.st, "web", []byte("hunter2"))
-	if strings.Contains(strings.Join(e.a.Env("web", "j"), "\n"), "hunter2") {
+	if strings.Contains(strings.Join(run.Env(), "\n"), "hunter2") {
 		t.Error("the password is in the environment")
+	}
+	// Nil-safe for an Askpass that is not set.
+	var none *Askpass
+	r := none.Prepare("web", "x")
+	r.Started(5)
+	if r.Env() != nil || r.Waiting() {
+		t.Error("nil run")
+	}
+	r.Done()
+	// Unregistered pids get nothing.
+	if _, err := e.a.Ask(4242, true, AskRequest{Prompt: "me@web.example.net's password: "}); !errors.Is(err, ErrNotOurSSH) {
+		t.Errorf("unregistered: %v", err)
+	}
+	pid, run2 := e.register("web", "y")
+	run2.Done()
+	if _, err := e.a.Ask(pid, true, AskRequest{Prompt: "x"}); !errors.Is(err, ErrNotOurSSH) {
+		t.Errorf("after Done: %v", err)
 	}
 }
 
 // A question is held until answered; the answer goes only to helpers with
-// the token; a second helper with the same question joins the prompt.
+// a token; a second ssh with the same question joins the prompt with its
+// own token.
 func TestAskpassHoldAnswer(t *testing.T) {
 	e := startAskpass(t, time.Hour)
-	q := AskRequest{Host: "web", Job: "forward 1 #10", Prompt: "me@web's password: "}
-	r1, err := e.a.Ask(q)
+	pid1, run1 := e.register("web", "forward 1")
+	pid2, _ := e.register("web", "install")
+	q := AskRequest{Prompt: "me@web.example.net's password: "}
+	r1, err := e.a.Ask(pid1, true, q)
 	if err != nil || r1.State != StatePending || r1.Kind != KindPassword || r1.ID == "" || r1.Token == "" {
 		t.Fatalf("Ask: %+v %v", r1, err)
 	}
-	q2 := q
-	q2.Job = "install #11"
-	if r2, _ := e.a.Ask(q2); r2.ID != r1.ID || r2.Token != r1.Token {
-		t.Errorf("same question did not join: %+v", r2)
+	if !run1.Waiting() {
+		t.Error("run not waiting")
+	}
+	r2, _ := e.a.Ask(pid2, true, q)
+	if r2.ID != r1.ID || r2.Token == r1.Token || r2.Token == "" {
+		t.Errorf("same question: %+v vs %+v", r2, r1)
 	}
 	ps := e.a.Prompts()
-	if len(ps) != 1 || ps[0].ID != r1.ID || ps[0].Host != "web" || !ps[0].Expires.Equal(ps[0].Created.Add(time.Hour)) {
+	if len(ps) != 1 || ps[0].ID != r1.ID || ps[0].Host != "web" || ps[0].Job != "forward 1" || !ps[0].Expires.Equal(ps[0].Created.Add(time.Hour)) {
 		t.Fatalf("Prompts: %+v", ps)
 	}
 	eventually(t, "the notification", func() bool { return len(e.n.all()) == 1 })
-	if n := e.n.all()[0]; !strings.Contains(n, "ferrybox: web") || !strings.Contains(n, "ferrybox prompts answer "+r1.ID) || strings.Contains(n, "#10") {
+	if n := e.n.all()[0]; !strings.Contains(n, "ferrybox: web") || !strings.Contains(n, "ferrybox prompts answer "+r1.ID) || strings.Contains(n, "example.net") {
 		t.Errorf("notification %q", n)
 	}
 
-	if _, err := e.a.Wait(context.Background(), r1.ID, "wrong", time.Second); !errors.Is(err, ErrNoPrompt) {
-		t.Errorf("wrong token: %v", err)
+	for _, bad := range []string{"", "wrong", r1.Token[:len(r1.Token)-1]} {
+		if _, err := e.a.Wait(context.Background(), r1.ID, bad, time.Second); !errors.Is(err, ErrNoPrompt) {
+			t.Errorf("token %q: %v", bad, err)
+		}
 	}
 	if res, _ := e.a.Wait(context.Background(), r1.ID, r1.Token, 10*time.Millisecond); res.State != StatePending || res.Answer != "" {
 		t.Errorf("wait before the answer: %+v", res)
@@ -181,10 +238,10 @@ func TestAskpassHoldAnswer(t *testing.T) {
 	if res := <-got; res.State != StateAnswered || res.Answer != "s3cret pass" {
 		t.Errorf("waiter got %+v", res)
 	}
-	if res, _ := e.a.Wait(context.Background(), r1.ID, r1.Token, time.Second); res.Answer != "s3cret pass" {
+	if res, _ := e.a.Wait(context.Background(), r1.ID, r2.Token, time.Second); res.Answer != "s3cret pass" {
 		t.Errorf("second helper got %+v", res)
 	}
-	if len(e.a.Prompts()) != 0 {
+	if len(e.a.Prompts()) != 0 || run1.Waiting() {
 		t.Error("answered prompt still listed")
 	}
 	if err := e.a.Answer(r1.ID, []byte("again"), false); !errors.Is(err, ErrNoPrompt) {
@@ -197,7 +254,8 @@ func TestAskpassHoldAnswer(t *testing.T) {
 
 func TestAskpassAnswerChecks(t *testing.T) {
 	e := startAskpass(t, time.Hour)
-	hk, _ := e.a.Ask(AskRequest{Host: "web", Job: "j", Prompt: "Are you sure you want to continue connecting (yes/no/[fingerprint])? "})
+	pid, _ := e.register("web", "j")
+	hk, _ := e.a.Ask(pid, true, AskRequest{Prompt: "Are you sure you want to continue connecting (yes/no/[fingerprint])? "})
 	for _, bad := range []string{"maybe", "", "YES"} {
 		if err := e.a.Answer(hk.ID, []byte(bad), false); err == nil {
 			t.Errorf("host key answer %q accepted", bad)
@@ -209,11 +267,11 @@ func TestAskpassAnswerChecks(t *testing.T) {
 	if err := e.a.Answer(hk.ID, []byte("SHA256:abc"), false); err != nil {
 		t.Errorf("fingerprint answer: %v", err)
 	}
-	c, _ := e.a.Ask(AskRequest{Host: "web", Job: "j", Prompt: "Allow use of key?", SSHPrompt: "confirm"})
+	c, _ := e.a.Ask(pid, true, AskRequest{Prompt: "Allow use of key?", SSHPrompt: "confirm"})
 	if c.Kind != KindConfirm || e.a.Answer(c.ID, []byte("sure"), false) == nil {
 		t.Errorf("confirm: %+v", c)
 	}
-	pw, _ := e.a.Ask(AskRequest{Host: "web", Job: "j", Prompt: "Password: "})
+	pw, _ := e.a.Ask(pid, true, AskRequest{Prompt: "me@web.example.net's password: "})
 	for _, bad := range []string{"a\nb", "a\rb", "a\x00b"} {
 		if err := e.a.Answer(pw.ID, []byte(bad), false); err == nil {
 			t.Errorf("answer %q accepted", bad)
@@ -232,33 +290,101 @@ func TestAskpassAnswerChecks(t *testing.T) {
 	}
 }
 
-// A saved password answers at once, once per ssh (job); when it is asked
-// again (refused), the question is held with a note.
-func TestAskpassSavedPassword(t *testing.T) {
+// T-31 item 1: only the host's own ssh, asking for the user and host ssh -G
+// gives, gets the saved password or may save one. A jump host's question
+// (a hop under the registered ssh) or one naming another user or host is
+// held, and -save is refused.
+func TestAskpassSavedPasswordOnlyForTheHost(t *testing.T) {
 	e := startAskpass(t, time.Hour)
-	if err := SavePassword(e.st, "web", []byte("hunter2")); err != nil {
-		t.Fatal(err)
+	SavePassword(e.st, "web", []byte("hunter2"))
+	pid, _ := e.register("web", "forward 1")
+	for _, c := range []struct {
+		prompt string
+		direct bool
+		note   string
+	}{
+		{"me@jumpbox's password: ", false, "jump host"},
+		{"me@web.example.net's password: ", false, "jump host"}, // a hop, whatever it says
+		{"root@web.example.net's password: ", true, "another user or host"},
+		{"me@evil.example.net's password: ", true, "another user or host"},
+		{"Password: ", true, "another user or host"},
+	} {
+		r, err := e.a.Ask(pid, c.direct, AskRequest{Prompt: c.prompt})
+		if err != nil || r.State != StatePending || r.Answer != "" {
+			t.Fatalf("%q direct=%v got %+v %v", c.prompt, c.direct, r, err)
+		}
+		var p PromptView
+		for _, v := range e.a.Prompts() {
+			if v.ID == r.ID {
+				p = v
+			}
+		}
+		if !strings.Contains(p.Note, c.note) {
+			t.Errorf("%q note %q", c.prompt, p.Note)
+		}
+		if err := e.a.Answer(r.ID, []byte("jump pass"), true); err == nil || !strings.Contains(err.Error(), "not saved") {
+			t.Errorf("%q: -save accepted: %v", c.prompt, err)
+		}
+		e.a.Answer(r.ID, []byte("jump pass"), false)
 	}
-	q := AskRequest{Host: "web", Job: "forward 1 #10", Prompt: "Password: "}
-	if r, _ := e.a.Ask(q); r.State != StateAnswered || r.Answer != "hunter2" {
+	if v, _ := e.st.Get(passwordID("web")); string(v) != "hunter2" {
+		t.Errorf("saved password changed to %q", v)
+	}
+	// The host's own question gets it; HostKeyAlias counts as the host.
+	if r, _ := e.a.Ask(pid, true, AskRequest{Prompt: "me@web.example.net's password: "}); r.Answer != "hunter2" {
+		t.Errorf("own question: %+v", r)
+	}
+	e.a.Settings = func(context.Context, string) (map[string]string, error) {
+		return map[string]string{"user": "me", "hostname": "10.1.1.1", "hostkeyalias": "webalias"}, nil
+	}
+	pid2, _ := e.register("web", "forward 2")
+	if r, _ := e.a.Ask(pid2, true, AskRequest{Prompt: "(me@webalias) Password: "}); r.Answer != "hunter2" {
+		t.Errorf("alias, keyboard-interactive: %+v", r)
+	}
+}
+
+// A saved password answers at once, once per ssh; a server's refusal is
+// remembered (T-31 item 3): not offered again, to this ssh or the next,
+// until another password is saved.
+func TestAskpassSavedPasswordRefused(t *testing.T) {
+	e := startAskpass(t, time.Hour)
+	SavePassword(e.st, "web", []byte("hunter2"))
+	q := AskRequest{Prompt: "me@web.example.net's password: "}
+	pid, _ := e.register("web", "forward 1")
+	if r, _ := e.a.Ask(pid, true, q); r.State != StateAnswered || r.Answer != "hunter2" {
 		t.Fatalf("saved password not used: %+v", r)
 	}
-	r, _ := e.a.Ask(q)
+	r, _ := e.a.Ask(pid, true, q)
 	if r.State != StatePending || r.Answer != "" {
 		t.Fatalf("saved password offered twice: %+v", r)
 	}
-	if ps := e.a.Prompts(); len(ps) != 1 || ps[0].Note != "the saved password was refused" {
+	if ps := e.a.Prompts(); len(ps) != 1 || !strings.Contains(ps[0].Note, "refused") {
 		t.Errorf("prompts %+v", ps)
 	}
-	q.Job = "forward 1 #12"
-	if r, _ := e.a.Ask(q); r.State != StateAnswered || r.Answer != "hunter2" {
-		t.Errorf("new ssh did not get the saved password: %+v", r)
+	e.a.Dismiss(r.ID)
+	e.advance(2 * time.Hour) // past the dismissal
+
+	// The next ssh (a forward's restart) does not try it again.
+	pid2, _ := e.register("web", "forward 1")
+	r, _ = e.a.Ask(pid2, true, q)
+	if r.State != StatePending || r.Answer != "" {
+		t.Fatalf("refused password retried: %+v", r)
+	}
+	e.a.Dismiss(r.ID)
+	e.advance(2 * time.Hour)
+
+	// Another password saved: offered again.
+	SavePassword(e.st, "web", []byte("correct"))
+	pid3, _ := e.register("web", "forward 1")
+	if r, _ := e.a.Ask(pid3, true, q); r.Answer != "correct" {
+		t.Errorf("new saved password: %+v", r)
 	}
 	// Other hosts and kinds never get it.
-	if r, _ := e.a.Ask(AskRequest{Host: "db", Job: "x", Prompt: "Password: "}); r.State != StatePending {
+	pid4, _ := e.register("db", "x")
+	if r, _ := e.a.Ask(pid4, true, AskRequest{Prompt: "me@db.example.net's password: "}); r.State != StatePending {
 		t.Errorf("db got %+v", r)
 	}
-	if r, _ := e.a.Ask(AskRequest{Host: "web", Job: "y", Prompt: "Enter passphrase for key: "}); r.State != StatePending {
+	if r, _ := e.a.Ask(pid3, true, AskRequest{Prompt: "Enter passphrase for key: "}); r.State != StatePending {
 		t.Errorf("passphrase got %+v", r)
 	}
 	if err := DeletePassword(e.st, "web"); err != nil {
@@ -278,11 +404,13 @@ func TestAskpassSavedPassword(t *testing.T) {
 }
 
 // Dismissed or expired: the ssh fails, and the same question for the host
-// fails at once (no new notification) until hold_for passes.
+// fails at once (checked before the saved password) until hold_for passes.
+// Expiry follows the wall clock.
 func TestAskpassDismissExpire(t *testing.T) {
 	e := startAskpass(t, time.Hour)
-	q := AskRequest{Host: "web", Job: "j", Prompt: "Password: "}
-	r, _ := e.a.Ask(q)
+	pid, _ := e.register("web", "j")
+	q := AskRequest{Prompt: "me@web.example.net's password: "}
+	r, _ := e.a.Ask(pid, true, q)
 	if err := e.a.Dismiss(r.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -290,51 +418,65 @@ func TestAskpassDismissExpire(t *testing.T) {
 		t.Errorf("after dismiss: %+v", res)
 	}
 	eventually(t, "one notification", func() bool { return len(e.n.all()) == 1 })
-	if again, _ := e.a.Ask(q); again.State != StateDismissed {
+	SavePassword(e.st, "web", []byte("hunter2"))
+	if again, _ := e.a.Ask(pid, true, q); again.State != StateDismissed || again.Answer != "" {
 		t.Errorf("asked again after dismiss: %+v", again)
 	}
-	if other, _ := e.a.Ask(AskRequest{Host: "db", Job: "j", Prompt: "Password: "}); other.State != StatePending {
+	pidDB, _ := e.register("db", "j")
+	if other, _ := e.a.Ask(pidDB, true, AskRequest{Prompt: "Password: "}); other.State != StatePending {
 		t.Errorf("another host held back: %+v", other)
 	}
 	e.advance(time.Hour + time.Second)
-	if again, _ := e.a.Ask(q); again.State != StatePending {
+	if again, _ := e.a.Ask(pid, true, q); again.State != StateAnswered {
 		t.Errorf("after hold_for: %+v", again)
 	}
 	if err := e.a.Dismiss("nope"); !errors.Is(err, ErrNoPrompt) {
 		t.Errorf("dismiss unknown: %v", err)
 	}
 
-	short := startAskpass(t, 50*time.Millisecond)
-	r, _ = short.a.Ask(q)
-	if res, _ := short.a.Wait(context.Background(), r.ID, r.Token, 5*time.Second); res.State != StateExpired {
+	// Expiry: by the wall clock, at the next sweep.
+	pidX, _ := e.register("x", "j")
+	r, _ = e.a.Ask(pidX, true, AskRequest{Prompt: "Verification code: "})
+	e.a.sweep() // db's prompt (an hour old) expires, x's not
+	if ps := e.a.Prompts(); len(ps) != 1 || ps[0].ID != r.ID {
+		t.Fatalf("after the first sweep: %+v", ps)
+	}
+	e.advance(time.Hour)
+	e.a.sweep()
+	if res, _ := e.a.Wait(context.Background(), r.ID, r.Token, time.Second); res.State != StateExpired {
 		t.Errorf("not expired: %+v", res)
 	}
-	if again, _ := short.a.Ask(q); again.State != StateDismissed {
+	if again, _ := e.a.Ask(pidX, true, AskRequest{Prompt: "Verification code: "}); again.State != StateDismissed {
 		t.Errorf("asked again after expiry: %+v", again)
 	}
 }
 
 func TestAskpassStopAndNone(t *testing.T) {
 	e := startAskpass(t, time.Hour)
-	if r, _ := e.a.Ask(AskRequest{Host: "web", Job: "j", Prompt: "Confirm user presence for key ED25519-SK", SSHPrompt: "none"}); r.State != StateAnswered {
+	pid, _ := e.register("web", "j")
+	if r, _ := e.a.Ask(pid, true, AskRequest{Prompt: "Confirm user presence for key ED25519-SK \x1b]0;pwn\x07", SSHPrompt: "none"}); r.State != StateAnswered {
 		t.Errorf("none: %+v", r)
 	}
 	eventually(t, "the none notification", func() bool { return len(e.n.all()) == 1 })
-	r, _ := e.a.Ask(AskRequest{Host: "web", Job: "j", Prompt: "Password: "})
+	if n := e.n.all()[0]; strings.Contains(n, "ED25519") || strings.Contains(n, "pwn") {
+		t.Errorf("prompt text in the notification: %q", n)
+	}
+	r, _ := e.a.Ask(pid, true, AskRequest{Prompt: "me@web.example.net's password: "})
 	e.stop(context.Background())
 	if res, _ := e.a.Wait(context.Background(), r.ID, r.Token, time.Second); res.State != StateStopped {
 		t.Errorf("after stop: %+v", res)
 	}
 	var before Askpass
-	if _, err := before.Ask(AskRequest{Prompt: "x"}); !errors.Is(err, errNotStarted) {
+	if _, err := before.Ask(1, true, AskRequest{Prompt: "x"}); !errors.Is(err, errNotStarted) {
 		t.Errorf("before start: %v", err)
 	}
-	if _, err := e.a.Ask(AskRequest{Prompt: strings.Repeat("x", 5000)}); err == nil {
+	if _, err := e.a.Ask(pid, true, AskRequest{Prompt: strings.Repeat("x", 5000)}); err == nil {
 		t.Error("long prompt accepted")
 	}
 }
 
-// serveAskpass serves a's routes on a unix socket, as the daemon does.
+// serveAskpass serves a's routes on a unix socket, as the daemon does
+// (with the connection in the request context).
 func serveAskpass(t *testing.T, a *Askpass) string {
 	t.Helper()
 	sock := a.sock
@@ -342,65 +484,114 @@ func serveAskpass(t *testing.T, a *Askpass) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := &http.Server{Handler: api.NewHandler(statusBackend{}, a.Routes()...)}
+	srv := &http.Server{Handler: api.NewHandler(statusBackend{}, a.Routes()...), ConnContext: api.ConnContext}
 	go srv.Serve(l)
 	t.Cleanup(func() { srv.Close() })
 	return sock
 }
 
+// The kernel's peer pid, and a process's parent.
+func TestPeerPID(t *testing.T) {
+	dir := shortDir(t)
+	l, err := net.Listen("unix", filepath.Join(dir, "s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() {
+		c, err := net.Dial("unix", filepath.Join(dir, "s"))
+		if err == nil {
+			time.Sleep(time.Second)
+			c.Close()
+		}
+	}()
+	c, err := l.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	pid, err := PeerPID(c)
+	if err != nil || pid != os.Getpid() {
+		t.Fatalf("PeerPID = %d %v, want %d", pid, err, os.Getpid())
+	}
+	ppid, name, err := procParent(os.Getpid())
+	if err != nil || ppid != os.Getppid() || name == "" {
+		t.Errorf("procParent = %d %q %v, want %d", ppid, name, err, os.Getppid())
+	}
+}
+
 // The askpass helper, as ssh runs it: asks the daemon over the socket,
-// waits, and prints the answer (never in argv or env).
+// waits, and prints the answer (never in argv or env). A client that is not
+// under a registered ssh gets 403 and nothing else (T-31 item 2).
 func TestAskpassHelper(t *testing.T) {
 	e := startAskpass(t, time.Hour)
 	serveAskpass(t, e.a)
+	env := map[string]string{AskpassSocketEnv: e.a.sock}
 	run := func(env map[string]string, args ...string) (int, string, string) {
 		var out, errOut bytes.Buffer
 		code := RunAskpassHelper(args, func(k string) string { return env[k] }, &out, &errOut)
 		return code, out.String(), errOut.String()
 	}
-	envFor := func(host string) map[string]string {
-		m := map[string]string{}
-		for _, kv := range e.a.Env(host, "forward 1") {
-			k, v, _ := strings.Cut(kv, "=")
-			m[k] = v
-		}
-		return m
+
+	// The real check: this test process is no ssh's helper.
+	SavePassword(e.st, "web", []byte("hunter2"))
+	e.register("web", "forward 1")
+	if c, o, er := run(env, "me@web.example.net's password: "); c != 1 || o != "" || !strings.Contains(er, "only the ssh runs of the daemon") {
+		t.Errorf("unregistered client: %d %q %q", c, o, er)
 	}
+	cl := api.NewSocketClient(e.a.sock)
+	var se *api.StatusError
+	if err := cl.Do(context.Background(), http.MethodPost, "/v1/askpass", AskRequest{Prompt: "me@web.example.net's password: "}, nil); !errors.As(err, &se) || se.Code != http.StatusForbidden {
+		t.Errorf("direct POST: %v", err)
+	}
+	if err := cl.Do(context.Background(), http.MethodPost, "/v1/askpass", map[string]string{"prompt": "x", "host": "web"}, nil); err == nil {
+		t.Error("host in the request accepted")
+	}
+
+	// As the helper of a registered ssh.
+	var mu sync.Mutex
+	asker := 0
+	e.a.peer = func(net.Conn) (int, bool, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if asker == 0 {
+			return 0, false, ErrNotOurSSH
+		}
+		return asker, true, nil
+	}
+	pidDB, _ := e.register("db", "forward 2")
+	mu.Lock()
+	asker = pidDB
+	mu.Unlock()
 
 	type result struct {
 		code     int
 		out, err string
 	}
-	answerFirst := func(answer string, dismiss bool) {
+	answerFirst := func(answer string) {
 		eventually(t, "a prompt", func() bool { return len(e.a.Prompts()) == 1 })
-		p := e.a.Prompts()[0]
-		if dismiss {
-			e.a.Dismiss(p.ID)
-		} else if err := e.a.Answer(p.ID, []byte(answer), false); err != nil {
+		if err := e.a.Answer(e.a.Prompts()[0].ID, []byte(answer), false); err != nil {
 			t.Error(err)
 		}
 	}
-
-	// A password: held, answered, printed for ssh.
 	done := make(chan result)
 	go func() {
-		c, o, er := run(envFor("web"), "me@web's password: ")
+		c, o, er := run(env, "me@db.example.net's password: ")
 		done <- result{c, o, er}
 	}()
-	answerFirst("pa ss", false)
+	answerFirst("pa ss")
 	if r := <-done; r.code != 0 || r.out != "pa ss\n" {
 		t.Errorf("password: %+v", r)
 	}
 
 	// Through the socket API: the listing shows it, no answer in it.
 	go func() {
-		c, o, er := run(envFor("db"), "Password: ")
+		c, o, er := run(env, "Verification code: ")
 		done <- result{c, o, er}
 	}()
 	eventually(t, "a prompt", func() bool { return len(e.a.Prompts()) == 1 })
 	var list PromptsResponse
-	cl := api.NewSocketClient(e.a.sock)
-	if err := cl.Get(context.Background(), "/v1/prompts", &list); err != nil || len(list.Prompts) != 1 || list.Prompts[0].Host != "db" || !strings.HasPrefix(list.Prompts[0].Job, "forward 1 #") {
+	if err := cl.Get(context.Background(), "/v1/prompts", &list); err != nil || len(list.Prompts) != 1 || list.Prompts[0].Host != "db" || list.Prompts[0].Job != "forward 2" {
 		t.Fatalf("GET /v1/prompts: %+v %v", list, err)
 	}
 	id := list.Prompts[0].ID
@@ -413,7 +604,6 @@ func TestAskpassHelper(t *testing.T) {
 	if r := <-done; r.code != 1 || r.out != "" || !strings.Contains(r.err, "dismissed") {
 		t.Errorf("dismissed: %+v", r)
 	}
-	var se *api.StatusError
 	if err := cl.Do(context.Background(), http.MethodPost, "/v1/prompts/"+id+"/answer", AnswerRequest{Answer: "late"}, nil); !errors.As(err, &se) || se.Code != http.StatusNotFound {
 		t.Errorf("answer after dismiss: %v", err)
 	}
@@ -427,13 +617,12 @@ func TestAskpassHelper(t *testing.T) {
 	}
 
 	// A confirm question: the exit status is the answer.
-	confirm := envFor("web")
-	confirm["SSH_ASKPASS_PROMPT"] = "confirm"
+	confirm := map[string]string{AskpassSocketEnv: e.a.sock, "SSH_ASKPASS_PROMPT": "confirm"}
 	go func() {
 		c, o, er := run(confirm, "Allow use of key?")
 		done <- result{c, o, er}
 	}()
-	answerFirst("yes", false)
+	answerFirst("yes")
 	if r := <-done; r.code != 0 || r.out != "" {
 		t.Errorf("confirm yes: %+v", r)
 	}
@@ -441,7 +630,7 @@ func TestAskpassHelper(t *testing.T) {
 		c, o, er := run(confirm, "Allow use of key again?")
 		done <- result{c, o, er}
 	}()
-	answerFirst("no", false)
+	answerFirst("no")
 	if r := <-done; r.code != 1 {
 		t.Errorf("confirm no: %+v", r)
 	}

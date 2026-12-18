@@ -677,14 +677,18 @@ func (r *runner) runOnce(ctx context.Context, s *Forwards, log *slog.Logger) (co
 	cmd.Stderr = out
 	// A ProxyCommand that outlives ssh keeps stderr open; do not wait on it.
 	cmd.WaitDelay = 2 * time.Second
-	if s.Askpass != nil {
-		cmd.Env = append(os.Environ(), s.Askpass.Env(r.f.Host, fmt.Sprintf("forward %d", r.f.ID))...)
+	// Askpass answers only the helpers of ssh processes registered here.
+	ask := s.Askpass.Prepare(r.f.Host, fmt.Sprintf("forward %d", r.f.ID))
+	if env := ask.Env(); env != nil {
+		cmd.Env = append(os.Environ(), env...)
 	}
 	setProcessGroup(cmd)
 	if err := cmd.Start(); err != nil {
 		return 0, false, fmt.Errorf("starting ssh: %w", err)
 	}
 	pid := cmd.Process.Pid
+	ask.Started(pid)
+	defer ask.Done()
 	bg := context.WithoutCancel(ctx)
 	if err := s.store.recordProc(bg, pid, r.f.ID, strings.Join(cmd.Args, " ")); err != nil {
 		log.Warn("could not record the ssh process", "err", err)

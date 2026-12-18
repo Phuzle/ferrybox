@@ -25,6 +25,16 @@ type SSHD struct {
 	Port string // published on 127.0.0.1
 }
 
+// HostKeyLines are the server's host keys as known_hosts lines for name.
+func (s *SSHD) HostKeyLines(t *testing.T, name string) string {
+	t.Helper()
+	var b strings.Builder
+	for _, f := range strings.Fields(s.Exec(t, "sh", "-c", "ls /etc/ssh/ssh_host_*_key.pub")) {
+		b.WriteString(name + " " + strings.TrimSpace(s.Exec(t, "cat", f)) + "\n")
+	}
+	return b.String()
+}
+
 // Start runs sshd in a container whose /root/.ssh/authorized_keys holds
 // authorizedKeys, and removes the container when the test ends.
 func Start(t *testing.T, authorizedKeys string) *SSHD {
@@ -41,6 +51,27 @@ type Options struct {
 	// password (PasswordAuthentication is on for it). Tests make the
 	// password at runtime.
 	User, Password string
+	// Network, when set, is a docker network to join (others there reach
+	// the server by its Name). Publish false keeps port 22 off the host
+	// (Port is then empty).
+	Network   string
+	NoPublish bool
+	// AllowForwarding lets clients forward TCP through the server (a
+	// ProxyJump host); Alpine's sshd_config turns it off.
+	AllowForwarding bool
+}
+
+// Network makes a docker network for the test and removes it at the end.
+func Network(t *testing.T) string {
+	t.Helper()
+	suffix := make([]byte, 4)
+	rand.Read(suffix)
+	name := "ferrybox-test-net-" + hex.EncodeToString(suffix)
+	if out, err := exec.Command("docker", "network", "create", "--label", "dev.phuzle.ferrybox.test=sshd", name).CombinedOutput(); err != nil {
+		t.Fatalf("docker network create: %v\n%s", err, out)
+	}
+	t.Cleanup(func() { exec.Command("docker", "network", "rm", name).Run() })
+	return name
 }
 
 // StartWith is Start with Options.
@@ -73,15 +104,26 @@ func StartWith(t *testing.T, o Options) *SSHD {
 		"mkdir -p /root/.ssh && chmod 700 /root/.ssh",
 		`printf '%s\n' "$AUTHORIZED_KEYS" > /root/.ssh/authorized_keys && chmod 600 /root/.ssh/authorized_keys`,
 		`if [ -n "$PW_USER" ]; then adduser -D "$PW_USER" && printf '%s:%s\n' "$PW_USER" "$PW_PASS" | chpasswd >/dev/null; fi`,
-		`exec /usr/sbin/sshd -D -e -o PermitRootLogin=prohibit-password -o KbdInteractiveAuthentication=no -o PasswordAuthentication=$PW_AUTH`,
+		`exec /usr/sbin/sshd -D -e -o PermitRootLogin=prohibit-password -o KbdInteractiveAuthentication=no -o PasswordAuthentication=$PW_AUTH $FWD`,
 	}, " && ")
+	fwd := "" // sshd_config decides (tests may edit it)
+	if o.AllowForwarding {
+		fwd = "-o AllowTcpForwarding=yes"
+	}
 	pwAuth := "no"
 	if o.User != "" {
 		pwAuth = "yes"
 	}
-	run := exec.Command("docker", "run", "-d", "--rm", "--name", name, "--label", "dev.phuzle.ferrybox.test=sshd",
-		"-p", "127.0.0.1::22", "-e", "AUTHORIZED_KEYS="+o.AuthorizedKeys, "-e", "PW_USER="+o.User, "-e", "PW_PASS", "-e", "PW_AUTH="+pwAuth,
+	args := []string{"run", "-d", "--rm", "--name", name, "--label", "dev.phuzle.ferrybox.test=sshd"}
+	if !o.NoPublish {
+		args = append(args, "-p", "127.0.0.1::22")
+	}
+	if o.Network != "" {
+		args = append(args, "--network", o.Network)
+	}
+	args = append(args, "-e", "AUTHORIZED_KEYS="+o.AuthorizedKeys, "-e", "PW_USER="+o.User, "-e", "PW_PASS", "-e", "PW_AUTH="+pwAuth, "-e", "FWD="+fwd,
 		Image, "sh", "-c", script)
+	run := exec.Command("docker", args...)
 	// The password goes to docker through its environment, not argv.
 	run.Env = append(os.Environ(), "PW_PASS="+o.Password)
 	if out, err := run.CombinedOutput(); err != nil {
@@ -95,16 +137,18 @@ func StartWith(t *testing.T, o Options) *SSHD {
 		}
 		exec.Command("docker", "rm", "-f", name).Run()
 	})
-	out, err := exec.Command("docker", "port", name, "22/tcp").Output()
-	if err != nil {
-		t.Fatalf("docker port: %v", err)
+	if !o.NoPublish {
+		out, err := exec.Command("docker", "port", name, "22/tcp").Output()
+		if err != nil {
+			t.Fatalf("docker port: %v", err)
+		}
+		addr := strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0]) // 127.0.0.1:NNNNN
+		_, port, ok := strings.Cut(addr, ":")
+		if !ok {
+			t.Fatalf("docker port said %q", out)
+		}
+		s.Port = port
 	}
-	addr := strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0]) // 127.0.0.1:NNNNN
-	_, port, ok := strings.Cut(addr, ":")
-	if !ok {
-		t.Fatalf("docker port said %q", out)
-	}
-	s.Port = port
 	// Wait for sshd: apk add needs the network.
 	deadline := time.Now().Add(120 * time.Second)
 	for {
