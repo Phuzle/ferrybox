@@ -38,9 +38,10 @@ type Route struct {
 	// Pattern is a ServeMux pattern with a method: "GET /v1/hosts".
 	Pattern string
 	Handler http.Handler
-	// SocketOnly keeps the route off the HTTP address. Routes that change
-	// anything or run commands are socket-only until the dashboard has a
-	// password.
+	// SocketOnly keeps the route off the HTTP address. HTTP routes are
+	// behind the dashboard password (internal/web); routes that change
+	// anything or run commands still stay socket-only until a dashboard
+	// screen needs them.
 	SocketOnly bool
 }
 
@@ -106,8 +107,8 @@ var DefaultHosts = []string{"localhost", "127.0.0.1", "::1"}
 //     (http.CrossOriginProtection: Sec-Fetch-Site, or Origin against Host),
 //     so a web page cannot make the browser send writes (CSRF).
 //
-// It is not authentication: the dashboard password comes later. Until then,
-// routes that change anything belong on the unix socket only.
+// It is not authentication: internal/web puts the routes behind the
+// dashboard password.
 func ForHTTP(next http.Handler, extraHosts []string) http.Handler {
 	allowed := map[string]bool{}
 	for _, h := range append(append([]string(nil), DefaultHosts...), extraHosts...) {
@@ -142,6 +143,7 @@ func WriteJSON(w http.ResponseWriter, code int, v any) { writeJSON(w, code, v) }
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(code)
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")

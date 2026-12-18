@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	stdlog "log"
 	"net/http"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/api"
+	"github.com/Phuzle/ferrybox/internal/web/webtest"
 )
 
 // shortTempDir returns a temp folder whose socket path fits the 104-byte
@@ -238,8 +240,16 @@ func TestServeAndShutdown(t *testing.T) {
 		t.Errorf("socket status = %+v", st)
 	}
 
-	// Over HTTP, as the dashboard does.
+	// Over HTTP, as the dashboard does: only after signing in.
 	resp, err := http.Get("http://" + d.HTTPAddr() + "/v1/status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("http status without a session: %d, want 401", resp.StatusCode)
+	}
+	resp, err = webtest.SignIn(t, d.DB().DB, d.HTTPAddr()).Get("http://" + d.HTTPAddr() + "/v1/status")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -429,7 +439,8 @@ func TestAllowedHostsFromConfig(t *testing.T) {
 	// which otherwise waits up to 5 s on a connection it has not read from.
 	client := &http.Client{Transport: &http.Transport{}}
 	defer client.CloseIdleConnections()
-	for host, want := range map[string]int{"ferrybox.localhost": 200, "other.localhost": 403} {
+	// No session: an allowed Host gets as far as the password (401).
+	for host, want := range map[string]int{"ferrybox.localhost": 401, "other.localhost": 403} {
 		req, _ := http.NewRequest("GET", "http://"+d.HTTPAddr()+"/v1/status", nil)
 		req.Host = host
 		resp, err := client.Do(req)
@@ -507,8 +518,7 @@ func TestServiceRoutes(t *testing.T) {
 	if err := c.Post(context.Background(), "/v1/thing/b", &out); err != nil || out["ok"] != "b" {
 		t.Errorf("socket POST: %v %v", out, err)
 	}
-	hc := &http.Client{}
-	defer hc.CloseIdleConnections()
+	hc := webtest.SignIn(t, d.DB().DB, d.HTTPAddr())
 	resp, err := hc.Get("http://" + d.HTTPAddr() + "/v1/thing/c")
 	if err != nil {
 		t.Fatal(err)
@@ -524,5 +534,26 @@ func TestServiceRoutes(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode == 200 {
 		t.Error("a SocketOnly route answered on HTTP")
+	}
+}
+
+// The HTTP address serves the dashboard app at / without a session.
+func TestDashboardServed(t *testing.T) {
+	d := startT(t, shortTempDir(t))
+	c := &http.Client{Transport: &http.Transport{}}
+	defer c.CloseIdleConnections()
+	resp, err := c.Get("http://" + d.HTTPAddr() + "/ssh/hosts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || !strings.Contains(string(body), "built without its dashboard") {
+		t.Errorf("GET /ssh/hosts: %d %s", resp.StatusCode, body)
+	}
+	// Not on the socket.
+	var out map[string]any
+	if err := api.NewSocketClient(d.SocketPath()).Get(context.Background(), "/", &out); err == nil {
+		t.Error("the socket serves /")
 	}
 }

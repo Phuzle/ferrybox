@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/Phuzle/ferrybox/internal/api"
 	"github.com/Phuzle/ferrybox/internal/db"
+	"github.com/Phuzle/ferrybox/internal/web"
 )
 
 // Options configures a daemon.
@@ -30,6 +32,10 @@ type Options struct {
 	// Services run alongside the API (see Service), started in order and
 	// stopped in reverse.
 	Services []Service
+	// Dashboard is the built web app served at / on the HTTP address
+	// (ui.App() in ferrybox serve). Nil serves a page that says it was not
+	// built.
+	Dashboard fs.FS
 }
 
 // Daemon is a running ferrybox serve.
@@ -135,7 +141,10 @@ func Start(ctx context.Context, opts Options) (_ *Daemon, err error) {
 	}
 	h := api.NewHandler(d, d.routes...)
 	d.sockSrv = &http.Server{Handler: h, ConnContext: api.ConnContext, ReadHeaderTimeout: 10 * time.Second, ErrorLog: slog.NewLogLogger(d.log.Handler(), slog.LevelWarn)}
-	d.httpSrv = &http.Server{Handler: api.ForHTTP(api.NewHTTPHandler(d, d.routes...), cfg.HTTPHosts(d.HTTPAddr())), ReadHeaderTimeout: 10 * time.Second, ErrorLog: slog.NewLogLogger(d.log.Handler(), slog.LevelWarn)}
+	// The loopback HTTP address serves the dashboard, and the API to a
+	// signed-in browser only.
+	dash := web.Handler(api.NewHTTPHandler(d, d.routes...), web.NewAuth(d.db.DB), opts.Dashboard)
+	d.httpSrv = &http.Server{Handler: api.ForHTTP(dash, cfg.HTTPHosts(d.HTTPAddr())), ReadHeaderTimeout: 10 * time.Second, ErrorLog: slog.NewLogLogger(d.log.Handler(), slog.LevelWarn)}
 	go d.serve(d.sockSrv, d.sockLn)
 	go d.serve(d.httpSrv, d.httpLn)
 

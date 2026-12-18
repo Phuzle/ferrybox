@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -243,6 +244,7 @@ func TestHostsHealthAndDoctor(t *testing.T) {
 			if err != nil {
 				return
 			}
+			io.WriteString(c, "SSH-2.0-fake\r\n")
 			c.Close()
 		}
 	}()

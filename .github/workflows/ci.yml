@@ -52,3 +52,39 @@ jobs:
 
       - name: go test
         run: go test -race ./...
+
+  web:
+    name: Dashboard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - name: bun install
+        run: bun install --frozen-lockfile
+
+      - name: typecheck
+        working-directory: web
+        run: bun run typecheck
+
+      - name: lint
+        working-directory: web
+        run: bun run lint
+
+      - name: build
+        working-directory: web
+        run: bun run build
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: go build with the dashboard embedded
+        env:
+          FERRYBOX_EXPECT_DASHBOARD: "1"
+        run: |
+          go build ./cmd/ferrybox
+          go test ./web ./internal/web

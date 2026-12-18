@@ -3,7 +3,6 @@ package api_test
 import (
 	"bytes"
 	"context"
-	"net/http"
 	"os"
 	"testing"
 	"time"
@@ -14,6 +13,7 @@ import (
 	syncapi "github.com/Phuzle/ferrybox/internal/sync/api"
 	"github.com/Phuzle/ferrybox/internal/sync/protocol"
 	"github.com/Phuzle/ferrybox/internal/sync/store"
+	"github.com/Phuzle/ferrybox/internal/web/webtest"
 )
 
 // "Verify now": POST /v1/sync/scrub on the socket starts a scrub; GET shows
@@ -64,7 +64,9 @@ func TestScrubRoutes(t *testing.T) {
 		t.Errorf("after: %+v", status.Last)
 	}
 
-	resp, err := http.Get("http://" + d.HTTPAddr() + "/v1/sync/scrub")
+	// Over HTTP, signed in to the dashboard.
+	hc := webtest.SignIn(t, d.DB().DB, d.HTTPAddr())
+	resp, err := hc.Get("http://" + d.HTTPAddr() + "/v1/sync/scrub")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +74,7 @@ func TestScrubRoutes(t *testing.T) {
 	if resp.StatusCode/100 == 2 {
 		t.Errorf("GET over HTTP: %d, want it refused (socket-only until T-27)", resp.StatusCode)
 	}
-	resp, err = http.Post("http://"+d.HTTPAddr()+"/v1/sync/scrub", "application/json", nil)
+	resp, err = hc.Post("http://"+d.HTTPAddr()+"/v1/sync/scrub", "application/json", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

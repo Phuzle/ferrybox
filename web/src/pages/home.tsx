@@ -1,0 +1,269 @@
+import {
+  ChevronRightIcon,
+  CircleCheckIcon,
+  CircleXIcon,
+  KeyRoundIcon,
+  LayersIcon,
+  TerminalIcon,
+  TriangleAlertIcon,
+  type LucideIcon,
+} from "lucide-react"
+
+import { HealthDot, healthLabel } from "@/components/health-dot"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Item, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemSeparator, ItemTitle } from "@/components/ui/item"
+import { Skeleton } from "@/components/ui/skeleton"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import type { HealthState, HostStatus, HostsResponse } from "@/lib/api"
+import { greeting, plural } from "@/lib/format"
+import type { Need } from "@/lib/needs"
+import { Link } from "@/lib/router"
+import type { Poll } from "@/lib/use-poll"
+
+const order: Record<HealthState, number> = { down: 0, slow: 1, unknown: 2, up: 3 }
+
+function byHealth(a: HostStatus, b: HostStatus) {
+  return order[a.health.state] - order[b.health.state] || a.name.localeCompare(b.name)
+}
+
+function countStates(hosts: HostStatus[]) {
+  const n: Record<HealthState, number> = { up: 0, slow: 0, down: 0, unknown: 0 }
+  for (const h of hosts) n[h.health.state]++
+  return n
+}
+
+function healthText(h: HostStatus) {
+  const s = h.health
+  if (s.via) return `through ${s.via}`
+  if ((s.state === "up" || s.state === "slow") && s.latency_ms !== undefined) return `${healthLabel[s.state]} · ${s.latency_ms} ms`
+  return healthLabel[s.state]
+}
+
+function address(h: HostStatus) {
+  const host = h.hostname || h.name
+  return `${h.user ? h.user + "@" : ""}${host}${h.port && h.port !== 22 ? ":" + h.port : ""}`
+}
+
+function AreaCard({
+  icon: Icon,
+  title,
+  href,
+  children,
+}: {
+  icon: LucideIcon
+  title: string
+  href: string
+  children: React.ReactNode
+}) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <span className="flex size-8 items-center justify-center rounded-md bg-accent text-primary">
+            <Icon className="size-4" />
+          </span>
+          {title}
+        </CardTitle>
+        <CardAction>
+          <Button variant="ghost" size="icon" asChild>
+            <Link href={href} aria-label={`Open ${title}`}>
+              <ChevronRightIcon />
+            </Link>
+          </Button>
+        </CardAction>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">{children}</CardContent>
+    </Card>
+  )
+}
+
+function SSHCard({ hosts }: { hosts: Poll<HostsResponse> }) {
+  if (!hosts.data) {
+    return (
+      <AreaCard icon={TerminalIcon} title="SSH" href="/ssh/hosts">
+        {hosts.error ? (
+          <p className="text-sm text-muted-foreground">{hosts.error.message}</p>
+        ) : (
+          <>
+            <Skeleton className="h-8 w-32" />
+            <Skeleton className="h-4 w-48" />
+          </>
+        )}
+      </AreaCard>
+    )
+  }
+  const list = hosts.data.hosts
+  const n = countStates(list)
+  const lines = [...list].sort(byHealth).filter((h) => h.health.state !== "up").slice(0, 3)
+  return (
+    <AreaCard icon={TerminalIcon} title="SSH" href="/ssh/hosts">
+      <div>
+        <div className="text-2xl font-semibold tracking-tight">
+          {list.length === 0 ? "No hosts yet" : `${n.up + n.slow} of ${plural(list.length, "host")} up`}
+        </div>
+        <p className="text-sm text-muted-foreground">
+          {list.length === 0
+            ? "Add one with ferrybox hosts add."
+            : [n.slow && `${n.slow} slow`, n.down && `${n.down} down`, n.unknown && `${n.unknown} not checked`]
+                .filter(Boolean)
+                .join(" · ") || "Every host answers."}
+        </p>
+      </div>
+      {lines.length > 0 && (
+        <ul className="flex flex-col gap-1.5 text-sm">
+          {lines.map((h) => (
+            <li key={h.name} className="flex items-center gap-2">
+              <HealthDot state={h.health.state} />
+              <span className="truncate">
+                {h.name}: {healthText(h).toLowerCase()}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </AreaCard>
+  )
+}
+
+function LaterCard({ icon, title, href, text }: { icon: LucideIcon; title: string; href: string; text: string }) {
+  return (
+    <AreaCard icon={icon} title={title} href={href}>
+      <CardDescription>{text}</CardDescription>
+    </AreaCard>
+  )
+}
+
+function NeedsCard({ needs, loading }: { needs: Need[]; loading: boolean }) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Needs you</CardTitle>
+      </CardHeader>
+      <CardContent>
+        {loading ? (
+          <Skeleton className="h-12 w-full" />
+        ) : needs.length === 0 ? (
+          <Item variant="muted">
+            <ItemMedia variant="icon">
+              <CircleCheckIcon className="text-status-up" />
+            </ItemMedia>
+            <ItemContent>
+              <ItemTitle>Nothing needs you</ItemTitle>
+              <ItemDescription>Hosts answer and the SSH config reads cleanly.</ItemDescription>
+            </ItemContent>
+          </Item>
+        ) : (
+          <ItemGroup>
+            {needs.map((need, i) => (
+              <div key={need.key} className="contents">
+                {i > 0 && <ItemSeparator />}
+                <Item>
+                  <ItemMedia variant="icon">
+                    {need.level === "error" ? (
+                      <CircleXIcon className="text-destructive" />
+                    ) : (
+                      <TriangleAlertIcon className="text-status-slow" />
+                    )}
+                  </ItemMedia>
+                  <ItemContent>
+                    <ItemTitle>{need.title}</ItemTitle>
+                    <ItemDescription>{need.description}</ItemDescription>
+                  </ItemContent>
+                  {need.command && (
+                    <code className="rounded-md bg-muted px-2 py-1 font-mono text-xs">{need.command}</code>
+                  )}
+                </Item>
+              </div>
+            ))}
+          </ItemGroup>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
+function HostsCard({ hosts }: { hosts: Poll<HostsResponse> }) {
+  const list = hosts.data ? [...hosts.data.hosts].sort(byHealth) : []
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Hosts</CardTitle>
+        <CardDescription>Checked every 5 minutes. A host behind a jump host shows the jump host.</CardDescription>
+      </CardHeader>
+      <CardContent>
+        {!hosts.data ? (
+          <div className="flex flex-col gap-2">
+            <Skeleton className="h-8 w-full" />
+            <Skeleton className="h-8 w-full" />
+          </div>
+        ) : list.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No hosts in your SSH config yet.</p>
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Host</TableHead>
+                <TableHead>Address</TableHead>
+                <TableHead>Group</TableHead>
+                <TableHead>Status</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {list.map((h) => (
+                <TableRow key={h.name}>
+                  <TableCell className="font-medium">
+                    <span className="flex items-center gap-2">
+                      {h.name}
+                      {h.source === "ferrybox" && <Badge variant="secondary">ferrybox</Badge>}
+                    </span>
+                  </TableCell>
+                  <TableCell className="font-mono text-xs text-muted-foreground">{address(h)}</TableCell>
+                  <TableCell className="text-muted-foreground">{h.group ?? ""}</TableCell>
+                  <TableCell>
+                    <span className="flex items-center gap-2" title={h.health.error}>
+                      <HealthDot state={h.health.state} />
+                      {healthText(h)}
+                    </span>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
+export function HomePage({ hosts, needs }: { hosts: Poll<HostsResponse>; needs: Need[] }) {
+  const headline = hosts.loading
+    ? `${greeting()}.`
+    : needs.length === 0
+      ? `${greeting()}. Nothing needs you.`
+      : `${greeting()}. ${plural(needs.length, "thing needs", "things need")} you.`
+  return (
+    <div className="flex flex-col gap-6">
+      <header className="flex flex-col gap-1">
+        <h1 className="text-3xl font-semibold tracking-tight">{headline}</h1>
+        <p className="text-muted-foreground">Keys, hosts and backups on this machine.</p>
+      </header>
+      {hosts.error && hosts.data && (
+        <Alert variant="destructive">
+          <CircleXIcon />
+          <AlertTitle>Hosts are out of date</AlertTitle>
+          <AlertDescription>{hosts.error.message}</AlertDescription>
+        </Alert>
+      )}
+      <section className="grid gap-4 md:grid-cols-3">
+        <LaterCard icon={KeyRoundIcon} title="Keys" href="/keys" text="Key health shows here once the Keys screen is built." />
+        <SSHCard hosts={hosts} />
+        <LaterCard icon={LayersIcon} title="Sync" href="/sync/tenants" text="Backup health shows here once the Sync screens are built." />
+      </section>
+      <NeedsCard needs={needs} loading={hosts.loading} />
+      <HostsCard hosts={hosts} />
+    </div>
+  )
+}

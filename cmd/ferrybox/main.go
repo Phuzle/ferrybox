@@ -50,6 +50,7 @@ var commands = []command{
 	{"knownhosts", "list, check and remove known_hosts entries", runKnownHosts},
 	{"drop", "copy files to a host's drop folder", runDrop},
 	{"prompts", "answer the password and host key questions held by the daemon", runPrompts},
+	{"password", "set the dashboard password", runPassword},
 	{"version", "print the version", runVersion},
 }
 

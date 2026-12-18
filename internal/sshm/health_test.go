@@ -2,8 +2,10 @@ package sshm
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -130,6 +132,7 @@ func TestHealthChecker(t *testing.T) {
 			if err != nil {
 				return
 			}
+			io.WriteString(c, "SSH-2.0-fake\r\n")
 			c.Close()
 		}
 	}()
@@ -295,5 +298,57 @@ func TestHandshake(t *testing.T) {
 	}
 	if _, err := os.Stat(argsFile); err == nil {
 		t.Error("ssh ran for an option-like host name")
+	}
+}
+
+// The probe says hello and goodbye in SSH, and a port that answers
+// something else is down.
+func TestCheckSaysHello(t *testing.T) {
+	// serve answers one connection with reply; with keep, it then reads
+	// what the client sends until the client closes.
+	serve := func(t *testing.T, reply string, keep bool) (string, chan []byte) {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { ln.Close() })
+		got := make(chan []byte, 1)
+		go func() {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer c.Close()
+			io.WriteString(c, reply)
+			if !keep {
+				return
+			}
+			c.SetReadDeadline(time.Now().Add(5 * time.Second))
+			b, _ := io.ReadAll(c)
+			got <- b
+		}()
+		return ln.Addr().String(), got
+	}
+	hc := &HealthChecker{Dial: (&net.Dialer{}).DialContext}
+
+	addr, got := serve(t, "a banner line first\r\nSSH-2.0-OpenSSH_9.9\r\n", true)
+	if h := hc.check(context.Background(), addr); h.State != Up || h.Error != "" {
+		t.Errorf("ssh server: %+v", h)
+	}
+	b := <-got
+	if !strings.HasPrefix(string(b), "SSH-2.0-ferrybox_health\r\n") {
+		t.Fatalf("sent %q", b)
+	}
+	pkt := b[len(probeVersion):]
+	n := int(binary.BigEndian.Uint32(pkt))
+	pad := int(pkt[4])
+	if len(pkt) != 4+n || (4+n)%8 != 0 || pad < 4 || pkt[5] != 1 || binary.BigEndian.Uint32(pkt[6:]) != 11 ||
+		!strings.Contains(string(pkt), "ferrybox health check") {
+		t.Errorf("disconnect packet %x", pkt)
+	}
+
+	addr, _ = serve(t, "HTTP/1.1 400 Bad Request\r\n\r\n", false)
+	if h := hc.check(context.Background(), addr); h.State != Down || !strings.Contains(h.Error, "not as an SSH server") {
+		t.Errorf("http server: %+v", h)
 	}
 }

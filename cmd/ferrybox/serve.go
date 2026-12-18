@@ -12,6 +12,7 @@ import (
 	keysagent "github.com/Phuzle/ferrybox/internal/keys/agent"
 	"github.com/Phuzle/ferrybox/internal/sshm"
 	syncapi "github.com/Phuzle/ferrybox/internal/sync/api"
+	ui "github.com/Phuzle/ferrybox/web"
 )
 
 func runServe(args []string, stdout, stderr io.Writer) int {
@@ -35,7 +36,8 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	askpass := &sshm.Askpass{}
 	opts := daemon.Options{Workspace: ws, HTTPAddr: *httpAddr, Version: version, Commit: commit,
 		Services: []daemon.Service{&keysagent.Service{}, &syncapi.Service{}, sshConfig, &sshm.HealthChecker{Watcher: sshConfig},
-			askpass, &sshm.Forwards{Askpass: askpass}}}
+			askpass, &sshm.Forwards{Askpass: askpass}},
+		Dashboard: ui.App()}
 	if !*quiet {
 		opts.Stderr = stderr
 	}

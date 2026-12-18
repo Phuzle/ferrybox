@@ -1,9 +1,12 @@
 package sshm
 
 import (
+	"bufio"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math/rand/v2"
 	"net"
@@ -21,17 +24,20 @@ import (
 type State string
 
 const (
-	Up      State = "up"      // the SSH port answered within SlowAfter
+	Up      State = "up"      // the SSH server answered within SlowAfter
 	Slow    State = "slow"    // it answered, but slowly
-	Down    State = "down"    // it did not answer
+	Down    State = "down"    // it did not answer, or not as an SSH server
 	Unknown State = "unknown" // not checked (yet), or not checkable directly
 )
 
 const (
 	// SlowAfter is the connect time above which a host is Slow.
 	SlowAfter = 500 * time.Millisecond
-	// DefaultCheckInterval is how often every host is checked.
-	DefaultCheckInterval = 60 * time.Second
+	// DefaultCheckInterval is how often every host is checked. Each check
+	// is a short visit to the SSH port (see check), which the server logs;
+	// every 5 minutes keeps that well below what fail2ban or sshguard count.
+	// `ferrybox hosts check` checks at once.
+	DefaultCheckInterval = 5 * time.Minute
 	// MaxChecks is how many connects run at once.
 	MaxChecks = 8
 	// checkTimeout bounds one connect.
@@ -237,7 +243,14 @@ func (hc *HealthChecker) round(ctx context.Context, c *Config) {
 	hc.log.Debug("health round", "addresses", len(addrs))
 }
 
-// check connects to addr once.
+// check visits addr once, the way a polite SSH client that changes its mind
+// would: it sends its version line, reads the server's, then says goodbye
+// with SSH_MSG_DISCONNECT ("by application") and closes. sshd logs that as
+// "Received disconnect … 11: ferrybox health check" and "Disconnected
+// from …", as for any ssh that quits, rather than the "Did not receive
+// identification string" or "kex_exchange_identification" lines a bare
+// connect leaves, which fail2ban's aggressive mode and sshguard count as
+// attacks. The latency is the TCP connect time.
 func (hc *HealthChecker) check(ctx context.Context, addr string) Health {
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
@@ -250,13 +263,68 @@ func (hc *HealthChecker) check(ctx context.Context, addr string) Health {
 		h.Error = dialError(err)
 		return h
 	}
-	conn.Close()
+	defer conn.Close()
+	if dl, ok := ctx.Deadline(); ok {
+		conn.SetDeadline(dl)
+	}
+	if err := sshHello(conn); err != nil {
+		h.State = Down
+		h.Error = err.Error()
+		return h
+	}
 	h.State = Up
 	if took > SlowAfter {
 		h.State = Slow
 	}
 	return h
 }
+
+// probeVersion is the version line check sends (RFC 4253 section 4.2).
+const probeVersion = "SSH-2.0-ferrybox_health\r\n"
+
+// sshHello exchanges version lines on conn and sends a disconnect.
+func sshHello(conn net.Conn) error {
+	if _, err := io.WriteString(conn, probeVersion); err != nil {
+		return fmt.Errorf("the port closed before SSH started: %s", dialError(err))
+	}
+	// The server may send other lines before its version line, which starts
+	// with "SSH-". 4 KiB is plenty.
+	r := bufio.NewReaderSize(io.LimitReader(conn, 4096), 4096)
+	for {
+		line, err := r.ReadString('\n')
+		if strings.HasPrefix(line, "SSH-") {
+			break
+		}
+		if err != nil {
+			if isTimeout(err) {
+				return errors.New("the port answers, but no SSH greeting came")
+			}
+			return errors.New("the port answers, but not as an SSH server")
+		}
+	}
+	conn.Write(disconnectPacket)
+	return nil
+}
+
+// disconnectPacket is SSH_MSG_DISCONNECT, reason 11 (by application), in the
+// unencrypted binary packet format used before key exchange.
+var disconnectPacket = func() []byte {
+	const desc = "ferrybox health check"
+	payload := []byte{1, 0, 0, 0, 11} // SSH_MSG_DISCONNECT, uint32 11
+	payload = binary.BigEndian.AppendUint32(payload, uint32(len(desc)))
+	payload = append(payload, desc...)
+	payload = binary.BigEndian.AppendUint32(payload, 0) // language tag ""
+	// packet_length (4) + padding_length (1) + payload + padding is a
+	// multiple of 8, with at least 4 bytes of padding.
+	pad := 8 - (5+len(payload))%8
+	if pad < 4 {
+		pad += 8
+	}
+	pkt := binary.BigEndian.AppendUint32(nil, uint32(1+len(payload)+pad))
+	pkt = append(pkt, byte(pad))
+	pkt = append(pkt, payload...)
+	return append(pkt, make([]byte, pad)...)
+}()
 
 // dialError is a short reason for a failed connect.
 func dialError(err error) string {

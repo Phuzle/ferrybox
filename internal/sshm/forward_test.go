@@ -21,6 +21,7 @@ import (
 	"github.com/Phuzle/ferrybox/internal/api"
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	"github.com/Phuzle/ferrybox/internal/db"
+	"github.com/Phuzle/ferrybox/internal/web/webtest"
 )
 
 // The test binary doubles as a fake ssh: with FB_FAKE_SSH set it reads the
@@ -464,7 +465,9 @@ func TestForwardsSocketOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Shutdown(context.Background())
-	resp, err := http.Get("http://" + d.HTTPAddr() + "/v1/forwards")
+	// Even a signed-in dashboard does not get it.
+	hc := webtest.SignIn(t, d.DB().DB, d.HTTPAddr())
+	resp, err := hc.Get("http://" + d.HTTPAddr() + "/v1/forwards")
 	if err != nil {
 		t.Fatal(err)
 	}
