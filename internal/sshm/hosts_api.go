@@ -23,10 +23,11 @@ import (
 const (
 	// maxHostBody caps a JSON request to the hosts routes.
 	maxHostBody = 16 << 10
-	// IncludeConfirmFor is how long a POST /v1/ssh/include token stays
-	// good; maxIncludeConfirms caps tokens not yet used or expired.
-	IncludeConfirmFor  = 2 * time.Minute
-	maxIncludeConfirms = 16
+	// ConfirmFor is how long a confirm token (DELETE /v1/hosts/{name},
+	// POST /v1/ssh/include) stays good; maxConfirms caps tokens not yet
+	// used or expired: past it, the oldest goes.
+	ConfirmFor  = 2 * time.Minute
+	maxConfirms = 16
 )
 
 // HostEditor is the daemon service that adds, changes and removes
@@ -53,8 +54,15 @@ type HostEditor struct {
 	log      *slog.Logger
 	meta     *MetaStore
 	logins   *LoginStore
-	mu       sync.Mutex // one write at a time
-	confirms map[string]time.Time
+	mu       sync.Mutex              // one write at a time
+	confirms map[string]confirmation // by token
+}
+
+// confirmation is what a confirm token allows: one change to one target
+// ("host:<name>" or "include:<file>"), until expires.
+type confirmation struct {
+	target  string
+	expires time.Time
 }
 
 // Name implements daemon.Service.
@@ -83,7 +91,7 @@ func (e *HostEditor) Start(ctx context.Context, h daemon.Host) (func(context.Con
 		e.logins = NewLoginStore(d.DB)
 	}
 	e.log = h.Logger().With("service", e.Name())
-	e.confirms = map[string]time.Time{}
+	e.confirms = map[string]confirmation{}
 	return func(context.Context) error { return nil }, nil
 }
 
@@ -314,6 +322,18 @@ func (e *HostEditor) serveEdit(w http.ResponseWriter, r *http.Request) {
 	e.answerHost(w, http.StatusOK, c, name)
 }
 
+// RemoveConfirm is the 409 body of a first DELETE /v1/hosts/{name}: the
+// host that would go, and the token that confirms it.
+type RemoveConfirm struct {
+	Error   string    `json:"error"`
+	Confirm string    `json:"confirm"`
+	Expires time.Time `json:"expires"`
+	Host    Host      `json:"host"`
+}
+
+// serveRemove removes one of ferrybox's hosts. The first request changes
+// nothing and answers 409 with a token; sending it again with
+// ?confirm=<token> (one use, ConfirmFor, for this host only) removes it.
 func (e *HostEditor) serveRemove(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	e.mu.Lock()
@@ -324,6 +344,18 @@ func (e *HostEditor) serveRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !ownHost(w, c, name) {
+		return
+	}
+	target := "host:" + name
+	if !e.confirmed(w, r, target) {
+		if r.URL.Query().Get("confirm") == "" {
+			h, _ := c.Host(name, LocalUser())
+			token, expires := e.newConfirm(target)
+			api.WriteJSON(w, http.StatusConflict, RemoveConfirm{
+				Error: fmt.Sprintf("this removes %s from %s (its group and saved login go too). Send the request again with ?confirm=<token>.",
+					name, e.Paths.FerryboxConfig()),
+				Confirm: token, Expires: expires, Host: h})
+		}
 		return
 	}
 	nf, err := c.Ferrybox.RemoveHost(name)
@@ -342,6 +374,49 @@ func (e *HostEditor) serveRemove(w http.ResponseWriter, r *http.Request) {
 	}
 	e.log.Info("host removed", "host", name)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// confirmed takes r's ?confirm= token (one use, right target or not) and
+// reports whether it allows target. With a token that does not, it has
+// answered 409; with none, it has answered nothing. Hold e.mu.
+func (e *HostEditor) confirmed(w http.ResponseWriter, r *http.Request, target string) bool {
+	now := e.Now()
+	for t, c := range e.confirms {
+		if !now.Before(c.expires) {
+			delete(e.confirms, t)
+		}
+	}
+	token := r.URL.Query().Get("confirm")
+	if token == "" {
+		return false
+	}
+	c, ok := e.confirms[token]
+	delete(e.confirms, token)
+	if !ok || c.target != target {
+		hostFail(w, http.StatusConflict, errors.New("that confirmation is unknown, used, expired or for something else: ask again"))
+		return false
+	}
+	return true
+}
+
+// newConfirm makes a token for target, dropping the oldest past
+// maxConfirms. Hold e.mu.
+func (e *HostEditor) newConfirm(target string) (string, time.Time) {
+	b := make([]byte, 18)
+	rand.Read(b)
+	token := base64.RawURLEncoding.EncodeToString(b)
+	for len(e.confirms) >= maxConfirms {
+		first := ""
+		for t, c := range e.confirms {
+			if first == "" || c.expires.Before(e.confirms[first].expires) {
+				first = t
+			}
+		}
+		delete(e.confirms, first)
+	}
+	expires := e.Now().Add(ConfirmFor)
+	e.confirms[token] = confirmation{target: target, expires: expires}
+	return token, expires.UTC()
 }
 
 func (e *HostEditor) answerHost(w http.ResponseWriter, code int, c *Config, name string) {
@@ -383,8 +458,8 @@ func (e *HostEditor) serveLink(w http.ResponseWriter, r *http.Request) {
 
 // serveAddInclude adds IncludeLine to ~/.ssh/config. The first request
 // changes nothing and answers 409 with a token; sending it again with
-// ?confirm=<token> (one use, IncludeConfirmFor) makes the change, after a
-// backup of the file.
+// ?confirm=<token> (one use, ConfirmFor) makes the change, after a backup
+// of the file in ~/.ssh/ferrybox/backups.
 func (e *HostEditor) serveAddInclude(w http.ResponseWriter, r *http.Request) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -403,44 +478,23 @@ func (e *HostEditor) serveAddInclude(w http.ResponseWriter, r *http.Request) {
 		api.WriteJSON(w, http.StatusOK, IncludeResponse{Link: st, Line: IncludeLine, File: file})
 		return
 	}
-	now := e.Now()
-	for t, exp := range e.confirms {
-		if !now.Before(exp) {
-			delete(e.confirms, t)
+	target := "include:" + file
+	if !e.confirmed(w, r, target) {
+		if r.URL.Query().Get("confirm") == "" {
+			token, expires := e.newConfirm(target)
+			api.WriteJSON(w, http.StatusConflict, IncludeConfirm{
+				Error: fmt.Sprintf("this puts %q at the top of %s, after copying it to %s. Send the request again with ?confirm=<token>.",
+					IncludeLine, file, e.Paths.BackupDir()),
+				Confirm: token, Expires: expires, Line: IncludeLine, File: file,
+			})
 		}
-	}
-	token := r.URL.Query().Get("confirm")
-	if token != "" {
-		if _, ok := e.confirms[token]; !ok {
-			hostFail(w, http.StatusConflict, errors.New("that confirmation is unknown, used or expired: ask again"))
-			return
-		}
-		delete(e.confirms, token)
-		backup, err := c.AddInclude(now)
-		if err != nil {
-			hostFail(w, http.StatusInternalServerError, err)
-			return
-		}
-		e.log.Info("ssh config linked", "file", file, "backup", backup)
-		api.WriteJSON(w, http.StatusOK, IncludeResponse{Link: c.Link(), Line: IncludeLine, File: file, Backup: backup, Changed: true})
 		return
 	}
-	b := make([]byte, 18)
-	rand.Read(b)
-	token = base64.RawURLEncoding.EncodeToString(b)
-	for len(e.confirms) >= maxIncludeConfirms {
-		first := ""
-		for t, exp := range e.confirms {
-			if first == "" || exp.Before(e.confirms[first]) {
-				first = t
-			}
-		}
-		delete(e.confirms, first)
+	backup, err := c.AddInclude(e.Now())
+	if err != nil {
+		hostFail(w, http.StatusInternalServerError, err)
+		return
 	}
-	expires := now.Add(IncludeConfirmFor)
-	e.confirms[token] = expires
-	api.WriteJSON(w, http.StatusConflict, IncludeConfirm{
-		Error:   fmt.Sprintf("this puts %q at the top of %s, after copying it to a backup next to it. Send the request again with ?confirm=<token>.", IncludeLine, file),
-		Confirm: token, Expires: expires.UTC(), Line: IncludeLine, File: file,
-	})
+	e.log.Info("ssh config linked", "file", file, "backup", backup)
+	api.WriteJSON(w, http.StatusOK, IncludeResponse{Link: c.Link(), Line: IncludeLine, File: file, Backup: backup, Changed: true})
 }

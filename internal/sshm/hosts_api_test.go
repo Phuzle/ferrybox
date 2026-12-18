@@ -187,7 +187,7 @@ func TestHostsAPIIncludeToken(t *testing.T) {
 	he := newHostsEnv(t)
 	var ask IncludeConfirm
 	json.Unmarshal(he.want(http.StatusConflict, "POST", "/v1/ssh/include", nil), &ask)
-	he.now = he.now.Add(IncludeConfirmFor)
+	he.now = he.now.Add(ConfirmFor)
 	he.want(http.StatusConflict, "POST", "/v1/ssh/include?confirm="+ask.Confirm, nil) // expired
 	if _, err := os.Stat(he.p.UserConfig()); err == nil {
 		t.Fatal("an expired token wrote ~/.ssh/config")
@@ -272,12 +272,79 @@ func TestHostsAPIEditRemove(t *testing.T) {
 		t.Errorf("~/.ssh/config changed: %q", b)
 	}
 
-	he.want(http.StatusNoContent, "DELETE", "/v1/hosts/vps", nil)
+	// DELETE asks first; the token is for vps only, and one use.
+	var ask RemoveConfirm
+	json.Unmarshal(he.want(http.StatusConflict, "DELETE", "/v1/hosts/vps", nil), &ask)
+	if ask.Confirm == "" || ask.Host.Name != "vps" || ask.Host.Source != FromFerrybox {
+		t.Fatalf("DELETE ask %+v", ask)
+	}
+	if c, _ = Load(he.p); !hasHost(c, "vps") {
+		t.Fatal("the first DELETE removed vps")
+	}
+	he.want(http.StatusConflict, "DELETE", "/v1/hosts/vps?confirm=wrong", nil)
+	he.want(http.StatusNoContent, "DELETE", "/v1/hosts/vps?confirm="+ask.Confirm, nil)
 	c, _ = Load(he.p)
 	if _, found := c.Host("vps", LocalUser()); found {
 		t.Error("vps still there")
 	}
-	he.want(http.StatusNotFound, "DELETE", "/v1/hosts/vps", nil)
+	he.want(http.StatusNotFound, "DELETE", "/v1/hosts/vps?confirm="+ask.Confirm, nil)
+}
+
+func hasHost(c *Config, name string) bool {
+	_, found := c.Host(name, LocalUser())
+	return found
+}
+
+// A token confirms one change to one target: not another host, not the
+// Include line, and not twice.
+func TestHostsAPIConfirmBound(t *testing.T) {
+	he := newHostsEnv(t)
+	for _, n := range []string{"a", "b"} {
+		he.want(http.StatusCreated, "POST", "/v1/hosts", HostRequest{Name: n, Address: n + ".example"})
+	}
+	var askA RemoveConfirm
+	json.Unmarshal(he.want(http.StatusConflict, "DELETE", "/v1/hosts/a", nil), &askA)
+	// Spent on the wrong host: b stays, and the token is gone.
+	he.want(http.StatusConflict, "DELETE", "/v1/hosts/b?confirm="+askA.Confirm, nil)
+	he.want(http.StatusConflict, "DELETE", "/v1/hosts/a?confirm="+askA.Confirm, nil)
+	c, _ := Load(he.p)
+	if !hasHost(c, "a") || !hasHost(c, "b") {
+		t.Fatal("a token for another host removed one")
+	}
+
+	// A host's token does not add the Include line, nor the other way round.
+	json.Unmarshal(he.want(http.StatusConflict, "DELETE", "/v1/hosts/a", nil), &askA)
+	he.want(http.StatusConflict, "POST", "/v1/ssh/include?confirm="+askA.Confirm, nil)
+	if _, err := os.Stat(he.p.UserConfig()); err == nil {
+		t.Fatal("a DELETE token wrote ~/.ssh/config")
+	}
+	var askInc IncludeConfirm
+	json.Unmarshal(he.want(http.StatusConflict, "POST", "/v1/ssh/include", nil), &askInc)
+	he.want(http.StatusConflict, "DELETE", "/v1/hosts/a?confirm="+askInc.Confirm, nil)
+	if c, _ = Load(he.p); !hasHost(c, "a") {
+		t.Fatal("an Include token removed a host")
+	}
+
+	// Expired.
+	json.Unmarshal(he.want(http.StatusConflict, "DELETE", "/v1/hosts/a", nil), &askA)
+	he.now = he.now.Add(ConfirmFor)
+	he.want(http.StatusConflict, "DELETE", "/v1/hosts/a?confirm="+askA.Confirm, nil)
+
+	// Capped: past maxConfirms the oldest goes, the newest still works.
+	json.Unmarshal(he.want(http.StatusConflict, "DELETE", "/v1/hosts/a", nil), &askA)
+	var last RemoveConfirm
+	for i := 0; i < maxConfirms; i++ {
+		he.now = he.now.Add(time.Second)
+		json.Unmarshal(he.want(http.StatusConflict, "DELETE", "/v1/hosts/b", nil), &last)
+	}
+	if n := len(he.e.confirms); n != maxConfirms {
+		t.Errorf("%d tokens kept, want %d", n, maxConfirms)
+	}
+	he.want(http.StatusConflict, "DELETE", "/v1/hosts/a?confirm="+askA.Confirm, nil)
+	he.want(http.StatusNoContent, "DELETE", "/v1/hosts/b?confirm="+last.Confirm, nil)
+	if c, _ = Load(he.p); !hasHost(c, "a") || hasHost(c, "b") {
+		t.Error("after the cap: want a kept and b removed")
+	}
 }
 
 func TestHostsAPIAddRefuses(t *testing.T) {
