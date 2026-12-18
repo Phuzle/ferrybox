@@ -345,8 +345,11 @@ func Diff(old, edited *File) string {
 	var sb strings.Builder
 	show := func(op diffOp) {
 		line := strings.TrimRight(op.line, "\r\n")
-		if k, _, ok := strings.Cut(strings.TrimSpace(line), "="); ok && Secret(strings.TrimSpace(k)) {
-			line = strings.TrimSpace(k) + " = " + Hidden
+		if t := strings.TrimSpace(line); strings.ContainsAny(t, "=:") {
+			// "key = value" or "key: value", as configparser reads either
+			if k := strings.TrimSpace(t[:strings.IndexAny(t, "=:")]); Secret(k) {
+				line = k + " = " + Hidden
+			}
 		}
 		sb.WriteString(string(op.mark) + " " + line + "\n")
 	}

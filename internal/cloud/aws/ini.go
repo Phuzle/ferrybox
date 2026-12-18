@@ -201,7 +201,14 @@ func (f *File) Set(header, key, value string) error {
 		f.index()
 		return nil
 	}
-	f.insert(s.lastBody+1, key+" = "+value+nl)
+	lead := ""
+	if n := len(s.Settings); n > 0 {
+		// Same indent as the section's last setting: a new key, never a
+		// continuation of it.
+		l := strings.TrimRight(f.lines[s.Settings[n-1].Line-1], "\r\n")
+		lead = l[:indentOf(l)]
+	}
+	f.insert(s.lastBody+1, lead+key+" = "+value+nl)
 	return nil
 }
 
@@ -301,23 +308,27 @@ func lineEnd(line, nl string) string {
 
 // index parses f.lines into Sections and Warnings, the way the AWS CLI's
 // ini reader (Python configparser) does: # and ; start comments only at the
-// start of a line, keys are case-insensitive, "=" or ":" separates, and an
-// indented line continues the setting above it.
+// start of a line, keys are case-insensitive, "=" or ":" separates, and a
+// line continues the setting above it only when it is indented more than
+// that setting's line (each space or tab counts one). Blank lines and
+// comments do not end a setting.
 func (f *File) index() {
 	f.Sections, f.Warnings = nil, nil
 	var cur *Section
 	inSetting := false // the last non-blank, non-comment line was a setting or its continuation
+	setIndent := 0     // the indent of that setting's own line
 	seen := map[string]bool{}
+	var keys map[string]int // the current section's keys -> line
 	for i, raw := range f.lines {
 		line := strings.TrimRight(raw, "\r\n")
 		t := strings.TrimSpace(line)
-		indented := line != "" && (line[0] == ' ' || line[0] == '\t')
+		indent := indentOf(line)
 		switch {
 		case t == "":
 			continue
 		case t[0] == '#' || t[0] == ';':
 			continue
-		case indented && inSetting:
+		case inSetting && indent > setIndent:
 			st := &cur.Settings[len(cur.Settings)-1]
 			st.Sub = append(st.Sub, line)
 			cur.lastBody = i
@@ -325,7 +336,7 @@ func (f *File) index() {
 		case t[0] == '[' && strings.Contains(t, "]"):
 			header := normHeader(t[1:strings.LastIndex(t, "]")])
 			cur = &Section{Header: header, Line: i + 1, header: i, lastBody: i, marker: -1, Owner: OwnerYours}
-			inSetting = false
+			inSetting, keys = false, map[string]int{}
 			if i > 0 && strings.TrimRight(f.lines[i-1], "\r\n") == Marker {
 				cur.marker, cur.Owner = i-1, OwnerFerrybox
 			}
@@ -339,7 +350,7 @@ func (f *File) index() {
 				cur.Kind, cur.Name = kind, name
 			}
 			if seen[header] {
-				f.Warnings = append(f.Warnings, fmt.Sprintf("%s:%d: [%s] appears more than once; the first one counts", f.Path, i+1, header))
+				f.Warnings = append(f.Warnings, fmt.Sprintf("%s:%d: [%s] appears more than once; the AWS CLI refuses the file until one is removed", f.Path, i+1, header))
 			}
 			seen[header] = true
 			f.Sections = append(f.Sections, cur)
@@ -354,12 +365,21 @@ func (f *File) index() {
 			f.Warnings = append(f.Warnings, fmt.Sprintf("%s:%d: setting before any [section]", f.Path, i+1))
 		default:
 			st := Setting{Key: strings.ToLower(strings.TrimSpace(t[:d])), Value: strings.TrimSpace(t[d+1:]), Line: i + 1}
+			if first, dup := keys[st.Key]; dup {
+				f.Warnings = append(f.Warnings, fmt.Sprintf("%s:%d: %s is already set in [%s] on line %d; the AWS CLI refuses the file until one is removed", f.Path, i+1, st.Key, cur.Header, first))
+			} else {
+				keys[st.Key] = i + 1
+			}
 			cur.Settings = append(cur.Settings, st)
-			inSetting = true
+			inSetting, setIndent = true, indent
 			cur.lastBody = i
 		}
 	}
 }
+
+// indentOf counts a line's leading spaces and tabs, as configparser does
+// (one each).
+func indentOf(line string) int { return len(line) - len(strings.TrimLeft(line, " \t")) }
 
 func normHeader(h string) string { return strings.Join(strings.Fields(h), " ") }
 

@@ -28,7 +28,7 @@ func lockFile(path string) (func(), error) {
 		}
 		if !errors.Is(err, syscall.EWOULDBLOCK) || time.Now().After(deadline) {
 			f.Close()
-			return nil, fmt.Errorf("ssh config: another ferrybox is editing the AWS config (lock %s): %w", path, err)
+			return nil, fmt.Errorf("aws config: another ferrybox is editing the AWS config (lock %s): %w", path, err)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}

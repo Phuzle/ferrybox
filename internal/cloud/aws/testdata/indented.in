@@ -1,0 +1,24 @@
+# every setting indented the same: separate keys, not continuations
+[sso-session corp]
+  sso_start_url = https://example.awsapps.com/start
+  sso_region = eu-west-1
+
+[profile dev]
+	region = us-east-1
+	s3 =
+		max_concurrent_requests = 20
+	  signature_version = s3v4
+	output = json
+
+[profile tabs-and-spaces]
+  region = x
+	sso_session = corp
+    # a comment, deeper
+  s3 =
+
+      addressing_style = path
+  output = text
+[profile deeper]
+region = a
+  [not a header: deeper than region]
+other = b

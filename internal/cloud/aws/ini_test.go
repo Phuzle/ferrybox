@@ -2,6 +2,7 @@ package aws
 
 import (
 	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -95,7 +96,7 @@ func TestParseMessy(t *testing.T) {
 	want := []string{
 		"messy.in:1: setting before any [section]",
 		"messy.in:4: not a setting",
-		"messy.in:5: [profile a] appears more than once; the first one counts",
+		"messy.in:5: [profile a] appears more than once; the AWS CLI refuses the file until one is removed",
 	}
 	if !slices.Equal(f.Warnings, want) {
 		t.Errorf("warnings:\n%q\nwant\n%q", f.Warnings, want)
@@ -175,5 +176,82 @@ func TestEditCRLFAndEmpty(t *testing.T) {
 	}
 	if p := e.Profile("ci"); p == nil || p.Owner != OwnerFerrybox {
 		t.Errorf("credentials profile: %+v", p)
+	}
+}
+
+// A line continues a setting only when it is indented more than the
+// setting's own line (configparser); tabs and spaces count one each.
+func TestIndentedSettings(t *testing.T) {
+	f, data := parseFile(t, "indented.in", ConfigKind)
+	if string(f.Bytes()) != string(data) {
+		t.Fatal("round trip")
+	}
+	var got []string
+	for _, s := range f.Sections {
+		for _, st := range s.Settings {
+			got = append(got, fmt.Sprintf("[%s] %s=%s sub=%d", s.Header, st.Key, st.Value, len(st.Sub)))
+		}
+	}
+	want := []string{
+		"[sso-session corp] sso_start_url=https://example.awsapps.com/start sub=0",
+		"[sso-session corp] sso_region=eu-west-1 sub=0",
+		"[profile dev] region=us-east-1 sub=0",
+		"[profile dev] s3= sub=2",
+		"[profile dev] output=json sub=0",
+		// "\tsso_session" (indent 1) is a key of its own after "  region"
+		// (indent 2), so the "  s3 =" block after it (indent 2) continues
+		// sso_session, as configparser reads it.
+		"[profile tabs-and-spaces] region=x sub=0",
+		"[profile tabs-and-spaces] sso_session=corp sub=3",
+		"[profile deeper] region=a sub=1",
+		"[profile deeper] other=b sub=0",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("settings:\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if len(f.Warnings) != 0 {
+		t.Errorf("warnings: %q", f.Warnings)
+	}
+
+	// Editing a same-indent section replaces its key and adds new keys at
+	// the same indent: no duplicate key for the AWS CLI to refuse.
+	e := f.Clone()
+	for _, kv := range [][3]string{
+		{"sso-session corp", "sso_start_url", "https://fake.awsapps.com/start"},
+		{"sso-session corp", "sso_region", "us-east-1"},
+		{"sso-session corp", "sso_registration_scopes", "sso:account:access"},
+		{"profile dev", "output", "text"},
+		{"profile dev", "region", "eu-west-2"},
+		{"profile tabs-and-spaces", "sso_region", "eu-west-1"},
+	} {
+		if err := e.Set(kv[0], kv[1], kv[2]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	golden(t, "indented.edited.golden", e.Bytes())
+	again := Parse("x", ConfigKind, e.Bytes())
+	if len(again.Warnings) != 0 {
+		t.Errorf("edited file has warnings: %q", again.Warnings)
+	}
+	if s := again.Section("sso-session corp"); len(s.Settings) != 3 {
+		t.Errorf("corp: %+v", s.Settings)
+	}
+}
+
+func TestRepeatedKeyWarns(t *testing.T) {
+	f := Parse("c", ConfigKind, []byte("[default]\nregion = a\nRegion: b\n[profile x]\nregion = c\n"))
+	if len(f.Warnings) != 1 || !strings.Contains(f.Warnings[0], "c:3: region is already set in [default] on line 2") {
+		t.Errorf("warnings: %q", f.Warnings)
+	}
+}
+
+func TestDiffHidesColonSecrets(t *testing.T) {
+	old := Parse("credentials", CredentialsKind, []byte("[a]\naws_secret_access_key: old-fake\naws_session_token :tok-fake\n"))
+	e := old.Clone()
+	e.Set("a", "aws_secret_access_key", "new-fake")
+	e.Set("a", "aws_session_token", "tok2-fake")
+	d := Diff(old, e)
+	if strings.Contains(d, "fake") || strings.Count(d, Hidden) != 4 {
+		t.Errorf("diff:\n%s", d)
 	}
 }

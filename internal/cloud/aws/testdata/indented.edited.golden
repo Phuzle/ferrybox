@@ -1,0 +1,26 @@
+# every setting indented the same: separate keys, not continuations
+[sso-session corp]
+  sso_start_url = https://fake.awsapps.com/start
+  sso_region = us-east-1
+  sso_registration_scopes = sso:account:access
+
+[profile dev]
+	region = eu-west-2
+	s3 =
+		max_concurrent_requests = 20
+	  signature_version = s3v4
+	output = text
+
+[profile tabs-and-spaces]
+  region = x
+	sso_session = corp
+    # a comment, deeper
+  s3 =
+
+      addressing_style = path
+  output = text
+	sso_region = eu-west-1
+[profile deeper]
+region = a
+  [not a header: deeper than region]
+other = b
