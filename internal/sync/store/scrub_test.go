@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -176,4 +177,50 @@ func TestJobs(t *testing.T) {
 	}
 	_, err = f.s.JobSnapshots(ctx, "acme", "nope")
 	wantCode(t, err, http.StatusNotFound, "JOB_UNKNOWN")
+}
+
+// A blob that cannot be read for a reason that is not its damage (here a
+// read error from the file system) is left as it is; many of them stop
+// the scrub.
+func TestScrubSkipsReadErrors(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.tenant(t, "acme")
+	var digests []string
+	for i := range MaxScrubSkips + 2 {
+		digests = append(digests, f.put(t, "acme", []byte{byte(i), 1, 2, 3}))
+	}
+	unreadable := func(d string) {
+		// A directory opens, then every read fails with EISDIR, as a disk
+		// read error would.
+		p := f.s.blobPath("acme", d)
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unreadable(digests[0])
+	rep, err := f.s.Scrub(ctx, ScrubOptions{Rate: -1})
+	if err != nil || rep.Bad != 0 || rep.Blobs != int64(len(digests)-1) || rep.Finished == "" ||
+		!strings.Contains(rep.Error, "1 blobs could not be read") {
+		t.Fatalf("one unreadable: %+v %v", rep, err)
+	}
+	if bad, _ := f.s.BadBlobs(ctx); len(bad) != 0 {
+		t.Errorf("marked bad: %+v", bad)
+	}
+	for _, d := range digests[1 : MaxScrubSkips+1] {
+		unreadable(d)
+	}
+	rep, err = f.s.Scrub(ctx, ScrubOptions{Rate: -1})
+	if err == nil || !strings.Contains(err.Error(), "stopped") || rep.Finished != "" || rep.Bad != 0 {
+		t.Fatalf("many unreadable: %+v %v", rep, err)
+	}
+	if last, _ := f.s.LastScrub(ctx); last == nil || !strings.Contains(last.Error, "stopped") {
+		t.Errorf("last %+v", last)
+	}
+	if bad, _ := f.s.BadBlobs(ctx); len(bad) != 0 {
+		t.Errorf("marked bad: %+v", bad)
+	}
 }

@@ -157,15 +157,25 @@ func maintain(ctx context.Context, st *store.Store, log *slog.Logger, scrub stor
 			return
 		case <-t.C:
 		}
-		if n, err := st.Prune(ctx); err != nil {
-			log.Error("sync: prune failed", "err", err)
-		} else if n > 0 {
-			log.Info("sync: pruned snapshots", "count", n)
-		}
-		if res, err := st.Sweep(ctx); err != nil {
-			log.Error("sync: sweep failed", "err", err)
-		} else if res.Blobs > 0 || len(res.Skipped) > 0 {
-			log.Info("sync: swept blobs", "blobs", res.Blobs, "bytes", res.Bytes, "skipped", res.Skipped)
+		// Not while `snapshots scrub -now` scrubs in its own process (it
+		// started while the daemon was not running): a sweep would delete
+		// blobs under it. The next round does it.
+		if unlock, ok, err := st.LockMaintenance(); err != nil {
+			log.Error("sync: maintenance lock", "err", err)
+		} else if !ok {
+			log.Info("sync: another process is scrubbing; prune and sweep wait for the next round")
+		} else {
+			if n, err := st.Prune(ctx); err != nil {
+				log.Error("sync: prune failed", "err", err)
+			} else if n > 0 {
+				log.Info("sync: pruned snapshots", "count", n)
+			}
+			if res, err := st.Sweep(ctx); err != nil {
+				log.Error("sync: sweep failed", "err", err)
+			} else if res.Blobs > 0 || len(res.Skipped) > 0 {
+				log.Info("sync: swept blobs", "blobs", res.Blobs, "bytes", res.Bytes, "skipped", res.Skipped)
+			}
+			unlock()
 		}
 		if due, err := st.ScrubDue(ctx); err != nil {
 			log.Error("sync: scrub", "err", err)
@@ -195,7 +205,9 @@ type ScrubStatus struct {
 //	POST /v1/sync/scrub  start a scrub now (socket only); 202 with ScrubStatus
 func (s *Service) Routes() []api.Route {
 	return []api.Route{
-		{Pattern: "GET /v1/sync/scrub", Handler: http.HandlerFunc(s.handleScrubStatus)},
+		// Socket-only until the dashboard has a login (T-27): the status
+		// names tenants' damaged snapshots.
+		{Pattern: "GET /v1/sync/scrub", Handler: http.HandlerFunc(s.handleScrubStatus), SocketOnly: true},
 		{Pattern: "POST /v1/sync/scrub", Handler: http.HandlerFunc(s.handleScrubNow), SocketOnly: true},
 	}
 }

@@ -96,7 +96,7 @@ func TestMigrationMarksPublic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, b := range []string{"0.0.0.0", "", "127.0.0.1", "LOCALHOST", "10.0.0.1", "::1"} {
+	for _, b := range []string{"0.0.0.0", "", "127.0.0.1", "LOCALHOST", "10.0.0.1", "::1", "127.example.com", "::ffff:127.0.0.1"} {
 		d.ExecContext(ctx, `INSERT INTO ssh_forwards (host, kind, bind_addr, bind_port, created_at) VALUES ('web', 'L', ?, 1, 'x')`, b)
 	}
 	d.Close()
@@ -113,7 +113,9 @@ func TestMigrationMarksPublic(t *testing.T) {
 	for _, f := range list {
 		got = append(got, fmt.Sprintf("%s=%v", f.BindAddr, f.Public))
 	}
-	if strings.Join(got, " ") != "0.0.0.0=true =false 127.0.0.1=false LOCALHOST=false 10.0.0.1=true ::1=false" {
+	// What the SQL got wrong, loopbackBind decides when read: a name that
+	// starts with 127. is exposed, a v4-mapped loopback address is not.
+	if strings.Join(got, " ") != "0.0.0.0=true =false 127.0.0.1=false LOCALHOST=false 10.0.0.1=true ::1=false 127.example.com=true ::ffff:127.0.0.1=false" {
 		t.Errorf("after migration: %v", got)
 	}
 }

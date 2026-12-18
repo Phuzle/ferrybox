@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/klauspost/compress/zstd"
 
@@ -346,6 +347,12 @@ func (s *Store) Missing(ctx context.Context, tenant string, digests []string) ([
 	return missing, nil
 }
 
+// ErrBlobDamaged marks a read error that is the blob's own damage: its file
+// is gone, its zstd frames do not decode, or its content has the wrong size
+// or id. Other errors (a busy database, too many open files, a disk read
+// error) say nothing about the blob and are returned without it.
+var ErrBlobDamaged = errors.New("damaged")
+
 // Blob is an open stored blob: File reads its zstd frames.
 type Blob struct {
 	*os.File
@@ -369,7 +376,7 @@ func (s *Store) OpenBlob(ctx context.Context, tenant, digest string) (*Blob, err
 	f, err := os.Open(s.blobPath(tenant, digest))
 	if errors.Is(err, fs.ErrNotExist) {
 		s.log.Error("sync: a blob in the database has no file", "tenant", tenant, "digest", digest)
-		return nil, fmt.Errorf("blob %s of %s is indexed but its file is gone", digest, tenant)
+		return nil, fmt.Errorf("blob %s of %s is indexed but its file is gone: %w", digest, tenant, ErrBlobDamaged)
 	}
 	if err != nil {
 		return nil, err
@@ -400,11 +407,22 @@ func (s *Store) readBlob(ctx context.Context, tenant, digest string) ([]byte, er
 	var buf bytes.Buffer
 	buf.Grow(int(b.Size))
 	if _, err := io.CopyN(&buf, dec, b.Size+1); err != nil && !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("blob %s of %s: %w", digest, tenant, err)
+		if ioError(err) {
+			return nil, fmt.Errorf("blob %s of %s: %w", digest, tenant, err)
+		}
+		return nil, fmt.Errorf("blob %s of %s does not decode: %w (%w)", digest, tenant, ErrBlobDamaged, err)
 	}
 	if int64(buf.Len()) != b.Size || protocol.Digest(buf.Bytes()) != digest {
 		s.log.Error("sync: a stored blob is damaged", "tenant", tenant, "digest", digest)
-		return nil, fmt.Errorf("blob %s of %s is damaged on disk", digest, tenant)
+		return nil, fmt.Errorf("blob %s of %s is %w on disk", digest, tenant, ErrBlobDamaged)
 	}
 	return buf.Bytes(), nil
+}
+
+// ioError reports whether a read error came from reading the file (the
+// operating system), not from what was read.
+func ioError(err error) bool {
+	var pe *fs.PathError
+	var errno syscall.Errno
+	return errors.As(err, &pe) || errors.As(err, &errno)
 }

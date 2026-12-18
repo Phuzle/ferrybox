@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/sync/protocol"
@@ -21,12 +22,15 @@ func (s *Snapshot) ToTar(ctx context.Context, w io.Writer, opt Options) (*Result
 	res := &Result{}
 	now := opt.now().UTC().Truncate(time.Second)
 	have := map[string]bool{}
+	// Entries are owned by whoever restores, as ToDir's files are: never
+	// root (uid 0), which `tar -x` run as root would keep.
+	uid, gid := max(os.Getuid(), 0), max(os.Getgid(), 0)
 	header := func(e protocol.Entry, typ byte, def uint32) *tar.Header {
 		m, dropped := opt.mode(e, def)
 		if dropped {
 			res.SetIDs++
 		}
-		h := &tar.Header{Typeflag: typ, Name: e.Path, Mode: int64(m), ModTime: now, Format: tar.FormatPAX}
+		h := &tar.Header{Typeflag: typ, Name: e.Path, Mode: int64(m), Uid: uid, Gid: gid, ModTime: now, Format: tar.FormatPAX}
 		if e.Mtime != nil {
 			h.ModTime, _ = time.Parse(time.RFC3339Nano, *e.Mtime)
 		}

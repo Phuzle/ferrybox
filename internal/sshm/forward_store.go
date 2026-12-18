@@ -69,6 +69,12 @@ const forwardCols = `id, host, kind, bind_addr, bind_port, target_host, target_p
 func scanForward(sc interface{ Scan(...any) error }) (Forward, error) {
 	var f Forward
 	err := sc.Scan(&f.ID, &f.Host, &f.Kind, &f.BindAddr, &f.BindPort, &f.TargetHost, &f.TargetPort, &f.Public, &f.Enabled, &f.Created)
+	// Public is whether it is exposed: Add refuses an exposed forward the
+	// user did not mark -public. Migration v2 set the column for forwards
+	// saved before with SQL, which does not judge every address as
+	// loopbackBind does (127.example.com, ::ffff:127.0.0.1), so Exposed
+	// decides here.
+	f.Public = f.Exposed()
 	return f, err
 }
 
@@ -130,6 +136,7 @@ func (s *ForwardStore) Add(ctx context.Context, f Forward) (Forward, error) {
 	if err := f.checkPublic(); err != nil {
 		return f, err
 	}
+	f.Public = f.Exposed() // -public on a loopback bind means nothing
 	f.ID = 0
 	f.Created = s.Now().UTC().Format(time.RFC3339)
 	tx, err := s.DB.BeginTx(ctx, nil)

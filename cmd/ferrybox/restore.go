@@ -83,6 +83,10 @@ func runRestore(args []string, stdout, stderr io.Writer) int {
 			if cerr := f.Close(); err == nil {
 				err = cerr
 			}
+			if err != nil {
+				// A cut-short tar reads as a whole one with files missing.
+				os.Remove(*tarOut)
+			}
 		}
 		if err != nil {
 			return err

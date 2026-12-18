@@ -26,9 +26,9 @@ type Forward struct {
 	// as seen from the server for L and from this machine for R.
 	TargetHost string `json:"targetHost,omitempty"`
 	TargetPort int    `json:"targetPort,omitempty"`
-	// Public says the user asked for a bind address that other machines
-	// can reach (anything but loopback; see Exposed). Saving such a forward
-	// without it is refused.
+	// Public says the forward listens where other machines can reach it
+	// (Exposed), which the user agreed to with -public: saving such a
+	// forward without it is refused. Read back, it is always Exposed().
 	Public  bool   `json:"public,omitempty"`
 	Enabled bool   `json:"enabled"`
 	Created string `json:"created"`

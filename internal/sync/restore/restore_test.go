@@ -431,6 +431,11 @@ func TestToTar(t *testing.T) {
 	if data["src/Same"] != "upper" || data["src/same"] != "lower" || data["src/deep/er/x.bin"] != "abcdef" {
 		t.Errorf("tar keeps every name: %v", data)
 	}
+	for name, h := range got {
+		if h.Uid != max(os.Getuid(), 0) || h.Gid != max(os.Getgid(), 0) {
+			t.Errorf("%s owned by %d:%d, want the restoring user", name, h.Uid, h.Gid)
+		}
+	}
 	if h := got["src/deep/"]; h == nil || h.Typeflag != tar.TypeDir || h.Mode != 0o755 {
 		t.Errorf("implicit folder %+v", h)
 	}

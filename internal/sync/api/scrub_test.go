@@ -69,8 +69,8 @@ func TestScrubRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Errorf("GET over HTTP: %d", resp.StatusCode)
+	if resp.StatusCode/100 == 2 {
+		t.Errorf("GET over HTTP: %d, want it refused (socket-only until T-27)", resp.StatusCode)
 	}
 	resp, err = http.Post("http://"+d.HTTPAddr()+"/v1/sync/scrub", "application/json", nil)
 	if err != nil {

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -221,6 +222,21 @@ func TestRestoreCLI(t *testing.T) {
 	}
 	if code, _, errOut := runCLI("restore", "-workspace", ws, "acme/app@20991231T000000Z", "-to", t.TempDir()); code != exitError || !strings.Contains(errOut, "SNAPSHOT_UNKNOWN") {
 		t.Errorf("unknown tag: %d %q", code, errOut)
+	}
+
+	// A tar cut short by a damaged blob is removed, not left looking whole.
+	filepath.WalkDir(filepath.Join(ws, "sync", "tenants", "acme", "blobs", "sha256"), func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			os.WriteFile(p, []byte("not zstd"), 0o600)
+		}
+		return nil
+	})
+	cut := filepath.Join(t.TempDir(), "cut.tar")
+	if code, _, errOut := runCLI("restore", "-workspace", ws, "-tar", cut, "acme/app"); code != exitError {
+		t.Errorf("tar from damaged blobs: %d %q", code, errOut)
+	}
+	if _, err := os.Stat(cut); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a partial tar was left: %v", err)
 	}
 }
 

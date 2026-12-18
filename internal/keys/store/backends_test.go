@@ -132,16 +132,24 @@ func TestFileNotAFolder(t *testing.T) {
 	}
 }
 
+// requireKeychainTests skips a test that uses the user's real login
+// Keychain unless FERRYBOX_KEYCHAIN_TESTS=1. It is opt-in: a locked Keychain
+// can wait on a dialog nobody sees, and a stray run should not write to it.
+func requireKeychainTests(t *testing.T) {
+	t.Helper()
+	if os.Getenv("FERRYBOX_KEYCHAIN_TESTS") != "1" {
+		t.Skip("uses the real login Keychain; set FERRYBOX_KEYCHAIN_TESTS=1 to run it")
+	}
+}
+
 // TestKeychain runs the shared suite against the real login keychain, under a
 // throwaway service name, and deletes its items afterwards. It runs on macOS
-// only; FERRYBOX_SKIP_KEYCHAIN_TESTS=1 skips it there too.
+// only, and only with FERRYBOX_KEYCHAIN_TESTS=1.
 func TestKeychain(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("the Keychain backend is macOS only")
 	}
-	if os.Getenv("FERRYBOX_SKIP_KEYCHAIN_TESTS") == "1" {
-		t.Skip("FERRYBOX_SKIP_KEYCHAIN_TESTS=1")
-	}
+	requireKeychainTests(t)
 	storetest.Run(t, func(t *testing.T) store.Store {
 		var r [8]byte
 		_, _ = rand.Read(r[:])
@@ -181,9 +189,7 @@ func TestKeychainSquatting(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("the Keychain backend is macOS only")
 	}
-	if os.Getenv("FERRYBOX_SKIP_KEYCHAIN_TESTS") == "1" {
-		t.Skip("FERRYBOX_SKIP_KEYCHAIN_TESTS=1")
-	}
+	requireKeychainTests(t)
 	var r [8]byte
 	_, _ = rand.Read(r[:])
 	service := store.Service + ".test." + hex.EncodeToString(r[:])

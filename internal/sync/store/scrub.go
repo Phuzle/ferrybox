@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -17,7 +18,12 @@ const ScrubEvery = 7 * 24 * time.Hour
 // so it does not starve uploads.
 const DefaultScrubRate = 64 << 20
 
-// ErrScrubRunning means a scrub is already running in this process.
+// MaxScrubSkips is how many blobs a scrub may fail to read, for reasons
+// other than their damage, before it stops.
+const MaxScrubSkips = 10
+
+// ErrScrubRunning means a scrub is already running in this process, or
+// another process holds the store's maintenance lock (LockMaintenance).
 var ErrScrubRunning = errors.New("a scrub is already running")
 
 // ScrubReport is one scrub's progress or result.
@@ -28,7 +34,9 @@ type ScrubReport struct {
 	Blobs    int64  `json:"blobs"`              // blobs read
 	Bytes    int64  `json:"bytes"`              // their content bytes
 	Bad      int64  `json:"bad"`                // blobs found damaged or missing
-	Error    string `json:"error,omitempty"`
+	// Error is why the scrub stopped, or which blobs it could not read
+	// (left as they are, not marked bad).
+	Error string `json:"error,omitempty"`
 }
 
 // ScrubOptions tune a scrub.
@@ -42,7 +50,11 @@ type ScrubOptions struct {
 }
 
 // Scrub re-reads every stored blob of every tenant and checks its size and
-// id. A blob that is damaged, or whose file is gone, is marked bad: it then
+// id. A blob that is damaged (ErrBlobDamaged: it does not decode, has the
+// wrong size or id, or its file is gone) is marked bad. A blob that cannot be
+// read for another reason (a busy database, too many open files, a disk read
+// error) is left as it is, and the scrub stops after MaxScrubSkips of them.
+// A bad blob then
 // counts as not stored, so the next push that has it uploads it again
 // (protocol.md, section 7.7), and BadBlobs and DamagedSnapshots report it.
 // Only one scrub runs at a time; another call gets ErrScrubRunning.
@@ -51,6 +63,14 @@ func (s *Store) Scrub(ctx context.Context, opt ScrubOptions) (ScrubReport, error
 		return ScrubReport{}, ErrScrubRunning
 	}
 	defer s.scrubMu.Unlock()
+	unlock, ok, err := s.LockMaintenance()
+	if err != nil {
+		return ScrubReport{}, err
+	}
+	if !ok {
+		return ScrubReport{}, ErrScrubRunning
+	}
+	defer unlock()
 	rate := opt.Rate
 	if rate == 0 {
 		rate = DefaultScrubRate
@@ -125,6 +145,7 @@ func (s *Store) scrubAll(ctx context.Context, rep *ScrubReport, rate int64) erro
 	}
 	start := time.Now()
 	var stored int64
+	var skipped int
 	for _, tenant := range tenants {
 		after := ""
 		for {
@@ -158,6 +179,21 @@ func (s *Store) scrubAll(ctx context.Context, rep *ScrubReport, rate int64) erro
 					return err
 				}
 				bad, err := s.scrubBlob(ctx, tenant, b.digest)
+				if err != nil && ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if err != nil && !bad {
+					// Not the blob's damage: leave it, and stop when it keeps
+					// happening (a failing disk, a database that stays busy).
+					skipped++
+					s.log.Warn("sync: scrub could not read a blob; left as it is", "tenant", tenant, "digest", b.digest, "err", err)
+					if skipped >= MaxScrubSkips {
+						return fmt.Errorf("stopped: %d blobs could not be read (left as they are); the last: %w", skipped, err)
+					}
+					rep.Error = fmt.Sprintf("%d blobs could not be read (left as they are); the last: %v", skipped, err)
+					s.setScrub(rep)
+					continue
+				}
 				if err != nil {
 					return err
 				}
@@ -202,6 +238,9 @@ func (s *Store) scrubBlob(ctx context.Context, tenant, digest string) (bad bool,
 	}
 	if ctx.Err() != nil {
 		return false, ctx.Err()
+	}
+	if !errors.Is(rerr, ErrBlobDamaged) {
+		return false, rerr
 	}
 	s.log.Error("sync: scrub found a damaged blob", "tenant", tenant, "digest", digest, "err", rerr)
 	_, err = s.db.ExecContext(ctx, `UPDATE sync_blobs SET bad_at = ? WHERE tenant = ? AND digest = ? AND bad_at IS NULL`,
