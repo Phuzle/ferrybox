@@ -82,11 +82,11 @@ soon, a menu bar app. Nothing it writes locks you in: plain `ssh <host>` keeps w
 
 ### Dashboard and CLI
 
-- One CLI, `ferrybox`, for everything (the short name `fbx` is coming)
+- One CLI, `ferrybox`, or `fbx` for short, for everything
 - A local dashboard at `ferrybox.localhost`, behind a password
 - Runs as a background service (launchd or systemd)
 - Coming: a macOS menu bar app with **Touch ID** and **Secure Enclave** keys
-- Coming: the `@phuzle/ferrybox` npm client for apps that push backups
+- The [`@phuzle/ferrybox`](clients/js) client for apps that push backups (not on npm yet)
 
 </td>
 </tr>
@@ -122,7 +122,13 @@ bun install --frozen-lockfile
 bun run --cwd web build          # the dashboard, embedded into the binary
 go build -o ferrybox ./cmd/ferrybox
 ./ferrybox version
+./ferrybox setup --link-fbx       # optional: the short name, fbx, next to the binary
 ```
+
+### Short name
+
+The CLI also answers to **`fbx`**: `fbx ssh prod`, `fbx keys ls`, `fbx hosts`. Packages install the `fbx` link; with a
+plain binary, `ferrybox setup --link-fbx` adds it (an existing file is never replaced).
 
 ## Quick start
 
@@ -176,13 +182,14 @@ flowchart LR
 | --- | --- | --- |
 | Keys | Generate, import, Keychain store, agent, install and uninstall | Rotation, Secure Enclave and Touch ID (menu bar app) |
 | SSH | Config sync, hosts, groups, health, quick connect, forwards, prompts, `known_hosts`, drop | Dashboard screens |
-| Sync | Store, push API, signed receipts, retention, scrub, restore | TypeScript client, pull over SSH, database presets |
+| Sync | Store, push API, signed receipts, retention, scrub, restore, TypeScript client | Pull over SSH, database presets, npm release |
 | Dashboard | Sign-in and Home | Keys, Hosts, Forwards and Sync screens |
 | Releases | Not yet | Homebrew tap, binaries, container image, npm |
 
 ## Documentation
 
 - [`docs/protocol.md`](docs/protocol.md): the Sync wire format, manifests, receipts and the client outbox
+- [`clients/js`](clients/js): the TypeScript client and its `ferrybox-client` CLI
 - `ferrybox <command> -h`: every command and flag
 - [`SECURITY.md`](SECURITY.md): how to report a vulnerability, and what ferrybox protects
 
@@ -192,10 +199,6 @@ Bug reports, ideas and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIB
 the checks every change must pass, and please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 Found a security problem? Please **don't** open an issue: see [SECURITY.md](SECURITY.md).
-
-The CLI also answers to the shorter `fbx`, as in `fbx ssh nas` or `fbx keys ls`. Packages install the `fbx` link.
-With a plain binary, run `ferrybox setup --link-fbx` to add it next to the binary; an existing file is never
-replaced.
 
 ## License
 
