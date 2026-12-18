@@ -2,7 +2,9 @@ package keys
 
 import (
 	"errors"
+	"fmt"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 )
@@ -65,6 +67,57 @@ func TestRepo(t *testing.T) {
 		}
 		if _, err := r.Get(a.ID); !errors.Is(err, ErrNotFound) {
 			t.Errorf("get deleted: %v", err)
+		}
+	})
+}
+
+// AddHost and RemoveHost change one host and nothing else: parallel
+// installs of one key keep every host, and other fields stay as stored.
+func TestRepoHosts(t *testing.T) {
+	repos(t, func(t *testing.T, r Repo) {
+		k := Key{ID: "aaaaaaaaaaaa", Name: "k", Type: Ed25519, Fingerprint: "SHA256:a", PublicKey: "ssh-ed25519 AAAA", Created: time.Now()}
+		if err := r.Add(k); err != nil {
+			t.Fatal(err)
+		}
+		var want []string
+		var wg sync.WaitGroup
+		for i := range 20 {
+			h := fmt.Sprintf("h%02d", i)
+			want = append(want, h)
+			wg.Go(func() {
+				if err := r.AddHost(k.ID, h); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		wg.Wait()
+		got, _ := r.Get(k.ID)
+		if !slices.Equal(got.Hosts, want) {
+			t.Fatalf("after 20 parallel AddHost: %v", got.Hosts)
+		}
+		// A rename between is kept.
+		got.Name = "renamed"
+		if err := r.Update(got); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.AddHost(k.ID, "h00"); err != nil { // there already
+			t.Fatal(err)
+		}
+		if err := r.RemoveHost(k.ID, "h05"); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.RemoveHost(k.ID, "never"); err != nil {
+			t.Fatal(err)
+		}
+		got, _ = r.Get(k.ID)
+		if got.Name != "renamed" || len(got.Hosts) != 19 || slices.Contains(got.Hosts, "h05") {
+			t.Errorf("key %+v", got)
+		}
+		if err := r.AddHost("nope", "x"); !errors.Is(err, ErrNotFound) {
+			t.Errorf("AddHost missing key: %v", err)
+		}
+		if err := r.RemoveHost("nope", "x"); !errors.Is(err, ErrNotFound) {
+			t.Errorf("RemoveHost missing key: %v", err)
 		}
 	})
 }

@@ -79,4 +79,5 @@ var (
 	ErrNoPrivateKey     = errors.New("keys: no private key held for this key")
 	ErrWeakKey          = errors.New("keys: key too weak")
 	ErrNotAKey          = errors.New("keys: not a key file we can read")
+	ErrInvalidName      = errors.New("keys: invalid name")
 )

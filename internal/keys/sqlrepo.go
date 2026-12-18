@@ -3,6 +3,7 @@ package keys
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -75,6 +76,35 @@ func (r *SQLRepo) Delete(id string) error {
 		}
 		return nil
 	})
+}
+
+func (r *SQLRepo) AddHost(id, host string) error {
+	return r.write(func(ctx context.Context, tx *sql.Tx) error {
+		if err := keyExists(ctx, tx, id); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO keys_hosts (key_id, host) VALUES (?, ?)`, id, host)
+		return err
+	})
+}
+
+func (r *SQLRepo) RemoveHost(id, host string) error {
+	return r.write(func(ctx context.Context, tx *sql.Tx) error {
+		if err := keyExists(ctx, tx, id); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM keys_hosts WHERE key_id = ? AND host = ?`, id, host)
+		return err
+	})
+}
+
+func keyExists(ctx context.Context, tx *sql.Tx, id string) error {
+	var one int
+	err := tx.QueryRowContext(ctx, `SELECT 1 FROM keys WHERE id = ?`, id).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("%w: %s", ErrNotFound, id)
+	}
+	return err
 }
 
 func (r *SQLRepo) write(f func(context.Context, *sql.Tx) error) (err error) {

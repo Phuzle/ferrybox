@@ -90,11 +90,10 @@ func (m *Manager) Install(ctx context.Context, k Key, host string, r Remote) (In
 	if res != Added && res != Present {
 		return "", fmt.Errorf("keys: install on %s: unexpected answer %q", host, res)
 	}
-	if !slices.Contains(k.Hosts, host) {
-		k.Hosts = append(k.Hosts, host)
-		if err := m.Repo.Update(k); err != nil {
-			return res, fmt.Errorf("keys: installed on %s, but recording the host failed: %w", host, err)
-		}
+	// One host, not the whole key from before ssh ran: another install
+	// of this key (or a rename) may have changed it meanwhile.
+	if err := m.Repo.AddHost(k.ID, host); err != nil {
+		return res, fmt.Errorf("keys: installed on %s, but recording the host failed: %w", host, err)
 	}
 	return res, nil
 }
@@ -115,11 +114,8 @@ func (m *Manager) Uninstall(ctx context.Context, k Key, host string, force bool,
 	if res != Removed && res != Absent {
 		return "", fmt.Errorf("keys: uninstall on %s: unexpected answer %q", host, res)
 	}
-	if i := slices.Index(k.Hosts, host); i >= 0 {
-		k.Hosts = slices.Delete(k.Hosts, i, i+1)
-		if err := m.Repo.Update(k); err != nil {
-			return res, fmt.Errorf("keys: removed from %s, but updating the key's hosts failed: %w", host, err)
-		}
+	if err := m.Repo.RemoveHost(k.ID, host); err != nil {
+		return res, fmt.Errorf("keys: removed from %s, but updating the key's hosts failed: %w", host, err)
 	}
 	return res, nil
 }

@@ -21,6 +21,12 @@ type Repo interface {
 	List() ([]Key, error)
 	// Delete removes the key with id, or returns ErrNotFound.
 	Delete(id string) error
+	// AddHost and RemoveHost change one host of the key with id, leaving
+	// the rest of the key as stored: two installs of one key at once both
+	// keep their host. Adding a host it has, or removing one it has not,
+	// changes nothing. ErrNotFound if there is no such key.
+	AddHost(id, host string) error
+	RemoveHost(id, host string) error
 }
 
 // MemRepo is a Repo in memory, safe for concurrent use.
@@ -81,6 +87,34 @@ func (r *MemRepo) List() ([]Key, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
+}
+
+func (r *MemRepo) AddHost(id, host string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	k, ok := r.keys[id]
+	if !ok {
+		return fmt.Errorf("%w: %s", ErrNotFound, id)
+	}
+	if !slices.Contains(k.Hosts, host) {
+		k.Hosts = append(slices.Clone(k.Hosts), host)
+		r.keys[id] = k
+	}
+	return nil
+}
+
+func (r *MemRepo) RemoveHost(id, host string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	k, ok := r.keys[id]
+	if !ok {
+		return fmt.Errorf("%w: %s", ErrNotFound, id)
+	}
+	if i := slices.Index(k.Hosts, host); i >= 0 {
+		k.Hosts = slices.Delete(slices.Clone(k.Hosts), i, i+1)
+		r.keys[id] = k
+	}
+	return nil
 }
 
 func (r *MemRepo) Delete(id string) error {

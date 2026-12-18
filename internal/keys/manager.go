@@ -323,7 +323,7 @@ func (m *Manager) pickName(want, def string) (string, error) {
 	}
 	if want != "" {
 		if !ValidName(want) {
-			return "", fmt.Errorf("keys: invalid name %q: use letters, digits and . _ @ + - (at most 64)", want)
+			return "", fmt.Errorf("%w %q: use letters, digits and . _ @ + - (at most 64)", ErrInvalidName, want)
 		}
 		if taken[want] {
 			return "", fmt.Errorf("%w: %q", ErrNameTaken, want)

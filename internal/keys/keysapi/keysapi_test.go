@@ -72,6 +72,9 @@ func fakeSSH(args []string) int {
 		fmt.Fprintln(os.Stderr, "me@"+host+": Permission denied (publickey).")
 		return 255
 	}
+	if d, err := time.ParseDuration(os.Getenv("FB_FAKE_SLEEP")); err == nil {
+		time.Sleep(d) // a slow server: jobs overlap
+	}
 	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 	if !strings.HasPrefix(line, "ssh-") {
 		fmt.Println("ferrybox:badkey")
@@ -274,6 +277,12 @@ func TestNewListShowPub(t *testing.T) {
 	}
 	if code := e.do("POST", "/v1/keys", `{"name":"x","private":"y"}`, nil); code != 400 {
 		t.Errorf("unknown field: %d", code)
+	}
+	if code := e.do("POST", "/v1/keys", NewRequest{Name: "bad name/.."}, nil); code != 400 {
+		t.Errorf("invalid name: %d", code)
+	}
+	if code := e.do("POST", "/v1/keys/import", ImportRequest{Data: k.PublicKey, Name: "-bad"}, nil); code != 400 {
+		t.Errorf("invalid import name: %d", code)
 	}
 
 	var list ListResponse
@@ -532,6 +541,59 @@ func TestInstallJobs(t *testing.T) {
 	}
 	if code := e.do("GET", "/v1/key-jobs/nope", nil, nil); code != 404 {
 		t.Errorf("unknown job: %d", code)
+	}
+}
+
+// Two installs of one key at once both keep their host (review item 1: the
+// job's stale copy of the key used to overwrite the other's host).
+func TestParallelInstallsKeepBothHosts(t *testing.T) {
+	e := newEnv(t)
+	e.do("POST", "/v1/keys", NewRequest{Name: "x"}, nil)
+	t.Setenv("FB_FAKE_SLEEP", "300ms")
+	var ids []string
+	for _, h := range []string{"vps", "db", "web"} {
+		var j Job
+		if code := e.do("POST", "/v1/keys/x/install", InstallRequest{Host: h}, &j); code != http.StatusAccepted {
+			t.Fatalf("install on %s: %d", h, code)
+		}
+		ids = append(ids, j.ID)
+	}
+	for _, id := range ids {
+		if j := e.waitJob(id, "done", func(j Job) bool { return j.State != JobRunning }); j.State != JobDone {
+			t.Fatalf("job %+v", j)
+		}
+	}
+	k, _ := e.m.Resolve("x")
+	if !slices.Equal(k.Hosts, []string{"db", "vps", "web"}) {
+		t.Errorf("hosts after 3 parallel installs: %v", k.Hosts)
+	}
+}
+
+func TestJobAndTokenCaps(t *testing.T) {
+	e := newEnv(t)
+	e.do("POST", "/v1/keys", NewRequest{Name: "x"}, nil)
+	t.Setenv("FB_FAKE_SLEEP", "1s")
+	for i := range MaxRunning {
+		if code := e.do("POST", "/v1/keys/x/install", InstallRequest{Host: fmt.Sprintf("h%d", i)}, nil); code != http.StatusAccepted {
+			t.Fatalf("job %d: %d", i, code)
+		}
+	}
+	if code := e.do("POST", "/v1/keys/x/install", InstallRequest{Host: "one-more"}, nil); code != http.StatusTooManyRequests {
+		t.Errorf("job past MaxRunning: %d", code)
+	}
+
+	var last RemoveResponse
+	for range maxConfirms + 10 {
+		e.do("DELETE", "/v1/keys/x", nil, &last)
+	}
+	e.s.mu.Lock()
+	n := len(e.s.confirms)
+	e.s.mu.Unlock()
+	if n > maxConfirms {
+		t.Errorf("%d remove tokens kept", n)
+	}
+	if code := e.do("DELETE", "/v1/keys/x?confirm="+last.Confirm, nil, nil); code != http.StatusNoContent {
+		t.Errorf("newest token after the cap: %d", code)
 	}
 }
 

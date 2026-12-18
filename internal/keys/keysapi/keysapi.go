@@ -41,6 +41,12 @@ const (
 	// keepJobs is how long a finished job is kept; maxJobs caps them.
 	keepJobs = time.Hour
 	maxJobs  = 100
+	// MaxRunning caps install and uninstall jobs running at once; more
+	// get 429.
+	MaxRunning = 8
+	// maxConfirms caps remove tokens not yet used or expired: past it,
+	// the one that expires first is dropped.
+	maxConfirms = 64
 )
 
 // Job states.
@@ -164,7 +170,7 @@ func fail(w http.ResponseWriter, err error) {
 	case errors.Is(err, keys.ErrExists), errors.Is(err, keys.ErrNameTaken), errors.Is(err, keys.ErrAmbiguous):
 		code = http.StatusConflict
 	case errors.Is(err, keys.ErrPassphraseNeeded), errors.Is(err, keys.ErrWrongPassphrase), errors.Is(err, keys.ErrUnsupported),
-		errors.Is(err, keys.ErrWeakKey), errors.Is(err, keys.ErrBadDestination), errors.Is(err, keys.ErrNotAKey),
+		errors.Is(err, keys.ErrWeakKey), errors.Is(err, keys.ErrBadDestination), errors.Is(err, keys.ErrNotAKey), errors.Is(err, keys.ErrInvalidName),
 		errors.Is(err, errBadRequest):
 		code = http.StatusBadRequest
 	}
@@ -365,6 +371,15 @@ func (s *Service) serveRemove(w http.ResponseWriter, r *http.Request) {
 		token = base64.RawURLEncoding.EncodeToString(b)
 		expires := now.Add(ConfirmFor)
 		s.mu.Lock()
+		for len(s.confirms) >= maxConfirms {
+			first := ""
+			for t, c := range s.confirms {
+				if first == "" || c.expires.Before(s.confirms[first].expires) {
+					first = t
+				}
+			}
+			delete(s.confirms, first)
+		}
 		s.confirms[token] = confirmation{keyID: k.ID, expires: expires}
 		s.mu.Unlock()
 		msg := fmt.Sprintf("removing %q deletes its private key, which cannot be recovered; a file it was imported from is not touched", k.Name)
@@ -438,7 +453,11 @@ func (s *Service) serveInstall(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	j := s.startJob(action, k, host, req.Force)
+	j, err := s.startJob(action, k, host, req.Force)
+	if err != nil {
+		api.WriteJSON(w, http.StatusTooManyRequests, api.Error{Error: err.Error()})
+		return
+	}
 	api.WriteJSON(w, http.StatusAccepted, j)
 }
 
@@ -449,12 +468,22 @@ func newID() string {
 }
 
 // startJob runs install or uninstall in the background and returns the job
-// as it starts.
-func (s *Service) startJob(action string, k keys.Key, host string, force bool) Job {
+// as it starts, or an error when MaxRunning jobs are running.
+func (s *Service) startJob(action string, k keys.Key, host string, force bool) (Job, error) {
 	j := &job{Job: Job{ID: newID(), Action: action, Key: k.Name, KeyID: k.ID, Host: host, State: JobRunning, Started: s.Now().UTC()}}
-	j.ask = s.Askpass.Prepare(host, "key "+action+" "+k.Name)
 	s.mu.Lock()
+	running := 0
+	for _, o := range s.jobs {
+		if o.Finished == nil {
+			running++
+		}
+	}
+	if running >= MaxRunning {
+		s.mu.Unlock()
+		return Job{}, fmt.Errorf("%d key jobs are running: wait for one to finish", running)
+	}
 	s.pruneJobs()
+	j.ask = s.Askpass.Prepare(host, "key "+action+" "+k.Name)
 	s.jobs[j.ID] = j
 	view := j.Job
 	s.mu.Unlock()
@@ -494,7 +523,7 @@ func (s *Service) startJob(action string, k keys.Key, host string, force bool) J
 		}
 		s.notifyJob(action, k, host, res, err)
 	})
-	return view
+	return view, nil
 }
 
 func (s *Service) notifyJob(action string, k keys.Key, host string, res keys.InstallResult, err error) {
