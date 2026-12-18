@@ -83,8 +83,9 @@ func TestUnknownCommand(t *testing.T) {
 }
 
 func TestStubs(t *testing.T) {
+	built := map[string]bool{"version": true, "serve": true, "status": true}
 	for _, c := range commands {
-		if c.name == "version" {
+		if built[c.name] {
 			continue
 		}
 		t.Run(c.name, func(t *testing.T) {

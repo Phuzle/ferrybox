@@ -1,0 +1,42 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/Phuzle/ferrybox/internal/daemon"
+)
+
+func runServe(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("serve", stderr)
+	wsFlag := fs.String("workspace", "", "workspace folder (default $"+daemon.WorkspaceEnv+", else "+daemon.DefaultWorkspace+")")
+	httpAddr := fs.String("http", "", "dashboard listen address, a loopback host:port (default: http_addr in config.json)")
+	quiet := fs.Bool("quiet", false, "log only to the workspace's log file, not to stderr")
+	if code, ok := parse(fs, args); !ok {
+		return code
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(stderr, "ferrybox serve: unexpected argument %q\n", fs.Arg(0))
+		return exitUsage
+	}
+	ws, err := daemon.ResolveWorkspace(*wsFlag)
+	if err != nil {
+		fmt.Fprintf(stderr, "ferrybox serve: %v\n", err)
+		return exitError
+	}
+	opts := daemon.Options{Workspace: ws, HTTPAddr: *httpAddr, Version: version, Commit: commit}
+	if !*quiet {
+		opts.Stderr = stderr
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := daemon.Run(ctx, opts); err != nil {
+		fmt.Fprintf(stderr, "ferrybox serve: %v\n", err)
+		return exitError
+	}
+	return exitOK
+}

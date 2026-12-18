@@ -1,0 +1,84 @@
+// Package daemon runs ferrybox serve: it owns the workspace, holds the
+// single-instance lock, opens the metadata database, and serves the API on a
+// unix socket and on a loopback HTTP address.
+package daemon
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// WorkspaceEnv names the environment variable that sets the workspace when
+// no -workspace flag is given.
+const WorkspaceEnv = "FERRYBOX_WORKSPACE"
+
+// DefaultWorkspace is used when neither the flag nor the environment sets one.
+const DefaultWorkspace = "~/ferrybox"
+
+// Workspace is the folder ferrybox keeps everything in.
+//
+//	config.json      settings (0600)
+//	ferrybox.db      metadata (internal/db)
+//	ferrybox.sock    API socket for the CLI and menu bar app (0600)
+//	ferrybox.lock    held by the running daemon; holds its pid
+//	logs/ferrybox.log
+type Workspace struct {
+	Dir string
+}
+
+func (w Workspace) ConfigPath() string { return filepath.Join(w.Dir, "config.json") }
+func (w Workspace) SocketPath() string { return filepath.Join(w.Dir, "ferrybox.sock") }
+func (w Workspace) LockPath() string   { return filepath.Join(w.Dir, "ferrybox.lock") }
+func (w Workspace) LogDir() string     { return filepath.Join(w.Dir, "logs") }
+func (w Workspace) LogPath() string    { return filepath.Join(w.LogDir(), "ferrybox.log") }
+
+// ResolveWorkspace picks the workspace: flagValue if set, else $FERRYBOX_WORKSPACE,
+// else ~/ferrybox. A leading ~ is expanded and the result is made absolute.
+// It does not create anything.
+func ResolveWorkspace(flagValue string) (Workspace, error) {
+	dir := flagValue
+	if dir == "" {
+		dir = os.Getenv(WorkspaceEnv)
+	}
+	if dir == "" {
+		dir = DefaultWorkspace
+	}
+	if dir == "~" || strings.HasPrefix(dir, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return Workspace{}, fmt.Errorf("workspace: %w", err)
+		}
+		dir = filepath.Join(home, dir[1:])
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return Workspace{}, fmt.Errorf("workspace: %w", err)
+	}
+	return Workspace{Dir: abs}, nil
+}
+
+// maxSocketPath is the longest unix socket path macOS accepts (sun_path is
+// 104 bytes with the trailing NUL); Linux allows 107.
+const maxSocketPath = 103
+
+// ensure creates the workspace and its logs folder (0700) and reports
+// whether the workspace can be read by other users.
+func (w Workspace) ensure() (openToOthers bool, err error) {
+	if n := len(w.SocketPath()); n > maxSocketPath {
+		return false, fmt.Errorf("workspace path is too long for a unix socket (%d bytes, at most %d): %s", n, maxSocketPath, w.SocketPath())
+	}
+	if err := os.MkdirAll(w.LogDir(), 0o700); err != nil {
+		return false, fmt.Errorf("workspace: %w", err)
+	}
+	fi, err := os.Stat(w.Dir)
+	if err != nil {
+		return false, fmt.Errorf("workspace: %w", err)
+	}
+	if !fi.IsDir() {
+		return false, errors.New("workspace: not a folder: " + w.Dir)
+	}
+	return fi.Mode().Perm()&0o077 != 0, nil
+}
