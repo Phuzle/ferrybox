@@ -17,6 +17,10 @@ import (
 // config.json says otherwise.
 const DefaultHTTPAddr = "127.0.0.1:7319"
 
+// DefaultPushAddr is where the Sync push API listens unless config.json says
+// otherwise (internal/sync/api).
+const DefaultPushAddr = "127.0.0.1:7320"
+
 // Config is config.json in the workspace. Fields are added as tasks need
 // them; unknown fields are an error so typos do not pass silently.
 type Config struct {
@@ -30,11 +34,16 @@ type Config struct {
 	AllowedHosts []string `json:"allowed_hosts"`
 	// LogLevel is debug, info, warn or error.
 	LogLevel string `json:"log_level"`
+	// PushAddr is where the Sync push API listens: its own listener, with
+	// per-tenant tokens, separate from the dashboard. Unlike http_addr it may
+	// be a non-loopback address, for a daemon that apps push to over the
+	// network (clients still require HTTPS there, e.g. through a tunnel).
+	PushAddr string `json:"push_addr"`
 }
 
 // DefaultConfig is written to config.json the first time the daemon runs.
 func DefaultConfig() Config {
-	return Config{HTTPAddr: DefaultHTTPAddr, AllowedHosts: []string{}, LogLevel: "info"}
+	return Config{HTTPAddr: DefaultHTTPAddr, AllowedHosts: []string{}, LogLevel: "info", PushAddr: DefaultPushAddr}
 }
 
 // hostRE is a DNS name: dot-separated labels of letters, digits and inner
@@ -96,6 +105,9 @@ func (c Config) Validate() error {
 	}
 	if _, err := c.slogLevel(); err != nil {
 		return err
+	}
+	if _, port, err := net.SplitHostPort(c.PushAddr); err != nil || port == "" {
+		return fmt.Errorf("push_addr: %q is not host:port", c.PushAddr)
 	}
 	return nil
 }

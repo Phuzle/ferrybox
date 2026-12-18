@@ -13,8 +13,9 @@ ferrybox does today and may change without a protocol version bump.
 - Chunker: **`fastcdc-v1`**
 - Manifest: **`application/vnd.ferrybox.manifest.v1+json`**, `schemaVersion` 1
 - Receipt: **`ferrybox.receipt.v1`**
-- Document revision **2** (2026-12-18); changes are listed in section 14
-- Reference code: `internal/sync/chunk` (chunker), `internal/sync/protocol` (canonical JSON, manifest, receipts)
+- Document revision **3** (2026-12-18); changes are listed in section 14
+- Reference code: `internal/sync/chunk` (chunker), `internal/sync/protocol` (canonical JSON, manifest, receipts),
+  `internal/sync/store` and `internal/sync/api` (the daemon's side)
 
 Contents: 1 [Overview](#1-overview) · 2 [Blobs](#2-blobs) · 3 [Chunking](#3-chunking-fastcdc-v1) ·
 4 [Canonical JSON, times and names](#4-canonical-json-times-and-names) · 5 [Manifest](#5-manifest) ·
@@ -394,6 +395,9 @@ not exist; after the daemon answers 201, the manifest and every blob it names ar
 
 - **Tags are immutable**, except `latest`. Committing a tag that exists with the **same** manifest returns 200 and the
   original receipt (so retries are safe); with a different manifest it fails with 409 `TAG_EXISTS`.
+- Tags are case-sensitive, but two tags of one job MUST NOT differ only in ASCII case (the daemon keeps one file per
+  tag, and macOS disks ignore case). Committing `20261218t100000z` when `20261218T100000Z` exists fails with 409
+  `TAG_EXISTS`, whatever the manifest; `detail.tag` names the existing tag.
 - **`latest`** is reserved. Only the daemon moves it, to each newly committed snapshot of the job (by commit time).
   `PUT …/snapshots/latest` fails with 400 `TAG_RESERVED`. `GET …/snapshots/latest` returns the receipt of the snapshot
   it points to, whose `tag` is the real tag.
@@ -469,7 +473,9 @@ status for codes they do not know.
 | 404 | `JOB_UNKNOWN` | the job does not exist and the tenant does not allow creating jobs on commit |
 | 404 | `SNAPSHOT_UNKNOWN` | no such tag |
 | 406 | `NOT_ACCEPTABLE` | `Accept` allows neither blob representation |
-| 409 | `TAG_EXISTS` | the tag exists with a different manifest; `detail.manifest` is the existing one |
+| 404 | `NOT_FOUND` | no such endpoint |
+| 405 | `METHOD_NOT_ALLOWED` | the endpoint exists but not with this method; `Allow` lists the methods |
+| 409 | `TAG_EXISTS` | the tag exists with a different manifest, or a tag differing only in case exists (section 6); `detail.manifest` and `detail.tag` are the existing ones |
 | 411 | `LENGTH_REQUIRED` | blob upload without `Content-Length` |
 | 413 | `TOO_LARGE` | a body or blob over the limits in section 7.5 |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | wrong `Content-Type`, or a `Content-Encoding` other than identity |
@@ -554,7 +560,9 @@ Ferrybox-Blob-Size: 1142469
 - `Content-Type`: `application/zstd` or `application/octet-stream` (for which `Content-Length` MUST equal
   `Ferrybox-Blob-Size`). `Content-Length` is required; chunked transfer encoding is refused with 411.
 - **201 Created**: verified and stored. **200 OK**: it was already stored; the daemon MAY answer before reading the
-  whole body and close the connection. Both carry `Ferrybox-Digest` and mean the same thing to a client: stored.
+  whole body and close the connection (ferrybox reads it anyway, since `fetch` reports such an answer as a network
+  error). Both carry `Ferrybox-Digest` and mean the same thing to a client: stored. Ask `blobs/missing` first to
+  avoid sending blobs the daemon has.
 - An upload is atomic: on any error, or if the connection drops, nothing is stored and the whole blob is sent again.
 - Errors: 400 `DIGEST_INVALID`, `SIZE_INVALID`, `BLOB_ENCODING_INVALID`; 411; 413 `TOO_LARGE`; 415; 401; 403; 429; 507.
 
@@ -881,17 +889,27 @@ asks `blobs/missing` before reusing an entry.
 ## 12. Daemon store (informative)
 
 So that a snapshot can be restored without ferrybox (plan, section 2: no lock-in), the daemon keeps plain files in
-its workspace:
+its workspace (`internal/sync/store`):
 
 ```
 <workspace>/sync/tenants/<tenant>/
-  blobs/sha256/<first 2 hex>/<64 hex>.zst          every blob, zstd
-  jobs/<job>/snapshots/<tag>.json                  the signed commit response
-  jobs/<job>/latest                                the tag `latest` points to
+  blobs/sha256/<first 2 hex>/<64 hex>.zst          every blob, zstd (the client's frames when it sent zstd)
+  jobs/<job>/snapshots/<tag>.json                  the signed commit response, as sent at commit
+  jobs/<job>/latest                                the tag `latest` points to, and a line feed
+  tmp/                                             uploads being verified
 ```
 
-With `zstd -d` and a short script, a manifest and its blobs give back every file. The metadata database (tenants,
-tokens, schedules, retention) only indexes these files. M3 may refine this layout.
+With `zstd -d` and a short script, a manifest and its blobs give back every file. A `<tag>.json` keeps the signatures
+of the keys the daemon held at commit; after a key is deleted, `GET` the snapshot for one signed with today's keys.
+
+The metadata database (domain `sync`: tenants, token hashes, jobs, snapshots, blob leases, receipt keys) indexes these
+files. A blob or snapshot exists for the protocol once its row does, and a row is written only after its file is
+durable; a commit's row is written with `synchronous=FULL`, so a 201 survives a power cut. Receipt keys live in the
+secret store (`sync.receipt.<16 hex>`, the 32-byte Ed25519 seed); the database lists which are active or retired.
+
+Retention (plan 6.4) runs once a day: a job keeps every snapshot from the last `keep_days` (30) days and at least its
+`keep_last` (7) newest, and never its newest. The sweep that follows deletes blobs no remaining snapshot uses whose
+lease (section 7.12) has run out; if any manifest of a tenant cannot be read, that tenant is not swept at all.
 
 ## 13. Security
 
@@ -921,6 +939,15 @@ tokens, schedules, retention) only indexes these files. M3 may refine this layou
 
 Protocol 1 has no released implementation yet, so these revisions changed it in place, without a version bump. Once a
 daemon or client is released, changes follow section 10.
+
+**Revision 3** (2026-12-18, T-18 and T-19, the daemon's side):
+
+- **Tags** (section 6): two tags of one job may not differ only in case; such a commit gets 409 `TAG_EXISTS` with
+  `detail.tag`.
+- **Errors** (section 7.4): `NOT_FOUND` (404) and `METHOD_NOT_ALLOWED` (405) for unknown endpoints and methods, so
+  every 4xx has a JSON body.
+- **Daemon store** (section 12): the layout as built, with `tmp/`, what `<tag>.json` holds, and retention.
+- Nothing a client sends or verifies changed otherwise; the vectors are unchanged.
 
 **Revision 2** (2026-12-18, T-09, from the review of T-08 in `.hq/docs/reviews/T-08.md`):
 
@@ -1031,7 +1058,8 @@ Choices the client must follow to interoperate with the daemon:
    file or symlink entry.
 7. Leave out `mode` and `mtime` for stream sources (never write `""`); always write `size` and `blobs` (even `[]`) on
    files, and `entries` (even `[]`).
-8. Commit with the time tag; on `TAG_EXISTS` append `.1`, `.2`, …
+8. Commit with the time tag; on `TAG_EXISTS` append `.1`, `.2`, … (this also covers a tag that differs from an
+   existing one only in case).
 9. Verify receipts as section 8.2 says: canonical body, every field, the tenant, job, tag and manifest you committed,
    `protocol` 1, and a good signature by a trusted key; only then clear the outbox. Trust a list of keys (section 8.3).
 10. Write every blob to the outbox before sending it, and keep the outbox layout and lock of section 11, so the

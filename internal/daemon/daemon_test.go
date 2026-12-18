@@ -185,6 +185,9 @@ func TestLoadConfig(t *testing.T) {
 		`{"allowed_hosts": ["*.localhost"]}`:                                            "allowed_hosts",
 		`{"allowed_hosts": ["ferrybox.localhost:443"]}`:                                 "allowed_hosts",
 		`{"allowed_hosts": ["http://x"]}`:                                               "allowed_hosts",
+		`{"push_addr": "0.0.0.0:7320"}`:                                                 "",
+		`{"push_addr": "7320"}`:                                                         "push_addr",
+		`{"push_addr": "127.0.0.1:"}`:                                                   "push_addr",
 		`{"htp_addr": "127.0.0.1:1"}`:                                                   "unknown field",
 		`{`:                                                                             "unexpected EOF",
 	} {
@@ -195,7 +198,7 @@ func TestLoadConfig(t *testing.T) {
 		}
 	}
 	os.WriteFile(path, []byte(`{"log_level": "debug"}`), 0o600)
-	if cfg, _ := LoadConfig(path); cfg.HTTPAddr != DefaultHTTPAddr || cfg.LogLevel != "debug" {
+	if cfg, _ := LoadConfig(path); cfg.HTTPAddr != DefaultHTTPAddr || cfg.LogLevel != "debug" || cfg.PushAddr != DefaultPushAddr {
 		t.Errorf("partial config = %+v, want defaults for missing fields", cfg)
 	}
 }

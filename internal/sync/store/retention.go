@@ -1,0 +1,246 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/Phuzle/ferrybox/internal/sync/protocol"
+)
+
+// tmpMaxAge is how old a file in a tenant's tmp folder must be before a
+// sweep deletes it: an upload left by a crash.
+const tmpMaxAge = 24 * time.Hour
+
+// SetRetention sets how long a job keeps its snapshots: every snapshot newer
+// than keepDays days, and at least the keepLast newest (plan 6.4). The newest
+// snapshot is always kept.
+func (s *Store) SetRetention(ctx context.Context, tenant, job string, keepDays, keepLast int) error {
+	if keepDays < 0 || keepLast < 1 {
+		return errors.New("keep_days must be 0 or more and keep_last 1 or more")
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE sync_jobs SET keep_days = ?, keep_last = ? WHERE tenant = ? AND name = ?`,
+		keepDays, keepLast, tenant, job)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errorf(http.StatusNotFound, "JOB_UNKNOWN", "tenant %s has no job %s", tenant, job)
+	}
+	return nil
+}
+
+// Prune deletes the snapshots retention no longer keeps, and returns how many
+// it deleted. Blobs are left to Sweep.
+func (s *Store) Prune(ctx context.Context) (int, error) {
+	type job struct {
+		tenant, name       string
+		keepDays, keepLast int
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT tenant, name, keep_days, keep_last FROM sync_jobs ORDER BY tenant, name`)
+	if err != nil {
+		return 0, err
+	}
+	var jobs []job
+	for rows.Next() {
+		var j job
+		if err := rows.Scan(&j.tenant, &j.name, &j.keepDays, &j.keepLast); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		jobs = append(jobs, j)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	deleted := 0
+	for _, j := range jobs {
+		n, err := s.pruneJob(ctx, j.tenant, j.name, j.keepDays, j.keepLast)
+		deleted += n
+		if err != nil {
+			return deleted, fmt.Errorf("prune %s/%s: %w", j.tenant, j.name, err)
+		}
+	}
+	return deleted, nil
+}
+
+func (s *Store) pruneJob(ctx context.Context, tenant, job string, keepDays, keepLast int) (int, error) {
+	jl := s.jobLock(tenant, job)
+	jl.Lock()
+	defer jl.Unlock()
+	tl := s.tenantLock(tenant)
+	tl.Lock()
+	defer tl.Unlock()
+
+	cutoff := s.now().Add(-time.Duration(keepDays) * 24 * time.Hour).UnixNano()
+	rows, err := s.db.QueryContext(ctx, `SELECT tag, committed_ns FROM sync_snapshots WHERE tenant = ? AND job = ?
+		ORDER BY committed_ns DESC, tag DESC`, tenant, job)
+	if err != nil {
+		return 0, err
+	}
+	var drop []string
+	for i := 0; rows.Next(); i++ {
+		var tag string
+		var ns int64
+		if err := rows.Scan(&tag, &ns); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		// The newest is never dropped, whatever keep_last says.
+		if i >= max(keepLast, 1) && ns < cutoff {
+			drop = append(drop, tag)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	for i, tag := range drop {
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM sync_snapshots WHERE tenant = ? AND job = ? AND tag = ?`,
+			tenant, job, tag); err != nil {
+			return i, err
+		}
+		p := filepath.Join(s.jobDir(tenant, job), "snapshots", tag+".json")
+		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			s.log.Warn("sync: could not delete a pruned snapshot's file", "path", p, "err", err)
+		}
+		s.log.Info("sync: snapshot pruned", "tenant", tenant, "job", job, "tag", tag)
+	}
+	return len(drop), nil
+}
+
+// SweepStats says what a sweep deleted.
+type SweepStats struct {
+	Blobs int   `json:"blobs"`
+	Bytes int64 `json:"bytes"`
+	// Skipped lists tenants not swept because a manifest could not be read.
+	Skipped []string `json:"skipped,omitempty"`
+}
+
+// Sweep deletes blobs that no snapshot uses and whose lease (Lease) has run
+// out. A tenant with a manifest that cannot be read is skipped whole, so a
+// damaged manifest never costs the blobs it names.
+func (s *Store) Sweep(ctx context.Context) (SweepStats, error) {
+	var st SweepStats
+	rows, err := s.db.QueryContext(ctx, `SELECT name FROM sync_tenants ORDER BY name`)
+	if err != nil {
+		return st, err
+	}
+	var tenants []string
+	for rows.Next() {
+		var t string
+		if err := rows.Scan(&t); err != nil {
+			rows.Close()
+			return st, err
+		}
+		tenants = append(tenants, t)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return st, err
+	}
+	for _, t := range tenants {
+		if err := s.sweepTenant(ctx, t, &st); err != nil {
+			return st, fmt.Errorf("sweep %s: %w", t, err)
+		}
+	}
+	return st, nil
+}
+
+func (s *Store) sweepTenant(ctx context.Context, tenant string, st *SweepStats) error {
+	tl := s.tenantLock(tenant)
+	tl.Lock()
+	defer tl.Unlock()
+	now := s.now()
+	removeStaleTemps(s.tmpDir(tenant), now, tmpMaxAge)
+
+	type cand struct {
+		digest string
+		stored int64
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT digest, stored_size FROM sync_blobs WHERE tenant = ? AND seen < ?`,
+		tenant, now.Add(-Lease).Unix())
+	if err != nil {
+		return err
+	}
+	var cands []cand
+	for rows.Next() {
+		var c cand
+		if err := rows.Scan(&c.digest, &c.stored); err != nil {
+			rows.Close()
+			return err
+		}
+		cands = append(cands, c)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil || len(cands) == 0 {
+		return err
+	}
+
+	used, err := s.referenced(ctx, tenant)
+	if err != nil {
+		s.log.Error("sync: sweep skipped a tenant: a manifest cannot be read", "tenant", tenant, "err", err)
+		st.Skipped = append(st.Skipped, tenant)
+		return nil
+	}
+	for _, c := range cands {
+		if used[c.digest] {
+			continue
+		}
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM sync_blobs WHERE tenant = ? AND digest = ?`, tenant, c.digest); err != nil {
+			return err
+		}
+		if err := os.Remove(s.blobPath(tenant, c.digest)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			s.log.Warn("sync: could not delete a swept blob's file", "tenant", tenant, "digest", c.digest, "err", err)
+		}
+		st.Blobs++
+		st.Bytes += c.stored
+	}
+	return nil
+}
+
+// referenced returns every blob the tenant's snapshots use, manifests
+// included. Called with the tenant's lock held.
+func (s *Store) referenced(ctx context.Context, tenant string) (map[string]bool, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT manifest FROM sync_snapshots WHERE tenant = ?`, tenant)
+	if err != nil {
+		return nil, err
+	}
+	var manifests []string
+	for rows.Next() {
+		var m string
+		if err := rows.Scan(&m); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		manifests = append(manifests, m)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	used := map[string]bool{}
+	for _, d := range manifests {
+		used[d] = true
+		data, err := s.readBlob(ctx, tenant, d)
+		if err != nil {
+			return nil, err
+		}
+		m, err := protocol.ParseManifest(data)
+		if err != nil {
+			return nil, fmt.Errorf("manifest %s: %w", d, err)
+		}
+		for _, e := range m.Entries {
+			for _, b := range e.Blobs {
+				used[b.Digest] = true
+			}
+		}
+	}
+	return used, nil
+}
