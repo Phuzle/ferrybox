@@ -1,0 +1,153 @@
+package store_test
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+
+	"github.com/Phuzle/ferrybox/internal/keys/store"
+	"github.com/Phuzle/ferrybox/internal/keys/store/storetest"
+)
+
+func TestFile(t *testing.T) {
+	storetest.Run(t, func(t *testing.T) store.Store {
+		s, err := store.NewFile(filepath.Join(t.TempDir(), "secrets"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	})
+}
+
+func TestFilePermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix permissions")
+	}
+	dir := filepath.Join(t.TempDir(), "secrets")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.NewFile(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Put("k", []byte("v")); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]os.FileMode{dir: 0o700, filepath.Join(dir, "k"): 0o600} {
+		fi, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := fi.Mode().Perm(); got != want {
+			t.Errorf("%s has mode %o, want %o", path, got, want)
+		}
+	}
+	// Leftovers and foreign files are not ids.
+	for _, name := range []string{".tmp-123", "README.md"} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ids, _ := s.List(); len(ids) != 1 || ids[0] != "k" {
+		t.Errorf("List = %q, want [k]", ids)
+	}
+	if s.Encrypted() || s.Backend() != "file" {
+		t.Error("the file backend must say it is not encrypted")
+	}
+}
+
+func TestFileNotAFolder(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(f, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.NewFile(f); err == nil {
+		t.Error("NewFile accepted a regular file")
+	}
+	if _, err := store.NewFile(""); err == nil {
+		t.Error("NewFile accepted an empty path")
+	}
+}
+
+// TestKeychain runs the shared suite against the real login keychain, under a
+// throwaway service name, and deletes its items afterwards. It runs on macOS
+// only; FERRYBOX_SKIP_KEYCHAIN_TESTS=1 skips it there too.
+func TestKeychain(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("the Keychain backend is macOS only")
+	}
+	if os.Getenv("FERRYBOX_SKIP_KEYCHAIN_TESTS") == "1" {
+		t.Skip("FERRYBOX_SKIP_KEYCHAIN_TESTS=1")
+	}
+	storetest.Run(t, func(t *testing.T) store.Store {
+		var r [8]byte
+		_, _ = rand.Read(r[:])
+		service := store.Service + ".test." + hex.EncodeToString(r[:])
+		s, err := store.NewKeychain(service)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// A locked keychain with no way to prompt (CI, ssh) cannot be tested.
+		if err := s.Put("probe", []byte("x")); errors.Is(err, store.ErrUnavailable) || errors.Is(err, store.ErrDenied) {
+			t.Skipf("no usable keychain here: %v", err)
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Delete("probe"); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			ids, err := s.List()
+			if err != nil {
+				t.Errorf("cleanup: %v", err)
+			}
+			for _, id := range ids {
+				if err := s.Delete(id); err != nil {
+					t.Errorf("cleanup: %v", err)
+				}
+			}
+		})
+		return s
+	})
+}
+
+func TestWarning(t *testing.T) {
+	if w := store.Warning(store.NewMemory()); w != "" {
+		t.Errorf("Warning(memory) = %q, want none", w)
+	}
+	f, err := store.NewFile(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := store.Warning(f); w == "" {
+		t.Error("Warning(file) is empty")
+	}
+}
+
+func TestOpen(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "secrets")
+	s, err := store.Open(store.Options{Backend: "file", Dir: dir})
+	if err != nil || s.Backend() != "file" {
+		t.Fatalf("Open(file) = %v, %v", s, err)
+	}
+	if _, err := store.Open(store.Options{Backend: "vault"}); err == nil {
+		t.Error("Open accepted an unknown backend")
+	}
+	def, err := store.Open(store.Options{Dir: dir, Service: store.Service + ".test.open"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[bool]string{true: "keychain", false: "file"}[runtime.GOOS == "darwin"]; def.Backend() != want {
+		t.Errorf("default backend %q, want %q", def.Backend(), want)
+	}
+	if runtime.GOOS != "darwin" {
+		if _, err := store.Open(store.Options{Backend: "keychain"}); !errors.Is(err, store.ErrUnavailable) {
+			t.Errorf("Open(keychain) off macOS = %v, want ErrUnavailable", err)
+		}
+	}
+}
