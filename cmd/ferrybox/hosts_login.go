@@ -6,10 +6,14 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
 	"github.com/Phuzle/ferrybox/internal/daemon"
+	"github.com/Phuzle/ferrybox/internal/keys"
 	"github.com/Phuzle/ferrybox/internal/sshm"
 )
 
@@ -253,4 +257,127 @@ func hostsKeepAlive(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "Keep-alive %s for %s\n", state, strings.Join(names, ", "))
 	return exitOK
+}
+
+// migrateLegacyKeyRefs moves IdentityFile lines in ferrybox's file from
+// T-14's ~/.ssh/ferrybox/keys/<name>.pub, which every workspace shared (so
+// key "Work" could overwrite "work.pub" on a case-insensitive disk), to
+// ~/.ssh/ferrybox/pubkeys/<id>.pub. The key is the one named so in this
+// workspace; if it is not here, the key the old file holds. Old files are
+// left alone (file keys keep their own <name>.pub there). It says on stderr
+// what it changed, loudly when the old file held another key.
+func migrateLegacyKeyRefs(ctx context.Context, ws daemon.Workspace, stderr io.Writer) error {
+	home, err := sshHome()
+	if err != nil {
+		return err
+	}
+	c, err := loadSSH()
+	if err != nil || c.Ferrybox == nil {
+		return err
+	}
+	type ref struct{ host, name string }
+	var refs []ref
+	for _, b := range c.Ferrybox.Blocks() {
+		if b.Kind != sshm.HostBlock || len(b.Args) != 1 {
+			continue
+		}
+		for _, e := range b.Entries {
+			if e.Key == "identityfile" && len(e.Args) == 1 {
+				if name, ok := keys.IsLegacyPublicRef(home, strings.ReplaceAll(e.Args[0], "%%", "%")); ok {
+					refs = append(refs, ref{b.Args[0], name})
+				}
+			}
+		}
+	}
+	if len(refs) == 0 {
+		return nil
+	}
+	d, err := openWorkspaceDB(ctx, ws)
+	if err != nil {
+		return err
+	}
+	var repo keys.Repo = keys.NewMemRepo()
+	if d != nil {
+		defer d.Close()
+		repo = keys.NewSQLRepo(d.DB)
+	}
+	all, err := repo.List()
+	if err != nil {
+		return err
+	}
+	newPath := map[string]string{} // legacy name -> new file
+	for _, r := range refs {
+		if _, done := newPath[r.name]; done {
+			continue
+		}
+		oldFile := filepath.Join(keys.LegacyPublicDir(home), r.name+".pub")
+		oldLine, _ := os.ReadFile(oldFile)
+		var k keys.Key
+		found := false
+		for _, kk := range all {
+			if kk.Name == r.name {
+				k, found = kk, true
+			}
+		}
+		if !found {
+			line := strings.TrimSpace(string(oldLine))
+			if line == "" {
+				fmt.Fprintf(stderr, "ferrybox: %s uses %s, which is gone and names no key in %s; fix it with: ferrybox hosts edit %s -key <key>\n", r.host, oldFile, ws.Dir, r.host)
+				continue
+			}
+			k = keys.Key{Name: r.name, Location: keys.InStore, PublicKey: line}
+		}
+		p, err := keys.IdentityFile(home, k)
+		if err != nil {
+			return err
+		}
+		if found && len(oldLine) > 0 && !samePublicKey(string(oldLine), k.PublicKey) {
+			fmt.Fprintf(stderr, "ferrybox: WARNING: %s held another key than %q of %s (a key of that name from another workspace, or in another case). Hosts that used it now use %s (%s).\n",
+				oldFile, r.name, ws.Dir, k.Fingerprint, p)
+		}
+		newPath[r.name] = p
+	}
+	f := c.Ferrybox
+	changed := map[string]bool{}
+	for _, r := range refs {
+		if changed[r.host] {
+			continue
+		}
+		opts, err := f.HostOptions(r.host)
+		if err != nil {
+			return err
+		}
+		var ids []sshm.Option
+		for _, o := range opts {
+			if !strings.EqualFold(o.Keyword, "IdentityFile") {
+				continue
+			}
+			if name, ok := keys.IsLegacyPublicRef(home, strings.ReplaceAll(strings.Join(o.Args, " "), "%%", "%")); ok && newPath[name] != "" {
+				o = sshm.Option{Keyword: "IdentityFile", Args: []string{sshm.EscapePercent(newPath[name])}}
+			}
+			ids = append(ids, o)
+		}
+		if f, err = f.SetHost(r.host, ids, nil); err != nil {
+			return err
+		}
+		changed[r.host] = true
+	}
+	if err := c.SaveFerrybox(f); err != nil {
+		return err
+	}
+	var hosts []string
+	for h := range changed {
+		hosts = append(hosts, h)
+	}
+	slices.Sort(hosts)
+	fmt.Fprintf(stderr, "ferrybox: moved the key files of %s to %s\n", strings.Join(hosts, ", "), keys.PublicDir(home))
+	return nil
+}
+
+// samePublicKey reports whether two authorized_keys lines hold one key
+// (comments aside).
+func samePublicKey(a, b string) bool {
+	fa := strings.Fields(a)
+	fb := strings.Fields(b)
+	return len(fa) >= 2 && len(fb) >= 2 && fa[0] == fb[0] && fa[1] == fb[1]
 }

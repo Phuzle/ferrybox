@@ -243,6 +243,32 @@ func TestRemoteScriptReview(t *testing.T) {
 			}
 			noTemp(t, home)
 
+			// T-28: a cert-authority line with our key trusts certificates it
+			// signed; it is not our login key. Install adds the key, uninstall
+			// leaves the CA lines. An option value that only says
+			// cert-authority does not make a line one.
+			home = t.TempDir()
+			ca := `cert-authority,principals="a,b" ` + typ + " " + blob + " ca\n" +
+				`no-pty,CERT-AUTHORITY ` + typ + " " + blob + " ca2\n"
+			write(t, home, ca)
+			if out, code := runScript(t, sh, home, "install", key+"\n"); code != 0 || !strings.Contains(out, "ferrybox:added") {
+				t.Errorf("cert-authority: install %d %q", code, out)
+			}
+			if out, code := runScript(t, sh, home, "uninstall", key+"\n"); code != 0 || !strings.Contains(out, "ferrybox:removed") {
+				t.Errorf("cert-authority: uninstall %d %q", code, out)
+			}
+			if got := readAuth(t, home); got != ca {
+				t.Errorf("cert-authority: file %q\nwant %q", got, ca)
+			}
+			home = t.TempDir()
+			write(t, home, `command="x cert-authority",environment="A=cert-authority" `+typ+" "+blob+"\n"+other+"\n")
+			if out, code := runScript(t, sh, home, "uninstall", key+"\n"); code != 0 || !strings.Contains(out, "ferrybox:removed") {
+				t.Errorf("quoted cert-authority: %d %q", code, out)
+			}
+			if got := readAuth(t, home); got != other+"\n" {
+				t.Errorf("quoted cert-authority: file %q", got)
+			}
+
 			// A symlinked authorized_keys is not replaced by uninstall.
 			home = t.TempDir()
 			os.MkdirAll(filepath.Join(home, ".ssh"), 0o700)

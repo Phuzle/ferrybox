@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/Phuzle/ferrybox/internal/remotesh"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,16 +45,17 @@ func ParseTerminal(s string) (Terminal, error) {
 
 // CommandLine writes argv as a line for an interactive shell (zsh, bash,
 // fish, sh), each word quoted by ShellQuote. A word with ! (history
-// expansion in an interactive bash or csh), a control character, or a
-// line starting with - is refused.
+// expansion in an interactive bash or csh), \ (fish reads \\ and \' inside
+// single quotes), a control character, or a line starting with - is
+// refused.
 func CommandLine(argv []string) (string, error) {
 	if len(argv) == 0 || strings.HasPrefix(argv[0], "-") {
 		return "", fmt.Errorf("bad command %q", argv)
 	}
 	words := make([]string, len(argv))
 	for i, a := range argv {
-		if strings.Contains(a, "!") || hasControl(a) {
-			return "", fmt.Errorf("%q cannot be typed into a terminal safely (it has ! or a control character)", a)
+		if strings.ContainsAny(a, `!\`) || hasControl(a) {
+			return "", fmt.Errorf(`%q cannot be typed into a terminal safely (it has !, \ or a control character)`, a)
 		}
 		words[i] = ShellQuote(a)
 	}
@@ -105,7 +107,8 @@ func osascript(lines []string, arg string) []string {
 // user's home folder (for Warp's launch configurations); name is a label
 // for the window (the host). Terminal and iTerm2 type the command into a new
 // window's shell, so the window stays open after ssh ends; Ghostty runs it
-// directly and waits for a key after it ends; Warp opens a launch
+// (from a script file ferrybox writes in ~/.ssh/ferrybox/launch) and waits
+// for a key after it ends; Warp opens a launch
 // configuration that ferrybox writes in ~/.warp/launch_configurations.
 func OpenIn(t Terminal, argv []string, home, name string) (Launch, error) {
 	line, err := CommandLine(argv)
@@ -118,7 +121,17 @@ func OpenIn(t Terminal, argv []string, home, name string) (Launch, error) {
 	case ITerm2:
 		return Launch{Argv: osascript(itermScript, line)}, nil
 	case Ghostty:
-		return Launch{Argv: append([]string{"open", "-na", "Ghostty", "--args", "--wait-after-command=true", "-e"}, argv...)}, nil
+		// Ghostty before 1.2 joins -e's words with spaces and hands them
+		// to a shell, later ones run them as they are: a script file that
+		// /bin/sh reads runs the same in both.
+		path := filepath.Join(home, ".ssh", "ferrybox", "launch", "ghostty-"+safeFileName(name)+".sh")
+		if remotesh.Quote(path) != path {
+			return Launch{}, fmt.Errorf("%s has characters Ghostty's -e cannot take; use -in terminal", path)
+		}
+		return Launch{
+			Argv: []string{"open", "-na", "Ghostty", "--args", "--wait-after-command=true", "-e", "/bin/sh", path},
+			File: path, Data: []byte("# ferrybox: run by Ghostty\nexec " + line + "\n"),
+		}, nil
 	case Warp:
 		file := "ferrybox-" + safeFileName(name) + ".yaml"
 		path := filepath.Join(home, ".warp", "launch_configurations", file)

@@ -53,15 +53,29 @@ function skipopts(l,   i, c, q) {
 	}
 	return substr(l, i)
 }
-function ours(l,   n, f) {
+function isca(o,   i, c, q, w) {
+	q = 0; w = ""
+	for (i = 1; i <= length(o) + 1; i++) {
+		c = i <= length(o) ? substr(o, i, 1) : ","
+		if (q && c == "\\") { w = w c substr(o, i + 1, 1); i++; continue }
+		if (c == "\"") q = !q
+		if (!q && c == ",") {
+			if (tolower(w) == "cert-authority") return 1
+			w = ""
+		} else w = w c
+	}
+	return 0
+}
+function ours(l,   n, f, r) {
 	sub(/\r$/, "", l)
 	sub(/^[ \t]+/, "", l)
 	if (l == "" || substr(l, 1, 1) == "#") return 0
 	n = split(l, f, /[ \t]+/)
 	if (n >= 2 && f[1] == t && f[2] == b) return 1
-	l = skipopts(l)
-	sub(/^[ \t]+/, "", l)
-	n = split(l, f, /[ \t]+/)
+	r = skipopts(l)
+	if (isca(substr(l, 1, length(l) - length(r)))) return 0
+	sub(/^[ \t]+/, "", r)
+	n = split(r, f, /[ \t]+/)
 	return n >= 2 && f[1] == t && f[2] == b
 }
 function iskey(l) {

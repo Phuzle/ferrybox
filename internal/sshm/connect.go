@@ -229,10 +229,13 @@ func (f *File) KeepAlive(name string) bool {
 	return got["serveraliveinterval"] == "60" && got["serveralivecountmax"] == "3"
 }
 
-// IdentityOptions make ssh use exactly one key: identityFile (a public key
-// file is enough when the agent holds the private half), offered from the
-// agent at agentSock. Unlike IdentityAgent, IdentityFile is expanded by
-// ssh for % tokens too, so both are escaped.
+// IdentityOptions make ssh offer identityFile's key (a public key file is
+// enough when the agent holds the private half) from the agent at
+// agentSock, and with IdentitiesOnly no other key the agent holds. ssh adds
+// IdentityFile up, so on the command line (first) these come before, but do
+// not remove, IdentityFile lines the user's config has for the host; ssh
+// offers those after this key. Unlike IdentityAgent, IdentityFile is
+// expanded by ssh for % tokens too, so both are escaped.
 func IdentityOptions(identityFile, agentSock string) ([]Option, error) {
 	if hasControl(identityFile) || strings.Contains(identityFile, "${") {
 		return nil, fmt.Errorf("identity file %q cannot be written in ssh_config (a control character or ${)", identityFile)

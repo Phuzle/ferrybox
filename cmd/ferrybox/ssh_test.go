@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"slices"
@@ -8,8 +10,10 @@ import (
 	"testing"
 
 	"github.com/Phuzle/ferrybox/internal/daemon"
+	"github.com/Phuzle/ferrybox/internal/keys"
 	"github.com/Phuzle/ferrybox/internal/remotesh"
 	"github.com/Phuzle/ferrybox/internal/sshm"
+	"golang.org/x/crypto/ssh"
 )
 
 // sshEnv is keysEnv plus fakes for exec and the terminal launcher: nothing
@@ -85,7 +89,7 @@ func TestSSHKeyByName(t *testing.T) {
 	if code != exitOK {
 		t.Fatalf("ssh -key: %d %s", code, errOut)
 	}
-	pub := filepath.Join(home, ".ssh", "ferrybox", "keys", "laptop.pub")
+	pub := pubPath(home, pubLine)
 	want := []string{"ssh", "-o", "IdentityFile " + pub, "-o", "IdentitiesOnly yes", "-o", "IdentityAgent " + filepath.Join(ws, "agent.sock"), "--", "web"}
 	if !slices.Equal(*execd, want) {
 		t.Errorf("got  %q\nwant %q", *execd, want)
@@ -160,9 +164,13 @@ func TestSSHOpenInTerminal(t *testing.T) {
 
 	// -in picks the app; flags are passed on.
 	mustRun(t, "ssh", "-in", "ghostty", "-keepalive", "-workspace", ws, "web")
-	want := []string{"open", "-na", "Ghostty", "--args", "--wait-after-command=true", "-e", exe, "ssh", "-workspace", ws, "-keepalive", "--", "web"}
+	script := filepath.Join(home, ".ssh", "ferrybox", "launch", "ghostty-web.sh")
+	want := []string{"open", "-na", "Ghostty", "--args", "--wait-after-command=true", "-e", "/bin/sh", script}
 	if !slices.Equal(*launched, want) {
 		t.Errorf("Ghostty:\ngot  %q\nwant %q", *launched, want)
+	}
+	if got, line := readFile(t, script), "exec "+sshm.ShellQuote(exe)+" ssh -workspace "+sshm.ShellQuote(ws)+" -keepalive -- web\n"; !strings.HasSuffix(got, line) {
+		t.Errorf("Ghostty script %q, want it to end %q", got, line)
 	}
 
 	// The setting in config.json.
@@ -248,7 +256,7 @@ func TestHostsKeepAliveAndKey(t *testing.T) {
 	// -key on add and edit.
 	mustRun(t, "keys", "new", "laptop")
 	mustRun(t, "hosts", "add", "api", "-hostname", "10.0.0.3", "-key", "laptop")
-	pub := filepath.Join(home, ".ssh", "ferrybox", "keys", "laptop.pub")
+	pub := pubPath(home, strings.TrimSpace(mustRun(t, "keys", "pub", "laptop")))
 	opts := hostOptions(t, p, "api")
 	for _, want := range []string{"IdentityFile " + pub, "IdentitiesOnly yes", "IdentityAgent " + filepath.Join(ws, "agent.sock")} {
 		if !slices.Contains(opts, want) {
@@ -297,4 +305,91 @@ func hostOptions(t *testing.T, p sshm.Paths, name string) []string {
 		out = append(out, o.String())
 	}
 	return out
+}
+
+// pubPath is where IdentityFile writes the key in an authorized_keys line:
+// ~/.ssh/ferrybox/pubkeys/<id>.pub.
+func pubPath(home, line string) string {
+	pub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(line))
+	if err != nil {
+		panic(err)
+	}
+	sum := sha256.Sum256(pub.Marshal())
+	return filepath.Join(home, ".ssh", "ferrybox", "pubkeys", hex.EncodeToString(sum[:6])+".pub")
+}
+
+// T-28: two workspaces with keys "Work" and "work" (one file on a
+// case-insensitive disk under T-14's naming) each keep logging in with
+// their own key.
+func TestSSHKeyFilesPerKey(t *testing.T) {
+	home, ws1, execd, _ := sshEnv(t)
+	mustRun(t, "keys", "new", "work")
+	line1 := strings.TrimSpace(mustRun(t, "keys", "pub", "work"))
+	ws2 := filepath.Join(home, "ws2")
+	mustRun(t, "keys", "-workspace", ws2, "new", "Work")
+	line2 := strings.TrimSpace(mustRun(t, "keys", "-workspace", ws2, "pub", "Work"))
+
+	mustRun(t, "ssh", "-workspace", ws1, "-key", "work", "web")
+	first := slices.Clone(*execd)
+	mustRun(t, "ssh", "-workspace", ws2, "-key", "Work", "web")
+	mustRun(t, "ssh", "-workspace", ws1, "-key", "work", "web")
+	if !slices.Equal(first, *execd) {
+		t.Errorf("ws1's argv changed after ws2 used its key:\n%q\n%q", first, *execd)
+	}
+	for _, line := range []string{line1, line2} {
+		if got := readFile(t, pubPath(home, line)); got != line+"\n" {
+			t.Errorf("%s holds %q, want %q", pubPath(home, line), got, line)
+		}
+	}
+
+	// A file that holds another key than its name says is never replaced.
+	os.WriteFile(pubPath(home, line1), []byte(line2+"\n"), 0o600)
+	if code, _, errOut := runCLI("ssh", "-workspace", ws1, "-key", "work", "web"); code != exitError || !strings.Contains(errOut, "different key") {
+		t.Errorf("mismatched file: %d %q", code, errOut)
+	}
+	if got := readFile(t, pubPath(home, line1)); got != line2+"\n" {
+		t.Errorf("mismatched file was replaced: %q", got)
+	}
+}
+
+// T-28: hosts saved by T-14 with -key point at ~/.ssh/ferrybox/keys/<name>.pub;
+// any hosts or ssh command moves them to pubkeys/<id>.pub, by the key of that
+// name in this workspace, and says so (loudly if the old file held another key).
+func TestMigrateLegacyKeyRefs(t *testing.T) {
+	home, _, _, _ := sshEnv(t)
+	p := sshm.Paths{Home: home}
+	mustRun(t, "keys", "new", "work")
+	mine := strings.TrimSpace(mustRun(t, "keys", "pub", "work"))
+	g, _ := keys.Generate(nil, keys.Ed25519, 0, "", nil)
+	other := keys.AuthorizedLine(g.Pub, "other workspace")
+	g2, _ := keys.Generate(nil, keys.Ed25519, 0, "", nil)
+	stranger := keys.AuthorizedLine(g2.Pub, "elsewhere")
+
+	legacy := filepath.Join(home, ".ssh", "ferrybox", "keys")
+	os.MkdirAll(legacy, 0o700)
+	os.WriteFile(filepath.Join(legacy, "work.pub"), []byte(other+"\n"), 0o600) // overwritten by another workspace's "Work"
+	os.WriteFile(filepath.Join(legacy, "gone.pub"), []byte(stranger+"\n"), 0o600)
+	os.MkdirAll(filepath.Dir(p.FerryboxConfig()), 0o700)
+	os.WriteFile(p.FerryboxConfig(), []byte("Host web\n    HostName 10.0.0.1\n    IdentityFile "+filepath.Join(legacy, "work.pub")+
+		"\n    IdentitiesOnly yes\n\nHost db\n    IdentityFile ~/.ssh/id_ed25519\n    IdentityFile "+filepath.Join(legacy, "gone.pub")+"\n"), 0o600)
+
+	code, _, errOut := runCLI("hosts", "ls")
+	if code != exitOK {
+		t.Fatalf("hosts ls: %d %s", code, errOut)
+	}
+	if !strings.Contains(errOut, "WARNING") || !strings.Contains(errOut, "moved the key files of db, web") {
+		t.Errorf("stderr: %q", errOut)
+	}
+	cfg := readFile(t, p.FerryboxConfig())
+	want := "Host web\n    HostName 10.0.0.1\n    IdentityFile " + pubPath(home, mine) + "\n    IdentitiesOnly yes\n\nHost db\n    IdentityFile ~/.ssh/id_ed25519\n    IdentityFile " + pubPath(home, stranger) + "\n"
+	if cfg != want {
+		t.Errorf("config:\n%s\nwant:\n%s", cfg, want)
+	}
+	if readFile(t, filepath.Join(legacy, "work.pub")) != other+"\n" {
+		t.Error("the old file was changed")
+	}
+	// Done once: nothing more to say.
+	if _, _, errOut := runCLI("hosts", "ls"); strings.Contains(errOut, "moved") {
+		t.Errorf("migrated twice: %q", errOut)
+	}
 }

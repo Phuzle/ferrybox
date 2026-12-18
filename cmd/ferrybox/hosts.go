@@ -68,6 +68,11 @@ func runHosts(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	args = fs.Args()
+	if ws, err := daemon.ResolveWorkspace(hostsWorkspace); err == nil {
+		if err := migrateLegacyKeyRefs(context.Background(), ws, stderr); err != nil {
+			fmt.Fprintf(stderr, "ferrybox: moving key files: %v\n", err)
+		}
+	}
 	if len(args) == 0 {
 		return hostsList(nil, stdout, stderr)
 	}

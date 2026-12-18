@@ -38,7 +38,7 @@ var (
 func runSSH(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("ssh", stderr)
 	workspace := fs.String("workspace", "", "workspace `dir` (default $"+daemon.WorkspaceEnv+", else "+daemon.DefaultWorkspace+")")
-	keyRef := fs.String("key", "", "log in with this ferrybox `key` only (by name, ID or fingerprint), through the ferrybox agent")
+	keyRef := fs.String("key", "", "log in with this ferrybox `key` (by name, ID or fingerprint), through the ferrybox agent: it is offered first and no other agent key is; IdentityFile lines of your ssh config for the host still follow it")
 	keepAlive := fs.Bool("keepalive", false, "send a keep-alive every 60s, give up after 3 missed (for this connection)")
 	plain := fs.Bool("plain", false, "skip the host's container and login commands: just ssh")
 	open := fs.Bool("open", false, "open in a new window of your terminal app (the \"terminal\" setting in config.json)")
@@ -70,6 +70,9 @@ func runSSH(args []string, stdout, stderr io.Writer) int {
 	ws, err := daemon.ResolveWorkspace(*workspace)
 	if err != nil {
 		return fail(err)
+	}
+	if err := migrateLegacyKeyRefs(context.Background(), ws, stderr); err != nil {
+		fmt.Fprintf(stderr, "ferrybox: moving key files: %v\n", err)
 	}
 
 	if *open || *in != "" {
@@ -225,9 +228,10 @@ func loadExtras(ctx context.Context, ws daemon.Workspace, conn *sshm.Connect) er
 }
 
 // keyIdentity returns the options that make ssh log in with ferrybox key
-// ref only: IdentityFile (the key's .pub in ~/.ssh/ferrybox/keys, or a
+// ref: IdentityFile (the key's .pub in ~/.ssh/ferrybox/pubkeys, or a
 // security key's handle), IdentitiesOnly yes and, with withAgent, the
-// IdentityAgent line for the workspace's agent.
+// IdentityAgent line for the workspace's agent. See IdentityOptions for
+// what they do not rule out.
 func keyIdentity(ctx context.Context, ws daemon.Workspace, ref string, withAgent bool) ([]sshm.Option, error) {
 	d, err := openWorkspaceDB(ctx, ws)
 	if err != nil {

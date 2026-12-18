@@ -233,7 +233,7 @@ func TestTerminals(t *testing.T) {
 	if line != want {
 		t.Errorf("CommandLine = %s\nwant %s", line, want)
 	}
-	for _, bad := range [][]string{{"-x"}, {"a", "b!c"}, {"a", "b\nc"}, nil} {
+	for _, bad := range [][]string{{"-x"}, {"a", "b!c"}, {"a", "b\nc"}, {"a", `b\\c`}, {"a", `it\'s`}, nil} {
 		if _, err := CommandLine(bad); err == nil {
 			t.Errorf("CommandLine(%q) accepted", bad)
 		}
@@ -260,8 +260,13 @@ func TestTerminals(t *testing.T) {
 		t.Errorf("iTerm2: %q", l.Argv)
 	}
 	l, _ = OpenIn(Ghostty, argv, home, "web")
-	if !slices.Equal(l.Argv, append([]string{"open", "-na", "Ghostty", "--args", "--wait-after-command=true", "-e"}, argv...)) {
-		t.Errorf("Ghostty: %q", l.Argv)
+	gpath := filepath.Join(home, ".ssh", "ferrybox", "launch", "ghostty-web.sh")
+	if !slices.Equal(l.Argv, []string{"open", "-na", "Ghostty", "--args", "--wait-after-command=true", "-e", "/bin/sh", gpath}) ||
+		l.File != gpath || string(l.Data) != "# ferrybox: run by Ghostty\nexec "+want+"\n" {
+		t.Errorf("Ghostty: %q %s %q", l.Argv, l.File, l.Data)
+	}
+	if _, err := OpenIn(Ghostty, argv, "/Users/a b", "web"); err == nil {
+		t.Error("Ghostty with a space in the script path accepted")
 	}
 	l, _ = OpenIn(Warp, argv, home, "../we b")
 	if l.File != filepath.Join(home, ".warp", "launch_configurations", "ferrybox-_we_b.yaml") ||
