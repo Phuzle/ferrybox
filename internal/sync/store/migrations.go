@@ -60,6 +60,20 @@ var migrations = []db.Migration{
 			created_at TEXT NOT NULL
 		) STRICT;
 		CREATE UNIQUE INDEX sync_receipt_keys_one_active ON sync_receipt_keys(status) WHERE status = 'active'`},
+	// A scrub that finds a blob damaged sets bad_at: the blob then counts as
+	// not stored (blobs/missing lists it, a commit needs it again) until an
+	// upload replaces it.
+	{Version: 2, Name: "scrub", SQL: `
+		ALTER TABLE sync_blobs ADD COLUMN bad_at INTEGER;
+		CREATE TABLE sync_scrubs (
+			id          INTEGER PRIMARY KEY,
+			started_at  TEXT NOT NULL,
+			finished_at TEXT,
+			blobs       INTEGER NOT NULL DEFAULT 0,
+			bytes       INTEGER NOT NULL DEFAULT 0,
+			bad         INTEGER NOT NULL DEFAULT 0,
+			error       TEXT
+		) STRICT`},
 }
 
 func init() { db.Register(Domain, migrations...) }

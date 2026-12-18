@@ -225,7 +225,7 @@ func (s *Store) notStored(ctx context.Context, tenant string, digests []string) 
 			args = append(args, d)
 		}
 		in := strings.Repeat("?,", len(batch))
-		rows, err := s.db.QueryContext(ctx, `SELECT digest FROM sync_blobs WHERE tenant = ? AND digest IN (`+in[:len(in)-1]+`)`, args...)
+		rows, err := s.db.QueryContext(ctx, `SELECT digest FROM sync_blobs WHERE tenant = ? AND bad_at IS NULL AND digest IN (`+in[:len(in)-1]+`)`, args...)
 		if err != nil {
 			return nil, err
 		}

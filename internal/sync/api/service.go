@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -11,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Phuzle/ferrybox/internal/api"
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	"github.com/Phuzle/ferrybox/internal/keys"
 	secrets "github.com/Phuzle/ferrybox/internal/keys/store"
@@ -26,22 +28,32 @@ const (
 
 // Service runs the push API inside `ferrybox serve`: the sync store in
 // <workspace>/sync, the receipt keys in the workspace's secret store, and
-// the listener at push_addr. It also prunes and sweeps once a day.
+// the listener at push_addr. It also prunes and sweeps once a day, and
+// scrubs (re-reads every blob) once a week.
 type Service struct {
 	// Addr overrides config.json's push_addr (tests use "127.0.0.1:0").
 	Addr string
 	// OpenSecrets opens the secret store for a workspace folder; nil means
 	// keys.OpenStore. Tests use a memory store.
 	OpenSecrets func(dir string) (secrets.Store, error)
-	// NoMaintenance turns off the daily prune and sweep (tests).
+	// NoMaintenance turns off the daily prune and sweep and the weekly
+	// scrub (tests).
 	NoMaintenance bool
+	// ScrubRate caps a scrub's read rate (store.ScrubOptions.Rate).
+	ScrubRate int64
 
 	mu    sync.Mutex
 	addr  string
 	store *store.Store
+	log   *slog.Logger
+	bg    context.Context // ends when the service stops
+	wg    *sync.WaitGroup
 }
 
-var _ daemon.Service = (*Service)(nil)
+var (
+	_ daemon.Service = (*Service)(nil)
+	_ daemon.Router  = (*Service)(nil)
+)
 
 // Name implements daemon.Service.
 func (s *Service) Name() string { return "sync" }
@@ -100,12 +112,13 @@ func (s *Service) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 		MaxHeaderBytes:    64 << 10,
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 	}
+	var wg sync.WaitGroup
+	mctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	s.mu.Lock()
-	s.addr, s.store = ln.Addr().String(), st
+	s.addr, s.store, s.log, s.bg, s.wg = ln.Addr().String(), st, log, mctx, &wg
 	s.mu.Unlock()
 	log.Info("sync push API listening", "addr", ln.Addr().String())
 
-	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -113,12 +126,11 @@ func (s *Service) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 			log.Error("sync push API stopped", "err", err)
 		}
 	}()
-	mctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	if !s.NoMaintenance {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			maintain(mctx, st, log)
+			maintain(mctx, st, log, store.ScrubOptions{Rate: s.ScrubRate})
 		}()
 	}
 	return func(ctx context.Context) error {
@@ -134,8 +146,9 @@ func (s *Service) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 	}, nil
 }
 
-// maintain prunes and sweeps every MaintenanceEvery until ctx ends.
-func maintain(ctx context.Context, st *store.Store, log *slog.Logger) {
+// maintain prunes and sweeps every MaintenanceEvery until ctx ends, and
+// scrubs when one is due (store.ScrubEvery).
+func maintain(ctx context.Context, st *store.Store, log *slog.Logger, scrub store.ScrubOptions) {
 	t := time.NewTimer(MaintenanceDelay)
 	defer t.Stop()
 	for {
@@ -154,6 +167,125 @@ func maintain(ctx context.Context, st *store.Store, log *slog.Logger) {
 		} else if res.Blobs > 0 || len(res.Skipped) > 0 {
 			log.Info("sync: swept blobs", "blobs", res.Blobs, "bytes", res.Bytes, "skipped", res.Skipped)
 		}
+		if due, err := st.ScrubDue(ctx); err != nil {
+			log.Error("sync: scrub", "err", err)
+		} else if due {
+			// Errors and damage are logged by Scrub; ErrScrubRunning means
+			// "Verify now" got there first.
+			st.Scrub(ctx, scrub)
+		}
 		t.Reset(MaintenanceEvery)
 	}
+}
+
+// ScrubStatus is the answer to GET /v1/sync/scrub.
+type ScrubStatus struct {
+	// Running is the scrub in progress, if any.
+	Running *store.ScrubReport `json:"running,omitempty"`
+	// Last is the newest scrub, finished or cut short.
+	Last *store.ScrubReport `json:"last,omitempty"`
+	// Bad lists the blobs found damaged; Damaged the snapshots using them.
+	Bad     []store.BadBlob         `json:"bad"`
+	Damaged []store.DamagedSnapshot `json:"damaged"`
+}
+
+// Routes implements daemon.Router: the scrub's status, and "Verify now".
+//
+//	GET  /v1/sync/scrub  ScrubStatus
+//	POST /v1/sync/scrub  start a scrub now (socket only); 202 with ScrubStatus
+func (s *Service) Routes() []api.Route {
+	return []api.Route{
+		{Pattern: "GET /v1/sync/scrub", Handler: http.HandlerFunc(s.handleScrubStatus)},
+		{Pattern: "POST /v1/sync/scrub", Handler: http.HandlerFunc(s.handleScrubNow), SocketOnly: true},
+	}
+}
+
+func (s *Service) handleScrubStatus(w http.ResponseWriter, r *http.Request) {
+	st, err := s.ScrubStatus(r.Context())
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeAPIJSON(w, http.StatusOK, st)
+}
+
+func (s *Service) handleScrubNow(w http.ResponseWriter, r *http.Request) {
+	if err := s.ScrubNow(); err != nil && !errors.Is(err, store.ErrScrubRunning) {
+		writeAPIError(w, http.StatusServiceUnavailable, err)
+		return
+	}
+	st, err := s.ScrubStatus(r.Context())
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeAPIJSON(w, http.StatusAccepted, st)
+}
+
+// ScrubStatus returns the running and last scrub and what they found.
+func (s *Service) ScrubStatus(ctx context.Context) (*ScrubStatus, error) {
+	st := s.Store()
+	if st == nil {
+		return nil, errors.New("sync is not running")
+	}
+	return StatusOf(ctx, st)
+}
+
+// StatusOf reads a store's scrub status (the CLI uses it without a daemon).
+func StatusOf(ctx context.Context, st *store.Store) (*ScrubStatus, error) {
+	out := &ScrubStatus{Running: st.ScrubProgress(), Bad: []store.BadBlob{}, Damaged: []store.DamagedSnapshot{}}
+	var err error
+	if out.Last, err = st.LastScrub(ctx); err != nil {
+		return nil, err
+	}
+	bad, err := st.BadBlobs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(bad) > 0 {
+		out.Bad = bad
+		if out.Damaged, err = st.DamagedSnapshots(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// ScrubNow starts a scrub in the background ("Verify now"). It returns
+// store.ErrScrubRunning if one is running already.
+func (s *Service) ScrubNow() error {
+	s.mu.Lock()
+	st, bg, wg, log := s.store, s.bg, s.wg, s.log
+	s.mu.Unlock()
+	if st == nil || bg.Err() != nil {
+		return errors.New("sync is not running")
+	}
+	if p := st.ScrubProgress(); p != nil {
+		return store.ErrScrubRunning
+	}
+	started := make(chan error, 1)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		_, err := st.Scrub(bg, store.ScrubOptions{Rate: s.ScrubRate, OnStart: func() { started <- nil }})
+		if err != nil && !errors.Is(err, store.ErrScrubRunning) {
+			log.Error("sync: scrub failed", "err", err)
+		}
+		select {
+		case started <- err: // it never started: say why
+		default: // OnStart already answered
+		}
+	}()
+	return <-started
+}
+
+func writeAPIJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
+
+func writeAPIError(w http.ResponseWriter, code int, err error) {
+	writeAPIJSON(w, code, api.Error{Error: err.Error()})
 }

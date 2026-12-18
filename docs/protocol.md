@@ -541,6 +541,8 @@ Request:
 
 `missing` holds the requested digests that are not stored and verified for this tenant, in the order of their first
 appearance in the request, without repeats. Reporting a blob as present renews its lease (section 7.12).
+A blob the daemon found damaged on its disk (section 12, scrub) is reported missing, so the next push that has it
+uploads it again and repairs it; a commit that needs it fails with `BLOB_UNKNOWN` until then.
 
 Errors: 400 `DIGEST_INVALID` (any malformed digest; nothing is answered), 400 `BAD_REQUEST`, 413 `TOO_LARGE`, 401, 403.
 
@@ -911,6 +913,12 @@ Retention (plan 6.4) runs once a day: a job keeps every snapshot from the last `
 `keep_last` (7) newest, and never its newest. The sweep that follows deletes blobs no remaining snapshot uses whose
 lease (section 7.12) has run out; if any manifest of a tenant cannot be read, that tenant is not swept at all.
 
+A scrub runs once a week (and on demand: `ferrybox snapshots scrub -now`, or `POST /v1/sync/scrub` on the daemon's
+socket): it re-reads every stored blob and checks its size and id. A damaged or missing one is marked bad in the
+database; from then on it counts as not stored (sections 7.7, 7.9, 7.10) until an upload replaces it, and
+`ferrybox snapshots scrub` lists it with the snapshots that use it. `ferrybox restore` and `ferrybox snapshots
+verify` check what they read the way section 7.11 orders a client to.
+
 ## 13. Security
 
 - **Transport**: HTTPS, or loopback (which includes the SSH reverse tunnel of a pull). Tokens never travel over
@@ -939,6 +947,12 @@ lease (section 7.12) has run out; if any manifest of a tenant cannot be read, th
 
 Protocol 1 has no released implementation yet, so these revisions changed it in place, without a version bump. Once a
 daemon or client is released, changes follow section 10.
+
+**Revision 5** (2026-12-18, T-26):
+
+- **Missing blobs** (section 7.7): a blob a scrub found damaged is reported missing, so a push repairs it.
+- **Daemon store** (section 12): the weekly scrub.
+- Nothing a client sends or verifies changed; the vectors are unchanged.
 
 **Revision 4** (2026-12-18, T-25, from the review of T-18/T-19 in `.hq/docs/reviews/T-18-T-19.md`):
 

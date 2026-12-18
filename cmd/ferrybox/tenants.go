@@ -24,6 +24,9 @@ var tenantsCommands = []struct {
 	{"add", "add a tenant (an app that pushes backups) and show its token once", tenantsAdd},
 	{"ls", "list tenants and what they store", tenantsList},
 	{"token", "make a new token for a tenant; the old one stops working", tenantsToken},
+	{"disable", "refuse a tenant's pushes and reads (its data stays)", func(a []string, o, e io.Writer) int { return tenantsSwitch("disable", a, o, e) }},
+	{"enable", "accept a disabled tenant again", func(a []string, o, e io.Writer) int { return tenantsSwitch("enable", a, o, e) }},
+	{"keys", "list, rotate and delete the keys receipts are signed with", tenantsKeys},
 }
 
 // tenantsWorkspace is the -workspace flag of `ferrybox tenants`.
@@ -37,7 +40,7 @@ func runTenants(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "Commands:")
 		for _, c := range tenantsCommands {
-			fmt.Fprintf(w, "  %-6s  %s\n", c.name, c.summary)
+			fmt.Fprintf(w, "  %-7s  %s\n", c.name, c.summary)
 		}
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "  -workspace dir  the workspace (default $"+daemon.WorkspaceEnv+", else "+daemon.DefaultWorkspace+")")
@@ -237,4 +240,86 @@ func pushURLHost(addr string) string {
 		host = "::1"
 	}
 	return net.JoinHostPort(host, port)
+}
+
+func tenantsSwitch(name string, args []string, stdout, stderr io.Writer) int {
+	tenant, code, ok := oneName(name, args, stderr)
+	if !ok {
+		return code
+	}
+	return withTenants(stderr, name, func(ctx context.Context, _ daemon.Workspace, st *syncstore.Store) error {
+		if err := st.SetTenantDisabled(ctx, tenant, name == "disable"); err != nil {
+			return err
+		}
+		if name == "disable" {
+			fmt.Fprintf(stdout, "Disabled %s: its pushes and reads are refused (403); its snapshots stay and retention still runs.\n", tenant)
+		} else {
+			fmt.Fprintf(stdout, "Enabled %s.\n", tenant)
+		}
+		return nil
+	})
+}
+
+func tenantsKeys(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("tenants keys", stderr)
+	asJSON := fs.Bool("json", false, "print JSON (ls)")
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "Usage: ferrybox tenants keys [ls] [-json] | rotate | rm <key>")
+		fmt.Fprintln(stderr)
+		fmt.Fprintln(stderr, "Receipts are signed with every key listed. rotate makes a new active key; the old")
+		fmt.Fprintln(stderr, "one is retired but still signs, so clients keep verifying until they have the new")
+		fmt.Fprintln(stderr, "key. rm deletes a retired key: its signature is gone from every receipt from then on.")
+		fs.PrintDefaults()
+	}
+	pos, code, ok := parseMixed(fs, args)
+	if !ok {
+		return code
+	}
+	sub := "ls"
+	if len(pos) > 0 {
+		sub, pos = pos[0], pos[1:]
+	}
+	if (sub == "rm") != (len(pos) == 1) || len(pos) > 1 || (sub != "ls" && sub != "rotate" && sub != "rm") {
+		fs.Usage()
+		return exitUsage
+	}
+	return withSync(stderr, "tenants keys "+sub, tenantsWorkspace, sub != "ls", func(ctx context.Context, e *syncEnv) error {
+		switch sub {
+		case "rotate":
+			k, err := e.st.RotateReceiptKey(ctx)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(stdout, "New active receipt key: %s\n", k.Key)
+			fmt.Fprintln(stdout, "Give it to push clients (receiptKeys); pull clients get it at their next run.")
+			fmt.Fprintln(stdout, `Then delete the old key with "ferrybox tenants keys rm <key>".`)
+			return nil
+		case "rm":
+			if err := e.st.DeleteReceiptKey(ctx, pos[0]); err != nil {
+				return err
+			}
+			fmt.Fprintf(stdout, "Deleted receipt key %s.\n", pos[0])
+			return nil
+		}
+		keys, err := e.st.ReceiptKeys(ctx)
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			if keys == nil {
+				keys = []syncstore.ReceiptKey{}
+			}
+			return encodeJSON(stdout, keys)
+		}
+		if len(keys) == 0 {
+			fmt.Fprintln(stdout, "No receipt keys yet; ferrybox serve makes one when it starts.")
+			return nil
+		}
+		tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(tw, "KEY\tSTATUS\tCREATED")
+		for _, k := range keys {
+			fmt.Fprintf(tw, "%s\t%s\t%s\n", k.Key, k.Status, k.Created)
+		}
+		return tw.Flush()
+	})
 }

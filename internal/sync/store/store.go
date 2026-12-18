@@ -73,6 +73,10 @@ type Store struct {
 	jobs    map[string]*sync.Mutex   // per tenant/job: commits are serialized
 	blobs   map[string]*digestLock   // per tenant/digest while an upload stores it
 
+	scrubMu  sync.Mutex // held while a scrub runs
+	scrubCur sync.Mutex // guards scrub
+	scrub    *ScrubReport
+
 	keysMu sync.Mutex
 	keyIDs []string // the key ids keys was loaded for, in signing order
 	keys   []ed25519.PrivateKey

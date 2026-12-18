@@ -50,9 +50,10 @@ type querier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-// blobSize returns a stored blob's size, and ok = false if it is not stored.
+// blobSize returns a stored blob's size, and ok = false if it is not stored
+// (or a scrub found it damaged).
 func blobSize(ctx context.Context, q querier, tenant, digest string) (size, stored int64, ok bool, err error) {
-	err = q.QueryRowContext(ctx, `SELECT size, stored_size FROM sync_blobs WHERE tenant = ? AND digest = ?`,
+	err = q.QueryRowContext(ctx, `SELECT size, stored_size FROM sync_blobs WHERE tenant = ? AND digest = ? AND bad_at IS NULL`,
 		tenant, digest).Scan(&size, &stored)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, 0, false, nil
@@ -83,10 +84,10 @@ func (s *Store) HasBlob(ctx context.Context, tenant, digest string) (bool, error
 	return s.touchBlob(ctx, tenant, digest)
 }
 
-// touchBlob renews a stored blob's lease and reports whether it is stored.
-// Called with the tenant's lock held.
+// touchBlob renews a stored blob's lease and reports whether it is stored
+// (a damaged one is not). Called with the tenant's lock held.
 func (s *Store) touchBlob(ctx context.Context, tenant, digest string) (bool, error) {
-	res, err := s.db.ExecContext(ctx, `UPDATE sync_blobs SET seen = ? WHERE tenant = ? AND digest = ?`,
+	res, err := s.db.ExecContext(ctx, `UPDATE sync_blobs SET seen = ? WHERE tenant = ? AND digest = ? AND bad_at IS NULL`,
 		s.now().Unix(), tenant, digest)
 	if err != nil {
 		return false, err
@@ -150,7 +151,8 @@ func (s *Store) PutBlob(ctx context.Context, tenant, digest string, size int64, 
 	defer l.RUnlock()
 	// Two uploads of one blob may both get here (two clients, or a retry
 	// racing the original). The first stores it; the second finds the row
-	// and drops its copy, so the file on disk always matches the row.
+	// and drops its copy, so the file on disk always matches the row. A row
+	// a scrub marked bad is replaced, file and row, by this upload.
 	unlock := s.lockDigest(tenant, digest)
 	defer unlock()
 	if ok, err := s.touchBlob(ctx, tenant, digest); err != nil || ok {
@@ -166,7 +168,9 @@ func (s *Store) PutBlob(ctx context.Context, tenant, digest string, size int64, 
 	if err := syncDir(filepath.Dir(final)); err != nil {
 		return false, err
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO sync_blobs (tenant, digest, size, stored_size, seen) VALUES (?, ?, ?, ?, ?)`,
+	_, err = s.db.ExecContext(ctx, `INSERT INTO sync_blobs (tenant, digest, size, stored_size, seen) VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT (tenant, digest) DO UPDATE SET size = excluded.size, stored_size = excluded.stored_size,
+			seen = excluded.seen, bad_at = NULL`,
 		tenant, digest, size, stored, s.now().Unix())
 	if err != nil {
 		return false, err
@@ -311,7 +315,7 @@ func (s *Store) Missing(ctx context.Context, tenant string, digests []string) ([
 			}
 			in := strings.Repeat("?,", len(batch))
 			in = in[:len(in)-1]
-			rows, err := tx.QueryContext(ctx, `UPDATE sync_blobs SET seen = ? WHERE tenant = ? AND digest IN (`+in+`) RETURNING digest`, args...)
+			rows, err := tx.QueryContext(ctx, `UPDATE sync_blobs SET seen = ? WHERE tenant = ? AND bad_at IS NULL AND digest IN (`+in+`) RETURNING digest`, args...)
 			if err != nil {
 				return err
 			}
@@ -371,6 +375,14 @@ func (s *Store) OpenBlob(ctx context.Context, tenant, digest string) (*Blob, err
 		return nil, err
 	}
 	return &Blob{File: f, Size: size, StoredSize: stored}, nil
+}
+
+// ReadBlob returns a stored blob's content, checked against its size and id.
+func (s *Store) ReadBlob(ctx context.Context, tenant, digest string) ([]byte, error) {
+	if !protocol.ValidDigest(digest) {
+		return nil, digestInvalid(digest)
+	}
+	return s.readBlob(ctx, tenant, digest)
 }
 
 // readBlob returns a stored blob's content, checked against its size and id.
