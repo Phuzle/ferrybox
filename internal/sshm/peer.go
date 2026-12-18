@@ -36,10 +36,11 @@ func PeerPID(c net.Conn) (int, error) {
 type procStat struct {
 	ppid int
 	name string
-	// start is when the process started (wall clock; on Linux within
-	// about 10 ms). startID is the kernel's own start stamp, equal for the
-	// same process every time it is read, so a pid that was reused has
-	// another one.
+	// start is when the process started, carrying a monotonic clock
+	// reading (on Linux within about 10 ms), so it compares with a
+	// time.Now despite wall-clock changes. startID is the kernel's own
+	// start stamp, equal for the same process every time it is read, so a
+	// pid that was reused has another one.
 	start   time.Time
 	startID int64
 }

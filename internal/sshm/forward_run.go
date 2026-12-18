@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -594,6 +593,7 @@ type stderrLines struct {
 	mu     sync.Mutex
 	part   []byte
 	tail   []string
+	login  LoginLines // evidence that the server refused the login
 }
 
 func (w *stderrLines) Write(p []byte) (int, error) {
@@ -607,6 +607,7 @@ func (w *stderrLines) Write(p []byte) (int, error) {
 		}
 		l := strings.TrimSpace(string(w.part[:i]))
 		w.part = w.part[i+1:]
+		w.login.Line(l)
 		switch {
 		case strings.HasPrefix(l, "Authenticated to "):
 			auth = true
@@ -623,6 +624,14 @@ func (w *stderrLines) Write(p []byte) (int, error) {
 		w.onAuth()
 	}
 	return len(p), nil
+}
+
+// loginRefused reports whether ssh's stderr shows the server refused the
+// login (see LoginLines).
+func (w *stderrLines) loginRefused() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.login.Refused()
 }
 
 func (w *stderrLines) lines() []string {
@@ -679,10 +688,7 @@ func (r *runner) runOnce(ctx context.Context, s *Forwards, log *slog.Logger) (co
 		})
 		log.Info("forward connected")
 	}
-	// authed: ssh logged "Authenticated to" (askpass marks a saved password
-	// refused when an ssh that got it never did).
-	var authed atomic.Bool
-	out := &stderrLines{onAuth: func() { authed.Store(true); markConnected() }}
+	out := &stderrLines{onAuth: markConnected}
 	cmd := exec.Command(s.SSH, s.sshArgsFor(r.f, fork)...)
 	cmd.Stderr = out
 	// A ProxyCommand that outlives ssh keeps stderr open; do not wait on it.
@@ -708,7 +714,9 @@ func (r *runner) runOnce(ctx context.Context, s *Forwards, log *slog.Logger) (co
 	waitc := make(chan error, 1)
 	go func() {
 		werr := cmd.Wait()
-		ask.Done(authed.Load()) // at once: the pid is free from here on
+		// At once: the pid is free from here on. A last stderr line without
+		// a newline is not counted (ssh ends its lines).
+		ask.Done(out.loginRefused())
 		tail := out.lines()
 		if errors.Is(werr, exec.ErrWaitDelay) {
 			werr = nil

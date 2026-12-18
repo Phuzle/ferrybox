@@ -361,11 +361,14 @@ func (r *AskpassRun) Waiting() bool {
 }
 
 // Done forgets the ssh: call it as soon as cmd.Wait returns (its pid is
-// free from then on), with whether ssh logged "Authenticated to". An ssh
-// that got the saved password and never authenticated marks that password
-// refused for the host, so the next ssh (a forward's restart) does not
-// send it again; saving another password clears that.
-func (r *AskpassRun) Done(authenticated bool) {
+// free from then on), with whether its stderr shows the server refused the
+// login (LoginLines.Refused). If this ssh got the saved password, that
+// marks the password refused for the host, so the next ssh (a forward's
+// restart) does not send it again; saving another password clears that.
+// Without that evidence (a network drop, a stop mid-login, an unanswered
+// second factor) the password stays in use. Asking again after getting
+// the saved password marks it refused as well (in Ask).
+func (r *AskpassRun) Done(loginRefused bool) {
 	if r == nil {
 		return
 	}
@@ -374,13 +377,39 @@ func (r *AskpassRun) Done(authenticated bool) {
 	if r.pid != 0 && r.a.runs[r.pid] == r {
 		delete(r.a.runs, r.pid)
 	}
-	if r.gave != nil && !authenticated && r.a.refused != nil {
+	if r.gave != nil && loginRefused && r.a.refused != nil {
 		r.a.refused[r.host] = *r.gave
 		if r.a.log != nil {
-			r.a.log.Warn("askpass: ssh did not log in with the saved password; not sending it again until another is saved", "host", r.host, "job", r.job)
+			r.a.log.Warn("askpass: the server refused the login with the saved password; not sending it again until another is saved", "host", r.host, "job", r.job)
 		}
 	}
 }
+
+// LoginLines reads ssh's stderr (LogLevel VERBOSE) for evidence that the
+// server refused the login. Feed it every line; it is not safe for
+// concurrent use.
+type LoginLines struct {
+	denied, partial bool
+}
+
+// Line takes one stderr line.
+func (l *LoginLines) Line(s string) {
+	switch {
+	case strings.Contains(s, "Permission denied"), strings.Contains(s, "Too many authentication failures"):
+		// "user@host: Permission denied (...)." when ssh gives up,
+		// "Permission denied, please try again." on a wrong password, and
+		// the server's disconnect after too many tries.
+		l.denied = true
+	case strings.HasPrefix(s, "Authenticated using ") && strings.Contains(s, "with partial success"):
+		// A method (the password) was accepted and another is needed: a
+		// refusal after this is the second factor's, not the password's.
+		l.partial = true
+	}
+}
+
+// Refused reports whether the server refused the login, not counting a
+// second factor after a partial success.
+func (l *LoginLines) Refused() bool { return l.denied && !l.partial }
 
 // The environment the askpass helper reads.
 const (

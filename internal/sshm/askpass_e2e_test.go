@@ -68,7 +68,12 @@ func (s e2eSSH) start(host string) chan e2eResult {
 	run.Started(cmd.Process.Pid)
 	go func() {
 		err := cmd.Wait()
-		run.Done(err == nil)
+		// As forwards do: the server's refusal, from ssh's own stderr.
+		var login LoginLines
+		for _, l := range strings.Split(out.String(), "\n") {
+			login.Line(strings.TrimSpace(l))
+		}
+		run.Done(login.Refused())
 		done <- e2eResult{out.String(), err}
 	}()
 	return done
@@ -138,7 +143,9 @@ func TestAskpassPasswordLoginEndToEnd(t *testing.T) {
 	kh := filepath.Join(dir, "known_hosts")
 	os.WriteFile(kh, []byte(srv.HostKeyLines(t, "[127.0.0.1]:"+srv.Port)), 0o600)
 	cfg := filepath.Join(dir, "config")
-	os.WriteFile(cfg, []byte("Host e2e\n    HostName 127.0.0.1\n    Port "+srv.Port+"\n    User alice\n    UserKnownHostsFile "+kh+"\n"+e2eOptions), 0o600)
+	host := "    HostName 127.0.0.1\n    Port " + srv.Port + "\n    User alice\n    UserKnownHostsFile " + kh + "\n" + e2eOptions
+	// e2e1 asks once only: a refusal shows only in ssh's stderr.
+	os.WriteFile(cfg, []byte("Host e2e\n"+host+"Host e2e1\n    NumberOfPasswordPrompts 1\n"+host), 0o600)
 	s := newE2E(t, cfg)
 
 	// 1. Held, then answered.
@@ -189,6 +196,22 @@ func TestAskpassPasswordLoginEndToEnd(t *testing.T) {
 	case <-time.After(60 * time.Second):
 		t.Fatal("ssh still running after the dismissal")
 	}
+
+	// 5. (T-37) ssh does not ask again (NumberOfPasswordPrompts 1): the
+	// server's "Permission denied" in its stderr is the evidence, and the
+	// next ssh (a forward's restart) does not send the password again.
+	SavePassword(s.e.st, "e2e1", []byte("wrong-"+password))
+	if r := <-s.start("e2e1"); r.err == nil || !strings.Contains(r.out, "Permission denied") {
+		t.Fatalf("wrong saved password, one prompt: %v\n%s", r.err, r.out)
+	}
+	done = s.start("e2e1")
+	p = s.prompt(done)
+	if !strings.Contains(p.Note, "refused earlier") {
+		t.Errorf("after a refusal seen in stderr: note %q", p.Note)
+	}
+	s.e.a.Dismiss(p.ID)
+	<-done
+
 	if strings.Contains(strings.Join(s.e.n.all(), "\n"), password) {
 		t.Error("the password is in a notification")
 	}

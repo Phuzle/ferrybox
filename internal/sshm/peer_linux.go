@@ -30,7 +30,6 @@ func procInfo(pid int) (procStat, error) {
 	if err != nil {
 		return procStat{}, fmt.Errorf("process %d: %w", pid, err)
 	}
-	now := time.Now()
 	s := string(b)
 	// pid (comm) state ppid ... starttime(22) ...; comm may hold spaces
 	// and parentheses.
@@ -47,11 +46,19 @@ func procInfo(pid int) (procStat, error) {
 	if err1 != nil || err2 != nil {
 		return procStat{}, fmt.Errorf("process %d: bad stat", pid)
 	}
+	// Uptime and now are read together; start keeps now's monotonic
+	// reading, so comparing it with another time.Now is immune to
+	// wall-clock jumps.
 	up, err := os.ReadFile("/proc/uptime")
+	now := time.Now()
 	if err != nil {
 		return procStat{}, err
 	}
-	secs, err := strconv.ParseFloat(strings.Fields(string(up))[0], 64)
+	uf := strings.Fields(string(up))
+	if len(uf) < 1 {
+		return procStat{}, fmt.Errorf("/proc/uptime: %q", up)
+	}
+	secs, err := strconv.ParseFloat(uf[0], 64)
 	if err != nil {
 		return procStat{}, fmt.Errorf("/proc/uptime: %w", err)
 	}

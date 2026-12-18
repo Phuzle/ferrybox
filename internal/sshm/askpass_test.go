@@ -11,9 +11,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -190,7 +192,7 @@ func TestAskpassEnv(t *testing.T) {
 		t.Errorf("unregistered: %v", err)
 	}
 	pid, run2 := e.register("web", "y")
-	run2.Done(true)
+	run2.Done(false)
 	if _, err := e.a.Ask(pid, true, AskRequest{Prompt: "x"}); !errors.Is(err, ErrNotOurSSH) {
 		t.Errorf("after Done: %v", err)
 	}
@@ -561,7 +563,7 @@ func TestPeerPID(t *testing.T) {
 	if run.startID != ci.startID || e.a.runs[child.Process.Pid] != run {
 		t.Errorf("Started: %d, want %d", run.startID, ci.startID)
 	}
-	run.Done(true)
+	run.Done(false)
 	if e.a.runs[child.Process.Pid] != nil {
 		t.Error("Done kept the run")
 	}
@@ -710,9 +712,10 @@ func (r *recorder) Write(b []byte) (int, error) {
 }
 func (r *recorder) WriteHeader(c int) { r.code = c }
 
-// S2: an ssh that got the saved password and never authenticated (the
-// server hung up after one try) marks it refused for the next ssh; one that
-// authenticated does not; saving another clears it.
+// S2, T-37: an ssh that got the saved password and whose stderr shows the
+// server refused it marks it refused for the next ssh; one that ended
+// without that evidence (a network drop, a stop mid-login, a second factor
+// left unanswered) does not; saving another password clears it.
 func TestAskpassRefusedAcrossRestarts(t *testing.T) {
 	e := startAskpass(t, time.Hour)
 	SavePassword(e.st, "web", []byte("hunter2"))
@@ -721,26 +724,63 @@ func TestAskpassRefusedAcrossRestarts(t *testing.T) {
 	if r, _ := e.a.Ask(pid, true, q); r.Answer != "hunter2" {
 		t.Fatalf("first: %+v", r)
 	}
-	run.Done(true)
-	pid, run = e.register("web", "forward 1")
-	if r, _ := e.a.Ask(pid, true, q); r.Answer != "hunter2" {
-		t.Fatalf("after an authenticated run: %+v", r)
+	run.Done(false) // logged in, or no evidence either way
+	for _, why := range []string{"network drop", "stopped mid-login", "second factor unanswered"} {
+		pid, run = e.register("web", "forward 1")
+		if r, _ := e.a.Ask(pid, true, q); r.Answer != "hunter2" {
+			t.Fatalf("after a run that ended without a refusal (%s): %+v", why, r)
+		}
+		run.Done(false)
 	}
-	run.Done(false) // hung up after the one try
+	pid, run = e.register("web", "forward 1")
+	e.a.Ask(pid, true, q)
+	run.Done(true) // "Permission denied" after the one try
 	for i := 0; i < 3; i++ {
 		pid, run = e.register("web", "forward 1")
 		r, _ := e.a.Ask(pid, true, q)
-		if r.State != StatePending || r.Answer != "" {
+		if r.State != StatePending || r.Answer != "" || !strings.Contains(noteOf(e.a, r.ID), "refused earlier") {
 			t.Fatalf("restart %d resent the refused password: %+v", i, r)
 		}
 		e.a.Dismiss(r.ID)
 		e.advance(2 * time.Hour)
-		run.Done(false)
+		run.Done(true)
 	}
+	// A run that did not get the saved password marks nothing.
+	pid, run = e.register("web", "forward 1")
+	run.Done(true)
 	SavePassword(e.st, "web", []byte("new one"))
 	pid, _ = e.register("web", "forward 1")
 	if r, _ := e.a.Ask(pid, true, q); r.Answer != "new one" {
 		t.Errorf("after saving another: %+v", r)
+	}
+}
+
+// LoginLines: what in ssh's stderr counts as the server refusing the login.
+func TestLoginLines(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		lines []string
+		want  bool
+	}{
+		{"authenticated", []string{"Authenticated to web ([10.0.0.1]:22) using \"password\"."}, false},
+		{"gave up", []string{"me@web: Permission denied (publickey,password)."}, true},
+		{"wrong password", []string{"Permission denied, please try again."}, true},
+		{"server hung up", []string{"Received disconnect from 10.0.0.1 port 22:2: Too many authentication failures", "Disconnected from 10.0.0.1 port 22"}, true},
+		{"network drop", []string{"Connection closed by 10.0.0.1 port 22"}, false},
+		{"timeout", []string{"ssh: connect to host web port 22: Operation timed out"}, false},
+		{"stopped", nil, false},
+		{"second factor refused", []string{
+			"Authenticated using \"password\" with partial success.",
+			"me@web: Permission denied (keyboard-interactive).",
+		}, false},
+	} {
+		var l LoginLines
+		for _, s := range c.lines {
+			l.Line(s)
+		}
+		if got := l.Refused(); got != c.want {
+			t.Errorf("%s: Refused() = %v, want %v", c.name, got, c.want)
+		}
 	}
 }
 
@@ -825,4 +865,49 @@ func TestAskpassSaveClaimsPrompt(t *testing.T) {
 	if v, _ := bs.Get(passwordID("web")); string(v) != "new pass" {
 		t.Errorf("after a failed save: %q", v)
 	}
+}
+
+// T-37 nits: procInfo keeps the errno (a gone process vs one that is not
+// ours), and start carries a monotonic reading, so wall-clock jumps do not
+// move it against time.Now.
+func TestProcInfoErrnoAndClock(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("procInfo is for macOS and Linux")
+	}
+	me, err := procInfo(os.Getpid())
+	if err != nil {
+		t.Skipf("procInfo unavailable here: %v", err)
+	}
+	if !strings.Contains(me.start.String(), " m=") {
+		t.Errorf("start %v has no monotonic reading", me.start)
+	}
+	if d := time.Since(me.start); d < 0 || d > time.Hour {
+		t.Errorf("started %v ago", d)
+	}
+	_, err = procInfo(1 << 30)
+	switch runtime.GOOS {
+	case "darwin":
+		if !errors.Is(err, syscall.ESRCH) {
+			t.Errorf("no such process: %v, want ESRCH", err)
+		}
+		if os.Getuid() != 0 {
+			if _, err := procInfo(1); !errors.Is(err, syscall.EPERM) {
+				t.Errorf("launchd: %v, want EPERM", err)
+			}
+		}
+	case "linux":
+		if !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("no such process: %v, want not-exist", err)
+		}
+	}
+}
+
+// noteOf is prompt id's note, as `ferrybox prompts ls` shows it.
+func noteOf(a *Askpass, id string) string {
+	for _, p := range a.Prompts() {
+		if p.ID == id {
+			return p.Note
+		}
+	}
+	return ""
 }
