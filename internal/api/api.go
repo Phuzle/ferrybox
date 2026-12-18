@@ -33,10 +33,31 @@ type Error struct {
 	Error string `json:"error"`
 }
 
-// NewHandler returns the API routes. The daemon serves the same handler on
-// the unix socket and, wrapped in LocalOnly, on the loopback HTTP address.
-func NewHandler(b Backend) http.Handler {
+// Route is an API route a daemon service adds (see daemon.Router).
+type Route struct {
+	// Pattern is a ServeMux pattern with a method: "GET /v1/hosts".
+	Pattern string
+	Handler http.Handler
+	// SocketOnly keeps the route off the HTTP address. Routes that change
+	// anything or run commands are socket-only until the dashboard has a
+	// password.
+	SocketOnly bool
+}
+
+// NewHandler returns the API routes for the unix socket: every route.
+func NewHandler(b Backend, routes ...Route) http.Handler { return newHandler(b, routes, true) }
+
+// NewHTTPHandler returns the routes for the loopback HTTP address: those not
+// marked SocketOnly. Wrap it in ForHTTP.
+func NewHTTPHandler(b Backend, routes ...Route) http.Handler { return newHandler(b, routes, false) }
+
+func newHandler(b Backend, routes []Route, socket bool) http.Handler {
 	mux := http.NewServeMux()
+	for _, r := range routes {
+		if socket || !r.SocketOnly {
+			mux.Handle(r.Pattern, r.Handler)
+		}
+	}
 	mux.HandleFunc("GET /v1/status", func(w http.ResponseWriter, r *http.Request) {
 		st, err := b.Status(r.Context())
 		if err != nil {
@@ -114,6 +135,9 @@ func normalizeHost(hostport string) string {
 	}
 	return strings.TrimSuffix(strings.ToLower(strings.Trim(host, "[]")), ".")
 }
+
+// WriteJSON writes v as a JSON response; services use it for their routes.
+func WriteJSON(w http.ResponseWriter, code int, v any) { writeJSON(w, code, v) }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")

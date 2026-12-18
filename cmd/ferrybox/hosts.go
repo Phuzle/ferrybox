@@ -15,6 +15,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/Phuzle/ferrybox/internal/api"
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	"github.com/Phuzle/ferrybox/internal/db"
 	"github.com/Phuzle/ferrybox/internal/sshm"
@@ -26,6 +27,7 @@ var hostsCommands = []command{
 	{"add", "add a host to ferrybox's file (~/.ssh/ferrybox/config)", hostsAdd},
 	{"edit", "change one of ferrybox's hosts, or any host's group or container", hostsEdit},
 	{"rm", "remove ferrybox's hosts (asks first)", hostsRemove},
+	{"check", "log in to a host with ssh (no prompts) to see whether keys and host key work", hostsCheck},
 	{"move", "move a host from your ~/.ssh/config into ferrybox's file (asks first)", hostsMove},
 	{"link", "add the Include line for ferrybox's file to ~/.ssh/config (asks first)", hostsLink},
 	{"unlink", "remove that Include line again (asks first)", hostsUnlink},
@@ -153,6 +155,56 @@ type hostView struct {
 	// IdentityAgent is the agent socket ssh uses for it ("" for the default).
 	IdentityAgent string        `json:"identity_agent,omitempty"`
 	Options       []sshm.Option `json:"options,omitempty"`
+	// Health is the daemon's latest check (nil if the daemon is not running).
+	Health *sshm.Health `json:"health,omitempty"`
+}
+
+// daemonHealth asks the running daemon for every host's health, by name; nil
+// if no daemon answers.
+func daemonHealth(ctx context.Context) map[string]sshm.Health {
+	ws, err := daemon.ResolveWorkspace(hostsWorkspace)
+	if err != nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	var resp sshm.HostsResponse
+	if err := api.NewSocketClient(ws.SocketPath()).Get(ctx, "/v1/hosts", &resp); err != nil {
+		return nil
+	}
+	out := map[string]sshm.Health{}
+	for _, h := range resp.Hosts {
+		if !h.Shadowed {
+			out[h.Name] = h.Health
+		}
+	}
+	return out
+}
+
+// healthCell is the STATUS column: a dot and a word, the dot coloured on a
+// terminal.
+func healthCell(h *sshm.Health, color bool) string {
+	if h == nil {
+		return "-"
+	}
+	paint := func(code, s string) string {
+		if !color {
+			return s
+		}
+		return "\x1b[" + code + "m" + s + "\x1b[0m"
+	}
+	switch h.State {
+	case sshm.Up:
+		return paint("32", "●") + fmt.Sprintf(" up %dms", h.LatencyMS)
+	case sshm.Slow:
+		return paint("33", "●") + fmt.Sprintf(" slow %dms", h.LatencyMS)
+	case sshm.Down:
+		return paint("31", "●") + " down: " + h.Error
+	}
+	if h.Via != "" && h.Jump != nil {
+		return paint("2", "○") + " via " + h.Via + " (" + string(h.Jump.State) + ")"
+	}
+	return paint("2", "○") + " unknown"
 }
 
 func hostsList(args []string, stdout, stderr io.Writer) int {
@@ -183,13 +235,18 @@ func hostsList(args []string, stdout, stderr io.Writer) int {
 			return hostsFail(stderr, "ls", err)
 		}
 	}
+	health := daemonHealth(ctx)
 	views := []hostView{}
 	for _, h := range c.Hosts(sshm.LocalUser()) {
 		m := all[h.Name]
 		if *group != "" && m.Group != *group {
 			continue
 		}
-		views = append(views, hostView{Host: h, Group: m.Group, Container: m.Container})
+		v := hostView{Host: h, Group: m.Group, Container: m.Container}
+		if hh, ok := health[h.Name]; ok && !h.Shadowed {
+			v.Health = &hh
+		}
+		views = append(views, v)
 	}
 	for _, w := range c.Warnings {
 		fmt.Fprintf(stderr, "warning: %s\n", w)
@@ -201,7 +258,8 @@ func hostsList(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, `No hosts yet. Add one with: ferrybox hosts add <name> -hostname <address>`)
 	} else {
 		tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(tw, "NAME\tGROUP\tFROM\tADDRESS\tJUMP")
+		color := stdoutIsTTY(stdout)
+		fmt.Fprintln(tw, "NAME\tGROUP\tFROM\tADDRESS\tJUMP\tSTATUS")
 		for _, v := range views {
 			from := string(v.Source)
 			name := v.Name
@@ -212,9 +270,16 @@ func hostsList(args []string, stdout, stderr io.Writer) int {
 			if !v.Shadowed {
 				addr = fmt.Sprintf("%s@%s:%d", v.User, v.HostName, v.Port)
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", name, dash(v.Group), from, addr, dash(v.ProxyJump))
+			status := ""
+			if !v.Shadowed {
+				status = healthCell(v.Health, color)
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", name, dash(v.Group), from, addr, dash(v.ProxyJump), status)
 		}
 		tw.Flush()
+		if health == nil {
+			fmt.Fprintln(stderr, "Health needs the daemon: ferrybox serve (or ferrybox setup).")
+		}
 	}
 	if st := c.Link(); !st.Linked && c.Ferrybox != nil && len(c.Ferrybox.Entries) > 0 {
 		fmt.Fprintln(stderr, `Note: plain ssh does not see ferrybox's hosts yet. Run "ferrybox hosts link" to add the Include line.`)
@@ -747,6 +812,52 @@ func hostsGroups(args []string, stdout, stderr io.Writer) int {
 	}
 	if err != nil {
 		return hostsFail(stderr, "groups "+sub, err)
+	}
+	return exitOK
+}
+
+// hostsCheckSSH is the ssh binary hosts check runs (a seam for tests).
+var hostsCheckSSH = "ssh"
+
+func hostsCheck(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("hosts check", stderr)
+	asJSON := fs.Bool("json", false, "print JSON")
+	hostsUsage(fs, stderr, "check [-json] name")
+	pos, code, ok := parseAnyOrder(fs, args)
+	if !ok {
+		return code
+	}
+	if len(pos) != 1 {
+		fs.Usage()
+		return exitUsage
+	}
+	c, err := loadSSH()
+	if err != nil {
+		return hostsFail(stderr, "check", err)
+	}
+	if _, found := c.Host(pos[0], sshm.LocalUser()); !found {
+		return hostsFail(stderr, "check", fmt.Errorf("no host named %q (names are case-sensitive)", pos[0]))
+	}
+	res := sshm.Handshake(context.Background(), hostsCheckSSH, pos[0])
+	if *asJSON {
+		if code := printJSON(stdout, stderr, res); code != exitOK {
+			return code
+		}
+	} else {
+		say := map[string]string{
+			"ok":          "logged in",
+			"auth_failed": "the server refused every key ssh offered",
+			"host_key":    "the host key is unknown or has changed (see ~/.ssh/known_hosts); nothing was accepted",
+			"unreachable": "could not connect",
+			"error":       "ssh failed",
+		}[res.Result]
+		fmt.Fprintf(stdout, "%s: %s (%d ms)\n", pos[0], say, res.DurationMS)
+		if res.Message != "" && res.Result != "ok" {
+			fmt.Fprintf(stdout, "  ssh said: %s\n", res.Message)
+		}
+	}
+	if res.Result != "ok" {
+		return exitError
 	}
 	return exitOK
 }

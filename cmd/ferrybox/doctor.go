@@ -97,6 +97,24 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		add("fail", "daemon: "+err.Error(), "see "+ws.LogPath())
 	}
 
+	// SSH config: does plain ssh see ferrybox's hosts?
+	if c, err := loadSSH(); err != nil {
+		add("fail", "ssh config: "+err.Error(), "fix the line it names")
+	} else {
+		st := c.Link()
+		hasHosts := c.Ferrybox != nil && len(c.Ferrybox.Entries) > 0
+		switch {
+		case st.Problem != "":
+			add("warn", "ssh config: "+st.Problem, "")
+		case st.Linked:
+			add("ok", fmt.Sprintf("ssh config: %s:%d Includes ferrybox's hosts", st.File, st.Line), "")
+		case hasHosts:
+			add("warn", "ssh config: "+c.Paths.UserConfig()+" does not Include ferrybox's hosts, so plain ssh does not see them", "ferrybox hosts link")
+		default:
+			add("ok", "ssh config: ferrybox has no hosts yet (ferrybox hosts link adds the Include line when you want it)", "")
+		}
+	}
+
 	// Service.
 	svc, err := serviceState(ctx, ws)
 	switch {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 
+	"github.com/Phuzle/ferrybox/internal/api"
 	"github.com/Phuzle/ferrybox/internal/db"
 )
 
@@ -22,6 +23,12 @@ type Host interface {
 	Workspace() Workspace
 	DB() *db.DB
 	Logger() *slog.Logger
+}
+
+// Router is a Service that adds API routes. Routes is called after Start
+// succeeds and before the API serves its first request.
+type Router interface {
+	Routes() []api.Route
 }
 
 type runningService struct {
@@ -44,6 +51,9 @@ func (d *Daemon) startServices(ctx context.Context, services []Service) error {
 			stop = func(context.Context) error { return nil }
 		}
 		d.services = append(d.services, runningService{s.Name(), stop})
+		if r, ok := s.(Router); ok {
+			d.routes = append(d.routes, r.Routes()...)
+		}
 		d.log.Info("service started", "service", s.Name())
 	}
 	return nil

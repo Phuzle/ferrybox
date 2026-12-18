@@ -1,13 +1,16 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Phuzle/ferrybox/internal/daemon"
 	"github.com/Phuzle/ferrybox/internal/sshm"
 )
 
@@ -207,5 +210,87 @@ func TestHostsGroups(t *testing.T) {
 	}
 	if code, _, _ := hosts("", "groups", "frob"); code != exitUsage {
 		t.Error("unknown groups command")
+	}
+}
+
+func TestHostsCheck(t *testing.T) {
+	p, _, hosts := hostsEnv(t)
+	os.WriteFile(p.UserConfig(), []byte("Host web\n  HostName web.example\n"), 0o600)
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "ssh")
+	os.WriteFile(bin, []byte("#!/bin/sh\necho 'me@web: Permission denied (publickey).' >&2\nexit 255\n"), 0o700)
+	hostsCheckSSH = bin
+	t.Cleanup(func() { hostsCheckSSH = "ssh" })
+	code, out, _ := hosts("", "check", "web")
+	if code != exitError || !strings.Contains(out, "refused every key") || !strings.Contains(out, "Permission denied") {
+		t.Errorf("check: %d %q", code, out)
+	}
+	if code, _, errOut := hosts("", "check", "nope"); code != exitError || !strings.Contains(errOut, "no host named") {
+		t.Errorf("check unknown: %d %q", code, errOut)
+	}
+}
+
+func TestHostsHealthAndDoctor(t *testing.T) {
+	p, ws, hosts := hostsEnv(t)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	_, port, _ := net.SplitHostPort(ln.Addr().String())
+	os.WriteFile(p.UserConfig(), []byte("Host local\n  HostName 127.0.0.1\n  Port "+port+"\n"), 0o600)
+
+	// No daemon: the list works, without health.
+	if code, out, errOut := hosts("", "ls"); code != exitOK || !strings.Contains(out, "STATUS") || !strings.Contains(errOut, "Health needs the daemon") {
+		t.Errorf("ls without a daemon: %q %q", out, errOut)
+	}
+
+	w := &sshm.Watcher{Paths: p}
+	d, err := daemon.Start(context.Background(), daemon.Options{Workspace: daemon.Workspace{Dir: ws}, HTTPAddr: "127.0.0.1:0", Version: version,
+		Services: []daemon.Service{w, &sshm.HealthChecker{Watcher: w}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Shutdown(context.Background())
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		_, out, _ := hosts("", "ls")
+		if strings.Contains(out, "● up") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("ls never showed the host up:\n%s", out)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	_, out, _ := hosts("", "ls", "-json")
+	var views []hostView
+	if json.Unmarshal([]byte(out), &views); len(views) != 1 || views[0].Health == nil || views[0].Health.State != sshm.Up {
+		t.Errorf("ls -json health: %s", out)
+	}
+
+	// doctor: not linked and no ferrybox hosts is fine; with hosts it warns.
+	_, out, _ = runCLI("doctor", "-workspace", ws)
+	if !strings.Contains(out, "ferrybox has no hosts yet") {
+		t.Errorf("doctor:\n%s", out)
+	}
+	hosts("", "add", "fb", "-hostname", "fb.example")
+	_, out, _ = runCLI("doctor", "-workspace", ws)
+	if !strings.Contains(out, "does not Include ferrybox's hosts") || !strings.Contains(out, "ferrybox hosts link") {
+		t.Errorf("doctor, unlinked:\n%s", out)
+	}
+	hosts("", "link", "-y")
+	_, out, _ = runCLI("doctor", "-workspace", ws)
+	if !strings.Contains(out, "config:1 Includes ferrybox's hosts") {
+		t.Errorf("doctor, linked:\n%s", out)
 	}
 }

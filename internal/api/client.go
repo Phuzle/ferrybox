@@ -38,8 +38,20 @@ func (c *Client) Status(ctx context.Context) (Status, error) {
 	return st, err
 }
 
+// Get calls GET path and decodes the JSON answer into out.
+func (c *Client) Get(ctx context.Context, path string, out any) error { return c.get(ctx, path, out) }
+
+// Post calls POST path (no body) and decodes the JSON answer into out.
+func (c *Client) Post(ctx context.Context, path string, out any) error {
+	return c.do(ctx, http.MethodPost, path, out)
+}
+
 func (c *Client) get(ctx context.Context, path string, out any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://ferrybox"+path, nil)
+	return c.do(ctx, http.MethodGet, path, out)
+}
+
+func (c *Client) do(ctx context.Context, method, path string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, method, "http://ferrybox"+path, nil)
 	if err != nil {
 		return err
 	}

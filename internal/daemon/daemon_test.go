@@ -474,3 +474,55 @@ func TestServicesStopWithTheirOwnTime(t *testing.T) {
 		t.Errorf("service stop got a done context: %v", stopErr)
 	}
 }
+
+type routedService struct{}
+
+func (routedService) Name() string { return "routed" }
+func (routedService) Start(context.Context, Host) (func(context.Context) error, error) {
+	return nil, nil
+}
+func (routedService) Routes() []api.Route {
+	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		api.WriteJSON(w, 200, map[string]string{"ok": r.PathValue("x")})
+	})
+	return []api.Route{
+		{Pattern: "GET /v1/thing/{x}", Handler: ok},
+		{Pattern: "POST /v1/thing/{x}", Handler: ok, SocketOnly: true},
+	}
+}
+
+// A service's routes are on the socket; SocketOnly ones stay off HTTP.
+func TestServiceRoutes(t *testing.T) {
+	dir := shortTempDir(t)
+	d, err := Start(context.Background(), Options{Workspace: Workspace{Dir: dir}, HTTPAddr: "127.0.0.1:0", Services: []Service{routedService{}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Shutdown(context.Background())
+	var out map[string]string
+	c := api.NewSocketClient(d.SocketPath())
+	if err := c.Get(context.Background(), "/v1/thing/a", &out); err != nil || out["ok"] != "a" {
+		t.Errorf("socket GET: %v %v", out, err)
+	}
+	if err := c.Post(context.Background(), "/v1/thing/b", &out); err != nil || out["ok"] != "b" {
+		t.Errorf("socket POST: %v %v", out, err)
+	}
+	hc := &http.Client{}
+	defer hc.CloseIdleConnections()
+	resp, err := hc.Get("http://" + d.HTTPAddr() + "/v1/thing/c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Errorf("HTTP GET: %d", resp.StatusCode)
+	}
+	resp, err = hc.Post("http://"+d.HTTPAddr()+"/v1/thing/d", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode == 200 {
+		t.Error("a SocketOnly route answered on HTTP")
+	}
+}
