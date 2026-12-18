@@ -2,7 +2,10 @@ package sshm
 
 import (
 	"context"
+	"errors"
+	"io"
 	"log/slog"
+	"net"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -46,6 +49,8 @@ type notifyEnv struct {
 	s   *notify.Service
 	a   *recAlerter
 	now time.Time
+	// step is the time between rounds (default 2 minutes).
+	step time.Duration
 }
 
 func newNotifyEnv(t *testing.T) *notifyEnv {
@@ -72,10 +77,14 @@ func ch(name string, state State) hostChange {
 	return hostChange{addr: name + ".example:22", names: []string{name}, h: Health{State: state, Error: "timed out"}}
 }
 
-// round posts one round, 2 minutes after the last (inside the per-key
-// alert wait, so a summary must not depend on it).
+// round posts one round, step after the last (by default 2 minutes, inside
+// the per-key alert wait, so a summary must not depend on it).
 func (e *notifyEnv) round(changes []hostChange, stillDown ...hostChange) {
-	e.now = e.now.Add(2 * time.Minute)
+	step := e.step
+	if step == 0 {
+		step = 2 * time.Minute
+	}
+	e.now = e.now.Add(step)
 	e.hc.notifyChanges(context.Background(), changes, stillDown)
 }
 
@@ -192,4 +201,135 @@ func TestAskpassPromptAnsweredBeforeItsNotification(t *testing.T) {
 		return len(l) == 1
 	})
 	eventually(t, "the late row dismissed", func() bool { return len(ne.open()) == 0 })
+}
+
+// A flapping host waits between alerts (its row's key); so does the same
+// group going down together again, while another group still alerts. A
+// prompt waiting alerts even when the host alerts spent the minute's budget.
+func TestHostAlertsFlapping(t *testing.T) {
+	e := newNotifyEnv(t)
+	e.step = 20 * time.Second // CheckNow, or the configuration being edited
+	flap := func(cs ...hostChange) {
+		for range 3 {
+			var down, up []hostChange
+			for _, c := range cs {
+				down, up = append(down, c), append(up, hostChange{c.addr, c.names, Health{State: Up}})
+			}
+			e.round(down)
+			e.round(up)
+		}
+	}
+	flap(ch("a", Down))
+	if got := e.alerts(1); len(got) != 1 || !strings.HasPrefix(got[0], "ferrybox: a is down") {
+		t.Errorf("a flapping host: %q", got)
+	}
+	flap(ch("b", Down), ch("c", Down))
+	if got := e.alerts(2); len(got) != 2 || !strings.HasPrefix(got[1], "ferrybox: 2 hosts down") {
+		t.Errorf("a flapping group: %q", got)
+	}
+	e.round([]hostChange{ch("b", Down), ch("d", Down)})
+	if got := e.alerts(3); len(got) != 3 || !strings.HasPrefix(got[2], "ferrybox: 2 hosts down | b; d") {
+		t.Errorf("another group: %q", got)
+	}
+	if got := e.open(); !slices.Equal(got, []string{"host.down b is down", "host.down d is down", "host.up 2 hosts back up", "host.up a is back up"}) {
+		t.Errorf("open %q", got)
+	}
+
+	// Spend the minute's budget with groups, then a prompt still alerts.
+	e.now = e.now.Add(time.Hour)
+	for i := range notify.DefaultAlertsPerMinute + 2 {
+		n := string(rune('p' + i))
+		e.hc.notifyChanges(context.Background(), []hostChange{ch(n+"1", Down), ch(n+"2", Down)}, nil)
+	}
+	want := 3 + notify.DefaultAlertsPerMinute
+	if got := e.alerts(want); len(got) != want {
+		t.Errorf("%d alerts, want %d", len(got), want)
+	}
+	if err := e.s.Post(context.Background(), notify.Event{Kind: notify.PromptWaiting, Title: "prompt", Key: "prompt:x"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.alerts(want + 1); len(got) != want+1 || !strings.HasPrefix(got[want], "prompt") {
+		t.Errorf("the prompt's alert: %q", got[min(want, len(got)-1):])
+	}
+}
+
+// Rows of a host that keeps going down and coming back do not pile up:
+// one open, the dismissed ones pruned after a while.
+func TestHostRowsPruned(t *testing.T) {
+	e := newNotifyEnv(t)
+	for range 50 {
+		e.round([]hostChange{ch("a", Down)})
+		e.round([]hostChange{{"a.example:22", []string{"a"}, Health{State: Up}}})
+	}
+	e.round([]hostChange{ch("a", Down)})
+	if got := e.open(); !slices.Equal(got, []string{"host.down a is down", "host.up a is back up"}) {
+		t.Errorf("open %q", got)
+	}
+	e.now = e.now.Add(31 * 24 * time.Hour)
+	e.round([]hostChange{ch("b", Down)})
+	l, _, err := e.s.List(context.Background(), true, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(l) != 3 {
+		t.Errorf("%d rows kept, want 3 (a down, a up, b down)", len(l))
+	}
+}
+
+// A down row left from before a restart goes when the host's first result
+// is up (no change will ever dismiss it), and a host removed from the
+// configuration takes its down row with it.
+func TestHostStaleDownRowsDismissed(t *testing.T) {
+	e := newNotifyEnv(t)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			io.WriteString(c, "SSH-2.0-fake\r\n")
+			c.Close()
+		}
+	}()
+	up := ln.Addr().String()
+	dead := "127.0.0.1:1"
+	ctx := context.Background()
+	for _, addr := range []string{up, dead} {
+		if err := e.s.Post(ctx, notify.Event{Kind: notify.HostDown, Title: addr + " is down", Key: "host:" + addr}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := tempHome(t)
+	_, port, _ := net.SplitHostPort(up)
+	write(t, p.UserConfig(), "Host vps\n  HostName 127.0.0.1\n  Port "+port+"\nHost dead\n  HostName 127.0.0.1\n  Port 1\n")
+	var d net.Dialer
+	dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if addr == dead {
+			return nil, errors.New("connection refused")
+		}
+		return d.DialContext(ctx, network, addr)
+	}
+	host := fakeHost{slog.New(slog.DiscardHandler)}
+	w := &Watcher{Paths: p, Interval: 10 * time.Millisecond}
+	stopW, err := w.Start(ctx, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hc := &HealthChecker{Watcher: w, Interval: time.Hour, Dial: dial, Notify: e.s}
+	stopH, err := hc.Start(ctx, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stopH(context.Background()); stopW(context.Background()) })
+	waitHealth(t, hc, "dead", func(h Health) bool { return h.State == Down })
+	eventually(t, "the up host's stale row dismissed", func() bool {
+		return slices.Equal(e.open(), []string{"host.down " + dead + " is down"})
+	})
+	writeAtomicT(t, p.UserConfig(), "Host vps\n  HostName 127.0.0.1\n  Port "+port+"\n")
+	eventually(t, "the removed host's row dismissed", func() bool { return len(e.open()) == 0 })
 }

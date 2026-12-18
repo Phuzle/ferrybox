@@ -220,6 +220,7 @@ func (hc *HealthChecker) round(ctx context.Context, c *Config) {
 	var wg sync.WaitGroup
 	var chMu sync.Mutex
 	var changes []hostChange
+	var fresh []string // addresses whose first result is not down
 	for addr := range addrs {
 		wg.Add(1)
 		go func() {
@@ -243,6 +244,10 @@ func (hc *HealthChecker) round(ctx context.Context, c *Config) {
 				chMu.Lock()
 				changes = append(changes, hostChange{addr, names, h})
 				chMu.Unlock()
+			} else if !had && h.State != Down && h.State != Unknown {
+				chMu.Lock()
+				fresh = append(fresh, addr)
+				chMu.Unlock()
 			}
 		}()
 	}
@@ -251,16 +256,25 @@ func (hc *HealthChecker) round(ctx context.Context, c *Config) {
 		hc.mu.Lock()
 		stillDown := hc.downBefore(changes)
 		hc.mu.Unlock()
+		// A down row left from before a restart: its host's first result
+		// here is not news, so no change would ever dismiss it.
+		hc.dismissDown(ctx, fresh)
 		hc.notifyChanges(ctx, changes, stillDown)
 	}
-	// Forget addresses no host uses any more.
+	// Forget addresses no host uses any more, and their down rows (no
+	// round would dismiss those either).
+	var gone []string
 	hc.mu.Lock()
 	for addr := range hc.results {
 		if !addrs[addr] {
 			delete(hc.results, addr)
+			gone = append(gone, addr)
 		}
 	}
 	hc.mu.Unlock()
+	if ctx.Err() == nil {
+		hc.dismissDown(ctx, gone)
+	}
 	hc.log.Debug("health round", "addresses", len(addrs))
 }
 
@@ -289,11 +303,12 @@ type hostChange struct {
 // Every host that went down keeps its own open row (key "host:<addr>")
 // until it comes back, when that row is dismissed, so a later round never
 // hides a host that is still down. When several go down in one round, their
-// rows do not alert one by one: one summary alert (kept nowhere, with no
-// key, so no per-key wait holds it back) names them and every host still
-// down from earlier rounds. A network drop is one alert, not one per host.
-// Hosts that came back get one row for the round ("3 hosts back up"); down
-// and up are never folded together.
+// rows do not alert one by one: one summary alert (kept nowhere, keyed by
+// the round's addresses, so only the same group again waits) names them and
+// every host still down from earlier rounds. A network drop is one alert,
+// not one per host.
+// Hosts that came back get one row for the round ("3 hosts back up"), which
+// folds with the same hosts' last one; down and up are never folded together.
 //
 // stillDown are the addresses down before this round and still down.
 func (hc *HealthChecker) notifyChanges(ctx context.Context, changes, stillDown []hostChange) {
@@ -325,23 +340,17 @@ func (hc *HealthChecker) notifyChanges(ctx context.Context, changes, stillDown [
 
 	// Up first: dismiss each host's down row (in this goroutine, so it
 	// cannot pass the Post that made it).
-	if d, ok := hc.Notify.(interface {
-		DismissKey(ctx context.Context, key string) error
-	}); ok {
-		for _, c := range up {
-			if err := d.DismissKey(ctx, "host:"+c.addr); err != nil {
-				hc.log.Warn("dismissing a host's notification", "err", err)
-			}
-		}
-	}
+	back := addrsOf(up)
+	hc.dismissDown(ctx, back)
+	// Keyed by the addresses, so a flapping host's (or group's) "back up"
+	// rows fold.
 	switch {
 	case len(up) == 1:
-		// Its own key, so a flapping host's "back up" rows fold.
 		post(notify.Event{Kind: notify.HostUp, Severity: notify.Success, Title: "ferrybox: " + names(up) + " is back up",
 			Body: up[0].addr + " answers again.", Key: "up:" + up[0].addr, Link: "/ssh/hosts"})
 	case len(up) > 1:
 		post(notify.Event{Kind: notify.HostUp, Severity: notify.Success, Title: fmt.Sprintf("ferrybox: %d hosts back up", len(up)),
-			Body: names(up) + " answer again.", Link: "/ssh/hosts"})
+			Body: names(up) + " answer again.", Key: "up:" + strings.Join(back, ","), Link: "/ssh/hosts"})
 	}
 
 	still := ""
@@ -363,9 +372,34 @@ func (hc *HealthChecker) notifyChanges(ctx context.Context, changes, stillDown [
 			Body: body, Key: "host:" + c.addr, Link: "/ssh/hosts", NoAlert: len(down) > 1})
 	}
 	if len(down) > 1 {
+		// Keyed by the round's addresses: the same group flapping waits
+		// like one host does, while other hosts going down still alert.
 		post(notify.Event{Kind: notify.HostDown, Severity: notify.Error, Title: fmt.Sprintf("ferrybox: %d hosts down", len(down)),
-			Body: names(down) + " did not answer." + still, Link: "/ssh/hosts", NoRow: true})
+			Body: names(down) + " did not answer." + still, Key: "hosts:" + strings.Join(addrsOf(down), ","), Link: "/ssh/hosts", NoRow: true})
 	}
+}
+
+// dismissDown dismisses the down rows ("host:<addr>") of addrs.
+func (hc *HealthChecker) dismissDown(ctx context.Context, addrs []string) {
+	d, ok := hc.Notify.(interface {
+		DismissKey(ctx context.Context, key string) error
+	})
+	if !ok {
+		return
+	}
+	for _, addr := range addrs {
+		if err := d.DismissKey(ctx, "host:"+addr); err != nil {
+			hc.log.Warn("dismissing a host's notification", "err", err)
+		}
+	}
+}
+
+func addrsOf(cs []hostChange) []string {
+	var out []string
+	for _, c := range cs {
+		out = append(out, c.addr)
+	}
+	return out
 }
 
 func sortChanges(cs []hostChange) {

@@ -403,6 +403,8 @@ func TestHealthCheckerGroupsARound(t *testing.T) {
 	for _, n := range []string{"a", "b", "c"} {
 		waitHealth(t, hc, n, func(h Health) bool { return h.State == Up })
 	}
+	// A first result that is up dismisses a down row left from before.
+	eventually(t, "the first round's dismissals", func() bool { return len(notes.dismissedKeys()) == 3 })
 	down.Store(true)
 	hc.CheckNow()
 	// A row per host (no alert each) and one summary alert (no row).
@@ -423,14 +425,15 @@ func TestHealthCheckerGroupsARound(t *testing.T) {
 			t.Errorf("row %d: %+v", i, e)
 		}
 	}
-	if e := ev[3]; e.Kind != notify.HostDown || e.Title != "ferrybox: 3 hosts down" || e.Body != "a; b; c did not answer." || !e.NoRow || e.Key != "" {
+	group := "hosts:127.0.0.1:" + ports[0] + ",127.0.0.1:" + ports[1] + ",127.0.0.1:" + ports[2]
+	if e := ev[3]; e.Kind != notify.HostDown || e.Title != "ferrybox: 3 hosts down" || e.Body != "a; b; c did not answer." || !e.NoRow || e.Key != group {
 		t.Errorf("summary %+v", e)
 	}
-	if e := ev[4]; e.Kind != notify.HostUp || e.Title != "ferrybox: 3 hosts back up" || e.Key != "" {
+	if e := ev[4]; e.Kind != notify.HostUp || e.Title != "ferrybox: 3 hosts back up" || e.Key != "up:"+group[len("hosts:"):] {
 		t.Errorf("up %+v", e)
 	}
-	if got := notes.dismissedKeys(); len(got) != 3 {
-		t.Errorf("dismissed %q, want the 3 hosts' rows", got)
+	if got := notes.dismissedKeys(); len(got) != 6 {
+		t.Errorf("dismissed %q, want the 3 hosts' rows (twice: first round and back up)", got)
 	}
 }
 
@@ -477,6 +480,7 @@ func TestHealthCheckerNotifies(t *testing.T) {
 	t.Cleanup(func() { stopH(context.Background()); stopW(context.Background()) })
 
 	waitHealth(t, hc, "vps", func(h Health) bool { return h.State == Up })
+	eventually(t, "the first round's dismissal", func() bool { return len(notes.dismissedKeys()) == 1 })
 	hc.CheckNow() // up again: no news
 	time.Sleep(100 * time.Millisecond)
 	down.Store(true)
@@ -499,7 +503,7 @@ func TestHealthCheckerNotifies(t *testing.T) {
 	if ev[1].Kind != notify.HostUp || ev[1].Key != "up:"+addr || !strings.Contains(ev[1].Title, "back up") {
 		t.Errorf("up event %+v", ev[1])
 	}
-	if got := notes.dismissedKeys(); !slices.Equal(got, []string{"host:" + addr}) {
-		t.Errorf("dismissed %q: the down row goes when the host is back", got)
+	if got := notes.dismissedKeys(); !slices.Equal(got, []string{"host:" + addr, "host:" + addr}) {
+		t.Errorf("dismissed %q: a stale down row goes on the first round, the new one when the host is back", got)
 	}
 }
