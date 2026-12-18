@@ -10,6 +10,7 @@ import (
 
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	keysagent "github.com/Phuzle/ferrybox/internal/keys/agent"
+	"github.com/Phuzle/ferrybox/internal/keys/keysapi"
 	"github.com/Phuzle/ferrybox/internal/sshm"
 	syncapi "github.com/Phuzle/ferrybox/internal/sync/api"
 	ui "github.com/Phuzle/ferrybox/web"
@@ -38,6 +39,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		Services: []daemon.Service{&keysagent.Service{}, &syncapi.Service{}, sshConfig, &sshm.HealthChecker{Watcher: sshConfig},
 			askpass, &sshm.Forwards{Askpass: askpass}},
 		Dashboard: ui.App()}
+	opts.Services = append(opts.Services, &keysapi.Service{Askpass: askpass})
 	opts.Services = withNotifications(opts.Services)
 	if !*quiet {
 		opts.Stderr = stderr

@@ -1,0 +1,563 @@
+package keysapi
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto"
+	"crypto/ed25519"
+	"crypto/rsa"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Phuzle/ferrybox/internal/api"
+	"github.com/Phuzle/ferrybox/internal/daemon"
+	"github.com/Phuzle/ferrybox/internal/db"
+	"github.com/Phuzle/ferrybox/internal/keys"
+	"github.com/Phuzle/ferrybox/internal/keys/store"
+	"github.com/Phuzle/ferrybox/internal/notify"
+	"github.com/Phuzle/ferrybox/internal/sshm"
+)
+
+func TestMain(m *testing.M) {
+	if os.Getenv("FB_FAKE_ASKPASS_HELPER") == "1" { // run by the fake ssh as SSH_ASKPASS
+		os.Exit(sshm.RunAskpassHelper(os.Args[1:], os.Getenv, os.Stdout, os.Stderr))
+	}
+	if os.Getenv("FB_KEYSAPI_FAKE_SSH") == "1" {
+		os.Exit(fakeSSH(os.Args[1:]))
+	}
+	os.Exit(m.Run())
+}
+
+// fakeSSH stands in for ssh in install and uninstall: -G prints a strict
+// config; otherwise it reads the key line on stdin and answers
+// FB_FAKE_ANSWER as the remote script would. Mode "askpass" first asks
+// for a password with SSH_ASKPASS ("pw" logs in); "fail" is refused.
+func fakeSSH(args []string) int {
+	if slices.Contains(args, "-G") {
+		fmt.Println("stricthostkeychecking yes")
+		return 0
+	}
+	host := ""
+	for i, a := range args {
+		if a == "--" && i+1 < len(args) {
+			host = args[i+1]
+		}
+	}
+	switch os.Getenv("FB_FAKE_SSH_MODE") {
+	case "askpass":
+		helper := exec.Command(os.Getenv("SSH_ASKPASS"), "me@"+host+".example.net's password: ")
+		helper.Env = append(os.Environ(), "FB_FAKE_ASKPASS_HELPER=1")
+		out, err := helper.Output()
+		if err != nil || strings.TrimSpace(string(out)) != "pw" {
+			fmt.Fprintln(os.Stderr, "me@"+host+": Permission denied (password).")
+			return 255
+		}
+	case "fail":
+		fmt.Fprintln(os.Stderr, "me@"+host+": Permission denied (publickey).")
+		return 255
+	}
+	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+	if !strings.HasPrefix(line, "ssh-") {
+		fmt.Println("ferrybox:badkey")
+		return 1
+	}
+	fmt.Println("ferrybox:" + os.Getenv("FB_FAKE_ANSWER"))
+	return 0
+}
+
+// recorder records notifications.
+type recorder struct {
+	mu     sync.Mutex
+	events []notify.Event
+}
+
+func (r *recorder) Post(_ context.Context, e notify.Event) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.events = append(r.events, e)
+	return nil
+}
+
+func (r *recorder) all() []notify.Event {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.events)
+}
+
+// syncBuffer is a log sink safe for the job goroutines.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+type host struct {
+	ws  daemon.Workspace
+	d   *db.DB
+	log *slog.Logger
+}
+
+func (h host) Workspace() daemon.Workspace { return h.ws }
+func (h host) DB() *db.DB                  { return h.d }
+func (h host) Logger() *slog.Logger        { return h.log }
+
+type backend struct{}
+
+func (backend) Status(context.Context) (api.Status, error) { return api.Status{}, nil }
+
+type env struct {
+	t     *testing.T
+	s     *Service
+	m     *keys.Manager
+	srv   *httptest.Server
+	notes *recorder
+	log   *syncBuffer
+	ask   *sshm.Askpass
+	now   time.Time
+	// bodies are every response body, for the leak check.
+	mu     sync.Mutex
+	bodies []string
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "fb") // short: the askpass socket lives here
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	home := filepath.Join(dir, "home")
+	os.MkdirAll(filepath.Join(home, ".ssh"), 0o700)
+	e := &env{t: t, notes: &recorder{}, log: &syncBuffer{}, now: time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)}
+	logger := slog.New(slog.NewTextHandler(e.log, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	h := host{ws: daemon.Workspace{Dir: dir}, log: logger}
+	secrets := store.NewMemory()
+
+	// The askpass hold, with its routes on the workspace socket, as in the
+	// daemon. Its helper is this test binary, run by the fake ssh.
+	e.ask = &sshm.Askpass{
+		OpenStore:  func(string) (store.Store, error) { return secrets, nil },
+		Notify:     e.notes,
+		HoldFor:    time.Hour,
+		Executable: os.Args[0],
+		Settings: func(_ context.Context, host string) (map[string]string, error) {
+			return map[string]string{"user": "me", "hostname": host + ".example.net", "hostkeyalias": "none"}, nil
+		},
+		SweepEvery: time.Hour,
+	}
+	stopAsk, err := e.ask.Start(context.Background(), h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stopAsk(context.Background()) })
+	l, err := net.Listen("unix", h.ws.SocketPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sockSrv := &http.Server{Handler: api.NewHandler(backend{}, e.ask.Routes()...), ConnContext: api.ConnContext}
+	go sockSrv.Serve(l)
+	t.Cleanup(func() { sockSrv.Close() })
+
+	// The daemon answers only a helper whose parent is a program named ssh.
+	sshBin := filepath.Join(dir, "ssh")
+	if err := os.Symlink(os.Args[0], sshBin); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FB_KEYSAPI_FAKE_SSH", "1")
+	t.Setenv("FB_FAKE_SSH_MODE", "")
+	t.Setenv("FB_FAKE_ANSWER", "added")
+
+	e.m = keys.NewManager(secrets, keys.NewMemRepo(), home)
+	e.s = &Service{Manager: e.m, Askpass: e.ask, Notify: e.notes, Remote: keys.Remote{SSH: sshBin},
+		Now: func() time.Time { return e.now }}
+	stop, err := e.s.Start(context.Background(), h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stop(context.Background()) })
+	e.srv = httptest.NewServer(api.NewHTTPHandler(backend{}, e.s.Routes()...))
+	t.Cleanup(e.srv.Close)
+	return e
+}
+
+// do sends a request and decodes the JSON answer into out (if not nil).
+func (e *env) do(method, path string, body any, out any) int {
+	e.t.Helper()
+	var rd io.Reader
+	switch b := body.(type) {
+	case nil:
+	case string:
+		rd = strings.NewReader(b)
+	default:
+		j, _ := json.Marshal(b)
+		rd = bytes.NewReader(j)
+	}
+	req, _ := http.NewRequest(method, e.srv.URL+path, rd)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(resp.Body)
+	e.mu.Lock()
+	e.bodies = append(e.bodies, string(data))
+	e.mu.Unlock()
+	if out != nil && len(data) > 0 {
+		if err := json.Unmarshal(data, out); err != nil {
+			e.t.Fatalf("%s %s: %v: %s", method, path, err, data)
+		}
+	}
+	return resp.StatusCode
+}
+
+func (e *env) waitJob(id string, what string, ok func(Job) bool) Job {
+	e.t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	var j Job
+	for time.Now().Before(deadline) {
+		if code := e.do("GET", "/v1/key-jobs/"+id, nil, &j); code != 200 {
+			e.t.Fatalf("job %s: %d", id, code)
+		}
+		if ok(j) {
+			return j
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	e.t.Fatalf("job never %s: %+v", what, j)
+	return j
+}
+
+func TestNewListShowPub(t *testing.T) {
+	e := newEnv(t)
+	var k keys.Key
+	if code := e.do("POST", "/v1/keys", NewRequest{Name: "laptop", Comment: "me@mac"}, &k); code != 201 {
+		t.Fatalf("new: %d", code)
+	}
+	if k.Name != "laptop" || k.Type != keys.Ed25519 || k.Location != keys.InStore || k.Hosts == nil || !strings.HasPrefix(k.PublicKey, "ssh-ed25519 ") {
+		t.Errorf("new key %+v", k)
+	}
+	if code := e.do("POST", "/v1/keys", NewRequest{Name: "laptop"}, nil); code != http.StatusConflict {
+		t.Errorf("same name: %d", code)
+	}
+	if code := e.do("POST", "/v1/keys", NewRequest{Type: keys.RSA, Bits: 1024}, nil); code != 400 {
+		t.Errorf("weak rsa: %d", code)
+	}
+	if code := e.do("POST", "/v1/keys", NewRequest{Type: keys.Ed25519SK}, nil); code != 400 {
+		t.Errorf("security key over the API: %d", code)
+	}
+	if code := e.do("POST", "/v1/keys", `{"name":"x","private":"y"}`, nil); code != 400 {
+		t.Errorf("unknown field: %d", code)
+	}
+
+	var list ListResponse
+	if code := e.do("GET", "/v1/keys", nil, &list); code != 200 || len(list.Keys) != 1 || list.SSHDir == nil {
+		t.Errorf("list: %d %+v", code, list)
+	}
+	var shown keys.Key
+	if code := e.do("GET", "/v1/keys/"+k.ID[:6], nil, &shown); code != 200 || shown.ID != k.ID {
+		t.Errorf("show by id prefix: %d %+v", code, shown)
+	}
+	if code := e.do("GET", "/v1/keys/nope", nil, nil); code != 404 {
+		t.Errorf("show unknown: %d", code)
+	}
+	var pub map[string]string
+	if code := e.do("GET", "/v1/keys/laptop/pub", nil, &pub); code != 200 || pub["public_key"] != k.PublicKey {
+		t.Errorf("pub: %d %v", code, pub)
+	}
+	// Export stays in the CLI: there is no route that returns a private key.
+	for _, p := range []string{"/v1/keys/laptop/export", "/v1/keys/laptop/private"} {
+		if code := e.do("GET", p, nil, nil); code != 404 {
+			t.Errorf("GET %s: %d", p, code)
+		}
+	}
+}
+
+func TestImport(t *testing.T) {
+	e := newEnv(t)
+	g, err := keys.Generate(nil, keys.Ed25519, 0, "dropped@box", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var k keys.Key
+	if code := e.do("POST", "/v1/keys/import", ImportRequest{Data: string(g.PEM), FileName: "id_work"}, &k); code != 201 {
+		t.Fatalf("import: %d", code)
+	}
+	if k.Name != "id_work" || k.Location != keys.InStore || k.Path != "" {
+		t.Errorf("imported %+v", k)
+	}
+	if code := e.do("POST", "/v1/keys/import", ImportRequest{Data: string(g.PEM)}, nil); code != http.StatusConflict {
+		t.Errorf("same key again: %d", code)
+	}
+	// A .pub alone is public-only.
+	g2, _ := keys.Generate(nil, keys.Ed25519, 0, "", nil)
+	if code := e.do("POST", "/v1/keys/import", ImportRequest{Data: keys.AuthorizedLine(g2.Pub, "dev@box"), FileName: "other.pub"}, &k); code != 201 || k.Location != keys.PublicOnly || k.Name != "other" {
+		t.Errorf("pub import: %d %+v", code, k)
+	}
+	for name, c := range map[string]struct {
+		body any
+		code int
+	}{
+		"empty":    {ImportRequest{}, 400},
+		"garbage":  {ImportRequest{Data: "hello"}, 400},
+		"too big":  {ImportRequest{Data: strings.Repeat("A", MaxUpload+1)}, http.StatusRequestEntityTooLarge},
+		"huge":     {`{"data":"` + strings.Repeat("A", MaxBody) + `"}`, http.StatusRequestEntityTooLarge},
+		"not json": {"{", 400},
+	} {
+		if code := e.do("POST", "/v1/keys/import", c.body, nil); code != c.code {
+			t.Errorf("%s: %d, want %d", name, code, c.code)
+		}
+	}
+}
+
+// No response and no log line holds a passphrase or private key material:
+// keys made and imported with passphrases, wrong passphrases, and errors.
+func TestNoSecretsInResponsesOrLogs(t *testing.T) {
+	e := newEnv(t)
+	newPass := strings.Join([]string{"new", "pass", "phrase", "7f3a"}, "-")
+	importPass := strings.Join([]string{"import", "secret", "c91e"}, "-")
+	g, err := keys.Generate(nil, keys.Ed25519, 0, "enc@box", []byte(importPass))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, _ := keys.Generate(nil, keys.RSA, 3072, "plain@box", nil)
+
+	e.do("POST", "/v1/keys", NewRequest{Name: "withpass", Passphrase: newPass}, nil)
+	e.do("POST", "/v1/keys", NewRequest{Name: "asfile", Passphrase: newPass, File: true}, nil)
+	e.do("POST", "/v1/keys/import", ImportRequest{Data: string(g.PEM), Name: "nopass"}, nil)                         // passphrase needed
+	e.do("POST", "/v1/keys/import", ImportRequest{Data: string(g.PEM), Name: "wrong", Passphrase: newPass}, nil)     // wrong one
+	e.do("POST", "/v1/keys/import", ImportRequest{Data: string(g.PEM), Name: "enc", Passphrase: importPass}, nil)    // right one
+	e.do("POST", "/v1/keys/import", ImportRequest{Data: string(plain.PEM), Name: "plain", Passphrase: newPass}, nil) // plain key
+	e.do("POST", "/v1/keys/import", ImportRequest{Data: string(plain.PEM)[:200], Name: "cut"}, nil)                  // damaged
+	e.do("POST", "/v1/keys/import", `{"data": "`+strings.ReplaceAll(string(plain.PEM), "\n", `\n`)+`", "bogus": 1}`, nil)
+	for _, ref := range []string{"withpass", "asfile", "enc", "plain"} {
+		e.do("GET", "/v1/keys/"+ref, nil, nil)
+		e.do("GET", "/v1/keys/"+ref+"/pub", nil, nil)
+		e.do("POST", "/v1/keys/"+ref+"/install", InstallRequest{Host: "web"}, nil)
+		e.do("DELETE", "/v1/keys/"+ref, nil, nil)
+	}
+	e.do("GET", "/v1/keys", nil, nil)
+	e.do("GET", "/v1/key-jobs", nil, nil)
+	e.s.wg.Wait()
+
+	// The private halves: every key made or imported here.
+	var signers []crypto.Signer
+	for ref, pass := range map[string]string{"withpass": newPass, "asfile": newPass, "enc": importPass, "plain": ""} {
+		k, err := e.m.Resolve(ref)
+		if err != nil {
+			t.Fatalf("%s was not made: %v", ref, err)
+		}
+		pem, _, err := e.m.PrivatePEM(k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := keys.ParsePrivate(pem, []byte(pass))
+		if err != nil {
+			t.Fatalf("%s: %v", ref, err)
+		}
+		signers = append(signers, p.Key)
+	}
+	signers = append(signers, g.Private, plain.Private)
+	secrets := []string{newPass, importPass, "PRIVATE KEY", "openssh-key-v1", "b3BlbnNzaC1rZXktdjE"}
+	for _, sg := range signers {
+		var raw []byte
+		switch k := sg.(type) {
+		case ed25519.PrivateKey:
+			raw = k.Seed()
+		case *rsa.PrivateKey:
+			raw = k.D.Bytes()
+		default:
+			t.Fatalf("key type %T", sg)
+		}
+		// Encodings a leak could take, cut to 24 characters: an offset
+		// in a longer base64 run would still contain one of these.
+		for i := range 3 {
+			for _, enc := range []string{base64.StdEncoding.EncodeToString(raw[i:]), base64.RawURLEncoding.EncodeToString(raw[i:]), hex.EncodeToString(raw)} {
+				secrets = append(secrets, enc[4:28])
+			}
+		}
+	}
+	e.mu.Lock()
+	all := append(slices.Clone(e.bodies), e.log.String())
+	e.mu.Unlock()
+	for _, ev := range e.notes.all() {
+		all = append(all, ev.Title+ev.Body)
+	}
+	for _, text := range all {
+		for _, s := range secrets {
+			if strings.Contains(text, s) {
+				t.Errorf("secret %.20q… in %.300q", s, text)
+			}
+		}
+	}
+	if len(e.bodies) < 20 || !strings.Contains(e.log.String(), "key created") {
+		t.Errorf("the check saw too little: %d bodies, log %q", len(e.bodies), e.log.String())
+	}
+}
+
+func TestRemoveNeedsConfirm(t *testing.T) {
+	e := newEnv(t)
+	var k, other keys.Key
+	e.do("POST", "/v1/keys", NewRequest{Name: "old"}, &k)
+	e.do("POST", "/v1/keys", NewRequest{Name: "keep"}, &other)
+
+	var first RemoveResponse
+	if code := e.do("DELETE", "/v1/keys/old", nil, &first); code != http.StatusConflict || first.Confirm == "" || first.Key.ID != k.ID ||
+		!strings.Contains(first.Error, "cannot be recovered") {
+		t.Fatalf("first delete: %d %+v", code, first)
+	}
+	if _, err := e.m.Resolve("old"); err != nil {
+		t.Fatal("removed without a confirmation")
+	}
+	// A token is for one key and one use, and runs out.
+	var tokKeep RemoveResponse
+	e.do("DELETE", "/v1/keys/keep", nil, &tokKeep)
+	if code := e.do("DELETE", "/v1/keys/old?confirm="+tokKeep.Confirm, nil, nil); code != http.StatusConflict {
+		t.Errorf("another key's token: %d", code)
+	}
+	if code := e.do("DELETE", "/v1/keys/keep?confirm="+tokKeep.Confirm, nil, nil); code != http.StatusConflict {
+		t.Errorf("a token used (on the wrong key) is spent: %d", code)
+	}
+	if code := e.do("DELETE", "/v1/keys/old?confirm=made-up", nil, nil); code != http.StatusConflict {
+		t.Errorf("made-up token: %d", code)
+	}
+	var late RemoveResponse
+	e.do("DELETE", "/v1/keys/old", nil, &late)
+	e.now = e.now.Add(ConfirmFor + time.Second)
+	if code := e.do("DELETE", "/v1/keys/old?confirm="+late.Confirm, nil, nil); code != http.StatusConflict {
+		t.Errorf("expired token: %d", code)
+	}
+	if code := e.do("DELETE", "/v1/keys/old?confirm="+first.Confirm, nil, nil); code != http.StatusConflict {
+		t.Errorf("first token after expiry: %d", code)
+	}
+	var fresh RemoveResponse
+	e.do("DELETE", "/v1/keys/old", nil, &fresh)
+	if code := e.do("DELETE", "/v1/keys/old?confirm="+fresh.Confirm, nil, nil); code != http.StatusNoContent {
+		t.Fatalf("confirmed delete: %d", code)
+	}
+	if _, err := e.m.Resolve("old"); err == nil {
+		t.Error("still there after a confirmed delete")
+	}
+	if code := e.do("DELETE", "/v1/keys/old?confirm="+fresh.Confirm, nil, nil); code != 404 {
+		t.Errorf("delete again: %d", code)
+	}
+	if _, err := e.m.Resolve("keep"); err != nil {
+		t.Error("the other key went too")
+	}
+}
+
+func TestInstallJobs(t *testing.T) {
+	e := newEnv(t)
+	var k keys.Key
+	e.do("POST", "/v1/keys", NewRequest{Name: "deploy"}, &k)
+	for _, bad := range []InstallRequest{{Host: ""}, {Host: "-oProxyCommand=x"}, {Host: "a b"}, {Host: "web", Force: true}} {
+		if code := e.do("POST", "/v1/keys/deploy/install", bad, nil); code != 400 {
+			t.Errorf("install %+v: %d", bad, code)
+		}
+	}
+	if code := e.do("POST", "/v1/keys/nope/install", InstallRequest{Host: "web"}, nil); code != 404 {
+		t.Errorf("unknown key: %d", code)
+	}
+
+	var j Job
+	if code := e.do("POST", "/v1/keys/deploy/install", InstallRequest{Host: "web"}, &j); code != http.StatusAccepted || j.ID == "" || j.State != JobRunning {
+		t.Fatalf("install: %d %+v", code, j)
+	}
+	j = e.waitJob(j.ID, "done", func(j Job) bool { return j.State != JobRunning })
+	if j.State != JobDone || j.Result != keys.Added || j.Finished == nil {
+		t.Fatalf("install job %+v", j)
+	}
+	if k, _ = e.m.Resolve("deploy"); !slices.Equal(k.Hosts, []string{"web"}) {
+		t.Errorf("hosts after install: %v", k.Hosts)
+	}
+	ev := e.notes.all()
+	if len(ev) != 1 || ev[0].Kind != notify.KeyInstalled || !strings.Contains(ev[0].Title, "web") {
+		t.Errorf("notifications %+v", ev)
+	}
+
+	// A refused login fails the job and says so.
+	t.Setenv("FB_FAKE_SSH_MODE", "fail")
+	e.do("POST", "/v1/keys/deploy/install", InstallRequest{Host: "db"}, &j)
+	j = e.waitJob(j.ID, "failed", func(j Job) bool { return j.State != JobRunning })
+	if j.State != JobFailed || !strings.Contains(j.Error, "Permission denied") {
+		t.Errorf("failed job %+v", j)
+	}
+	if ev := e.notes.all(); len(ev) != 2 || ev[1].Kind != notify.KeyInstallFailed {
+		t.Errorf("notifications %+v", ev)
+	}
+
+	// Uninstall: a job too, with no notification.
+	t.Setenv("FB_FAKE_SSH_MODE", "")
+	t.Setenv("FB_FAKE_ANSWER", "removed")
+	e.do("POST", "/v1/keys/deploy/uninstall", InstallRequest{Host: "web", Force: true}, &j)
+	j = e.waitJob(j.ID, "done", func(j Job) bool { return j.State != JobRunning })
+	if j.State != JobDone || j.Result != keys.Removed || j.Action != "uninstall" {
+		t.Errorf("uninstall job %+v", j)
+	}
+	if k, _ = e.m.Resolve("deploy"); len(k.Hosts) != 0 {
+		t.Errorf("hosts after uninstall: %v", k.Hosts)
+	}
+	if len(e.notes.all()) != 2 {
+		t.Error("uninstall sent a notification")
+	}
+	var jobs map[string][]Job
+	if code := e.do("GET", "/v1/key-jobs", nil, &jobs); code != 200 || len(jobs["jobs"]) != 3 {
+		t.Errorf("jobs: %d %v", code, jobs)
+	}
+	if code := e.do("GET", "/v1/key-jobs/nope", nil, nil); code != 404 {
+		t.Errorf("unknown job: %d", code)
+	}
+}
+
+// ssh's password question goes to the askpass hold: the job shows
+// waiting-for-you until the prompt is answered, then finishes.
+func TestInstallPromptGoesThroughTheHold(t *testing.T) {
+	e := newEnv(t)
+	e.do("POST", "/v1/keys", NewRequest{Name: "deploy"}, nil)
+	t.Setenv("FB_FAKE_SSH_MODE", "askpass")
+	var j Job
+	if code := e.do("POST", "/v1/keys/deploy/install", InstallRequest{Host: "web"}, &j); code != http.StatusAccepted {
+		t.Fatalf("install: %d", code)
+	}
+	e.waitJob(j.ID, "waiting", func(j Job) bool { return j.State == JobWaiting })
+	prompts := e.ask.Prompts()
+	if len(prompts) != 1 || prompts[0].Host != "web" || !strings.Contains(prompts[0].Job, "key install deploy") {
+		t.Fatalf("prompts %+v", prompts)
+	}
+	if err := e.ask.Answer(prompts[0].ID, []byte("pw"), false); err != nil {
+		t.Fatal(err)
+	}
+	j = e.waitJob(j.ID, "done", func(j Job) bool { return j.State != JobRunning && j.State != JobWaiting })
+	if j.State != JobDone || j.Result != keys.Added {
+		t.Errorf("job after the answer %+v", j)
+	}
+	if strings.Contains(e.log.String(), "pw\n") {
+		t.Error("the answer is in the log")
+	}
+}

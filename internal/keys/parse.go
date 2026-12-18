@@ -110,7 +110,9 @@ func ParsePrivate(data, passphrase []byte) (*Private, error) {
 		raw, err = ssh.ParseRawPrivateKey(data)
 	} else {
 		raw, err = ssh.ParseRawPrivateKeyWithPassphrase(data, passphrase)
-		if err != nil && strings.Contains(err.Error(), "not an encrypted key") {
+		// x/crypto says "not an encrypted key" for PEM keys and "key is not
+		// password protected" for OpenSSH ones.
+		if err != nil && (strings.Contains(err.Error(), "not an encrypted key") || strings.Contains(err.Error(), "not password protected")) {
 			// A passphrase given for a plain key is not an error.
 			raw, err = ssh.ParseRawPrivateKey(data)
 		}
@@ -151,7 +153,7 @@ func privateKeyError(err error) error {
 	if strings.Contains(err.Error(), "decryption failed") || strings.Contains(err.Error(), "incorrect passphrase") {
 		return ErrWrongPassphrase
 	}
-	return fmt.Errorf("keys: cannot read private key: %w", err)
+	return fmt.Errorf("%w: cannot read the private key: %w", ErrNotAKey, err)
 }
 
 // PublicFromPrivate returns the public key embedded in an OpenSSH private key

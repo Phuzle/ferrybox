@@ -143,13 +143,38 @@ func (m *Manager) Import(ctx context.Context, req ImportRequest) (Key, error) {
 		return Key{}, fmt.Errorf("keys: import: %w", err)
 	}
 	defer store.Wipe(data)
-	base := filepath.Base(req.Path)
-	defName := strings.TrimSuffix(base, ".pub")
+	// Sibling .pub: its comment, and the public key of a security key or an
+	// encrypted PEM key that cannot be read otherwise.
+	pubData, _ := readKeyFile(req.Path + ".pub")
+	return m.ImportData(ctx, ImportDataRequest{Data: data, PubData: pubData, FileName: filepath.Base(req.Path),
+		Name: req.Name, Comment: req.Comment, Passphrase: req.Passphrase, path: abs(req.Path)})
+}
+
+// ImportDataRequest is an import from bytes, e.g. a file dropped on the
+// dashboard: Data is the key file, PubData the .pub next to it if any.
+type ImportDataRequest struct {
+	Data, PubData []byte
+	FileName      string // the file's name, for the default name
+	Name          string
+	Comment       string
+	Passphrase    []byte
+
+	path string // the file it came from (Import)
+}
+
+// ImportData is Import from bytes. The key has no Path. Data is not kept
+// or wiped; the caller wipes it.
+func (m *Manager) ImportData(ctx context.Context, req ImportDataRequest) (Key, error) {
+	data := req.Data
+	if len(data) > store.MaxSecretSize || len(req.PubData) > store.MaxSecretSize {
+		return Key{}, fmt.Errorf("%w: too large for a key", ErrNotAKey)
+	}
+	defName := strings.TrimSuffix(filepath.Base(firstNonEmpty(req.FileName, "imported")), ".pub")
 
 	if !LooksPrivate(data) {
 		pub, comment, err := ParsePublic(data)
 		if err != nil {
-			return Key{}, fmt.Errorf("keys: import %s: neither a private key nor a public key", req.Path)
+			return Key{}, fmt.Errorf("%w: %s is neither a private key nor a public key", ErrNotAKey, firstNonEmpty(req.FileName, "the data"))
 		}
 		name, err := m.pickName(req.Name, defName)
 		if err != nil {
@@ -159,16 +184,14 @@ func (m *Manager) Import(ctx context.Context, req ImportRequest) (Key, error) {
 		if err != nil {
 			return Key{}, err
 		}
-		k.Path = abs(req.Path)
+		k.Path = req.path
 		return m.save(k, nil, nil)
 	}
 
-	// Sibling .pub: its comment, and the public key of a security key or an
-	// encrypted PEM key that cannot be read otherwise.
 	var sibPub ssh.PublicKey
 	var sibComment string
-	if pdata, err := readKeyFile(req.Path + ".pub"); err == nil {
-		sibPub, sibComment, _ = ParsePublic(pdata)
+	if len(req.PubData) > 0 {
+		sibPub, sibComment, _ = ParsePublic(req.PubData)
 	}
 
 	var pub ssh.PublicKey
@@ -197,7 +220,7 @@ func (m *Manager) Import(ctx context.Context, req ImportRequest) (Key, error) {
 	if err != nil {
 		return Key{}, err
 	}
-	k.Path = abs(req.Path)
+	k.Path = req.path
 	k.Encrypted = encrypted
 	var pass []byte
 	if encrypted {

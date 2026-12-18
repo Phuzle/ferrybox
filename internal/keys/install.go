@@ -25,6 +25,13 @@ type Remote struct {
 	Args []string
 	// Stderr also gets ssh's own messages; nil discards them.
 	Stderr io.Writer
+	// Env is added to ssh's environment, e.g. the daemon's askpass, so a
+	// password or host-key question is held for the user (sshm.Askpass).
+	Env []string
+	// Started gets ssh's pid once it runs, Exited is called when it has
+	// exited (the pid is free from then on). Both may be nil.
+	Started func(pid int)
+	Exited  func()
 }
 
 // InstallResult says what install or uninstall did on the server.
@@ -144,7 +151,19 @@ func (r Remote) run(ctx context.Context, host, mode string, k Key) (InstallResul
 	if r.Stderr != nil {
 		cmd.Stderr = io.MultiWriter(&stderr, r.Stderr)
 	}
-	runErr := cmd.Run()
+	if len(r.Env) > 0 {
+		cmd.Env = append(os.Environ(), r.Env...)
+	}
+	runErr := cmd.Start()
+	if runErr == nil {
+		if r.Started != nil {
+			r.Started(cmd.Process.Pid)
+		}
+		runErr = cmd.Wait()
+		if r.Exited != nil {
+			r.Exited()
+		}
+	}
 	answer := ""
 	if all := resultRe.FindAllStringSubmatch(stdout.String(), -1); len(all) > 0 {
 		answer = all[len(all)-1][1]
