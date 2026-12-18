@@ -1,0 +1,182 @@
+package aws
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"runtime"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Account is an AWS account an SSO session can reach, with its roles.
+type Account struct {
+	ID    string   `json:"id"`
+	Name  string   `json:"name"`
+	Email string   `json:"email,omitempty"`
+	Roles []string `json:"roles"`
+}
+
+// CLI runs the aws command for one set of Paths. HOME, AWS_CONFIG_FILE and
+// AWS_SHARED_CREDENTIALS_FILE are set from Paths so aws reads and writes
+// the same files (and token cache) ferrybox does.
+type CLI struct {
+	Paths Paths
+	// Path is the aws binary; empty means "aws" on $PATH.
+	Path string
+}
+
+func (a *CLI) command(ctx context.Context, args ...string) (*exec.Cmd, error) {
+	path := a.Path
+	if path == "" {
+		p, err := exec.LookPath("aws")
+		if err != nil {
+			return nil, errors.New("the aws CLI is not installed (brew install awscli)")
+		}
+		path = p
+	}
+	cmd := exec.CommandContext(ctx, path, args...)
+	env := os.Environ()
+	env = append(env, "AWS_PAGER=", "HOME="+a.Paths.Home,
+		ConfigFileEnv+"="+a.Paths.ConfigPath(), CredentialsFileEnv+"="+a.Paths.CredentialsPath())
+	cmd.Env = env
+	cmd.WaitDelay = 2 * time.Second
+	return cmd, nil
+}
+
+// Login runs `aws sso login --sso-session session`, which opens the
+// browser; its output (the verification URL and code) goes to out. It
+// returns once aws exits, and checks that a token newer than the one before
+// is in the cache.
+func (a *CLI) Login(ctx context.Context, session string, out io.Writer) (TokenStatus, error) {
+	if !sessionNameRE.MatchString(session) {
+		return TokenStatus{}, fmt.Errorf("session name %q", session)
+	}
+	before := stampOf(a.Paths.TokenPath(session))
+	cmd, err := a.command(ctx, "sso", "login", "--sso-session", session)
+	if err != nil {
+		return TokenStatus{}, err
+	}
+	cmd.Stdout, cmd.Stderr = out, out
+	if err := cmd.Run(); err != nil {
+		return TokenStatus{}, fmt.Errorf("aws sso login: %w", err)
+	}
+	st, err := a.Paths.Token(session, time.Now())
+	switch {
+	case err != nil:
+		return st, err
+	case !st.SignedIn || stampOf(a.Paths.TokenPath(session)) == before:
+		return st, errors.New("aws sso login finished, but no new token is in ~/.aws/sso/cache")
+	}
+	return st, nil
+}
+
+// accountsWorkers bounds the aws processes listing roles at once.
+const accountsWorkers = 4
+
+// Accounts lists the accounts and roles session can reach
+// (sso list-accounts, sso list-account-roles). The token is read from the
+// CLI's cache and passed to aws on stdin, never in arguments, files or
+// errors.
+func (a *CLI) Accounts(ctx context.Context, session string) ([]Account, error) {
+	if runtime.GOOS == "windows" {
+		return nil, errors.New("listing SSO accounts is not supported on Windows yet")
+	}
+	c, err := Load(a.Paths)
+	if err != nil {
+		return nil, err
+	}
+	s, ok := c.SSOSession(session)
+	if !ok {
+		return nil, fmt.Errorf("no sso-session %q in %s", session, a.Paths.ConfigPath())
+	}
+	tok, err := a.Paths.readToken(session)
+	if err != nil {
+		return nil, err
+	}
+	if tok.AccessToken == "" || !time.Now().Before(tok.expiry()) {
+		return nil, fmt.Errorf("sso-session %s: %w", session, ErrSignedOut)
+	}
+	var list struct {
+		AccountList []struct {
+			AccountID    string `json:"accountId"`
+			AccountName  string `json:"accountName"`
+			EmailAddress string `json:"emailAddress"`
+		} `json:"accountList"`
+	}
+	if err := a.sso(ctx, tok.AccessToken, s.Region, "list-accounts", nil, &list); err != nil {
+		return nil, err
+	}
+	accounts := make([]Account, len(list.AccountList))
+	errs := make([]error, len(list.AccountList))
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, accountsWorkers)
+	for i, al := range list.AccountList {
+		accounts[i] = Account{ID: al.AccountID, Name: al.AccountName, Email: al.EmailAddress, Roles: []string{}}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			var roles struct {
+				RoleList []struct {
+					RoleName string `json:"roleName"`
+				} `json:"roleList"`
+			}
+			if err := a.sso(ctx, tok.AccessToken, s.Region, "list-account-roles", map[string]string{"accountId": al.AccountID}, &roles); err != nil {
+				errs[i] = err
+				return
+			}
+			for _, r := range roles.RoleList {
+				accounts[i].Roles = append(accounts[i].Roles, r.RoleName)
+			}
+			sort.Strings(accounts[i].Roles)
+		}()
+	}
+	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
+	}
+	sort.SliceStable(accounts, func(i, j int) bool { return accounts[i].Name < accounts[j].Name })
+	return accounts, nil
+}
+
+// sso runs `aws sso op --region r --cli-input-json file:///dev/stdin` with
+// the token (and input) as JSON on stdin, and decodes its JSON output into
+// v. The CLI pages through results itself.
+func (a *CLI) sso(ctx context.Context, token secret, region, op string, input map[string]string, v any) error {
+	in := map[string]string{"accessToken": string(token)}
+	for k, val := range input {
+		in[k] = val
+	}
+	body, err := json.Marshal(in)
+	if err != nil {
+		return err
+	}
+	cmd, err := a.command(ctx, "sso", op, "--region", region, "--cli-input-json", "file:///dev/stdin", "--output", "json", "--no-cli-pager")
+	if err != nil {
+		return err
+	}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(body), &stdout, &stderr
+	runErr := cmd.Run()
+	clear(body)
+	if runErr != nil {
+		msg := strings.TrimSpace(strings.ReplaceAll(stderr.String(), string(token), Hidden))
+		if strings.Contains(msg, "UnauthorizedException") || strings.Contains(msg, "ExpiredToken") {
+			return fmt.Errorf("aws sso %s: %w: %s", op, ErrSignedOut, msg)
+		}
+		return fmt.Errorf("aws sso %s: %v: %s", op, runErr, msg)
+	}
+	if err := json.Unmarshal(stdout.Bytes(), v); err != nil {
+		return fmt.Errorf("aws sso %s: unexpected output: %v", op, err)
+	}
+	return nil
+}

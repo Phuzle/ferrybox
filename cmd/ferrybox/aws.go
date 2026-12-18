@@ -13,7 +13,10 @@ import (
 )
 
 var awsCommands = []command{
-	{"profiles", "list and show AWS profiles: yours and ferrybox's", awsProfiles},
+	{"profiles", "list, show and add AWS profiles: yours and ferrybox's", awsProfiles},
+	{"sso", "list and add SSO sessions ([sso-session] blocks)", awsSSO},
+	{"login", "sign in to an SSO session (aws sso login; opens the browser)", awsLogin},
+	{"accounts", "list the accounts and roles an SSO session can reach", awsAccounts},
 	{"tools", "check aws, session-manager-plugin and kubectl; offer to install the missing ones", awsTools},
 }
 
@@ -72,8 +75,10 @@ func awsProfiles(args []string, stdout, stderr io.Writer) int {
 			return awsProfilesList(args[1:], stdout, stderr)
 		case "show":
 			return awsProfilesShow(args[1:], stdout, stderr)
+		case "add":
+			return awsProfilesAdd(args[1:], stdout, stderr)
 		case "help", "-h", "-help", "--help":
-			fmt.Fprintln(stdout, "Usage: "+prog+" aws profiles [ls [-json] | show [-json] name]")
+			fmt.Fprintln(stdout, "Usage: "+prog+" aws profiles [ls [-json] | show [-json] name | add -session s (-all | -role account/role...) [-name n] [-region r] [-y]]")
 			return exitOK
 		}
 		if !strings.HasPrefix(args[0], "-") {
@@ -82,27 +87,6 @@ func awsProfiles(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	return awsProfilesList(args, stdout, stderr)
-}
-
-// awsProfileView is a profile in -json output.
-type awsProfileView struct {
-	aws.Profile
-	Settings []aws.Setting `json:"settings,omitempty"`
-	Files    []string      `json:"files"`
-}
-
-func profileView(c *aws.Config, p aws.Profile, settings bool) awsProfileView {
-	v := awsProfileView{Profile: p, Files: []string{}}
-	if p.Config != nil {
-		v.Files = append(v.Files, fmt.Sprintf("%s:%d", c.Config.Path, p.Config.Line))
-	}
-	if p.Credentials != nil {
-		v.Files = append(v.Files, fmt.Sprintf("%s:%d", c.Credentials.Path, p.Credentials.Line))
-	}
-	if settings {
-		v.Settings = p.Settings()
-	}
-	return v
 }
 
 func awsWarnings(stderr io.Writer, c *aws.Config) {
@@ -129,9 +113,9 @@ func awsProfilesList(args []string, stdout, stderr io.Writer) int {
 	awsWarnings(stderr, c)
 	profiles := c.Profiles()
 	if *asJSON {
-		views := make([]awsProfileView, 0, len(profiles))
+		views := make([]aws.ProfileJSON, 0, len(profiles))
 		for _, p := range profiles {
-			views = append(views, profileView(c, p, false))
+			views = append(views, c.JSON(p, false))
 		}
 		return printJSON(stdout, stderr, views)
 	}
@@ -195,7 +179,7 @@ func awsProfilesShow(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, prog+" aws profiles show: no profile %q\n", pos[0])
 		return exitError
 	}
-	v := profileView(c, p, true)
+	v := c.JSON(p, true)
 	if *asJSON {
 		return printJSON(stdout, stderr, v)
 	}

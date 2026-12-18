@@ -1,0 +1,6 @@
+{
+    "roleList": [
+        {"roleName": "Developer", "accountId": "111111111111"},
+        {"roleName": "ReadOnly", "accountId": "111111111111"}
+    ]
+}

@@ -1,0 +1,227 @@
+package aws
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestSSOSessions(t *testing.T) {
+	c, err := Load(fakeHome(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := c.SSOSessions()
+	if len(got) != 1 || got[0].Name != "corp" || got[0].Region != "eu-west-1" || got[0].StartURL != "https://example.awsapps.com/start" ||
+		!slices.Equal(got[0].Scopes, []string{"sso:account:access"}) || got[0].Owner != OwnerYours {
+		t.Errorf("sessions: %+v", got)
+	}
+	if _, ok := c.SSOSession("nope"); ok {
+		t.Error("missing session found")
+	}
+}
+
+func TestSetSSOSession(t *testing.T) {
+	f := Parse("config", ConfigKind, []byte("[default]\nregion = x\n"))
+	s := SSOSession{Name: "ferry", StartURL: "https://fake.awsapps.com/start", Region: "eu-west-1"}
+	if err := f.SetSSOSession(s); err != nil {
+		t.Fatal(err)
+	}
+	want := "[default]\nregion = x\n\n" + Marker + "\n[sso-session ferry]\nsso_start_url = https://fake.awsapps.com/start\nsso_region = eu-west-1\nsso_registration_scopes = sso:account:access\n"
+	if string(f.Bytes()) != want {
+		t.Errorf("new session:\n%s", f.Bytes())
+	}
+	// Changing it touches only the changed line.
+	s.Region, s.Scopes = "us-east-1", []string{"sso:account:access", "codewhisperer:completions"}
+	f.SetSSOSession(s)
+	if !strings.Contains(string(f.Bytes()), "sso_region = us-east-1\nsso_registration_scopes = sso:account:access,codewhisperer:completions\n") {
+		t.Errorf("update:\n%s", f.Bytes())
+	}
+	for _, bad := range []SSOSession{
+		{Name: "a b", StartURL: s.StartURL, Region: s.Region},
+		{Name: "a", StartURL: "http://plain.example", Region: s.Region},
+		{Name: "a", StartURL: "https://x.example\n[evil]", Region: s.Region},
+		{Name: "a", StartURL: s.StartURL, Region: "Europe"},
+		{Name: "a", StartURL: s.StartURL, Region: s.Region, Scopes: []string{"a,b"}},
+	} {
+		if err := f.SetSSOSession(bad); err == nil {
+			t.Errorf("accepted %+v", bad)
+		}
+	}
+	if err := Parse("c", CredentialsKind, nil).SetSSOSession(s); err == nil {
+		t.Error("session written to credentials")
+	}
+}
+
+func TestSetRoleProfile(t *testing.T) {
+	f, _ := parseFile(t, "config.in", ConfigKind)
+	r := RoleProfile{Name: "acme-dev-ReadOnly", Session: "corp", AccountID: "111111111111", RoleName: "ReadOnly", Region: "eu-west-1"}
+	if err := f.SetRoleProfile(r); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(string(f.Bytes()), "\n"+Marker+"\n[profile acme-dev-ReadOnly]\nsso_session = corp\nsso_account_id = 111111111111\nsso_role_name = ReadOnly\nregion = eu-west-1\n") {
+		t.Errorf("new profile:\n%s", f.Bytes())
+	}
+	// "old" is ferrybox's: updated. "dev" is yours: refused.
+	if err := f.SetRoleProfile(RoleProfile{Name: "old", Session: "corp", AccountID: "111111111111", RoleName: "Developer"}); err != nil {
+		t.Errorf("update ferrybox's: %v", err)
+	}
+	before := string(f.Bytes())
+	if err := f.SetRoleProfile(RoleProfile{Name: "dev", Session: "corp", AccountID: "111111111111", RoleName: "Developer"}); !errors.Is(err, ErrYours) {
+		t.Errorf("overwrote yours: %v", err)
+	}
+	if string(f.Bytes()) != before {
+		t.Error("refused edit changed the file")
+	}
+	for _, bad := range []RoleProfile{
+		{Name: "a]b", Session: "corp", AccountID: "111111111111", RoleName: "R"},
+		{Name: "a", Session: "corp", AccountID: "1111", RoleName: "R"},
+		{Name: "a", Session: "corp", AccountID: "111111111111", RoleName: "R R"},
+		{Name: "a", Session: "corp", AccountID: "111111111111", RoleName: "R", Region: "x"},
+	} {
+		if err := f.SetRoleProfile(bad); err == nil {
+			t.Errorf("accepted %+v", bad)
+		}
+	}
+}
+
+func TestDefaultProfileName(t *testing.T) {
+	for _, c := range []struct {
+		a    Account
+		want string
+	}{
+		{Account{ID: "222222222222", Name: "Acme Prod"}, "acme-prod-Admin"},
+		{Account{ID: "222222222222", Name: " (weird) / name "}, "weird-name-Admin"},
+		{Account{ID: "222222222222"}, "222222222222-Admin"},
+	} {
+		if got := DefaultProfileName(c.a, "Admin"); got != c.want {
+			t.Errorf("%+v: %q, want %q", c.a, got, c.want)
+		}
+	}
+}
+
+func TestStale(t *testing.T) {
+	c, _ := Load(fakeHome(t))
+	accts := []Account{{ID: "111111111111", Roles: []string{"ReadOnly"}}}
+	stale := c.Stale("corp", accts)
+	if len(stale) != 1 || stale[0].Name != "dev" {
+		t.Errorf("stale: %+v", stale)
+	}
+	accts[0].Roles = append(accts[0].Roles, "Developer")
+	if len(c.Stale("corp", accts)) != 0 {
+		t.Error("role is back, still stale")
+	}
+}
+
+func fakeToken() string { return strings.Join([]string{"fake", "sso", "token", "x1"}, "-") }
+
+func writeToken(t *testing.T, p Paths, session, token string, expires string) {
+	t.Helper()
+	os.MkdirAll(filepath.Dir(p.TokenPath(session)), 0o700)
+	if err := os.WriteFile(p.TokenPath(session), []byte(fmt.Sprintf(`{"accessToken":%q,"expiresAt":%q,"refreshToken":"r"}`, token, expires)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestToken(t *testing.T) {
+	p := Paths{Home: t.TempDir()}
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	if st, err := p.Token("corp", now); err != nil || st.SignedIn {
+		t.Errorf("no cache: %+v %v", st, err)
+	}
+	if filepath.Base(p.TokenPath("corp")) != "ee0bfd2552fbd840c02cc48b6e823320543c450f.json" { // sha1("corp"), as the AWS CLI names it
+		t.Errorf("cache name %s", p.TokenPath("corp"))
+	}
+	for expires, want := range map[string]bool{"2026-12-18T13:00:00Z": true, "2026-12-18T13:00:00UTC": true, "2026-12-18T11:00:00Z": false, "garbage": false} {
+		writeToken(t, p, "corp", fakeToken(), expires)
+		st, err := p.Token("corp", now)
+		if err != nil || st.SignedIn != want {
+			t.Errorf("expires %s: %+v %v", expires, st, err)
+		}
+		if b, _ := json.Marshal(st); strings.Contains(string(b), fakeToken()) {
+			t.Error("token in status")
+		}
+	}
+	tok, _ := p.readToken("corp")
+	b, _ := json.Marshal(tok)
+	if s := fmt.Sprintf("%v %+v %#v %s", tok, tok, tok, b); strings.Contains(s, fakeToken()) {
+		t.Errorf("token prints: %s", s)
+	}
+	os.WriteFile(p.TokenPath("corp"), []byte(`{"accessToken": "`+fakeToken()), 0o600)
+	if _, err := p.Token("corp", now); err == nil || strings.Contains(err.Error(), fakeToken()) {
+		t.Errorf("broken cache: %v", err)
+	}
+}
+
+// fakeAWS sets up the fake aws CLI; it returns the CLI and the log of the
+// arguments it was run with.
+func fakeAWS(t *testing.T, p Paths) (*CLI, string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fakes")
+	}
+	dir, _ := filepath.Abs(filepath.Join("testdata", "sso"))
+	log := filepath.Join(t.TempDir(), "log")
+	t.Setenv("FAKE_LOG", log)
+	t.Setenv("FAKE_DIR", dir)
+	t.Setenv("FAKE_TOKEN", fakeToken())
+	t.Setenv("FAKE_EXPIRES", time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
+	t.Setenv("FAKE_CACHE", p.TokenPath("corp"))
+	return &CLI{Paths: p, Path: filepath.Join(dir, "fake-aws.sh")}, log
+}
+
+func TestLoginAndAccounts(t *testing.T) {
+	p := fakeHome(t)
+	a, log := fakeAWS(t, p)
+	ctx := context.Background()
+
+	if _, err := a.Accounts(ctx, "corp"); !errors.Is(err, ErrSignedOut) {
+		t.Errorf("before login: %v", err)
+	}
+	var out strings.Builder
+	st, err := a.Login(ctx, "corp", &out)
+	if err != nil || !st.SignedIn || !strings.Contains(out.String(), "ABCD-EFGH") {
+		t.Fatalf("login: %+v %v %q", st, err, out.String())
+	}
+	accts, err := a.Accounts(ctx, "corp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(accts)
+	want := `[{"id":"222222222222","name":"Acme Prod","email":"prod@example.com","roles":["AdministratorAccess"]},{"id":"111111111111","name":"acme-dev","email":"dev@example.com","roles":["Developer","ReadOnly"]}]`
+	if string(b) != want {
+		t.Errorf("accounts:\n%s\nwant\n%s", b, want)
+	}
+	logged, _ := os.ReadFile(log)
+	if strings.Contains(string(logged), fakeToken()) || strings.Count(string(logged), "list-account-roles") != 2 {
+		t.Errorf("aws runs:\n%s", logged)
+	}
+
+	// A token aws refuses: signed out, and the refused token is not in the error.
+	other := strings.Join([]string{"old", "fake", "token"}, "-")
+	writeToken(t, p, "corp", other, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
+	_, err = a.Accounts(ctx, "corp")
+	if !errors.Is(err, ErrSignedOut) || strings.Contains(err.Error(), other) || !strings.Contains(err.Error(), Hidden) {
+		t.Errorf("refused token: %v", err)
+	}
+	if _, err := a.Accounts(ctx, "nope"); err == nil || !strings.Contains(err.Error(), "no sso-session") {
+		t.Errorf("unknown session: %v", err)
+	}
+
+	// A login that leaves no new token is an error.
+	t.Setenv("FAKE_CACHE", filepath.Join(t.TempDir(), "elsewhere.json"))
+	if _, err := a.Login(ctx, "corp", &out); err == nil {
+		t.Error("login without a new token succeeded")
+	}
+	if _, err := a.Login(ctx, "bad name", &out); err == nil {
+		t.Error("bad session name")
+	}
+}

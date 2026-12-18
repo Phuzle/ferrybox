@@ -1,0 +1,14 @@
+{
+    "accountList": [
+        {
+            "accountId": "222222222222",
+            "accountName": "Acme Prod",
+            "emailAddress": "prod@example.com"
+        },
+        {
+            "accountId": "111111111111",
+            "accountName": "acme-dev",
+            "emailAddress": "dev@example.com"
+        }
+    ]
+}

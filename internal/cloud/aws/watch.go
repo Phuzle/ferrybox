@@ -23,10 +23,16 @@ type Watcher struct {
 	// OnChange, if set, is called (on the watcher's goroutine) after each
 	// successful read.
 	OnChange func(*Config)
+	// AWSPath is the aws binary the API runs; empty means "aws" on $PATH.
+	AWSPath string
 
 	mu      sync.Mutex
 	cfg     *Config
 	lastErr error
+	logins  map[string]*loginState // sign-ins started from the API
+	ctx     context.Context        // ends when the service stops
+
+	editMu sync.Mutex // one API edit at a time
 }
 
 // Name implements daemon.Service.
@@ -56,6 +62,9 @@ func (w *Watcher) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 	log := h.Logger().With("service", w.Name())
 	w.load(log)
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	w.mu.Lock()
+	w.ctx = ctx
+	w.mu.Unlock()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

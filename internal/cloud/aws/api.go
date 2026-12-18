@@ -1,0 +1,338 @@
+package aws
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Phuzle/ferrybox/internal/api"
+)
+
+// ProfileJSON is a profile as the CLI's -json and the API show it.
+type ProfileJSON struct {
+	Profile
+	Settings []Setting `json:"settings,omitempty"`
+	Files    []string  `json:"files"`
+}
+
+// JSON describes p for output; settings adds its settings (secrets hidden).
+func (c *Config) JSON(p Profile, settings bool) ProfileJSON {
+	v := ProfileJSON{Profile: p, Files: []string{}}
+	if p.Config != nil {
+		v.Files = append(v.Files, fmt.Sprintf("%s:%d", c.Config.Path, p.Config.Line))
+	}
+	if p.Credentials != nil {
+		v.Files = append(v.Files, fmt.Sprintf("%s:%d", c.Credentials.Path, p.Credentials.Line))
+	}
+	if settings {
+		v.Settings = p.Settings()
+	}
+	return v
+}
+
+// SessionJSON is an SSO session with its sign-in state.
+type SessionJSON struct {
+	SSOSession
+	Token        TokenStatus `json:"token"`
+	LoginRunning bool        `json:"login_running"`
+}
+
+// EditResult answers a request to change a file: the Diff, and once
+// applied, where the backup went.
+type EditResult struct {
+	File    string `json:"file"`
+	Diff    string `json:"diff"`
+	Applied bool   `json:"applied"`
+	Backup  string `json:"backup,omitempty"`
+}
+
+// loginState is one `aws sso login` the daemon runs.
+type loginState struct {
+	Running bool        `json:"running"`
+	Output  string      `json:"output"`
+	Error   string      `json:"error,omitempty"`
+	Started time.Time   `json:"started"`
+	Token   TokenStatus `json:"token"`
+}
+
+// maxLoginOutput caps what is kept of aws sso login's output.
+const maxLoginOutput = 8 << 10
+
+type capWriter struct {
+	mu  *sync.Mutex
+	dst *loginState
+}
+
+func (w capWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if room := maxLoginOutput - len(w.dst.Output); room > 0 {
+		w.dst.Output += string(p[:min(len(p), room)])
+	}
+	return len(p), nil
+}
+
+// loginTimeout bounds one sign-in (the user approving in the browser).
+var loginTimeout = 10 * time.Minute
+
+// Routes implements daemon.Router. Reading is on HTTP too; everything that
+// changes a file or runs aws is socket-only.
+func (w *Watcher) Routes() []api.Route {
+	return []api.Route{
+		{Pattern: "GET /v1/aws/profiles", Handler: http.HandlerFunc(w.handleProfiles)},
+		{Pattern: "GET /v1/aws/sso", Handler: http.HandlerFunc(w.handleSessions)},
+		{Pattern: "POST /v1/aws/sso", Handler: http.HandlerFunc(w.handleAddSession), SocketOnly: true},
+		{Pattern: "POST /v1/aws/sso/{name}/login", Handler: http.HandlerFunc(w.handleLogin), SocketOnly: true},
+		{Pattern: "GET /v1/aws/sso/{name}/login", Handler: http.HandlerFunc(w.handleLoginState), SocketOnly: true},
+		{Pattern: "GET /v1/aws/sso/{name}/accounts", Handler: http.HandlerFunc(w.handleAccounts), SocketOnly: true},
+		{Pattern: "POST /v1/aws/profiles", Handler: http.HandlerFunc(w.handleAddProfiles), SocketOnly: true},
+	}
+}
+
+func apiErr(rw http.ResponseWriter, code int, err error) {
+	api.WriteJSON(rw, code, map[string]string{"error": err.Error()})
+}
+
+// current is the config as last read, or a 503.
+func (w *Watcher) current(rw http.ResponseWriter) (*Config, bool) {
+	c, err := w.Config()
+	if c == nil {
+		if err == nil {
+			err = errors.New("not read yet")
+		}
+		apiErr(rw, http.StatusServiceUnavailable, fmt.Errorf("aws config: %w", err))
+		return nil, false
+	}
+	return c, true
+}
+
+func (w *Watcher) handleProfiles(rw http.ResponseWriter, r *http.Request) {
+	c, ok := w.current(rw)
+	if !ok {
+		return
+	}
+	out := struct {
+		Profiles []ProfileJSON `json:"profiles"`
+		Warnings []string      `json:"warnings"`
+	}{Profiles: []ProfileJSON{}, Warnings: c.Warnings()}
+	for _, p := range c.Profiles() {
+		out.Profiles = append(out.Profiles, c.JSON(p, true))
+	}
+	api.WriteJSON(rw, http.StatusOK, out)
+}
+
+func (w *Watcher) handleSessions(rw http.ResponseWriter, r *http.Request) {
+	c, ok := w.current(rw)
+	if !ok {
+		return
+	}
+	out := []SessionJSON{}
+	now := time.Now()
+	for _, s := range c.SSOSessions() {
+		st, _ := w.Paths.Token(s.Name, now)
+		w.mu.Lock()
+		l := w.logins[s.Name]
+		running := l != nil && l.Running
+		w.mu.Unlock()
+		out = append(out, SessionJSON{SSOSession: s, Token: st, LoginRunning: running})
+	}
+	api.WriteJSON(rw, http.StatusOK, map[string]any{"sessions": out})
+}
+
+// editRequest is the common part of a change: without apply, the answer is
+// the Diff only; with apply, Diff must be the diff the user saw (else 409,
+// with the new one) and the file is saved.
+type editRequest struct {
+	Apply bool   `json:"apply"`
+	Diff  string `json:"diff"`
+}
+
+func (w *Watcher) edit(rw http.ResponseWriter, req editRequest, change func(*File) error) {
+	w.editMu.Lock()
+	defer w.editMu.Unlock()
+	c, err := Load(w.Paths)
+	if err != nil {
+		apiErr(rw, http.StatusInternalServerError, err)
+		return
+	}
+	f := c.Config.Clone()
+	if err := change(f); err != nil {
+		code := http.StatusBadRequest
+		if errors.Is(err, ErrYours) {
+			code = http.StatusConflict
+		}
+		apiErr(rw, code, err)
+		return
+	}
+	res := EditResult{File: f.Path, Diff: Diff(c.Config, f)}
+	if !req.Apply || res.Diff == "" {
+		api.WriteJSON(rw, http.StatusOK, res)
+		return
+	}
+	if req.Diff != res.Diff {
+		api.WriteJSON(rw, http.StatusConflict, map[string]any{"error": "the change is no longer the one shown; look again", "result": res})
+		return
+	}
+	backup, err := c.Save(f, time.Now())
+	if errors.Is(err, ErrChanged) {
+		apiErr(rw, http.StatusConflict, err)
+		return
+	}
+	if err != nil {
+		apiErr(rw, http.StatusInternalServerError, err)
+		return
+	}
+	res.Applied, res.Backup = true, backup
+	api.WriteJSON(rw, http.StatusOK, res)
+}
+
+func decode(rw http.ResponseWriter, r *http.Request, v any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(rw, r.Body, 1<<20))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		apiErr(rw, http.StatusBadRequest, fmt.Errorf("bad request: %w", err))
+		return false
+	}
+	return true
+}
+
+func (w *Watcher) handleAddSession(rw http.ResponseWriter, r *http.Request) {
+	var req struct {
+		editRequest
+		Session SSOSession `json:"session"`
+	}
+	if !decode(rw, r, &req) {
+		return
+	}
+	w.edit(rw, req.editRequest, func(f *File) error { return f.SetSSOSession(req.Session) })
+}
+
+func (w *Watcher) handleAddProfiles(rw http.ResponseWriter, r *http.Request) {
+	var req struct {
+		editRequest
+		Profiles []RoleProfile `json:"profiles"`
+	}
+	if !decode(rw, r, &req) {
+		return
+	}
+	if len(req.Profiles) == 0 {
+		apiErr(rw, http.StatusBadRequest, errors.New("no profiles"))
+		return
+	}
+	w.edit(rw, req.editRequest, func(f *File) error {
+		for _, p := range req.Profiles {
+			if err := f.SetRoleProfile(p); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (w *Watcher) cli() *CLI { return &CLI{Paths: w.Paths, Path: w.AWSPath} }
+
+func (w *Watcher) handleLogin(rw http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	c, ok := w.current(rw)
+	if !ok {
+		return
+	}
+	if _, ok := c.SSOSession(name); !ok {
+		apiErr(rw, http.StatusNotFound, fmt.Errorf("no sso-session %q", name))
+		return
+	}
+	w.mu.Lock()
+	if l := w.logins[name]; l != nil && l.Running {
+		w.mu.Unlock()
+		apiErr(rw, http.StatusConflict, errors.New("a sign-in for this session is already running"))
+		return
+	}
+	if w.logins == nil {
+		w.logins = map[string]*loginState{}
+	}
+	l := &loginState{Running: true, Started: time.Now()}
+	w.logins[name] = l
+	base := w.ctx
+	w.mu.Unlock()
+	if base == nil {
+		base = context.Background()
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(base, loginTimeout)
+		defer cancel()
+		st, err := w.cli().Login(ctx, name, capWriter{&w.mu, l})
+		w.mu.Lock()
+		l.Running, l.Token = false, st
+		if err != nil {
+			l.Error = err.Error()
+		}
+		w.mu.Unlock()
+	}()
+	api.WriteJSON(rw, http.StatusAccepted, map[string]bool{"started": true})
+}
+
+func (w *Watcher) handleLoginState(rw http.ResponseWriter, r *http.Request) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	l := w.logins[r.PathValue("name")]
+	if l == nil {
+		apiErr(rw, http.StatusNotFound, errors.New("no sign-in started"))
+		return
+	}
+	api.WriteJSON(rw, http.StatusOK, *l)
+}
+
+// AccountsJSON is what an SSO session can reach, next to the profiles that
+// exist for it.
+type AccountsJSON struct {
+	Accounts []Account `json:"accounts"`
+	// Profiles maps "<account id>/<role>" to the profile already set up.
+	Profiles map[string]string `json:"profiles"`
+	// Stale are profiles of this session whose role is gone. Flagged only.
+	Stale []string `json:"stale"`
+}
+
+// Accounts lists what session can reach, with existing and stale profiles.
+func (a *CLI) AccountsJSON(ctx context.Context, session string) (AccountsJSON, error) {
+	accts, err := a.Accounts(ctx, session)
+	if err != nil {
+		return AccountsJSON{}, err
+	}
+	c, err := Load(a.Paths)
+	if err != nil {
+		return AccountsJSON{}, err
+	}
+	out := AccountsJSON{Accounts: accts, Profiles: map[string]string{}, Stale: []string{}}
+	for _, p := range c.Profiles() {
+		if p.SSOSession == session && p.AccountID != "" {
+			if _, dup := out.Profiles[p.AccountID+"/"+p.RoleName]; !dup {
+				out.Profiles[p.AccountID+"/"+p.RoleName] = p.Name
+			}
+		}
+	}
+	for _, p := range c.Stale(session, accts) {
+		out.Stale = append(out.Stale, p.Name)
+	}
+	return out, nil
+}
+
+func (w *Watcher) handleAccounts(rw http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	out, err := w.cli().AccountsJSON(ctx, r.PathValue("name"))
+	switch {
+	case errors.Is(err, ErrSignedOut):
+		apiErr(rw, http.StatusUnauthorized, err)
+	case err != nil && strings.Contains(err.Error(), "no sso-session"):
+		apiErr(rw, http.StatusNotFound, err)
+	case err != nil:
+		apiErr(rw, http.StatusBadGateway, err)
+	default:
+		api.WriteJSON(rw, http.StatusOK, out)
+	}
+}
