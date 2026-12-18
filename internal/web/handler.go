@@ -14,8 +14,15 @@ import (
 	"github.com/Phuzle/ferrybox/internal/api"
 )
 
-// CookieName is the session cookie.
-const CookieName = "ferrybox_session"
+// CookieName is the session cookie over plain HTTP. Over HTTPS it is
+// SecureCookieName: the __Host- prefix makes the browser refuse it unless it
+// is Secure, for this host only and path /, so a page served over plain HTTP
+// (another localhost port, say) cannot set or replace it. Over HTTPS only
+// SecureCookieName is read.
+const (
+	CookieName       = "ferrybox_session"
+	SecureCookieName = "__Host-ferrybox_session"
+)
 
 // SessionInfo is the body of GET /v1/auth/session.
 type SessionInfo struct {
@@ -55,7 +62,7 @@ func Handler(apiHandler http.Handler, a *Auth, app fs.FS) http.Handler {
 			api.WriteJSON(w, http.StatusBadRequest, api.Error{Error: "the body must be {\"password\": \"…\"}"})
 			return
 		}
-		token, err := a.Login(r.Context(), req.Password)
+		token, err := a.Login(WithClient(r.Context(), r.RemoteAddr), req.Password)
 		switch {
 		case errors.Is(err, ErrWrongPassword):
 			api.WriteJSON(w, http.StatusUnauthorized, api.Error{Error: err.Error()})
@@ -71,12 +78,18 @@ func Handler(apiHandler http.Handler, a *Auth, app fs.FS) http.Handler {
 			api.WriteJSON(w, http.StatusInternalServerError, api.Error{Error: err.Error()})
 			return
 		}
+		// Signing in again ends the session the browser had.
+		if c, err := r.Cookie(cookieName(r)); err == nil {
+			if err := a.Logout(r.Context(), c.Value); err != nil {
+				a.Log.Warn("dashboard sign-in: ending the old session", "err", err)
+			}
+		}
 		http.SetCookie(w, sessionCookie(r, token, int(SessionMax/time.Second)))
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusNoContent)
 	})
 	auth.HandleFunc("POST /v1/auth/logout", func(w http.ResponseWriter, r *http.Request) {
-		if c, err := r.Cookie(CookieName); err == nil {
+		if c, err := r.Cookie(cookieName(r)); err == nil {
 			if err := a.Logout(r.Context(), c.Value); err != nil {
 				api.WriteJSON(w, http.StatusInternalServerError, api.Error{Error: err.Error()})
 				return
@@ -113,24 +126,37 @@ func Handler(apiHandler http.Handler, a *Auth, app fs.FS) http.Handler {
 }
 
 func signedIn(a *Auth, r *http.Request) (bool, error) {
-	c, err := r.Cookie(CookieName)
+	c, err := r.Cookie(cookieName(r))
 	if err != nil {
 		return false, nil
 	}
 	return a.Session(r.Context(), c.Value)
 }
 
-// sessionCookie is Secure when the browser reached the daemon over HTTPS:
+// overHTTPS says whether the browser reached the daemon over HTTPS:
 // directly, or through a local proxy that says so.
+func overHTTPS(r *http.Request) bool {
+	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+}
+
+// cookieName is the session cookie's name for r's scheme.
+func cookieName(r *http.Request) string {
+	if overHTTPS(r) {
+		return SecureCookieName
+	}
+	return CookieName
+}
+
+// sessionCookie is Secure, and named SecureCookieName, over HTTPS.
 func sessionCookie(r *http.Request, value string, maxAge int) *http.Cookie {
 	return &http.Cookie{
-		Name:     CookieName,
+		Name:     cookieName(r),
 		Value:    value,
 		Path:     "/",
 		MaxAge:   maxAge,
 		HttpOnly: true,
 		SameSite: http.SameSiteStrictMode,
-		Secure:   r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"),
+		Secure:   overHTTPS(r),
 	}
 }
 

@@ -143,7 +143,9 @@ func Start(ctx context.Context, opts Options) (_ *Daemon, err error) {
 	d.sockSrv = &http.Server{Handler: h, ConnContext: api.ConnContext, ReadHeaderTimeout: 10 * time.Second, ErrorLog: slog.NewLogLogger(d.log.Handler(), slog.LevelWarn)}
 	// The loopback HTTP address serves the dashboard, and the API to a
 	// signed-in browser only.
-	dash := web.Handler(api.NewHTTPHandler(d, d.routes...), web.NewAuth(d.db.DB), opts.Dashboard)
+	auth := web.NewAuth(d.db.DB)
+	auth.Log = d.log
+	dash := web.Handler(api.NewHTTPHandler(d, d.routes...), auth, opts.Dashboard)
 	d.httpSrv = &http.Server{Handler: api.ForHTTP(dash, cfg.HTTPHosts(d.HTTPAddr())), ReadHeaderTimeout: 10 * time.Second, ErrorLog: slog.NewLogLogger(d.log.Handler(), slog.LevelWarn)}
 	go d.serve(d.sockSrv, d.sockLn)
 	go d.serve(d.httpSrv, d.httpLn)

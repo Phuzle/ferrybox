@@ -17,6 +17,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"sync"
@@ -68,7 +69,8 @@ const (
 	seenEvery = time.Minute
 
 	// After maxFails wrong passwords in failWindow, Login refuses for the
-	// rest of the window.
+	// rest of the window. The count is checked and updated while holding
+	// the verify slot, so parallel requests cannot get past it.
 	maxFails   = 5
 	failWindow = time.Minute
 )
@@ -81,6 +83,9 @@ const (
 	argonThreads = 4
 	argonKeyLen  = 32
 	argonSaltLen = 16
+
+	// maxArgonMemory caps the memory a stored hash may ask for: 1 GiB.
+	maxArgonMemory = 1 << 20 // KiB
 )
 
 var (
@@ -98,16 +103,30 @@ type Auth struct {
 	// Now is the clock; tests set it.
 	Now func() time.Time
 
-	// verify lets one argon2 hash (64 MiB) run at a time.
+	// Log gets a warning for each wrong password and when the lockout
+	// starts, so the user can see who keeps the dashboard locked. NewAuth
+	// sets one that discards.
+	Log *slog.Logger
+
+	// verify lets one password check run at a time: one argon2 hash
+	// (64 MiB), and the lockout's check-then-record. It must hold one.
 	verify chan struct{}
 
 	mu    sync.Mutex
-	fails []time.Time
+	fails []time.Time // wrong passwords in the last failWindow, oldest first
 }
 
 // NewAuth returns an Auth on the workspace database.
 func NewAuth(d *sql.DB) *Auth {
-	return &Auth{db: d, Now: time.Now, verify: make(chan struct{}, 1)}
+	return &Auth{db: d, Now: time.Now, Log: slog.New(slog.DiscardHandler), verify: make(chan struct{}, 1)}
+}
+
+type clientKey struct{}
+
+// WithClient names who is signing in (the browser's address, say) for the
+// failed-login log lines.
+func WithClient(ctx context.Context, client string) context.Context {
+	return context.WithValue(ctx, clientKey{}, client)
 }
 
 // CheckPassword says why a new password is not accepted, or nil.
@@ -168,28 +187,11 @@ func (a *Auth) storedHash(ctx context.Context) (string, error) {
 
 // Login checks pw and returns a new session token.
 func (a *Auth) Login(ctx context.Context, pw string) (string, error) {
-	if a.tooManyFails() {
-		return "", ErrTooManyTries
-	}
-	hash, err := a.storedHash(ctx)
-	if err != nil {
-		return "", err
-	}
-	if len(pw) > 4*MaxPasswordLength {
-		pw = "" // no need to hash a huge string to know it is wrong
-	}
-	select {
-	case a.verify <- struct{}{}:
-	case <-ctx.Done():
-		return "", ctx.Err()
-	}
-	ok, err := verifyPassword(hash, pw)
-	<-a.verify
+	ok, err := a.check(ctx, pw)
 	if err != nil {
 		return "", err
 	}
 	if !ok {
-		a.addFail()
 		return "", ErrWrongPassword
 	}
 
@@ -247,7 +249,42 @@ func (a *Auth) Logout(ctx context.Context, token string) error {
 	return err
 }
 
-func (a *Auth) tooManyFails() bool {
+// check says whether pw is the password, or ErrTooManyTries.
+//
+// The lockout is checked again after taking the verify slot, and a wrong
+// password is recorded before giving it back. With one slot, the checks run
+// one after another, so at most maxFails are checked in any failWindow
+// however many requests arrive at once. The check before waiting only spares
+// requests a wait that would end in a refusal.
+func (a *Auth) check(ctx context.Context, pw string) (bool, error) {
+	if a.locked() {
+		return false, ErrTooManyTries
+	}
+	hash, err := a.storedHash(ctx)
+	if err != nil {
+		return false, err
+	}
+	if len(pw) > 4*MaxPasswordLength {
+		pw = "" // no need to hash a huge string to know it is wrong
+	}
+	select {
+	case a.verify <- struct{}{}:
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+	defer func() { <-a.verify }()
+	if a.locked() {
+		return false, ErrTooManyTries
+	}
+	ok, err := verifyPassword(hash, pw)
+	if err == nil && !ok {
+		a.addFail(ctx)
+	}
+	return ok, err
+}
+
+// locked says whether the window has had maxFails wrong passwords.
+func (a *Auth) locked() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	cut := a.Now().Add(-failWindow)
@@ -259,10 +296,19 @@ func (a *Auth) tooManyFails() bool {
 	return len(a.fails) >= maxFails
 }
 
-func (a *Auth) addFail() {
+// addFail records a wrong password and logs it, and the lockout once when
+// it starts. Refused requests are not logged, so a flood of them cannot fill
+// the log.
+func (a *Auth) addFail(ctx context.Context) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	a.fails = append(a.fails, a.Now())
+	n := len(a.fails)
+	a.mu.Unlock()
+	client, _ := ctx.Value(clientKey{}).(string)
+	a.Log.Warn("dashboard sign-in: wrong password", "client", client, "fails", n, "window", failWindow.String())
+	if n == maxFails {
+		a.Log.Warn("dashboard sign-in locked: too many wrong passwords", "client", client, "for", failWindow.String())
+	}
 }
 
 // tokenBytes is the size of a session token before base64.
@@ -310,7 +356,7 @@ func verifyPassword(hash, pw string) (bool, error) {
 	}
 	var m, t uint32
 	var p uint8
-	if n, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &m, &t, &p); err != nil || n != 3 || t == 0 || p == 0 || m < 8*uint32(p) || m > 1<<22 || t > 64 {
+	if n, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &m, &t, &p); err != nil || n != 3 || t == 0 || p == 0 || m < 8*uint32(p) || m > maxArgonMemory || t > 64 {
 		return false, bad
 	}
 	b64 := base64.RawStdEncoding

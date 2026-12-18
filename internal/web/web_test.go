@@ -1,14 +1,17 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -270,7 +273,7 @@ func TestHandlerAuth(t *testing.T) {
 
 	// Behind an HTTPS proxy the cookie is Secure.
 	resp, _ = do(t, c, "POST", srv.URL+"/v1/auth/login", `{"password":"dashboard pw"}`, "X-Forwarded-Proto", "https")
-	if cs := resp.Cookies(); len(cs) != 1 || !cs[0].Secure {
+	if cs := resp.Cookies(); len(cs) != 1 || !cs[0].Secure || cs[0].Name != SecureCookieName {
 		t.Errorf("cookie behind https: %v", cs)
 	}
 
@@ -320,5 +323,201 @@ func TestHandlerApp(t *testing.T) {
 	srv2, _ := testServer(t, nil)
 	if resp, body := do(t, srv2.Client(), "GET", srv2.URL+"/", ""); resp.StatusCode != 200 || !strings.Contains(body, "bun run build") {
 		t.Errorf("no app: %d %s", resp.StatusCode, body)
+	}
+}
+
+// parallelLogins runs n Logins at once and counts the errors they return.
+func parallelLogins(a *Auth, n int, pw string) map[error]int {
+	var (
+		mu    sync.Mutex
+		got   = map[error]int{}
+		start = make(chan struct{})
+		wg    sync.WaitGroup
+	)
+	for range n {
+		wg.Go(func() {
+			<-start
+			_, err := a.Login(context.Background(), pw)
+			mu.Lock()
+			got[err]++
+			mu.Unlock()
+		})
+	}
+	close(start)
+	wg.Wait()
+	return got
+}
+
+// Parallel wrong passwords get no more checks than one after another: the
+// lockout is checked and recorded around the hash, under the verify slot
+// (review T-27-T-33 item 1).
+func TestTooManyTriesParallel(t *testing.T) {
+	a, now := newAuthT(t)
+	ctx := context.Background()
+	a.SetPassword(ctx, "the password")
+	const n = 20
+	got := parallelLogins(a, n, "nope nope")
+	if got[ErrWrongPassword] != maxFails || got[ErrTooManyTries] != n-maxFails || len(got) != 2 {
+		t.Fatalf("%d parallel wrong passwords: %v; want %d checked, the rest refused", n, got, maxFails)
+	}
+	if _, err := a.Login(ctx, "the password"); !errors.Is(err, ErrTooManyTries) {
+		t.Fatalf("right password during the lockout: %v", err)
+	}
+	// The next window allows maxFails again, and no more.
+	*now = now.Add(failWindow + time.Second)
+	got = parallelLogins(a, n, "nope nope")
+	if got[ErrWrongPassword] != maxFails || got[ErrTooManyTries] != n-maxFails {
+		t.Fatalf("second window: %v", got)
+	}
+	// Right passwords in parallel do not use up the window.
+	*now = now.Add(failWindow + time.Second)
+	if got := parallelLogins(a, 8, "the password"); got[nil] != 8 {
+		t.Fatalf("parallel right passwords: %v", got)
+	}
+	if got := parallelLogins(a, n, "nope nope"); got[ErrWrongPassword] != maxFails {
+		t.Fatalf("wrong passwords after right ones: %v", got)
+	}
+}
+
+// Attempts that end without an answer do not count as wrong passwords.
+func TestLoginReleasesWithoutAnswer(t *testing.T) {
+	a, _ := newAuthT(t)
+	ctx := context.Background()
+	for range 2 * maxFails {
+		if _, err := a.Login(ctx, "anything"); !errors.Is(err, ErrNoPassword) {
+			t.Fatalf("before a password: %v", err)
+		}
+	}
+	a.SetPassword(ctx, "the password")
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	for range 2 * maxFails {
+		if _, err := a.Login(cancelled, "nope nope"); !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled: %v", err)
+		}
+	}
+	for i := range maxFails {
+		if _, err := a.Login(ctx, "nope nope"); !errors.Is(err, ErrWrongPassword) {
+			t.Fatalf("wrong password %d: %v", i, err)
+		}
+	}
+}
+
+func TestLoginLog(t *testing.T) {
+	a, _ := newAuthT(t)
+	var buf bytes.Buffer
+	a.Log = slog.New(slog.NewTextHandler(&buf, nil))
+	ctx := WithClient(context.Background(), "127.0.0.1:50123")
+	a.SetPassword(ctx, "the password")
+	a.Login(ctx, "the password")
+	if buf.Len() != 0 {
+		t.Errorf("a right password logged: %s", buf.String())
+	}
+	for range 3 * maxFails {
+		a.Login(ctx, "nope nope")
+	}
+	out := buf.String()
+	if n := strings.Count(out, "wrong password\""); n != maxFails {
+		t.Errorf("%d wrong-password lines, want %d (refusals are not logged):\n%s", n, maxFails, out)
+	}
+	if n := strings.Count(out, "sign-in locked"); n != 1 {
+		t.Errorf("%d lockout lines, want 1:\n%s", n, out)
+	}
+	if !strings.Contains(out, "client=127.0.0.1:50123") || !strings.Contains(out, "fails=5") {
+		t.Errorf("log lacks client or count:\n%s", out)
+	}
+}
+
+func TestStoredHashMemoryCap(t *testing.T) {
+	salt, sum := "c2FsdHNhbHRzYWx0", "aGFzaGhhc2hoYXNoaGFzaA"
+	if _, err := verifyPassword("$argon2id$v=19$m=1048577,t=3,p=4$"+salt+"$"+sum, "x"); err == nil {
+		t.Error("a hash asking for more than 1 GiB accepted")
+	}
+	if _, err := verifyPassword("$argon2id$v=19$m=64,t=1,p=1$"+salt+"$"+sum, "x"); err != nil {
+		t.Errorf("small hash: %v", err)
+	}
+}
+
+func TestHandlerParallelLogins(t *testing.T) {
+	srv, a := testServer(t, nil)
+	a.SetPassword(context.Background(), "dashboard pw")
+	const n = 20
+	codes := make(chan int, n)
+	var wg sync.WaitGroup
+	for range n {
+		wg.Go(func() {
+			resp, err := srv.Client().Post(srv.URL+"/v1/auth/login", "application/json", strings.NewReader(`{"password":"wrong one!"}`))
+			if err != nil {
+				codes <- 0
+				return
+			}
+			resp.Body.Close()
+			codes <- resp.StatusCode
+		})
+	}
+	wg.Wait()
+	close(codes)
+	got := map[int]int{}
+	for c := range codes {
+		got[c]++
+	}
+	if got[http.StatusUnauthorized] != maxFails || got[http.StatusTooManyRequests] != n-maxFails {
+		t.Errorf("%d parallel wrong logins: %v; want %d × 401, the rest 429", n, got, maxFails)
+	}
+}
+
+func TestHandlerSessions(t *testing.T) {
+	srv, a := testServer(t, nil)
+	c := srv.Client()
+	a.SetPassword(context.Background(), "dashboard pw")
+	login := func(cookie string, hdr ...string) *http.Cookie {
+		t.Helper()
+		if cookie != "" {
+			hdr = append(hdr, "Cookie", cookie)
+		}
+		resp, _ := do(t, c, "POST", srv.URL+"/v1/auth/login", `{"password":"dashboard pw"}`, hdr...)
+		if cs := resp.Cookies(); resp.StatusCode != http.StatusNoContent || len(cs) != 1 {
+			t.Fatalf("login: %d %v", resp.StatusCode, cs)
+		}
+		return resp.Cookies()[0]
+	}
+	status := func(cookie string, hdr ...string) int {
+		t.Helper()
+		resp, _ := do(t, c, "GET", srv.URL+"/v1/status", "", append(hdr, "Cookie", cookie)...)
+		return resp.StatusCode
+	}
+
+	// Signing in again ends the old session.
+	old := login("")
+	oldCookie := CookieName + "=" + old.Value
+	again := login(oldCookie)
+	if status(oldCookie) != http.StatusUnauthorized {
+		t.Error("old session alive after signing in again")
+	}
+	if status(CookieName+"="+again.Value) != 200 {
+		t.Error("new session refused")
+	}
+
+	// Over HTTPS the cookie is __Host- and Secure, and only that one counts.
+	https := []string{"X-Forwarded-Proto", "https"}
+	sec := login("", https...)
+	if sec.Name != SecureCookieName || !sec.Secure || sec.Path != "/" || sec.Domain != "" || !sec.HttpOnly {
+		t.Errorf("https cookie = %+v", sec)
+	}
+	if code := status(SecureCookieName+"="+sec.Value, https...); code != 200 {
+		t.Errorf("__Host- cookie over https: %d", code)
+	}
+	if code := status(CookieName+"="+again.Value, https...); code != http.StatusUnauthorized {
+		t.Errorf("plain cookie over https: %d", code)
+	}
+	if code := status(SecureCookieName + "=" + sec.Value); code != http.StatusUnauthorized {
+		t.Errorf("__Host- cookie over plain http: %d", code)
+	}
+	resp, _ := do(t, c, "POST", srv.URL+"/v1/auth/logout", "", "Cookie", SecureCookieName+"="+sec.Value, https[0], https[1])
+	if cs := resp.Cookies(); len(cs) != 1 || cs[0].Name != SecureCookieName || cs[0].MaxAge != -1 {
+		t.Errorf("https logout cookie: %v", cs)
+	}
+	if code := status(SecureCookieName+"="+sec.Value, https...); code != http.StatusUnauthorized {
+		t.Errorf("after https logout: %d", code)
 	}
 }
