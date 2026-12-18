@@ -152,7 +152,7 @@ type editRequest struct {
 	Diff  string `json:"diff"`
 }
 
-func (w *Watcher) edit(rw http.ResponseWriter, req editRequest, change func(*File) error) {
+func (w *Watcher) edit(rw http.ResponseWriter, req editRequest, change func(*Config, *File) error) {
 	w.editMu.Lock()
 	defer w.editMu.Unlock()
 	c, err := Load(w.Paths)
@@ -161,9 +161,9 @@ func (w *Watcher) edit(rw http.ResponseWriter, req editRequest, change func(*Fil
 		return
 	}
 	f := c.Config.Clone()
-	if err := change(f); err != nil {
+	if err := change(c, f); err != nil {
 		code := http.StatusBadRequest
-		if errors.Is(err, ErrYours) {
+		if errors.Is(err, ErrYours) || errors.Is(err, ErrRepoint) {
 			code = http.StatusConflict
 		}
 		apiErr(rw, code, err)
@@ -209,13 +209,16 @@ func (w *Watcher) handleAddSession(rw http.ResponseWriter, r *http.Request) {
 	if !decode(rw, r, &req) {
 		return
 	}
-	w.edit(rw, req.editRequest, func(f *File) error { return f.SetSSOSession(req.Session) })
+	w.edit(rw, req.editRequest, func(_ *Config, f *File) error { return f.SetSSOSession(req.Session) })
 }
 
 func (w *Watcher) handleAddProfiles(rw http.ResponseWriter, r *http.Request) {
 	var req struct {
 		editRequest
 		Profiles []RoleProfile `json:"profiles"`
+		// Repoint allows giving an existing ferrybox profile another
+		// account or role (the user picked that name on purpose).
+		Repoint bool `json:"repoint"`
 	}
 	if !decode(rw, r, &req) {
 		return
@@ -224,7 +227,10 @@ func (w *Watcher) handleAddProfiles(rw http.ResponseWriter, r *http.Request) {
 		apiErr(rw, http.StatusBadRequest, errors.New("no profiles"))
 		return
 	}
-	w.edit(rw, req.editRequest, func(f *File) error {
+	w.edit(rw, req.editRequest, func(c *Config, f *File) error {
+		if err := c.CheckRoleProfiles(req.Profiles, req.Repoint); err != nil {
+			return err
+		}
 		for _, p := range req.Profiles {
 			if err := f.SetRoleProfile(p); err != nil {
 				return err

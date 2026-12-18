@@ -21,10 +21,20 @@ case "$1 $2" in
 	*) echo "An error occurred (UnauthorizedException) when calling the $2 operation: input was $in" >&2; exit 254 ;;
 	esac
 	if [ "$2" = list-accounts ]; then
-		cat "$FAKE_DIR/list-accounts.json"
+		cat "${FAKE_ACCOUNTS_FILE:-$FAKE_DIR/list-accounts.json}"
 	else
 		acct=$(echo "$in" | sed 's/.*"accountId":"\([0-9]*\)".*/\1/')
-		cat "$FAKE_DIR/roles-$acct.json"
+		# FAKE_THROTTLE_FILE holds how many more calls for account
+		# $FAKE_THROTTLE_ACCOUNT are throttled.
+		if [ "$acct" = "$FAKE_THROTTLE_ACCOUNT" ] && [ -n "$FAKE_THROTTLE_FILE" ]; then
+			n=$(cat "$FAKE_THROTTLE_FILE")
+			if [ "$n" -gt 0 ]; then
+				echo $((n - 1)) > "$FAKE_THROTTLE_FILE"
+				echo "An error occurred (TooManyRequestsException) when calling the ListAccountRoles operation: Rate exceeded" >&2
+				exit 254
+			fi
+		fi
+		if [ -f "$FAKE_DIR/roles-$acct.json" ]; then cat "$FAKE_DIR/roles-$acct.json"; else echo '{"roleList": []}'; fi
 	fi
 	;;
 *)

@@ -32,14 +32,14 @@ func awsCLI() (*aws.CLI, error) {
 
 // awsEdit applies change to a copy of ~/.aws/config, shows the diff, asks
 // (unless yes) and saves it with a backup.
-func awsEdit(name string, yes bool, stdout, stderr io.Writer, change func(*aws.File) error) int {
+func awsEdit(name string, yes bool, stdout, stderr io.Writer, change func(*aws.Config, *aws.File) error) int {
 	c, err := loadAWS()
 	if err != nil {
 		fmt.Fprintf(stderr, prog+" aws %s: %v\n", name, err)
 		return exitError
 	}
 	f := c.Config.Clone()
-	if err := change(f); err != nil {
+	if err := change(c, f); err != nil {
 		fmt.Fprintf(stderr, prog+" aws %s: %v\n", name, err)
 		return exitError
 	}
@@ -155,7 +155,7 @@ func awsSSOAdd(args []string, stdout, stderr io.Writer) int {
 			s.Scopes = append(s.Scopes, sc)
 		}
 	}
-	code = awsEdit("sso add", *yes, stdout, stderr, func(f *aws.File) error { return f.SetSSOSession(s) })
+	code = awsEdit("sso add", *yes, stdout, stderr, func(_ *aws.Config, f *aws.File) error { return f.SetSSOSession(s) })
 	if code == exitOK {
 		fmt.Fprintf(stdout, "Sign in with: %s aws login %s\n", prog, *name)
 	}
@@ -218,11 +218,19 @@ func awsAccounts(args []string, stdout, stderr io.Writer) int {
 	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "ACCOUNT\tID\tROLE\tPROFILE")
 	for _, a := range out.Accounts {
+		if a.Error != "" {
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", a.Name, a.ID, "(roles not listed)", "-")
+		}
 		for _, r := range a.Roles {
 			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", a.Name, a.ID, r, dash(out.Profiles[a.ID+"/"+r]))
 		}
 	}
 	tw.Flush()
+	for _, a := range out.Accounts {
+		if a.Error != "" {
+			fmt.Fprintf(stderr, "warning: %s (%s): %s\n", a.Name, a.ID, a.Error)
+		}
+	}
 	staleNote(stderr, out)
 	return exitOK
 }
@@ -307,6 +315,10 @@ func awsProfilesAdd(args []string, stdout, stderr io.Writer) int {
 	}
 	if *all {
 		for _, a := range out.Accounts {
+			if a.Error != "" {
+				fmt.Fprintf(stderr, "warning: %s (%s): its roles could not be listed, so none were added: %s\n", a.Name, a.ID, a.Error)
+				continue
+			}
 			for _, r := range a.Roles {
 				add(a, r)
 			}
@@ -314,7 +326,26 @@ func awsProfilesAdd(args []string, stdout, stderr io.Writer) int {
 	}
 	for _, spec := range roles {
 		acct, role, ok := strings.Cut(spec, "/")
-		i := slices.IndexFunc(out.Accounts, func(a aws.Account) bool { return a.ID == acct || strings.EqualFold(a.Name, acct) })
+		i := slices.IndexFunc(out.Accounts, func(a aws.Account) bool { return a.ID == acct })
+		if i < 0 {
+			var named []int
+			for j, a := range out.Accounts {
+				if strings.EqualFold(a.Name, acct) {
+					named = append(named, j)
+				}
+			}
+			if len(named) > 1 {
+				fmt.Fprintf(stderr, prog+" aws profiles add: %s: %d accounts are called %q; use the account id\n", spec, len(named), acct)
+				return exitError
+			}
+			if len(named) == 1 {
+				i = named[0]
+			}
+		}
+		if ok && i >= 0 && out.Accounts[i].Error != "" {
+			fmt.Fprintf(stderr, prog+" aws profiles add: %s: the roles of %s could not be listed: %s\n", spec, out.Accounts[i].ID, out.Accounts[i].Error)
+			return exitError
+		}
 		if !ok || i < 0 || !slices.Contains(out.Accounts[i].Roles, role) {
 			fmt.Fprintf(stderr, prog+" aws profiles add: %s: no such account and role for this session (%s aws accounts %s)\n", spec, prog, *session)
 			return exitError
@@ -326,7 +357,10 @@ func awsProfilesAdd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "Nothing to add.")
 		return exitOK
 	}
-	return awsEdit("profiles add", *yes, stdout, stderr, func(f *aws.File) error {
+	return awsEdit("profiles add", *yes, stdout, stderr, func(c *aws.Config, f *aws.File) error {
+		if err := c.CheckRoleProfiles(want, *name != ""); err != nil {
+			return err
+		}
 		for _, r := range want {
 			if err := f.SetRoleProfile(r); err != nil {
 				return err

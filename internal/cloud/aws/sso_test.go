@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -223,5 +224,114 @@ func TestLoginAndAccounts(t *testing.T) {
 	}
 	if _, err := a.Login(ctx, "bad name", &out); err == nil {
 		t.Error("bad session name")
+	}
+}
+
+// Quoted profile names are the same profile, as botocore (shlex) reads them.
+func TestQuotedProfileNames(t *testing.T) {
+	f := Parse("config", ConfigKind, []byte("[profile \"dev\"]\nregion = a\n[profile 'my ops']\nregion = b\n[profile \"broken]\nregion = c\n[profile a b]\n"))
+	if s := f.Profile("dev"); s == nil || s.Name != "dev" {
+		t.Errorf("quoted dev: %+v", s)
+	}
+	if s := f.Section("profile dev"); s == nil || s.Line != 1 {
+		t.Errorf("Section(profile dev): %+v", s)
+	}
+	if s := f.Profile("my ops"); s == nil {
+		t.Error("quoted name with a space")
+	}
+	for _, s := range f.Sections[2:] {
+		if s.Name != "" {
+			t.Errorf("[%s] read as profile %q", s.Header, s.Name)
+		}
+	}
+	if err := f.SetRoleProfile(RoleProfile{Name: "dev", Session: "corp", AccountID: "111111111111", RoleName: "R"}); !errors.Is(err, ErrYours) {
+		t.Errorf("wrote over [profile \"dev\"]: %v", err)
+	}
+	two := Parse("config", ConfigKind, []byte("[profile dev]\n[profile \"dev\"]\n"))
+	if len(two.Warnings) != 1 || !strings.Contains(two.Warnings[0], "appears more than once") {
+		t.Errorf("dev twice: %q", two.Warnings)
+	}
+}
+
+func TestSSOSessionOwnership(t *testing.T) {
+	// The user's own block: not changed.
+	f := Parse("config", ConfigKind, []byte("[sso-session corp]\n  sso_start_url = https://example.awsapps.com/start\n  sso_region = eu-west-1\n"))
+	s := SSOSession{Name: "corp", StartURL: "https://fake.awsapps.com/start", Region: "us-east-1"}
+	if err := f.SetSSOSession(s); !errors.Is(err, ErrYours) {
+		t.Errorf("changed the user's session: %v", err)
+	}
+	// ferrybox's own block, written with every setting indented the same:
+	// the keys are replaced in place, none is appended twice.
+	f = Parse("config", ConfigKind, []byte(Marker+"\n[sso-session corp]\n  sso_start_url = https://example.awsapps.com/start\n  sso_region = eu-west-1\n  sso_registration_scopes = sso:account:access\n"))
+	if err := f.SetSSOSession(s); err != nil {
+		t.Fatal(err)
+	}
+	want := Marker + "\n[sso-session corp]\n  sso_start_url = https://fake.awsapps.com/start\n  sso_region = us-east-1\n  sso_registration_scopes = sso:account:access\n"
+	if got := string(f.Bytes()); got != want || len(Parse("c", ConfigKind, f.Bytes()).Warnings) != 0 {
+		t.Errorf("same-indent session:\n%s", got)
+	}
+	for _, bad := range []string{"--debug", "-x", "_a"} {
+		if err := (SSOSession{Name: bad, StartURL: s.StartURL, Region: s.Region}).Validate(); err == nil {
+			t.Errorf("session name %q accepted", bad)
+		}
+	}
+}
+
+func TestCheckRoleProfiles(t *testing.T) {
+	p := fakeHome(t) // credentials.in has [default] and [legacy]; config.in has dev (yours), old (ferrybox's)
+	c, _ := Load(p)
+	r := func(name, acct, role string) RoleProfile {
+		return RoleProfile{Name: name, Session: "corp", AccountID: acct, RoleName: role}
+	}
+	if err := c.CheckRoleProfiles([]RoleProfile{r("a-Admin", "111111111111", "Admin"), r("a-Admin", "222222222222", "Admin")}, false); err == nil || !strings.Contains(err.Error(), "wanted for both") {
+		t.Errorf("duplicate names: %v", err)
+	}
+	if err := c.CheckRoleProfiles([]RoleProfile{r("legacy", "111111111111", "Admin")}, true); !errors.Is(err, ErrYours) {
+		t.Errorf("credentials-only profile: %v", err)
+	}
+	if err := c.CheckRoleProfiles([]RoleProfile{r("dev", "111111111111", "Developer")}, true); !errors.Is(err, ErrYours) {
+		t.Errorf("config profile: %v", err)
+	}
+	// "old" is ferrybox's, with no account yet: a repoint without -name is refused.
+	if err := c.CheckRoleProfiles([]RoleProfile{r("old", "111111111111", "Developer")}, false); !errors.Is(err, ErrRepoint) {
+		t.Errorf("repoint: %v", err)
+	}
+	if err := c.CheckRoleProfiles([]RoleProfile{r("old", "111111111111", "Developer")}, true); err != nil {
+		t.Errorf("repoint by name: %v", err)
+	}
+	if err := c.CheckRoleProfiles([]RoleProfile{r("new-one", "111111111111", "Developer")}, false); err != nil {
+		t.Errorf("new: %v", err)
+	}
+}
+
+func TestAccountsThrottled(t *testing.T) {
+	p := fakeHome(t)
+	a, log := fakeAWS(t, p)
+	old := rolesRetries
+	rolesRetries = []time.Duration{time.Millisecond, time.Millisecond}
+	t.Cleanup(func() { rolesRetries = old })
+	if _, err := a.Login(context.Background(), "corp", io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	counter := filepath.Join(t.TempDir(), "n")
+	t.Setenv("FAKE_THROTTLE_ACCOUNT", "222222222222")
+	t.Setenv("FAKE_THROTTLE_FILE", counter)
+
+	// Throttled twice: the retries get it.
+	os.WriteFile(counter, []byte("2"), 0o600)
+	accts, err := a.Accounts(context.Background(), "corp")
+	if err != nil || accts[0].Error != "" || len(accts[0].Roles) != 1 {
+		t.Fatalf("after retries: %+v %v", accts, err)
+	}
+	// Throttled for good: that account reports it, the others are listed.
+	os.WriteFile(counter, []byte("9"), 0o600)
+	accts, err = a.Accounts(context.Background(), "corp")
+	if err != nil || !strings.Contains(accts[0].Error, "TooManyRequestsException") || len(accts[1].Roles) != 2 {
+		t.Errorf("throttled: %+v %v", accts, err)
+	}
+	logged, _ := os.ReadFile(log)
+	// Each listing: account 222 three times (two retries), account 111 once.
+	if n := strings.Count(string(logged), "list-account-roles"); n != 4+4 {
+		t.Errorf("%d list-account-roles runs", n)
 	}
 }

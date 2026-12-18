@@ -156,6 +156,13 @@ func TestAPI(t *testing.T) {
 	if code, _ = call("POST", "/v1/aws/profiles", map[string]any{"profiles": yours}); code != http.StatusConflict {
 		t.Errorf("overwrite yours: %d", code)
 	}
+	old := []map[string]any{{"name": "old", "session": "corp", "account_id": "111111111111", "role_name": "ReadOnly"}}
+	if code, _ = call("POST", "/v1/aws/profiles", map[string]any{"profiles": old}); code != http.StatusConflict {
+		t.Errorf("repoint without repoint: %d", code)
+	}
+	if code, out = call("POST", "/v1/aws/profiles", map[string]any{"profiles": old, "repoint": true}); code != 200 || !strings.Contains(out["diff"].(string), "+ sso_role_name = ReadOnly") {
+		t.Errorf("repoint: %d %v", code, out)
+	}
 	if code, _ = call("POST", "/v1/aws/profiles", map[string]any{"profiles": []any{}}); code != 400 {
 		t.Errorf("no profiles: %d", code)
 	}

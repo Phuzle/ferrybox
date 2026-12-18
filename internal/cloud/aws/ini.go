@@ -114,12 +114,75 @@ func (f *File) Clone() *File {
 // as in Section.Header. With repeated sections, the first.
 func (f *File) Section(header string) *Section {
 	header = normHeader(header)
+	kind, name := f.splitHeader(header)
 	for _, s := range f.Sections {
-		if s.Header == header {
+		if name == "" && s.Header == header || name != "" && s.Kind == kind && s.Name == name {
 			return s
 		}
 	}
 	return nil
+}
+
+// splitHeader reads a header as the AWS CLI does: in the config file
+// [default] is the default profile, and "profile x", "sso-session x" are
+// split like a shell line (botocore uses shlex), so [profile "my dev"] is
+// profile my dev. A header that does not split into exactly two words has
+// no name. In the credentials file the header is the profile name as is.
+func (f *File) splitHeader(header string) (kind, name string) {
+	switch {
+	case f.Kind == CredentialsKind:
+		return "profile", header
+	case header == "default":
+		return "default", "default"
+	}
+	words, ok := shlexSplit(header)
+	if !ok || len(words) == 0 {
+		k, _, _ := strings.Cut(header, " ")
+		return k, ""
+	}
+	if len(words) != 2 {
+		return words[0], ""
+	}
+	return words[0], words[1]
+}
+
+// shlexSplit splits s into words like Python's shlex.split: spaces
+// separate, '…' and "…" quote, a backslash escapes outside single quotes.
+// ok is false for an unclosed quote.
+func shlexSplit(s string) (words []string, ok bool) {
+	var cur strings.Builder
+	in, quote, esc := false, rune(0), false
+	for _, r := range s {
+		switch {
+		case esc:
+			cur.WriteRune(r)
+			esc, in = false, true
+		case r == '\\' && quote != '\'':
+			esc = true
+		case quote != 0 && r == quote:
+			quote = 0
+		case quote != 0:
+			cur.WriteRune(r)
+		case r == '\'' || r == '"':
+			quote, in = r, true
+		case r == ' ' || r == '\t':
+			if in {
+				words = append(words, cur.String())
+				cur.Reset()
+				in = false
+			}
+		default:
+			cur.WriteRune(r)
+			in = true
+		}
+	}
+	if quote != 0 || esc {
+		return nil, false
+	}
+	if in {
+		words = append(words, cur.String())
+	}
+	return words, true
 }
 
 // ProfileHeader is the header of profile name's section in this file:
@@ -340,19 +403,15 @@ func (f *File) index() {
 			if i > 0 && strings.TrimRight(f.lines[i-1], "\r\n") == Marker {
 				cur.marker, cur.Owner = i-1, OwnerFerrybox
 			}
-			kind, name, _ := strings.Cut(header, " ")
-			switch {
-			case f.Kind == CredentialsKind:
-				cur.Kind, cur.Name = "profile", header
-			case header == "default":
-				cur.Kind, cur.Name = "default", "default"
-			default:
-				cur.Kind, cur.Name = kind, name
+			cur.Kind, cur.Name = f.splitHeader(header)
+			id := header
+			if cur.Name != "" {
+				id = cur.Kind + " " + cur.Name // [profile dev] and [profile "dev"] are one profile
 			}
-			if seen[header] {
+			if seen[id] {
 				f.Warnings = append(f.Warnings, fmt.Sprintf("%s:%d: [%s] appears more than once; the AWS CLI refuses the file until one is removed", f.Path, i+1, header))
 			}
-			seen[header] = true
+			seen[id] = true
 			f.Sections = append(f.Sections, cur)
 			continue
 		}

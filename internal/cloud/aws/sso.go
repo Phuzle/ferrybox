@@ -28,9 +28,8 @@ type SSOSession struct {
 }
 
 var (
-	sessionNameRE = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+	sessionNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
 	regionRE      = regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-[0-9]+$`)
-	profileNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.@+-]*$`)
 	accountIDRE   = regexp.MustCompile(`^[0-9]{12}$`)
 	roleNameRE    = regexp.MustCompile(`^[A-Za-z0-9+=,.@_-]+$`)
 )
@@ -38,7 +37,7 @@ var (
 // Validate checks the fields ferrybox writes.
 func (s SSOSession) Validate() error {
 	if !sessionNameRE.MatchString(s.Name) {
-		return fmt.Errorf("session name %q: use letters, digits, - and _", s.Name)
+		return fmt.Errorf("session name %q: start with a letter or digit; then letters, digits, - and _", s.Name)
 	}
 	u, err := url.Parse(s.StartURL)
 	if err != nil || u.Scheme != "https" || u.Host == "" || strings.ContainsAny(s.StartURL, " \t") {
@@ -105,6 +104,9 @@ func (f *File) SetSSOSession(s SSOSession) error {
 		scopes = strings.Join(s.Scopes, ",")
 	}
 	h := "sso-session " + s.Name
+	if old := f.Section(h); old != nil && old.Owner != OwnerFerrybox {
+		return fmt.Errorf("sso-session %s %w", s.Name, ErrYours)
+	}
 	for _, kv := range [][2]string{{"sso_start_url", s.StartURL}, {"sso_region", s.Region}, {"sso_registration_scopes", scopes}} {
 		if err := f.Set(h, kv[0], kv[1]); err != nil {
 			return err
@@ -139,9 +141,41 @@ func (r RoleProfile) Validate() error {
 	return nil
 }
 
-// ErrYours means a profile of that name is the user's: ferrybox does not
-// overwrite it. Pick another name.
-var ErrYours = errors.New("is your own profile; ferrybox does not overwrite it (pick another name)")
+// ErrYours means a profile or sso-session of that name is the user's:
+// ferrybox does not overwrite it. Pick another name.
+var ErrYours = errors.New("is yours; ferrybox does not overwrite it (pick another name)")
+
+// ErrRepoint means a ferrybox profile of that name exists for another
+// account or role: changing it needs the name given on purpose.
+var ErrRepoint = errors.New("already exists for another account or role; give its name explicitly to repoint it")
+
+// CheckRoleProfiles checks a batch of profiles before they are written: no
+// two share a name; none takes the name of a profile of the user's, in the
+// config or the credentials file; none repoints an existing ferrybox
+// profile to another account or role unless repoint (the user named it).
+func (c *Config) CheckRoleProfiles(rs []RoleProfile, repoint bool) error {
+	seen := map[string]RoleProfile{}
+	for _, r := range rs {
+		if err := r.Validate(); err != nil {
+			return err
+		}
+		if o, dup := seen[r.Name]; dup {
+			return fmt.Errorf("profile name %s is wanted for both %s/%s and %s/%s: name one of them with -name", r.Name, o.AccountID, o.RoleName, r.AccountID, r.RoleName)
+		}
+		seen[r.Name] = r
+		p, ok := c.Profile(r.Name)
+		if !ok {
+			continue
+		}
+		if p.Credentials != nil && p.Credentials.Owner != OwnerFerrybox || p.Config != nil && p.Config.Owner != OwnerFerrybox {
+			return fmt.Errorf("profile %s %w", r.Name, ErrYours)
+		}
+		if !repoint && (p.AccountID != r.AccountID || p.RoleName != r.RoleName || p.SSOSession != r.Session) {
+			return fmt.Errorf("profile %s (%s/%s) %w", r.Name, p.AccountID, p.RoleName, ErrRepoint)
+		}
+	}
+	return nil
+}
 
 // SetRoleProfile writes r as [profile name] in f (a config file), marked as
 // ferrybox's. A ferrybox profile of that name is updated; one of the

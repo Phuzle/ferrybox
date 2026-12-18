@@ -22,6 +22,19 @@ type Account struct {
 	Name  string   `json:"name"`
 	Email string   `json:"email,omitempty"`
 	Roles []string `json:"roles"`
+	// Error says why the roles could not be listed (after retries); the
+	// other accounts are still listed.
+	Error string `json:"error,omitempty"`
+}
+
+// rolesRetries are the waits before each retry of a throttled
+// list-account-roles.
+var rolesRetries = []time.Duration{500 * time.Millisecond, time.Second, 2 * time.Second, 4 * time.Second}
+
+// throttled reports whether aws's error says the call was rate limited.
+func throttled(err error) bool {
+	s := err.Error()
+	return strings.Contains(s, "TooManyRequestsException") || strings.Contains(s, "Throttling") || strings.Contains(s, "Rate exceeded")
 }
 
 // CLI runs the aws command for one set of Paths. HOME, AWS_CONFIG_FILE and
@@ -130,8 +143,23 @@ func (a *CLI) Accounts(ctx context.Context, session string) ([]Account, error) {
 					RoleName string `json:"roleName"`
 				} `json:"roleList"`
 			}
-			if err := a.sso(ctx, tok.AccessToken, s.Region, "list-account-roles", map[string]string{"accountId": al.AccountID}, &roles); err != nil {
+			var err error
+			for try := 0; ; try++ {
+				err = a.sso(ctx, tok.AccessToken, s.Region, "list-account-roles", map[string]string{"accountId": al.AccountID}, &roles)
+				if err == nil || !throttled(err) || try >= len(rolesRetries) {
+					break
+				}
+				select {
+				case <-time.After(rolesRetries[try]):
+				case <-ctx.Done():
+				}
+			}
+			if errors.Is(err, ErrSignedOut) {
 				errs[i] = err
+				return
+			}
+			if err != nil {
+				accounts[i].Error = err.Error()
 				return
 			}
 			for _, r := range roles.RoleList {

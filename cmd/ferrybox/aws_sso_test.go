@@ -122,7 +122,7 @@ func TestAWSSSOFlow(t *testing.T) {
 		t.Errorf("renamed: %d %q", code, errOut)
 	}
 	// Your own profile is never overwritten.
-	if code, _, errOut := runCLI("aws", "profiles", "add", "-session", "corp", "-role", "111111111111/ReadOnly", "-name", "dev", "-y"); code != exitError || !strings.Contains(errOut, "your own profile") {
+	if code, _, errOut := runCLI("aws", "profiles", "add", "-session", "corp", "-role", "111111111111/ReadOnly", "-name", "dev", "-y"); code != exitError || !strings.Contains(errOut, "profile dev is yours") {
 		t.Errorf("yours: %d %q", code, errOut)
 	}
 	for _, bad := range [][]string{{"-session", "corp"}, {"-all"}, {"-session", "corp", "-all", "-name", "x"}, {"-session", "corp", "-all", "-role", "a/b"}} {
@@ -166,4 +166,34 @@ func hasRow(table, words string) bool {
 		}
 	}
 	return false
+}
+
+// Two accounts called Dev and dev: -role by that name is ambiguous, and
+// -all would give both the default name dev-Admin, so it writes nothing.
+func TestAWSProfilesAddCollisions(t *testing.T) {
+	fakeSSO(t)
+	cfg, _ := awsFiles(t, testAWSConfig, "")
+	data := t.TempDir()
+	os.WriteFile(filepath.Join(data, "list-accounts.json"), []byte(`{"accountList": [
+		{"accountId": "222222222222", "accountName": "Dev"}, {"accountId": "111111111111", "accountName": "dev"}]}`), 0o600)
+	for _, id := range []string{"111111111111", "222222222222"} {
+		os.WriteFile(filepath.Join(data, "roles-"+id+".json"), []byte(`{"roleList": [{"roleName": "Admin"}]}`), 0o600)
+	}
+	t.Setenv("FAKE_DIR", data)
+	if code, _, _ := runCLI("aws", "login", "corp"); code != exitOK {
+		t.Fatal("login")
+	}
+	before := mustRead(t, cfg)
+	if code, _, errOut := runCLI("aws", "profiles", "add", "-session", "corp", "-role", "dev/Admin", "-y"); code != exitError || !strings.Contains(errOut, `2 accounts are called "dev"; use the account id`) {
+		t.Errorf("ambiguous: %d %q", code, errOut)
+	}
+	if code, _, errOut := runCLI("aws", "profiles", "add", "-session", "corp", "-all", "-y"); code != exitError || !strings.Contains(errOut, "dev-Admin is wanted for both") {
+		t.Errorf("colliding names: %d %q", code, errOut)
+	}
+	if string(mustRead(t, cfg)) != string(before) {
+		t.Error("a refused batch wrote the file")
+	}
+	if code, _, errOut := runCLI("aws", "profiles", "add", "-session", "corp", "-role", "111111111111/Admin", "-y"); code != exitOK || !strings.Contains(errOut, "+ [profile dev-Admin]") {
+		t.Errorf("by id: %d %q", code, errOut)
+	}
 }
