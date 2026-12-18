@@ -8,10 +8,12 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -61,18 +63,43 @@ type Options struct {
 	AllowForwarding bool
 }
 
+// runTag names this test binary's containers and networks: the pid and a
+// random part, so parallel test binaries (go test runs packages at once,
+// and other clones run their own) never share or confuse names.
+var runTag = func() string {
+	b := make([]byte, 3)
+	rand.Read(b)
+	return fmt.Sprintf("%d-%s", os.Getpid(), hex.EncodeToString(b))
+}()
+
+var seq atomic.Int64
+
+// newName is a docker object name unique to this test binary.
+func newName(kind string) string {
+	return fmt.Sprintf("ferrybox-test-%s%s-%d", kind, runTag, seq.Add(1))
+}
+
+// labels mark ferrybox's test objects and the test binary that made them.
+func labels(t *testing.T) []string {
+	return []string{"--label", "dev.phuzle.ferrybox.test=sshd", "--label", "dev.phuzle.ferrybox.test.run=" + runTag,
+		"--label", "dev.phuzle.ferrybox.test.name=" + t.Name()}
+}
+
 // Network makes a docker network for the test and removes it at the end.
 func Network(t *testing.T) string {
 	t.Helper()
-	suffix := make([]byte, 4)
-	rand.Read(suffix)
-	name := "ferrybox-test-net-" + hex.EncodeToString(suffix)
-	if out, err := exec.Command("docker", "network", "create", "--label", "dev.phuzle.ferrybox.test=sshd", name).CombinedOutput(); err != nil {
-		t.Fatalf("docker network create: %v\n%s", err, out)
+	name := newName("net-")
+	args := append([]string{"network", "create"}, labels(t)...)
+	if out, err := exec.Command("docker", append(args, name)...).CombinedOutput(); err != nil {
+		t.Fatalf("docker network create %s: %v\n%s", name, err, out)
 	}
 	t.Cleanup(func() { exec.Command("docker", "network", "rm", name).Run() })
 	return name
 }
+
+// startTries is how many times StartWith tries to bring sshd up: a
+// container can die under load (many test binaries at once).
+const startTries = 2
 
 // StartWith is Start with Options.
 func StartWith(t *testing.T, o Options) *SSHD {
@@ -91,12 +118,31 @@ func StartWith(t *testing.T, o Options) *SSHD {
 	if out, err := exec.CommandContext(ctx, "docker", "info", "--format", "{{.ServerVersion}}").CombinedOutput(); err != nil {
 		t.Skipf("docker does not answer, skipping the end-to-end ssh test: %v %s", err, bytes.TrimSpace(out))
 	}
+	var errs []string
+	for try := 1; try <= startTries; try++ {
+		s, err := start(t, o)
+		if err == nil {
+			if try > 1 {
+				t.Logf("sshdtest: sshd started on try %d of %d", try, startTries)
+			}
+			return s
+		}
+		errs = append(errs, fmt.Sprintf("try %d of %d: %v", try, startTries, err))
+		t.Logf("sshdtest: %s", errs[len(errs)-1])
+	}
+	t.Fatalf("sshdtest: sshd did not start (%d tries; details above):\n%s", startTries, strings.Join(errs, "\n"))
+	return nil
+}
 
-	suffix := make([]byte, 4)
-	rand.Read(suffix)
-	name := "ferrybox-test-" + hex.EncodeToString(suffix)
+// start runs one container and waits for sshd. On failure it removes the
+// container and returns an error with the container's state and logs (the
+// container runs without --rm so they can still be read).
+func start(t *testing.T, o Options) (*SSHD, error) {
+	t.Helper()
+	name := newName("")
 	script := strings.Join([]string{
-		"apk add --no-cache openssh-server >/dev/null",
+		// apk add needs the network, which may blip under load: try a few times.
+		"for i in 1 2 3; do apk add --no-cache openssh-server >/dev/null && break; echo \"sshdtest: apk add failed (try $i)\" >&2; [ $i = 3 ] && exit 97; sleep 2; done",
 		"ssh-keygen -A >/dev/null",
 		// Alpine locks root ("!"), and sshd without PAM refuses locked
 		// accounts even for keys: "*" means no password, not locked.
@@ -114,7 +160,7 @@ func StartWith(t *testing.T, o Options) *SSHD {
 	if o.User != "" {
 		pwAuth = "yes"
 	}
-	args := []string{"run", "-d", "--rm", "--name", name, "--label", "dev.phuzle.ferrybox.test=sshd"}
+	args := append([]string{"run", "-d", "--name", name}, labels(t)...)
 	if !o.NoPublish {
 		args = append(args, "-p", "127.0.0.1::22")
 	}
@@ -127,40 +173,72 @@ func StartWith(t *testing.T, o Options) *SSHD {
 	// The password goes to docker through its environment, not argv.
 	run.Env = append(os.Environ(), "PW_PASS="+o.Password)
 	if out, err := run.CombinedOutput(); err != nil {
-		t.Fatalf("docker run: %v\n%s", err, out)
+		exec.Command("docker", "rm", "-f", name).Run()
+		return nil, fmt.Errorf("docker run %s: %v\n%s", name, err, bytes.TrimSpace(out))
+	}
+	fail := func(format string, a ...any) (*SSHD, error) {
+		why := fmt.Sprintf(format, a...)
+		err := fmt.Errorf("container %s: %s\n%s", name, why, describe(name))
+		exec.Command("docker", "rm", "-f", name).Run()
+		return nil, err
 	}
 	s := &SSHD{Name: name}
-	t.Cleanup(func() {
-		if t.Failed() {
-			out, _ := exec.Command("docker", "logs", name).CombinedOutput()
-			t.Logf("sshd logs:\n%s", out)
-		}
-		exec.Command("docker", "rm", "-f", name).Run()
-	})
-	if !o.NoPublish {
-		out, err := exec.Command("docker", "port", name, "22/tcp").Output()
-		if err != nil {
-			t.Fatalf("docker port: %v", err)
-		}
-		addr := strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0]) // 127.0.0.1:NNNNN
-		_, port, ok := strings.Cut(addr, ":")
-		if !ok {
-			t.Fatalf("docker port said %q", out)
-		}
-		s.Port = port
-	}
-	// Wait for sshd: apk add needs the network.
+	// Wait for sshd (apk add needs the network); stop early if the
+	// container died.
 	deadline := time.Now().Add(120 * time.Second)
 	for {
 		logs, _ := exec.Command("docker", "logs", name).CombinedOutput()
 		if bytes.Contains(logs, []byte("Server listening")) {
-			return s
+			break
+		}
+		if st := state(name); st != "running" && st != "created" {
+			return fail("exited before sshd listened (state %q)", st)
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("sshd did not start in time:\n%s", logs)
+			return fail("sshd did not listen within 2 minutes")
 		}
-		time.Sleep(time.Second)
+		time.Sleep(500 * time.Millisecond)
 	}
+	if !o.NoPublish {
+		out, err := exec.Command("docker", "port", name, "22/tcp").CombinedOutput()
+		if err != nil {
+			return fail("docker port: %v: %s", err, bytes.TrimSpace(out))
+		}
+		addr := strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0]) // 127.0.0.1:NNNNN
+		_, port, ok := strings.Cut(addr, ":")
+		if !ok {
+			return fail("docker port said %q", out)
+		}
+		s.Port = port
+	}
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("sshdtest: %s at the end of the failed test:\n%s", name, describe(name))
+		}
+		exec.Command("docker", "rm", "-f", name).Run()
+	})
+	return s, nil
+}
+
+// state is the container's status (running, exited, ...), or "gone".
+func state(name string) string {
+	out, err := exec.Command("docker", "inspect", "-f", "{{.State.Status}}", name).Output()
+	if err != nil {
+		return "gone"
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// describe is the container's state and logs, for failure messages.
+func describe(name string) string {
+	st, err := exec.Command("docker", "inspect", "-f",
+		"state {{.State.Status}}, exit code {{.State.ExitCode}}, OOM-killed {{.State.OOMKilled}}, error {{printf \"%q\" .State.Error}}, started {{.State.StartedAt}}, finished {{.State.FinishedAt}}",
+		name).CombinedOutput()
+	if err != nil {
+		return fmt.Sprintf("(docker inspect: %v: %s)", err, bytes.TrimSpace(st))
+	}
+	logs, _ := exec.Command("docker", "logs", "--tail", "40", name).CombinedOutput()
+	return fmt.Sprintf("%s\nlogs (last 40 lines):\n%s", bytes.TrimSpace(st), bytes.TrimSpace(logs))
 }
 
 // Exec runs a command in the container and returns its stdout.
