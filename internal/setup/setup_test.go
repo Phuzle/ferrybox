@@ -372,3 +372,98 @@ func TestStepString(t *testing.T) {
 		t.Errorf("String = %s", got)
 	}
 }
+
+func TestSpecRefusesControlCharacters(t *testing.T) {
+	for _, mutate := range []func(*Spec){
+		func(s *Spec) { s.Binary = "/usr/bin/ferrybox\nExecStartPre=/bin/sh -c evil" },
+		func(s *Spec) { s.Workspace = "/home/sam/ws\r\nUser=root" },
+		func(s *Spec) { s.Home = "/home/sam\x00" },
+		func(s *Spec) { s.User = "sam\tx" },
+		func(s *Spec) { s.ConfigHome = "/x\x7f" },
+		func(s *Spec) { s.Workspace = "relative/ws" },
+	} {
+		spec := testSpec("/home/sam")
+		mutate(&spec)
+		for _, goos := range []string{"darwin", "linux"} {
+			if _, err := New(goos, spec, &fakeRunner{}); err == nil {
+				t.Errorf("%s accepted %+v", goos, spec)
+			}
+		}
+	}
+}
+
+func TestRelativeXDGConfigHomeIgnored(t *testing.T) {
+	spec := testSpec("/home/sam")
+	spec.ConfigHome = "relative/config"
+	svc, _ := New("linux", spec, &fakeRunner{})
+	if svc.Path() != "/home/sam/.config/systemd/user/ferrybox.service" {
+		t.Errorf("Path = %s", svc.Path())
+	}
+}
+
+func TestInstalledWorkspace(t *testing.T) {
+	for _, goos := range []string{"darwin", "linux"} {
+		home := t.TempDir()
+		spec := testSpec(home)
+		spec.Workspace = filepath.Join(home, `odd & "ws" 100%`)
+		svc, _ := New(goos, spec, &fakeRunner{})
+		if ws, err := svc.InstalledWorkspace(); err != nil || ws != "" {
+			t.Errorf("%s before install: %q %v", goos, ws, err)
+		}
+		if err := svc.Install(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if ws, err := svc.InstalledWorkspace(); err != nil || ws != spec.Workspace {
+			t.Errorf("%s: InstalledWorkspace = %q %v, want %q", goos, ws, err, spec.Workspace)
+		}
+	}
+}
+
+func TestCheckBinary(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "ferrybox")
+	os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755)
+
+	// In a temp folder: refused.
+	if err := CheckBinary(bin); err == nil || !strings.Contains(err.Error(), "temporary folder") {
+		t.Fatalf("temp binary: %v", err)
+	}
+
+	old := TempDirs
+	TempDirs = nil
+	t.Cleanup(func() { TempDirs = old })
+	os.Chmod(dir, 0o755)
+	if err := CheckBinary(bin); err != nil {
+		t.Errorf("good binary: %v", err)
+	}
+	// A symlink to it (like Homebrew's bin/ link) is checked through.
+	linkDir := filepath.Join(t.TempDir(), "bin")
+	os.Mkdir(linkDir, 0o755)
+	link := filepath.Join(linkDir, "ferrybox")
+	os.Symlink(bin, link)
+	if err := CheckBinary(link); err != nil {
+		t.Errorf("symlinked binary: %v", err)
+	}
+	os.Chmod(linkDir, 0o777)
+	if err := CheckBinary(link); err == nil || !strings.Contains(err.Error(), "written by other users") {
+		t.Errorf("world-writable link folder: %v", err)
+	}
+	os.Chmod(linkDir, 0o755)
+	os.Chmod(bin, 0o775)
+	if err := CheckBinary(bin); err == nil {
+		t.Error("group-writable binary accepted")
+	}
+	os.Chmod(bin, 0o755)
+	os.Chmod(dir, 0o775)
+	if err := CheckBinary(bin); err == nil {
+		t.Error("group-writable folder accepted")
+	}
+	os.Chmod(dir, 0o755)
+	os.Chmod(bin, 0o644)
+	if err := CheckBinary(bin); err == nil || !strings.Contains(err.Error(), "not an executable") {
+		t.Errorf("non-executable: %v", err)
+	}
+	if err := CheckBinary(filepath.Join(dir, "missing")); err == nil {
+		t.Error("missing binary accepted")
+	}
+}

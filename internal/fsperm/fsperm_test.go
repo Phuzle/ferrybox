@@ -84,3 +84,9 @@ func TestPrivateDirRefusesOtherOwner(t *testing.T) {
 		t.Fatal("test expects / to be readable by others")
 	}
 }
+
+func TestOpenGivesErrNotExist(t *testing.T) {
+	if err := Check(filepath.Join(t.TempDir(), "nope")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("missing: %v", err)
+	}
+}

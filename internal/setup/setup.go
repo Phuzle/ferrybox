@@ -35,6 +35,25 @@ type Spec struct {
 	User string
 }
 
+// Validate refuses paths a service file cannot hold safely: they must be
+// absolute and free of control characters (a newline would start a new line
+// in the systemd unit, adding settings of its own).
+func (s Spec) Validate() error {
+	for _, f := range []struct{ name, v string }{{"binary", s.Binary}, {"workspace", s.Workspace}, {"home", s.Home}} {
+		if !filepath.IsAbs(f.v) {
+			return fmt.Errorf("setup: %s path %q is not absolute", f.name, f.v)
+		}
+	}
+	for _, f := range []struct{ name, v string }{{"binary", s.Binary}, {"workspace", s.Workspace}, {"home", s.Home}, {"XDG_CONFIG_HOME", s.ConfigHome}, {"user", s.User}} {
+		for _, r := range f.v {
+			if r < 0x20 || r == 0x7f {
+				return fmt.Errorf("setup: %s %q contains a control character", f.name, f.v)
+			}
+		}
+	}
+	return nil
+}
+
 // Args are the arguments the service passes to Binary.
 func (s Spec) Args() []string {
 	return []string{"serve", "-workspace", s.Workspace, "-quiet"}
@@ -62,6 +81,8 @@ type State struct {
 	PID     int  `json:"pid,omitempty"`
 	// Detail is the manager's own word for the state ("running", "inactive (dead)" …).
 	Detail string `json:"detail,omitempty"`
+	// Workspace is the workspace the installed file runs.
+	Workspace string `json:"workspace,omitempty"`
 }
 
 // Summary is one line for ferrybox status.
@@ -127,6 +148,8 @@ type backend interface {
 	uninstallSteps(Spec) []Step
 	afterUninstall(Spec) []Step
 	status(ctx context.Context, s Spec, r Runner) (State, error)
+	// workspace reads the workspace back from an installed service file.
+	workspace(file []byte) string
 }
 
 // Service is ferrybox serve as a background service of this OS.
@@ -162,13 +185,19 @@ var ErrUnsupported = errors.New("setup: the background service is supported on m
 // New returns the service for goos ("darwin" or "linux"); r runs the
 // service manager's commands.
 func New(goos string, spec Spec, r Runner) (*Service, error) {
+	var b backend
 	switch goos {
 	case "darwin":
-		return &Service{Spec: spec, run: r, b: launchd{}}, nil
+		b = launchd{}
 	case "linux":
-		return &Service{Spec: spec, run: r, b: systemd{}}, nil
+		b = systemd{}
+	default:
+		return nil, ErrUnsupported
 	}
-	return nil, ErrUnsupported
+	if err := spec.Validate(); err != nil {
+		return nil, err
+	}
+	return &Service{Spec: spec, run: r, b: b}, nil
 }
 
 func (s *Service) Manager() string { return s.b.manager() }
@@ -207,7 +236,22 @@ func (s *Service) fileState(st *State) error {
 	}
 	st.Installed = true
 	st.UpToDate = bytes.Equal(got, s.Render())
+	st.Workspace = s.b.workspace(got)
 	return nil
+}
+
+// InstalledWorkspace returns the workspace the installed service file runs,
+// or "" when none is installed. There is one service per user, so
+// installing for another workspace replaces it.
+func (s *Service) InstalledWorkspace() (string, error) {
+	got, err := os.ReadFile(s.Path())
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return s.b.workspace(got), nil
 }
 
 // Install writes the service file (0644, creating its folder), creates the

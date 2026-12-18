@@ -234,7 +234,10 @@ func (d *Daemon) Shutdown(ctx context.Context) error {
 				srv.Close()
 			}
 		}
-		errs = append(errs, d.stopServices(ctx)...)
+		// Services get their own time: the servers may have used up ctx.
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ShutdownTimeout)
+		errs = append(errs, d.stopServices(sctx)...)
+		cancel()
 		d.log.Info("stopped")
 		errs = append(errs, d.close())
 		d.shutdownErr = errors.Join(errs...)

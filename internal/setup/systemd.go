@@ -18,8 +18,9 @@ func (systemd) manager() string { return "systemd" }
 func (systemd) name() string    { return SystemdUnit }
 
 func (systemd) path(s Spec) string {
+	// XDG: a relative $XDG_CONFIG_HOME is invalid and ignored.
 	dir := s.ConfigHome
-	if dir == "" {
+	if dir == "" || !filepath.IsAbs(dir) {
 		dir = filepath.Join(s.Home, ".config")
 	}
 	return filepath.Join(dir, "systemd", "user", SystemdUnit)
@@ -133,4 +134,13 @@ func Linger(ctx context.Context, r Runner, user string) (bool, error) {
 		return false, err
 	}
 	return strings.TrimSpace(string(out)) == "Linger=yes", nil
+}
+
+func (systemd) workspace(file []byte) string {
+	for _, line := range strings.Split(string(file), "\n") {
+		if v, ok := strings.CutPrefix(line, "WorkingDirectory="); ok {
+			return strings.ReplaceAll(v, "%%", "%")
+		}
+	}
+	return ""
 }

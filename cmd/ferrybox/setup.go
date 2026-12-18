@@ -22,6 +22,7 @@ var (
 	serviceOS                  = runtime.GOOS
 	serviceRunner setup.Runner = setup.ExecRunner{}
 	serviceWait                = 5 * time.Second
+	checkBinary                = setup.CheckBinary
 )
 
 // newService describes the service for this user, workspace and binary.
@@ -62,6 +63,7 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 	dryRun := fs.Bool("dry-run", false, "print the service file and commands without changing anything")
 	wsFlag := fs.String("workspace", "", "workspace folder (default $"+daemon.WorkspaceEnv+", else "+daemon.DefaultWorkspace+")")
 	binFlag := fs.String("binary", "", "ferrybox executable the service runs (default: this one)")
+	replace := fs.Bool("replace", false, "install or uninstall even if the service runs another workspace (there is one service per user)")
 	if code, ok := parse(fs, args); !ok {
 		return code
 	}
@@ -92,11 +94,27 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 	} else if binary, err = setup.StableBinary(binary, func(string) bool { return false }); err != nil {
 		return fail(err)
 	}
+	if err := checkBinary(binary); err != nil {
+		return fail(err)
+	}
 	svc, err := newService(ws, binary)
 	if err != nil {
 		return fail(err)
 	}
 	ctx := context.Background()
+
+	// One service per user: don't switch or remove another workspace's
+	// service by accident.
+	if other, err := svc.InstalledWorkspace(); err != nil {
+		return fail(err)
+	} else if other != "" && other != ws.Dir && !*replace {
+		action := "switch it to"
+		if *uninstall {
+			action = "remove it, not"
+		}
+		return fail(fmt.Errorf("the %s service %s runs the workspace %s. Pass -workspace %s, or -replace to %s %s",
+			svc.Manager(), svc.Name(), other, other, action, ws.Dir))
+	}
 
 	if *uninstall {
 		if *dryRun {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/xml"
+	"html"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -114,4 +115,13 @@ func (l launchd) status(ctx context.Context, s Spec, r Runner) (State, error) {
 		st.PID = 0
 	}
 	return st, nil
+}
+
+var plistWorkDir = regexp.MustCompile(`<key>WorkingDirectory</key>\s*<string>([^<]*)</string>`)
+
+func (launchd) workspace(file []byte) string {
+	if m := plistWorkDir.FindSubmatch(file); m != nil {
+		return html.UnescapeString(string(m[1]))
+	}
+	return ""
 }

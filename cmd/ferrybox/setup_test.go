@@ -27,6 +27,7 @@ func TestMain(m *testing.M) {
 	os.Unsetenv(daemon.WorkspaceEnv)
 	serviceRunner = &fakeRunner{}
 	serviceWait = 0
+	checkBinary = func(string) error { return nil } // test binaries live in temp folders
 	setup.RetryDelay = 0
 	code := m.Run()
 	os.RemoveAll(home)
@@ -228,5 +229,45 @@ func TestDoctor(t *testing.T) {
 	runCLI("doctor", "-workspace", missing)
 	if _, err := os.Stat(missing); !errors.Is(err, os.ErrNotExist) {
 		t.Error("doctor created the workspace")
+	}
+}
+
+func TestSetupOneWorkspacePerUser(t *testing.T) {
+	useFake(t, "darwin", nil)
+	a, b := shortTempDir(t), shortTempDir(t)
+	bin := []string{"-binary", "/usr/local/bin/ferrybox"}
+	if code, _, errOut := runCLI(append([]string{"setup", "--service-only", "-workspace", a}, bin...)...); code != exitOK {
+		t.Fatalf("install a: %d %s", code, errOut)
+	}
+	defer runCLI(append([]string{"setup", "--uninstall-service", "-workspace", a, "-replace"}, bin...)...)
+
+	code, _, errOut := runCLI(append([]string{"setup", "--service-only", "-workspace", b}, bin...)...)
+	if code != exitError || !strings.Contains(errOut, "runs the workspace "+a) || !strings.Contains(errOut, "-replace") {
+		t.Errorf("install b over a: %d %q", code, errOut)
+	}
+	code, _, errOut = runCLI(append([]string{"setup", "--uninstall-service", "-workspace", b}, bin...)...)
+	if code != exitError || !strings.Contains(errOut, "runs the workspace "+a) {
+		t.Errorf("uninstall with b: %d %q", code, errOut)
+	}
+	if code, _, errOut := runCLI(append([]string{"setup", "--service-only", "-workspace", b, "-replace"}, bin...)...); code != exitOK {
+		t.Errorf("install b -replace: %d %q", code, errOut)
+	}
+	// Same workspace again (an upgrade) needs no flag.
+	if code, _, errOut := runCLI(append([]string{"setup", "--service-only", "-workspace", b}, bin...)...); code != exitOK {
+		t.Errorf("reinstall b: %d %q", code, errOut)
+	}
+}
+
+func TestSetupChecksBinary(t *testing.T) {
+	useFake(t, "darwin", nil)
+	old := checkBinary
+	checkBinary = setup.CheckBinary
+	t.Cleanup(func() { checkBinary = old })
+	dir := shortTempDir(t)
+	bin := filepath.Join(dir, "ferrybox")
+	os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755)
+	code, _, errOut := runCLI("setup", "--service-only", "-workspace", dir, "-binary", bin)
+	if code != exitError || !strings.Contains(errOut, "temporary folder") {
+		t.Errorf("temp binary: %d %q", code, errOut)
 	}
 }

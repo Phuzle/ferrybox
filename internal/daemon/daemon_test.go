@@ -171,19 +171,22 @@ func TestLoadConfig(t *testing.T) {
 	}
 
 	for body, wantErr := range map[string]string{
-		`{"log_level": "debug"}`:                                           "",
-		`{"http_addr": "[::1]:9000"}`:                                      "",
-		`{"http_addr": "localhost:9000"}`:                                  "",
-		`{"http_addr": "0.0.0.0:7319"}`:                                    "not a loopback",
-		`{"http_addr": "192.168.1.2:7319"}`:                                "not a loopback",
-		`{"http_addr": "7319"}`:                                            "http_addr",
-		`{"log_level": "loud"}`:                                            "log_level",
-		`{"allowed_hosts": ["ferrybox.localhost", "my-mac.local", "::1"]}`: "",
-		`{"allowed_hosts": ["*.localhost"]}`:                               "allowed_hosts",
-		`{"allowed_hosts": ["ferrybox.localhost:443"]}`:                    "allowed_hosts",
-		`{"allowed_hosts": ["http://x"]}`:                                  "allowed_hosts",
-		`{"htp_addr": "127.0.0.1:1"}`:                                      "unknown field",
-		`{`:                                                                "unexpected EOF",
+		`{"log_level": "debug"}`:            "",
+		`{"http_addr": "[::1]:9000"}`:       "",
+		`{"http_addr": "localhost:9000"}`:   "",
+		`{"http_addr": "0.0.0.0:7319"}`:     "not a loopback",
+		`{"http_addr": "192.168.1.2:7319"}`: "not a loopback",
+		`{"http_addr": "7319"}`:             "http_addr",
+		`{"log_level": "loud"}`:             "log_level",
+		`{"allowed_hosts": ["ferrybox.localhost", "FB.Localhost", "127.0.0.2", "::1"]}`: "",
+		`{"allowed_hosts": ["my-mac.local"]}`:                                           "under .localhost",
+		`{"allowed_hosts": ["evil.example"]}`:                                           "under .localhost",
+		`{"allowed_hosts": ["192.168.1.2"]}`:                                            "not a loopback",
+		`{"allowed_hosts": ["*.localhost"]}`:                                            "allowed_hosts",
+		`{"allowed_hosts": ["ferrybox.localhost:443"]}`:                                 "allowed_hosts",
+		`{"allowed_hosts": ["http://x"]}`:                                               "allowed_hosts",
+		`{"htp_addr": "127.0.0.1:1"}`:                                                   "unknown field",
+		`{`:                                                                             "unexpected EOF",
 	} {
 		os.WriteFile(path, []byte(body), 0o600)
 		_, err := LoadConfig(path)
@@ -333,6 +336,7 @@ type fakeService struct {
 	name     string
 	startErr error
 	log      *[]string
+	stopCtx  *error // set to the stop context's Err() when stop is called
 }
 
 func (f fakeService) Name() string { return f.name }
@@ -345,8 +349,11 @@ func (f fakeService) Start(ctx context.Context, h Host) (func(context.Context) e
 		return nil, errors.New("host is missing something")
 	}
 	*f.log = append(*f.log, "start "+f.name)
-	return func(context.Context) error {
+	return func(ctx context.Context) error {
 		*f.log = append(*f.log, "stop "+f.name)
+		if f.stopCtx != nil {
+			*f.stopCtx = ctx.Err()
+		}
 		return nil
 	}, nil
 }
@@ -445,5 +452,22 @@ func TestStdlogGoesToSlog(t *testing.T) {
 	logData, _ := os.ReadFile(Workspace{Dir: dir}.LogPath())
 	if !strings.Contains(string(logData), `"level":"WARN","msg":"agent 7: some x/crypto complaint","from":"log"`) {
 		t.Errorf("stdlib log line not in the daemon log:\n%s", logData)
+	}
+}
+
+// Shutdown's ctx may be spent by the HTTP servers; services still get time.
+func TestServicesStopWithTheirOwnTime(t *testing.T) {
+	var log []string
+	var stopErr error = errors.New("not called")
+	d, err := Start(context.Background(), Options{Workspace: Workspace{Dir: shortTempDir(t)}, HTTPAddr: "127.0.0.1:0",
+		Services: []Service{fakeService{name: "a", log: &log, stopCtx: &stopErr}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spent, cancel := context.WithCancel(context.Background())
+	cancel()
+	d.Shutdown(spent)
+	if stopErr != nil {
+		t.Errorf("service stop got a done context: %v", stopErr)
 	}
 }

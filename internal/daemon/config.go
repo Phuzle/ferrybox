@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"regexp"
+	"strings"
 )
 
 // DefaultHTTPAddr is where the dashboard and its API listen unless
@@ -23,8 +24,9 @@ type Config struct {
 	// address: the dashboard is local only.
 	HTTPAddr string `json:"http_addr"`
 	// AllowedHosts are extra Host names the dashboard answers to, besides
-	// localhost, 127.0.0.1, ::1 and http_addr's host: e.g.
-	// "ferrybox.localhost" behind a local proxy. Exact names, no wildcards.
+	// localhost, 127.0.0.1, ::1 and http_addr's host: names under .localhost
+	// (e.g. "ferrybox.localhost" behind a local proxy) or loopback IPs. Exact
+	// names, no wildcards.
 	AllowedHosts []string `json:"allowed_hosts"`
 	// LogLevel is debug, info, warn or error.
 	LogLevel string `json:"log_level"`
@@ -81,8 +83,15 @@ func (c Config) Validate() error {
 		return fmt.Errorf("http_addr: %w", err)
 	}
 	for _, h := range c.AllowedHosts {
-		if net.ParseIP(h) == nil && !hostRE.MatchString(h) {
-			return fmt.Errorf("allowed_hosts: %q is not a host name (no ports, schemes or wildcards)", h)
+		if ip := net.ParseIP(h); ip != nil {
+			if !ip.IsLoopback() {
+				return fmt.Errorf("allowed_hosts: %q is not a loopback address", h)
+			}
+			continue
+		}
+		lh := strings.ToLower(strings.TrimSuffix(h, "."))
+		if !hostRE.MatchString(lh) || (lh != "localhost" && !strings.HasSuffix(lh, ".localhost")) {
+			return fmt.Errorf("allowed_hosts: %q must be a name under .localhost or a loopback IP (no ports, schemes or wildcards)", h)
 		}
 	}
 	if _, err := c.slogLevel(); err != nil {
