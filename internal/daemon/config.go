@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 // DefaultHTTPAddr is where the dashboard and its API listen unless
@@ -43,6 +44,10 @@ type Config struct {
 	// Terminal is the app SSH connections open in (ferrybox ssh -open, the
 	// dashboard, the menu bar): one of Terminals ("" is "terminal").
 	Terminal string `json:"terminal"`
+	// HoldFor is how long an ssh the daemon runs waits for the user to
+	// answer a password or other prompt before it is skipped: a Go
+	// duration such as "12h" ("" is 12h).
+	HoldFor string `json:"hold_for"`
 }
 
 // Terminals are the values of the terminal setting: macOS Terminal,
@@ -51,7 +56,7 @@ var Terminals = []string{"terminal", "iterm2", "ghostty", "warp", "print"}
 
 // DefaultConfig is written to config.json the first time the daemon runs.
 func DefaultConfig() Config {
-	return Config{HTTPAddr: DefaultHTTPAddr, AllowedHosts: []string{}, LogLevel: "info", PushAddr: DefaultPushAddr, Terminal: "terminal"}
+	return Config{HTTPAddr: DefaultHTTPAddr, AllowedHosts: []string{}, LogLevel: "info", PushAddr: DefaultPushAddr, Terminal: "terminal", HoldFor: "12h"}
 }
 
 // hostRE is a DNS name: dot-separated labels of letters, digits and inner
@@ -116,6 +121,11 @@ func (c Config) Validate() error {
 	}
 	if _, port, err := net.SplitHostPort(c.PushAddr); err != nil || port == "" {
 		return fmt.Errorf("push_addr: %q is not host:port", c.PushAddr)
+	}
+	if c.HoldFor != "" {
+		if d, err := time.ParseDuration(c.HoldFor); err != nil || d < time.Minute || d > 30*24*time.Hour {
+			return fmt.Errorf("hold_for: %q: use a duration from 1m to 720h, such as \"12h\"", c.HoldFor)
+		}
 	}
 	if c.Terminal != "" && !slices.Contains(Terminals, c.Terminal) {
 		return fmt.Errorf("terminal: %q is not one of %s", c.Terminal, strings.Join(Terminals, ", "))

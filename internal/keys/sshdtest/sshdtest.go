@@ -29,6 +29,23 @@ type SSHD struct {
 // authorizedKeys, and removes the container when the test ends.
 func Start(t *testing.T, authorizedKeys string) *SSHD {
 	t.Helper()
+	return StartWith(t, Options{AuthorizedKeys: authorizedKeys})
+}
+
+// Options are what StartWith sets up.
+type Options struct {
+	// AuthorizedKeys go in root's authorized_keys (root logs in with keys
+	// only).
+	AuthorizedKeys string
+	// User and Password, when set, add a user that logs in with that
+	// password (PasswordAuthentication is on for it). Tests make the
+	// password at runtime.
+	User, Password string
+}
+
+// StartWith is Start with Options.
+func StartWith(t *testing.T, o Options) *SSHD {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("end-to-end ssh test: not in -short")
 	}
@@ -55,10 +72,18 @@ func Start(t *testing.T, authorizedKeys string) *SSHD {
 		`sed -i 's/^root:[^:]*:/root:*:/' /etc/shadow`,
 		"mkdir -p /root/.ssh && chmod 700 /root/.ssh",
 		`printf '%s\n' "$AUTHORIZED_KEYS" > /root/.ssh/authorized_keys && chmod 600 /root/.ssh/authorized_keys`,
-		"exec /usr/sbin/sshd -D -e -o PermitRootLogin=prohibit-password -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no",
+		`if [ -n "$PW_USER" ]; then adduser -D "$PW_USER" && printf '%s:%s\n' "$PW_USER" "$PW_PASS" | chpasswd >/dev/null; fi`,
+		`exec /usr/sbin/sshd -D -e -o PermitRootLogin=prohibit-password -o KbdInteractiveAuthentication=no -o PasswordAuthentication=$PW_AUTH`,
 	}, " && ")
+	pwAuth := "no"
+	if o.User != "" {
+		pwAuth = "yes"
+	}
 	run := exec.Command("docker", "run", "-d", "--rm", "--name", name, "--label", "dev.phuzle.ferrybox.test=sshd",
-		"-p", "127.0.0.1::22", "-e", "AUTHORIZED_KEYS="+authorizedKeys, Image, "sh", "-c", script)
+		"-p", "127.0.0.1::22", "-e", "AUTHORIZED_KEYS="+o.AuthorizedKeys, "-e", "PW_USER="+o.User, "-e", "PW_PASS", "-e", "PW_AUTH="+pwAuth,
+		Image, "sh", "-c", script)
+	// The password goes to docker through its environment, not argv.
+	run.Env = append(os.Environ(), "PW_PASS="+o.Password)
 	if out, err := run.CombinedOutput(); err != nil {
 		t.Fatalf("docker run: %v\n%s", err, out)
 	}

@@ -31,6 +31,7 @@ var hostsCommands = []command{
 	{"check", "log in to a host with ssh (no prompts) to see whether keys and host key work", hostsCheck},
 	{"login", "commands and environment variables to run on login, per host or group", hostsLogin},
 	{"keepalive", "switch keep-alive on or off for ferrybox's hosts", hostsKeepAlive},
+	{"password", "save a host's password for the ssh runs of the daemon (secret store)", hostsPassword},
 	{"move", "move a host from your ~/.ssh/config into ferrybox's file (asks first)", hostsMove},
 	{"link", "add the Include line for ferrybox's file to ~/.ssh/config (asks first)", hostsLink},
 	{"unlink", "remove that Include line again (asks first)", hostsUnlink},

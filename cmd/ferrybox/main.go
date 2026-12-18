@@ -47,11 +47,33 @@ var commands = []command{
 	{"restore", "restore a backup into a folder or a tar stream", runRestore},
 	{"ssh", "connect to a host: like ssh, plus containers, login commands and terminal apps", runSSH},
 	{"hosts", "list and edit SSH hosts", runHosts},
+	{"knownhosts", "list, check and remove known_hosts entries", runKnownHosts},
+	{"drop", "copy files to a host's drop folder", runDrop},
+	{"prompts", "answer the password and host key questions held by the daemon", runPrompts},
 	{"version", "print the version", runVersion},
 }
 
 func main() {
+	if askpassCall(os.Args[1:]) {
+		// ssh started ferrybox as SSH_ASKPASS for an ssh the daemon runs.
+		os.Exit(runAskpass(os.Args[1:], os.Stdout, os.Stderr))
+	}
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+// askpassCall reports whether this is ssh calling its askpass helper: the
+// environment says so and the one argument is a prompt, not a command (a
+// ferrybox command run under such an ssh, e.g. as ProxyCommand, still runs).
+func askpassCall(args []string) bool {
+	if !askpassMode() || len(args) != 1 {
+		return false
+	}
+	for _, c := range commands {
+		if c.name == args[0] {
+			return false
+		}
+	}
+	return true
 }
 
 // run dispatches args (without the program name) to a subcommand and returns

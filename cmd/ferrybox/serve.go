@@ -33,7 +33,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	}
 	sshConfig := &sshm.Watcher{}
 	opts := daemon.Options{Workspace: ws, HTTPAddr: *httpAddr, Version: version, Commit: commit,
-		Services: []daemon.Service{&keysagent.Service{}, &syncapi.Service{}, sshConfig, &sshm.HealthChecker{Watcher: sshConfig}, &sshm.Forwards{}}}
+		Services: []daemon.Service{&keysagent.Service{}, &syncapi.Service{}, sshConfig, &sshm.HealthChecker{Watcher: sshConfig}, &sshm.Forwards{}, &sshm.Askpass{}}}
 	if !*quiet {
 		opts.Stderr = stderr
 	}
