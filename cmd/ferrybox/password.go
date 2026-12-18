@@ -19,7 +19,7 @@ import (
 func runPassword(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("password", stderr)
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: ferrybox password [-workspace dir]")
+		fmt.Fprintln(stderr, "Usage: "+prog+" password [-workspace dir]")
 		fmt.Fprintln(stderr, "\nSets or changes the dashboard password and signs every browser out.")
 		fmt.Fprintf(stderr, "It needs at least %d characters. The dashboard is at the daemon's http_addr.\n\n", web.MinPasswordLength)
 		fs.PrintDefaults()
@@ -29,11 +29,11 @@ func runPassword(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	if fs.NArg() > 0 {
-		fmt.Fprintf(stderr, "ferrybox password: unexpected argument %q\n", fs.Arg(0))
+		fmt.Fprintf(stderr, prog+" password: unexpected argument %q\n", fs.Arg(0))
 		return exitUsage
 	}
 	if err := setPassword(*wsFlag, stdout, stderr); err != nil {
-		fmt.Fprintf(stderr, "ferrybox password: %v\n", err)
+		fmt.Fprintf(stderr, prog+" password: %v\n", err)
 		return exitError
 	}
 	return exitOK

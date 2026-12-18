@@ -34,9 +34,9 @@ func runForwards(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("forwards", stderr)
 	fs.StringVar(&forwardsWorkspace, "workspace", "", "workspace `dir` (default $"+daemon.WorkspaceEnv+", else "+daemon.DefaultWorkspace+")")
 	help := func(w io.Writer) {
-		fmt.Fprintln(w, "Usage: ferrybox forwards [-workspace dir] <command> [flags]")
+		fmt.Fprintln(w, "Usage: "+prog+" forwards [-workspace dir] <command> [flags]")
 		fmt.Fprintln(w)
-		fmt.Fprintln(w, "Saved port forwards run in the background while ferrybox serve runs, and come back")
+		fmt.Fprintln(w, "Saved port forwards run in the background while "+prog+" serve runs, and come back")
 		fmt.Fprintln(w, "when the network does.")
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "Commands:")
@@ -45,9 +45,9 @@ func runForwards(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "Examples:")
-		fmt.Fprintln(w, "  ferrybox forwards add db -L 5432:localhost:5432   this Mac's 5432 to the server's 5432")
-		fmt.Fprintln(w, "  ferrybox forwards add web -R 8080:localhost:3000  the server's 8080 to this Mac's 3000")
-		fmt.Fprintln(w, "  ferrybox forwards add jump -D 1080                a SOCKS proxy on this Mac's 1080")
+		fmt.Fprintln(w, "  "+prog+" forwards add db -L 5432:localhost:5432   this Mac's 5432 to the server's 5432")
+		fmt.Fprintln(w, "  "+prog+" forwards add web -R 8080:localhost:3000  the server's 8080 to this Mac's 3000")
+		fmt.Fprintln(w, "  "+prog+" forwards add jump -D 1080                a SOCKS proxy on this Mac's 1080")
 	}
 	fs.Usage = func() { help(stderr) }
 	forwardsWorkspace = ""
@@ -71,7 +71,7 @@ func runForwards(args []string, stdout, stderr io.Writer) int {
 			return c.run(args[1:], stdout, stderr)
 		}
 	}
-	fmt.Fprintf(stderr, "ferrybox forwards: unknown command %q\n", args[0])
+	fmt.Fprintf(stderr, prog+" forwards: unknown command %q\n", args[0])
 	return exitUsage
 }
 
@@ -107,7 +107,7 @@ func openForwards(ctx context.Context) (*forwardsClient, error) {
 
 func (fc *forwardsClient) note(w io.Writer) {
 	if fc.offline != nil {
-		fmt.Fprintln(w, "ferrybox is not running: saved; enabled forwards start with ferrybox serve.")
+		fmt.Fprintln(w, "ferrybox is not running: saved; enabled forwards start with "+prog+" serve.")
 	}
 }
 
@@ -120,7 +120,7 @@ func withForwards(stderr io.Writer, name string, f func(context.Context, *forwar
 		err = f(ctx, fc)
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "ferrybox forwards %s: %v\n", name, err)
+		fmt.Fprintf(stderr, prog+" forwards %s: %v\n", name, err)
 		return exitError
 	}
 	return exitOK
@@ -133,7 +133,7 @@ func forwardsList(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	if fs.NArg() > 0 {
-		fmt.Fprintf(stderr, "ferrybox forwards ls: unexpected argument %q\n", fs.Arg(0))
+		fmt.Fprintf(stderr, prog+" forwards ls: unexpected argument %q\n", fs.Arg(0))
 		return exitUsage
 	}
 	return withForwards(stderr, "ls", func(ctx context.Context, fc *forwardsClient) error {
@@ -166,7 +166,7 @@ func forwardsList(args []string, stdout, stderr io.Writer) int {
 			return enc.Encode(list)
 		}
 		if len(list) == 0 {
-			fmt.Fprintln(stdout, `No saved forwards. Add one with "ferrybox forwards add <host> -L 8080:localhost:80".`)
+			fmt.Fprintln(stdout, `No saved forwards. Add one with "`+prog+` forwards add <host> -L 8080:localhost:80".`)
 			return nil
 		}
 		tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
@@ -191,7 +191,7 @@ func forwardsList(args []string, stdout, stderr io.Writer) int {
 		}
 		for _, f := range list {
 			if f.State == sshm.StateWaiting {
-				fmt.Fprintf(stdout, "\nForward %d waits for you: ssh asked a question. Answer it with \"ferrybox prompts\".\n", f.ID)
+				fmt.Fprintf(stdout, "\nForward %d waits for you: ssh asked a question. Answer it with \""+prog+" prompts\".\n", f.ID)
 			}
 			if f.Warning != "" {
 				fmt.Fprintf(stdout, "\nwarning: forward %d: %s\n", f.ID, f.Warning)
@@ -227,7 +227,7 @@ func forwardsAdd(args []string, stdout, stderr io.Writer) int {
 	off := fs.Bool("off", false, "save it switched off")
 	public := fs.Bool("public", false, "allow a bind address other machines can reach (0.0.0.0, *, a LAN address)")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: ferrybox forwards add <host> -L|-R|-D <spec> [-off] [-public]")
+		fmt.Fprintln(stderr, "Usage: "+prog+" forwards add <host> -L|-R|-D <spec> [-off] [-public]")
 		fs.PrintDefaults()
 	}
 	// The host may come before or after the flags.
@@ -286,7 +286,7 @@ func forwardsAdd(args []string, stdout, stderr io.Writer) int {
 // oneID parses a subcommand that takes exactly one forward id.
 func oneID(name string, args []string, stderr io.Writer) (int64, int, bool) {
 	fs := newFlagSet("forwards "+name, stderr)
-	fs.Usage = func() { fmt.Fprintf(stderr, "Usage: ferrybox forwards %s <id>\n", name) }
+	fs.Usage = func() { fmt.Fprintf(stderr, "Usage: "+prog+" forwards %s <id>\n", name) }
 	if code, ok := parse(fs, args); !ok {
 		return 0, code, false
 	}
@@ -296,7 +296,7 @@ func oneID(name string, args []string, stderr io.Writer) (int64, int, bool) {
 	}
 	id, err := strconv.ParseInt(fs.Arg(0), 10, 64)
 	if err != nil || id < 1 {
-		fmt.Fprintf(stderr, "ferrybox forwards %s: %q is not a forward id (see ferrybox forwards ls)\n", name, fs.Arg(0))
+		fmt.Fprintf(stderr, prog+" forwards %s: %q is not a forward id (see "+prog+" forwards ls)\n", name, fs.Arg(0))
 		return 0, exitUsage, false
 	}
 	return id, exitOK, true

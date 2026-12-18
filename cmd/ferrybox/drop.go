@@ -32,7 +32,7 @@ func runDrop(args []string, stdout, stderr io.Writer) int {
 	save := fs.Bool("save", false, "make -to the host's drop folder from now on")
 	notify := fs.Bool("notify", true, "show a notification when done")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: ferrybox drop [-to folder [-save]] [-notify=false] host file...")
+		fmt.Fprintln(stderr, "Usage: "+prog+" drop [-to folder [-save]] [-notify=false] host file...")
 		fmt.Fprintln(stderr, "Copies files (folders too) to the host's drop folder with the system scp, making the")
 		fmt.Fprintln(stderr, "folder if needed. scp shows its progress; a notification says when it is done.")
 		fs.PrintDefaults()
@@ -45,7 +45,7 @@ func runDrop(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	fail := func(err error) int {
-		fmt.Fprintf(stderr, "ferrybox drop: %v\n", err)
+		fmt.Fprintf(stderr, prog+" drop: %v\n", err)
 		return exitError
 	}
 	if *save && *to == "" {
@@ -89,7 +89,7 @@ func runDrop(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "Dropped %s on %s\n", what, d.Where())
 	if *notify {
 		if err := dropNotifier.Notify(ctx, "ferrybox: dropped on "+d.Host, fmt.Sprintf("%s copied to %s", what, d.Where())); err != nil {
-			fmt.Fprintf(stderr, "ferrybox drop: %v\n", err)
+			fmt.Fprintf(stderr, prog+" drop: %v\n", err)
 		}
 	}
 	return exitOK

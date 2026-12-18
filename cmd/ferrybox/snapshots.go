@@ -40,7 +40,7 @@ func runSnapshots(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("snapshots", stderr)
 	fs.StringVar(&snapshotsWorkspace, "workspace", "", "workspace `dir` (default $"+daemon.WorkspaceEnv+", else "+daemon.DefaultWorkspace+")")
 	help := func(w io.Writer) {
-		fmt.Fprintln(w, "Usage: ferrybox snapshots [-workspace dir] <command> [flags]")
+		fmt.Fprintln(w, "Usage: "+prog+" snapshots [-workspace dir] <command> [flags]")
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "A snapshot is <tenant>/<job>@<tag>; <tenant>/<job> alone means its latest.")
 		fmt.Fprintln(w)
@@ -49,7 +49,7 @@ func runSnapshots(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(w, "  %-6s  %s\n", c.name, c.summary)
 		}
 		fmt.Fprintln(w)
-		fmt.Fprintln(w, "To restore one, see ferrybox restore -h.")
+		fmt.Fprintln(w, "To restore one, see "+prog+" restore -h.")
 	}
 	fs.Usage = func() { help(stderr) }
 	snapshotsWorkspace = ""
@@ -73,7 +73,7 @@ func runSnapshots(args []string, stdout, stderr io.Writer) int {
 			return c.run(args[1:], stdout, stderr)
 		}
 	}
-	fmt.Fprintf(stderr, "ferrybox snapshots: unknown command %q\n", args[0])
+	fmt.Fprintf(stderr, prog+" snapshots: unknown command %q\n", args[0])
 	return exitUsage
 }
 
@@ -87,7 +87,7 @@ func snapshotsList(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("snapshots ls", stderr)
 	asJSON := fs.Bool("json", false, "print JSON")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: ferrybox snapshots ls [-json] [<tenant> | <tenant>/<job>]")
+		fmt.Fprintln(stderr, "Usage: "+prog+" snapshots ls [-json] [<tenant> | <tenant>/<job>]")
 		fs.PrintDefaults()
 	}
 	pos, code, ok := parseMixed(fs, args)
@@ -103,7 +103,7 @@ func snapshotsList(args []string, stdout, stderr io.Writer) int {
 		var hasJob bool
 		tenant, job, hasJob = strings.Cut(pos[0], "/")
 		if !protocol.ValidName(tenant) || (hasJob && !protocol.ValidName(job)) {
-			fmt.Fprintf(stderr, "ferrybox snapshots ls: %q is not <tenant> or <tenant>/<job>\n", pos[0])
+			fmt.Fprintf(stderr, prog+" snapshots ls: %q is not <tenant> or <tenant>/<job>\n", pos[0])
 			return exitUsage
 		}
 	}
@@ -181,7 +181,7 @@ func snapshotsShow(args []string, stdout, stderr io.Writer) int {
 	var keys keyList
 	fs.Var(&keys, "key", "trust this receipt `key` (repeat; default the daemon's keys)")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: ferrybox snapshots show [-files] [-json] <tenant>/<job>[@tag]")
+		fmt.Fprintln(stderr, "Usage: "+prog+" snapshots show [-files] [-json] <tenant>/<job>[@tag]")
 		fs.PrintDefaults()
 	}
 	pos, code, ok := parseMixed(fs, args)
@@ -274,7 +274,7 @@ func snapshotsDiff(args []string, stdout, stderr io.Writer) int {
 	var keys keyList
 	fs.Var(&keys, "key", "trust this receipt `key` (repeat; default the daemon's keys)")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: ferrybox snapshots diff [-json] <tenant>/<job>@<tag> <tenant>/<job>@<tag> | @<tag>")
+		fmt.Fprintln(stderr, "Usage: "+prog+" snapshots diff [-json] <tenant>/<job>@<tag> <tenant>/<job>@<tag> | @<tag>")
 		fmt.Fprintln(stderr, "  The second may be just @<tag>, for another snapshot of the same job.")
 		fs.PrintDefaults()
 	}
@@ -335,7 +335,7 @@ func snapshotsVerify(args []string, stdout, stderr io.Writer) int {
 	var keys keyList
 	fs.Var(&keys, "key", "trust this receipt `key` (repeat; default the daemon's keys)")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: ferrybox snapshots verify [-json] <tenant>/<job>[@tag]")
+		fmt.Fprintln(stderr, "Usage: "+prog+" snapshots verify [-json] <tenant>/<job>[@tag]")
 		fmt.Fprintln(stderr, "  Checks the receipt and the manifest, then reads every blob and checks its id.")
 		fs.PrintDefaults()
 	}
@@ -383,7 +383,7 @@ func snapshotsKeep(args []string, stdout, stderr io.Writer) int {
 	days := fs.Int("days", -1, "keep every snapshot from the last `n` days")
 	last := fs.Int("last", -1, "and at least the `n` newest (1 or more)")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: ferrybox snapshots keep <tenant>/<job> [-days n] [-last n]")
+		fmt.Fprintln(stderr, "Usage: "+prog+" snapshots keep <tenant>/<job> [-days n] [-last n]")
 		fmt.Fprintln(stderr, "  Without flags, shows the job's retention. The newest snapshot is always kept.")
 		fs.PrintDefaults()
 	}
@@ -397,7 +397,7 @@ func snapshotsKeep(args []string, stdout, stderr io.Writer) int {
 	}
 	tenant, job, ok := strings.Cut(pos[0], "/")
 	if !ok || !protocol.ValidName(tenant) || !protocol.ValidName(job) {
-		fmt.Fprintf(stderr, "ferrybox snapshots keep: %q is not <tenant>/<job>\n", pos[0])
+		fmt.Fprintf(stderr, prog+" snapshots keep: %q is not <tenant>/<job>\n", pos[0])
 		return exitUsage
 	}
 	return withSync(stderr, "snapshots keep", snapshotsWorkspace, false, func(ctx context.Context, e *syncEnv) error {
@@ -441,7 +441,7 @@ func snapshotsScrub(args []string, stdout, stderr io.Writer) int {
 	now := fs.Bool("now", false, "scrub now and wait for it (\"Verify now\")")
 	asJSON := fs.Bool("json", false, "print JSON")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: ferrybox snapshots scrub [-now] [-json]")
+		fmt.Fprintln(stderr, "Usage: "+prog+" snapshots scrub [-now] [-json]")
 		fmt.Fprintln(stderr, "  Every week the daemon re-reads every stored blob and marks the damaged ones; the")
 		fmt.Fprintln(stderr, "  next push that has them uploads them again. This shows what the last scrub found.")
 		fs.PrintDefaults()

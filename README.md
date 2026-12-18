@@ -15,6 +15,10 @@ Your keys, your SSH hosts and your backups in one app that runs on your own mach
 
 One background service, a local dashboard, a CLI, and an optional macOS menu bar app.
 
+The CLI also answers to the shorter `fbx`, as in `fbx ssh nas` or `fbx keys ls`. Packages install the `fbx` link.
+With a plain binary, run `ferrybox setup --link-fbx` to add it next to the binary; an existing file is never
+replaced.
+
 ## License
 
 [AGPL-3.0](LICENSE)

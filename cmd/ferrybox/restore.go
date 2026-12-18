@@ -24,7 +24,7 @@ func runRestore(args []string, stdout, stderr io.Writer) int {
 	var keys keyList
 	fs.Var(&keys, "key", "trust this receipt `key` (ed25519:…; repeat; default $"+ReceiptKeysEnv+", else the daemon's keys)")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: ferrybox restore <tenant>/<job>[@tag] -to <dir> | -tar <file|->")
+		fmt.Fprintln(stderr, "Usage: "+prog+" restore <tenant>/<job>[@tag] -to <dir> | -tar <file|->")
 		fmt.Fprintln(stderr)
 		fmt.Fprintln(stderr, "Restores a snapshot (the latest when no tag is given). The receipt is verified first.")
 		fmt.Fprintln(stderr, "Names a folder cannot hold (collisions by case or Unicode form) are reported and")
@@ -42,7 +42,7 @@ func runRestore(args []string, stdout, stderr io.Writer) int {
 	}
 	ref, err := restore.ParseRef(pos[0])
 	if err != nil {
-		fmt.Fprintf(stderr, "ferrybox restore: %v\n", err)
+		fmt.Fprintf(stderr, prog+" restore: %v\n", err)
 		return exitUsage
 	}
 	// With -tar -, standard output is the archive: messages go to stderr.

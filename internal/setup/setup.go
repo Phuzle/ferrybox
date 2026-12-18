@@ -331,11 +331,40 @@ func StableBinary(path string, exists func(string) bool) (string, error) {
 	if strings.Contains(path, string(filepath.Separator)+"go-build") {
 		return "", fmt.Errorf("setup: %s is a temporary go run binary; install ferrybox first (or pass -binary)", path)
 	}
+	return homebrewLink(path, exists), nil
+}
+
+// homebrewLink maps a binary in a versioned Homebrew Cellar folder to the
+// prefix's bin/ link, when that exists.
+func homebrewLink(path string, exists func(string) bool) string {
 	if i := strings.Index(path, "/Cellar/ferrybox/"); i >= 0 {
 		link := filepath.Join(path[:i], "bin", filepath.Base(path))
 		if exists(link) {
-			return link, nil
+			return link
 		}
 	}
-	return path, nil
+	return path
+}
+
+// Self is the path ferrybox runs itself by: in a service unit, as ssh's
+// askpass helper, in a terminal window it opens. It is this executable with
+// symlinks resolved, so a short-name link such as fbx is never what gets
+// written down (the link may go, or point elsewhere), then mapped off a
+// versioned Homebrew path like StableBinary.
+func Self() (string, error) {
+	exe, err := executable()
+	if err != nil {
+		return "", err
+	}
+	return selfPath(exe, filepath.EvalSymlinks, func(p string) bool { _, err := os.Stat(p); return err == nil }), nil
+}
+
+// executable is os.Executable; tests replace it.
+var executable = os.Executable
+
+func selfPath(exe string, eval func(string) (string, error), exists func(string) bool) string {
+	if real, err := eval(exe); err == nil {
+		exe = real
+	}
+	return homebrewLink(exe, exists)
 }

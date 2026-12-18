@@ -36,7 +36,7 @@ func runTenants(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("tenants", stderr)
 	fs.StringVar(&tenantsWorkspace, "workspace", "", "workspace `dir` (default $"+daemon.WorkspaceEnv+", else "+daemon.DefaultWorkspace+")")
 	help := func(w io.Writer) {
-		fmt.Fprintln(w, "Usage: ferrybox tenants [-workspace dir] <command> [flags]")
+		fmt.Fprintln(w, "Usage: "+prog+" tenants [-workspace dir] <command> [flags]")
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "Commands:")
 		for _, c := range tenantsCommands {
@@ -67,7 +67,7 @@ func runTenants(args []string, stdout, stderr io.Writer) int {
 			return c.run(args[1:], stdout, stderr)
 		}
 	}
-	fmt.Fprintf(stderr, "ferrybox tenants: unknown command %q\n", args[0])
+	fmt.Fprintf(stderr, prog+" tenants: unknown command %q\n", args[0])
 	return exitUsage
 }
 
@@ -87,7 +87,7 @@ func withTenants(stderr io.Writer, name string, f func(context.Context, daemon.W
 		}
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "ferrybox tenants %s: %v\n", name, err)
+		fmt.Fprintf(stderr, prog+" tenants %s: %v\n", name, err)
 		return exitError
 	}
 	return exitOK
@@ -97,7 +97,7 @@ func withTenants(stderr io.Writer, name string, f func(context.Context, daemon.W
 func oneName(name string, args []string, stderr io.Writer) (string, int, bool) {
 	fs := newFlagSet("tenants "+name, stderr)
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, "Usage: ferrybox tenants %s <tenant>\n", name)
+		fmt.Fprintf(stderr, "Usage: "+prog+" tenants %s <tenant>\n", name)
 	}
 	if code, ok := parse(fs, args); !ok {
 		return "", code, false
@@ -154,7 +154,7 @@ func printToken(ctx context.Context, w io.Writer, ws daemon.Workspace, st *syncs
 	keys, err := st.ReceiptKeys(ctx)
 	switch {
 	case err != nil || len(keys) == 0:
-		fmt.Fprintln(w, "Receipt keys:  none yet; ferrybox serve makes one when it starts.")
+		fmt.Fprintln(w, "Receipt keys:  none yet; "+prog+" serve makes one when it starts.")
 	default:
 		for i, k := range keys {
 			label := "Receipt keys:"
@@ -173,7 +173,7 @@ func tenantsList(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	if fs.NArg() > 0 {
-		fmt.Fprintf(stderr, "ferrybox tenants ls: unexpected argument %q\n", fs.Arg(0))
+		fmt.Fprintf(stderr, prog+" tenants ls: unexpected argument %q\n", fs.Arg(0))
 		return exitUsage
 	}
 	return withTenants(stderr, "ls", func(ctx context.Context, _ daemon.Workspace, st *syncstore.Store) error {
@@ -190,7 +190,7 @@ func tenantsList(args []string, stdout, stderr io.Writer) int {
 			return enc.Encode(ts)
 		}
 		if len(ts) == 0 {
-			fmt.Fprintln(stdout, `No tenants yet. Add one with "ferrybox tenants add <name>".`)
+			fmt.Fprintln(stdout, `No tenants yet. Add one with "`+prog+` tenants add <name>".`)
 			return nil
 		}
 		tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
@@ -264,7 +264,7 @@ func tenantsKeys(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("tenants keys", stderr)
 	asJSON := fs.Bool("json", false, "print JSON (ls)")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: ferrybox tenants keys [ls] [-json] | rotate | rm <key>")
+		fmt.Fprintln(stderr, "Usage: "+prog+" tenants keys [ls] [-json] | rotate | rm <key>")
 		fmt.Fprintln(stderr)
 		fmt.Fprintln(stderr, "Receipts are signed with every key listed. rotate makes a new active key; the old")
 		fmt.Fprintln(stderr, "one is retired but still signs, so clients keep verifying until they have the new")
@@ -292,7 +292,7 @@ func tenantsKeys(args []string, stdout, stderr io.Writer) int {
 			}
 			fmt.Fprintf(stdout, "New active receipt key: %s\n", k.Key)
 			fmt.Fprintln(stdout, "Give it to push clients (receiptKeys); pull clients get it at their next run.")
-			fmt.Fprintln(stdout, `Then delete the old key with "ferrybox tenants keys rm <key>".`)
+			fmt.Fprintln(stdout, `Then delete the old key with "`+prog+` tenants keys rm <key>".`)
 			return nil
 		case "rm":
 			if err := e.st.DeleteReceiptKey(ctx, pos[0]); err != nil {
@@ -312,7 +312,7 @@ func tenantsKeys(args []string, stdout, stderr io.Writer) int {
 			return encodeJSON(stdout, keys)
 		}
 		if len(keys) == 0 {
-			fmt.Fprintln(stdout, "No receipt keys yet; ferrybox serve makes one when it starts.")
+			fmt.Fprintln(stdout, "No receipt keys yet; "+prog+" serve makes one when it starts.")
 			return nil
 		}
 		tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)

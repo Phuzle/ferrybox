@@ -25,7 +25,7 @@ const hostHelp = "A host is what ssh takes: an alias from ~/.ssh/config, user@ho
 func keysInstall(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("keys install", stderr)
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: ferrybox keys install key host")
+		fmt.Fprintln(stderr, "Usage: "+prog+" keys install key host")
 		fmt.Fprintln(stderr, "Adds the key's public key to ~/.ssh/authorized_keys on host (like ssh-copy-id); nothing changes if it is there.")
 		fmt.Fprintln(stderr, hostHelp)
 		fs.PrintDefaults()
@@ -39,7 +39,7 @@ func keysUninstall(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("keys uninstall", stderr)
 	force := fs.Bool("force", false, "remove the key even when it is the last one in authorized_keys (you may lock yourself out)")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: ferrybox keys uninstall [-force] key host")
+		fmt.Fprintln(stderr, "Usage: "+prog+" keys uninstall [-force] key host")
 		fmt.Fprintln(stderr, "Removes exactly the key's line from ~/.ssh/authorized_keys on host, and nothing else.")
 		fmt.Fprintln(stderr, hostHelp)
 		fs.PrintDefaults()
@@ -78,7 +78,7 @@ func keysOnHost(fs *flag.FlagSet, args []string, stdout, stderr io.Writer, name 
 		var hk *keys.HostKeyChangedError
 		switch {
 		case errors.As(err, &hk):
-			fmt.Fprintf(stderr, "ferrybox keys %s: %v\n", name, hk)
+			fmt.Fprintf(stderr, prog+" keys %s: %v\n", name, hk)
 			return exitError
 		case err != nil:
 			return keysFail(stderr, name, err)

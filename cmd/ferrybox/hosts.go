@@ -48,7 +48,7 @@ func runHosts(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("hosts", stderr)
 	fs.StringVar(&hostsWorkspace, "workspace", "", "workspace `dir` (default $"+daemon.WorkspaceEnv+", else "+daemon.DefaultWorkspace+")")
 	help := func(w io.Writer) {
-		fmt.Fprintln(w, "Usage: ferrybox hosts [-workspace dir] <command> [flags]")
+		fmt.Fprintln(w, "Usage: "+prog+" hosts [-workspace dir] <command> [flags]")
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "Commands:")
 		for _, c := range hostsCommands {
@@ -58,7 +58,7 @@ func runHosts(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(w, "ferrybox only writes ~/.ssh/ferrybox/config. It changes ~/.ssh/config only for")
 		fmt.Fprintln(w, "link, unlink and move, after asking, with a backup next to the file.")
 		fmt.Fprintln(w)
-		fmt.Fprintln(w, `Run "ferrybox hosts <command> -h" for a command's flags.`)
+		fmt.Fprintln(w, `Run "`+prog+` hosts <command> -h" for a command's flags.`)
 	}
 	fs.Usage = func() { help(stderr) }
 	hostsWorkspace = ""
@@ -71,7 +71,7 @@ func runHosts(args []string, stdout, stderr io.Writer) int {
 	args = fs.Args()
 	if ws, err := daemon.ResolveWorkspace(hostsWorkspace); err == nil {
 		if err := migrateLegacyKeyRefs(context.Background(), ws, stderr); err != nil {
-			fmt.Fprintf(stderr, "ferrybox: moving key files: %v\n", err)
+			fmt.Fprintf(stderr, prog+": moving key files: %v\n", err)
 		}
 	}
 	if len(args) == 0 {
@@ -86,18 +86,18 @@ func runHosts(args []string, stdout, stderr io.Writer) int {
 			return c.run(args[1:], stdout, stderr)
 		}
 	}
-	fmt.Fprintf(stderr, "ferrybox hosts: unknown command %q\n", args[0])
+	fmt.Fprintf(stderr, prog+" hosts: unknown command %q\n", args[0])
 	return exitUsage
 }
 
 func hostsFail(stderr io.Writer, name string, err error) int {
-	fmt.Fprintf(stderr, "ferrybox hosts %s: %v\n", name, err)
+	fmt.Fprintf(stderr, prog+" hosts %s: %v\n", name, err)
 	return exitError
 }
 
 func hostsUsage(fs *flag.FlagSet, stderr io.Writer, line string) {
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: ferrybox hosts "+line)
+		fmt.Fprintln(stderr, "Usage: "+prog+" hosts "+line)
 		fs.PrintDefaults()
 	}
 }
@@ -264,7 +264,7 @@ func hostsList(args []string, stdout, stderr io.Writer) int {
 		return printJSON(stdout, stderr, views)
 	}
 	if len(views) == 0 {
-		fmt.Fprintln(stderr, `No hosts yet. Add one with: ferrybox hosts add <name> -hostname <address>`)
+		fmt.Fprintln(stderr, `No hosts yet. Add one with: `+prog+` hosts add <name> -hostname <address>`)
 	} else {
 		tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
 		color := stdoutIsTTY(stdout)
@@ -287,11 +287,11 @@ func hostsList(args []string, stdout, stderr io.Writer) int {
 		}
 		tw.Flush()
 		if health == nil {
-			fmt.Fprintln(stderr, "Health needs the daemon: ferrybox serve (or ferrybox setup).")
+			fmt.Fprintln(stderr, "Health needs the daemon: "+prog+" serve (or "+prog+" setup).")
 		}
 	}
 	if st := c.Link(); !st.Linked && c.Ferrybox != nil && len(c.Ferrybox.Entries) > 0 {
-		fmt.Fprintln(stderr, `Note: plain ssh does not see ferrybox's hosts yet. Run "ferrybox hosts link" to add the Include line.`)
+		fmt.Fprintln(stderr, `Note: plain ssh does not see ferrybox's hosts yet. Run "`+prog+` hosts link" to add the Include line.`)
 	} else if st.Problem != "" {
 		fmt.Fprintln(stderr, "Note: "+st.Problem)
 	}
@@ -309,7 +309,7 @@ func printJSON(stdout, stderr io.Writer, v any) int {
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(v); err != nil {
-		fmt.Fprintf(stderr, "ferrybox: %v\n", err)
+		fmt.Fprintf(stderr, prog+": %v\n", err)
 		return exitError
 	}
 	return exitOK
@@ -538,9 +538,9 @@ func hostsAdd(args []string, stdout, stderr io.Writer) int {
 			continue
 		}
 		if h.Source == sshm.FromFerrybox {
-			return hostsFail(stderr, "add", fmt.Errorf("ferrybox already has a host named %s; change it with: ferrybox hosts edit %s", name, name))
+			return hostsFail(stderr, "add", fmt.Errorf("ferrybox already has a host named %s; change it with: "+prog+" hosts edit %s", name, name))
 		}
-		return hostsFail(stderr, "add", fmt.Errorf("%s is already in your config (%s:%d); to manage it in ferrybox run: ferrybox hosts move %s", name, h.File, h.Line, name))
+		return hostsFail(stderr, "add", fmt.Errorf("%s is already in your config (%s:%d); to manage it in ferrybox run: "+prog+" hosts move %s", name, h.File, h.Line, name))
 	}
 	nf, err := c.Ferrybox.SetHost(name, set, nil)
 	if err != nil {
@@ -556,7 +556,7 @@ func hostsAdd(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "Added %s to %s\n", name, c.Paths.FerryboxConfig())
 	if !c.Link().Linked {
-		fmt.Fprintln(stderr, `Plain ssh will see it once you run "ferrybox hosts link".`)
+		fmt.Fprintln(stderr, `Plain ssh will see it once you run "`+prog+` hosts link".`)
 	}
 	return exitOK
 }
@@ -593,7 +593,7 @@ func hostsEdit(args []string, stdout, stderr io.Writer) int {
 		set = append(set, o...)
 	}
 	if len(set) == 0 && len(unset) == 0 && !meta {
-		return hostsFail(stderr, "edit", errors.New("nothing to change; see ferrybox hosts edit -h"))
+		return hostsFail(stderr, "edit", errors.New("nothing to change; see "+prog+" hosts edit -h"))
 	}
 	c, err := loadSSH()
 	if err != nil {
@@ -605,7 +605,7 @@ func hostsEdit(args []string, stdout, stderr io.Writer) int {
 	}
 	if len(set) > 0 || len(unset) > 0 {
 		if h.Source != sshm.FromFerrybox {
-			return hostsFail(stderr, "edit", fmt.Errorf("%s is in your config (%s:%d), which ferrybox does not edit; move it into ferrybox first with: ferrybox hosts move %s", name, h.File, h.Line, name))
+			return hostsFail(stderr, "edit", fmt.Errorf("%s is in your config (%s:%d), which ferrybox does not edit; move it into ferrybox first with: "+prog+" hosts move %s", name, h.File, h.Line, name))
 		}
 		nf, err := c.Ferrybox.SetHost(name, set, unset)
 		if err != nil {
@@ -736,7 +736,7 @@ func hostsLink(args []string, stdout, stderr io.Writer) int {
 	}
 	if !*yes {
 		fmt.Fprintf(stderr, "Add this line at the top of %s, so plain ssh sees ferrybox's hosts:\n  %s\n", c.Paths.UserConfig(), sshm.IncludeLine)
-		fmt.Fprintln(stderr, `A backup of the file is made first; "ferrybox hosts unlink" takes the line out again.`)
+		fmt.Fprintln(stderr, `A backup of the file is made first; "`+prog+` hosts unlink" takes the line out again.`)
 		if !confirm(stderr, "Add it?") {
 			fmt.Fprintln(stderr, "Nothing changed.")
 			return exitError
@@ -823,7 +823,7 @@ func hostsGroups(args []string, stdout, stderr io.Writer) int {
 			return printJSON(stdout, stderr, groups)
 		}
 		if len(groups) == 0 {
-			fmt.Fprintln(stderr, "No groups yet. Make one with: ferrybox hosts groups add <name>, or ferrybox hosts edit <host> -group <name>")
+			fmt.Fprintln(stderr, "No groups yet. Make one with: "+prog+" hosts groups add <name>, or "+prog+" hosts edit <host> -group <name>")
 			return exitOK
 		}
 		tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)

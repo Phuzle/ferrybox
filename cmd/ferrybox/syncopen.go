@@ -56,11 +56,11 @@ func withSync(stderr io.Writer, cmd, workspace string, secrets bool, f func(cont
 		var ee exitErr
 		if errors.As(err, &ee) {
 			if ee.msg != "" {
-				fmt.Fprintf(stderr, "ferrybox %s: %s\n", cmd, ee.msg)
+				fmt.Fprintf(stderr, prog+" %s: %s\n", cmd, ee.msg)
 			}
 			return ee.code
 		}
-		fmt.Fprintf(stderr, "ferrybox %s: %v\n", cmd, err)
+		fmt.Fprintf(stderr, prog+" %s: %v\n", cmd, err)
 		return exitError
 	}
 	return exitOK

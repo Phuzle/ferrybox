@@ -24,12 +24,12 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	if fs.NArg() > 0 {
-		fmt.Fprintf(stderr, "ferrybox status: unexpected argument %q\n", fs.Arg(0))
+		fmt.Fprintf(stderr, prog+" status: unexpected argument %q\n", fs.Arg(0))
 		return exitUsage
 	}
 	ws, err := daemon.ResolveWorkspace(*wsFlag)
 	if err != nil {
-		fmt.Fprintf(stderr, "ferrybox status: %v\n", err)
+		fmt.Fprintf(stderr, prog+" status: %v\n", err)
 		return exitError
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -39,14 +39,14 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 	if errors.Is(err, api.ErrNotRunning) {
 		fmt.Fprintf(stderr, "ferrybox is not running (workspace %s).\n", ws.Dir)
 		if svc != nil && svc.Loaded {
-			fmt.Fprintf(stderr, "Its %s service %s is %s; see %s and run: ferrybox doctor\n", svc.Manager, svc.Name, svc.Summary(), ws.LogPath())
+			fmt.Fprintf(stderr, "Its %s service %s is %s; see %s and run: "+prog+" doctor\n", svc.Manager, svc.Name, svc.Summary(), ws.LogPath())
 		} else {
-			fmt.Fprintln(stderr, "Start it with: ferrybox setup --service-only (background service) or ferrybox serve (this terminal)")
+			fmt.Fprintln(stderr, "Start it with: "+prog+" setup --service-only (background service) or "+prog+" serve (this terminal)")
 		}
 		return exitError
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "ferrybox status: %v\n", err)
+		fmt.Fprintf(stderr, prog+" status: %v\n", err)
 		return exitError
 	}
 	if *asJSON {

@@ -32,12 +32,12 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	if fs.NArg() > 0 {
-		fmt.Fprintf(stderr, "ferrybox doctor: unexpected argument %q\n", fs.Arg(0))
+		fmt.Fprintf(stderr, prog+" doctor: unexpected argument %q\n", fs.Arg(0))
 		return exitUsage
 	}
 	ws, err := daemon.ResolveWorkspace(*wsFlag)
 	if err != nil {
-		fmt.Fprintf(stderr, "ferrybox doctor: %v\n", err)
+		fmt.Fprintf(stderr, prog+" doctor: %v\n", err)
 		return exitError
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -52,7 +52,7 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		err := fsperm.Check(dir.path)
 		switch {
 		case errors.Is(err, os.ErrNotExist) && dir.what == "workspace":
-			add("fail", "workspace "+ws.Dir+" does not exist", "ferrybox setup --service-only")
+			add("fail", "workspace "+ws.Dir+" does not exist", prog+" setup --service-only")
 		case errors.Is(err, os.ErrNotExist):
 			// no file-backed secrets yet
 		case errors.Is(err, fsperm.ErrOpen):
@@ -92,7 +92,7 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		running = true
 		add("ok", fmt.Sprintf("daemon %s running (pid %d), dashboard http://%s", st.Version, st.PID, st.HTTPAddr), "")
 	} else if errors.Is(err, api.ErrNotRunning) {
-		add("fail", "daemon is not running", "ferrybox setup --service-only")
+		add("fail", "daemon is not running", prog+" setup --service-only")
 	} else {
 		add("fail", "daemon: "+err.Error(), "see "+ws.LogPath())
 	}
@@ -109,9 +109,9 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		case st.Linked:
 			add("ok", fmt.Sprintf("ssh config: %s:%d Includes ferrybox's hosts", st.File, st.Line), "")
 		case hasHosts:
-			add("warn", "ssh config: "+c.Paths.UserConfig()+" does not Include ferrybox's hosts, so plain ssh does not see them", "ferrybox hosts link")
+			add("warn", "ssh config: "+c.Paths.UserConfig()+" does not Include ferrybox's hosts, so plain ssh does not see them", prog+" hosts link")
 		default:
-			add("ok", "ssh config: ferrybox has no hosts yet (ferrybox hosts link adds the Include line when you want it)", "")
+			add("ok", "ssh config: ferrybox has no hosts yet ("+prog+" hosts link adds the Include line when you want it)", "")
 		}
 	}
 
@@ -121,17 +121,17 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	case err != nil:
 		add("warn", "service: "+err.Error(), "")
 	case svc == nil:
-		add("warn", "no background service on this OS; run ferrybox serve yourself", "")
+		add("warn", "no background service on this OS; run "+prog+" serve yourself", "")
 	case !svc.Installed || !svc.Loaded:
 		level := "fail"
 		if running {
 			level = "warn" // running by hand is fine, but it won't survive a reboot
 		}
-		add(level, fmt.Sprintf("%s service %s: %s", svc.Manager, svc.Name, svc.Summary()), "ferrybox setup --service-only")
+		add(level, fmt.Sprintf("%s service %s: %s", svc.Manager, svc.Name, svc.Summary()), prog+" setup --service-only")
 	case !svc.Running:
 		add("fail", fmt.Sprintf("%s service %s: %s", svc.Manager, svc.Name, svc.Summary()), "see "+ws.LogPath()+" and "+ws.Dir+"/logs/service.log")
 	case !svc.UpToDate:
-		add("warn", fmt.Sprintf("%s service %s runs a different binary or workspace than this ferrybox", svc.Manager, svc.Name), "ferrybox setup --service-only")
+		add("warn", fmt.Sprintf("%s service %s runs a different binary or workspace than this ferrybox", svc.Manager, svc.Name), prog+" setup --service-only")
 	default:
 		add("ok", fmt.Sprintf("%s service %s: %s", svc.Manager, svc.Name, svc.Summary()), "")
 	}

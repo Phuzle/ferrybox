@@ -11,6 +11,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/Phuzle/ferrybox/internal/setup"
 )
 
 // Set at release time with -ldflags "-X main.version=... -X main.commit=... -X main.date=...".
@@ -54,7 +58,22 @@ var commands = []command{
 	{"version", "print the version", runVersion},
 }
 
+// prog is the name usage, help and errors call the CLI by: the name it was
+// run as, fbx or ferrybox. Anything that runs ferrybox itself (service units,
+// askpass, terminal windows) uses setup.Self, the real binary, instead.
+var prog = "ferrybox"
+
+// progName is the name to show for a binary run as arg0.
+func progName(arg0 string) string {
+	base := strings.TrimSuffix(filepath.Base(arg0), ".exe")
+	if base == setup.ShortName {
+		return setup.ShortName
+	}
+	return "ferrybox"
+}
+
 func main() {
+	prog = progName(os.Args[0])
 	if askpassCall(os.Args[1:]) {
 		// ssh started ferrybox as SSH_ASKPASS for an ssh the daemon runs.
 		os.Exit(runAskpass(os.Args[1:], os.Stdout, os.Stderr))
@@ -97,26 +116,26 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return c.run(args[1:], stdout, stderr)
 		}
 	}
-	fmt.Fprintf(stderr, "ferrybox: unknown command %q\n\n", name)
+	fmt.Fprintf(stderr, prog+": unknown command %q\n\n", name)
 	usage(stderr)
 	return exitUsage
 }
 
 func usage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: ferrybox <command> [flags]")
+	fmt.Fprintln(w, "Usage: "+prog+" <command> [flags]")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Commands:")
 	for _, c := range commands {
 		fmt.Fprintf(w, "  %-8s  %s\n", c.name, c.summary)
 	}
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, `Run "ferrybox <command> -h" for a command's flags.`)
+	fmt.Fprintln(w, `Run "`+prog+` <command> -h" for a command's flags.`)
 }
 
 // newFlagSet returns a flag set for a subcommand that writes its output to
 // stderr and returns errors instead of exiting.
 func newFlagSet(name string, stderr io.Writer) *flag.FlagSet {
-	fs := flag.NewFlagSet("ferrybox "+name, flag.ContinueOnError)
+	fs := flag.NewFlagSet(prog+" "+name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	return fs
 }
@@ -143,7 +162,7 @@ func stub(name string) func([]string, io.Writer, io.Writer) int {
 		if code, ok := parse(fs, args); !ok {
 			return code
 		}
-		fmt.Fprintf(stderr, "ferrybox %s: not implemented yet\n", name)
+		fmt.Fprintf(stderr, prog+" %s: not implemented yet\n", name)
 		return exitError
 	}
 }
@@ -155,7 +174,7 @@ func runVersion(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	if fs.NArg() > 0 {
-		fmt.Fprintf(stderr, "ferrybox version: unexpected argument %q\n", fs.Arg(0))
+		fmt.Fprintf(stderr, prog+" version: unexpected argument %q\n", fs.Arg(0))
 		return exitUsage
 	}
 	if *short {

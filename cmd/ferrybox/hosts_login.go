@@ -49,7 +49,7 @@ func hostsLogin(args []string, stdout, stderr io.Writer) int {
 	usage := fs.Usage
 	fs.Usage = func() {
 		usage()
-		fmt.Fprintln(stderr, "\nUsed by ferrybox ssh (not plain ssh): after logging in, the variables are")
+		fmt.Fprintln(stderr, "\nUsed by "+prog+" ssh (not plain ssh): after logging in, the variables are")
 		fmt.Fprintln(stderr, "exported and the commands run in sh, then your login shell (or the host's")
 		fmt.Fprintln(stderr, "container) starts. A group's come first, then the host's.")
 	}
@@ -233,7 +233,7 @@ func hostsKeepAlive(args []string, stdout, stderr io.Writer) int {
 		names = ours
 	}
 	if len(names) == 0 {
-		return hostsFail(stderr, "keepalive", errors.New("ferrybox has no hosts yet (ferrybox hosts add)"))
+		return hostsFail(stderr, "keepalive", errors.New("ferrybox has no hosts yet ("+prog+" hosts add)"))
 	}
 	f := c.Ferrybox
 	for _, n := range names {
@@ -242,7 +242,7 @@ func hostsKeepAlive(args []string, stdout, stderr io.Writer) int {
 		case !ok:
 			return hostsFail(stderr, "keepalive", fmt.Errorf("no host named %q (names are case-sensitive)", n))
 		case h.Source != sshm.FromFerrybox:
-			return hostsFail(stderr, "keepalive", fmt.Errorf("%s is in your config (%s:%d), which ferrybox does not edit; move it into ferrybox first with: ferrybox hosts move %s", n, h.File, h.Line, n))
+			return hostsFail(stderr, "keepalive", fmt.Errorf("%s is in your config (%s:%d), which ferrybox does not edit; move it into ferrybox first with: "+prog+" hosts move %s", n, h.File, h.Line, n))
 		}
 		if f, err = f.SetKeepAlive(n, on); err != nil {
 			return hostsFail(stderr, "keepalive", err)
@@ -322,7 +322,7 @@ func migrateLegacyKeyRefs(ctx context.Context, ws daemon.Workspace, stderr io.Wr
 		if !found {
 			line := strings.TrimSpace(string(oldLine))
 			if line == "" {
-				fmt.Fprintf(stderr, "ferrybox: %s uses %s, which is gone and names no key in %s; fix it with: ferrybox hosts edit %s -key <key>\n", r.host, oldFile, ws.Dir, r.host)
+				fmt.Fprintf(stderr, prog+": %s uses %s, which is gone and names no key in %s; fix it with: "+prog+" hosts edit %s -key <key>\n", r.host, oldFile, ws.Dir, r.host)
 				continue
 			}
 			k = keys.Key{Name: r.name, Location: keys.InStore, PublicKey: line}
@@ -332,7 +332,7 @@ func migrateLegacyKeyRefs(ctx context.Context, ws daemon.Workspace, stderr io.Wr
 			return err
 		}
 		if found && len(oldLine) > 0 && !samePublicKey(string(oldLine), k.PublicKey) {
-			fmt.Fprintf(stderr, "ferrybox: WARNING: %s held another key than %q of %s (a key of that name from another workspace, or in another case). Hosts that used it now use %s (%s).\n",
+			fmt.Fprintf(stderr, prog+": WARNING: %s held another key than %q of %s (a key of that name from another workspace, or in another case). Hosts that used it now use %s (%s).\n",
 				oldFile, r.name, ws.Dir, k.Fingerprint, p)
 		}
 		newPath[r.name] = p
@@ -370,7 +370,7 @@ func migrateLegacyKeyRefs(ctx context.Context, ws daemon.Workspace, stderr io.Wr
 		hosts = append(hosts, h)
 	}
 	slices.Sort(hosts)
-	fmt.Fprintf(stderr, "ferrybox: moved the key files of %s to %s\n", strings.Join(hosts, ", "), keys.PublicDir(home))
+	fmt.Fprintf(stderr, prog+": moved the key files of %s to %s\n", strings.Join(hosts, ", "), keys.PublicDir(home))
 	return nil
 }
 

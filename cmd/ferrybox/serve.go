@@ -24,12 +24,12 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	if fs.NArg() > 0 {
-		fmt.Fprintf(stderr, "ferrybox serve: unexpected argument %q\n", fs.Arg(0))
+		fmt.Fprintf(stderr, prog+" serve: unexpected argument %q\n", fs.Arg(0))
 		return exitUsage
 	}
 	ws, err := daemon.ResolveWorkspace(*wsFlag)
 	if err != nil {
-		fmt.Fprintf(stderr, "ferrybox serve: %v\n", err)
+		fmt.Fprintf(stderr, prog+" serve: %v\n", err)
 		return exitError
 	}
 	sshConfig := &sshm.Watcher{}
@@ -44,7 +44,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := daemon.Run(ctx, opts); err != nil {
-		fmt.Fprintf(stderr, "ferrybox serve: %v\n", err)
+		fmt.Fprintf(stderr, prog+" serve: %v\n", err)
 		return exitError
 	}
 	return exitOK

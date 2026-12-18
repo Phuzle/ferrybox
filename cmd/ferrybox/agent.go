@@ -19,7 +19,7 @@ func runAgent(args []string, stdout, stderr io.Writer) int {
 	sh := fs.Bool("s", false, "print sh commands (the default)")
 	config := fs.Bool("config", false, "print only the IdentityAgent line for ~/.ssh/config")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: ferrybox agent [-workspace dir] [-s | -c | -config]")
+		fmt.Fprintln(stderr, "Usage: "+prog+" agent [-workspace dir] [-s | -c | -config]")
 		fmt.Fprintln(stderr, `Prints the lines that point ssh at the ferrybox agent, e.g. eval "$(ferrybox agent)".`)
 		fs.PrintDefaults()
 	}
@@ -27,27 +27,27 @@ func runAgent(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	if fs.NArg() > 0 {
-		fmt.Fprintf(stderr, "ferrybox agent: unexpected argument %q\n", fs.Arg(0))
+		fmt.Fprintf(stderr, prog+" agent: unexpected argument %q\n", fs.Arg(0))
 		return exitUsage
 	}
 	if *csh && (*sh || *config) || *sh && *config {
-		fmt.Fprintln(stderr, "ferrybox agent: use one of -s, -c and -config")
+		fmt.Fprintln(stderr, prog+" agent: use one of -s, -c and -config")
 		return exitUsage
 	}
 	ws, err := daemon.ResolveWorkspace(*wsFlag)
 	if err != nil {
-		fmt.Fprintf(stderr, "ferrybox agent: %v\n", err)
+		fmt.Fprintf(stderr, prog+" agent: %v\n", err)
 		return exitError
 	}
 	sock := ws.AgentSocketPath()
 	if c, err := net.DialTimeout("unix", sock, 2*time.Second); err != nil {
-		fmt.Fprintf(stderr, "ferrybox agent: nothing is listening on %s yet; start it with: ferrybox serve\n", sock)
+		fmt.Fprintf(stderr, prog+" agent: nothing is listening on %s yet; start it with: "+prog+" serve\n", sock)
 	} else {
 		c.Close()
 	}
 	quoted, err := configQuote(sock)
 	if err != nil {
-		fmt.Fprintf(stderr, "ferrybox agent: %v\n", err)
+		fmt.Fprintf(stderr, prog+" agent: %v\n", err)
 		return exitError
 	}
 	identityAgent := "IdentityAgent " + quoted

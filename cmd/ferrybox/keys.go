@@ -81,7 +81,7 @@ func runKeys(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("keys", stderr)
 	fs.StringVar(&keysWorkspace, "workspace", "", "workspace `dir` (default $"+daemon.WorkspaceEnv+", else "+daemon.DefaultWorkspace+")")
 	help := func(w io.Writer) {
-		fmt.Fprintln(w, "Usage: ferrybox keys [-workspace dir] <command> [flags]")
+		fmt.Fprintln(w, "Usage: "+prog+" keys [-workspace dir] <command> [flags]")
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "Commands:")
 		for _, c := range keysCommands {
@@ -90,7 +90,7 @@ func runKeys(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "  -workspace dir  the workspace (default $"+daemon.WorkspaceEnv+", else "+daemon.DefaultWorkspace+")")
 		fmt.Fprintln(w)
-		fmt.Fprintln(w, `Run "ferrybox keys <command> -h" for a command's flags.`)
+		fmt.Fprintln(w, `Run "`+prog+` keys <command> -h" for a command's flags.`)
 	}
 	fs.Usage = func() { help(stderr) }
 	keysWorkspace = ""
@@ -114,13 +114,13 @@ func runKeys(args []string, stdout, stderr io.Writer) int {
 			return c.run(args[1:], stdout, stderr)
 		}
 	}
-	fmt.Fprintf(stderr, "ferrybox keys: unknown command %q\n", args[0])
+	fmt.Fprintf(stderr, prog+" keys: unknown command %q\n", args[0])
 	return exitUsage
 }
 
 // keysFail prints err for subcommand name and returns the exit code.
 func keysFail(stderr io.Writer, name string, err error) int {
-	fmt.Fprintf(stderr, "ferrybox keys %s: %v\n", name, err)
+	fmt.Fprintf(stderr, prog+" keys %s: %v\n", name, err)
 	return exitError
 }
 
@@ -267,19 +267,19 @@ func keysNew(args []string, stdout, stderr io.Writer) int {
 	var pf passphraseFlags
 	pf.add(fs, "ask for a passphrase to encrypt the private key (kept in the store)")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: ferrybox keys new [flags] [name]")
+		fmt.Fprintln(stderr, "Usage: "+prog+" keys new [flags] [name]")
 		fs.PrintDefaults()
 	}
 	if code, ok := parse(fs, args); !ok {
 		return code
 	}
 	if fs.NArg() > 1 {
-		fmt.Fprintf(stderr, "ferrybox keys new: one name at most, got %q\n", fs.Args())
+		fmt.Fprintf(stderr, prog+" keys new: one name at most, got %q\n", fs.Args())
 		return exitUsage
 	}
 	t := keys.Type(strings.ToLower(*typ))
 	if _, err := keys.CheckBits(t, *bits); err != nil {
-		fmt.Fprintf(stderr, "ferrybox keys new: %v\n", err)
+		fmt.Fprintf(stderr, prog+" keys new: %v\n", err)
 		return exitUsage
 	}
 	pass, err := pf.get(stderr, true)
@@ -317,7 +317,7 @@ func keysImport(args []string, stdout, stderr io.Writer) int {
 	var pf passphraseFlags
 	pf.add(fs, "ask for the passphrase of an encrypted private key (asked anyway on a terminal)")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: ferrybox keys import [flags] file...")
+		fmt.Fprintln(stderr, "Usage: "+prog+" keys import [flags] file...")
 		fmt.Fprintln(stderr, "Imports private keys (OpenSSH or PEM) and .pub files. The files are read and left where they are.")
 		fs.PrintDefaults()
 	}
@@ -329,7 +329,7 @@ func keysImport(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	if *name != "" && fs.NArg() > 1 {
-		fmt.Fprintln(stderr, "ferrybox keys import: -name needs exactly one file")
+		fmt.Fprintln(stderr, prog+" keys import: -name needs exactly one file")
 		return exitUsage
 	}
 	pass, err := pf.get(stderr, false)
@@ -440,7 +440,7 @@ func keysList(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	if fs.NArg() > 0 {
-		fmt.Fprintf(stderr, "ferrybox keys ls: unexpected argument %q\n", fs.Arg(0))
+		fmt.Fprintf(stderr, prog+" keys ls: unexpected argument %q\n", fs.Arg(0))
 		return exitUsage
 	}
 	return withKeys(stderr, "ls", func(m *keys.Manager) int {
@@ -470,7 +470,7 @@ func keysList(args []string, stdout, stderr io.Writer) int {
 			return writeJSON(stdout, stderr, map[string]any{"keys": list, "ssh_dir": outside})
 		}
 		if len(list) == 0 {
-			fmt.Fprintln(stdout, `No keys in ferrybox yet. Make one with "ferrybox keys new" or import one with "ferrybox keys import".`)
+			fmt.Fprintln(stdout, `No keys in ferrybox yet. Make one with "`+prog+` keys new" or import one with "`+prog+` keys import".`)
 		} else {
 			tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
 			fmt.Fprintln(tw, "NAME\tTYPE\tFINGERPRINT\tWHERE\tCREATED\tHOSTS")
@@ -508,7 +508,7 @@ func writeJSON(stdout, stderr io.Writer, v any) int {
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(v); err != nil {
-		fmt.Fprintf(stderr, "ferrybox keys: %v\n", err)
+		fmt.Fprintf(stderr, prog+" keys: %v\n", err)
 		return exitError
 	}
 	return exitOK
@@ -528,7 +528,7 @@ func oneKeyArg(fs *flag.FlagSet, args []string, stderr io.Writer) (string, int, 
 
 func usageFor(fs *flag.FlagSet, stderr io.Writer, line string) {
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: ferrybox keys "+line)
+		fmt.Fprintln(stderr, "Usage: "+prog+" keys "+line)
 		fmt.Fprintln(stderr, "A key is named by its name, ID (or a prefix of 4+ characters) or SHA256 fingerprint.")
 		fs.PrintDefaults()
 	}

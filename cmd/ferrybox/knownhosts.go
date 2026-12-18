@@ -32,7 +32,7 @@ var knownHostsCommands = []command{
 func runKnownHosts(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("knownhosts", stderr)
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: ferrybox knownhosts [ls | rm | check] ...")
+		fmt.Fprintln(stderr, "Usage: "+prog+" knownhosts [ls | rm | check] ...")
 		for _, c := range knownHostsCommands {
 			fmt.Fprintf(stderr, "  %-6s %s\n", c.name, c.summary)
 		}
@@ -50,12 +50,12 @@ func runKnownHosts(args []string, stdout, stderr io.Writer) int {
 			return c.run(args[1:], stdout, stderr)
 		}
 	}
-	fmt.Fprintf(stderr, "ferrybox knownhosts: unknown command %q\n", args[0])
+	fmt.Fprintf(stderr, prog+" knownhosts: unknown command %q\n", args[0])
 	return exitUsage
 }
 
 func knownHostsFail(stderr io.Writer, name string, err error) int {
-	fmt.Fprintf(stderr, "ferrybox knownhosts %s: %v\n", name, err)
+	fmt.Fprintf(stderr, prog+" knownhosts %s: %v\n", name, err)
 	return exitError
 }
 
@@ -165,7 +165,7 @@ func knownHostsRemove(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("knownhosts rm", stderr)
 	yes := fs.Bool("y", false, "do not ask")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: ferrybox knownhosts rm [-y] host")
+		fmt.Fprintln(stderr, "Usage: "+prog+" knownhosts rm [-y] host")
 		fmt.Fprintln(stderr, "Removes the host's entries (hashed ones too) from your known_hosts files, as")
 		fmt.Fprintln(stderr, "ssh-keygen -R does; a copy of each file goes to ~/.ssh/ferrybox/backups first.")
 		fs.PrintDefaults()
@@ -231,7 +231,7 @@ func knownHostsCheck(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	if fs.NArg() != 1 {
-		fmt.Fprintln(stderr, "Usage: ferrybox knownhosts check host")
+		fmt.Fprintln(stderr, "Usage: "+prog+" knownhosts check host")
 		return exitUsage
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -264,6 +264,6 @@ func knownHostsCheck(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "  known_hosts has:      %s\n", k)
 	}
 	fmt.Fprintln(stderr, "Someone may be intercepting the connection, or the server was reinstalled. ferrybox")
-	fmt.Fprintf(stderr, "never accepts it for you. If you are sure it is expected: ferrybox knownhosts rm %s\n", fs.Arg(0))
+	fmt.Fprintf(stderr, "never accepts it for you. If you are sure it is expected: "+prog+" knownhosts rm %s\n", fs.Arg(0))
 	return exitError
 }

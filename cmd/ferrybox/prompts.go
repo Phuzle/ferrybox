@@ -68,8 +68,8 @@ func runPrompts(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("prompts", stderr)
 	fs.StringVar(&promptsWorkspace, "workspace", "", "workspace `dir` (default $"+daemon.WorkspaceEnv+", else "+daemon.DefaultWorkspace+")")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: ferrybox prompts [-workspace dir] [ls | answer | dismiss] ...")
-		fmt.Fprintln(stderr, "When an ssh that ferrybox serve runs (a forward, an install...) asks for a password,")
+		fmt.Fprintln(stderr, "Usage: "+prog+" prompts [-workspace dir] [ls | answer | dismiss] ...")
+		fmt.Fprintln(stderr, "When an ssh that "+prog+" serve runs (a forward, an install...) asks for a password,")
 		fmt.Fprintln(stderr, "a passphrase or whether to trust a new host key, ferrybox holds it, shows a")
 		fmt.Fprintln(stderr, "notification and waits for an answer here (or from the dashboard).")
 		for _, c := range promptsCommands {
@@ -89,7 +89,7 @@ func runPrompts(args []string, stdout, stderr io.Writer) int {
 			return c.run(args[1:], stdout, stderr)
 		}
 	}
-	fmt.Fprintf(stderr, "ferrybox prompts: unknown command %q\n", args[0])
+	fmt.Fprintf(stderr, prog+" prompts: unknown command %q\n", args[0])
 	return exitUsage
 }
 
@@ -102,7 +102,7 @@ func promptsClient() (*api.Client, error) {
 }
 
 func promptsFail(stderr io.Writer, name string, err error) int {
-	fmt.Fprintf(stderr, "ferrybox prompts %s: %v\n", name, err)
+	fmt.Fprintf(stderr, prog+" prompts %s: %v\n", name, err)
 	return exitError
 }
 
@@ -146,7 +146,7 @@ func promptsAnswer(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("prompts answer", stderr)
 	save := fs.Bool("save", false, "also save the password for the host (secret store), so it is not asked again")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: ferrybox prompts answer [-save] id [yes | no | SHA256:fingerprint]")
+		fmt.Fprintln(stderr, "Usage: "+prog+" prompts answer [-save] id [yes | no | SHA256:fingerprint]")
 		fmt.Fprintln(stderr, "A host key or yes/no question takes its answer as an argument. A password,")
 		fmt.Fprintln(stderr, "passphrase or code is read from the terminal without echo (or from a pipe).")
 		fs.PrintDefaults()
@@ -176,7 +176,7 @@ func promptsAnswer(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	if p == nil {
-		return promptsFail(stderr, "answer", fmt.Errorf("no prompt %q is waiting (see ferrybox prompts ls)", pos[0]))
+		return promptsFail(stderr, "answer", fmt.Errorf("no prompt %q is waiting (see "+prog+" prompts ls)", pos[0]))
 	}
 	var answer []byte
 	switch p.Kind {
@@ -212,7 +212,7 @@ func promptsDismiss(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	if fs.NArg() != 1 {
-		fmt.Fprintln(stderr, "Usage: ferrybox prompts dismiss id")
+		fmt.Fprintln(stderr, "Usage: "+prog+" prompts dismiss id")
 		return exitUsage
 	}
 	c, err := promptsClient()
@@ -233,9 +233,9 @@ func promptsDismiss(args []string, stdout, stderr io.Writer) int {
 func hostsPassword(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("hosts password", stderr)
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: ferrybox hosts password (set | rm) host | ls")
+		fmt.Fprintln(stderr, "Usage: "+prog+" hosts password (set | rm) host | ls")
 		fmt.Fprintln(stderr, "Saves a host's login password in the secret store (the Keychain on macOS). ssh runs")
-		fmt.Fprintln(stderr, "that ferrybox serve makes (forwards, installs...) answer that host's password")
+		fmt.Fprintln(stderr, "that "+prog+" serve makes (forwards, installs...) answer that host's password")
 		fmt.Fprintln(stderr, "question with it, once per ssh. set reads it from the terminal, never the command line.")
 	}
 	if code, ok := parse(fs, args); !ok {
@@ -276,7 +276,7 @@ func hostsPassword(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintf(stdout, "Saved the password for %s\n", pos[1])
 		if w := store.Warning(st); w != "" {
-			fmt.Fprintln(stderr, "ferrybox: "+w)
+			fmt.Fprintln(stderr, prog+": "+w)
 		}
 		return exitOK
 	case "rm":

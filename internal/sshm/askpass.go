@@ -21,6 +21,7 @@ import (
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	"github.com/Phuzle/ferrybox/internal/keys"
 	"github.com/Phuzle/ferrybox/internal/keys/store"
+	"github.com/Phuzle/ferrybox/internal/setup"
 )
 
 // Askpass makes ferrybox the SSH_ASKPASS helper of the ssh runs the daemon
@@ -220,7 +221,8 @@ func (a *Askpass) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 		}
 	}
 	if a.Executable == "" {
-		exe, err := os.Executable()
+		// The real binary, never an fbx link: ssh runs it as SSH_ASKPASS.
+		exe, err := setup.Self()
 		if err != nil {
 			return nil, fmt.Errorf("askpass: %w", err)
 		}

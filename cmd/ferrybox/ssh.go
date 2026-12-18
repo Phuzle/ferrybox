@@ -15,6 +15,7 @@ import (
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	"github.com/Phuzle/ferrybox/internal/db"
 	"github.com/Phuzle/ferrybox/internal/keys"
+	"github.com/Phuzle/ferrybox/internal/setup"
 	"github.com/Phuzle/ferrybox/internal/sshm"
 )
 
@@ -31,7 +32,7 @@ var (
 		}
 		return err
 	}
-	sshExecutable = os.Executable
+	sshExecutable = setup.Self // the real binary, never an fbx link
 	sshHome       = os.UserHomeDir
 )
 
@@ -45,10 +46,10 @@ func runSSH(args []string, stdout, stderr io.Writer) int {
 	in := fs.String("in", "", "open in a new window of this terminal `app`: "+terminalNames())
 	printOnly := fs.Bool("print", false, "print the ssh command instead of running it")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: ferrybox ssh [flags] host [--] [command...]")
+		fmt.Fprintln(stderr, "Usage: "+prog+" ssh [flags] host [--] [command...]")
 		fmt.Fprintln(stderr, "Connects with the system ssh, your config and keys, like plain ssh. On top, a host's")
 		fmt.Fprintln(stderr, "container (docker exec after login) and login commands and variables apply")
-		fmt.Fprintln(stderr, "(ferrybox hosts edit -container, ferrybox hosts login).")
+		fmt.Fprintln(stderr, "("+prog+" hosts edit -container, "+prog+" hosts login).")
 		fs.PrintDefaults()
 	}
 	if code, ok := parse(fs, args); !ok {
@@ -64,7 +65,7 @@ func runSSH(args []string, stdout, stderr io.Writer) int {
 		command = command[1:]
 	}
 	fail := func(err error) int {
-		fmt.Fprintf(stderr, "ferrybox ssh: %v\n", err)
+		fmt.Fprintf(stderr, prog+" ssh: %v\n", err)
 		return exitError
 	}
 	ws, err := daemon.ResolveWorkspace(*workspace)
@@ -72,7 +73,7 @@ func runSSH(args []string, stdout, stderr io.Writer) int {
 		return fail(err)
 	}
 	if err := migrateLegacyKeyRefs(context.Background(), ws, stderr); err != nil {
-		fmt.Fprintf(stderr, "ferrybox: moving key files: %v\n", err)
+		fmt.Fprintf(stderr, prog+": moving key files: %v\n", err)
 	}
 
 	if *open || *in != "" {
@@ -113,7 +114,7 @@ func runSSH(args []string, stdout, stderr io.Writer) int {
 		}
 		conn.Options = append(conn.Options, opts...)
 		if _, err := os.Stat(ws.AgentSocketPath()); err != nil {
-			fmt.Fprintf(stderr, "ferrybox ssh: the ferrybox agent is not running (%s); start it with: ferrybox serve\n", ws.AgentSocketPath())
+			fmt.Fprintf(stderr, prog+" ssh: the ferrybox agent is not running (%s); start it with: "+prog+" serve\n", ws.AgentSocketPath())
 		}
 	}
 	if *keepAlive {
@@ -159,7 +160,7 @@ func terminalNames() string {
 // setting in config.json).
 func openInTerminal(ws daemon.Workspace, app, host string, argv []string, stdout, stderr io.Writer) int {
 	fail := func(err error) int {
-		fmt.Fprintf(stderr, "ferrybox ssh: %v\n", err)
+		fmt.Fprintf(stderr, prog+" ssh: %v\n", err)
 		return exitError
 	}
 	if app == "" {
@@ -238,7 +239,7 @@ func keyIdentity(ctx context.Context, ws daemon.Workspace, ref string, withAgent
 		return nil, err
 	}
 	if d == nil {
-		return nil, fmt.Errorf("no keys in %s yet (ferrybox keys new)", ws.Dir)
+		return nil, fmt.Errorf("no keys in %s yet ("+prog+" keys new)", ws.Dir)
 	}
 	defer d.Close()
 	k, err := (&keys.Manager{Repo: keys.NewSQLRepo(d.DB)}).Resolve(ref)

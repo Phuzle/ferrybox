@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/user"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -46,14 +48,14 @@ func newService(ws daemon.Workspace, binary string) (*setup.Service, error) {
 	return setup.New(serviceOS, spec, serviceRunner)
 }
 
-// currentBinary is the path a service should run: this executable, mapped
-// off a versioned Homebrew path.
+// currentBinary is the path a service should run: this executable with
+// symlinks (an fbx link) resolved, mapped off a versioned Homebrew path.
 func currentBinary() (string, error) {
-	exe, err := os.Executable()
+	exe, err := setup.Self()
 	if err != nil {
 		return "", err
 	}
-	return setup.StableBinary(exe, func(p string) bool { _, err := os.Stat(p); return err == nil })
+	return setup.StableBinary(exe, func(string) bool { return false })
 }
 
 func runSetup(args []string, stdout, stderr io.Writer) int {
@@ -64,22 +66,33 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 	wsFlag := fs.String("workspace", "", "workspace folder (default $"+daemon.WorkspaceEnv+", else "+daemon.DefaultWorkspace+")")
 	binFlag := fs.String("binary", "", "ferrybox executable the service runs (default: this one)")
 	replace := fs.Bool("replace", false, "install or uninstall even if the service runs another workspace (there is one service per user)")
+	linkFbx := fs.Bool("link-fbx", false, "add the short name "+setup.ShortName+": a symlink next to the ferrybox binary (never replaces a file, skipped if "+setup.ShortName+" is on PATH)")
 	if code, ok := parse(fs, args); !ok {
 		return code
 	}
 	if fs.NArg() > 0 {
-		fmt.Fprintf(stderr, "ferrybox setup: unexpected argument %q\n", fs.Arg(0))
+		fmt.Fprintf(stderr, prog+" setup: unexpected argument %q\n", fs.Arg(0))
 		return exitUsage
 	}
-	if *serviceOnly == *uninstall {
-		fmt.Fprintln(stderr, "ferrybox setup: the full setup is not built yet. For now, use one of:")
-		fmt.Fprintln(stderr, "  ferrybox setup --service-only        install and start the background service")
-		fmt.Fprintln(stderr, "  ferrybox setup --uninstall-service   remove it")
+	modes := 0
+	for _, on := range []bool{*serviceOnly, *uninstall, *linkFbx} {
+		if on {
+			modes++
+		}
+	}
+	if modes != 1 {
+		fmt.Fprintln(stderr, prog+" setup: the full setup is not built yet. For now, use one of:")
+		fmt.Fprintln(stderr, "  "+prog+" setup --service-only        install and start the background service")
+		fmt.Fprintln(stderr, "  "+prog+" setup --uninstall-service   remove it")
+		fmt.Fprintln(stderr, "  "+prog+" setup --link-fbx            add the short name "+setup.ShortName+" next to the binary")
 		return exitUsage
 	}
 	fail := func(err error) int {
-		fmt.Fprintf(stderr, "ferrybox setup: %v\n", err)
+		fmt.Fprintf(stderr, prog+" setup: %v\n", err)
 		return exitError
+	}
+	if *linkFbx {
+		return linkShortName(*binFlag, *dryRun, stdout, stderr)
 	}
 
 	ws, err := daemon.ResolveWorkspace(*wsFlag)
@@ -152,7 +165,10 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 	if st, err := waitForDaemon(ctx, ws); err == nil {
 		fmt.Fprintf(stdout, "ferrybox %s is running (pid %d). Dashboard: http://%s\n", st.Version, st.PID, st.HTTPAddr)
 	} else {
-		fmt.Fprintf(stderr, "The service is loaded but the daemon is not answering yet (%v).\nSee %s and run: ferrybox doctor\n", err, svc.Spec.ServiceLogPath())
+		fmt.Fprintf(stderr, "The service is loaded but the daemon is not answering yet (%v).\nSee %s and run: "+prog+" doctor\n", err, svc.Spec.ServiceLogPath())
+	}
+	if l, err := setup.PlanShortLink(binary, exec.LookPath); err == nil && !l.Done && l.Taken == "" {
+		fmt.Fprintf(stdout, "Tip: %s setup --link-fbx lets you type %s instead of ferrybox.\n", prog, setup.ShortName)
 	}
 	if serviceOS == "linux" {
 		if on, err := setup.Linger(ctx, serviceRunner, svc.Spec.User); err == nil && !on {
@@ -183,7 +199,7 @@ func waitForDaemon(ctx context.Context, ws daemon.Workspace) (api.Status, error)
 func serviceState(ctx context.Context, ws daemon.Workspace) (*setup.State, error) {
 	binary, err := currentBinary()
 	if err != nil {
-		binary, _ = os.Executable() // only used to tell whether the file is up to date
+		binary, _ = setup.Self() // only used to tell whether the file is up to date
 	}
 	svc, err := newService(ws, binary)
 	if errors.Is(err, setup.ErrUnsupported) {
@@ -194,4 +210,47 @@ func serviceState(ctx context.Context, ws daemon.Workspace) (*setup.State, error
 	}
 	st, err := svc.Status(ctx)
 	return &st, err
+}
+
+// shortLinkLookPath finds fbx on PATH; tests replace it.
+var shortLinkLookPath = exec.LookPath
+
+// linkShortName makes the fbx symlink next to the ferrybox binary (this one,
+// symlinks resolved, or -binary). It never replaces a file, and does nothing
+// if an fbx is already on PATH.
+func linkShortName(binFlag string, dryRun bool, stdout, stderr io.Writer) int {
+	fail := func(err error) int {
+		fmt.Fprintf(stderr, prog+" setup: %v\n", err)
+		return exitError
+	}
+	binary := binFlag
+	if binary == "" {
+		var err error
+		if binary, err = setup.Self(); err != nil {
+			return fail(err)
+		}
+	}
+	l, err := setup.PlanShortLink(binary, shortLinkLookPath)
+	if err != nil {
+		return fail(err)
+	}
+	switch {
+	case l.Done:
+		fmt.Fprintf(stdout, "%s already runs this ferrybox.\n", setup.ShortName)
+		return exitOK
+	case l.Taken != "":
+		fmt.Fprintf(stdout, "Not adding %s: %s. Nothing was changed.\n", setup.ShortName, l.Taken)
+		return exitOK
+	case dryRun:
+		fmt.Fprintf(stdout, "Would link %s -> %s\n", l.Path, l.Target)
+		return exitOK
+	}
+	if err := l.Create(); err != nil {
+		return fail(err)
+	}
+	fmt.Fprintf(stdout, "Linked %s -> %s. You can type %s instead of ferrybox.\n", l.Path, l.Target, setup.ShortName)
+	if !l.OnPath {
+		fmt.Fprintf(stdout, "Note: %s is not on your PATH, so add it there to type %s alone.\n", filepath.Dir(l.Path), setup.ShortName)
+	}
+	return exitOK
 }
