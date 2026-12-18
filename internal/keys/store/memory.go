@@ -23,8 +23,8 @@ func (s *Memory) Put(id string, secret []byte) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if old, ok := s.m[id]; ok {
-		Wipe(old)
+	if _, ok := s.m[id]; ok {
+		return fmt.Errorf("%w: %s", ErrExists, id)
 	}
 	s.m[id] = append([]byte{}, secret...)
 	return nil

@@ -19,3 +19,6 @@ func checkOwner(dir string) error {
 	}
 	return nil
 }
+
+// oNoFollow makes OpenFile fail on a symlink instead of following it.
+const oNoFollow = 0

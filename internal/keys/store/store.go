@@ -20,7 +20,10 @@ import (
 
 // Store holds secret bytes by id.
 type Store interface {
-	// Put stores secret under id, replacing any secret already there.
+	// Put stores secret under a new id. If the id is taken it returns
+	// ErrExists and changes nothing: a store never writes into an existing
+	// entry, which on macOS may be a Keychain item another program made in
+	// order to read what ferrybox writes. To replace a secret, Delete it first.
 	Put(id string, secret []byte) error
 	// Get returns a copy of the secret stored under id, or ErrNotFound.
 	// Callers should Wipe it when done.
@@ -41,6 +44,9 @@ type Store interface {
 var (
 	// ErrNotFound: no secret under that id.
 	ErrNotFound = errors.New("secret not found")
+	// ErrExists: Put found an entry under that id already. On the Keychain
+	// another program may have created it.
+	ErrExists = errors.New("secret already exists")
 	// ErrInvalidID: the id breaks the grammar of ValidID.
 	ErrInvalidID = errors.New("invalid secret id")
 	// ErrTooLarge: the secret is over MaxSecretSize.

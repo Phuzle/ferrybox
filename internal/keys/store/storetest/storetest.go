@@ -42,16 +42,25 @@ func Run(t *testing.T, open func(t *testing.T) store.Store) {
 		}
 	})
 
-	t.Run("Replace", func(t *testing.T) {
+	t.Run("AddOnly", func(t *testing.T) {
 		s := open(t)
 		put(t, s, "k", []byte("one"))
-		put(t, s, "k", []byte("two, longer"))
-		put(t, s, "k", []byte("3"))
-		if got := get(t, s, "k"); string(got) != "3" {
-			t.Errorf("after replacing: %q, want %q", got, "3")
+		if err := s.Put("k", []byte("two")); !errors.Is(err, store.ErrExists) {
+			t.Fatalf("Put over an existing id = %v, want ErrExists", err)
+		}
+		if got := get(t, s, "k"); string(got) != "one" {
+			t.Errorf("a refused Put changed the secret: %q", got)
+		}
+		// Replacing is Delete, then Put.
+		if err := s.Delete("k"); err != nil {
+			t.Fatal(err)
+		}
+		put(t, s, "k", []byte("two"))
+		if got := get(t, s, "k"); string(got) != "two" {
+			t.Errorf("after Delete and Put: %q, want %q", got, "two")
 		}
 		if ids, _ := s.List(); !slices.Equal(ids, []string{"k"}) {
-			t.Errorf("List = %q after replacing, want one id", ids)
+			t.Errorf("List = %q, want one id", ids)
 		}
 	})
 
@@ -142,6 +151,12 @@ func Run(t *testing.T, open func(t *testing.T) store.Store) {
 					if _, err := s.Get(id); err != nil {
 						t.Error(err)
 						return
+					}
+					if j < 4 {
+						if err := s.Delete(id); err != nil {
+							t.Error(err)
+							return
+						}
 					}
 				}
 			})

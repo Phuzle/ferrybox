@@ -14,45 +14,60 @@ static CFStringRef fb_str(const char *s) {
 }
 
 // fb_query is the search for ferrybox's generic password items: one item
-// when account is set, all of the service's items when it is NULL.
+// when account is set, all of the service's items when it is NULL. It returns
+// NULL when CoreFoundation cannot allocate.
 static CFMutableDictionaryRef fb_query(const char *service, const char *account) {
 	CFMutableDictionaryRef q = CFDictionaryCreateMutable(NULL, 0,
 		&kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+	if (q == NULL) {
+		return NULL;
+	}
 	CFDictionarySetValue(q, kSecClass, kSecClassGenericPassword);
 	CFStringRef s = fb_str(service);
+	if (s == NULL) {
+		CFRelease(q);
+		return NULL;
+	}
 	CFDictionarySetValue(q, kSecAttrService, s);
 	CFRelease(s);
 	if (account != NULL) {
 		CFStringRef a = fb_str(account);
+		if (a == NULL) {
+			CFRelease(q);
+			return NULL;
+		}
 		CFDictionarySetValue(q, kSecAttrAccount, a);
 		CFRelease(a);
 	}
 	return q;
 }
 
-// fb_put replaces the item's data, or adds the item.
-static OSStatus fb_put(const char *service, const char *account, const char *label,
+// fb_add adds a new item and never touches an existing one. An item that
+// already exists may have been made by another program under its own access
+// rules, so that it can read whatever is written into it; SecItemAdd then
+// fails with errSecDuplicateItem, which the caller reports. The new item gets
+// the default access rules: only the program that created it (this build of
+// ferrybox) may read it without asking.
+//
+// The CFData points at the caller's buffer (no copy), which the caller wipes.
+static OSStatus fb_add(const char *service, const char *account, const char *label,
                        const UInt8 *data, CFIndex n) {
-	CFDataRef d = CFDataCreate(NULL, data, n);
-	CFMutableDictionaryRef q = fb_query(service, account);
-	CFMutableDictionaryRef upd = CFDictionaryCreateMutable(NULL, 0,
-		&kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-	CFDictionarySetValue(upd, kSecValueData, d);
-	OSStatus st = SecItemUpdate(q, upd);
-	if (st == errSecItemNotFound) {
-		CFStringRef l = fb_str(label);
-		CFDictionarySetValue(q, kSecAttrLabel, l);
-		CFRelease(l);
-		CFDictionarySetValue(q, kSecValueData, d);
-		st = SecItemAdd(q, NULL);
-		if (st == errSecDuplicateItem) {
-			// Another process added it between the two calls.
-			CFDictionaryRemoveValue(q, kSecAttrLabel);
-			CFDictionaryRemoveValue(q, kSecValueData);
-			st = SecItemUpdate(q, upd);
-		}
+	CFDataRef d = CFDataCreateWithBytesNoCopy(NULL, data, n, kCFAllocatorNull);
+	if (d == NULL) {
+		return errSecAllocate;
 	}
-	CFRelease(upd);
+	CFMutableDictionaryRef q = fb_query(service, account);
+	CFStringRef l = fb_str(label);
+	if (q == NULL || l == NULL) {
+		if (q != NULL) CFRelease(q);
+		if (l != NULL) CFRelease(l);
+		CFRelease(d);
+		return errSecAllocate;
+	}
+	CFDictionarySetValue(q, kSecAttrLabel, l);
+	CFDictionarySetValue(q, kSecValueData, d);
+	OSStatus st = SecItemAdd(q, NULL);
+	CFRelease(l);
 	CFRelease(q);
 	CFRelease(d);
 	return st;
@@ -60,14 +75,17 @@ static OSStatus fb_put(const char *service, const char *account, const char *lab
 
 // fb_get copies the item's data into malloc'd memory the caller wipes and frees.
 static OSStatus fb_get(const char *service, const char *account, UInt8 **out, CFIndex *n) {
+	*out = NULL;
+	*n = 0;
 	CFMutableDictionaryRef q = fb_query(service, account);
+	if (q == NULL) {
+		return errSecAllocate;
+	}
 	CFDictionarySetValue(q, kSecReturnData, kCFBooleanTrue);
 	CFDictionarySetValue(q, kSecMatchLimit, kSecMatchLimitOne);
 	CFTypeRef res = NULL;
 	OSStatus st = SecItemCopyMatching(q, &res);
 	CFRelease(q);
-	*out = NULL;
-	*n = 0;
 	if (st != errSecSuccess) {
 		return st;
 	}
@@ -82,12 +100,18 @@ static OSStatus fb_get(const char *service, const char *account, UInt8 **out, CF
 		return errSecAllocate;
 	}
 	memcpy(*out, CFDataGetBytePtr((CFDataRef)res), *n);
+	// The Security framework's CFData is released without being wiped:
+	// CoreFoundation offers no way to clear an immutable CFData. Only the
+	// caller's copy can be wiped.
 	CFRelease(res);
 	return errSecSuccess;
 }
 
 static OSStatus fb_delete(const char *service, const char *account) {
 	CFMutableDictionaryRef q = fb_query(service, account);
+	if (q == NULL) {
+		return errSecAllocate;
+	}
 	OSStatus st = SecItemDelete(q);
 	CFRelease(q);
 	return st;
@@ -97,14 +121,17 @@ static OSStatus fb_delete(const char *service, const char *account) {
 // NUL, into malloc'd memory the caller frees. Reading attributes never shows
 // a Keychain prompt.
 static OSStatus fb_list(const char *service, char **out, CFIndex *n) {
+	*out = NULL;
+	*n = 0;
 	CFMutableDictionaryRef q = fb_query(service, NULL);
+	if (q == NULL) {
+		return errSecAllocate;
+	}
 	CFDictionarySetValue(q, kSecReturnAttributes, kCFBooleanTrue);
 	CFDictionarySetValue(q, kSecMatchLimit, kSecMatchLimitAll);
 	CFTypeRef res = NULL;
 	OSStatus st = SecItemCopyMatching(q, &res);
 	CFRelease(q);
-	*out = NULL;
-	*n = 0;
 	if (st == errSecItemNotFound) {
 		return errSecSuccess;
 	}
@@ -186,7 +213,8 @@ func NewKeychain(service string) (Store, error) {
 	return &Keychain{service: service}, nil
 }
 
-// Put implements Store.
+// Put implements Store. It only ever adds an item: if one exists under id,
+// even one ferrybox did not create, it fails with ErrExists and writes nothing.
 func (s *Keychain) Put(id string, secret []byte) error {
 	if err := checkPut(id, secret); err != nil {
 		return err
@@ -195,7 +223,9 @@ func (s *Keychain) Put(id string, secret []byte) error {
 	defer C.free(unsafe.Pointer(svc))
 	defer C.free(unsafe.Pointer(acct))
 	defer C.free(unsafe.Pointer(label))
-	// Copy into C memory, so the secret can be wiped there too.
+	// The item's CFData points at this C buffer without copying it, and the
+	// buffer is wiped once SecItemAdd returns. Copies the Security framework
+	// makes inside its own call are out of ferrybox's reach.
 	n := len(secret)
 	data := C.malloc(C.size_t(max(n, 1)))
 	defer func() {
@@ -203,7 +233,7 @@ func (s *Keychain) Put(id string, secret []byte) error {
 		C.free(data)
 	}()
 	copy(unsafe.Slice((*byte)(data), max(n, 1)), secret)
-	st := C.fb_put(svc, acct, label, (*C.UInt8)(data), C.CFIndex(n))
+	st := C.fb_add(svc, acct, label, (*C.UInt8)(data), C.CFIndex(n))
 	return s.err("put", id, st)
 }
 
@@ -275,6 +305,10 @@ func (s *Keychain) err(op, id string, st C.OSStatus) error {
 		return nil
 	case C.errSecItemNotFound:
 		return fmt.Errorf("%w: %s", ErrNotFound, id)
+	case C.errSecDuplicateItem:
+		return fmt.Errorf("%w: keychain: an item for %s (service %s) already exists; another program may have "+
+			"created it. ferrybox never writes into an item it did not create: check it in Keychain Access, delete "+
+			"it if it is not ferrybox's, and try again", ErrExists, id, s.service)
 	case C.errSecUserCanceled, C.errSecAuthFailed:
 		kind = ErrDenied
 	case C.errSecNotAvailable, C.errSecNoSuchKeychain, C.errSecInteractionNotAllowed, C.errSecMissingEntitlement:

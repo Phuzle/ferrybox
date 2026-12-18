@@ -3,10 +3,13 @@ package store
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"time"
 )
 
 // File stores each secret as a 0600 file named by its id in a 0700 folder.
@@ -31,27 +34,46 @@ func NewFile(dir string) (*File, error) {
 	if err := os.Chmod(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("file store: %w", err)
 	}
-	return &File{dir: dir}, nil
+	s := &File{dir: dir}
+	s.removeStaleTemps()
+	return s, nil
+}
+
+// tmpPrefix starts the names of files being written. It can never be an id.
+const tmpPrefix = ".tmp-"
+
+// removeStaleTemps deletes temporary files a crashed Put left behind. Only
+// files over an hour old go, so a Put running in another process is safe.
+func (s *File) removeStaleTemps() {
+	des, err := os.ReadDir(s.dir)
+	if err != nil {
+		return
+	}
+	for _, de := range des {
+		if !strings.HasPrefix(de.Name(), tmpPrefix) || !de.Type().IsRegular() {
+			continue
+		}
+		if fi, err := de.Info(); err == nil && time.Since(fi.ModTime()) > time.Hour {
+			os.Remove(filepath.Join(s.dir, de.Name()))
+		}
+	}
 }
 
 // Dir returns the folder the secrets are in.
 func (s *File) Dir() string { return s.dir }
 
-// Put implements Store. It writes a temporary file, syncs it and renames it
-// into place, so a crash leaves the old secret or the new one, never half.
-func (s *File) Put(id string, secret []byte) (err error) {
+// Put implements Store. It writes a temporary file, syncs it, and hard-links
+// it to the id's name, which fails if that name exists: the secret appears
+// whole or not at all, and nothing existing is ever overwritten.
+func (s *File) Put(id string, secret []byte) error {
 	if err := checkPut(id, secret); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(s.dir, ".tmp-*") // 0600; never a valid id
+	tmp, err := os.CreateTemp(s.dir, tmpPrefix+"*") // 0600
 	if err != nil {
 		return fmt.Errorf("file store: %w", err)
 	}
-	defer func() {
-		if err != nil {
-			os.Remove(tmp.Name())
-		}
-	}()
+	defer os.Remove(tmp.Name())
 	if _, err = tmp.Write(secret); err == nil {
 		err = tmp.Sync()
 	}
@@ -59,7 +81,10 @@ func (s *File) Put(id string, secret []byte) (err error) {
 		err = cerr
 	}
 	if err == nil {
-		err = os.Rename(tmp.Name(), s.path(id))
+		err = os.Link(tmp.Name(), s.path(id))
+	}
+	if errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("%w: %s", ErrExists, id)
 	}
 	if err != nil {
 		return fmt.Errorf("file store: %w", err)
@@ -72,15 +97,18 @@ func (s *File) Get(id string) ([]byte, error) {
 	if err := checkID(id); err != nil {
 		return nil, err
 	}
-	b, err := os.ReadFile(s.path(id))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("%w: %s", ErrNotFound, id)
+	f, err := s.open(id, os.O_RDONLY)
+	if err != nil {
+		return nil, err
 	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, MaxSecretSize+1))
 	if err != nil {
 		return nil, fmt.Errorf("file store: %w", err)
 	}
-	if b == nil {
-		b = []byte{}
+	if len(b) > MaxSecretSize {
+		Wipe(b)
+		return nil, fmt.Errorf("%w: %s holds more than %d bytes", ErrTooLarge, id, MaxSecretSize)
 	}
 	return b, nil
 }
@@ -91,15 +119,16 @@ func (s *File) Delete(id string) error {
 	if err := checkID(id); err != nil {
 		return err
 	}
-	p := s.path(id)
-	if f, err := os.OpenFile(p, os.O_WRONLY, 0); err == nil {
-		if fi, err := f.Stat(); err == nil {
-			_, _ = f.Write(make([]byte, fi.Size()))
-			_ = f.Sync()
-		}
-		f.Close()
+	f, err := s.open(id, os.O_WRONLY)
+	if err != nil {
+		return err
 	}
-	err := os.Remove(p)
+	if fi, err := f.Stat(); err == nil {
+		_, _ = f.Write(make([]byte, fi.Size()))
+		_ = f.Sync()
+	}
+	f.Close()
+	err = os.Remove(s.path(id))
 	if errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("%w: %s", ErrNotFound, id)
 	}
@@ -132,6 +161,23 @@ func (s *File) Backend() string { return "file" }
 func (s *File) Encrypted() bool { return false }
 
 func (s *File) path(id string) string { return filepath.Join(s.dir, id) }
+
+// open opens the id's file without following a symlink, and refuses anything
+// but a regular file.
+func (s *File) open(id string, flag int) (*os.File, error) {
+	f, err := os.OpenFile(s.path(id), flag|oNoFollow, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("%w: %s", ErrNotFound, id)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("file store: %s: %w (a symlink is refused)", id, err)
+	}
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		f.Close()
+		return nil, fmt.Errorf("file store: %s is not a regular file", id)
+	}
+	return f, nil
+}
 
 func syncDir(dir string) error {
 	d, err := os.Open(dir)

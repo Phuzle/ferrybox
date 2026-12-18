@@ -5,9 +5,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/Phuzle/ferrybox/internal/keys/store"
 	"github.com/Phuzle/ferrybox/internal/keys/store/storetest"
@@ -58,6 +60,62 @@ func TestFilePermissions(t *testing.T) {
 	}
 	if s.Encrypted() || s.Backend() != "file" {
 		t.Error("the file backend must say it is not encrypted")
+	}
+}
+
+func TestFileRefusesSymlinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix symlinks")
+	}
+	dir := filepath.Join(t.TempDir(), "secrets")
+	s, err := store.NewFile(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "outside")
+	if err := os.WriteFile(outside, []byte("not a secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Get("link"); err == nil {
+		t.Error("Get followed a symlink")
+	}
+	if err := s.Delete("link"); err == nil {
+		t.Error("Delete followed a symlink")
+	}
+	if err := s.Put("link", []byte("x")); !errors.Is(err, store.ErrExists) {
+		t.Errorf("Put over a symlink = %v, want ErrExists", err)
+	}
+	if b, _ := os.ReadFile(outside); string(b) != "not a secret" {
+		t.Errorf("the symlink's target changed: %q", b)
+	}
+}
+
+func TestFileRemovesStaleTemps(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "secrets")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old, fresh := filepath.Join(dir, ".tmp-old"), filepath.Join(dir, ".tmp-fresh")
+	for _, p := range []string{old, fresh} {
+		if err := os.WriteFile(p, []byte("half a secret"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	past := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(old, past, past); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.NewFile(dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(old); !errors.Is(err, os.ErrNotExist) {
+		t.Error("a temp file over an hour old was kept")
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Error("a fresh temp file (a Put in progress) was removed")
 	}
 }
 
@@ -114,6 +172,38 @@ func TestKeychain(t *testing.T) {
 		})
 		return s
 	})
+}
+
+// TestKeychainSquatting has another program (/usr/bin/security) create the
+// item first, as malware would to read what ferrybox writes into it. Put must
+// refuse it and leave it alone.
+func TestKeychainSquatting(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("the Keychain backend is macOS only")
+	}
+	if os.Getenv("FERRYBOX_SKIP_KEYCHAIN_TESTS") == "1" {
+		t.Skip("FERRYBOX_SKIP_KEYCHAIN_TESTS=1")
+	}
+	var r [8]byte
+	_, _ = rand.Read(r[:])
+	service := store.Service + ".test." + hex.EncodeToString(r[:])
+	add := exec.Command("security", "add-generic-password", "-s", service, "-a", "passphrase:squat", "-w", "squatter")
+	if out, err := add.CombinedOutput(); err != nil {
+		t.Skipf("cannot create a keychain item with security(1): %v: %s", err, out)
+	}
+	t.Cleanup(func() {
+		_ = exec.Command("security", "delete-generic-password", "-s", service, "-a", "passphrase:squat").Run()
+	})
+
+	s, err := store.NewKeychain(service)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.Put("passphrase:squat", []byte("the real passphrase"))
+	if !errors.Is(err, store.ErrExists) {
+		t.Fatalf("Put into a squatted item = %v, want ErrExists", err)
+	}
+	t.Logf("refused as expected: %v", err)
 }
 
 func TestWarning(t *testing.T) {
