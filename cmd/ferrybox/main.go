@@ -41,6 +41,7 @@ var commands = []command{
 	{"doctor", "check this machine and explain what is wrong", runDoctor},
 	{"keys", "generate, import, list and install SSH keys", runKeys},
 	{"agent", "print the lines that point ssh at the ferrybox agent", runAgent},
+	{"forwards", "save port forwards that run in the background", runForwards},
 	{"tenants", "add and list the apps that push backups, and their tokens", runTenants},
 	{"ssh", "connect to a host: like ssh, plus containers, login commands and terminal apps", runSSH},
 	{"hosts", "list and edit SSH hosts", runHosts},

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -43,17 +44,39 @@ func (c *Client) Get(ctx context.Context, path string, out any) error { return c
 
 // Post calls POST path (no body) and decodes the JSON answer into out.
 func (c *Client) Post(ctx context.Context, path string, out any) error {
-	return c.do(ctx, http.MethodPost, path, out)
+	return c.Do(ctx, http.MethodPost, path, nil, out)
 }
 
 func (c *Client) get(ctx context.Context, path string, out any) error {
-	return c.do(ctx, http.MethodGet, path, out)
+	return c.Do(ctx, http.MethodGet, path, nil, out)
 }
 
-func (c *Client) do(ctx context.Context, method, path string, out any) error {
-	req, err := http.NewRequestWithContext(ctx, method, "http://ferrybox"+path, nil)
+// StatusError is an error answer from the daemon.
+type StatusError struct {
+	Code    int    // the HTTP status
+	Message string // the answer's "error", or the status text
+}
+
+func (e *StatusError) Error() string { return "daemon: " + e.Message }
+
+// Do calls method path, sending in as JSON unless it is nil, and decodes
+// the JSON answer into out unless out is nil. Any 2xx is success; other
+// answers are a *StatusError.
+func (c *Client) Do(ctx context.Context, method, path string, in, out any) error {
+	var reqBody io.Reader
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		reqBody = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, "http://ferrybox"+path, reqBody)
 	if err != nil {
 		return err
+	}
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
@@ -67,12 +90,15 @@ func (c *Client) do(ctx context.Context, method, path string, out any) error {
 	if err != nil {
 		return err
 	}
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		var e Error
 		if json.Unmarshal(body, &e) == nil && e.Error != "" {
-			return fmt.Errorf("daemon: %s", e.Error)
+			return &StatusError{resp.StatusCode, e.Error}
 		}
-		return fmt.Errorf("daemon: %s", resp.Status)
+		return &StatusError{resp.StatusCode, resp.Status}
+	}
+	if out == nil {
+		return nil
 	}
 	return json.Unmarshal(body, out)
 }
