@@ -401,6 +401,53 @@ func TestSessionsAlerts(t *testing.T) {
 	}
 }
 
+// A sign-in that expired long before the daemon started alerts nothing; a
+// recent one does. The token is renewed through a profile with a role,
+// not one kept only for aws sso login.
+func TestSessionsAlertsAtStart(t *testing.T) {
+	p := Paths{Home: t.TempDir()}
+	os.MkdirAll(filepath.Join(p.Home, ".aws"), 0o700)
+	cfg := "[profile login]\nsso_session = corp\n\n" + sessionsConfig
+	if err := os.WriteFile(p.ConfigPath(), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cli, log := fakeAWS(t, p)
+	sts := filepath.Join(t.TempDir(), "sts")
+	os.WriteFile(sts, []byte("expired"), 0o600)
+	t.Setenv("FAKE_STS", sts)
+	t0 := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	clk := &clock{now: t0}
+	newSessions := func() (*Sessions, *poster) {
+		notes := &poster{}
+		return &Sessions{Paths: p, AWSPath: cli.Path, Now: clk.Now, Notify: notes}, notes
+	}
+	ctx := context.Background()
+
+	// Expired three days ago: no alert, at start or later.
+	writeToken(t, p, "corp", fakeToken(), t0.Add(-72*time.Hour).Format(time.RFC3339))
+	s, notes := newSessions()
+	s.Check(ctx)
+	clk.set(t0.Add(time.Minute))
+	s.Check(ctx)
+	if k := notes.kinds(); len(k) != 0 || stsCalls(t, log) != 0 {
+		t.Fatalf("old expiry: %v, %d calls", k, stsCalls(t, log))
+	}
+
+	// Expired 10 minutes before the start: aws is asked through dev, then
+	// the alert, once.
+	writeToken(t, p, "corp", fakeToken(), t0.Add(-10*time.Minute).Format(time.RFC3339))
+	s, notes = newSessions()
+	s.Check(ctx)
+	clk.set(t0.Add(2 * time.Minute))
+	s.Check(ctx)
+	if k := notes.kinds(); !slices.Equal(k, []notify.Kind{notify.AWSSessionExpired}) || stsCalls(t, log) != 1 {
+		t.Fatalf("recent expiry: %v, %d calls", k, stsCalls(t, log))
+	}
+	if b, _ := os.ReadFile(log); !strings.Contains(string(b), "sts get-caller-identity --profile dev ") {
+		t.Errorf("renewed through: %s", b)
+	}
+}
+
 func TestSettings(t *testing.T) {
 	p := Paths{Home: t.TempDir()}
 	if s, err := p.LoadSettings(); err != nil || s.Warn() != DefaultWarn || s.DefaultProfile != "" {

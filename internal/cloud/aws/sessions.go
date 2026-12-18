@@ -337,10 +337,11 @@ func secondsUntil(now, t time.Time) *int64 {
 	return &n
 }
 
-// Check looks at each SSO token's expiry once: within the warning time,
-// and again at expiry, it first asks aws (which renews the token from its
-// refresh token when it can) and alerts only if the expiry did not move.
-// A token that became valid calls OnSignIn with its profiles.
+// Check looks at each SSO token's expiry once: the first time it is
+// within the warning time (or past expiry) it asks aws (which renews the
+// token from its refresh token when it can), then alerts within the
+// warning time and again at expiry, once each, unless the expiry moved. A
+// token that became valid calls OnSignIn with its profiles.
 func (s *Sessions) Check(ctx context.Context) {
 	s.defaults()
 	c, err := Load(s.Paths)
@@ -352,10 +353,22 @@ func (s *Sessions) Check(ctx context.Context) {
 	if err != nil {
 		s.log.Warn("aws sessions: reading the settings", "err", err)
 	}
-	byKey := map[string][]string{}
+	byKey := map[string]*tokenProfiles{}
 	for _, p := range c.Profiles() {
-		if k := p.TokenKey(); k != "" && ValidProfileName(p.Name) == nil {
-			byKey[k] = append(byKey[k], p.Name)
+		k := p.TokenKey()
+		if k == "" || ValidProfileName(p.Name) != nil {
+			continue
+		}
+		g := byKey[k]
+		if g == nil {
+			g = &tokenProfiles{}
+			byKey[k] = g
+		}
+		g.names = append(g.names, p.Name)
+		// aws renews the token only for a profile it can get role
+		// credentials for (not one kept only for `aws sso login`).
+		if g.renew == "" && p.AccountID != "" && p.RoleName != "" {
+			g.renew = p.Name
 		}
 	}
 	keys := make([]string, 0, len(byKey))
@@ -371,7 +384,20 @@ func (s *Sessions) Check(ctx context.Context) {
 	}
 }
 
-func (s *Sessions) checkToken(ctx context.Context, key string, profiles []string, warn time.Duration) {
+// tokenProfiles are the profiles that use one SSO token, and the one aws
+// can renew it through ("" if none).
+type tokenProfiles struct {
+	names []string
+	renew string
+}
+
+// oldExpiry: a sign-in that had already expired this long before ferrybox
+// first saw it gets no alert (an SSO session not used for days would
+// otherwise alert at every daemon start).
+const oldExpiry = time.Hour
+
+func (s *Sessions) checkToken(ctx context.Context, key string, g *tokenProfiles, warn time.Duration) {
+	profiles := g.names
 	now := s.Now()
 	st, err := s.Paths.Token(key, now)
 	if err != nil {
@@ -386,6 +412,9 @@ func (s *Sessions) checkToken(ctx context.Context, key string, profiles []string
 		s.tokens[key] = t
 	}
 	came := st.SignedIn && (!t.valid || st.ExpiresAt.After(t.expires)) && !first
+	if first && !st.SignedIn && !st.ExpiresAt.IsZero() && now.Sub(st.ExpiresAt) > oldExpiry {
+		t.warned, t.expired, t.refreshed = st.ExpiresAt, st.ExpiresAt, st.ExpiresAt
+	}
 	t.valid, t.expires = st.SignedIn, st.ExpiresAt
 	s.mu.Unlock()
 	if came {
@@ -410,9 +439,9 @@ func (s *Sessions) checkToken(ctx context.Context, key string, profiles []string
 	if alerted {
 		return
 	}
-	if !tried {
+	if !tried && g.renew != "" {
 		// aws renews the token on use if it still can.
-		s.identity(ctx, profiles[0], Refresh)
+		s.identity(ctx, g.renew, Refresh)
 		if again, err := s.Paths.Token(key, s.Now()); err == nil && again.SignedIn && again.ExpiresAt.After(st.ExpiresAt) {
 			s.mu.Lock()
 			t.valid, t.expires = true, again.ExpiresAt
