@@ -172,10 +172,11 @@ func (e *HostEditor) options(req HostRequest) (set []Option, unset []string, err
 	if req.Address == "" {
 		return nil, nil, badHost("a host needs an address")
 	}
-	for field, v := range map[string]string{"address": req.Address, "user": req.User} {
-		if strings.HasPrefix(v, "-") || strings.ContainsAny(v, " \t\"'\\#%=,") || hasControl(v) {
-			return nil, nil, badHost("the %s %q has a space, quote, %%, comma, = or # in it, or starts with -", field, v)
-		}
+	if err := validAddr(req.Address, false); err != nil {
+		return nil, nil, badHost("the address %q is not an IP address or a host name (letters, digits, . - _)", req.Address)
+	}
+	if req.User != "" && !plainWord(req.User, "._-@+", 255) {
+		return nil, nil, badHost("the user %q: use letters, digits and . _ - @ + only, not starting with - or .", req.User)
 	}
 	if req.Port != 0 && (req.Port < 1 || req.Port > 65535) {
 		return nil, nil, badHost("port %d: use 1 to 65535", req.Port)
@@ -221,6 +222,24 @@ func (e *HostEditor) options(req HostRequest) (set []Option, unset []string, err
 	return append(set, a), unset, nil
 }
 
+// plainWord reports whether s is 1 to max ASCII letters, digits and
+// characters from extra, not starting with - or ".". ssh puts the host's
+// name (%n), address (%h) and user (%r) into ProxyCommand, LocalCommand and
+// Match exec lines a user's own config may have, and runs those with the
+// shell, so these stay free of anything a shell or ssh's % and ${}
+// expansion would read.
+func plainWord(s, extra string, max int) bool {
+	if s == "" || len(s) > max || s[0] == '-' || s[0] == '.' {
+		return false
+	}
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune(extra, r)) {
+			return false
+		}
+	}
+	return true
+}
+
 func (e *HostEditor) serveAdd(w http.ResponseWriter, r *http.Request) {
 	var req HostRequest
 	if err := decodeHost(w, r, &req); err != nil {
@@ -229,6 +248,10 @@ func (e *HostEditor) serveAdd(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := validName(req.Name); err != nil {
 		hostFail(w, http.StatusBadRequest, badHost("%v", err))
+		return
+	}
+	if !plainWord(req.Name, "._-", 253) {
+		hostFail(w, http.StatusBadRequest, badHost("host name %q: use letters, digits and . _ - only, not starting with - or .", req.Name))
 		return
 	}
 	set, _, err := e.options(req)

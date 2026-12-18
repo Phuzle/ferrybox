@@ -268,6 +268,8 @@ func TestHostsAPIEditRemove(t *testing.T) {
 	he.want(http.StatusNotFound, "PUT", "/v1/hosts/nope", HostRequest{Address: "x.example"})
 	he.want(http.StatusNotFound, "DELETE", "/v1/hosts/nope", nil)
 	he.want(http.StatusBadRequest, "PUT", "/v1/hosts/vps", HostRequest{Name: "other", Address: "x.example"})
+	he.want(http.StatusBadRequest, "PUT", "/v1/hosts/vps", HostRequest{Address: "x.example;id"})
+	he.want(http.StatusBadRequest, "PUT", "/v1/hosts/vps", HostRequest{Address: "x.example", User: "a|b"})
 	if b, _ := os.ReadFile(he.p.UserConfig()); string(b) != "Host mine\n  HostName mine.example\n" {
 		t.Errorf("~/.ssh/config changed: %q", b)
 	}
@@ -351,6 +353,7 @@ func TestHostsAPIAddRefuses(t *testing.T) {
 	he := newHostsEnv(t)
 	write(t, he.p.UserConfig(), "Host mine\n  HostName mine.example\n")
 	he.want(http.StatusCreated, "POST", "/v1/hosts", HostRequest{Name: "vps", Address: "vps.example"})
+	he.want(http.StatusCreated, "POST", "/v1/hosts", HostRequest{Name: "Db_1.prod-eu", Address: "2001:db8::7", User: "ec2-user.x@corp+1"})
 	before, _ := os.ReadFile(he.p.FerryboxConfig())
 
 	for _, tc := range []struct {
@@ -368,6 +371,21 @@ func TestHostsAPIAddRefuses(t *testing.T) {
 		{http.StatusBadRequest, HostRequest{Name: "web", Address: "-oProxyCommand=x"}},
 		{http.StatusBadRequest, HostRequest{Name: "web", Address: "%h"}},
 		{http.StatusBadRequest, HostRequest{Name: "web", Address: "a.example", User: "a b"}},
+		// Nothing a shell or ssh's %/${} expansion reads: ssh puts %n, %h and
+		// %r into ProxyCommand and LocalCommand lines of the user's config.
+		{http.StatusBadRequest, HostRequest{Name: "a;id", Address: "a.example"}},
+		{http.StatusBadRequest, HostRequest{Name: "a%n", Address: "a.example"}},
+		{http.StatusBadRequest, HostRequest{Name: "a$(id)", Address: "a.example"}},
+		{http.StatusBadRequest, HostRequest{Name: ".web", Address: "a.example"}},
+		{http.StatusBadRequest, HostRequest{Name: "web", Address: "a.example;id"}},
+		{http.StatusBadRequest, HostRequest{Name: "web", Address: "${HOME}"}},
+		{http.StatusBadRequest, HostRequest{Name: "web", Address: "a.example`id`"}},
+		{http.StatusBadRequest, HostRequest{Name: "web", Address: "fe80::1%en0"}},
+		{http.StatusBadRequest, HostRequest{Name: "web", Address: "a.example", User: "x;id"}},
+		{http.StatusBadRequest, HostRequest{Name: "web", Address: "a.example", User: "${USER}"}},
+		{http.StatusBadRequest, HostRequest{Name: "web", Address: "a.example", User: "%r"}},
+		{http.StatusBadRequest, HostRequest{Name: "web", Address: "a.example", User: "-oProxyCommand=x"}},
+		{http.StatusBadRequest, HostRequest{Name: "web", Address: "a.example", User: "x\nProxyCommand y"}},
 		{http.StatusBadRequest, HostRequest{Name: "web", Address: "a.example", Port: 70000}},
 		{http.StatusBadRequest, HostRequest{Name: "web", Address: "a.example", Port: -1}},
 		{http.StatusBadRequest, HostRequest{Name: "web", Address: "a.example", Key: "no-such-key"}},
