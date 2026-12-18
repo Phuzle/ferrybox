@@ -43,6 +43,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 			askpass, forwards, &aws.Watcher{}, awsSessions},
 		Dashboard: ui.App()}
 	opts.Services = append(opts.Services, &keysapi.Service{Askpass: askpass})
+	opts.Services = append(opts.Services, &sshm.HostEditor{})
 	opts.Services = withNotifications(opts.Services)
 	if !*quiet {
 		opts.Stderr = stderr
