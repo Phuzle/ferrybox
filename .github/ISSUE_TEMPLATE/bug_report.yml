@@ -1,0 +1,38 @@
+name: Bug report
+description: Something in ferrybox doesn't work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Thanks for the report! For security problems, please use the Security tab instead of an issue."
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ferrybox ...
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: version
+    attributes:
+      label: Version and doctor output
+      description: Paste `ferrybox version` and `ferrybox doctor`. Remove host names or paths you'd rather not share.
+      render: text
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options: [macOS, Linux, Other]
+    validations:
+      required: true
