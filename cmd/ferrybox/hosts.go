@@ -501,7 +501,8 @@ func saveMeta(ctx context.Context, name string, f *hostFlags) error {
 
 func hostsAdd(args []string, stdout, stderr io.Writer) int {
 	f := newHostFlags("add", stderr, false)
-	hostsUsage(f.fs, stderr, "add name [-hostname address] [-user user] [-port n] [-i file]... [-key name] [-jump hosts] [-o 'Keyword value']... [-group g] [-container c] [-agent=false]")
+	ssm, awsProfile := ssmHostFlags(f.fs)
+	hostsUsage(f.fs, stderr, "add name [-hostname address | -ssm i-… [-aws-profile p]] [-user user] [-port n] [-i file]... [-key name] [-jump hosts] [-o 'Keyword value']... [-group g] [-container c] [-agent=false]")
 	pos, code, ok := parseAnyOrder(f.fs, args)
 	if !ok {
 		return code
@@ -514,6 +515,13 @@ func hostsAdd(args []string, stdout, stderr io.Writer) int {
 	set, _, meta, err := f.changes()
 	if err != nil {
 		return hostsFail(stderr, "add", err)
+	}
+	if *ssm != "" {
+		o, err := ssmHostOptions(*ssm, *awsProfile, set)
+		if err != nil {
+			return hostsFail(stderr, "add", err)
+		}
+		set = append(set, o...)
 	}
 	if f.agent {
 		o, err := agentOption()

@@ -3,9 +3,11 @@ package sshm
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/Phuzle/ferrybox/internal/api"
 	"github.com/Phuzle/ferrybox/internal/daemon"
@@ -22,6 +24,32 @@ type AddForwardRequest struct {
 	Off bool `json:"off,omitempty"`
 	// Public allows a bind address other machines can reach (Forward.Public).
 	Public bool `json:"public,omitempty"`
+	// Via "ssm" runs it through AWS Session Manager: Host is the AWS
+	// profile, Instance the instance, Kind L.
+	Via      string `json:"via,omitempty"`
+	Instance string `json:"instance,omitempty"`
+}
+
+// Parse turns the request into a Forward (not yet saved).
+func (req AddForwardRequest) Parse() (Forward, error) {
+	var f Forward
+	var err error
+	switch req.Via {
+	case "":
+		if req.Instance != "" {
+			return f, errors.New("an instance is only for SSM forwards (via ssm)")
+		}
+		f, err = ParseForward(req.Host, req.Kind, req.Spec)
+	case ViaSSM:
+		if k := strings.ToUpper(strings.TrimPrefix(req.Kind, "-")); k != "" && k != "L" {
+			return f, fmt.Errorf("SSM forwards are -L only (not -%s)", k)
+		}
+		f, err = ParseSSMForward(req.Host, req.Instance, req.Spec)
+	default:
+		return f, fmt.Errorf("forward via %q: ssh or ssm", req.Via)
+	}
+	f.Enabled, f.Public = !req.Off, req.Public
+	return f, err
 }
 
 // AddForwardResponse is the answer to POST /v1/forwards.
@@ -112,12 +140,11 @@ func (s *Forwards) handleAdd(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadRequest, err)
 		return
 	}
-	f, err := ParseForward(req.Host, req.Kind, req.Spec)
+	f, err := req.Parse()
 	if err != nil {
 		apiError(w, http.StatusBadRequest, err)
 		return
 	}
-	f.Enabled, f.Public = !req.Off, req.Public
 	if f, err = st.Add(r.Context(), f); err != nil {
 		code := http.StatusInternalServerError
 		switch {

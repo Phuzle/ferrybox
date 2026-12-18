@@ -29,9 +29,14 @@ type Forward struct {
 	// Public says the forward listens where other machines can reach it
 	// (Exposed), which the user agreed to with -public: saving such a
 	// forward without it is refused. Read back, it is always Exposed().
-	Public  bool   `json:"public,omitempty"`
-	Enabled bool   `json:"enabled"`
-	Created string `json:"created"`
+	Public bool `json:"public,omitempty"`
+	// Via is how the forward runs: "" for ssh, ViaSSM for AWS Session
+	// Manager (Host is then the AWS profile and Instance the EC2 instance
+	// the session goes through; see forward_ssm.go).
+	Via      string `json:"via,omitempty"`
+	Instance string `json:"instance,omitempty"`
+	Enabled  bool   `json:"enabled"`
+	Created  string `json:"created"`
 }
 
 // Exposed reports whether the forward listens where other machines can
@@ -69,8 +74,14 @@ func (f Forward) Spec() string {
 	return b.String()
 }
 
-// String is the forward as an ssh flag: "-L 8080:localhost:80".
-func (f Forward) String() string { return "-" + f.Kind + " " + f.Spec() }
+// String is the forward as an ssh flag: "-L 8080:localhost:80", with
+// "via SSM <instance>" for an SSM forward.
+func (f Forward) String() string {
+	if f.Via == ViaSSM {
+		return "-" + f.Kind + " " + f.Spec() + " via SSM " + f.Instance
+	}
+	return "-" + f.Kind + " " + f.Spec()
+}
 
 // Local reports whether the forward listens on this machine.
 func (f Forward) Local() bool { return f.Kind == "L" || f.Kind == "D" }
@@ -165,6 +176,9 @@ func (f Forward) validate() error {
 	}
 	if f.Kind != "L" && f.Kind != "R" && f.Kind != "D" {
 		return fmt.Errorf("forward kind %q: use L, R or D", f.Kind)
+	}
+	if err := f.validateVia(); err != nil {
+		return err
 	}
 	if err := validAddr(f.BindAddr, true); err != nil {
 		return fmt.Errorf("bind address: %w", err)

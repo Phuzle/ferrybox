@@ -196,6 +196,9 @@ func forwardsList(args []string, stdout, stderr io.Writer) int {
 			if f.Warning != "" {
 				fmt.Fprintf(stdout, "\nwarning: forward %d: %s\n", f.ID, f.Warning)
 			}
+			if f.State == sshm.StateNeedsAWSSignIn {
+				fmt.Fprintf(stdout, "\nForward %d needs an AWS sign-in for profile %s (aws sso login --profile %s).\n", f.ID, f.Host, f.Host)
+			}
 		}
 		return nil
 	})
@@ -226,8 +229,10 @@ func forwardsAdd(args []string, stdout, stderr io.Writer) int {
 	d := fs.String("D", "", "`[bind:]port`: a SOCKS proxy here that connects from the server")
 	off := fs.Bool("off", false, "save it switched off")
 	public := fs.Bool("public", false, "allow a bind address other machines can reach (0.0.0.0, *, a LAN address)")
+	ssm := fs.String("ssm", "", "run it through AWS Session Manager via this `instance` (i-…); <host> is then the AWS profile, -L only")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: "+prog+" forwards add <host> -L|-R|-D <spec> [-off] [-public]")
+		fmt.Fprintln(stderr, "       "+prog+" forwards add <aws-profile> -ssm i-… -L <spec> [-off]")
 		fs.PrintDefaults()
 	}
 	// The host may come before or after the flags.
@@ -256,13 +261,16 @@ func forwardsAdd(args []string, stdout, stderr io.Writer) int {
 		fs.Usage()
 		return exitUsage
 	}
+	req := sshm.AddForwardRequest{Host: host, Kind: kind, Spec: spec, Off: *off, Public: *public}
+	if *ssm != "" {
+		req.Via, req.Instance = sshm.ViaSSM, *ssm
+	}
 	return withForwards(stderr, "add", func(ctx context.Context, fc *forwardsClient) error {
 		if fc.offline != nil {
-			f, err := sshm.ParseForward(host, kind, spec)
+			f, err := req.Parse()
 			if err != nil {
 				return err
 			}
-			f.Enabled, f.Public = !*off, *public
 			if f, err = fc.offline.Add(ctx, f); err != nil {
 				return err
 			}
@@ -271,7 +279,7 @@ func forwardsAdd(args []string, stdout, stderr io.Writer) int {
 			return nil
 		}
 		var resp sshm.AddForwardResponse
-		err := fc.c.Do(ctx, http.MethodPost, "/v1/forwards", sshm.AddForwardRequest{Host: host, Kind: kind, Spec: spec, Off: *off, Public: *public}, &resp)
+		err := fc.c.Do(ctx, http.MethodPost, "/v1/forwards", req, &resp)
 		if err != nil {
 			return err
 		}

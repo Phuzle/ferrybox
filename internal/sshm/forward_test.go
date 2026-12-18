@@ -34,6 +34,9 @@ func TestMain(m *testing.M) {
 	if os.Getenv("FB_FAKE_SSH") != "" {
 		os.Exit(fakeForwardSSH(os.Args[1:]))
 	}
+	if code, ok := fakeSSMMain(); ok { // forward_ssm_test.go
+		os.Exit(code)
+	}
 	os.Exit(m.Run())
 }
 

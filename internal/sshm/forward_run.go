@@ -85,6 +85,12 @@ type Forwards struct {
 	// MaxStarting caps how many ssh may be logging in at once (after a
 	// network change every forward starts again). Default 4.
 	MaxStarting int
+	// AWS returns the aws program for SSM forwards, looked up at each
+	// start; nil means "aws" on PATH. AWSEnv, if set, is its environment.
+	// serve.go finds both outside PATH too: a launchd PATH has neither aws
+	// nor session-manager-plugin.
+	AWS    func() string
+	AWSEnv func() []string
 	// Askpass, when set, sends ssh's questions (a password, a new host key)
 	// to the user instead of failing them: ssh runs without BatchMode and
 	// with Askpass.Env.
@@ -112,6 +118,9 @@ func (s *Forwards) Name() string { return "forwards" }
 func (s *Forwards) defaults() {
 	if s.SSH == "" {
 		s.SSH = "ssh"
+	}
+	if s.AWS == nil {
+		s.AWS = func() string { return "aws" }
 	}
 	if s.MinBackoff <= 0 {
 		s.MinBackoff = time.Second
@@ -534,6 +543,9 @@ func (r *runner) loop(parent context.Context, s *Forwards) {
 		} else {
 			r.set(func(st *ForwardStatus) { st.State, st.NextTry, st.Since = StateStarting, "", "" })
 			connectedFor, kicked, err = r.runOnce(ctx, s, log)
+			if errors.Is(err, ErrNeedsAWSSignIn) {
+				state = StateNeedsAWSSignIn
+			}
 		}
 		if ctx.Err() != nil {
 			return
@@ -645,7 +657,8 @@ func (w *stderrLines) Write(p []byte) (int, error) {
 		w.part = w.part[i+1:]
 		w.login.Line(l)
 		switch {
-		case strings.HasPrefix(l, "Authenticated to "):
+		case strings.HasPrefix(l, "Authenticated to "), strings.HasPrefix(l, "Waiting for connections"):
+			// ssh logged in; or session-manager-plugin has the port open
 			auth = true
 		case l == "" || strings.HasPrefix(l, "debug") || strings.HasPrefix(l, "Authenticated using"):
 		default:
@@ -688,7 +701,9 @@ func (r *runner) runOnce(ctx context.Context, s *Forwards, log *slog.Logger) (co
 	// not know the option (before OpenSSH 8.7, which would refuse it).
 	fork := true
 	warning := ""
-	if cfg, cerr := s.Config(ctx, r.f); cerr == nil {
+	if r.f.Via != "" {
+		// not ssh: no ssh config to read
+	} else if cfg, cerr := s.Config(ctx, r.f); cerr == nil {
 		_, fork = cfg["forkafterauthentication"]
 		warning = configWarning(cfg)
 	}
@@ -726,18 +741,24 @@ func (r *runner) runOnce(ctx context.Context, s *Forwards, log *slog.Logger) (co
 		r.post(ctx, s, log, notify.ForwardBack, nil)
 	}
 	out := &stderrLines{onAuth: markConnected}
-	cmd := exec.Command(s.SSH, s.sshArgsFor(r.f, fork)...)
+	cmd := s.command(r.f, fork)
 	cmd.Stderr = out
+	if r.f.Via == ViaSSM {
+		cmd.Stdout = out // session-manager-plugin reports on stdout
+	}
 	// A ProxyCommand that outlives ssh keeps stderr open; do not wait on it.
 	cmd.WaitDelay = 2 * time.Second
 	// Askpass answers only the helpers of ssh processes registered here.
-	ask := s.Askpass.Prepare(r.f.Host, fmt.Sprintf("forward %d", r.f.ID))
+	var ask *AskpassRun
+	if r.f.Via == "" {
+		ask = s.Askpass.Prepare(r.f.Host, fmt.Sprintf("forward %d", r.f.ID))
+	}
 	if env := ask.Env(); env != nil {
 		cmd.Env = append(os.Environ(), env...)
 	}
 	setProcessGroup(cmd)
 	if err := cmd.Start(); err != nil {
-		return 0, false, fmt.Errorf("starting ssh: %w", err)
+		return 0, false, fmt.Errorf("starting %s: %w", cmd.Path, err)
 	}
 	pid := cmd.Process.Pid
 	ask.Started(pid)
@@ -845,5 +866,8 @@ func (r *runner) runOnce(ctx context.Context, s *Forwards, log *slog.Logger) (co
 		connected = time.Since(connectedAt)
 	}
 	mu.Unlock()
+	if r.f.Via == ViaSSM {
+		err = ssmError(err)
+	}
 	return connected, kicked, err
 }

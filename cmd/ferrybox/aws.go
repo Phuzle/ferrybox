@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"io"
 	"os/exec"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/cloud/aws"
+	"github.com/Phuzle/ferrybox/internal/sshm"
 )
 
 var awsCommands = []command{
@@ -278,4 +280,36 @@ func awsDoctor(ctx context.Context, add func(level, what, fix string)) {
 		}
 		add("ok", fmt.Sprintf("aws config: %d profiles (%d written by ferrybox)", len(profiles), mine), "")
 	}
+}
+
+// awsToolPath finds aws and session-manager-plugin for a ProxyCommand (a
+// seam for tests).
+var awsToolPath = aws.ToolPath
+
+// ssmHostFlags adds hosts add's SSM flags.
+func ssmHostFlags(fs *flag.FlagSet) (ssm, profile *string) {
+	ssm = fs.String("ssm", "", "reach the host through AWS Session Manager: this `instance` id (i-…) is its HostName, the ProxyCommand runs aws ssm start-session")
+	profile = fs.String("aws-profile", "", "the AWS `profile` for -ssm (default: aws's default profile)")
+	return ssm, profile
+}
+
+// ssmHostOptions are the options of a host reached through SSM: HostName
+// the instance, ProxyCommand aws ssm start-session (AWS-StartSSHSession).
+// set is what the other flags set: an address or jump host of its own
+// cannot be combined with it.
+func ssmHostOptions(instance, profile string, set []sshm.Option) ([]sshm.Option, error) {
+	if err := sshm.ValidInstanceID(instance); err != nil {
+		return nil, err
+	}
+	for _, o := range set {
+		switch strings.ToLower(o.Keyword) {
+		case "hostname", "proxyjump", "proxycommand":
+			return nil, fmt.Errorf("-ssm sets HostName and ProxyCommand; leave out %s", o.Keyword)
+		}
+	}
+	pc, err := aws.SSMProxyCommand(awsToolPath("aws"), awsToolPath("session-manager-plugin"), profile)
+	if err != nil {
+		return nil, err
+	}
+	return []sshm.Option{{Keyword: "HostName", Args: []string{instance}}, {Keyword: "ProxyCommand", Args: []string{pc}}}, nil
 }

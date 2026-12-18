@@ -40,6 +40,11 @@ var forwardMigrations = []db.Migration{
 			command    TEXT NOT NULL,
 			started_at TEXT NOT NULL
 		) STRICT`},
+	// via, instance: SSM forwards (T-41) run aws ssm start-session through
+	// an instance; host is then the AWS profile.
+	{Version: 3, Name: "ssm forwards", SQL: `
+		ALTER TABLE ssh_forwards ADD COLUMN via TEXT NOT NULL DEFAULT '' CHECK (via IN ('', 'ssm'));
+		ALTER TABLE ssh_forwards ADD COLUMN instance TEXT NOT NULL DEFAULT ''`},
 }
 
 func init() { db.Register(ForwardsDomain, forwardMigrations...) }
@@ -64,11 +69,11 @@ type ForwardStore struct {
 // migrations applied.
 func NewForwardStore(d *sql.DB) *ForwardStore { return &ForwardStore{DB: d, Now: time.Now} }
 
-const forwardCols = `id, host, kind, bind_addr, bind_port, target_host, target_port, public, enabled, created_at`
+const forwardCols = `id, host, kind, bind_addr, bind_port, target_host, target_port, public, enabled, created_at, via, instance`
 
 func scanForward(sc interface{ Scan(...any) error }) (Forward, error) {
 	var f Forward
-	err := sc.Scan(&f.ID, &f.Host, &f.Kind, &f.BindAddr, &f.BindPort, &f.TargetHost, &f.TargetPort, &f.Public, &f.Enabled, &f.Created)
+	err := sc.Scan(&f.ID, &f.Host, &f.Kind, &f.BindAddr, &f.BindPort, &f.TargetHost, &f.TargetPort, &f.Public, &f.Enabled, &f.Created, &f.Via, &f.Instance)
 	// Public is whether it is exposed: Add refuses an exposed forward the
 	// user did not mark -public. Migration v2 set the column for forwards
 	// saved before with SQL, which does not judge every address as
@@ -149,8 +154,8 @@ func (s *ForwardStore) Add(ctx context.Context, f Forward) (Forward, error) {
 	} else if o != nil {
 		return f, fmt.Errorf("%s: %w (%d: %s %s)", f, ErrForwardConflict, o.ID, o.Host, o)
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO ssh_forwards (host, kind, bind_addr, bind_port, target_host, target_port, public, enabled, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, f.Host, f.Kind, f.BindAddr, f.BindPort, f.TargetHost, f.TargetPort, f.Public, f.Enabled, f.Created)
+	res, err := tx.ExecContext(ctx, `INSERT INTO ssh_forwards (host, kind, bind_addr, bind_port, target_host, target_port, public, enabled, created_at, via, instance)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, f.Host, f.Kind, f.BindAddr, f.BindPort, f.TargetHost, f.TargetPort, f.Public, f.Enabled, f.Created, f.Via, f.Instance)
 	if err != nil {
 		return f, err
 	}
