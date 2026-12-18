@@ -152,6 +152,7 @@ func TestHostAlertsSingleDownThenGroupedUp(t *testing.T) {
 	e := newNotifyEnv(t)
 	a, b := ch("a", Down), ch("b", Down)
 	e.round([]hostChange{a})
+	e.alerts(1) // alerts run in goroutines: keep their order
 	e.round([]hostChange{b}, a)
 	if got := e.alerts(2); len(got) != 2 || !strings.HasSuffix(got[1], "Still down: a.") {
 		t.Errorf("alerts %q", got)
