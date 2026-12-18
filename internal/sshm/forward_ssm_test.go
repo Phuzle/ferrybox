@@ -128,6 +128,8 @@ func TestParseSSMForward(t *testing.T) {
 		{"p", "", "1:h:2"},
 		{"bad profile", "i-0123456789abcdef0", "1:h:2"},
 		{"p", "i-0123456789abcdef0", "0.0.0.0:1:h:2"},
+		{"p", "i-0123456789abcdef0", "[::1]:1:h:2"},     // loopback, but not where the plugin listens
+		{"p", "i-0123456789abcdef0", "127.0.0.2:1:h:2"}, // likewise
 		{"p", "i-0123456789abcdef0", "1:h"},
 	} {
 		if _, err := ParseSSMForward(c[0], c[1], c[2]); err == nil {
@@ -290,5 +292,53 @@ func TestSSMForwardRuns(t *testing.T) {
 	logged, _ := os.ReadFile(os.Getenv("FB_FAKE_AWS_LOG"))
 	if !strings.Contains(string(logged), "--profile acme-dev --target i-0123456789abcdef0 --document-name AWS-StartPortForwardingSessionToRemoteHost") {
 		t.Errorf("aws runs:\n%s", logged)
+	}
+}
+
+func TestSameCommand(t *testing.T) {
+	rec := `/opt/homebrew/bin/aws ssm start-session --profile p --target i-0123456789abcdef0`
+	for ps, want := range map[string]bool{
+		rec: true,
+		"/opt/homebrew/Cellar/python@3.12/3.12.7/bin/python3.12 " + rec: true,
+		"/opt/homebrew/opt/python@3.12/bin/python3.12 -E -s " + rec:     true,
+		"/bin/sh " + rec: true,
+		"/bin/sh /tmp/other/aws ssm start-session --profile p --target i-0123456789abcdef0": false, // another script
+		"/bin/sh " + rec + " --extra": false,
+		"vim " + rec:                  false, // not an interpreter
+		"/opt/homebrew/bin/aws ssm start-session --profile q --target i-0": false,
+		"": false,
+	} {
+		if got := sameCommand(ps, rec); got != want {
+			t.Errorf("%q: %v", ps, got)
+		}
+	}
+	// Recorded by name (an ssh found on PATH): the script's name counts.
+	if !sameCommand("/usr/bin/python3 /usr/local/bin/aws ssm x", "aws ssm x") || sameCommand("/usr/bin/python3 /usr/local/bin/notaws ssm x", "aws ssm x") {
+		t.Error("by name")
+	}
+}
+
+func TestSSMBindAndLines(t *testing.T) {
+	for _, bind := range []string{"", "localhost:", "LOCALHOST:", "127.0.0.1:"} {
+		if _, err := ParseSSMForward("p", "i-0123456789abcdef0", bind+"8080:h:80"); err != nil {
+			t.Errorf("bind %q: %v", bind, err)
+		}
+	}
+	var auth int
+	ssm := &stderrLines{onAuth: func() { auth++ }, ssm: true}
+	ssm.Write([]byte("Starting session with SessionId: x-1\nPort 15432 opened for sessionId x-1.\nWaiting for connections...\nConnection accepted for session [x-1]\nPort 15432 is in use\n"))
+	if auth != 1 || !slices.Equal(ssm.lines(), []string{"Port 15432 is in use"}) {
+		t.Errorf("ssm lines: auth %d, tail %q", auth, ssm.lines())
+	}
+	// For ssh, only "Authenticated to" means logged in (T-32).
+	auth = 0
+	ssh := &stderrLines{onAuth: func() { auth++ }}
+	ssh.Write([]byte("Waiting for connections...\n"))
+	if auth != 0 {
+		t.Error("ssh counted the plugin's line as a login")
+	}
+	ssh.Write([]byte("Authenticated to web ([1.2.3.4]:22) using \"publickey\".\n"))
+	if auth != 1 {
+		t.Error("ssh login")
 	}
 }

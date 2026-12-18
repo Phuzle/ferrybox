@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -14,17 +15,23 @@ func TestSSMProxyCommand(t *testing.T) {
 			"env PATH=/opt/homebrew/bin:/usr/bin:/bin /opt/homebrew/bin/aws ssm start-session --target %h --document-name AWS-StartSSHSession --parameters portNumber=%p --profile dev"},
 		{"/usr/local/bin/aws", "/usr/local/sessionmanagerplugin/bin/session-manager-plugin", "",
 			"env PATH=/usr/local/sessionmanagerplugin/bin:/usr/local/bin:/usr/bin:/bin /usr/local/bin/aws ssm start-session --target %h --document-name AWS-StartSSHSession --parameters portNumber=%p"},
-		{"", "", "", "aws ssm start-session --target %h --document-name AWS-StartSSHSession --parameters portNumber=%p"},
-		{"/Users/me/My Tools/aws", "", "", "aws ssm start-session --target %h --document-name AWS-StartSSHSession --parameters portNumber=%p"},
 	} {
 		got, err := SSMProxyCommand(c.aws, c.plugin, c.profile)
 		if err != nil || got != c.want {
 			t.Errorf("%+v:\n%s\n%v", c, got, err)
 		}
 	}
+	const a, p = "/opt/homebrew/bin/aws", "/opt/homebrew/bin/session-manager-plugin"
 	for _, bad := range []string{"a b", "x;rm", "%h", "-p"} {
-		if _, err := SSMProxyCommand("", "", bad); err == nil {
+		if _, err := SSMProxyCommand(a, p, bad); err == nil {
 			t.Errorf("profile %q accepted", bad)
+		}
+	}
+	// Both tools must be found, by an absolute path that needs no quoting:
+	// never a bare aws behind a PATH that may not have it.
+	for _, c := range [][2]string{{"", p}, {a, ""}, {"aws", p}, {"/Users/me/My Tools/aws", p}, {a, "/x/$(id)/session-manager-plugin"}, {a, "bin/session-manager-plugin"}} {
+		if pc, err := SSMProxyCommand(c[0], c[1], ""); err == nil {
+			t.Errorf("%q accepted: %s", c, pc)
 		}
 	}
 }
@@ -53,6 +60,11 @@ func TestToolPathAndEnv(t *testing.T) {
 	}
 	if !strings.HasPrefix(path, "PATH="+dir+":") {
 		t.Errorf("ToolEnv PATH %q", path)
+	}
+	t.Setenv("AWS_PAGER", "less")
+	t.Setenv("PATH", "/nonexistent")
+	if env := ToolEnv(); !slices.Contains(env, "AWS_PAGER=") || slices.Contains(env, "AWS_PAGER=less") {
+		t.Error("AWS_PAGER not cleared without the tools")
 	}
 	if ToolPath("no-such-tool-here") != "" {
 		t.Error("found a missing tool")

@@ -61,9 +61,24 @@ func TestHostsAddSSM(t *testing.T) {
 		{"add", "b3", "-ssm", "i-0123456789abcdef0", "-jump", "bastion"},
 		{"add", "b4", "-ssm", "i-nothex"},
 		{"add", "b5", "-ssm", "i-0123456789abcdef0", "-aws-profile", "bad profile"},
+		{"add", "b6", "-aws-profile", "acme-dev", "-hostname", "x.example"},
 	} {
 		if code, _, _ := hosts("", bad...); code != exitError {
 			t.Errorf("%v: %d", bad, code)
 		}
+	}
+	if code, _, errOut := hosts("", "edit", "box", "-hostname", "10.0.0.5"); code != exitOK || !strings.Contains(errOut, "warning: box reaches instance i-0123456789abcdef0 through SSM") {
+		t.Errorf("edit an SSM host: %d %q", code, errOut)
+	}
+
+	// Without the plugin, -ssm is refused (no ProxyCommand that cannot work).
+	awsToolPath = func(name string) string {
+		if name == "aws" {
+			return "/opt/fake/bin/aws"
+		}
+		return ""
+	}
+	if code, _, errOut := hosts("", "add", "b7", "-ssm", "i-0123456789abcdef0"); code != exitError || !strings.Contains(errOut, "session-manager-plugin is not installed") {
+		t.Errorf("no plugin: %d %q", code, errOut)
 	}
 }

@@ -313,3 +313,17 @@ func ssmHostOptions(instance, profile string, set []sshm.Option) ([]sshm.Option,
 	}
 	return []sshm.Option{{Keyword: "HostName", Args: []string{instance}}, {Keyword: "ProxyCommand", Args: []string{pc}}}, nil
 }
+
+// ssmEditWarning warns when an edit sets HostName or ProxyJump on a host
+// reached through SSM (its HostName is an instance id): that breaks the
+// ProxyCommand, which connects to %h through Session Manager.
+func ssmEditWarning(stderr io.Writer, h sshm.Host, set []sshm.Option) {
+	if sshm.ValidInstanceID(h.HostName) != nil {
+		return
+	}
+	for _, o := range set {
+		if k := strings.ToLower(o.Keyword); k == "hostname" || k == "proxyjump" {
+			fmt.Fprintf(stderr, "warning: %s reaches instance %s through SSM; a new %s stops that (its ProxyCommand connects to %%h through Session Manager)\n", h.Name, h.HostName, o.Keyword)
+		}
+	}
+}

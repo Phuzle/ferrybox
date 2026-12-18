@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -80,8 +81,10 @@ func (f Forward) validateVia() error {
 	if f.Kind != "L" {
 		return fmt.Errorf("SSM forwards are -L only (not -%s)", f.Kind)
 	}
-	if !loopbackBind(f.BindAddr) {
-		return fmt.Errorf("SSM forwards listen on loopback only (not %s)", f.BindAddr)
+	// session-manager-plugin listens on localhost whatever is asked: take
+	// only the addresses that mean that, never one it would quietly ignore.
+	if b := strings.ToLower(f.BindAddr); b != "" && b != "localhost" && b != "127.0.0.1" {
+		return fmt.Errorf("SSM forwards listen on localhost only (leave out %s)", f.BindAddr)
 	}
 	return nil
 }
@@ -122,6 +125,55 @@ func (s *Forwards) command(f Forward, fork bool) *exec.Cmd {
 		cmd.Env = s.AWSEnv()
 	}
 	return cmd
+}
+
+// interpreterRE matches the programs that run scripts: Homebrew's aws is
+// a Python script, so ps shows "…/python3.12 /opt/homebrew/bin/aws ssm …".
+var interpreterRE = regexp.MustCompile(`^(python[0-9.]*|sh|bash|dash|zsh|ksh|perl[0-9.]*|ruby[0-9.]*|node)$`)
+
+// sameCommand reports whether ps's command line for a process is the
+// command recorded when it was started: the same, or the same run by an
+// interpreter (a script): an interpreter, maybe its options, then the
+// script (the recorded program, by path if it was recorded with one, else
+// by name) and the very same arguments.
+func sameCommand(ps, recorded string) bool {
+	if ps == "" || recorded == "" {
+		return false
+	}
+	if ps == recorded {
+		return true
+	}
+	prog, args, _ := strings.Cut(recorded, " ")
+	head := ps
+	if args != "" {
+		if !strings.HasSuffix(ps, " "+args) {
+			return false
+		}
+		head = strings.TrimSuffix(ps, " "+args)
+	}
+	words := strings.Fields(head)
+	if len(words) < 2 || !interpreterRE.MatchString(filepath.Base(words[0])) {
+		return false
+	}
+	script := words[len(words)-1]
+	if strings.Contains(prog, "/") {
+		return script == prog
+	}
+	return filepath.Base(script) == prog
+}
+
+// ssmChatter reports whether a line is aws's or the plugin's progress
+// report, not an error: kept out of lastError.
+func ssmChatter(l string) bool {
+	if strings.HasPrefix(l, "Port ") && strings.Contains(l, " opened for sessionId ") {
+		return true
+	}
+	for _, p := range []string{"Starting session with SessionId", "Waiting for connections", "Connection accepted for session", "Exiting session with sessionId"} {
+		if strings.HasPrefix(l, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // awsSignInLines are what the aws CLI prints when a profile's SSO sign-in

@@ -367,7 +367,7 @@ func (s *Forwards) reapOrphans(ctx context.Context) {
 	}
 	var left []int
 	for _, p := range procs {
-		if commandOf(ctx, p.pid) == p.command {
+		if sameCommand(commandOf(ctx, p.pid), p.command) {
 			s.log.Warn("stopping an ssh left running by a daemon that did not stop cleanly", "pid", p.pid)
 			signalGroup(p.pid, sigTerm)
 			left = append(left, p.pid)
@@ -638,6 +638,7 @@ func (s *Forwards) sshArgsFor(f Forward, fork bool) []string {
 // and keeps the last few lines that are not debug output, for the error.
 type stderrLines struct {
 	onAuth func()
+	ssm    bool // aws ssm and session-manager-plugin, not ssh
 	mu     sync.Mutex
 	part   []byte
 	tail   []string
@@ -657,9 +658,11 @@ func (w *stderrLines) Write(p []byte) (int, error) {
 		w.part = w.part[i+1:]
 		w.login.Line(l)
 		switch {
-		case strings.HasPrefix(l, "Authenticated to "), strings.HasPrefix(l, "Waiting for connections"):
-			// ssh logged in; or session-manager-plugin has the port open
+		case !w.ssm && strings.HasPrefix(l, "Authenticated to "):
 			auth = true
+		case w.ssm && strings.HasPrefix(l, "Waiting for connections"):
+			auth = true // session-manager-plugin has the port open
+		case w.ssm && ssmChatter(l):
 		case l == "" || strings.HasPrefix(l, "debug") || strings.HasPrefix(l, "Authenticated using"):
 		default:
 			w.tail = append(w.tail, l)
@@ -740,7 +743,7 @@ func (r *runner) runOnce(ctx context.Context, s *Forwards, log *slog.Logger) (co
 		log.Info("forward connected")
 		r.post(ctx, s, log, notify.ForwardBack, nil)
 	}
-	out := &stderrLines{onAuth: markConnected}
+	out := &stderrLines{onAuth: markConnected, ssm: r.f.Via == ViaSSM}
 	cmd := s.command(r.f, fork)
 	cmd.Stderr = out
 	if r.f.Via == ViaSSM {
@@ -782,9 +785,13 @@ func (r *runner) runOnce(ctx context.Context, s *Forwards, log *slog.Logger) (co
 		if werr != nil && len(tail) > 0 {
 			werr = fmt.Errorf("%w: %s", werr, strings.Join(tail, "; "))
 		} else if werr == nil {
-			werr = errors.New("ssh exited")
+			what := "ssh exited"
+			if r.f.Via == ViaSSM {
+				what = "aws ssm exited"
+			}
+			werr = errors.New(what)
 			if len(tail) > 0 {
-				werr = fmt.Errorf("ssh exited: %s", strings.Join(tail, "; "))
+				werr = fmt.Errorf("%s: %s", what, strings.Join(tail, "; "))
 			}
 		}
 		waitc <- werr

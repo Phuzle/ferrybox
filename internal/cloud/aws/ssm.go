@@ -2,6 +2,7 @@ package aws
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -50,7 +51,8 @@ func ToolEnv() []string {
 			dirs = append(dirs, filepath.Dir(p))
 		}
 	}
-	env := os.Environ()
+	env := slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "AWS_PAGER=") })
+	env = append(env, "AWS_PAGER=") // never a pager: there is no terminal
 	path := os.Getenv("PATH")
 	if len(dirs) == 0 {
 		return env
@@ -60,7 +62,7 @@ func ToolEnv() []string {
 	if path != "" {
 		full += string(os.PathListSeparator) + path
 	}
-	return append(env, "PATH="+full, "AWS_PAGER=")
+	return append(env, "PATH="+full)
 }
 
 // shellSafe matches a path that needs no quoting in a ProxyCommand (which
@@ -69,31 +71,32 @@ var shellSafe = regexp.MustCompile(`^[A-Za-z0-9_./+-]+$`)
 
 // SSMProxyCommand is the ProxyCommand that reaches a host's sshd through
 // Session Manager (AWS-StartSSHSession); the host's HostName is the
-// instance id (%h). awsPath and pluginPath are the tools' absolute paths
-// ("" if not found): ssh run by the daemon has a bare PATH, so the command
-// names aws by its path and puts the plugin's folder on PATH. profile may
-// be empty (the default profile).
+// instance id (%h). ssh run by the daemon has a bare PATH, so the command
+// names aws by its absolute path and puts the plugin's folder (and aws's)
+// on PATH: both paths must be absolute and need no shell quoting, or it
+// refuses. profile may be empty (the default profile).
 func SSMProxyCommand(awsPath, pluginPath, profile string) (string, error) {
-	if profile != "" && !profileRE.MatchString(profile) {
-		return "", errors.New("AWS profile " + profile + ": use letters, digits and - _ . @ +")
-	}
-	aws := "aws"
-	if awsPath != "" && shellSafe.MatchString(awsPath) {
-		aws = awsPath
-	}
-	var b strings.Builder
-	if pluginPath != "" && shellSafe.MatchString(pluginPath) {
-		dirs := []string{filepath.Dir(pluginPath)}
-		if aws != "aws" && filepath.Dir(aws) != dirs[0] {
-			dirs = append(dirs, filepath.Dir(aws))
-		}
-		b.WriteString("env PATH=" + strings.Join(append(dirs, "/usr/bin", "/bin"), ":") + " ")
-	}
-	b.WriteString(aws + " ssm start-session --target %h --document-name AWS-StartSSHSession --parameters portNumber=%p")
 	if profile != "" {
-		b.WriteString(" --profile " + profile)
+		if err := ValidProfileName(profile); err != nil {
+			return "", err
+		}
 	}
-	return b.String(), nil
+	for _, t := range []struct{ name, path string }{{"aws", awsPath}, {"session-manager-plugin", pluginPath}} {
+		switch {
+		case t.path == "":
+			return "", errors.New(t.name + " is not installed (fbx aws tools -install)")
+		case !filepath.IsAbs(t.path) || !shellSafe.MatchString(t.path):
+			return "", fmt.Errorf("%s is at %q: ferrybox writes only an absolute path of letters, digits and _ . / + - into a ProxyCommand", t.name, t.path)
+		}
+	}
+	dirs := []string{filepath.Dir(pluginPath)}
+	if d := filepath.Dir(awsPath); d != dirs[0] {
+		dirs = append(dirs, d)
+	}
+	pc := "env PATH=" + strings.Join(append(dirs, "/usr/bin", "/bin"), ":") + " " + awsPath +
+		" ssm start-session --target %h --document-name AWS-StartSSHSession --parameters portNumber=%p"
+	if profile != "" {
+		pc += " --profile " + profile
+	}
+	return pc, nil
 }
-
-var profileRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.@+-]*$`)
