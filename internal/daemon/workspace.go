@@ -23,6 +23,7 @@ const DefaultWorkspace = "~/ferrybox"
 //	config.json      settings (0600)
 //	ferrybox.db      metadata (internal/db)
 //	ferrybox.sock    API socket for the CLI and menu bar app (0600)
+//	agent.sock       the ferrybox ssh-agent
 //	ferrybox.lock    held by the running daemon; holds its pid
 //	logs/ferrybox.log
 type Workspace struct {
@@ -31,9 +32,12 @@ type Workspace struct {
 
 func (w Workspace) ConfigPath() string { return filepath.Join(w.Dir, "config.json") }
 func (w Workspace) SocketPath() string { return filepath.Join(w.Dir, "ferrybox.sock") }
-func (w Workspace) LockPath() string   { return filepath.Join(w.Dir, "ferrybox.lock") }
-func (w Workspace) LogDir() string     { return filepath.Join(w.Dir, "logs") }
-func (w Workspace) LogPath() string    { return filepath.Join(w.LogDir(), "ferrybox.log") }
+
+// AgentSocketPath is the ferrybox ssh-agent's socket (SSH_AUTH_SOCK).
+func (w Workspace) AgentSocketPath() string { return filepath.Join(w.Dir, "agent.sock") }
+func (w Workspace) LockPath() string        { return filepath.Join(w.Dir, "ferrybox.lock") }
+func (w Workspace) LogDir() string          { return filepath.Join(w.Dir, "logs") }
+func (w Workspace) LogPath() string         { return filepath.Join(w.LogDir(), "ferrybox.log") }
 
 // ResolveWorkspace picks the workspace: flagValue if set, else $FERRYBOX_WORKSPACE,
 // else ~/ferrybox. A leading ~ is expanded and the result is made absolute.

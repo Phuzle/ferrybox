@@ -322,3 +322,61 @@ func TestStartRefusesLongSocketPath(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+type fakeService struct {
+	name     string
+	startErr error
+	log      *[]string
+}
+
+func (f fakeService) Name() string { return f.name }
+
+func (f fakeService) Start(ctx context.Context, h Host) (func(context.Context) error, error) {
+	if f.startErr != nil {
+		return nil, f.startErr
+	}
+	if h.DB() == nil || h.Logger() == nil || h.Workspace().Dir == "" {
+		return nil, errors.New("host is missing something")
+	}
+	*f.log = append(*f.log, "start "+f.name)
+	return func(context.Context) error {
+		*f.log = append(*f.log, "stop "+f.name)
+		return nil
+	}, nil
+}
+
+func TestServices(t *testing.T) {
+	var log []string
+	dir := shortTempDir(t)
+	d, err := Start(context.Background(), Options{Workspace: Workspace{Dir: dir}, HTTPAddr: "127.0.0.1:0",
+		Services: []Service{fakeService{name: "a", log: &log}, fakeService{name: "b", log: &log}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(log, ","); got != "start a,start b,stop b,stop a" {
+		t.Errorf("order = %s", got)
+	}
+	logData, _ := os.ReadFile(Workspace{Dir: dir}.LogPath())
+	if !strings.Contains(string(logData), `"msg":"stopped"`) || !strings.Contains(string(logData), `"msg":"service stopped","service":"a"`) {
+		t.Errorf("log:\n%s", logData)
+	}
+
+	// A failing service fails Start, stops the ones before it, and frees
+	// the workspace.
+	log = nil
+	_, err = Start(context.Background(), Options{Workspace: Workspace{Dir: dir}, HTTPAddr: "127.0.0.1:0",
+		Services: []Service{fakeService{name: "a", log: &log}, fakeService{name: "agent", startErr: errors.New("boom"), log: &log}}})
+	if err == nil || err.Error() != "service agent: boom" {
+		t.Fatalf("err = %v", err)
+	}
+	if got := strings.Join(log, ","); got != "start a,stop a" {
+		t.Errorf("order after failure = %s", got)
+	}
+	if _, err := os.Stat(Workspace{Dir: dir}.SocketPath()); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("socket left after failed start")
+	}
+	startT(t, dir) // lock was released
+}

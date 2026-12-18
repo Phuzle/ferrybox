@@ -27,6 +27,9 @@ type Options struct {
 	// Stderr, when set, also gets the log as text. The log file always gets
 	// it as JSON.
 	Stderr io.Writer
+	// Services run alongside the API (see Service), started in order and
+	// stopped in reverse.
+	Services []Service
 }
 
 // Daemon is a running ferrybox serve.
@@ -43,6 +46,7 @@ type Daemon struct {
 	httpLn, sockLn net.Listener
 	httpSrv        *http.Server
 	sockSrv        *http.Server
+	services       []runningService
 
 	errc         chan error // serve errors
 	shutdownOnce sync.Once
@@ -119,6 +123,9 @@ func Start(ctx context.Context, opts Options) (_ *Daemon, err error) {
 	}
 
 	if err := d.listen(cfg.HTTPAddr); err != nil {
+		return nil, err
+	}
+	if err := d.startServices(ctx, opts.Services); err != nil {
 		return nil, err
 	}
 	h := api.NewHandler(d)
@@ -222,6 +229,7 @@ func (d *Daemon) Shutdown(ctx context.Context) error {
 				srv.Close()
 			}
 		}
+		errs = append(errs, d.stopServices(ctx)...)
 		d.log.Info("stopped")
 		errs = append(errs, d.close())
 		d.shutdownErr = errors.Join(errs...)
@@ -237,6 +245,11 @@ func (d *Daemon) close() error {
 	}
 	if d.sockLn != nil {
 		d.sockLn.Close() // also removes the socket file
+	}
+	if len(d.services) > 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), ShutdownTimeout)
+		errs = append(errs, d.stopServices(ctx)...)
+		cancel()
 	}
 	if d.db != nil {
 		errs = append(errs, d.db.Close())
