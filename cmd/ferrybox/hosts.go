@@ -1,0 +1,752 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/Phuzle/ferrybox/internal/daemon"
+	"github.com/Phuzle/ferrybox/internal/db"
+	"github.com/Phuzle/ferrybox/internal/sshm"
+)
+
+var hostsCommands = []command{
+	{"ls", "list hosts: yours from ~/.ssh/config and ferrybox's", hostsList},
+	{"show", "show one host as ssh resolves it", hostsShow},
+	{"add", "add a host to ferrybox's file (~/.ssh/ferrybox/config)", hostsAdd},
+	{"edit", "change one of ferrybox's hosts, or any host's group or container", hostsEdit},
+	{"rm", "remove ferrybox's hosts (asks first)", hostsRemove},
+	{"move", "move a host from your ~/.ssh/config into ferrybox's file (asks first)", hostsMove},
+	{"link", "add the Include line for ferrybox's file to ~/.ssh/config (asks first)", hostsLink},
+	{"unlink", "remove that Include line again (asks first)", hostsUnlink},
+	{"groups", "list, add, rename and remove groups", hostsGroups},
+}
+
+// hostsWorkspace is the -workspace flag of `ferrybox hosts`.
+var hostsWorkspace string
+
+// hostsNow is the clock for backup names (a seam for tests).
+var hostsNow = time.Now
+
+func runHosts(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("hosts", stderr)
+	fs.StringVar(&hostsWorkspace, "workspace", "", "workspace `dir` (default $"+daemon.WorkspaceEnv+", else "+daemon.DefaultWorkspace+")")
+	help := func(w io.Writer) {
+		fmt.Fprintln(w, "Usage: ferrybox hosts [-workspace dir] <command> [flags]")
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, "Commands:")
+		for _, c := range hostsCommands {
+			fmt.Fprintf(w, "  %-7s  %s\n", c.name, c.summary)
+		}
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, "ferrybox only writes ~/.ssh/ferrybox/config. It changes ~/.ssh/config only for")
+		fmt.Fprintln(w, "link, unlink and move, after asking, with a backup next to the file.")
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, `Run "ferrybox hosts <command> -h" for a command's flags.`)
+	}
+	fs.Usage = func() { help(stderr) }
+	hostsWorkspace = ""
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return exitOK
+		}
+		return exitUsage
+	}
+	args = fs.Args()
+	if len(args) == 0 {
+		return hostsList(nil, stdout, stderr)
+	}
+	if args[0] == "help" {
+		help(stdout)
+		return exitOK
+	}
+	for _, c := range hostsCommands {
+		if c.name == args[0] {
+			return c.run(args[1:], stdout, stderr)
+		}
+	}
+	fmt.Fprintf(stderr, "ferrybox hosts: unknown command %q\n", args[0])
+	return exitUsage
+}
+
+func hostsFail(stderr io.Writer, name string, err error) int {
+	fmt.Fprintf(stderr, "ferrybox hosts %s: %v\n", name, err)
+	return exitError
+}
+
+func hostsUsage(fs *flag.FlagSet, stderr io.Writer, line string) {
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "Usage: ferrybox hosts "+line)
+		fs.PrintDefaults()
+	}
+}
+
+// parseAnyOrder parses flags given before, between or after the positional
+// arguments ("add web -hostname x" as well as "add -hostname x web").
+func parseAnyOrder(fs *flag.FlagSet, args []string) (pos []string, code int, ok bool) {
+	for {
+		if code, ok := parse(fs, args); !ok {
+			return nil, code, false
+		}
+		args = fs.Args()
+		if len(args) == 0 {
+			return pos, exitOK, true
+		}
+		if args[0] == "--" {
+			return append(pos, args[1:]...), exitOK, true
+		}
+		pos = append(pos, args[0])
+		args = args[1:]
+	}
+}
+
+func sshPaths() (sshm.Paths, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return sshm.Paths{}, err
+	}
+	return sshm.Paths{Home: home}, nil
+}
+
+func loadSSH() (*sshm.Config, error) {
+	p, err := sshPaths()
+	if err != nil {
+		return nil, err
+	}
+	return sshm.Load(p)
+}
+
+// openMeta opens the metadata database. With create false and no database
+// yet, it returns nil (no metadata) instead of making one.
+func openMeta(ctx context.Context, create bool) (*sshm.MetaStore, func(), error) {
+	ws, err := daemon.ResolveWorkspace(hostsWorkspace)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !create {
+		if _, err := os.Stat(filepath.Join(ws.Dir, db.FileName)); errors.Is(err, fs.ErrNotExist) {
+			return nil, func() {}, nil
+		}
+	}
+	d, err := db.Open(ctx, ws.Dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	return sshm.NewMetaStore(d.DB), func() { d.Close() }, nil
+}
+
+// hostView is a host with its ferrybox metadata, as ls and show print it.
+type hostView struct {
+	sshm.Host
+	Group     string `json:"group,omitempty"`
+	Container string `json:"container,omitempty"`
+	// IdentityAgent is the agent socket ssh uses for it ("" for the default).
+	IdentityAgent string        `json:"identity_agent,omitempty"`
+	Options       []sshm.Option `json:"options,omitempty"`
+}
+
+func hostsList(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("hosts ls", stderr)
+	asJSON := fs.Bool("json", false, "print JSON")
+	group := fs.String("group", "", "only hosts in this `group`")
+	hostsUsage(fs, stderr, "ls [-json] [-group name]")
+	if code, ok := parse(fs, args); !ok {
+		return code
+	}
+	if fs.NArg() > 0 {
+		fs.Usage()
+		return exitUsage
+	}
+	c, err := loadSSH()
+	if err != nil {
+		return hostsFail(stderr, "ls", err)
+	}
+	ctx := context.Background()
+	meta, closeFn, err := openMeta(ctx, false)
+	if err != nil {
+		return hostsFail(stderr, "ls", err)
+	}
+	defer closeFn()
+	all := map[string]sshm.Meta{}
+	if meta != nil {
+		if all, err = meta.All(ctx); err != nil {
+			return hostsFail(stderr, "ls", err)
+		}
+	}
+	views := []hostView{}
+	for _, h := range c.Hosts(sshm.LocalUser()) {
+		m := all[h.Name]
+		if *group != "" && m.Group != *group {
+			continue
+		}
+		views = append(views, hostView{Host: h, Group: m.Group, Container: m.Container})
+	}
+	for _, w := range c.Warnings {
+		fmt.Fprintf(stderr, "warning: %s\n", w)
+	}
+	if *asJSON {
+		return printJSON(stdout, stderr, views)
+	}
+	if len(views) == 0 {
+		fmt.Fprintln(stderr, `No hosts yet. Add one with: ferrybox hosts add <name> -hostname <address>`)
+	} else {
+		tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(tw, "NAME\tGROUP\tFROM\tADDRESS\tJUMP")
+		for _, v := range views {
+			from := string(v.Source)
+			name := v.Name
+			if v.Shadowed {
+				name += " (unused: an earlier block wins)"
+			}
+			addr := ""
+			if !v.Shadowed {
+				addr = fmt.Sprintf("%s@%s:%d", v.User, v.HostName, v.Port)
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", name, dash(v.Group), from, addr, dash(v.ProxyJump))
+		}
+		tw.Flush()
+	}
+	if st := c.Link(); !st.Linked && c.Ferrybox != nil && len(c.Ferrybox.Entries) > 0 {
+		fmt.Fprintln(stderr, `Note: plain ssh does not see ferrybox's hosts yet. Run "ferrybox hosts link" to add the Include line.`)
+	} else if st.Problem != "" {
+		fmt.Fprintln(stderr, "Note: "+st.Problem)
+	}
+	return exitOK
+}
+
+func dash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+func printJSON(stdout, stderr io.Writer, v any) int {
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(v); err != nil {
+		fmt.Fprintf(stderr, "ferrybox: %v\n", err)
+		return exitError
+	}
+	return exitOK
+}
+
+func hostsShow(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("hosts show", stderr)
+	asJSON := fs.Bool("json", false, "print JSON")
+	hostsUsage(fs, stderr, "show [-json] name")
+	pos, code, ok := parseAnyOrder(fs, args)
+	if !ok {
+		return code
+	}
+	if len(pos) != 1 {
+		fs.Usage()
+		return exitUsage
+	}
+	c, err := loadSSH()
+	if err != nil {
+		return hostsFail(stderr, "show", err)
+	}
+	h, found := c.Host(pos[0], sshm.LocalUser())
+	if !found {
+		return hostsFail(stderr, "show", fmt.Errorf("no host named %q (names are case-sensitive)", pos[0]))
+	}
+	ctx := context.Background()
+	meta, closeFn, err := openMeta(ctx, false)
+	if err != nil {
+		return hostsFail(stderr, "show", err)
+	}
+	defer closeFn()
+	v := hostView{Host: h}
+	if meta != nil {
+		m, err := meta.Get(ctx, h.Name)
+		if err != nil {
+			return hostsFail(stderr, "show", err)
+		}
+		v.Group, v.Container = m.Group, m.Container
+	}
+	if f := c.Files[h.File]; f != nil {
+		v.Options, _ = f.HostOptions(h.Name)
+	}
+	for _, o := range v.Options {
+		if strings.EqualFold(o.Keyword, "IdentityAgent") {
+			v.IdentityAgent = strings.Join(o.Args, " ")
+		}
+	}
+	if *asJSON {
+		return printJSON(stdout, stderr, v)
+	}
+	tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintf(tw, "Name:\t%s\n", v.Name)
+	fmt.Fprintf(tw, "From:\t%s (%s:%d)\n", v.Source, v.File, v.Line)
+	fmt.Fprintf(tw, "Address:\t%s@%s:%d\n", v.User, v.HostName, v.Port)
+	if v.ProxyJump != "" {
+		fmt.Fprintf(tw, "Jump:\t%s\n", v.ProxyJump)
+	}
+	if len(v.IdentityFiles) > 0 {
+		fmt.Fprintf(tw, "Keys:\t%s\n", strings.Join(v.IdentityFiles, ", "))
+	}
+	fmt.Fprintf(tw, "Group:\t%s\n", dash(v.Group))
+	if v.Container != "" {
+		fmt.Fprintf(tw, "Container:\t%s\n", v.Container)
+	}
+	tw.Flush()
+	if len(v.Options) > 0 {
+		fmt.Fprintln(stdout, "Lines in its Host block:")
+		for _, o := range v.Options {
+			fmt.Fprintln(stdout, "  "+o.String())
+		}
+	}
+	for _, u := range v.Uncertain {
+		fmt.Fprintf(stderr, "note: %s\n", u)
+	}
+	return exitOK
+}
+
+// hostFlags are the flags add and edit share.
+type hostFlags struct {
+	fs                         *flag.FlagSet
+	hostname, user, jump       string
+	port                       int
+	identities, options, unset listFlag
+	group, container           string
+	agent                      bool
+}
+
+type listFlag []string
+
+func (l *listFlag) String() string     { return strings.Join(*l, ", ") }
+func (l *listFlag) Set(v string) error { *l = append(*l, v); return nil }
+
+func newHostFlags(name string, stderr io.Writer, edit bool) *hostFlags {
+	f := &hostFlags{fs: newFlagSet("hosts "+name, stderr)}
+	f.fs.StringVar(&f.hostname, "hostname", "", "the `address` to connect to (HostName)")
+	f.fs.StringVar(&f.user, "user", "", "the remote `user` (User)")
+	f.fs.IntVar(&f.port, "port", 0, "the SSH `port` (Port)")
+	f.fs.Var(&f.identities, "i", "an identity `file` (IdentityFile); repeat for more")
+	f.fs.StringVar(&f.jump, "jump", "", "jump `host`s, comma-separated (ProxyJump)")
+	f.fs.Var(&f.options, "o", `any other ssh_config `+"`option`"+`, as "Keyword value"; repeat for more`)
+	f.fs.StringVar(&f.group, "group", "", "put the host in this `group` (made if new)")
+	f.fs.StringVar(&f.container, "container", "", "a Docker `container` to open after logging in")
+	agentHelp := "point ssh at the ferrybox agent for this host (IdentityAgent)"
+	if edit {
+		f.fs.Var(&f.unset, "unset", "remove an ssh_config `keyword` from the host; repeat for more")
+		agentHelp += "; -agent=false removes it"
+	}
+	f.fs.BoolVar(&f.agent, "agent", true, agentHelp)
+	return f
+}
+
+// changes turns the flags that were given into Options to set and
+// keywords to unset, and reports whether the metadata flags were given.
+func (f *hostFlags) changes() (set []sshm.Option, unset []string, meta bool, err error) {
+	given := map[string]bool{}
+	f.fs.Visit(func(fl *flag.Flag) { given[fl.Name] = true })
+	add := func(kw string, args ...string) { set = append(set, sshm.Option{Keyword: kw, Args: args}) }
+	if given["hostname"] {
+		add("HostName", f.hostname)
+	}
+	if given["user"] {
+		add("User", f.user)
+	}
+	if given["port"] {
+		if f.port < 1 || f.port > 65535 {
+			return nil, nil, false, fmt.Errorf("-port %d: use 1 to 65535", f.port)
+		}
+		add("Port", strconv.Itoa(f.port))
+	}
+	for _, i := range f.identities {
+		add("IdentityFile", i)
+	}
+	if given["jump"] {
+		add("ProxyJump", f.jump)
+	}
+	for _, s := range f.options {
+		o, err := sshm.ParseOption(s)
+		if err != nil {
+			return nil, nil, false, err
+		}
+		set = append(set, o)
+	}
+	unset = append(unset, f.unset...)
+	if given["agent"] && !f.agent {
+		unset = append(unset, "IdentityAgent")
+	}
+	return set, unset, given["group"] || given["container"], nil
+}
+
+func (f *hostFlags) agentWanted() bool {
+	given := false
+	f.fs.Visit(func(fl *flag.Flag) { given = given || fl.Name == "agent" })
+	return f.agent && given
+}
+
+// agentOption is the IdentityAgent line for the workspace's agent.
+func agentOption() (sshm.Option, error) {
+	ws, err := daemon.ResolveWorkspace(hostsWorkspace)
+	if err != nil {
+		return sshm.Option{}, err
+	}
+	return sshm.AgentOption(ws.AgentSocketPath())
+}
+
+func saveMeta(ctx context.Context, name string, f *hostFlags) error {
+	meta, closeFn, err := openMeta(ctx, true)
+	if err != nil {
+		return err
+	}
+	defer closeFn()
+	m, err := meta.Get(ctx, name)
+	if err != nil {
+		return err
+	}
+	f.fs.Visit(func(fl *flag.Flag) {
+		switch fl.Name {
+		case "group":
+			m.Group = f.group
+		case "container":
+			m.Container = f.container
+		}
+	})
+	return meta.Put(ctx, m)
+}
+
+func hostsAdd(args []string, stdout, stderr io.Writer) int {
+	f := newHostFlags("add", stderr, false)
+	hostsUsage(f.fs, stderr, "add name [-hostname address] [-user user] [-port n] [-i file]... [-jump hosts] [-o 'Keyword value']... [-group g] [-container c] [-agent=false]")
+	pos, code, ok := parseAnyOrder(f.fs, args)
+	if !ok {
+		return code
+	}
+	if len(pos) != 1 {
+		f.fs.Usage()
+		return exitUsage
+	}
+	name := pos[0]
+	set, _, meta, err := f.changes()
+	if err != nil {
+		return hostsFail(stderr, "add", err)
+	}
+	if f.agent {
+		o, err := agentOption()
+		if err != nil {
+			return hostsFail(stderr, "add", err)
+		}
+		set = append(set, o)
+	}
+	c, err := loadSSH()
+	if err != nil {
+		return hostsFail(stderr, "add", err)
+	}
+	for _, h := range c.Hosts(sshm.LocalUser()) {
+		if h.Name != name {
+			continue
+		}
+		if h.Source == sshm.FromFerrybox {
+			return hostsFail(stderr, "add", fmt.Errorf("ferrybox already has a host named %s; change it with: ferrybox hosts edit %s", name, name))
+		}
+		return hostsFail(stderr, "add", fmt.Errorf("%s is already in your config (%s:%d); to manage it in ferrybox run: ferrybox hosts move %s", name, h.File, h.Line, name))
+	}
+	nf, err := c.Ferrybox.SetHost(name, set, nil)
+	if err != nil {
+		return hostsFail(stderr, "add", err)
+	}
+	if err := c.SaveFerrybox(nf); err != nil {
+		return hostsFail(stderr, "add", err)
+	}
+	if meta {
+		if err := saveMeta(context.Background(), name, f); err != nil {
+			return hostsFail(stderr, "add", fmt.Errorf("the host was added, but not its group or container: %w", err))
+		}
+	}
+	fmt.Fprintf(stdout, "Added %s to %s\n", name, c.Paths.FerryboxConfig())
+	if !c.Link().Linked {
+		fmt.Fprintln(stderr, `Plain ssh will see it once you run "ferrybox hosts link".`)
+	}
+	return exitOK
+}
+
+func hostsEdit(args []string, stdout, stderr io.Writer) int {
+	f := newHostFlags("edit", stderr, true)
+	hostsUsage(f.fs, stderr, "edit name [-hostname address] [-user user] [-port n] [-i file]... [-jump hosts] [-o 'Keyword value']... [-unset Keyword]... [-group g] [-container c] [-agent[=false]]")
+	pos, code, ok := parseAnyOrder(f.fs, args)
+	if !ok {
+		return code
+	}
+	if len(pos) != 1 {
+		f.fs.Usage()
+		return exitUsage
+	}
+	name := pos[0]
+	set, unset, meta, err := f.changes()
+	if err != nil {
+		return hostsFail(stderr, "edit", err)
+	}
+	if f.agentWanted() {
+		o, err := agentOption()
+		if err != nil {
+			return hostsFail(stderr, "edit", err)
+		}
+		set = append(set, o)
+	}
+	if len(set) == 0 && len(unset) == 0 && !meta {
+		return hostsFail(stderr, "edit", errors.New("nothing to change; see ferrybox hosts edit -h"))
+	}
+	c, err := loadSSH()
+	if err != nil {
+		return hostsFail(stderr, "edit", err)
+	}
+	h, found := c.Host(name, sshm.LocalUser())
+	if !found {
+		return hostsFail(stderr, "edit", fmt.Errorf("no host named %q (names are case-sensitive)", name))
+	}
+	if len(set) > 0 || len(unset) > 0 {
+		if h.Source != sshm.FromFerrybox {
+			return hostsFail(stderr, "edit", fmt.Errorf("%s is in your config (%s:%d), which ferrybox does not edit; move it into ferrybox first with: ferrybox hosts move %s", name, h.File, h.Line, name))
+		}
+		nf, err := c.Ferrybox.SetHost(name, set, unset)
+		if err != nil {
+			return hostsFail(stderr, "edit", err)
+		}
+		if err := c.SaveFerrybox(nf); err != nil {
+			return hostsFail(stderr, "edit", err)
+		}
+	}
+	if meta {
+		if err := saveMeta(context.Background(), name, f); err != nil {
+			return hostsFail(stderr, "edit", err)
+		}
+	}
+	fmt.Fprintf(stdout, "Updated %s\n", name)
+	return exitOK
+}
+
+func hostsRemove(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("hosts rm", stderr)
+	yes := fs.Bool("y", false, "do not ask for confirmation")
+	hostsUsage(fs, stderr, "rm [-y] name...")
+	names, code, ok := parseAnyOrder(fs, args)
+	if !ok {
+		return code
+	}
+	if len(names) == 0 {
+		fs.Usage()
+		return exitUsage
+	}
+	c, err := loadSSH()
+	if err != nil {
+		return hostsFail(stderr, "rm", err)
+	}
+	nf := c.Ferrybox
+	for _, name := range names {
+		if h, found := c.Host(name, sshm.LocalUser()); found && h.Source != sshm.FromFerrybox {
+			return hostsFail(stderr, "rm", fmt.Errorf("%s is in your config (%s:%d), which ferrybox does not edit; remove it there", name, h.File, h.Line))
+		}
+		if nf, err = nf.RemoveHost(name); err != nil {
+			return hostsFail(stderr, "rm", err)
+		}
+	}
+	if !*yes {
+		if !confirm(stderr, fmt.Sprintf("Remove %s from %s?", strings.Join(names, ", "), c.Paths.FerryboxConfig())) {
+			fmt.Fprintln(stderr, "Nothing removed.")
+			return exitError
+		}
+	}
+	if err := c.SaveFerrybox(nf); err != nil {
+		return hostsFail(stderr, "rm", err)
+	}
+	ctx := context.Background()
+	if meta, closeFn, err := openMeta(ctx, false); err == nil && meta != nil {
+		for _, name := range names {
+			meta.Delete(ctx, name)
+		}
+		closeFn()
+	}
+	fmt.Fprintf(stdout, "Removed %s\n", strings.Join(names, ", "))
+	return exitOK
+}
+
+func hostsMove(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("hosts move", stderr)
+	yes := fs.Bool("y", false, "do not ask for confirmation")
+	hostsUsage(fs, stderr, "move [-y] name")
+	pos, code, ok := parseAnyOrder(fs, args)
+	if !ok {
+		return code
+	}
+	if len(pos) != 1 {
+		fs.Usage()
+		return exitUsage
+	}
+	c, err := loadSSH()
+	if err != nil {
+		return hostsFail(stderr, "move", err)
+	}
+	plan, err := c.PlanMove(pos[0], sshm.LocalUser())
+	if err != nil {
+		return hostsFail(stderr, "move", err)
+	}
+	if !*yes {
+		fmt.Fprintf(stderr, "Move %s into ferrybox's file:\n", plan.Name)
+		fmt.Fprintf(stderr, "  copy its Host block to %s\n", c.Paths.FerryboxConfig())
+		fmt.Fprintf(stderr, "  comment out lines %d-%d of %s (a backup is made first)\n", plan.Header, plan.End, plan.File)
+		if len(plan.Changes) > 0 {
+			fmt.Fprintln(stderr, "ferrybox's file is read before yours, so ssh would then resolve these differently:")
+			for _, ch := range plan.Changes {
+				fmt.Fprintln(stderr, "  "+ch)
+			}
+		}
+		if !confirm(stderr, "Move it?") {
+			fmt.Fprintln(stderr, "Nothing changed.")
+			return exitError
+		}
+	}
+	backup, err := c.Move(plan, hostsNow())
+	if err != nil {
+		return hostsFail(stderr, "move", err)
+	}
+	fmt.Fprintf(stdout, "Moved %s into %s\n", plan.Name, c.Paths.FerryboxConfig())
+	fmt.Fprintf(stdout, "Backup of %s: %s\n", plan.File, backup)
+	return exitOK
+}
+
+func hostsLink(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("hosts link", stderr)
+	yes := fs.Bool("y", false, "do not ask for confirmation")
+	hostsUsage(fs, stderr, "link [-y]")
+	if code, ok := parse(fs, args); !ok {
+		return code
+	}
+	if fs.NArg() > 0 {
+		fs.Usage()
+		return exitUsage
+	}
+	c, err := loadSSH()
+	if err != nil {
+		return hostsFail(stderr, "link", err)
+	}
+	if st := c.Link(); st.Linked && st.Problem == "" {
+		fmt.Fprintf(stdout, "Already linked: %s:%d Includes ferrybox's file.\n", st.File, st.Line)
+		return exitOK
+	}
+	if !*yes {
+		fmt.Fprintf(stderr, "Add this line at the top of %s, so plain ssh sees ferrybox's hosts:\n  %s\n", c.Paths.UserConfig(), sshm.IncludeLine)
+		fmt.Fprintln(stderr, `A backup of the file is made first; "ferrybox hosts unlink" takes the line out again.`)
+		if !confirm(stderr, "Add it?") {
+			fmt.Fprintln(stderr, "Nothing changed.")
+			return exitError
+		}
+	}
+	backup, err := c.AddInclude(hostsNow())
+	if err != nil {
+		return hostsFail(stderr, "link", err)
+	}
+	fmt.Fprintf(stdout, "Linked: %s now Includes %s\n", c.Paths.UserConfig(), c.Paths.FerryboxConfig())
+	if backup != "" {
+		fmt.Fprintf(stdout, "Backup: %s\n", backup)
+	}
+	return exitOK
+}
+
+func hostsUnlink(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("hosts unlink", stderr)
+	yes := fs.Bool("y", false, "do not ask for confirmation")
+	hostsUsage(fs, stderr, "unlink [-y]")
+	if code, ok := parse(fs, args); !ok {
+		return code
+	}
+	if fs.NArg() > 0 {
+		fs.Usage()
+		return exitUsage
+	}
+	c, err := loadSSH()
+	if err != nil {
+		return hostsFail(stderr, "unlink", err)
+	}
+	if !c.Link().Linked {
+		fmt.Fprintln(stdout, "Not linked: nothing to remove.")
+		return exitOK
+	}
+	if !*yes {
+		fmt.Fprintf(stderr, "Remove %q from %s? Plain ssh will stop seeing ferrybox's hosts; ferrybox's file stays.\n", sshm.IncludeLine, c.Paths.UserConfig())
+		if !confirm(stderr, "Remove it?") {
+			fmt.Fprintln(stderr, "Nothing changed.")
+			return exitError
+		}
+	}
+	backup, err := c.RemoveInclude(hostsNow())
+	if err != nil {
+		return hostsFail(stderr, "unlink", err)
+	}
+	fmt.Fprintf(stdout, "Unlinked. Backup: %s\n", backup)
+	return exitOK
+}
+
+func hostsGroups(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("hosts groups", stderr)
+	asJSON := fs.Bool("json", false, "print JSON (ls)")
+	hostsUsage(fs, stderr, "groups [ls [-json] | add name | rename old new | rm name]")
+	pos, code, ok := parseAnyOrder(fs, args)
+	if !ok {
+		return code
+	}
+	sub := "ls"
+	if len(pos) > 0 {
+		sub, pos = pos[0], pos[1:]
+	}
+	want := map[string]int{"ls": 0, "add": 1, "rm": 1, "rename": 2}
+	n, known := want[sub]
+	if !known || len(pos) != n {
+		fs.Usage()
+		return exitUsage
+	}
+	ctx := context.Background()
+	meta, closeFn, err := openMeta(ctx, sub != "ls")
+	if err != nil {
+		return hostsFail(stderr, "groups", err)
+	}
+	defer closeFn()
+	switch sub {
+	case "ls":
+		groups := []sshm.Group{}
+		if meta != nil {
+			if groups, err = meta.Groups(ctx); err != nil {
+				return hostsFail(stderr, "groups", err)
+			}
+		}
+		if *asJSON {
+			return printJSON(stdout, stderr, groups)
+		}
+		if len(groups) == 0 {
+			fmt.Fprintln(stderr, "No groups yet. Make one with: ferrybox hosts groups add <name>, or ferrybox hosts edit <host> -group <name>")
+			return exitOK
+		}
+		tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(tw, "GROUP\tHOSTS")
+		for _, g := range groups {
+			fmt.Fprintf(tw, "%s\t%d\n", g.Name, g.Hosts)
+		}
+		tw.Flush()
+		return exitOK
+	case "add":
+		err = meta.AddGroup(ctx, pos[0])
+	case "rm":
+		err = meta.RemoveGroup(ctx, pos[0])
+	case "rename":
+		err = meta.RenameGroup(ctx, pos[0], pos[1])
+	}
+	if err != nil {
+		return hostsFail(stderr, "groups "+sub, err)
+	}
+	return exitOK
+}

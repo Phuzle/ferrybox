@@ -10,6 +10,7 @@ import (
 
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	keysagent "github.com/Phuzle/ferrybox/internal/keys/agent"
+	"github.com/Phuzle/ferrybox/internal/sshm"
 	syncapi "github.com/Phuzle/ferrybox/internal/sync/api"
 )
 
@@ -31,7 +32,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		return exitError
 	}
 	opts := daemon.Options{Workspace: ws, HTTPAddr: *httpAddr, Version: version, Commit: commit,
-		Services: []daemon.Service{&keysagent.Service{}, &syncapi.Service{}}}
+		Services: []daemon.Service{&keysagent.Service{}, &syncapi.Service{}, &sshm.Watcher{}}}
 	if !*quiet {
 		opts.Stderr = stderr
 	}

@@ -43,7 +43,7 @@ var commands = []command{
 	{"agent", "print the lines that point ssh at the ferrybox agent", runAgent},
 	{"tenants", "add and list the apps that push backups, and their tokens", runTenants},
 	{"ssh", "connect to a host through the ferrybox agent", stub("ssh")},
-	{"hosts", "list and edit SSH hosts", stub("hosts")},
+	{"hosts", "list and edit SSH hosts", runHosts},
 	{"version", "print the version", runVersion},
 }
 
