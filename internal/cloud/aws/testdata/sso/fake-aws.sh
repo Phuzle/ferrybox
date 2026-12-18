@@ -2,8 +2,9 @@
 # A fake aws CLI for tests: sso login, list-accounts, list-account-roles,
 # answering from the recorded JSON next to it, and sts get-caller-identity
 # as the file $FAKE_STS says: ok (or no file), expired, fail, or
-# "refresh <time>" (renews the cached token to expire then). The token
-# must come on stdin, never in arguments.
+# "refresh <time>" (renews the cached token to expire then); with
+# $FAKE_STS_GATE set, it first waits for that file. The token must come on
+# stdin, never in arguments.
 echo "$*" >> "$FAKE_LOG"
 for a in "$@"; do
 	case "$a" in *"$FAKE_TOKEN"*) echo "token in argv" >&2; exit 99 ;; esac
@@ -41,6 +42,9 @@ case "$1 $2" in
 	;;
 "sts get-caller-identity")
 	[ "$3" = --profile ] || { echo "bad args: $*" >&2; exit 2; }
+	if [ -n "$FAKE_STS_GATE" ]; then
+		while [ ! -f "$FAKE_STS_GATE" ]; do sleep 0.05; done
+	fi
 	mode=ok
 	[ -n "$FAKE_STS" ] && [ -f "$FAKE_STS" ] && mode=$(cat "$FAKE_STS")
 	case "$mode" in

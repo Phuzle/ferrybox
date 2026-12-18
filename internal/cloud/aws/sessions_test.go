@@ -231,6 +231,67 @@ func TestSessionsStatus(t *testing.T) {
 	}
 }
 
+// Refreshes at once share one aws run per profile; when the one asking
+// gives up, a waiting one asks again.
+func TestSessionsRefreshTogether(t *testing.T) {
+	p := sessionsHome(t)
+	cli, log := fakeAWS(t, p)
+	t.Setenv("FAKE_STS", filepath.Join(t.TempDir(), "sts"))
+	gate := filepath.Join(t.TempDir(), "gate")
+	t.Setenv("FAKE_STS_GATE", gate)
+	t0 := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	clk := &clock{now: t0}
+	writeToken(t, p, "corp", fakeToken(), t0.Add(time.Hour).Format(time.RFC3339))
+	s := &Sessions{Paths: p, AWSPath: cli.Path, Now: clk.Now}
+	waitCalls := func(n int) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); stsCalls(t, log) < n; {
+			if time.Now().After(deadline) {
+				t.Fatalf("waiting for %d aws calls: %d", n, stsCalls(t, log))
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+
+	var wg sync.WaitGroup
+	results := make([]Status, 5)
+	for i := range results {
+		wg.Go(func() { results[i], _ = s.Status(context.Background(), "dev", Refresh) })
+	}
+	waitCalls(1)
+	time.Sleep(300 * time.Millisecond) // the others are waiting, not running aws
+	os.WriteFile(gate, nil, 0o600)
+	wg.Wait()
+	if n := stsCalls(t, log); n != 1 {
+		t.Errorf("5 refreshes at once: %d aws calls", n)
+	}
+	for _, st := range results {
+		if len(st.Profiles) != 1 || !st.Profiles[0].Healthy {
+			t.Errorf("shared answer: %+v", st.Profiles)
+		}
+	}
+
+	// The first asker is cancelled: the one waiting runs aws itself.
+	os.Remove(gate)
+	clk.set(t0.Add(time.Minute))
+	ctx, cancel := context.WithCancel(context.Background())
+	first := make(chan error, 1)
+	go func() { _, err := s.Status(ctx, "dev", Refresh); first <- err }()
+	waitCalls(2)
+	second := make(chan Status, 1)
+	go func() { st, _ := s.Status(context.Background(), "dev", Refresh); second <- st }()
+	time.Sleep(100 * time.Millisecond)
+	cancel()
+	if err := <-first; !errors.Is(err, context.Canceled) {
+		t.Errorf("cancelled: %v", err)
+	}
+	waitCalls(3)
+	os.WriteFile(gate, nil, 0o600)
+	if st := <-second; len(st.Profiles) != 1 || !st.Profiles[0].Healthy {
+		t.Errorf("after the first gave up: %+v", st.Profiles)
+	}
+}
+
 // poster records events and dismissals.
 type poster struct {
 	mu        sync.Mutex

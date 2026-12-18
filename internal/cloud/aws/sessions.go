@@ -62,6 +62,14 @@ type whoami struct {
 	at  time.Time
 }
 
+// flight is a whoami being asked: others asking about the same profile
+// meanwhile wait for its answer instead of running aws again.
+type flight struct {
+	done chan struct{}
+	w    whoami
+	ok   bool // false: the one asking was cancelled
+}
+
 // tracked is what the expiry check remembers about one SSO token.
 type tracked struct {
 	valid     bool
@@ -93,6 +101,7 @@ type Sessions struct {
 
 	mu      sync.Mutex
 	who     map[string]whoami
+	flights map[string]*flight
 	tokens  map[string]*tracked
 	log     *slog.Logger
 	ctx     context.Context
@@ -120,6 +129,7 @@ func (s *Sessions) defaults() {
 			s.log = slog.New(slog.DiscardHandler)
 		}
 		s.who = map[string]whoami{}
+		s.flights = map[string]*flight{}
 		s.tokens = map[string]*tracked{}
 	})
 }
@@ -182,32 +192,59 @@ const (
 
 // identity is profile's whoami: the cached answer while younger than
 // WhoAmITTL (or, with Refresh, than RecheckAfter), else a new one. With
-// Cached, ok is false when there is no answer yet.
+// Cached, ok is false when there is no answer yet. One aws runs per profile
+// at a time: two refreshes at once share its answer (two aws renewing one
+// SSO token together could race on its refresh token).
 func (s *Sessions) identity(ctx context.Context, profile string, mode checkMode) (whoami, bool) {
 	s.defaults()
-	now := s.Now()
-	s.mu.Lock()
-	w, ok := s.who[profile]
-	s.mu.Unlock()
 	if mode == Cached {
+		s.mu.Lock()
+		w, ok := s.who[profile]
+		s.mu.Unlock()
 		return w, ok
 	}
 	fresh := s.WhoAmITTL
 	if mode == Refresh {
 		fresh = s.RecheckAfter
 	}
-	if ok && now.Sub(w.at) < fresh {
-		return w, true
+	for {
+		now := s.Now()
+		s.mu.Lock()
+		if w, ok := s.who[profile]; ok && now.Sub(w.at) < fresh {
+			s.mu.Unlock()
+			return w, true
+		}
+		if f := s.flights[profile]; f != nil {
+			s.mu.Unlock()
+			select {
+			case <-f.done:
+			case <-ctx.Done():
+				return whoami{err: ctx.Err(), at: now}, true
+			}
+			if f.ok {
+				return f.w, true
+			}
+			continue // the one asking gave up: ask again
+		}
+		f := &flight{done: make(chan struct{})}
+		s.flights[profile] = f
+		s.mu.Unlock()
+
+		id, err := s.cli().WhoAmI(ctx, profile)
+		at := s.Now()
+		s.mu.Lock()
+		delete(s.flights, profile)
+		if ctx.Err() == nil {
+			f.w, f.ok = whoami{id: id, err: err, at: at}, true
+			s.who[profile] = f.w
+		}
+		s.mu.Unlock()
+		close(f.done)
+		if !f.ok {
+			return whoami{err: ctx.Err(), at: now}, true
+		}
+		return f.w, true
 	}
-	id, err := s.cli().WhoAmI(ctx, profile)
-	if ctx.Err() != nil {
-		return whoami{err: ctx.Err(), at: now}, true
-	}
-	w = whoami{id: id, err: err, at: s.Now()}
-	s.mu.Lock()
-	s.who[profile] = w
-	s.mu.Unlock()
-	return w, true
 }
 
 // Status checks the profiles (all, or only the one named) and reports
