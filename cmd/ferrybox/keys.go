@@ -33,6 +33,8 @@ var keysCommands = []command{
 	{"pub", "print a key's public key (an authorized_keys line)", keysPub},
 	{"export", "write a key's private key out (asks first)", keysExport},
 	{"rm", "remove keys from ferrybox (asks first)", keysRemove},
+	{"install", "add a key to a server's authorized_keys over ssh", keysInstall},
+	{"uninstall", "remove a key from a server's authorized_keys over ssh", keysUninstall},
 }
 
 // Seams for tests: where prompts are read from, how passphrases are read
@@ -83,7 +85,7 @@ func runKeys(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "Commands:")
 		for _, c := range keysCommands {
-			fmt.Fprintf(w, "  %-7s  %s\n", c.name, c.summary)
+			fmt.Fprintf(w, "  %-9s  %s\n", c.name, c.summary)
 		}
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "  -workspace dir  the workspace (default $"+daemon.WorkspaceEnv+", else "+daemon.DefaultWorkspace+")")
