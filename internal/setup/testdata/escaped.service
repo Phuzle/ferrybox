@@ -1,0 +1,16 @@
+[Unit]
+Description=ferrybox: keys, SSH hosts and backups
+Documentation=https://github.com/Phuzle/ferrybox
+
+[Service]
+Type=exec
+ExecStart="/opt/my tools/ferrybox" "serve" "-workspace" "/Users/sam/odd & \"dir\" 100%%$$HOME\\x" "-quiet"
+WorkingDirectory=/Users/sam/odd & "dir" 100%%$HOME\x
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=20
+StandardOutput=append:/Users/sam/odd & "dir" 100%%$HOME\x/logs/service.log
+StandardError=append:/Users/sam/odd & "dir" 100%%$HOME\x/logs/service.log
+
+[Install]
+WantedBy=default.target

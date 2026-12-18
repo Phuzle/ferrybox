@@ -36,9 +36,9 @@ type command struct {
 // commands lists the subcommands in the order help shows them.
 var commands = []command{
 	{"serve", "run the daemon in the foreground", runServe},
-	{"setup", "set up the workspace, service and local HTTPS", stub("setup")},
+	{"setup", "set up the workspace, service and local HTTPS", runSetup},
 	{"status", "show what the daemon is doing", runStatus},
-	{"doctor", "check this machine and explain what is wrong", stub("doctor")},
+	{"doctor", "check this machine and explain what is wrong", runDoctor},
 	{"keys", "generate, import, list and install SSH keys", runKeys},
 	{"ssh", "connect to a host through the ferrybox agent", stub("ssh")},
 	{"hosts", "list and edit SSH hosts", stub("hosts")},

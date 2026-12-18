@@ -1,0 +1,16 @@
+[Unit]
+Description=ferrybox: keys, SSH hosts and backups
+Documentation=https://github.com/Phuzle/ferrybox
+
+[Service]
+Type=exec
+ExecStart="/opt/homebrew/bin/ferrybox" "serve" "-workspace" "/home/sam/ferrybox" "-quiet"
+WorkingDirectory=/home/sam/ferrybox
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=20
+StandardOutput=append:/home/sam/ferrybox/logs/service.log
+StandardError=append:/home/sam/ferrybox/logs/service.log
+
+[Install]
+WantedBy=default.target

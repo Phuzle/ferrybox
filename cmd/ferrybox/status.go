@@ -13,6 +13,7 @@ import (
 
 	"github.com/Phuzle/ferrybox/internal/api"
 	"github.com/Phuzle/ferrybox/internal/daemon"
+	"github.com/Phuzle/ferrybox/internal/setup"
 )
 
 func runStatus(args []string, stdout, stderr io.Writer) int {
@@ -34,8 +35,14 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	st, err := api.NewSocketClient(ws.SocketPath()).Status(ctx)
+	svc, svcErr := serviceState(ctx, ws)
 	if errors.Is(err, api.ErrNotRunning) {
-		fmt.Fprintf(stderr, "ferrybox is not running (workspace %s).\nStart it with: ferrybox serve\n", ws.Dir)
+		fmt.Fprintf(stderr, "ferrybox is not running (workspace %s).\n", ws.Dir)
+		if svc != nil && svc.Loaded {
+			fmt.Fprintf(stderr, "Its %s service %s is %s; see %s and run: ferrybox doctor\n", svc.Manager, svc.Name, svc.Summary(), ws.LogPath())
+		} else {
+			fmt.Fprintln(stderr, "Start it with: ferrybox setup --service-only (background service) or ferrybox serve (this terminal)")
+		}
 		return exitError
 	}
 	if err != nil {
@@ -45,7 +52,10 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 	if *asJSON {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
-		enc.Encode(st)
+		enc.Encode(struct {
+			api.Status
+			Service *setup.State `json:"service,omitempty"`
+		}{st, svc})
 		return exitOK
 	}
 	fmt.Fprintf(stdout, "ferrybox %s is running (pid %d, up %s)\n", st.Version, st.PID, time.Duration(st.UptimeSeconds)*time.Second)
@@ -57,5 +67,11 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 		schema = append(schema, fmt.Sprintf("%s %d", d, st.Schema[d]))
 	}
 	fmt.Fprintf(stdout, "  database   %s\n", strings.Join(schema, ", "))
+	switch {
+	case svcErr != nil:
+		fmt.Fprintf(stdout, "  service    unknown (%v)\n", svcErr)
+	case svc != nil:
+		fmt.Fprintf(stdout, "  service    %s %s: %s\n", svc.Manager, svc.Name, svc.Summary())
+	}
 	return exitOK
 }

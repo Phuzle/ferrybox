@@ -1,0 +1,116 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"time"
+
+	"github.com/Phuzle/ferrybox/internal/api"
+	"github.com/Phuzle/ferrybox/internal/daemon"
+	"github.com/Phuzle/ferrybox/internal/setup"
+)
+
+// A doctor check reports one line: ok, warn (works, but look) or fail.
+type checkResult struct {
+	level string // "ok", "warn", "fail"
+	what  string
+	fix   string // what to run or do; empty when nothing
+}
+
+func runDoctor(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("doctor", stderr)
+	wsFlag := fs.String("workspace", "", "workspace folder (default $"+daemon.WorkspaceEnv+", else "+daemon.DefaultWorkspace+")")
+	if code, ok := parse(fs, args); !ok {
+		return code
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(stderr, "ferrybox doctor: unexpected argument %q\n", fs.Arg(0))
+		return exitUsage
+	}
+	ws, err := daemon.ResolveWorkspace(*wsFlag)
+	if err != nil {
+		fmt.Fprintf(stderr, "ferrybox doctor: %v\n", err)
+		return exitError
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	var results []checkResult
+	add := func(level, what, fix string) { results = append(results, checkResult{level, what, fix}) }
+
+	// Workspace. Doctor only reads: it creates nothing.
+	switch fi, err := os.Stat(ws.Dir); {
+	case errors.Is(err, os.ErrNotExist):
+		add("fail", "workspace "+ws.Dir+" does not exist", "ferrybox setup --service-only")
+	case err != nil:
+		add("fail", "workspace "+ws.Dir+": "+err.Error(), "")
+	case !fi.IsDir():
+		add("fail", "workspace "+ws.Dir+" is not a folder", "")
+	case fi.Mode().Perm()&0o077 != 0:
+		add("warn", fmt.Sprintf("workspace %s can be read by other users (mode %o)", ws.Dir, fi.Mode().Perm()), "chmod 700 "+ws.Dir)
+	default:
+		add("ok", "workspace "+ws.Dir, "")
+	}
+	if _, err := os.Stat(ws.ConfigPath()); err == nil {
+		if _, err := daemon.LoadConfig(ws.ConfigPath()); err != nil {
+			add("fail", err.Error(), "fix "+ws.ConfigPath())
+		} else {
+			add("ok", "config "+ws.ConfigPath(), "")
+		}
+	}
+
+	// Daemon.
+	running := false
+	if st, err := api.NewSocketClient(ws.SocketPath()).Status(ctx); err == nil {
+		running = true
+		add("ok", fmt.Sprintf("daemon %s running (pid %d), dashboard http://%s", st.Version, st.PID, st.HTTPAddr), "")
+	} else if errors.Is(err, api.ErrNotRunning) {
+		add("fail", "daemon is not running", "ferrybox setup --service-only")
+	} else {
+		add("fail", "daemon: "+err.Error(), "see "+ws.LogPath())
+	}
+
+	// Service.
+	svc, err := serviceState(ctx, ws)
+	switch {
+	case err != nil:
+		add("warn", "service: "+err.Error(), "")
+	case svc == nil:
+		add("warn", "no background service on this OS; run ferrybox serve yourself", "")
+	case !svc.Installed || !svc.Loaded:
+		level := "fail"
+		if running {
+			level = "warn" // running by hand is fine, but it won't survive a reboot
+		}
+		add(level, fmt.Sprintf("%s service %s: %s", svc.Manager, svc.Name, svc.Summary()), "ferrybox setup --service-only")
+	case !svc.Running:
+		add("fail", fmt.Sprintf("%s service %s: %s", svc.Manager, svc.Name, svc.Summary()), "see "+ws.LogPath()+" and "+ws.Dir+"/logs/service.log")
+	case !svc.UpToDate:
+		add("warn", fmt.Sprintf("%s service %s runs a different binary or workspace than this ferrybox", svc.Manager, svc.Name), "ferrybox setup --service-only")
+	default:
+		add("ok", fmt.Sprintf("%s service %s: %s", svc.Manager, svc.Name, svc.Summary()), "")
+	}
+	if svc != nil && svc.Installed && serviceOS == "linux" {
+		if u := os.Getenv("USER"); u != "" {
+			if on, err := setup.Linger(ctx, serviceRunner, u); err == nil && !on {
+				add("warn", "user services stop when "+u+" logs out", setup.LingerHint(u))
+			}
+		}
+	}
+
+	failed := false
+	for _, r := range results {
+		fmt.Fprintf(stdout, "%-4s  %s\n", r.level, r.what)
+		if r.fix != "" {
+			fmt.Fprintf(stdout, "      → %s\n", r.fix)
+		}
+		failed = failed || r.level == "fail"
+	}
+	if failed {
+		return exitError
+	}
+	return exitOK
+}

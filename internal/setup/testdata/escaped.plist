@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>dev.phuzle.ferrybox</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/opt/my tools/ferrybox</string>
+		<string>serve</string>
+		<string>-workspace</string>
+		<string>/Users/sam/odd &amp; &#34;dir&#34; 100%$HOME\x</string>
+		<string>-quiet</string>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>/Users/sam/odd &amp; &#34;dir&#34; 100%$HOME\x</string>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>ThrottleInterval</key>
+	<integer>10</integer>
+	<key>ExitTimeOut</key>
+	<integer>20</integer>
+	<key>StandardOutPath</key>
+	<string>/Users/sam/odd &amp; &#34;dir&#34; 100%$HOME\x/logs/service.log</string>
+	<key>StandardErrorPath</key>
+	<string>/Users/sam/odd &amp; &#34;dir&#34; 100%$HOME\x/logs/service.log</string>
+</dict>
+</plist>
