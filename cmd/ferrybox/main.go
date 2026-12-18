@@ -39,7 +39,7 @@ var commands = []command{
 	{"setup", "set up the workspace, service and local HTTPS", stub("setup")},
 	{"status", "show what the daemon is doing", runStatus},
 	{"doctor", "check this machine and explain what is wrong", stub("doctor")},
-	{"keys", "generate, import, list and install SSH keys", stub("keys")},
+	{"keys", "generate, import, list and install SSH keys", runKeys},
 	{"ssh", "connect to a host through the ferrybox agent", stub("ssh")},
 	{"hosts", "list and edit SSH hosts", stub("hosts")},
 	{"version", "print the version", runVersion},
