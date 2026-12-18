@@ -190,6 +190,9 @@ func forwardsList(args []string, stdout, stderr io.Writer) int {
 			return err
 		}
 		for _, f := range list {
+			if f.State == sshm.StateWaiting {
+				fmt.Fprintf(stdout, "\nForward %d waits for you: ssh asked a question. Answer it with \"ferrybox prompts\".\n", f.ID)
+			}
 			if f.Warning != "" {
 				fmt.Fprintf(stdout, "\nwarning: forward %d: %s\n", f.ID, f.Warning)
 			}

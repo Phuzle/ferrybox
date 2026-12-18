@@ -20,11 +20,14 @@ import (
 
 // Forward states, as ForwardStatus.State shows them.
 const (
-	StateOff        = "off"         // switched off
-	StateStarting   = "starting"    // ssh is running, not yet logged in
-	StateConnected  = "connected"   // logged in; the forward is up
-	StateRetrying   = "retrying"    // ssh ended; waiting to start it again
-	StatePortInUse  = "port-in-use" // another program has the local port; checked again with backoff
+	StateOff       = "off"         // switched off
+	StateStarting  = "starting"    // ssh is running, not yet logged in
+	StateConnected = "connected"   // logged in; the forward is up
+	StateRetrying  = "retrying"    // ssh ended; waiting to start it again
+	StatePortInUse = "port-in-use" // another program has the local port; checked again with backoff
+	// StateWaiting: ssh waits on a question held for the user (a password,
+	// a new host key): `ferrybox prompts` answers it.
+	StateWaiting    = "waiting-for-you"
 	StateNotRunning = "not-running" // the daemon is not running (CLI only)
 )
 
@@ -535,6 +538,9 @@ func (r *runner) loop(parent context.Context, s *Forwards) {
 	}
 }
 
+// askPoll is how often a starting forward checks for a held askpass question.
+var askPoll = 250 * time.Millisecond
+
 // sshArgs are the arguments of the ssh that runs f, for an ssh that knows
 // ForkAfterAuthentication (OpenSSH 8.7 and later).
 func (s *Forwards) sshArgs(f Forward) []string { return s.sshArgsFor(f, true) }
@@ -732,6 +738,17 @@ func (r *runner) runOnce(ctx context.Context, s *Forwards, log *slog.Logger) (co
 	}
 	grace := time.NewTimer(s.ConnectGrace)
 	defer grace.Stop()
+	// With askpass, ssh may sit on a question for the user, so only
+	// "Authenticated to" means connected: the grace period only gives the
+	// login slot back. While a question is held the forward shows
+	// waiting-for-you, and its slot goes to the next login.
+	var askTick <-chan time.Time
+	if ask != nil {
+		t := time.NewTicker(askPoll)
+		defer t.Stop()
+		askTick = t.C
+	}
+	waiting := false
 	for {
 		select {
 		case err = <-waitc:
@@ -739,7 +756,30 @@ func (r *runner) runOnce(ctx context.Context, s *Forwards, log *slog.Logger) (co
 				signalGroup(pid, sigTerm)
 			}
 		case <-grace.C:
-			markConnected()
+			if ask == nil {
+				markConnected()
+			} else {
+				release()
+			}
+			continue
+		case <-askTick:
+			mu.Lock()
+			up := !connectedAt.IsZero()
+			mu.Unlock()
+			if w := ask.Waiting(); !up && w != waiting {
+				waiting = w
+				state := StateStarting
+				if w {
+					release()
+					state = StateWaiting
+					log.Info("forward waits for an answer to an ssh question (ferrybox prompts)")
+				}
+				r.set(func(st *ForwardStatus) {
+					if st.State != StateConnected {
+						st.State = state
+					}
+				})
+			}
 			continue
 		case <-ctx.Done():
 			stop()

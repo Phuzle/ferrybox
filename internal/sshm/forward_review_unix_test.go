@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -102,4 +103,52 @@ func TestStopStubbornSSH(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+}
+
+// With askpass, a forward whose ssh waits on a held question shows
+// waiting-for-you, not connected, and gives its login slot to the next
+// one; the answer logs it in. The fake ssh runs the real helper, so the
+// daemon's check that the asker is its own ssh runs too.
+func TestForwardWaitsForAskpass(t *testing.T) {
+	e := startAskpass(t, time.Hour)
+	serveAskpass(t, e.a)
+	e.a.Executable = os.Args[0]
+	t.Setenv("FB_FAKE_SSH", "1")
+	t.Setenv("FB_FAKE_SSH_MODE", "askpass")
+	old := askPoll
+	askPoll = 20 * time.Millisecond
+	t.Cleanup(func() { askPoll = old })
+	// The daemon answers only a helper whose parent is a program named ssh.
+	sshBin := filepath.Join(t.TempDir(), "ssh")
+	if err := os.Symlink(os.Args[0], sshBin); err != nil {
+		t.Fatal(err)
+	}
+	svc := &Forwards{SSH: sshBin, Askpass: e.a, MaxStarting: 1, ConnectGrace: time.Hour, MinBackoff: time.Hour}
+	c := forwardsDaemon(t, svc)
+	ctx := context.Background()
+	var ids []int64
+	for _, h := range []string{"web", "db"} {
+		var resp AddForwardResponse
+		if err := c.Do(ctx, http.MethodPost, "/v1/forwards", AddForwardRequest{Host: h, Kind: "R", Spec: "9000:localhost:80"}, &resp); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, resp.Forward.ID)
+	}
+	// Both wait: with one login slot, the second could not have started
+	// had the first kept it.
+	for _, id := range ids {
+		waitFor(t, svc, id, "waiting", func(f ForwardStatus) bool { return f.State == StateWaiting })
+	}
+	if n := len(e.a.Prompts()); n != 2 {
+		t.Fatalf("%d prompts, want 2", n)
+	}
+	for _, p := range e.a.Prompts() {
+		if p.Host == "web" {
+			if err := e.a.Answer(p.ID, []byte("pw"), false); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	waitFor(t, svc, ids[0], "connected", func(f ForwardStatus) bool { return f.State == StateConnected })
+	waitFor(t, svc, ids[1], "still waiting", func(f ForwardStatus) bool { return f.State == StateWaiting })
 }

@@ -42,5 +42,13 @@ jobs:
       - name: go vet
         run: go vet ./...
 
+      # Builds for a platform no runner tests: files that need unix (flock,
+      # syscall.Kill, O_NOFOLLOW) must keep their build tags.
+      - name: go vet (windows)
+        if: matrix.os == 'ubuntu-latest'
+        env:
+          GOOS: windows
+        run: go vet ./...
+
       - name: go test
         run: go test -race ./...

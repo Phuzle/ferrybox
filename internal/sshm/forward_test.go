@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"slices"
@@ -25,6 +26,9 @@ import (
 // The test binary doubles as a fake ssh: with FB_FAKE_SSH set it reads the
 // arguments the supervisor gives ssh and acts on FB_FAKE_SSH_MODE.
 func TestMain(m *testing.M) {
+	if os.Getenv("FB_FAKE_ASKPASS_HELPER") == "1" { // run by the fake ssh as SSH_ASKPASS
+		os.Exit(RunAskpassHelper(os.Args[1:], os.Getenv, os.Stdout, os.Stderr))
+	}
 	if os.Getenv("FB_FAKE_SSH") != "" {
 		os.Exit(fakeForwardSSH(os.Args[1:]))
 	}
@@ -61,6 +65,14 @@ func fakeForwardSSH(args []string) int {
 		select {}
 	case "stubborn": // ignores SIGTERM
 		signal.Ignore(syscall.SIGTERM)
+	case "askpass": // asks for a password with SSH_ASKPASS; "pw" logs in
+		helper := exec.Command(os.Getenv("SSH_ASKPASS"), "me@"+host+".example.net's password: ")
+		helper.Env = append(os.Environ(), "FB_FAKE_ASKPASS_HELPER=1")
+		out, err := helper.Output()
+		if err != nil || strings.TrimSpace(string(out)) != "pw" {
+			fmt.Fprintln(os.Stderr, "me@"+host+": Permission denied (password).")
+			return 255
+		}
 	}
 	if os.Getenv("FB_FAKE_SSH_MODE") == "fail" {
 		fmt.Fprintln(os.Stderr, "debug1: noise")
