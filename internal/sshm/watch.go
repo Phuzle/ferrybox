@@ -2,9 +2,7 @@ package sshm
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"os"
 	"os/user"
@@ -15,18 +13,10 @@ import (
 )
 
 // Changed reports whether any file c read (or a folder an Include globs) was
-// edited, made or deleted since.
+// edited, made or deleted since: its size or modification time differs.
 func (c *Config) Changed() bool {
-	for path, was := range c.ModTimes {
-		fi, err := os.Stat(path)
-		switch {
-		case errors.Is(err, fs.ErrNotExist):
-			if !was.IsZero() {
-				return true
-			}
-		case err != nil:
-			return true
-		case !fi.ModTime().Equal(was):
+	for path, was := range c.Stamps {
+		if stampOf(path) != was {
 			return true
 		}
 	}
@@ -113,6 +103,12 @@ func (w *Watcher) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 
 func (w *Watcher) load(log *slog.Logger) {
 	c, err := Load(w.Paths)
+	if err == nil && c.Changed() {
+		// A file changed while it was being read (an editor halfway
+		// through writing it): keep what we have; the next tick sees the
+		// change again and reads it once it has settled.
+		return
+	}
 	w.mu.Lock()
 	prevErr := w.lastErr
 	if err != nil {

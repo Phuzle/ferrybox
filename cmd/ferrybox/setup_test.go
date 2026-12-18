@@ -66,7 +66,14 @@ func useFake(t *testing.T, goos string, replies map[string]fakeReply) *fakeRunne
 	f := &fakeRunner{replies: replies}
 	oldR, oldOS := serviceRunner, serviceOS
 	serviceRunner, serviceOS = f, goos
-	t.Cleanup(func() { serviceRunner, serviceOS = oldR, oldOS })
+	t.Cleanup(func() {
+		serviceRunner, serviceOS = oldR, oldOS
+		// A service file left in the shared temp HOME would make the next
+		// test's setup refuse (one workspace per user).
+		home, _ := os.UserHomeDir()
+		os.Remove(filepath.Join(home, ".config", "systemd", "user", "ferrybox.service"))
+		os.Remove(filepath.Join(home, "Library", "LaunchAgents", "dev.phuzle.ferrybox.plist"))
+	})
 	return f
 }
 

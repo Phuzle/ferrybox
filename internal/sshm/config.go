@@ -3,11 +3,14 @@ package sshm
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -25,6 +28,10 @@ func (p Paths) FerryboxDir() string { return filepath.Join(p.Home, ".ssh", "ferr
 
 // FerryboxConfig is ~/.ssh/ferrybox/config (0600): the hosts ferrybox manages.
 func (p Paths) FerryboxConfig() string { return filepath.Join(p.FerryboxDir(), "config") }
+
+// BackupDir is ~/.ssh/ferrybox/backups: copies of the user's files from
+// before ferrybox changed them.
+func (p Paths) BackupDir() string { return filepath.Join(p.FerryboxDir(), "backups") }
 
 // IncludeLine is what ferrybox adds at the top of the user's file.
 const IncludeLine = "Include ~/.ssh/ferrybox/config"
@@ -45,9 +52,9 @@ type Config struct {
 	// Linked reports whether ~/.ssh/config Includes ferrybox's file, so
 	// plain ssh sees ferrybox's hosts.
 	Linked bool
-	// ModTimes are the files' modification times when read (missing files
-	// and globbed folders included), to notice edits.
-	ModTimes map[string]time.Time
+	// Stamps are the files' sizes and modification times when read
+	// (missing files and globbed folders included), to notice edits.
+	Stamps map[string]Stamp
 	// Warnings are things ferrybox could not follow exactly.
 	Warnings []string
 
@@ -57,46 +64,96 @@ type Config struct {
 // Load reads the user's ssh configuration under p.Home. Missing files are
 // empty; a file ssh could not parse is an error.
 func Load(p Paths) (*Config, error) {
-	c := &Config{Paths: p, Files: map[string]*File{}, ModTimes: map[string]time.Time{}, includes: map[string]map[int][]string{}}
-	root, err := c.read(p.UserConfig(), 0)
+	c := &Config{Paths: p, Files: map[string]*File{}, Stamps: map[string]Stamp{}, includes: map[string]map[int][]string{}}
+	root, err := c.read(p.UserConfig(), nil)
 	if err != nil {
 		return nil, err
 	}
 	c.Root = root
 	if f, ok := c.Files[p.FerryboxConfig()]; ok {
 		c.Ferrybox, c.Linked = f, true
-	} else if c.Ferrybox, err = c.read(p.FerryboxConfig(), 0); err != nil {
+	} else if c.Ferrybox, err = c.read(p.FerryboxConfig(), nil); err != nil {
 		return nil, err
 	}
 	return c, nil
 }
 
-// read parses path (once) and, recursively, the files it Includes.
-func (c *Config) read(path string, depth int) (*File, error) {
+// Stamp is what Changed compares: a file's size and modification time.
+type Stamp struct {
+	Exists  bool
+	Size    int64
+	ModTime time.Time
+}
+
+func stampOf(path string) Stamp {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return Stamp{}
+	}
+	return Stamp{Exists: true, Size: fi.Size(), ModTime: fi.ModTime()}
+}
+
+// maxFileSize caps one config file. ssh_config files are small; this stops
+// an Include of /dev/zero or a huge file from eating memory.
+const maxFileSize = 1 << 20
+
+// readConfigFile reads a regular file of at most maxFileSize. A missing
+// file is (nil, nil). It never blocks on a FIFO or device.
+func readConfigFile(path string) ([]byte, error) {
+	fi, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() { // swapped since the Stat
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxFileSize+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxFileSize {
+		return nil, fmt.Errorf("%s is bigger than %d bytes", path, maxFileSize)
+	}
+	if data == nil {
+		data = []byte{}
+	}
+	return data, nil
+}
+
+// read parses path (once) and, recursively, the files it Includes. stack
+// is the chain of files that led here: an Include of one of them is a loop,
+// which ssh refuses ("too many recursive configuration includes"), so it
+// is skipped with a warning.
+func (c *Config) read(path string, stack []string) (*File, error) {
 	if f, ok := c.Files[path]; ok {
 		return f, nil
 	}
-	if depth > maxDepth {
+	if len(stack) > maxDepth {
 		return nil, fmt.Errorf("ssh config: Includes nested more than %d deep at %s", maxDepth, path)
 	}
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		c.ModTimes[path] = time.Time{}
-		f := &File{Path: path}
-		c.Files[path] = f
-		return f, nil
-	}
+	stamp := stampOf(path)
+	data, err := readConfigFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("ssh config: %w", err)
 	}
-	if fi, err := os.Stat(path); err == nil {
-		c.ModTimes[path] = fi.ModTime()
-	}
+	c.Stamps[path] = stamp
 	f, err := Parse(path, data)
 	if err != nil {
 		return nil, err
 	}
 	c.Files[path] = f
+	stack = append(stack, path)
 	for _, e := range f.Entries {
 		if e.Key != "include" {
 			continue
@@ -105,9 +162,9 @@ func (c *Config) read(path string, depth int) (*File, error) {
 		for _, arg := range e.Args {
 			pattern := c.expandIncludePath(arg)
 			// A new file matching the glob is an edit too: watch its folder.
-			if dir := filepath.Dir(pattern); !strings.ContainsAny(dir, "*?[") {
-				if fi, err := os.Stat(dir); err == nil {
-					c.ModTimes[dir] = fi.ModTime()
+			if dir := filepath.Dir(pattern); !hasGlob(dir) {
+				if st := stampOf(dir); st.Exists {
+					c.Stamps[dir] = st
 				}
 			}
 			matches, err := filepath.Glob(pattern)
@@ -120,10 +177,17 @@ func (c *Config) read(path string, depth int) (*File, error) {
 			}
 			sort.Strings(matches)
 			for _, m := range matches {
+				if hasGlob(filepath.Base(pattern)) && strings.HasPrefix(filepath.Base(m), ".") && !strings.HasPrefix(filepath.Base(pattern), ".") {
+					continue // glob(3), which ssh uses, skips dotfiles unless the pattern starts with a dot
+				}
 				if fi, err := os.Stat(m); err == nil && fi.IsDir() {
 					continue
 				}
-				if _, err := c.read(m, depth+1); err != nil {
+				if slices.Contains(stack, m) {
+					c.Warnings = append(c.Warnings, fmt.Sprintf("%s:%d: Include loop back to %s; ssh refuses this config", path, e.Line, m))
+					continue
+				}
+				if _, err := c.read(m, stack); err != nil {
 					return nil, err
 				}
 				targets = append(targets, m)

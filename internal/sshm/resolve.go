@@ -49,6 +49,13 @@ func (c *Config) Resolve(host, localUser string) *Resolved {
 }
 
 func (c *Config) walk(f *File, host string, r *Resolved, active *bool, neverMatch bool) {
+	c.walkDepth(f, host, r, active, neverMatch, 0)
+}
+
+func (c *Config) walkDepth(f *File, host string, r *Resolved, active *bool, neverMatch bool, depth int) {
+	if depth > maxDepth { // read refuses loops; this is a second guard
+		return
+	}
 	for _, e := range f.Entries {
 		switch e.Key {
 		case "host":
@@ -59,7 +66,7 @@ func (c *Config) walk(f *File, host string, r *Resolved, active *bool, neverMatc
 			was := *active
 			for _, target := range c.includes[f.Path][e.Line] {
 				if inc, ok := c.Files[target]; ok {
-					c.walk(inc, host, r, active, neverMatch || !was)
+					c.walkDepth(inc, host, r, active, neverMatch || !was, depth+1)
 				}
 			}
 			*active = was

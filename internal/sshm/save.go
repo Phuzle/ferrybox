@@ -17,12 +17,35 @@ import (
 // SaveFerrybox writes f as ferrybox's file, ~/.ssh/ferrybox/config: the
 // folder 0700, the file 0600, replaced in one rename. If the file on disk is
 // no longer what c read, nothing is written and the error is ErrChanged.
-// On success c is reloaded.
+// Other ferrybox processes wait (a lock in ~/.ssh/ferrybox) while it checks
+// and writes. On success c is reloaded.
 func (c *Config) SaveFerrybox(f *File) error {
-	path := c.Paths.FerryboxConfig()
-	if err := c.unchanged(path, c.Ferrybox); err != nil {
+	err := c.locked(func() error { return c.saveFerryboxLocked(f) })
+	if err != nil {
 		return err
 	}
+	return c.reload()
+}
+
+// lockWait is how long a writer waits for another ferrybox process (the
+// daemon, another CLI) to finish its edit.
+var lockWait = 10 * time.Second
+
+// locked runs fn holding ~/.ssh/ferrybox/.lock, making the folder (0700,
+// and ~/.ssh if missing) first.
+func (c *Config) locked(fn func() error) error {
+	if err := c.ensureFerryboxDir(); err != nil {
+		return err
+	}
+	unlock, err := lockFile(filepath.Join(c.Paths.FerryboxDir(), ".lock"))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return fn()
+}
+
+func (c *Config) ensureFerryboxDir() error {
 	sshDir := filepath.Dir(c.Paths.FerryboxDir())
 	if _, err := os.Lstat(sshDir); errors.Is(err, fs.ErrNotExist) {
 		if err := os.Mkdir(sshDir, 0o700); err != nil {
@@ -35,21 +58,23 @@ func (c *Config) SaveFerrybox(f *File) error {
 	if _, err := fsperm.PrivateDir(c.Paths.FerryboxDir()); err != nil {
 		return fmt.Errorf("ssh config: %w", err)
 	}
+	return nil
+}
+
+func (c *Config) saveFerryboxLocked(f *File) error {
+	path := c.Paths.FerryboxConfig()
 	if fi, err := os.Lstat(path); err == nil && !fi.Mode().IsRegular() {
 		return fmt.Errorf("ssh config: %s is not a plain file; ferrybox will not replace it", path)
 	}
-	if err := writeAtomic(path, f.Bytes(), 0o600); err != nil {
+	if err := c.unchanged(path, c.Ferrybox); err != nil {
 		return err
 	}
-	return c.reload()
+	return writeAtomic(path, f.Bytes(), 0o600)
 }
 
 // unchanged checks that path on disk still reads as was (nil: missing).
 func (c *Config) unchanged(path string, was *File) error {
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		data, err = nil, nil
-	}
+	data, err := readConfigFile(path)
 	if err != nil {
 		return fmt.Errorf("ssh config: %w", err)
 	}
@@ -121,17 +146,21 @@ type userFile struct {
 	real string // the file to write: symlinks followed, so a dotfiles link stays a link
 	data []byte // nil: the file does not exist
 	mode fs.FileMode
+
+	home, backups string
 }
 
-// openUserFile reads path for an edit, checking that it still reads as was.
+// openUserFile reads path for an edit, once, and checks that what it read
+// is still what was came from (the edit is applied to these same bytes).
+// Call it holding the lock.
 func (c *Config) openUserFile(path string, was *File) (*userFile, error) {
-	if err := c.unchanged(path, was); err != nil {
-		return nil, err
-	}
-	u := &userFile{path: path, real: path, mode: 0o600}
+	u := &userFile{path: path, real: path, mode: 0o600, home: c.Paths.Home, backups: c.Paths.BackupDir()}
 	li, err := os.Lstat(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
+		if was != nil && len(was.Lines) > 0 {
+			return nil, fmt.Errorf("%s: %w", path, ErrChanged)
+		}
 		return u, nil
 	case err != nil:
 		return nil, fmt.Errorf("ssh config: %w", err)
@@ -145,12 +174,20 @@ func (c *Config) openUserFile(path string, was *File) (*userFile, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ssh config: %w", err)
 	}
-	if !fi.Mode().IsRegular() {
-		return nil, fmt.Errorf("ssh config: %s is not a plain file", path)
-	}
 	u.mode = fi.Mode().Perm()
-	if u.data, err = os.ReadFile(u.real); err != nil {
+	if u.data, err = readConfigFile(u.real); err != nil {
 		return nil, fmt.Errorf("ssh config: %w", err)
+	}
+	now, err := Parse(path, u.data)
+	if err != nil {
+		return nil, err
+	}
+	var lines []string
+	if was != nil {
+		lines = was.Lines
+	}
+	if !slices.Equal(now.Lines, lines) {
+		return nil, fmt.Errorf("%s: %w", path, ErrChanged)
 	}
 	return u, nil
 }
@@ -163,13 +200,26 @@ func (u *userFile) newline() string {
 	return "\n"
 }
 
-// backup copies the file next to itself as <name>.ferrybox-backup-<time>
-// (0600) and returns that path. A missing file has no backup ("").
+// backup copies the file into ~/.ssh/ferrybox/backups (0700) as
+// <path from home, / as _>-<time> (0600) and returns that path. Backups do
+// not go next to the file: that may be a symlink into a dotfiles repo. A
+// missing file has no backup ("").
 func (u *userFile) backup(now time.Time) (string, error) {
 	if u.data == nil {
 		return "", nil
 	}
-	base := u.real + ".ferrybox-backup-" + now.UTC().Format("20060102T150405Z")
+	if err := os.Mkdir(u.backups, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return "", fmt.Errorf("ssh config: backup: %w", err)
+	}
+	if _, err := fsperm.PrivateDir(u.backups); err != nil {
+		return "", fmt.Errorf("ssh config: backup: %w", err)
+	}
+	rel, err := filepath.Rel(u.home, u.path)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		rel = u.path
+	}
+	label := strings.TrimLeft(strings.ReplaceAll(filepath.ToSlash(rel), "/", "_"), "._")
+	base := filepath.Join(u.backups, label+"-"+now.UTC().Format("20060102T150405Z"))
 	for i := 1; ; i++ {
 		name := base
 		if i > 1 {

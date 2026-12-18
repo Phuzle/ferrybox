@@ -59,7 +59,7 @@ func TestHostsLinkAndUnlink(t *testing.T) {
 	if code != exitOK {
 		t.Fatalf("link: %d %s", code, errOut)
 	}
-	backup := p.UserConfig() + ".ferrybox-backup-20261218T070000Z"
+	backup := filepath.Join(p.BackupDir(), "ssh_config-20261218T070000Z")
 	if !strings.Contains(out, backup) || readFile(t, backup) != mine {
 		t.Errorf("link output %q; backup %q", out, readFile(t, backup))
 	}

@@ -212,8 +212,11 @@ func TestSaveFerrybox(t *testing.T) {
 	if err := c.SaveFerrybox(mustSet(t, c.Ferrybox, "e", []Option{opt("HostName", "e")})); err == nil {
 		t.Error("wrote through a symlink")
 	}
-	if entries, _ := os.ReadDir(p.FerryboxDir()); len(entries) != 1 {
-		t.Errorf("left files behind: %v", entries)
+	entries, _ := os.ReadDir(p.FerryboxDir())
+	for _, e := range entries {
+		if e.Name() != "config" && e.Name() != ".lock" {
+			t.Errorf("left %s behind", e.Name())
+		}
 	}
 }
 
@@ -231,7 +234,7 @@ func TestIncludeLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := p.UserConfig() + ".ferrybox-backup-20261218T060000Z"; backup != want {
+	if want := filepath.Join(p.BackupDir(), "ssh_config-20261218T060000Z"); backup != want {
 		t.Errorf("backup %s, want %s", backup, want)
 	}
 	if b, _ := os.ReadFile(backup); string(b) != orig {
@@ -293,6 +296,12 @@ func TestIncludeLineNewFileAndSymlink(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(target); string(got) != IncludeLine+"\nHost x\n" {
 		t.Errorf("target %q", got)
+	}
+	if entries, _ := os.ReadDir(filepath.Dir(target)); len(entries) != 1 {
+		t.Errorf("a backup went into the dotfiles folder: %v", entries)
+	}
+	if entries, _ := os.ReadDir(p.BackupDir()); len(entries) != 1 || entries[0].Name()[:11] != "ssh_config-" {
+		t.Errorf("backups: %v", entries)
 	}
 
 	// An Include inside a Host block is reported, not "fixed".
@@ -438,9 +447,22 @@ func (h fakeHost) Workspace() daemon.Workspace { return daemon.Workspace{} }
 func (h fakeHost) DB() *db.DB                  { return nil }
 func (h fakeHost) Logger() *slog.Logger        { return h.log }
 
+// writeAtomic writes like an editor that saves safely: temp file, rename.
+func writeAtomicT(t *testing.T, path, text string) {
+	t.Helper()
+	os.MkdirAll(filepath.Dir(path), 0o700)
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestWatcher(t *testing.T) {
 	p := tempHome(t)
-	write(t, p.UserConfig(), "Host one\n")
+	writeAtomicT(t, p.UserConfig(), "Host one\n")
 	changes := make(chan *Config, 10)
 	w := &Watcher{Paths: p, Interval: 5 * time.Millisecond, OnChange: func(c *Config) { changes <- c }}
 	stop, err := w.Start(context.Background(), fakeHost{slog.New(slog.DiscardHandler)})
@@ -469,13 +491,13 @@ func TestWatcher(t *testing.T) {
 		future := time.Now().Add(time.Duration(bumps) * time.Minute)
 		os.Chtimes(path, future, future)
 	}
-	write(t, p.UserConfig(), "Host one\nHost two\n")
+	writeAtomicT(t, p.UserConfig(), "Host one\nHost two\n")
 	bump(p.UserConfig())
 	waitFor("two")
-	write(t, p.FerryboxConfig(), "Host three\n") // a file that did not exist
+	writeAtomicT(t, p.FerryboxConfig(), "Host three\n") // a file that did not exist
 	waitFor("three")
 	// A broken edit keeps the last good config.
-	write(t, p.UserConfig(), "Host one\n  User \"unterminated\n")
+	writeAtomicT(t, p.UserConfig(), "Host one\n  User \"unterminated\n")
 	bump(p.UserConfig())
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -492,5 +514,96 @@ func TestWatcher(t *testing.T) {
 	}
 	if err := stop(context.Background()); err != nil {
 		t.Errorf("stop: %v", err)
+	}
+}
+
+func TestIncludeLoops(t *testing.T) {
+	for name, files := range map[string]map[string]string{
+		"self":     {"config": "Include config\nHost a\n"},
+		"star":     {"config": "Include *\nHost a\n", "other": "Host b\n"},
+		"mutual":   {"config": "Include x\nHost a\n", "x": "Include y\n", "y": "Include x\nInclude config\n"},
+		"absolute": {"config": "Host a\n  Include ~/.ssh/config\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := tempHome(t)
+			for f, text := range files {
+				write(t, filepath.Join(p.Home, ".ssh", f), text)
+			}
+			c, err := Load(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(c.Warnings) == 0 || !strings.Contains(strings.Join(c.Warnings, "\n"), "Include loop") {
+				t.Errorf("no loop warning: %v", c.Warnings)
+			}
+			if h, ok := c.Host("a", "me"); !ok || h.HostName != "a" {
+				t.Errorf("Host(a) = %+v %v", h, ok)
+			}
+			c.Resolve("a", "me")
+			c.Link()
+		})
+	}
+}
+
+func TestIncludeGlobSkipsDotfiles(t *testing.T) {
+	p := tempHome(t)
+	d := filepath.Join(p.Home, ".ssh", "conf.d")
+	write(t, filepath.Join(d, "visible"), "Host visible\n")
+	write(t, filepath.Join(d, ".hidden"), "Host hidden\n")
+	write(t, filepath.Join(d, ".swp"), "Host hidden2\n")
+	write(t, p.UserConfig(), "Include conf.d/*\n")
+	c, _ := Load(p)
+	if _, ok := c.Host("visible", "me"); !ok {
+		t.Error("visible not included")
+	}
+	if _, ok := c.Host("hidden", "me"); ok {
+		t.Error("* matched a dotfile")
+	}
+	write(t, p.UserConfig(), "Include conf.d/.h*\n")
+	c, _ = Load(p)
+	if _, ok := c.Host("hidden", "me"); !ok {
+		t.Error(".h* did not match .hidden")
+	}
+}
+
+// Changed notices an edit that keeps the modification time but not the size.
+func TestChangedSeesSize(t *testing.T) {
+	p := tempHome(t)
+	write(t, p.UserConfig(), "Host a\n")
+	fixed := time.Now().Add(-time.Hour)
+	os.Chtimes(p.UserConfig(), fixed, fixed)
+	c, _ := Load(p)
+	if c.Changed() {
+		t.Fatal("changed right after loading")
+	}
+	write(t, p.UserConfig(), "Host a\nHost b\n")
+	os.Chtimes(p.UserConfig(), fixed, fixed)
+	if !c.Changed() {
+		t.Error("an edit with the same mtime was missed")
+	}
+}
+
+func TestWritesWaitForTheLock(t *testing.T) {
+	p := tempHome(t)
+	c, _ := Load(p)
+	if err := c.ensureFerryboxDir(); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := lockFile(filepath.Join(p.FerryboxDir(), ".lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := lockWait
+	lockWait = 100 * time.Millisecond
+	defer func() { lockWait = old }()
+	if err := c.SaveFerrybox(mustSet(t, c.Ferrybox, "a", []Option{opt("HostName", "a")})); err == nil || !strings.Contains(err.Error(), "another ferrybox") {
+		t.Errorf("save while locked: %v", err)
+	}
+	if _, err := c.AddInclude(time.Now()); err == nil {
+		t.Error("AddInclude while locked")
+	}
+	unlock()
+	if err := c.SaveFerrybox(mustSet(t, c.Ferrybox, "a", []Option{opt("HostName", "a")})); err != nil {
+		t.Errorf("save after unlock: %v", err)
 	}
 }

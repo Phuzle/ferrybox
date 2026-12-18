@@ -129,10 +129,10 @@ func TestIncludePaths(t *testing.T) {
 	if got := strings.Join(names, ","); got != "a=a.example,b=b.example,o=o.example" {
 		t.Errorf("hosts = %s", got)
 	}
-	if _, ok := c.ModTimes[filepath.Join(p.Home, ".ssh", "missing-file")]; !ok {
+	if _, ok := c.Stamps[filepath.Join(p.Home, ".ssh", "missing-file")]; !ok {
 		t.Error("a missing Include target is not watched")
 	}
-	if _, ok := c.ModTimes[filepath.Join(p.Home, ".ssh", "conf.d")]; !ok {
+	if _, ok := c.Stamps[filepath.Join(p.Home, ".ssh", "conf.d")]; !ok {
 		t.Error("a globbed Include folder is not watched")
 	}
 }

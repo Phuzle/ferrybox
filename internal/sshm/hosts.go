@@ -110,7 +110,7 @@ func (c *Config) resolveListed(name, localUser string) *Resolved {
 // eachHostLine calls fn for every Host line in f and the files it
 // Includes, in ssh's reading order (an included file's lines at its Include).
 func (c *Config) eachHostLine(f *File, seen map[string]bool, fn func(*File, Entry)) {
-	if f == nil || seen[f.Path] {
+	if f == nil || seen[f.Path] || len(seen) > 4096 {
 		return
 	}
 	seen[f.Path] = true

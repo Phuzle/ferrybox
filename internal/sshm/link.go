@@ -78,15 +78,17 @@ func (c *Config) AddInclude(now time.Time) (backup string, err error) {
 		}
 		return "", nil
 	}
-	u, err := c.openUserFile(c.Paths.UserConfig(), c.Root)
+	err = c.locked(func() error {
+		u, err := c.openUserFile(c.Paths.UserConfig(), c.Root)
+		if err != nil {
+			return err
+		}
+		if backup, err = u.backup(now); err != nil {
+			return err
+		}
+		return u.write(append([]byte(IncludeLine+u.newline()), u.data...))
+	})
 	if err != nil {
-		return "", err
-	}
-	if backup, err = u.backup(now); err != nil {
-		return "", err
-	}
-	data := append([]byte(IncludeLine+u.newline()), u.data...)
-	if err := u.write(data); err != nil {
 		return backup, err
 	}
 	return backup, c.reload()
@@ -104,10 +106,6 @@ func (c *Config) RemoveInclude(now time.Time) (backup string, err error) {
 	if !st.AtTop || st.File != c.Root.Path {
 		return "", fmt.Errorf("%s:%d pulls in ferrybox's file in a way ferrybox did not write; remove that line by hand", st.File, st.Line)
 	}
-	u, err := c.openUserFile(c.Paths.UserConfig(), c.Root)
-	if err != nil {
-		return "", err
-	}
 	// Every top-level Include of exactly ferrybox's file goes.
 	drop := map[int]bool{}
 	for _, b := range c.Root.Blocks() {
@@ -120,21 +118,28 @@ func (c *Config) RemoveInclude(now time.Time) (backup string, err error) {
 			}
 		}
 	}
-	if backup, err = u.backup(now); err != nil {
-		return "", err
-	}
-	var kept []string
-	for i, l := range splitKeepEnds(u.data) {
-		if !drop[i+1] {
-			kept = append(kept, l)
+	err = c.locked(func() error {
+		u, err := c.openUserFile(c.Paths.UserConfig(), c.Root)
+		if err != nil {
+			return err
 		}
-	}
-	nl := u.newline()
-	data := []byte(strings.Join(kept, nl))
-	if len(kept) > 0 {
-		data = append(data, nl...)
-	}
-	if err := u.write(data); err != nil {
+		if backup, err = u.backup(now); err != nil {
+			return err
+		}
+		var kept []string
+		for i, l := range splitKeepEnds(u.data) {
+			if !drop[i+1] {
+				kept = append(kept, l)
+			}
+		}
+		nl := u.newline()
+		data := []byte(strings.Join(kept, nl))
+		if len(kept) > 0 {
+			data = append(data, nl...)
+		}
+		return u.write(data)
+	})
+	if err != nil {
 		return backup, err
 	}
 	return backup, c.reload()
@@ -257,40 +262,36 @@ func orNone(s string) string {
 	return s
 }
 
-// Move carries out p: ferrybox's file is written first (it is read before
-// the user's, so the host keeps working if the second write fails), then the
-// original lines are commented out after a backup of their file, whose path
-// it returns.
+// Move carries out p, holding the edit lock: both files are checked
+// against what the plan was made from, ferrybox's file is written first (it
+// is read before the user's, so the host keeps working if the second write
+// fails), then the original lines are commented out after a backup of their
+// file, whose path it returns.
 func (c *Config) Move(p *MovePlan, now time.Time) (backup string, err error) {
 	src := c.Files[p.File]
 	if src == nil {
 		return "", fmt.Errorf("%s: %w", p.File, ErrChanged)
 	}
-	// Check both files before writing either.
-	if err := c.unchanged(p.File, src); err != nil {
-		return "", err
-	}
-	if err := c.unchanged(c.Paths.FerryboxConfig(), c.Ferrybox); err != nil {
-		return "", err
-	}
-	if err := c.SaveFerrybox(p.ferrybox); err != nil {
-		return "", err
-	}
-	// SaveFerrybox reloaded c; the user's file is checked against what the
-	// plan was made from.
-	u, err := c.openUserFile(p.File, src)
+	err = c.locked(func() error {
+		// Check both files before writing either.
+		u, err := c.openUserFile(p.File, src)
+		if err != nil {
+			return err
+		}
+		if err := c.saveFerryboxLocked(p.ferrybox); err != nil {
+			return err
+		}
+		if backup, err = u.backup(now); err != nil {
+			return err
+		}
+		lines := splitKeepEnds(u.data)
+		for n := p.Header; n <= p.End; n++ {
+			lines[n-1] = movedPrefix + lines[n-1]
+		}
+		nl := u.newline()
+		return u.write([]byte(strings.Join(lines, nl) + nl))
+	})
 	if err != nil {
-		return "", err
-	}
-	if backup, err = u.backup(now); err != nil {
-		return "", err
-	}
-	lines := splitKeepEnds(u.data)
-	for n := p.Header; n <= p.End; n++ {
-		lines[n-1] = movedPrefix + lines[n-1]
-	}
-	nl := u.newline()
-	if err := u.write([]byte(strings.Join(lines, nl) + nl)); err != nil {
 		return backup, err
 	}
 	return backup, c.reload()
