@@ -4,6 +4,7 @@ import { BrandMark } from "@/components/brand-mark"
 import { DaemonStatus } from "@/components/daemon-status"
 import { NavMain } from "@/components/nav-main"
 import { NavSecondary } from "@/components/nav-secondary"
+import { Badge } from "@/components/ui/badge"
 import {
   Sidebar,
   SidebarContent,
@@ -13,7 +14,9 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@/components/ui/sidebar"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type { Status } from "@/lib/api"
+import { namespaceSuffix } from "@/lib/namespace"
 import { settingsPage } from "@/lib/nav"
 import { Link } from "@/lib/router"
 import type { Poll } from "@/lib/use-poll"
@@ -30,6 +33,7 @@ export function AppSidebar({
   status: Poll<Status>
   onSignOut: () => void
 }) {
+  const suffix = namespaceSuffix(status.data?.namespace)
   return (
     <Sidebar variant="inset" {...props}>
       <SidebarHeader>
@@ -42,7 +46,21 @@ export function AppSidebar({
                   <BrandMark />
                 </span>
                 <span className="grid flex-1 text-left text-sm leading-tight">
-                  <span className="truncate font-semibold tracking-tight">ferrybox</span>
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span className="truncate font-semibold tracking-tight">ferrybox</span>
+                    {suffix && (
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Badge variant="outline" className="h-4 px-1.5 text-[10px] leading-none">
+                            {suffix}
+                          </Badge>
+                        </TooltipTrigger>
+                        <TooltipContent side="right">
+                          Namespace {status.data?.namespace}: not the installed ferrybox
+                        </TooltipContent>
+                      </Tooltip>
+                    )}
+                  </span>
                   <span className="truncate text-xs text-muted-foreground">Keys, SSH and backups</span>
                 </span>
               </Link>

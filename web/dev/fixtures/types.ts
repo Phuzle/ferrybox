@@ -93,6 +93,7 @@ export function status(now: number): Status {
   return {
     version: "0.1.0-mock",
     commit: "mock",
+    namespace: "ferrybox",
     pid: 4242,
     started_at: iso(now - 3 * hour),
     uptime_seconds: 3 * 60 * 60,

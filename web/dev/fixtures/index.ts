@@ -1,5 +1,6 @@
 import confirm409 from "./confirm409"
 import defaults from "./default"
+import dev from "./dev"
 import empty from "./empty"
 import error from "./error"
 import expired from "./expired"
@@ -9,6 +10,7 @@ import type { FixtureFn } from "./types"
 
 export const fixtures: Record<string, FixtureFn> = {
   default: defaults,
+  dev,
   empty,
   expiring,
   expired,

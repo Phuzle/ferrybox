@@ -4,6 +4,8 @@
 export type Status = {
   version: string
   commit: string
+  /** "ferrybox" for the installed ferrybox, "ferrybox-dev" for a development build (lib/namespace). */
+  namespace: string
   pid: number
   started_at: string
   uptime_seconds: number

@@ -31,6 +31,7 @@ import { Toaster } from "@/components/ui/sonner"
 import { Spinner } from "@/components/ui/spinner"
 import { api, setSignedOutHandler, type Notification, type SessionInfo } from "@/lib/api"
 import { keysApi } from "@/lib/keys-api"
+import { appTitle } from "@/lib/namespace"
 import { pageFor } from "@/lib/nav"
 import { needsFrom } from "@/lib/needs"
 import { NotificationsProvider, useNotifications } from "@/lib/notifications"
@@ -165,10 +166,11 @@ function Dashboard({ onSignOut }: { onSignOut: () => void }) {
   if (needs.length > 0) badges["/"] = needs.length
   if (hosts.data) badges["/ssh/hosts"] = visible(hosts.data).length
 
+  const title = appTitle(status.data?.namespace)
   React.useEffect(() => {
     document.title =
-      page && page.path !== "/" ? `${page.title} · ferrybox` : "ferrybox"
-  }, [page])
+      page && page.path !== "/" ? `${page.title} · ${title}` : title
+  }, [page, title])
 
   return (
     <>
