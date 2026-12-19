@@ -235,19 +235,6 @@ func awsDBTunnel(args []string, stdout, stderr io.Writer) int {
 			return exitUsage
 		}
 	}
-	// The forward runs aws ssm with the profile alone, so in the profile's
-	// region: a database found in another region could not be reached.
-	if *region != "" {
-		c, err := loadAWS()
-		if err != nil {
-			fmt.Fprintf(stderr, prog+" aws db tunnel: %v\n", err)
-			return exitError
-		}
-		if p, ok := c.Profile(pos[0]); ok && p.Region != *region {
-			fmt.Fprintf(stderr, prog+" aws db tunnel: forwards run in the profile's region (%s), not %s; use a profile with region = %s\n", dash(p.Region), *region, *region)
-			return exitError
-		}
-	}
 	a, err := awsCLI()
 	if err != nil {
 		fmt.Fprintf(stderr, prog+" aws db tunnel: %v\n", err)

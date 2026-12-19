@@ -87,6 +87,12 @@ func TestAWSDB(t *testing.T) {
 	if code, _, errOut := runCLI("aws", "db", "tunnel", "-workspace", ws, "dev", "new-db"); code != exitError || !strings.Contains(errOut, "-via") || !strings.Contains(errOut, "bastion-a") {
 		t.Errorf("tunnel new-db: %d %q", code, errOut)
 	}
+	// -region other than the profile's: the forward carries the region, so
+	// it is not refused.
+	code, out, errOut = runCLI("aws", "db", "tunnel", "-workspace", ws, "-region", "eu-west-1", "-port", "15432", "-off", "dev", "orders-pg")
+	if code != exitOK || !strings.Contains(out, "15432:orders-pg.c1a2b3c4d5e6.eu-west-1.rds.amazonaws.com:5432") || !strings.Contains(errOut, "the tunnel runs in eu-west-1") {
+		t.Errorf("tunnel -region: %d\n%s%s", code, out, errOut)
+	}
 	if code, _, _ := runCLI("aws", "db", "tunnel", "-workspace", ws, "-via", "i-nope", "dev", "orders-pg"); code != exitUsage {
 		t.Errorf("bad -via: %d", code)
 	}
