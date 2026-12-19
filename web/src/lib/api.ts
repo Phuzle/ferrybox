@@ -105,6 +105,8 @@ export type Key = {
   type: string
   fingerprint: string
   location: string
+  // path: a file key's private key file; a security key's handle file.
+  path?: string
   hosts: string[]
 }
 

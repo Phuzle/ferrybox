@@ -51,15 +51,31 @@ import { api, type Confirm, type HostStatus, type HostsResponse, type Key, type 
 import { plural, sentence } from "@/lib/format"
 import { usePoll, type Poll } from "@/lib/use-poll"
 
-// keyOf finds the ferrybox key a host logs in with: its IdentityFile is the
-// key's public half, ~/.ssh/ferrybox/pubkeys/<id>.pub (T-47).
-function keyOf(h: HostStatus, keys: Key[]): Key | undefined {
+// keyIDOf is the ID of the ferrybox key a host logs in with: its
+// IdentityFile is the key's public half, ~/.ssh/ferrybox/pubkeys/<id>.pub
+// (T-47). It needs no key list, so an edit keeps the key even when the
+// list has not loaded.
+function keyIDOf(h: HostStatus): string | undefined {
   for (const f of h.identity_files ?? []) {
     const m = /\/ferrybox\/pubkeys\/([0-9a-f]+)\.pub$/.exec(f)
-    const k = m && keys.find((k) => k.id === m[1])
-    if (k) return k
+    if (m) return m[1]
   }
   return undefined
+}
+
+// keyOf finds that key in keys. A security key is named by its handle file
+// instead (written with % doubled).
+function keyOf(h: HostStatus, keys: Key[]): Key | undefined {
+  const id = keyIDOf(h)
+  const byID = id && keys.find((k) => k.id === id)
+  if (byID) return byID
+  const files = h.identity_files ?? []
+  return keys.find(
+    (k) =>
+      k.location === "security-key" &&
+      !!k.path &&
+      (files.includes(k.path) || files.includes(k.path.replaceAll("%", "%%")))
+  )
 }
 
 function fileName(path: string) {
@@ -182,11 +198,17 @@ function HostSheet({
   const [addr, setAddr] = React.useState(editing?.hostname ?? "")
   const [user, setUser] = React.useState(editing?.user ?? "")
   const [port, setPort] = React.useState(editing?.port && editing.port !== 22 ? String(editing.port) : "")
-  const [key, setKey] = React.useState((editing && keyOf(editing, keys)?.id) ?? "none")
+  // The key the host has now: an edit sends it back unless changed, as a
+  // PUT without a key removes the host's IdentityFile lines.
+  const current = editing && (keyOf(editing, keys)?.id ?? keyIDOf(editing))
+  const [key, setKey] = React.useState(current ?? "none")
   const [error, setError] = React.useState<string>()
   const [busy, setBusy] = React.useState(false)
 
   const usable = keys.filter((k) => k.location !== "public-only")
+  // The host's own IdentityFile lines that are not a ferrybox key (from
+  // `ferrybox hosts add -i FILE` or an edit by hand).
+  const otherIdentity = editing && !current && (editing.identity_files?.length ?? 0) > 0
   const portNum = port === "" ? undefined : Number(port)
   const portBad = portNum !== undefined && (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535)
   const nameBad = editing ? undefined : nameProblem(name.trim())
@@ -299,6 +321,11 @@ function HostSheet({
                 <SelectContent>
                   <SelectGroup>
                     <SelectItem value="none">No ferrybox key: ssh's own choice</SelectItem>
+                    {current && !usable.some((k) => k.id === current) && (
+                      <SelectItem value={current}>
+                        Key {current} <span className="text-muted-foreground">(this host's)</span>
+                      </SelectItem>
+                    )}
                     {usable.map((k) => (
                       <SelectItem key={k.id} value={k.id}>
                         {k.name} <span className="text-muted-foreground">{k.type}</span>
@@ -308,6 +335,9 @@ function HostSheet({
                 </SelectContent>
               </Select>
               <FieldDescription>
+                {otherIdentity && key === "none"
+                  ? `Saving with no ferrybox key removes this host's IdentityFile line (${editing.identity_files!.join(", ")}), if it is in ferrybox's file. `
+                  : ""}
                 {usable.length === 0
                   ? "No ferrybox keys yet: make one with ferrybox keys new."
                   : "With a key, ssh offers only that key, through the ferrybox agent."}
