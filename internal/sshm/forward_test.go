@@ -22,7 +22,6 @@ import (
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	"github.com/Phuzle/ferrybox/internal/db"
 	"github.com/Phuzle/ferrybox/internal/notify"
-	"github.com/Phuzle/ferrybox/internal/web/webtest"
 )
 
 // The test binary doubles as a fake ssh: with FB_FAKE_SSH set it reads the
@@ -498,33 +497,5 @@ func TestForwardsBackoff(t *testing.T) {
 	// Waits of at least 50+100+200 ms (half of each backoff) came between.
 	if d := time.Since(start); d < 350*time.Millisecond {
 		t.Errorf("4 retries in %v: no backoff", d)
-	}
-}
-
-func TestForwardsSocketOnly(t *testing.T) {
-	svc := &Forwards{SSH: "/nonexistent/ssh"}
-	dir, err := os.MkdirTemp("", "fb")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(dir)
-	d, err := daemon.Start(context.Background(), daemon.Options{Workspace: daemon.Workspace{Dir: dir}, HTTPAddr: "127.0.0.1:0", Services: []daemon.Service{svc}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer d.Shutdown(context.Background())
-	// Even a signed-in dashboard does not get it.
-	hc := webtest.SignIn(t, d.DB().DB, d.HTTPAddr())
-	resp, err := hc.Get("http://" + d.HTTPAddr() + "/v1/forwards")
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusNotFound {
-		t.Errorf("GET /v1/forwards over HTTP: %d, want 404", resp.StatusCode)
-	}
-	var list ForwardsResponse
-	if err := api.NewSocketClient(d.SocketPath()).Do(context.Background(), http.MethodGet, "/v1/forwards", nil, &list); err != nil {
-		t.Errorf("over the socket: %v", err)
 	}
 }

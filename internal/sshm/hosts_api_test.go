@@ -339,7 +339,7 @@ func TestHostsAPIConfirmBound(t *testing.T) {
 		he.now = he.now.Add(time.Second)
 		json.Unmarshal(he.want(http.StatusConflict, "DELETE", "/v1/hosts/b", nil), &last)
 	}
-	if n := len(he.e.confirms); n != maxConfirms {
+	if n := he.e.confirms.len(); n != maxConfirms {
 		t.Errorf("%d tokens kept, want %d", n, maxConfirms)
 	}
 	he.want(http.StatusConflict, "DELETE", "/v1/hosts/a?confirm="+askA.Confirm, nil)

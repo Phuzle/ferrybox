@@ -99,8 +99,12 @@ type Forwards struct {
 	// goes down (not when it is restarted on purpose) and
 	// notify.ForwardBack when it connects again.
 	Notify notify.Poster
+	// Now is the clock for the dashboard's confirm tokens (default
+	// time.Now).
+	Now func() time.Time
 
 	starting chan struct{} // MaxStarting slots
+	confirms confirmTokens // DELETE /v1/forwards/{id} from the dashboard
 
 	mu      sync.Mutex
 	store   *ForwardStore

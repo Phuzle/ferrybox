@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/Phuzle/ferrybox/internal/api"
 )
 
 func rdsCLI(t *testing.T) (*CLI, string) {
@@ -223,11 +225,22 @@ func TestDatabasesService(t *testing.T) {
 		t.Errorf("after one gave up: %d %v, %d calls", len(dbs), err, calls("describe-db-instances"))
 	}
 
-	// Routes: lists on HTTP, the token on the socket only.
+	// Routes: lists on HTTP, the token on the socket only, for good (lead
+	// decision 2026-12-19: the browser never gets a token).
+	tokenRoute := false
 	for _, r := range s.Routes() {
 		if want := strings.Contains(r.Pattern, "/token"); r.SocketOnly != want {
 			t.Errorf("%s: SocketOnly %v", r.Pattern, r.SocketOnly)
 		}
+		tokenRoute = tokenRoute || r.Pattern == "POST /v1/aws/databases/{id}/token"
+	}
+	if !tokenRoute {
+		t.Error("no POST /v1/aws/databases/{id}/token route")
+	}
+	rec := httptest.NewRecorder()
+	api.NewHTTPHandler(nil, s.Routes()...).ServeHTTP(rec, httptest.NewRequest("POST", "/v1/aws/databases/orders-pg/token", strings.NewReader(`{"profile":"dev"}`)))
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("token route over HTTP: %d, want 404", rec.Code)
 	}
 	os.WriteFile(os.Getenv("FAKE_RDS"), []byte("ok"), 0o600)
 	mux := http.NewServeMux()

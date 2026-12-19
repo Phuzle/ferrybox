@@ -2,8 +2,6 @@ package sshm
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,15 +18,8 @@ import (
 	"github.com/Phuzle/ferrybox/internal/keys"
 )
 
-const (
-	// maxHostBody caps a JSON request to the hosts routes.
-	maxHostBody = 16 << 10
-	// ConfirmFor is how long a confirm token (DELETE /v1/hosts/{name},
-	// POST /v1/ssh/include) stays good; maxConfirms caps tokens not yet
-	// used or expired: past it, the oldest goes.
-	ConfirmFor  = 2 * time.Minute
-	maxConfirms = 16
-)
+// maxHostBody caps a JSON request to the hosts routes.
+const maxHostBody = 16 << 10
 
 // HostEditor is the daemon service that adds, changes and removes
 // ferrybox's own hosts (~/.ssh/ferrybox/config) and adds the Include line
@@ -54,15 +45,8 @@ type HostEditor struct {
 	log      *slog.Logger
 	meta     *MetaStore
 	logins   *LoginStore
-	mu       sync.Mutex              // one write at a time
-	confirms map[string]confirmation // by token
-}
-
-// confirmation is what a confirm token allows: one change to one target
-// ("host:<name>" or "include:<file>"), until expires.
-type confirmation struct {
-	target  string
-	expires time.Time
+	mu       sync.Mutex // one write at a time
+	confirms confirmTokens
 }
 
 // Name implements daemon.Service.
@@ -91,7 +75,6 @@ func (e *HostEditor) Start(ctx context.Context, h daemon.Host) (func(context.Con
 		e.logins = NewLoginStore(d.DB)
 	}
 	e.log = h.Logger().With("service", e.Name())
-	e.confirms = map[string]confirmation{}
 	return func(context.Context) error { return nil }, nil
 }
 
@@ -403,43 +386,16 @@ func (e *HostEditor) serveRemove(w http.ResponseWriter, r *http.Request) {
 // reports whether it allows target. With a token that does not, it has
 // answered 409; with none, it has answered nothing. Hold e.mu.
 func (e *HostEditor) confirmed(w http.ResponseWriter, r *http.Request, target string) bool {
-	now := e.Now()
-	for t, c := range e.confirms {
-		if !now.Before(c.expires) {
-			delete(e.confirms, t)
-		}
+	ok, err := e.confirms.take(e.Now(), r.URL.Query().Get("confirm"), target)
+	if err != nil {
+		hostFail(w, http.StatusConflict, err)
 	}
-	token := r.URL.Query().Get("confirm")
-	if token == "" {
-		return false
-	}
-	c, ok := e.confirms[token]
-	delete(e.confirms, token)
-	if !ok || c.target != target {
-		hostFail(w, http.StatusConflict, errors.New("that confirmation is unknown, used, expired or for something else: ask again"))
-		return false
-	}
-	return true
+	return ok
 }
 
-// newConfirm makes a token for target, dropping the oldest past
-// maxConfirms. Hold e.mu.
+// newConfirm makes a token for target. Hold e.mu.
 func (e *HostEditor) newConfirm(target string) (string, time.Time) {
-	b := make([]byte, 18)
-	rand.Read(b)
-	token := base64.RawURLEncoding.EncodeToString(b)
-	for len(e.confirms) >= maxConfirms {
-		first := ""
-		for t, c := range e.confirms {
-			if first == "" || c.expires.Before(e.confirms[first].expires) {
-				first = t
-			}
-		}
-		delete(e.confirms, first)
-	}
-	expires := e.Now().Add(ConfirmFor)
-	e.confirms[token] = confirmation{target: target, expires: expires}
-	return token, expires.UTC()
+	return e.confirms.issue(e.Now(), target)
 }
 
 func (e *HostEditor) answerHost(w http.ResponseWriter, code int, c *Config, name string) {

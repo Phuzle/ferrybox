@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Phuzle/ferrybox/internal/api"
 	"github.com/Phuzle/ferrybox/internal/daemon"
@@ -70,8 +71,12 @@ type ForwardsResponse struct {
 	Forwards []ForwardStatus `json:"forwards"`
 }
 
-// Routes implements daemon.Router. Every forwards route is on the socket
-// only: forwards open ports and run ssh.
+// Routes implements daemon.Router. They are on HTTP behind the dashboard
+// session too (the Databases screen opens SSM tunnels), with the
+// dashboard's stricter rules (api.ViaHTTP): a forward it adds or switches
+// on listens on loopback only (dashboardForward), and a DELETE answers 409
+// with a confirm token first (RemoveForwardConfirm). The socket (the CLI)
+// is unchanged.
 //
 //	GET    /v1/forwards           every saved forward with its state
 //	POST   /v1/forwards           save one (AddForwardRequest)
@@ -80,7 +85,7 @@ type ForwardsResponse struct {
 //	POST   /v1/forwards/{id}/off  switch one off
 func (s *Forwards) Routes() []api.Route {
 	route := func(pattern string, h http.HandlerFunc) api.Route {
-		return api.Route{Pattern: pattern, Handler: h, SocketOnly: true}
+		return api.Route{Pattern: pattern, Handler: h}
 	}
 	return []api.Route{
 		route("GET /v1/forwards", s.handleList),
@@ -89,6 +94,29 @@ func (s *Forwards) Routes() []api.Route {
 		route("POST /v1/forwards/{id}/on", func(w http.ResponseWriter, r *http.Request) { s.handleSwitch(w, r, true) }),
 		route("POST /v1/forwards/{id}/off", func(w http.ResponseWriter, r *http.Request) { s.handleSwitch(w, r, false) }),
 	}
+}
+
+// errDashboardForward: the dashboard asked for a forward that listens
+// where it may not open one.
+var errDashboardForward = errors.New("the dashboard opens forwards on loopback only")
+
+// dashboardForward checks a forward the dashboard adds or switches on: it
+// must listen on this machine's loopback (no bind address, 127.0.0.1,
+// localhost or ::1) and not be Public. -R is refused: it listens on the
+// server, where sshd's GatewayPorts, not ferrybox, decides the address.
+// The CLI (`fbx forwards add`) can still do all of these.
+func dashboardForward(f Forward) error {
+	if f.Kind == "R" {
+		return fmt.Errorf("%w: a -R forward listens on the server; add it with fbx forwards add", errDashboardForward)
+	}
+	if f.Public {
+		return fmt.Errorf("%w: %s is public; use fbx forwards for that", errDashboardForward, f)
+	}
+	switch strings.ToLower(f.BindAddr) {
+	case "", "127.0.0.1", "localhost", "::1":
+		return nil
+	}
+	return fmt.Errorf("%w (127.0.0.1, localhost or ::1), not %s", errDashboardForward, f.BindAddr)
 }
 
 func writeAPI(w http.ResponseWriter, code int, v any) {
@@ -147,6 +175,9 @@ func (s *Forwards) handleAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f, err := req.Parse()
+	if err == nil && api.ViaHTTP(r.Context()) {
+		err = dashboardForward(f)
+	}
 	if err != nil {
 		apiError(w, http.StatusBadRequest, err)
 		return
@@ -186,6 +217,20 @@ func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	return id, true
 }
 
+// RemoveForwardConfirm is the 409 body of a first DELETE
+// /v1/forwards/{id} from the dashboard: the forward that would go, and the
+// token that confirms it.
+type RemoveForwardConfirm struct {
+	Error   string        `json:"error"`
+	Confirm string        `json:"confirm"`
+	Expires time.Time     `json:"expires"`
+	Forward ForwardStatus `json:"forward"`
+}
+
+// handleRemove stops and deletes a forward. From the dashboard the first
+// request changes nothing and answers 409 with a token; sending it again
+// with ?confirm=<token> (one use, ConfirmFor, for this forward as it is
+// now) deletes it. The socket deletes at once, as `fbx forwards rm`.
 func (s *Forwards) handleRemove(w http.ResponseWriter, r *http.Request) {
 	st, ok := s.storeOr503(w)
 	if !ok {
@@ -193,6 +238,9 @@ func (s *Forwards) handleRemove(w http.ResponseWriter, r *http.Request) {
 	}
 	id, ok := pathID(w, r)
 	if !ok {
+		return
+	}
+	if api.ViaHTTP(r.Context()) && !s.removeConfirmed(w, r, id) {
 		return
 	}
 	if err := st.Remove(r.Context(), id); err != nil {
@@ -210,6 +258,44 @@ func (s *Forwards) handleRemove(w http.ResponseWriter, r *http.Request) {
 	writeAPI(w, http.StatusOK, struct{}{})
 }
 
+// removeConfirmed reports whether r carries a token for deleting forward
+// id. If not, it has answered: 409 with a new token (no token sent), 409
+// (a token that is not good for it) or 404. The token is bound to the
+// forward's id and what it is, so a new forward that gets the id of a
+// deleted one needs its own.
+func (s *Forwards) removeConfirmed(w http.ResponseWriter, r *http.Request, id int64) bool {
+	f, err := s.statusOf(r, id)
+	if err != nil {
+		code := http.StatusInternalServerError
+		if errors.Is(err, ErrForwardUnknown) {
+			code = http.StatusNotFound
+		}
+		apiError(w, code, err)
+		return false
+	}
+	target := fmt.Sprintf("forward:%d:%s %s", f.ID, f.Host, f.Forward)
+	token := r.URL.Query().Get("confirm")
+	ok, err := s.confirms.take(s.now(), token, target)
+	switch {
+	case err != nil:
+		apiError(w, http.StatusConflict, err)
+	case !ok:
+		token, expires := s.confirms.issue(s.now(), target)
+		writeAPI(w, http.StatusConflict, RemoveForwardConfirm{
+			Error:   fmt.Sprintf("this stops and deletes the forward %s through %s. Send the request again with ?confirm=<token>.", f.Forward, f.Host),
+			Confirm: token, Expires: expires, Forward: f,
+		})
+	}
+	return ok
+}
+
+func (s *Forwards) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
 func (s *Forwards) handleSwitch(w http.ResponseWriter, r *http.Request, on bool) {
 	st, ok := s.storeOr503(w)
 	if !ok {
@@ -218,6 +304,23 @@ func (s *Forwards) handleSwitch(w http.ResponseWriter, r *http.Request, on bool)
 	id, ok := pathID(w, r)
 	if !ok {
 		return
+	}
+	if on && api.ViaHTTP(r.Context()) {
+		f, err := st.Get(r.Context(), id)
+		if err == nil {
+			err = dashboardForward(f)
+		}
+		if err != nil {
+			code := http.StatusInternalServerError
+			switch {
+			case errors.Is(err, ErrForwardUnknown):
+				code = http.StatusNotFound
+			case errors.Is(err, errDashboardForward):
+				code = http.StatusForbidden
+			}
+			apiError(w, code, err)
+			return
+		}
 	}
 	if _, err := st.SetEnabled(r.Context(), id, on); err != nil {
 		code := http.StatusInternalServerError
