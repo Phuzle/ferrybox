@@ -123,6 +123,41 @@ async function copySSH(name: string) {
   else toast.error("The browser did not allow copying.", { description: `The command is: ssh ${name}` })
 }
 
+// The daemon's checks (internal/sshm: plainWord, validAddr), so the form can
+// say what is wrong before it sends. The daemon checks again either way.
+// ssh puts the name, address and user into shell-run lines of the user's own
+// config, so these stay plain: none may start with - or ".".
+function plainWord(s: string, extra: string, max: number) {
+  if (s === "" || s.length > max || s[0] === "-" || s[0] === ".") return false
+  for (const c of s) {
+    if (!/[A-Za-z0-9]/.test(c) && !extra.includes(c)) return false
+  }
+  return true
+}
+
+function nameProblem(s: string) {
+  if (s === "") return undefined
+  return plainWord(s, "._-", 253)
+    ? undefined
+    : "Use letters, digits and . _ - only, not starting with - or a dot."
+}
+
+function addressProblem(s: string) {
+  if (s === "") return undefined
+  // An IPv6 address; the daemon parses it properly.
+  if (s.includes(":") && /^[0-9A-Fa-f:.]+$/.test(s)) return undefined
+  return plainWord(s, "._-", 253)
+    ? undefined
+    : "Use an IP address or a host name (letters, digits and . _ -), not starting with - or a dot."
+}
+
+function userProblem(s: string) {
+  if (s === "") return undefined
+  return plainWord(s, "._-@+", 255)
+    ? undefined
+    : "Use letters, digits and . _ - @ + only, not starting with - or a dot."
+}
+
 // message is an API error for people: without the "bad request: " the
 // daemon puts in front.
 function message(e: Error) {
@@ -154,10 +189,14 @@ function HostSheet({
   const usable = keys.filter((k) => k.location !== "public-only")
   const portNum = port === "" ? undefined : Number(port)
   const portBad = portNum !== undefined && (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535)
+  const nameBad = editing ? undefined : nameProblem(name.trim())
+  const addrBad = addressProblem(addr.trim())
+  const userBad = userProblem(user.trim())
+  const invalid = portBad || !!nameBad || !!addrBad || !!userBad
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
-    if (portBad) return
+    if (invalid) return
     setBusy(true)
     setError(undefined)
     const body = { address: addr.trim(), user: user.trim() || undefined, port: portNum, key: key === "none" ? undefined : key }
@@ -187,7 +226,7 @@ function HostSheet({
             </SheetDescription>
           </SheetHeader>
           <FieldGroup className="flex-1 overflow-y-auto px-4">
-            <Field data-disabled={editing ? true : undefined}>
+            <Field data-disabled={editing ? true : undefined} data-invalid={!!nameBad || undefined}>
               <FieldLabel htmlFor="host-name">Name</FieldLabel>
               <Input
                 id="host-name"
@@ -198,10 +237,16 @@ function HostSheet({
                 disabled={!!editing}
                 autoComplete="off"
                 spellCheck={false}
+                aria-invalid={!!nameBad || undefined}
+                aria-describedby={nameBad ? "host-name-error" : undefined}
               />
-              <FieldDescription>What you type after ssh. Letters, digits, dots, dashes and underscores.</FieldDescription>
+              {nameBad ? (
+                <FieldError id="host-name-error">{nameBad}</FieldError>
+              ) : (
+                <FieldDescription>What you type after ssh. Letters, digits, dots, dashes and underscores.</FieldDescription>
+              )}
             </Field>
-            <Field>
+            <Field data-invalid={!!addrBad || undefined}>
               <FieldLabel htmlFor="host-address">Address</FieldLabel>
               <Input
                 id="host-address"
@@ -211,10 +256,13 @@ function HostSheet({
                 required
                 autoComplete="off"
                 spellCheck={false}
+                aria-invalid={!!addrBad || undefined}
+                aria-describedby={addrBad ? "host-address-error" : undefined}
               />
+              {addrBad && <FieldError id="host-address-error">{addrBad}</FieldError>}
             </Field>
             <div className="grid grid-cols-[1fr_7rem] gap-4">
-              <Field>
+              <Field data-invalid={!!userBad || undefined}>
                 <FieldLabel htmlFor="host-user">User</FieldLabel>
                 <Input
                   id="host-user"
@@ -223,6 +271,8 @@ function HostSheet({
                   placeholder="your login name"
                   autoComplete="off"
                   spellCheck={false}
+                  aria-invalid={!!userBad || undefined}
+                  aria-describedby={userBad ? "host-user-error" : undefined}
                 />
               </Field>
               <Field data-invalid={portBad || undefined}>
@@ -234,10 +284,12 @@ function HostSheet({
                   placeholder="22"
                   inputMode="numeric"
                   aria-invalid={portBad || undefined}
+                  aria-describedby={portBad ? "host-port-error" : undefined}
                 />
               </Field>
             </div>
-            {portBad && <FieldError>Use a port from 1 to 65535.</FieldError>}
+            {userBad && <FieldError id="host-user-error">{userBad}</FieldError>}
+            {portBad && <FieldError id="host-port-error">Use a port from 1 to 65535.</FieldError>}
             <Field>
               <FieldLabel htmlFor="host-key">Key</FieldLabel>
               <Select value={key} onValueChange={setKey}>
@@ -270,7 +322,7 @@ function HostSheet({
             )}
           </FieldGroup>
           <SheetFooter>
-            <Button type="submit" disabled={busy || portBad}>
+            <Button type="submit" disabled={busy || invalid}>
               {busy && <Spinner data-icon="inline-start" />}
               {editing ? "Save" : "Add host"}
             </Button>
