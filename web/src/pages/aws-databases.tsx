@@ -474,7 +474,7 @@ function ProfilePicker({
           <ChevronDownIcon data-icon="inline-end" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="max-h-80 overflow-y-auto">
+      <DropdownMenuContent align="end" className="max-h-80 w-auto max-w-80 min-w-(--radix-dropdown-menu-trigger-width) overflow-y-auto">
         <DropdownMenuLabel>AWS profile</DropdownMenuLabel>
         <DropdownMenuSeparator />
         <DropdownMenuRadioGroup value={value} onValueChange={onChange}>

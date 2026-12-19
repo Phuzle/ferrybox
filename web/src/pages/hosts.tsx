@@ -699,7 +699,7 @@ export function HostsPage({ hosts }: { hosts: Poll<HostsResponse> }) {
                                 <EllipsisIcon />
                               </Button>
                             </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end">
+                            <DropdownMenuContent align="end" className="w-auto min-w-44 max-w-64">
                               <DropdownMenuGroup>
                                 <DropdownMenuItem onSelect={() => copySSH(h.name)}>
                                   <CopyIcon />
