@@ -100,6 +100,7 @@ type Sessions struct {
 	RecheckAfter time.Duration // a forced check of one profile, at most this often; DefaultRecheckAfter
 
 	mu      sync.Mutex
+	setMu   sync.Mutex // one settings change at a time
 	who     map[string]whoami
 	flights map[string]*flight
 	tokens  map[string]*tracked
@@ -462,15 +463,21 @@ func (s *Sessions) checkToken(ctx context.Context, key string, g *tokenProfiles,
 		s.post(ctx, notify.Event{Kind: notify.AWSSessionExpired, Severity: notify.Error,
 			Title: "AWS sign-in expired: " + key,
 			Body:  "Sign in again to use " + joinNames(profiles) + ".",
-			Link:  "/aws", Key: "aws:session:" + key})
+			Link:  "/aws/sessions", Key: ExpiredKey(key)})
 		return
 	}
 	mins := int(st.ExpiresAt.Sub(now).Round(time.Minute) / time.Minute)
 	s.post(ctx, notify.Event{Kind: notify.AWSSessionExpiring, Severity: notify.Warning,
 		Title: "AWS sign-in expires soon: " + key,
 		Body:  "In " + plural(mins, "minute") + "; sign in again to keep using " + joinNames(profiles) + ".",
-		Link:  "/aws", Key: "aws:session:" + key})
+		Link:  "/aws/sessions", Key: ExpiringKey(key)})
 }
+
+// ExpiringKey and ExpiredKey are the notification keys of a sign-in's two
+// alerts. They differ, so the "expired" alert is not held back by the
+// per-key alert limit right after "expiring" (with a short warn time).
+func ExpiringKey(session string) string { return "aws:session:expiring:" + session }
+func ExpiredKey(session string) string  { return "aws:session:expired:" + session }
 
 // signedIn forgets the profiles' cached answers (they were for the old
 // sign-in), clears the alert and calls OnSignIn.
@@ -483,8 +490,10 @@ func (s *Sessions) signedIn(ctx context.Context, key string, profiles []string) 
 	if d, ok := s.Notify.(interface {
 		DismissKey(ctx context.Context, key string) error
 	}); ok {
-		if err := d.DismissKey(ctx, "aws:session:"+key); err != nil {
-			s.log.Warn("aws sessions: dismissing the alert", "err", err)
+		for _, k := range []string{ExpiringKey(key), ExpiredKey(key)} {
+			if err := d.DismissKey(ctx, k); err != nil {
+				s.log.Warn("aws sessions: dismissing the alert", "err", err)
+			}
 		}
 	}
 	if s.OnSignIn != nil {

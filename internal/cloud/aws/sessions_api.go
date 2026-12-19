@@ -7,16 +7,17 @@ import (
 	"github.com/Phuzle/ferrybox/internal/api"
 )
 
-// Routes implements daemon.Router. Reading the status is on HTTP and runs
-// nothing (it reports the identities the service last asked aws for);
-// asking again and changing the settings are socket-only, like the other
-// routes that run aws or write a file.
+// Routes implements daemon.Router, all on HTTP behind the dashboard
+// session. Reading the status runs nothing (it reports the identities the
+// service last asked aws for); a refresh asks aws again (one call per
+// profile at a time, at most every RecheckAfter); settings writes only
+// ~/.aws/ferrybox/settings.json.
 func (s *Sessions) Routes() []api.Route {
 	return []api.Route{
 		{Pattern: "GET /v1/aws/status", Handler: http.HandlerFunc(s.handleStatus)},
-		{Pattern: "POST /v1/aws/status/refresh", Handler: http.HandlerFunc(s.handleRefresh), SocketOnly: true},
+		{Pattern: "POST /v1/aws/status/refresh", Handler: http.HandlerFunc(s.handleRefresh)},
 		{Pattern: "GET /v1/aws/settings", Handler: http.HandlerFunc(s.handleSettings)},
-		{Pattern: "PUT /v1/aws/settings", Handler: http.HandlerFunc(s.handleSetSettings), SocketOnly: true},
+		{Pattern: "PUT /v1/aws/settings", Handler: http.HandlerFunc(s.handleSetSettings)},
 	}
 }
 
@@ -59,12 +60,32 @@ func (s *Sessions) handleSettings(rw http.ResponseWriter, r *http.Request) {
 	api.WriteJSON(rw, http.StatusOK, set)
 }
 
+// SettingsChange changes only the fields it has (PUT /v1/aws/settings):
+// the default-profile picker does not reset the alert time.
+type SettingsChange struct {
+	DefaultProfile *string `json:"default_profile"`
+	WarnMinutes    *int    `json:"warn_minutes"`
+}
+
 func (s *Sessions) handleSetSettings(rw http.ResponseWriter, r *http.Request) {
-	var set Settings
-	if !decode(rw, r, &set) {
+	var ch SettingsChange
+	if !decode(rw, r, &ch) {
 		return
 	}
-	if set.DefaultProfile != "" {
+	s.setMu.Lock()
+	defer s.setMu.Unlock()
+	set, err := s.Paths.LoadSettings()
+	if err != nil {
+		apiErr(rw, http.StatusInternalServerError, err)
+		return
+	}
+	if ch.DefaultProfile != nil {
+		set.DefaultProfile = *ch.DefaultProfile
+	}
+	if ch.WarnMinutes != nil {
+		set.WarnMinutes = *ch.WarnMinutes
+	}
+	if ch.DefaultProfile != nil && set.DefaultProfile != "" {
 		c, err := Load(s.Paths)
 		if err != nil {
 			apiErr(rw, http.StatusInternalServerError, err)

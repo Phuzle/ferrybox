@@ -44,11 +44,12 @@ func apiServer(t *testing.T, w *Watcher) func(method, path string, body any) (in
 	}
 }
 
-func TestRoutesSocketOnly(t *testing.T) {
+// The AWS Sessions screen (T-51) needs every route, behind the dashboard
+// session; none answers with a token.
+func TestRoutesOnHTTP(t *testing.T) {
 	for _, r := range (&Watcher{}).Routes() {
-		changes := !strings.HasPrefix(r.Pattern, "GET ") || strings.Contains(r.Pattern, "/accounts") || strings.Contains(r.Pattern, "/login")
-		if changes != r.SocketOnly {
-			t.Errorf("%s: SocketOnly %v", r.Pattern, r.SocketOnly)
+		if r.SocketOnly {
+			t.Errorf("%s: SocketOnly", r.Pattern)
 		}
 	}
 }

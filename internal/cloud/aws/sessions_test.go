@@ -356,7 +356,7 @@ func TestSessionsAlerts(t *testing.T) {
 		t.Fatalf("expiring: %v, %d calls", k, stsCalls(t, log))
 	}
 	e := notes.events[0]
-	if e.Key != "aws:session:corp" || !strings.Contains(e.Body, "10 minutes") || !strings.Contains(e.Body, "dev and ops") || e.Link != "/aws" {
+	if e.Key != "aws:session:expiring:corp" || !strings.Contains(e.Body, "10 minutes") || !strings.Contains(e.Body, "dev and ops") || e.Link != "/aws/sessions" {
 		t.Errorf("event %+v", e)
 	}
 	// At expiry: the "expired" alert, once.
@@ -369,7 +369,7 @@ func TestSessionsAlerts(t *testing.T) {
 	// A new sign-in: forwards resume, the alert goes.
 	writeToken(t, p, "corp", fakeToken(), t0.Add(4*time.Hour).Format(time.RFC3339))
 	check(71 * time.Minute)
-	if len(signedIn) != 1 || !slices.Equal(signedIn[0], []string{"dev", "ops"}) || !slices.Equal(notes.dismissed, []string{"aws:session:corp"}) {
+	if len(signedIn) != 1 || !slices.Equal(signedIn[0], []string{"dev", "ops"}) || !slices.Equal(notes.dismissed, []string{"aws:session:expiring:corp", "aws:session:expired:corp"}) {
 		t.Fatalf("sign-in: %v, dismissed %v", signedIn, notes.dismissed)
 	}
 
@@ -482,8 +482,8 @@ func TestSessionsAPI(t *testing.T) {
 	t.Setenv("FAKE_STS", filepath.Join(t.TempDir(), "sts"))
 	s := &Sessions{Paths: p, AWSPath: cli.Path}
 	for _, r := range s.Routes() {
-		if want := !strings.HasPrefix(r.Pattern, "GET "); r.SocketOnly != want {
-			t.Errorf("%s: SocketOnly %v", r.Pattern, r.SocketOnly)
+		if r.SocketOnly {
+			t.Errorf("%s: SocketOnly", r.Pattern)
 		}
 	}
 	mux := http.NewServeMux()
@@ -516,6 +516,13 @@ func TestSessionsAPI(t *testing.T) {
 	}
 	if code, body := do("PUT", "/v1/aws/settings", `{"default_profile":"ops","warn_minutes":20}`); code != 200 || !strings.Contains(body, `"ops"`) {
 		t.Errorf("settings: %d %s", code, body)
+	}
+	// A change keeps the fields it leaves out.
+	if code, body := do("PUT", "/v1/aws/settings", `{"default_profile":"dev"}`); code != 200 || !strings.Contains(body, `"warn_minutes":20`) || !strings.Contains(body, `"dev"`) {
+		t.Errorf("default only: %d %s", code, body)
+	}
+	if code, body := do("PUT", "/v1/aws/settings", `{"default_profile":""}`); code != 200 || strings.Contains(body, "default_profile") || !strings.Contains(body, `"warn_minutes":20`) {
+		t.Errorf("clear default: %d %s", code, body)
 	}
 	if code, body := do("GET", "/v1/aws/settings", ""); code != 200 || !strings.Contains(body, `"warn_minutes":20`) {
 		t.Errorf("get settings: %d %s", code, body)

@@ -130,9 +130,68 @@ export type AWSProfile = {
   role_expires_in?: number
 }
 
+export type AWSSettings = {
+  default_profile?: string
+  warn_minutes?: number
+}
+
 export type AWSStatus = {
   profiles: AWSProfile[]
+  settings: AWSSettings
   warn_minutes_effective: number
+}
+
+export type AWSOwner = "yours" | "ferrybox"
+
+// An [sso-session] block with its sign-in state (no token, ever).
+export type AWSSSOSession = {
+  name: string
+  start_url: string
+  region: string
+  scopes?: string[]
+  owner: AWSOwner
+  line?: number
+  token: { session: string; signed_in: boolean; expires_at?: string }
+  login_running: boolean
+}
+
+export type AWSLogin = {
+  running: boolean
+  output: string
+  error?: string
+  started: string
+  token: { session: string; signed_in: boolean; expires_at?: string }
+}
+
+export type AWSAccount = {
+  id: string
+  name: string
+  email?: string
+  roles: string[]
+  error?: string
+}
+
+export type AWSAccounts = {
+  accounts: AWSAccount[]
+  profiles: Record<string, string> // "<account>/<role>" -> profile
+  stale: string[]
+}
+
+export type AWSRoleProfile = {
+  name: string
+  session: string
+  account_id: string
+  role_name: string
+  region?: string
+}
+
+// The answer to an edit of ~/.aws/config: the diff, and once applied,
+// the backup.
+export type AWSEdit = {
+  file: string
+  diff: string
+  applied: boolean
+  backup?: string
 }
 
 export type SessionInfo = {
@@ -233,6 +292,24 @@ export const api = {
   confirmAddInclude: (token: string) => request<IncludeResponse>("POST", `/v1/ssh/include?confirm=${encodeURIComponent(token)}`),
   keys: () => request<KeysResponse>("GET", "/v1/keys"),
   awsStatus: () => request<AWSStatus>("GET", "/v1/aws/status"),
+  awsRefresh: (profile = "") =>
+    request<AWSStatus>("POST", "/v1/aws/status/refresh", { profile }),
+  awsSetDefault: (profile: string) =>
+    request<AWSSettings>("PUT", "/v1/aws/settings", { default_profile: profile }),
+  awsSSO: () => request<{ sessions: AWSSSOSession[] }>("GET", "/v1/aws/sso"),
+  awsAddSSO: (
+    session: { name: string; start_url: string; region: string; scopes?: string[] },
+    apply = false,
+    diff = ""
+  ) => request<AWSEdit>("POST", "/v1/aws/sso", { session, apply, diff }),
+  awsLogin: (name: string) =>
+    request<{ started: boolean }>("POST", `/v1/aws/sso/${encodeURIComponent(name)}/login`),
+  awsLoginState: (name: string) =>
+    request<AWSLogin>("GET", `/v1/aws/sso/${encodeURIComponent(name)}/login`),
+  awsAccounts: (name: string) =>
+    request<AWSAccounts>("GET", `/v1/aws/sso/${encodeURIComponent(name)}/accounts`),
+  awsAddProfiles: (profiles: AWSRoleProfile[], apply = false, diff = "") =>
+    request<AWSEdit>("POST", "/v1/aws/profiles", { profiles, apply, diff }),
   notifications: () =>
     request<NotificationList>("GET", "/v1/notifications?limit=50"),
   readNotification: (id: number) =>

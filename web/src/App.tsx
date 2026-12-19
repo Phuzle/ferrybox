@@ -39,6 +39,7 @@ import { HomePage } from "@/pages/home"
 import { HostsPage } from "@/pages/hosts"
 import { KeysPage } from "@/pages/keys"
 import { LoginPage } from "@/pages/login"
+import { AWSSessionsPage } from "@/pages/aws-sessions"
 import { PlaceholderPage } from "@/pages/placeholder"
 import { SettingsPage } from "@/pages/settings"
 
@@ -206,6 +207,8 @@ function Dashboard({ onSignOut }: { onSignOut: () => void }) {
             <HostsPage hosts={hosts} />
           ) : page.path === "/keys" ? (
             <KeysPage hosts={hosts} />
+          ) : page.path === "/aws/sessions" ? (
+            <AWSSessionsPage />
           ) : page.path === "/settings" ? (
             <SettingsPage status={status} />
           ) : (

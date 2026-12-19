@@ -80,17 +80,19 @@ func (w capWriter) Write(p []byte) (int, error) {
 // loginTimeout bounds one sign-in (the user approving in the browser).
 var loginTimeout = 10 * time.Minute
 
-// Routes implements daemon.Router. Reading is on HTTP too; everything that
-// changes a file or runs aws is socket-only.
+// Routes implements daemon.Router. Every route is on HTTP too, behind the
+// dashboard session, for the AWS Sessions screen: edits still preview
+// first and apply only with the diff that was shown (and back up
+// ~/.aws/config), and no answer carries a token.
 func (w *Watcher) Routes() []api.Route {
 	return []api.Route{
 		{Pattern: "GET /v1/aws/profiles", Handler: http.HandlerFunc(w.handleProfiles)},
 		{Pattern: "GET /v1/aws/sso", Handler: http.HandlerFunc(w.handleSessions)},
-		{Pattern: "POST /v1/aws/sso", Handler: http.HandlerFunc(w.handleAddSession), SocketOnly: true},
-		{Pattern: "POST /v1/aws/sso/{name}/login", Handler: http.HandlerFunc(w.handleLogin), SocketOnly: true},
-		{Pattern: "GET /v1/aws/sso/{name}/login", Handler: http.HandlerFunc(w.handleLoginState), SocketOnly: true},
-		{Pattern: "GET /v1/aws/sso/{name}/accounts", Handler: http.HandlerFunc(w.handleAccounts), SocketOnly: true},
-		{Pattern: "POST /v1/aws/profiles", Handler: http.HandlerFunc(w.handleAddProfiles), SocketOnly: true},
+		{Pattern: "POST /v1/aws/sso", Handler: http.HandlerFunc(w.handleAddSession)},
+		{Pattern: "POST /v1/aws/sso/{name}/login", Handler: http.HandlerFunc(w.handleLogin)},
+		{Pattern: "GET /v1/aws/sso/{name}/login", Handler: http.HandlerFunc(w.handleLoginState)},
+		{Pattern: "GET /v1/aws/sso/{name}/accounts", Handler: http.HandlerFunc(w.handleAccounts)},
+		{Pattern: "POST /v1/aws/profiles", Handler: http.HandlerFunc(w.handleAddProfiles)},
 	}
 }
 
@@ -248,7 +250,15 @@ func (w *Watcher) handleAddProfiles(rw http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (w *Watcher) cli() *CLI { return &CLI{Paths: w.Paths, Path: w.AWSPath} }
+// cli runs AWSPath, or the aws found on $PATH or in Homebrew's folders
+// (the daemon under launchd has neither on its PATH).
+func (w *Watcher) cli() *CLI {
+	path := w.AWSPath
+	if path == "" {
+		path = ToolPath("aws")
+	}
+	return &CLI{Paths: w.Paths, Path: path}
+}
 
 func (w *Watcher) handleLogin(rw http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
