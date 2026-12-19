@@ -153,8 +153,8 @@ export function AWSSessionsPage() {
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">AWS sessions</h1>
-          <p className="text-sm text-muted-foreground">
+          <h1 className="text-3xl font-semibold tracking-tight">AWS sessions</h1>
+          <p className="text-muted-foreground">
             SSO sign-ins, the profiles they serve, and when they run out. Tokens stay in the AWS CLI's cache.
           </p>
         </div>

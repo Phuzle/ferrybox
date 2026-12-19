@@ -32,7 +32,6 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   Card,
-  CardAction,
   CardContent,
   CardDescription,
   CardHeader,
@@ -353,16 +352,16 @@ export function AWSDatabasesPage() {
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="flex flex-col">
-          <h1 className="text-xl font-semibold">Databases</h1>
-          <p className="text-sm text-muted-foreground">
+    <div className="flex flex-col gap-6">
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div className="flex flex-col gap-1">
+          <h1 className="text-3xl font-semibold tracking-tight">Databases</h1>
+          <p className="text-muted-foreground">
             RDS and Aurora databases, reached through an SSM tunnel; sign in
             with an IAM token, no password kept.
           </p>
         </div>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="flex items-center gap-2">
           <ProfilePicker
             profiles={profiles}
             value={profileName}
@@ -388,7 +387,7 @@ export function AWSDatabasesPage() {
             </TooltipContent>
           </Tooltip>
         </div>
-      </div>
+      </header>
 
       {signedOut ? (
         <SignedOut
@@ -579,7 +578,20 @@ function DatabasesCard({
             ? `${all.length} in ${profile}${load.data.region ? ` (${load.data.region})` : ""}`
             : `Asking AWS about ${profile}…`}
         </CardDescription>
-        <CardAction className="flex items-center gap-2">
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        {/* In the content, not CardAction, so it wraps on a phone. */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative min-w-40 flex-1">
+            <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              className="pl-8"
+              placeholder="Search"
+              aria-label="Search databases"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
           <ToggleGroup
             type="single"
             variant="outline"
@@ -591,19 +603,7 @@ function DatabasesCard({
             <ToggleGroupItem value="instance">Instances</ToggleGroupItem>
             <ToggleGroupItem value="cluster">Clusters</ToggleGroupItem>
           </ToggleGroup>
-          <div className="relative">
-            <SearchIcon className="pointer-events-none absolute top-1/2 left-2 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              className="h-8 w-48 pl-8"
-              placeholder="Search"
-              aria-label="Search databases"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </div>
-        </CardAction>
-      </CardHeader>
-      <CardContent>
+        </div>
         {!load.data ? (
           <div className="flex flex-col gap-2">
             <Skeleton className="h-8 w-full" />
