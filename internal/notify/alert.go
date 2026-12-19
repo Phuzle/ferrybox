@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/Phuzle/ferrybox/internal/ns"
 )
 
 // Alerter shows a desktop alert.
@@ -20,15 +22,34 @@ type AlertFunc func(ctx context.Context, title, body string) error
 func (f AlertFunc) Alert(ctx context.Context, title, body string) error { return f(ctx, title, body) }
 
 // Desktop is this system's Alerter: osascript on macOS, notify-send on Linux,
-// nothing elsewhere.
+// nothing elsewhere. Outside the ferrybox namespace, titles name it (see
+// NamespaceTitle), so a development build's alerts are told apart.
 func Desktop() Alerter {
+	var c Command
 	switch runtime.GOOS {
 	case "darwin":
-		return Command(OsascriptArgv)
+		c = OsascriptArgv
 	case "linux":
-		return Command(NotifySendArgv)
+		c = NotifySendArgv
+	default:
+		return AlertFunc(func(context.Context, string, string) error { return nil })
 	}
-	return AlertFunc(func(context.Context, string, string) error { return nil })
+	return AlertFunc(func(ctx context.Context, title, body string) error {
+		return c.Alert(ctx, NamespaceTitle(ns.Name(), title), body)
+	})
+}
+
+// NamespaceTitle is title as an alert of namespace name shows it: as is for
+// ferrybox; for another namespace its leading "ferrybox" becomes
+// "ferrybox (dev)" (ns.Title), or the title gets that prefix.
+func NamespaceTitle(name, title string) string {
+	if name == ns.Release {
+		return title
+	}
+	if rest, ok := strings.CutPrefix(title, ns.Release+": "); ok {
+		title = rest
+	}
+	return ns.Title(name) + ": " + title
 }
 
 // Command is an Alerter that runs the command line argv returns. The title
@@ -65,7 +86,7 @@ func OsascriptArgv(title, body string) []string {
 // NotifySendArgv is the notify-send command line that shows title and body.
 // "--" ends the options, so a title that starts with "-" is not one.
 func NotifySendArgv(title, body string) []string {
-	return []string{"notify-send", "--app-name=ferrybox", "--", clean(title, 120), clean(body, 400)}
+	return []string{"notify-send", "--app-name=" + ns.Name(), "--", clean(title, 120), clean(body, 400)}
 }
 
 // clean replaces control characters with spaces and cuts s to max

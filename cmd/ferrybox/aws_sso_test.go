@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/cloud/aws"
+	"github.com/Phuzle/ferrybox/internal/ns"
 )
 
 // fakeSSO puts the recorded fake aws in place (internal/cloud/aws's
@@ -143,7 +144,7 @@ func TestAWSSSOFlow(t *testing.T) {
 	if c, _ := loadAWS(); func() bool { _, ok := c.Profile("gone"); return !ok }() {
 		t.Error("stale profile removed")
 	}
-	backups, _ := os.ReadDir(filepath.Join(os.Getenv("HOME"), ".aws", "ferrybox", "backups"))
+	backups, _ := os.ReadDir(filepath.Join(os.Getenv("HOME"), ".aws", ns.Name(), "backups"))
 	if len(backups) == 0 {
 		t.Error("no backups")
 	}

@@ -7,10 +7,13 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/Phuzle/ferrybox/internal/ns"
 )
 
-// SystemdUnit is the systemd user unit's name.
-const SystemdUnit = "ferrybox.service"
+// SystemdUnit is the systemd user unit's name: <namespace>.service
+// (ferrybox.service, or ferrybox-dev.service for a development build).
+var SystemdUnit = namespace + ".service"
 
 type systemd struct{}
 
@@ -38,14 +41,18 @@ func (systemd) render(s Spec) []byte {
 	for _, a := range append([]string{s.Binary}, s.Args()...) {
 		exec = append(exec, systemdQuote(a))
 	}
+	env := ""
+	if s.Namespace != "" {
+		env = "Environment=" + systemdQuote(ns.Env+"="+s.Namespace) + "\n"
+	}
 	return []byte(`[Unit]
-Description=ferrybox: keys, SSH hosts and backups
+Description=` + ns.Title(namespace) + `: keys, SSH hosts and backups
 Documentation=https://github.com/Phuzle/ferrybox
 
 [Service]
 Type=exec
 ExecStart=` + strings.Join(exec, " ") + `
-WorkingDirectory=` + systemdPath(s.Workspace) + `
+` + env + `WorkingDirectory=` + systemdPath(s.Workspace) + `
 Restart=on-failure
 RestartSec=10
 TimeoutStopSec=20

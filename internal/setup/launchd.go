@@ -8,10 +8,17 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+
+	"github.com/Phuzle/ferrybox/internal/ns"
 )
 
-// LaunchdLabel is the launchd agent's label.
-const LaunchdLabel = "dev.phuzle.ferrybox"
+// namespace is the namespace the service belongs to (internal/ns).
+var namespace = ns.Name()
+
+// LaunchdLabel is the launchd agent's label, also its plist's name:
+// dev.phuzle.<namespace> (dev.phuzle.ferrybox, or dev.phuzle.ferrybox-dev for
+// a development build).
+var LaunchdLabel = ns.Label(namespace)
 
 type launchd struct{}
 
@@ -49,7 +56,13 @@ func (launchd) render(s Spec) []byte {
 		str(a)
 		b.WriteString("\n")
 	}
-	b.WriteString("\t</array>\n\t<key>WorkingDirectory</key>\n\t")
+	b.WriteString("\t</array>\n")
+	if s.Namespace != "" {
+		b.WriteString("\t<key>EnvironmentVariables</key>\n\t<dict>\n\t\t<key>" + ns.Env + "</key>\n\t\t")
+		str(s.Namespace)
+		b.WriteString("\n\t</dict>\n")
+	}
+	b.WriteString("\t<key>WorkingDirectory</key>\n\t")
 	str(s.Workspace)
 	b.WriteString(`
 	<key>RunAtLoad</key>

@@ -19,13 +19,14 @@ import (
 	"github.com/Phuzle/ferrybox/internal/api"
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	"github.com/Phuzle/ferrybox/internal/db"
+	"github.com/Phuzle/ferrybox/internal/ns"
 	"github.com/Phuzle/ferrybox/internal/sshm"
 )
 
 var hostsCommands = []command{
 	{"ls", "list hosts: yours from ~/.ssh/config and ferrybox's", hostsList},
 	{"show", "show one host as ssh resolves it", hostsShow},
-	{"add", "add a host to ferrybox's file (~/.ssh/ferrybox/config)", hostsAdd},
+	{"add", "add a host to ferrybox's file (~/.ssh/" + ns.Name() + "/config)", hostsAdd},
 	{"edit", "change one of ferrybox's hosts, or any host's group or container", hostsEdit},
 	{"rm", "remove ferrybox's hosts (asks first)", hostsRemove},
 	{"check", "log in to a host with ssh (no prompts) to see whether keys and host key work", hostsCheck},
@@ -55,7 +56,7 @@ func runHosts(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(w, "  %-7s  %s\n", c.name, c.summary)
 		}
 		fmt.Fprintln(w)
-		fmt.Fprintln(w, "ferrybox only writes ~/.ssh/ferrybox/config. It changes ~/.ssh/config only for")
+		fmt.Fprintln(w, "ferrybox only writes ~/.ssh/"+ns.Name()+"/config. It changes ~/.ssh/config only for")
 		fmt.Fprintln(w, "link, unlink and move, after asking, with a backup next to the file.")
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, `Run "`+prog+` hosts <command> -h" for a command's flags.`)

@@ -24,7 +24,7 @@ type Manager struct {
 	// SSHDir is the user's ~/.ssh, scanned by Found and never written to
 	// except under FileDir.
 	SSHDir string
-	// FileDir holds keys kept as files (InFile): ~/.ssh/ferrybox/keys.
+	// FileDir holds keys kept as files (InFile): ~/.ssh/<namespace>/keys.
 	FileDir string
 	Now     func() time.Time // defaults to time.Now
 	Rand    io.Reader        // defaults to crypto/rand
@@ -33,7 +33,7 @@ type Manager struct {
 // NewManager returns a Manager for the user whose home folder is home.
 func NewManager(st store.Store, repo Repo, home string) *Manager {
 	ssh := filepath.Join(home, ".ssh")
-	return &Manager{Store: st, Repo: repo, SSHDir: ssh, FileDir: filepath.Join(ssh, "ferrybox", "keys")}
+	return &Manager{Store: st, Repo: repo, SSHDir: ssh, FileDir: filepath.Join(SSHDir(home), "keys")}
 }
 
 func (m *Manager) now() time.Time {

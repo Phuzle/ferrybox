@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+
+	"github.com/Phuzle/ferrybox/internal/ns"
 )
 
 func runCLI(args ...string) (code int, stdout, stderr string) {
@@ -17,7 +19,7 @@ func TestVersion(t *testing.T) {
 	if code != exitOK {
 		t.Fatalf("exit code = %d, want %d (stderr %q)", code, exitOK, errOut)
 	}
-	want := "ferrybox " + version + " (commit " + commit + ", built " + date + ")\n"
+	want := "ferrybox " + version + " (commit " + commit + ", built " + date + ")\nnamespace " + ns.Name() + "\n"
 	if out != want {
 		t.Errorf("stdout = %q, want %q", out, want)
 	}
@@ -29,6 +31,16 @@ func TestVersionShort(t *testing.T) {
 		if code != exitOK || out != version+"\n" {
 			t.Errorf("%v: code %d, stdout %q; want %d, %q", args, code, out, exitOK, version+"\n")
 		}
+	}
+}
+
+func TestVersionNamespace(t *testing.T) {
+	t.Setenv(ns.Env, "ferrybox-t1")
+	if code, out, _ := runCLI("version", "-namespace"); code != exitOK || out != "ferrybox-t1\n" {
+		t.Errorf("version -namespace: code %d, stdout %q", code, out)
+	}
+	if code, _, _ := runCLI("version", "-namespace", "-short"); code != exitUsage {
+		t.Errorf("version -namespace -short: code %d, want %d", code, exitUsage)
 	}
 }
 

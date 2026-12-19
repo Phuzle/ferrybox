@@ -13,16 +13,20 @@ import (
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/api"
+	"github.com/Phuzle/ferrybox/internal/ns"
 )
 
 // CookieName is the session cookie over plain HTTP. Over HTTPS it is
 // SecureCookieName: the __Host- prefix makes the browser refuse it unless it
 // is Secure, for this host only and path /, so a page served over plain HTTP
 // (another localhost port, say) cannot set or replace it. Over HTTPS only
-// SecureCookieName is read.
-const (
-	CookieName       = "ferrybox_session"
-	SecureCookieName = "__Host-ferrybox_session"
+// SecureCookieName is read. Both carry the namespace (ferrybox_session,
+// ferrybox-dev_session): browsers keep cookies per host, not per port, so
+// the installed ferrybox and a development build on 127.0.0.1 would
+// otherwise replace each other's session.
+var (
+	CookieName       = ns.CookieName(ns.Name())
+	SecureCookieName = "__Host-" + CookieName
 )
 
 // SessionInfo is the body of GET /v1/auth/session.

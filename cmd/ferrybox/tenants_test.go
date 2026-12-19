@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Phuzle/ferrybox/internal/daemon"
 	"github.com/Phuzle/ferrybox/internal/db"
 	syncstore "github.com/Phuzle/ferrybox/internal/sync/store"
 )
@@ -47,7 +48,7 @@ func TestTenants(t *testing.T) {
 		t.Fatalf("add: %d %q", code, errOut)
 	}
 	tok := tokenRe.FindString(out)
-	if tok == "" || !strings.Contains(out, "http://127.0.0.1:7320") || !strings.Contains(out, "shown only now") {
+	if tok == "" || !strings.Contains(out, "http://"+daemon.DefaultPushAddr) || !strings.Contains(out, "shown only now") {
 		t.Fatalf("add output: %q", out)
 	}
 	if auth(tok) != "acme-web" {

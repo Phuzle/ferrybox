@@ -22,6 +22,7 @@ import (
 	"github.com/Phuzle/ferrybox/internal/db"
 	"github.com/Phuzle/ferrybox/internal/keys"
 	"github.com/Phuzle/ferrybox/internal/keys/store"
+	"github.com/Phuzle/ferrybox/internal/ns"
 )
 
 // keysCommands are the subcommands of `ferrybox keys`, in help order.
@@ -262,7 +263,7 @@ func keysNew(args []string, stdout, stderr io.Writer) int {
 	typ := fs.String("t", "ed25519", "key `type`: ed25519, rsa, ecdsa, ed25519-sk or ecdsa-sk (on a security key)")
 	bits := fs.Int("b", 0, "key size: rsa 3072 (default) or 4096; ecdsa 256 (default), 384 or 521")
 	comment := fs.String("C", "", "comment (default user@host)")
-	file := fs.Bool("file", false, "keep the private key as a 0600 file in ~/.ssh/ferrybox/keys (for other tools) instead of the store")
+	file := fs.Bool("file", false, "keep the private key as a 0600 file in ~/.ssh/"+ns.Name()+"/keys (for other tools) instead of the store")
 	resident := fs.Bool("resident", false, "security keys: keep the key on the device (ssh-keygen -O resident)")
 	var pf passphraseFlags
 	pf.add(fs, "ask for a passphrase to encrypt the private key (kept in the store)")

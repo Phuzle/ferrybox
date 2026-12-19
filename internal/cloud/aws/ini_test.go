@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -12,11 +13,26 @@ import (
 
 var update = flag.Bool("update", false, "rewrite golden files")
 
+// The testdata files spell the Marker as the installed ferrybox writes it.
+// Tests run in the namespace of the build (ferrybox-dev), so the files are
+// read with this build's Marker (withMarker) and written back with the
+// release one (releaseMarkers).
+var (
+	releaseMarkerRE = regexp.MustCompile(`# managed by ferrybox(\r?\n)`)
+	markerRE        = regexp.MustCompile(regexp.QuoteMeta(Marker) + `(\r?\n)`)
+)
+
+func withMarker(b []byte) []byte { return releaseMarkerRE.ReplaceAll(b, []byte(Marker+"$1")) }
+
+func releaseMarkers(b []byte) []byte {
+	return markerRE.ReplaceAll(b, []byte("# managed by ferrybox$1"))
+}
+
 func golden(t *testing.T, name string, got []byte) {
 	t.Helper()
 	path := filepath.Join("testdata", name)
 	if *update {
-		if err := os.WriteFile(path, got, 0o644); err != nil {
+		if err := os.WriteFile(path, releaseMarkers(got), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -24,6 +40,7 @@ func golden(t *testing.T, name string, got []byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	want = withMarker(want)
 	if string(got) != string(want) {
 		t.Errorf("%s differs:\n--- got\n%s\n--- want\n%s", name, got, want)
 	}
@@ -35,6 +52,7 @@ func parseFile(t *testing.T, name string, kind FileKind) (*File, []byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	data = withMarker(data)
 	return Parse(name, kind, data), data
 }
 

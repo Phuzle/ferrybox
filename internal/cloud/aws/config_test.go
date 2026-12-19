@@ -31,7 +31,7 @@ func fakeHome(t *testing.T) Paths {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(dst, data, 0o644); err != nil {
+		if err := os.WriteFile(dst, withMarker(data), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}

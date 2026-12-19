@@ -21,6 +21,7 @@ import (
 	"github.com/Phuzle/ferrybox/internal/keys"
 	"github.com/Phuzle/ferrybox/internal/keys/store"
 	"github.com/Phuzle/ferrybox/internal/notify"
+	"github.com/Phuzle/ferrybox/internal/ns"
 	"github.com/Phuzle/ferrybox/internal/sshm"
 )
 
@@ -292,7 +293,7 @@ func TestKnownHostsCLI(t *testing.T) {
 	if !strings.Contains(out, "Removed 1 entries for 10.0.0.9:22") || strings.Contains(readFile(t, kh), "10.0.0.9") {
 		t.Errorf("rm alias: %q\n%s", out, readFile(t, kh))
 	}
-	if backups, _ := os.ReadDir(filepath.Join(sshDir, "ferrybox", "backups")); len(backups) != 1 {
+	if backups, _ := os.ReadDir(filepath.Join(sshDir, ns.Name(), "backups")); len(backups) != 1 {
 		t.Errorf("backups: %v", backups)
 	}
 	mustRun(t, "knownhosts", "rm", "-y", "web")

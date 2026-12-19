@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/Phuzle/ferrybox/internal/ns"
 	"github.com/Phuzle/ferrybox/internal/setup"
 )
 
@@ -75,9 +76,16 @@ func progName(arg0 string) string {
 
 func main() {
 	prog = progName(os.Args[0])
+	if err := ns.Check(); err != nil {
+		fmt.Fprintln(os.Stderr, prog+": "+err.Error())
+		os.Exit(exitUsage)
+	}
 	if askpassCall(os.Args[1:]) {
 		// ssh started ferrybox as SSH_ASKPASS for an ssh the daemon runs.
 		os.Exit(runAskpass(os.Args[1:], os.Stdout, os.Stderr))
+	}
+	if w := ns.Warning(); w != "" {
+		fmt.Fprint(os.Stderr, w)
 	}
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
@@ -171,6 +179,7 @@ func stub(name string) func([]string, io.Writer, io.Writer) int {
 func runVersion(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("version", stderr)
 	short := fs.Bool("short", false, "print only the version number")
+	namespace := fs.Bool("namespace", false, "print only the namespace (ferrybox, or ferrybox-dev for a development build)")
 	if code, ok := parse(fs, args); !ok {
 		return code
 	}
@@ -178,10 +187,18 @@ func runVersion(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, prog+" version: unexpected argument %q\n", fs.Arg(0))
 		return exitUsage
 	}
-	if *short {
+	switch {
+	case *short && *namespace:
+		fmt.Fprintln(stderr, prog+" version: -short and -namespace do not go together")
+		return exitUsage
+	case *short:
 		fmt.Fprintln(stdout, version)
+		return exitOK
+	case *namespace:
+		fmt.Fprintln(stdout, ns.Name())
 		return exitOK
 	}
 	fmt.Fprintf(stdout, "ferrybox %s (commit %s, built %s)\n", version, commit, date)
+	fmt.Fprintf(stdout, "namespace %s\n", ns.Name())
 	return exitOK
 }

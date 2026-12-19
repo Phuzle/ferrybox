@@ -15,6 +15,8 @@ import (
 
 	"github.com/Phuzle/ferrybox/internal/api"
 	"github.com/Phuzle/ferrybox/internal/daemon"
+	"github.com/Phuzle/ferrybox/internal/keys/store"
+	"github.com/Phuzle/ferrybox/internal/ns"
 	"github.com/Phuzle/ferrybox/internal/setup"
 )
 
@@ -38,6 +40,7 @@ func newService(ws daemon.Workspace, binary string) (*setup.Service, error) {
 		name = u.Username
 	}
 	spec := setup.Spec{
+		Namespace:  serviceNamespace(),
 		Binary:     binary,
 		Workspace:  ws.Dir,
 		Home:       home,
@@ -46,6 +49,39 @@ func newService(ws daemon.Workspace, binary string) (*setup.Service, error) {
 		User:       name,
 	}
 	return setup.New(serviceOS, spec, serviceRunner)
+}
+
+// serviceNamespace is the namespace a service file must set: "" when it is
+// the binary's own default, else $FERRYBOX_NAMESPACE's.
+func serviceNamespace() string {
+	if ns.Overridden() {
+		return ns.Name()
+	}
+	return ""
+}
+
+// namespaceSummary says what a namespace other than ferrybox uses, so its
+// setup and doctor show it is not the installed ferrybox's.
+func namespaceSummary() string {
+	http, push := ns.PortsFor(ns.Name())
+	return fmt.Sprintf("not the installed ferrybox: workspace %s, ~/.ssh/%s, ~/.aws/%s, Keychain service %s, %s %s, ports %d and %d",
+		daemon.DefaultWorkspace, ns.Name(), ns.Name(), store.Service, serviceKind(), serviceName(), http, push)
+}
+
+// serviceKind and serviceName are the service manager and the service's
+// name on this OS.
+func serviceKind() string {
+	if serviceOS == "linux" {
+		return "systemd unit"
+	}
+	return "launchd label"
+}
+
+func serviceName() string {
+	if serviceOS == "linux" {
+		return setup.SystemdUnit
+	}
+	return setup.LaunchdLabel
 }
 
 // currentBinary is the path a service should run: this executable with
@@ -93,6 +129,9 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 	}
 	if *linkFbx {
 		return linkShortName(*binFlag, *dryRun, stdout, stderr)
+	}
+	if ns.Name() != ns.Release {
+		fmt.Fprintf(stdout, "Namespace %s: %s.\n", ns.Name(), namespaceSummary())
 	}
 
 	ws, err := daemon.ResolveWorkspace(*wsFlag)

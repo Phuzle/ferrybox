@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/fsperm"
+	"github.com/Phuzle/ferrybox/internal/ns"
 )
 
 // Environment variables the AWS CLI reads for its two files.
@@ -64,8 +65,9 @@ func (p Paths) CredentialsPath() string {
 	return filepath.Join(p.Home, ".aws", "credentials")
 }
 
-// FerryboxDir is ~/.aws/ferrybox (0700): the edit lock and backups.
-func (p Paths) FerryboxDir() string { return filepath.Join(p.Home, ".aws", "ferrybox") }
+// FerryboxDir is ~/.aws/<namespace> (0700): the edit lock, backups and
+// settings. ~/.aws/ferrybox, or ~/.aws/ferrybox-dev for a development build.
+func (p Paths) FerryboxDir() string { return filepath.Join(p.Home, ".aws", ns.Name()) }
 
 // BackupDir is ~/.aws/ferrybox/backups: copies of the files from before
 // ferrybox changed them (0600 each; the credentials file holds keys).

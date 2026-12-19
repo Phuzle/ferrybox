@@ -12,6 +12,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/Phuzle/ferrybox/internal/ns"
 )
 
 // Paths are the ssh files ferrybox reads and writes, under a home folder
@@ -23,8 +25,9 @@ type Paths struct {
 // UserConfig is ~/.ssh/config, the user's file.
 func (p Paths) UserConfig() string { return filepath.Join(p.Home, ".ssh", "config") }
 
-// FerryboxDir is ~/.ssh/ferrybox (0700).
-func (p Paths) FerryboxDir() string { return filepath.Join(p.Home, ".ssh", "ferrybox") }
+// FerryboxDir is ~/.ssh/<namespace> (0700): ~/.ssh/ferrybox, or
+// ~/.ssh/ferrybox-dev for a development build (internal/ns).
+func (p Paths) FerryboxDir() string { return filepath.Join(p.Home, ".ssh", ns.Name()) }
 
 // FerryboxConfig is ~/.ssh/ferrybox/config (0600): the hosts ferrybox manages.
 func (p Paths) FerryboxConfig() string { return filepath.Join(p.FerryboxDir(), "config") }
@@ -33,8 +36,9 @@ func (p Paths) FerryboxConfig() string { return filepath.Join(p.FerryboxDir(), "
 // before ferrybox changed them.
 func (p Paths) BackupDir() string { return filepath.Join(p.FerryboxDir(), "backups") }
 
-// IncludeLine is what ferrybox adds at the top of the user's file.
-const IncludeLine = "Include ~/.ssh/ferrybox/config"
+// IncludeLine is what ferrybox adds at the top of the user's file:
+// "Include ~/.ssh/ferrybox/config", the namespace's own file.
+var IncludeLine = "Include ~/.ssh/" + ns.Name() + "/config"
 
 // maxDepth is OpenSSH's limit on nested Includes (READCONF_MAX_DEPTH).
 const maxDepth = 16

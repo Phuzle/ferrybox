@@ -11,11 +11,69 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/Phuzle/ferrybox/internal/ns"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden files in testdata")
 
 func init() { RetryDelay = 0 }
+
+// useNamespace makes the service files those of namespace name.
+func useNamespace(name string) {
+	namespace, LaunchdLabel, SystemdUnit = name, ns.Label(name), name+".service"
+}
+
+// The tests and golden files here are the installed ferrybox's service
+// (TestDevNamespace checks a development build's). A test build runs as
+// ferrybox-dev, so they say so on purpose.
+func TestMain(m *testing.M) {
+	useNamespace(ns.Release)
+	os.Exit(m.Run())
+}
+
+func TestDevNamespace(t *testing.T) {
+	useNamespace(ns.Dev)
+	t.Cleanup(func() { useNamespace(ns.Release) })
+	spec := Spec{Binary: "/b/ferrybox", Workspace: "/Users/sam/ferrybox-dev", Home: "/Users/sam", UID: 501, User: "sam"}
+	for _, c := range []struct {
+		goos, path, name, inFile string
+	}{
+		{"darwin", "/Users/sam/Library/LaunchAgents/dev.phuzle.ferrybox-dev.plist", "dev.phuzle.ferrybox-dev", "<string>dev.phuzle.ferrybox-dev</string>"},
+		{"linux", "/Users/sam/.config/systemd/user/ferrybox-dev.service", "ferrybox-dev.service", "Description=ferrybox (dev): "},
+	} {
+		svc, err := New(c.goos, spec, &fakeRunner{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if svc.Path() != c.path || svc.Name() != c.name || !strings.Contains(string(svc.Render()), c.inFile) || strings.Contains(string(svc.Render()), ns.Env) {
+			t.Errorf("%s: path %s, name %s:\n%s", c.goos, svc.Path(), svc.Name(), svc.Render())
+		}
+		steps := ""
+		for _, s := range svc.InstallSteps() {
+			steps += s.String() + "\n"
+		}
+		if !strings.Contains(steps, c.name) || strings.Contains(steps, "ferrybox.service") || strings.Contains(steps, "dev.phuzle.ferrybox ") || strings.Contains(steps, "dev.phuzle.ferrybox\n") {
+			t.Errorf("%s: steps\n%s", c.goos, steps)
+		}
+	}
+
+	// A namespace other than the binary's default goes into the file.
+	spec.Namespace = "ferrybox-x"
+	for goos, want := range map[string]string{
+		"darwin": "\t<key>EnvironmentVariables</key>\n\t<dict>\n\t\t<key>FERRYBOX_NAMESPACE</key>\n\t\t<string>ferrybox-x</string>\n\t</dict>\n",
+		"linux":  "\nEnvironment=\"FERRYBOX_NAMESPACE=ferrybox-x\"\n",
+	} {
+		svc, _ := New(goos, spec, &fakeRunner{})
+		if !strings.Contains(string(svc.Render()), want) {
+			t.Errorf("%s with a namespace:\n%s", goos, svc.Render())
+		}
+	}
+	spec.Namespace = "Ferrybox x"
+	if err := spec.Validate(); err == nil {
+		t.Error("an invalid namespace passed Validate")
+	}
+}
 
 // fakeRunner answers commands from a script and records every call.
 type fakeRunner struct {

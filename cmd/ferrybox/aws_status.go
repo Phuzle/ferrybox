@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/cloud/aws"
+	"github.com/Phuzle/ferrybox/internal/ns"
 )
 
 func awsSessions() (*aws.Sessions, error) {
@@ -178,7 +179,7 @@ func awsDefault(args []string, stdout, stderr io.Writer) int {
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: "+prog+" aws default [profile | -clear] [-warn 15m]")
 		fmt.Fprintln(stderr, "Shows or sets the profile new shells use (eval \"$("+prog+" aws env)\"). It is kept in")
-		fmt.Fprintln(stderr, "~/.aws/ferrybox/settings.json; ~/.aws/config is not changed.")
+		fmt.Fprintln(stderr, "~/.aws/"+ns.Name()+"/settings.json; ~/.aws/config is not changed.")
 		fs.PrintDefaults()
 	}
 	pos, code, ok := parseAnyOrder(fs, args)

@@ -11,8 +11,12 @@ import (
 
 // Status is the body of GET /v1/status.
 type Status struct {
-	Version       string    `json:"version"`
-	Commit        string    `json:"commit"`
+	Version string `json:"version"`
+	Commit  string `json:"commit"`
+	// Namespace is the daemon's namespace (internal/ns): "ferrybox" for the
+	// installed one, "ferrybox-dev" for a development build. The dashboard
+	// marks anything else as not the installed ferrybox.
+	Namespace     string    `json:"namespace"`
 	PID           int       `json:"pid"`
 	StartedAt     time.Time `json:"started_at"`
 	UptimeSeconds int64     `json:"uptime_seconds"`

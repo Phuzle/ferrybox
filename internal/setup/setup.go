@@ -17,6 +17,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/Phuzle/ferrybox/internal/ns"
 )
 
 // Spec describes the service to install.
@@ -33,6 +35,10 @@ type Spec struct {
 	UID int
 	// User is the login name, for loginctl (Linux).
 	User string
+	// Namespace, when set, is put in the service's environment as
+	// $FERRYBOX_NAMESPACE: for a binary run in a namespace other than its
+	// own default (internal/ns). Empty leaves the binary's default.
+	Namespace string
 }
 
 // Validate refuses paths a service file cannot hold safely: they must be
@@ -42,6 +48,11 @@ func (s Spec) Validate() error {
 	for _, f := range []struct{ name, v string }{{"binary", s.Binary}, {"workspace", s.Workspace}, {"home", s.Home}} {
 		if !filepath.IsAbs(f.v) {
 			return fmt.Errorf("setup: %s path %q is not absolute", f.name, f.v)
+		}
+	}
+	if s.Namespace != "" {
+		if err := ns.Valid(s.Namespace); err != nil {
+			return fmt.Errorf("setup: %w", err)
 		}
 	}
 	for _, f := range []struct{ name, v string }{{"binary", s.Binary}, {"workspace", s.Workspace}, {"home", s.Home}, {"XDG_CONFIG_HOME", s.ConfigHome}, {"user", s.User}} {

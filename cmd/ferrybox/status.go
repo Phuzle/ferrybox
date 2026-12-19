@@ -59,6 +59,9 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 		return exitOK
 	}
 	fmt.Fprintf(stdout, "ferrybox %s is running (pid %d, up %s)\n", st.Version, st.PID, time.Duration(st.UptimeSeconds)*time.Second)
+	if st.Namespace != "" {
+		fmt.Fprintf(stdout, "  namespace  %s\n", st.Namespace)
+	}
 	fmt.Fprintf(stdout, "  workspace  %s\n", st.Workspace)
 	fmt.Fprintf(stdout, "  dashboard  http://%s\n", st.HTTPAddr)
 	fmt.Fprintf(stdout, "  socket     %s\n", st.Socket)

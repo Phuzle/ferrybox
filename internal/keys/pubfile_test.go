@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/Phuzle/ferrybox/internal/ns"
 )
 
 func TestIdentityFile(t *testing.T) {
@@ -18,7 +20,7 @@ func TestIdentityFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if path != filepath.Join(home, ".ssh", "ferrybox", "pubkeys", info.ID+".pub") {
+	if path != filepath.Join(home, ".ssh", ns.Name(), "pubkeys", info.ID+".pub") {
 		t.Errorf("path %s", path)
 	}
 	if data, _ := os.ReadFile(path); string(data) != k.PublicKey+"\n" {
@@ -53,7 +55,7 @@ func TestIdentityFile(t *testing.T) {
 		t.Error("wrong ID accepted")
 	}
 	// Legacy references.
-	if n, ok := IsLegacyPublicRef(home, filepath.Join(home, ".ssh", "ferrybox", "keys", "work.pub")); !ok || n != "work" {
+	if n, ok := IsLegacyPublicRef(home, filepath.Join(home, ".ssh", ns.Name(), "keys", "work.pub")); !ok || n != "work" {
 		t.Errorf("legacy ref: %q %v", n, ok)
 	}
 	if _, ok := IsLegacyPublicRef(home, path); ok {

@@ -21,6 +21,7 @@ import (
 	"github.com/Phuzle/ferrybox/internal/api"
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	"github.com/Phuzle/ferrybox/internal/db"
+	"github.com/Phuzle/ferrybox/internal/ns"
 )
 
 // fakeAlerter records alerts instead of showing them.
@@ -111,9 +112,23 @@ func TestArgv(t *testing.T) {
 	if got := OsascriptArgv(strings.Repeat("é", 300), "")[len(argv)-2]; len([]rune(got)) != 120 || !strings.HasSuffix(got, "…") {
 		t.Errorf("long title = %q", got)
 	}
-	ns := NotifySendArgv("-h", "body")
-	if want := []string{"notify-send", "--app-name=ferrybox", "--", "-h", "body"}; !slices.Equal(ns, want) {
-		t.Errorf("notify-send argv = %q", ns)
+	nsa := NotifySendArgv("-h", "body")
+	if want := []string{"notify-send", "--app-name=" + ns.Name(), "--", "-h", "body"}; !slices.Equal(nsa, want) {
+		t.Errorf("notify-send argv = %q", nsa)
+	}
+}
+
+func TestNamespaceTitle(t *testing.T) {
+	for _, c := range []struct{ name, in, want string }{
+		{"ferrybox", "ferrybox: web is down", "ferrybox: web is down"},
+		{"ferrybox", "AWS sign-in expired: x", "AWS sign-in expired: x"},
+		{"ferrybox-dev", "ferrybox: web is down", "ferrybox (dev): web is down"},
+		{"ferrybox-dev", "AWS sign-in expired: x", "ferrybox (dev): AWS sign-in expired: x"},
+		{"ferrybox-a-b", "ferrybox: x", "ferrybox (a-b): x"},
+	} {
+		if got := NamespaceTitle(c.name, c.in); got != c.want {
+			t.Errorf("NamespaceTitle(%q, %q) = %q, want %q", c.name, c.in, got, c.want)
+		}
 	}
 }
 

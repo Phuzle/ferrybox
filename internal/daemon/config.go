@@ -11,17 +11,23 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Phuzle/ferrybox/internal/ns"
 )
 
 // DefaultHTTPAddr is where the dashboard and its API listen unless
-// config.json says otherwise.
-const DefaultHTTPAddr = "127.0.0.1:7319"
+// config.json says otherwise: 127.0.0.1:7319 for the ferrybox namespace,
+// 127.0.0.1:7419 for ferrybox-dev (ns.PortsFor).
+var DefaultHTTPAddr = "127.0.0.1:" + strconv.Itoa(httpPort)
 
 // DefaultPushAddr is where the Sync push API listens unless config.json says
-// otherwise (internal/sync/api).
-const DefaultPushAddr = "127.0.0.1:7320"
+// otherwise (internal/sync/api): 127.0.0.1:7320, or 7420 for ferrybox-dev.
+var DefaultPushAddr = "127.0.0.1:" + strconv.Itoa(pushPort)
+
+var httpPort, pushPort = ns.PortsFor(ns.Name())
 
 // Config is config.json in the workspace. Fields are added as tasks need
 // them; unknown fields are an error so typos do not pass silently.

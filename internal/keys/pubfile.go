@@ -13,19 +13,24 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/Phuzle/ferrybox/internal/fsperm"
+	"github.com/Phuzle/ferrybox/internal/ns"
 )
 
 // PublicDir is where ferrybox writes keys' public halves for ssh to name in
-// IdentityFile: ~/.ssh/ferrybox/pubkeys, one <id>.pub per key, where id is
+// IdentityFile: ~/.ssh/<namespace>/pubkeys (~/.ssh/ferrybox/pubkeys), one <id>.pub per key, where id is
 // the key's ID (from the key itself, lower-case hex). Every workspace shares
 // it, and a file's name can only ever mean one key, so two keys can never
 // share a file, even on a case-insensitive disk. It is apart from FileDir
 // (~/.ssh/ferrybox/keys), where file keys keep <name> and <name>.pub.
-func PublicDir(home string) string { return filepath.Join(home, ".ssh", "ferrybox", "pubkeys") }
+func PublicDir(home string) string { return filepath.Join(SSHDir(home), "pubkeys") }
+
+// SSHDir is ferrybox's folder in ~/.ssh: ~/.ssh/<namespace>, so
+// ~/.ssh/ferrybox, or ~/.ssh/ferrybox-dev for a development build.
+func SSHDir(home string) string { return filepath.Join(home, ".ssh", ns.Name()) }
 
 // LegacyPublicDir is where T-14 wrote <name>.pub (shared with FileDir);
 // see MigratePublicRef.
-func LegacyPublicDir(home string) string { return filepath.Join(home, ".ssh", "ferrybox", "keys") }
+func LegacyPublicDir(home string) string { return filepath.Join(SSHDir(home), "keys") }
 
 // ErrNoPrivate means ferrybox has only the public half of a key, so ssh
 // cannot sign with it through ferrybox.

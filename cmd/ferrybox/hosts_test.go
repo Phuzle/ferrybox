@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/daemon"
+	"github.com/Phuzle/ferrybox/internal/ns"
 	"github.com/Phuzle/ferrybox/internal/sshm"
 )
 
@@ -188,7 +189,7 @@ func TestHostsMove(t *testing.T) {
 	if !strings.Contains(readFile(t, p.FerryboxConfig()), "Host web\n    HostName web.example\n    User alice\n") {
 		t.Errorf("ferrybox file:\n%s", readFile(t, p.FerryboxConfig()))
 	}
-	if !strings.Contains(readFile(t, p.UserConfig()), "# moved to ferrybox: Host web\n") {
+	if !strings.Contains(readFile(t, p.UserConfig()), "# moved to "+ns.Name()+": Host web\n") {
 		t.Errorf("user file:\n%s", readFile(t, p.UserConfig()))
 	}
 }

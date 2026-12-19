@@ -16,6 +16,8 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+
+	"github.com/Phuzle/ferrybox/internal/ns"
 )
 
 // Store holds secret bytes by id.
@@ -63,8 +65,10 @@ var (
 // any SSH private key.
 const MaxSecretSize = 1 << 20
 
-// Service is the Keychain service name of ferrybox's items.
-const Service = "dev.phuzle.ferrybox"
+// Service is the Keychain service name of ferrybox's items:
+// dev.phuzle.<namespace>, so dev.phuzle.ferrybox, or dev.phuzle.ferrybox-dev
+// for a development build (internal/ns).
+var Service = ns.Label(ns.Name())
 
 // Ids are lowercase so they are safe as file names on case-insensitive file
 // systems (APFS by default).

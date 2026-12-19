@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/Phuzle/ferrybox/internal/ns"
 )
 
 // ErrNotLinked means ~/.ssh/config does not Include ferrybox's file yet.
@@ -146,7 +148,7 @@ func (c *Config) RemoveInclude(now time.Time) (backup string, err error) {
 }
 
 // movedPrefix starts each line ferrybox comments out when it moves a host.
-const movedPrefix = "# moved to ferrybox: "
+var movedPrefix = "# moved to " + ns.Name() + ": "
 
 // MovePlan is what moving a host from the user's file to ferrybox's does.
 type MovePlan struct {

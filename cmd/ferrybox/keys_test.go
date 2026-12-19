@@ -14,6 +14,7 @@ import (
 
 	"github.com/Phuzle/ferrybox/internal/keys"
 	"github.com/Phuzle/ferrybox/internal/keys/store"
+	"github.com/Phuzle/ferrybox/internal/ns"
 )
 
 // keysEnv points the keys CLI at a temporary HOME and workspace and an
@@ -62,7 +63,7 @@ func TestKeysEndToEnd(t *testing.T) {
 	}
 	mustRun(t, "keys", "new", "-t", "ecdsa", "-b", "384", "-passphrase-file", passFile, "deploy")
 	mustRun(t, "keys", "new", "-file", "for-git")
-	if st, err := os.Stat(filepath.Join(home, ".ssh", "ferrybox", "keys", "for-git")); err != nil || st.Mode().Perm() != 0o600 {
+	if st, err := os.Stat(filepath.Join(home, ".ssh", ns.Name(), "keys", "for-git")); err != nil || st.Mode().Perm() != 0o600 {
 		t.Errorf("file key: %v %v", st, err)
 	}
 
@@ -84,7 +85,7 @@ func TestKeysEndToEnd(t *testing.T) {
 			t.Errorf("keys ls lacks %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "ferrybox/keys/for-git") {
+	if strings.Contains(out, ns.Name()+"/keys/for-git") {
 		t.Errorf("ls lists ferrybox's own file key as found in ~/.ssh:\n%s", out)
 	}
 
@@ -179,7 +180,7 @@ func TestKeysEndToEnd(t *testing.T) {
 		t.Error("laptop still there after rm")
 	}
 	mustRun(t, "keys", "rm", "-y", "deploy", "for-git", "id_ed25519")
-	if _, err := os.Stat(filepath.Join(home, ".ssh", "ferrybox", "keys", "for-git")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(home, ".ssh", ns.Name(), "keys", "for-git")); !os.IsNotExist(err) {
 		t.Errorf("for-git key file not removed: %v", err)
 	}
 	if _, err := os.Stat(sshKey); err != nil {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	"github.com/Phuzle/ferrybox/internal/keys"
+	"github.com/Phuzle/ferrybox/internal/ns"
 	"github.com/Phuzle/ferrybox/internal/remotesh"
 	"github.com/Phuzle/ferrybox/internal/sshm"
 	"golang.org/x/crypto/ssh"
@@ -164,7 +165,7 @@ func TestSSHOpenInTerminal(t *testing.T) {
 
 	// -in picks the app; flags are passed on.
 	mustRun(t, "ssh", "-in", "ghostty", "-keepalive", "-workspace", ws, "web")
-	script := filepath.Join(home, ".ssh", "ferrybox", "launch", "ghostty-web.sh")
+	script := filepath.Join(home, ".ssh", ns.Name(), "launch", "ghostty-web.sh")
 	want := []string{"open", "-na", "Ghostty", "--args", "--wait-after-command=true", "-e", "/bin/sh", script}
 	if !slices.Equal(*launched, want) {
 		t.Errorf("Ghostty:\ngot  %q\nwant %q", *launched, want)
@@ -179,10 +180,10 @@ func TestSSHOpenInTerminal(t *testing.T) {
 	cfg.Terminal = "warp"
 	writeConfig(t, ws, cfg)
 	mustRun(t, "ssh", "-open", "web")
-	if !slices.Equal(*launched, []string{"open", "warp://launch/ferrybox-web.yaml"}) {
+	if !slices.Equal(*launched, []string{"open", "warp://launch/" + ns.Name() + "-web.yaml"}) {
 		t.Errorf("Warp: %q", *launched)
 	}
-	if data := readFile(t, filepath.Join(home, ".warp", "launch_configurations", "ferrybox-web.yaml")); !strings.Contains(data, `exec: "`+exe+` ssh -workspace `+ws+` -- web"`) {
+	if data := readFile(t, filepath.Join(home, ".warp", "launch_configurations", ns.Name()+"-web.yaml")); !strings.Contains(data, `exec: "`+exe+` ssh -workspace `+ws+` -- web"`) {
 		t.Errorf("Warp launch file:\n%s", data)
 	}
 
@@ -315,7 +316,7 @@ func pubPath(home, line string) string {
 		panic(err)
 	}
 	sum := sha256.Sum256(pub.Marshal())
-	return filepath.Join(home, ".ssh", "ferrybox", "pubkeys", hex.EncodeToString(sum[:6])+".pub")
+	return filepath.Join(home, ".ssh", ns.Name(), "pubkeys", hex.EncodeToString(sum[:6])+".pub")
 }
 
 // T-28: two workspaces with keys "Work" and "work" (one file on a
@@ -365,7 +366,7 @@ func TestMigrateLegacyKeyRefs(t *testing.T) {
 	g2, _ := keys.Generate(nil, keys.Ed25519, 0, "", nil)
 	stranger := keys.AuthorizedLine(g2.Pub, "elsewhere")
 
-	legacy := filepath.Join(home, ".ssh", "ferrybox", "keys")
+	legacy := filepath.Join(home, ".ssh", ns.Name(), "keys")
 	os.MkdirAll(legacy, 0o700)
 	os.WriteFile(filepath.Join(legacy, "work.pub"), []byte(other+"\n"), 0o600) // overwritten by another workspace's "Work"
 	os.WriteFile(filepath.Join(legacy, "gone.pub"), []byte(stranger+"\n"), 0o600)

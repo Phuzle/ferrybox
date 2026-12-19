@@ -36,7 +36,8 @@ func awsFiles(t *testing.T, config, credentials string) (string, string) {
 	return cfg, cred
 }
 
-const testAWSConfig = `# mine
+// testAWSConfig has one profile ferrybox wrote, with this build's marker.
+var testAWSConfig = strings.Replace(`# mine
 [default]
 region = eu-west-1
 
@@ -54,7 +55,7 @@ source_profile = dev
 [sso-session corp]
 sso_start_url = https://fake.awsapps.com/start
 sso_region = eu-west-1
-`
+`, "# managed by ferrybox\n", aws.Marker+"\n", 1)
 
 func TestAWSProfiles(t *testing.T) {
 	secret := strings.Join([]string{"fake", "secret", "value"}, "-")

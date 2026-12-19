@@ -73,8 +73,8 @@ func useFake(t *testing.T, goos string, replies map[string]fakeReply) *fakeRunne
 		// A service file left in the shared temp HOME would make the next
 		// test's setup refuse (one workspace per user).
 		home, _ := os.UserHomeDir()
-		os.Remove(filepath.Join(home, ".config", "systemd", "user", "ferrybox.service"))
-		os.Remove(filepath.Join(home, "Library", "LaunchAgents", "dev.phuzle.ferrybox.plist"))
+		os.Remove(filepath.Join(home, ".config", "systemd", "user", setup.SystemdUnit))
+		os.Remove(filepath.Join(home, "Library", "LaunchAgents", setup.LaunchdLabel+".plist"))
 	})
 	return f
 }
@@ -96,7 +96,7 @@ func TestSetupServiceOnlyLaunchd(t *testing.T) {
 	if code != exitOK {
 		t.Fatalf("code %d, stderr %q", code, errOut)
 	}
-	plist := filepath.Join(home, "Library", "LaunchAgents", "dev.phuzle.ferrybox.plist")
+	plist := filepath.Join(home, "Library", "LaunchAgents", setup.LaunchdLabel+".plist")
 	data, err := os.ReadFile(plist)
 	if err != nil {
 		t.Fatalf("plist not written under the temp HOME: %v", err)
@@ -136,8 +136,8 @@ func TestSetupDryRunChangesNothing(t *testing.T) {
 	if code != exitOK {
 		t.Fatalf("code %d", code)
 	}
-	unit := filepath.Join(home, ".config", "systemd", "user", "ferrybox.service")
-	for _, want := range []string{"Would write " + unit, `ExecStart="/usr/local/bin/ferrybox" "serve" "-workspace" "` + ws + `"`, "systemctl --user enable ferrybox.service"} {
+	unit := filepath.Join(home, ".config", "systemd", "user", setup.SystemdUnit)
+	for _, want := range []string{"Would write " + unit, `ExecStart="/usr/local/bin/ferrybox" "serve" "-workspace" "` + ws + `"`, "systemctl --user enable " + setup.SystemdUnit} {
 		if !strings.Contains(out, want) {
 			t.Errorf("dry run missing %q:\n%s", want, out)
 		}
@@ -176,7 +176,7 @@ func TestStatusShowsService(t *testing.T) {
 	defer d.Shutdown(context.Background())
 
 	_, out, _ := runCLI("status", "-workspace", dir)
-	if !strings.Contains(out, "service    launchd dev.phuzle.ferrybox: loaded but its file is gone") {
+	if !strings.Contains(out, "service    launchd "+setup.LaunchdLabel+": loaded but its file is gone") {
 		t.Errorf("stdout:\n%s", out)
 	}
 	_, out, _ = runCLI("status", "-workspace", dir, "-json")
@@ -192,7 +192,7 @@ func TestStatusShowsService(t *testing.T) {
 func TestStatusNotRunningButServiceLoaded(t *testing.T) {
 	useFake(t, "darwin", map[string]fakeReply{"launchctl print": {out: "\tstate = not running\n"}})
 	code, _, errOut := runCLI("status", "-workspace", shortTempDir(t))
-	if code != exitError || !strings.Contains(errOut, "Its launchd service dev.phuzle.ferrybox is loaded") || !strings.Contains(errOut, "ferrybox doctor") {
+	if code != exitError || !strings.Contains(errOut, "Its launchd service "+setup.LaunchdLabel+" is loaded") || !strings.Contains(errOut, "ferrybox doctor") {
 		t.Errorf("code %d, %q", code, errOut)
 	}
 }
@@ -204,7 +204,7 @@ func TestDoctor(t *testing.T) {
 	// Nothing running, nothing installed.
 	t.Setenv(keys.SecretStoreEnv, "")
 	code, out, _ := runCLI("doctor", "-workspace", dir)
-	if code != exitError || !strings.Contains(out, "fail  daemon is not running") || !strings.Contains(out, "fail  launchd service dev.phuzle.ferrybox: not installed") {
+	if code != exitError || !strings.Contains(out, "fail  daemon is not running") || !strings.Contains(out, "fail  launchd service "+setup.LaunchdLabel+": not installed") {
 		t.Errorf("empty: code %d\n%s", code, out)
 	}
 	// HOME is a temp folder (TestMain), so on macOS the Keychain is refused.

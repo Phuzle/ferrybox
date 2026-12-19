@@ -6,11 +6,16 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/Phuzle/ferrybox/internal/ns"
 )
 
 // Marker is the comment ferrybox puts on the line right above a section it
-// wrote. A section without it is the user's ("yours").
-const Marker = "# managed by ferrybox"
+// wrote. A section without it is the user's ("yours"). It names the
+// namespace ("# managed by ferrybox-dev" for a development build), so the
+// installed ferrybox treats a development build's sections as the user's
+// and leaves them alone, and the other way round.
+var Marker = "# managed by " + ns.Name()
 
 // Owner says who wrote a section.
 type Owner string

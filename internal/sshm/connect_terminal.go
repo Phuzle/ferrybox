@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/Phuzle/ferrybox/internal/ns"
 	"github.com/Phuzle/ferrybox/internal/remotesh"
 	"os"
 	"path/filepath"
@@ -107,7 +108,7 @@ func osascript(lines []string, arg string) []string {
 // user's home folder (for Warp's launch configurations); name is a label
 // for the window (the host). Terminal and iTerm2 type the command into a new
 // window's shell, so the window stays open after ssh ends; Ghostty runs it
-// (from a script file ferrybox writes in ~/.ssh/ferrybox/launch) and waits
+// (from a script file ferrybox writes in ~/.ssh/<namespace>/launch) and waits
 // for a key after it ends; Warp opens a launch
 // configuration that ferrybox writes in ~/.warp/launch_configurations.
 func OpenIn(t Terminal, argv []string, home, name string) (Launch, error) {
@@ -124,7 +125,7 @@ func OpenIn(t Terminal, argv []string, home, name string) (Launch, error) {
 		// Ghostty before 1.2 joins -e's words with spaces and hands them
 		// to a shell, later ones run them as they are: a script file that
 		// /bin/sh reads runs the same in both.
-		path := filepath.Join(home, ".ssh", "ferrybox", "launch", "ghostty-"+safeFileName(name)+".sh")
+		path := filepath.Join(Paths{Home: home}.FerryboxDir(), "launch", "ghostty-"+safeFileName(name)+".sh")
 		if remotesh.Quote(path) != path {
 			return Launch{}, fmt.Errorf("%s has characters Ghostty's -e cannot take; use -in terminal", path)
 		}
@@ -133,7 +134,7 @@ func OpenIn(t Terminal, argv []string, home, name string) (Launch, error) {
 			File: path, Data: []byte("# ferrybox: run by Ghostty\nexec " + line + "\n"),
 		}, nil
 	case Warp:
-		file := "ferrybox-" + safeFileName(name) + ".yaml"
+		file := ns.Name() + "-" + safeFileName(name) + ".yaml"
 		path := filepath.Join(home, ".warp", "launch_configurations", file)
 		return Launch{Argv: []string{"open", "warp://launch/" + file}, File: path, Data: warpConfig(name, line)}, nil
 	case PrintOnly:

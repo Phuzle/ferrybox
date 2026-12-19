@@ -23,6 +23,32 @@ bun run --cwd web build
 go build ./...
 ```
 
+### Development builds are ferrybox-dev
+
+Every build that is not a release (`go build`, `go run`, `go test`) runs in the **`ferrybox-dev` namespace**, so it
+never touches a ferrybox you installed with Homebrew. Release builds set the namespace `ferrybox` with `-ldflags`
+(`.goreleaser.yaml`); `ferrybox version` and `ferrybox doctor` print it.
+
+| | Installed (`ferrybox`) | Development build (`ferrybox-dev`) |
+| --- | --- | --- |
+| Workspace | `~/ferrybox` | `~/ferrybox-dev` |
+| ssh files (config, pubkeys, keys, backups, launch scripts) | `~/.ssh/ferrybox/` | `~/.ssh/ferrybox-dev/` |
+| Include line in `~/.ssh/config` | `Include ~/.ssh/ferrybox/config` | `Include ~/.ssh/ferrybox-dev/config` |
+| AWS lock, backups, settings | `~/.aws/ferrybox/` | `~/.aws/ferrybox-dev/` |
+| Marker on AWS profiles it writes | `# managed by ferrybox` | `# managed by ferrybox-dev` |
+| Keychain service | `dev.phuzle.ferrybox` | `dev.phuzle.ferrybox-dev` |
+| launchd label / systemd unit | `dev.phuzle.ferrybox` / `ferrybox.service` | `dev.phuzle.ferrybox-dev` / `ferrybox-dev.service` |
+| Dashboard and push ports | 7319, 7320 | 7419, 7420 |
+| Dashboard session cookie | `ferrybox_session` | `ferrybox-dev_session` |
+| Desktop alerts, dashboard | "ferrybox" | "ferrybox (dev)", a `dev` badge |
+
+`FERRYBOX_NAMESPACE=ferrybox-<name>` picks another namespace (lowercase letters, digits and hyphens, at most 32
+characters); its ports are a fixed pair in 7500-7999 from a hash of the name, unless `config.json` sets
+`http_addr` and `push_addr`. **Never point a development build at the installed ferrybox**: no
+`FERRYBOX_NAMESPACE=ferrybox` (it works, with a loud warning, for debugging a release problem only), no
+`-workspace ~/ferrybox`, and don't run the Homebrew `ferrybox` or `fbx` for development. `bun run dev` in `web/`
+proxies to a development daemon on 7419 (`FERRYBOX_API` changes it).
+
 Run a daemon against a scratch workspace, with secrets in files instead of your Keychain:
 
 ```bash
@@ -46,7 +72,7 @@ bun run dev:mock    # in another terminal: vite, with /v1 proxied to the mock
 ```
 
 Open the address vite prints. Add `?fixture=<name>` to pick a scenario (`default`, `empty`, `expiring`, `expired`,
-`error`, `confirm409`, `slow`; see `web/dev/fixtures`); it sticks in a cookie until you pick another. Changes you
+`error`, `confirm409`, `slow`, `dev` for a development build's namespace; see `web/dev/fixtures`); it sticks in a cookie until you pick another. Changes you
 make (hosts added, keys removed, notifications read) stay in memory until
 `curl -X POST 127.0.0.1:7499/__mock/reset` or a restart. To see a toast:
 

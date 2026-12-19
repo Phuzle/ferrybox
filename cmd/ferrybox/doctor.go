@@ -15,6 +15,7 @@ import (
 	"github.com/Phuzle/ferrybox/internal/fsperm"
 	"github.com/Phuzle/ferrybox/internal/keys"
 	"github.com/Phuzle/ferrybox/internal/keys/store"
+	"github.com/Phuzle/ferrybox/internal/ns"
 	"github.com/Phuzle/ferrybox/internal/setup"
 )
 
@@ -45,6 +46,16 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 
 	var results []checkResult
 	add := func(level, what, fix string) { results = append(results, checkResult{level, what, fix}) }
+
+	// Namespace: which ferrybox this is.
+	switch name := ns.Name(); {
+	case ns.DevAsRelease():
+		add("warn", "namespace "+name+": a development build running as the installed ferrybox ($"+ns.Env+"="+name+")", "unset "+ns.Env)
+	case name == ns.Release:
+		add("ok", "namespace "+name, "")
+	default:
+		add("ok", "namespace "+name+" ("+namespaceSummary()+")", "")
+	}
 
 	// Workspace and secrets folder. Doctor only reads: it creates and
 	// changes nothing.

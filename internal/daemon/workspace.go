@@ -11,14 +11,16 @@ import (
 	"strings"
 
 	"github.com/Phuzle/ferrybox/internal/fsperm"
+	"github.com/Phuzle/ferrybox/internal/ns"
 )
 
 // WorkspaceEnv names the environment variable that sets the workspace when
 // no -workspace flag is given.
 const WorkspaceEnv = "FERRYBOX_WORKSPACE"
 
-// DefaultWorkspace is used when neither the flag nor the environment sets one.
-const DefaultWorkspace = "~/ferrybox"
+// DefaultWorkspace is used when neither the flag nor the environment sets
+// one: ~/<namespace>, so ~/ferrybox, or ~/ferrybox-dev for a development build.
+var DefaultWorkspace = "~/" + ns.Name()
 
 // Workspace is the folder ferrybox keeps everything in.
 //
@@ -42,7 +44,7 @@ func (w Workspace) LogDir() string          { return filepath.Join(w.Dir, "logs"
 func (w Workspace) LogPath() string         { return filepath.Join(w.LogDir(), "ferrybox.log") }
 
 // ResolveWorkspace picks the workspace: flagValue if set, else $FERRYBOX_WORKSPACE,
-// else ~/ferrybox. A leading ~ is expanded and the result is made absolute.
+// else DefaultWorkspace. A leading ~ is expanded and the result is made absolute.
 // It does not create anything.
 func ResolveWorkspace(flagValue string) (Workspace, error) {
 	dir := flagValue

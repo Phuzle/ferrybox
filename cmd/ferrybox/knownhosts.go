@@ -11,6 +11,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/Phuzle/ferrybox/internal/ns"
 	"github.com/Phuzle/ferrybox/internal/sshm"
 )
 
@@ -167,7 +168,7 @@ func knownHostsRemove(args []string, stdout, stderr io.Writer) int {
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: "+prog+" knownhosts rm [-y] host")
 		fmt.Fprintln(stderr, "Removes the host's entries (hashed ones too) from your known_hosts files, as")
-		fmt.Fprintln(stderr, "ssh-keygen -R does; a copy of each file goes to ~/.ssh/ferrybox/backups first.")
+		fmt.Fprintln(stderr, "ssh-keygen -R does; a copy of each file goes to ~/.ssh/"+ns.Name()+"/backups first.")
 		fs.PrintDefaults()
 	}
 	pos, code, ok := parseAnyOrder(fs, args)

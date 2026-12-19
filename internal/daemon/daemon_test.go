@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/api"
+	"github.com/Phuzle/ferrybox/internal/ns"
 	"github.com/Phuzle/ferrybox/internal/web/webtest"
 )
 
@@ -138,7 +139,7 @@ func TestResolveWorkspace(t *testing.T) {
 		t.Skip(err)
 	}
 	t.Setenv(WorkspaceEnv, "")
-	if ws, _ := ResolveWorkspace(""); ws.Dir != filepath.Join(home, "ferrybox") {
+	if ws, _ := ResolveWorkspace(""); ws.Dir != filepath.Join(home, ns.Name()) {
 		t.Errorf("default = %q", ws.Dir)
 	}
 	t.Setenv(WorkspaceEnv, "~/fb-env")

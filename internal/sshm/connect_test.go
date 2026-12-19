@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/Phuzle/ferrybox/internal/db"
+	"github.com/Phuzle/ferrybox/internal/ns"
 	"github.com/Phuzle/ferrybox/internal/remotesh"
 )
 
@@ -260,7 +261,7 @@ func TestTerminals(t *testing.T) {
 		t.Errorf("iTerm2: %q", l.Argv)
 	}
 	l, _ = OpenIn(Ghostty, argv, home, "web")
-	gpath := filepath.Join(home, ".ssh", "ferrybox", "launch", "ghostty-web.sh")
+	gpath := filepath.Join(home, ".ssh", ns.Name(), "launch", "ghostty-web.sh")
 	if !slices.Equal(l.Argv, []string{"open", "-na", "Ghostty", "--args", "--wait-after-command=true", "-e", "/bin/sh", gpath}) ||
 		l.File != gpath || string(l.Data) != "# ferrybox: run by Ghostty\nexec "+want+"\n" {
 		t.Errorf("Ghostty: %q %s %q", l.Argv, l.File, l.Data)
@@ -269,8 +270,8 @@ func TestTerminals(t *testing.T) {
 		t.Error("Ghostty with a space in the script path accepted")
 	}
 	l, _ = OpenIn(Warp, argv, home, "../we b")
-	if l.File != filepath.Join(home, ".warp", "launch_configurations", "ferrybox-_we_b.yaml") ||
-		!slices.Equal(l.Argv, []string{"open", "warp://launch/ferrybox-_we_b.yaml"}) {
+	if l.File != filepath.Join(home, ".warp", "launch_configurations", ns.Name()+"-_we_b.yaml") ||
+		!slices.Equal(l.Argv, []string{"open", "warp://launch/" + ns.Name() + "-_we_b.yaml"}) {
 		t.Errorf("Warp: %q %s", l.Argv, l.File)
 	}
 	var execLine string

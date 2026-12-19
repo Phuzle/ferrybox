@@ -15,6 +15,7 @@ import (
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	"github.com/Phuzle/ferrybox/internal/db"
 	"github.com/Phuzle/ferrybox/internal/keys"
+	"github.com/Phuzle/ferrybox/internal/ns"
 	"github.com/Phuzle/ferrybox/internal/setup"
 	"github.com/Phuzle/ferrybox/internal/sshm"
 )
@@ -82,6 +83,11 @@ func runSSH(args []string, stdout, stderr io.Writer) int {
 		exe, err := sshExecutable()
 		if err != nil {
 			return fail(err)
+		}
+		// The new window's shell may not have $FERRYBOX_NAMESPACE: pass it
+		// on when it is not the binary's own default.
+		if ns.Overridden() {
+			argv = append(argv, "/usr/bin/env", ns.Env+"="+ns.Name())
 		}
 		argv = append(argv, exe, "ssh")
 		// The new window's shell may not have $FERRYBOX_WORKSPACE: name the

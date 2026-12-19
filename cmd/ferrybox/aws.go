@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/cloud/aws"
+	"github.com/Phuzle/ferrybox/internal/ns"
 	"github.com/Phuzle/ferrybox/internal/sshm"
 )
 
@@ -46,7 +47,7 @@ func runAWS(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "ferrybox drives the AWS CLI. It changes ~/.aws/config only after asking, with a")
-		fmt.Fprintln(w, "backup in ~/.aws/ferrybox/backups.")
+		fmt.Fprintln(w, "backup in ~/.aws/"+ns.Name()+"/backups.")
 	}
 	if len(args) == 0 {
 		help(stderr)
