@@ -796,7 +796,7 @@ function SignInView({ session, onDone, onCancel }: { session: string; onDone: ()
 function SignInDialog({ session, onClose, onDone }: { session: string; onClose: () => void; onDone: () => void }) {
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent>
+      <DialogContent className="sm:max-w-md">
         <SignInView
           session={session}
           onCancel={onClose}
@@ -854,7 +854,7 @@ function AddSessionDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className={step.step === "roles" || step.step === "confirm" ? "sm:max-w-2xl" : undefined}>
+      <DialogContent className={step.step === "roles" || step.step === "confirm" ? "sm:max-w-2xl" : "sm:max-w-md"}>
         {step.step === "form" && (
           <form onSubmit={next} className="flex flex-col gap-4">
             <DialogHeader>

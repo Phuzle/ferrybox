@@ -84,7 +84,7 @@ export function AWSSignInDialog({
   const code = state?.output.match(/\b[A-Z0-9]{4}-[A-Z0-9]{4}\b/)?.[0]
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent>
+      <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Sign in to {session}</DialogTitle>
           <DialogDescription>
