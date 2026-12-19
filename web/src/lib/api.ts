@@ -140,9 +140,12 @@ export type SessionInfo = {
 
 export class ApiError extends Error {
   status: number
-  constructor(status: number, message: string) {
+  // body is the JSON error body, when there was one.
+  body?: unknown
+  constructor(status: number, message: string, body?: unknown) {
     super(message)
     this.status = status
+    this.body = body
   }
 }
 
@@ -174,16 +177,40 @@ async function request<T>(
   }
   if (!res.ok) {
     let message = `${res.status} ${res.statusText}`
+    let data: { error?: string } | undefined
     try {
-      const data = (await res.json()) as { error?: string }
+      data = (await res.json()) as { error?: string }
       if (data.error) message = data.error
     } catch {
       // not JSON
     }
-    throw new ApiError(res.status, message)
+    throw new ApiError(res.status, message, data)
   }
   if (res.status === 204) return undefined as T
   return (await res.json()) as T
+}
+
+// Confirm is the 409 body of a route that changes nothing until it is sent
+// again with ?confirm=<token> (T-47: host removal, the Include line).
+export type Confirm = { error: string; confirm: string; expires: string; line?: string; file?: string }
+
+export type HostRequest = { name?: string; address: string; user?: string; port?: number; key?: string }
+
+export type HostResponse = { host: HostStatus; link: LinkState }
+
+export type IncludeResponse = { link: LinkState; line: string; file: string; backup?: string; changed: boolean }
+
+// confirmFirst sends a request that answers 409 with a Confirm (or, when
+// there is nothing to confirm, a normal answer).
+async function confirmFirst<T>(method: string, path: string): Promise<{ confirm: Confirm } | { done: T }> {
+  try {
+    return { done: await request<T>(method, path) }
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 409 && e.body && typeof e.body === "object" && "confirm" in e.body) {
+      return { confirm: e.body as Confirm }
+    }
+    throw e
+  }
 }
 
 export const api = {
@@ -193,6 +220,15 @@ export const api = {
   logout: () => request<void>("POST", "/v1/auth/logout"),
   status: () => request<Status>("GET", "/v1/status"),
   hosts: () => request<HostsResponse>("GET", "/v1/hosts"),
+  addHost: (h: HostRequest) => request<HostResponse>("POST", "/v1/hosts", h),
+  editHost: (name: string, h: HostRequest) => request<HostResponse>("PUT", `/v1/hosts/${encodeURIComponent(name)}`, h),
+  // removeHost without a token answers with the Confirm to show; with it,
+  // removes the host.
+  removeHost: (name: string) => confirmFirst<void>("DELETE", `/v1/hosts/${encodeURIComponent(name)}`),
+  confirmRemoveHost: (name: string, token: string) =>
+    request<void>("DELETE", `/v1/hosts/${encodeURIComponent(name)}?confirm=${encodeURIComponent(token)}`),
+  addInclude: () => confirmFirst<IncludeResponse>("POST", "/v1/ssh/include"),
+  confirmAddInclude: (token: string) => request<IncludeResponse>("POST", `/v1/ssh/include?confirm=${encodeURIComponent(token)}`),
   keys: () => request<KeysResponse>("GET", "/v1/keys"),
   awsStatus: () => request<AWSStatus>("GET", "/v1/aws/status"),
   notifications: () =>

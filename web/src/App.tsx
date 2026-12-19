@@ -36,6 +36,7 @@ import { NotificationsProvider, useNotifications } from "@/lib/notifications"
 import { navigate, usePath } from "@/lib/router"
 import { usePoll } from "@/lib/use-poll"
 import { HomePage } from "@/pages/home"
+import { HostsPage } from "@/pages/hosts"
 import { LoginPage } from "@/pages/login"
 import { PlaceholderPage } from "@/pages/placeholder"
 import { SettingsPage } from "@/pages/settings"
@@ -200,6 +201,8 @@ function Dashboard({ onSignOut }: { onSignOut: () => void }) {
               needs={needs}
               onOpenNotifications={() => setBellOpen(true)}
             />
+          ) : page.path === "/ssh/hosts" ? (
+            <HostsPage hosts={hosts} />
           ) : page.path === "/settings" ? (
             <SettingsPage status={status} />
           ) : (
