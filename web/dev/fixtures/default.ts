@@ -17,7 +17,7 @@ export const hostList = (now: number): HostStatus[] => [
     hostname: "203.0.113.10",
     user: "deploy",
     port: 22,
-    identity_files: ["/Users/you/.ssh/ferrybox/keys/deploy-ed25519"],
+    identity_files: ["/Users/you/.ssh/ferrybox/pubkeys/5e1f0a2b3c4d.pub"],
     group: "production",
     health: { state: "up", latency_ms: 38, checked_at: iso(now - 20_000) },
   },
@@ -88,7 +88,7 @@ export const hostList = (now: number): HostStatus[] => [
 
 export const keyList = (now: number): KeyDetail[] => [
   {
-    id: "k_deploy",
+    id: "5e1f0a2b3c4d",
     name: "deploy-ed25519",
     type: "ed25519",
     bits: 256,
@@ -101,7 +101,7 @@ export const keyList = (now: number): KeyDetail[] => [
     hosts: ["web-prod", "staging"],
   },
   {
-    id: "k_laptop",
+    id: "1a2b3c4d5e6f",
     name: "laptop-rsa",
     type: "rsa",
     bits: 4096,
@@ -115,7 +115,7 @@ export const keyList = (now: number): KeyDetail[] => [
     hosts: ["db-prod"],
   },
   {
-    id: "k_yubi",
+    id: "9b8a7c6d5e4f",
     name: "yubikey",
     type: "ed25519-sk",
     bits: 256,
@@ -211,7 +211,7 @@ const fixture: FixtureFn = (now) =>
         id: "j_1",
         action: "install",
         key: "deploy-ed25519",
-        key_id: "k_deploy",
+        key_id: "5e1f0a2b3c4d",
         host: "web-prod",
         state: "done",
         result: "added",

@@ -19,7 +19,7 @@ const fixture: FixtureFn = (now) => {
     id: "j_2",
     action: "install",
     key: "deploy-ed25519",
-    key_id: "k_deploy",
+    key_id: "5e1f0a2b3c4d",
     host: "db-prod",
     state: "waiting-for-you",
     started: iso(now - 95_000),

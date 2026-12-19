@@ -250,7 +250,9 @@ function hostFrom(req: HostRequest, name: string, s: State, old?: HostStatus): H
   if (req.key) {
     const k = findKey(s, req.key)
     if (!k) return fail(400, `no such ferrybox key: ${req.key}`)
-    identity = [`/Users/you/.ssh/ferrybox/keys/${k.name}.pub`]
+    // As the daemon writes it: a security key by its handle file, the rest
+    // by their public key in ~/.ssh/ferrybox/pubkeys/<id>.pub.
+    identity = [k.location === "security-key" && k.path ? k.path : `/Users/you/.ssh/ferrybox/pubkeys/${k.id}.pub`]
   }
   return {
     ...(old ?? { source: "ferrybox", file: "/Users/you/.ssh/ferrybox/config", line: s.hosts.hosts.length * 6 + 1 }),
@@ -501,7 +503,7 @@ const routes: Route[] = [
       if (req.type?.endsWith("-sk")) return fail(400, "security keys are made with `fbx keys new -type ed25519-sk` in a terminal")
       const type = req.type ?? "ed25519"
       const k: KeyDetail = {
-        id: `k_${token().slice(0, 8)}`,
+        id: token().slice(0, 12),
         name,
         type,
         bits: req.bits ?? (type === "rsa" ? 4096 : 256),
@@ -528,7 +530,7 @@ const routes: Route[] = [
       if (req.data.includes("ENCRYPTED") && !req.passphrase)
         return fail(400, "keys: the private key is passphrase protected")
       const k: KeyDetail = {
-        id: `k_${token().slice(0, 8)}`,
+        id: token().slice(0, 12),
         name,
         type: "ed25519",
         bits: 256,
