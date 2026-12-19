@@ -19,9 +19,15 @@ export function plural(n: number, one: string, many = one + "s"): string {
   return `${n} ${n === 1 ? one : many}`
 }
 
+// Command and program names that stay lower case at the start of a
+// sentence ("aws sso login failed", "ssh: connect to host ...").
+const commands = new Set(["aws", "ssh", "ssh-keygen", "ssh-agent", "ssh-add", "fbx", "ferrybox", "kubectl", "brew", "sshd"])
+
 // sentence starts a message from the daemon (Go errors are lower case) with
-// a capital letter.
+// a capital letter, unless it starts with a command name such as aws or ssh.
 export function sentence(s: string): string {
+  const first = /^[a-z][a-z0-9-]*/.exec(s)?.[0]
+  if (first && commands.has(first)) return s
   return s.charAt(0).toUpperCase() + s.slice(1)
 }
 
