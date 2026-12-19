@@ -33,6 +33,8 @@ builds:
       - -trimpath
     ldflags:
       - -s -w -X main.version={{ .Version }} -X main.commit={{ .ShortCommit }} -X main.date={{ .CommitDate }}
+      # Release builds are the installed ferrybox; every other build is ferrybox-dev (internal/ns).
+      - -X github.com/Phuzle/ferrybox/internal/ns.buildDefault=ferrybox
     mod_timestamp: "{{ .CommitTimestamp }}"
     hooks:
       post:
@@ -51,6 +53,8 @@ builds:
       - -trimpath
     ldflags:
       - -s -w -X main.version={{ .Version }} -X main.commit={{ .ShortCommit }} -X main.date={{ .CommitDate }}
+      # Release builds are the installed ferrybox; every other build is ferrybox-dev (internal/ns).
+      - -X github.com/Phuzle/ferrybox/internal/ns.buildDefault=ferrybox
     mod_timestamp: "{{ .CommitTimestamp }}"
 
 archives:

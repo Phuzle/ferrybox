@@ -9,7 +9,10 @@ says so.
   `bun run --cwd web build`) in their own step, so its JavaScript tooling never sees the release tokens; GoReleaser's
   before hook runs `go test ./web` with `FERRYBOX_EXPECT_DASHBOARD=1`, so a release without the dashboard fails
   (locally, build the dashboard before `goreleaser release --snapshot --clean`). Builds darwin
-  arm64/amd64 with cgo and linux amd64/arm64 without, `-trimpath`, version, commit and date set by `-ldflags -X`.
+  arm64/amd64 with cgo and linux amd64/arm64 without, `-trimpath`, version, commit and date set by `-ldflags -X`, and
+  the namespace set to `ferrybox` (`-X github.com/Phuzle/ferrybox/internal/ns.buildDefault=ferrybox`): without it a
+  build is a development build, namespace `ferrybox-dev`, with its own workspace, `~/.ssh` and `~/.aws` folders,
+  Keychain service, ports and service label (CONTRIBUTING.md).
   Each darwin binary goes through `scripts/codesign.sh`: ad hoc (`codesign --sign -`), as `shivamdevs/tuck` does,
   or with hardened runtime when `DEVELOPER_ID` names an identity in a keychain. Archives are `.tar.gz` with
   `checksums.txt` (SHA-256).
@@ -22,7 +25,7 @@ says so.
 - `.github/workflows/release-snapshot.yml`: the dry run, on every push to `main`, on pull requests that touch the
   release files, and by hand. `goreleaser release --snapshot --clean` publishes nothing; the job then checks the
   checksums, the architectures, the ad hoc signatures, that the darwin builds link the Security framework (cgo), runs
-  the arm64 build's `version`, and checks the formula has the `fbx` link. dist/ is kept as the `ferrybox-snapshot`
+  the arm64 build's `version` and checks it reports namespace `ferrybox`, and checks the formula has the `fbx` link. dist/ is kept as the `ferrybox-snapshot`
   artifact for 7 days.
 
 ### Before the first tag (needs @shivam)
