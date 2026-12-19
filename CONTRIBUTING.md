@@ -23,12 +23,41 @@ bun run --cwd web build
 go build ./...
 ```
 
-Run a daemon against a scratch workspace and a throwaway HOME, so you never touch your real `~/.ssh`:
+Run a daemon against a scratch workspace, with secrets in files instead of your Keychain:
 
 ```bash
-export FERRYBOX_WORKSPACE=$(mktemp -d) HOME=$(mktemp -d)
-go run ./cmd/ferrybox serve
+FERRYBOX_WORKSPACE=$(mktemp -d) FERRYBOX_SECRET_STORE=file go run ./cmd/ferrybox serve
 ```
+
+It reads your real `~/.ssh/config` and `~/.aws/config`, and writes to them only when you add a host, the Include line
+or an AWS profile, after asking. Keep your own `HOME`: on macOS a different `HOME` makes the system offer to reset
+your login keychain, so ferrybox refuses the Keychain then (`ferrybox doctor` says so). Tests are the only place for
+a temporary `HOME`.
+
+### Checking screens in a browser
+
+Use the mock API, not a daemon: it serves the dashboard's routes from fixtures in memory and runs no ferrybox, ssh
+or aws at all.
+
+```bash
+cd web
+bun run mock        # the mock, on 127.0.0.1:7499 (MOCK_PORT changes it)
+bun run dev:mock    # in another terminal: vite, with /v1 proxied to the mock
+```
+
+Open the address vite prints. Add `?fixture=<name>` to pick a scenario (`default`, `empty`, `expiring`, `expired`,
+`error`, `confirm409`, `slow`; see `web/dev/fixtures`); it sticks in a cookie until you pick another. Changes you
+make (hosts added, keys removed, notifications read) stay in memory until
+`curl -X POST 127.0.0.1:7499/__mock/reset` or a restart. To see a toast:
+
+```bash
+curl -X POST 127.0.0.1:7499/__mock/event -d '{"title":"web-prod is down","kind":"host.down","severity":"error"}'
+```
+
+The fixtures are typed with the dashboard's own types in `web/src/lib/api.ts`, so `bun run typecheck` fails when
+they drift: update them with the screen. A route the real daemon keeps off HTTP (socket-only) is served anyway;
+`MOCK_STRICT=1 bun run mock` answers those 404 as the daemon does. Never point the dashboard at a daemon started
+with a temporary `HOME`.
 
 ### Project layout
 

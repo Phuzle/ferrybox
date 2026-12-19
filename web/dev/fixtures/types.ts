@@ -1,0 +1,106 @@
+// The shape of a mock scenario. Each fixture file builds one from "now", so
+// times (expiries, ages) are always relative to when the mock starts or is
+// reset. Every part is typed with the dashboard's own types (src/lib/api.ts,
+// keys-api.ts, aws-databases.ts), so a change there that the fixtures no
+// longer match fails `bun run typecheck`.
+
+import type {
+  AWSAccounts,
+  AWSSSOSession,
+  AWSStatus,
+  HostsResponse,
+  Notification,
+  NotificationKind,
+  NotifyMode,
+  NotifyPref,
+  SessionInfo,
+  Status,
+} from "../../src/lib/api"
+import type { AWSDatabase, AWSInstance, Forward } from "../../src/lib/aws-databases"
+import type { FoundKey, KeyDetail, KeyJob, Prompt } from "../../src/lib/keys-api"
+
+export type Fixture = {
+  session: SessionInfo
+  status: Status
+  hosts: HostsResponse
+  keys: KeyDetail[]
+  sshDir: FoundKey[]
+  jobs: KeyJob[]
+  prompts: Prompt[]
+  notifications: Notification[]
+  prefs: NotifyPref[]
+  aws: {
+    status: AWSStatus
+    sso: AWSSSOSession[]
+    accounts: Record<string, AWSAccounts> // by SSO session
+    databases: Record<string, AWSDatabase[]> // by profile
+    instances: AWSInstance[]
+    // Profiles whose sign-in is gone: their AWS routes answer 409
+    // {code: "aws_signed_out"} until a sign-in (POST .../login) succeeds.
+    signedOut: string[]
+  }
+  forwards: Forward[]
+  // A key install asks for the server's password (a held prompt) before it
+  // finishes.
+  installAsks: boolean
+  // Routes that fail, by "METHOD /v1/path" (exact path, no query).
+  errors?: Record<string, { status: number; error: string }>
+  // Every answer waits this long (the "slow" scenario).
+  delayMs?: number
+  // Confirm tokens are refused once ("unknown, used or expired: ask
+  // again"), as when the target changed after the dialog opened.
+  staleConfirm?: boolean
+}
+
+export type FixtureFn = (now: number) => Fixture
+
+export const iso = (ms: number) => new Date(ms).toISOString()
+export const min = 60_000
+export const hour = 60 * min
+export const day = 24 * hour
+
+const kinds: NotificationKind[] = [
+  "prompt.waiting",
+  "host.down",
+  "host.up",
+  "forward.dropped",
+  "forward.back",
+  "aws.session.expiring",
+  "aws.session.expired",
+  "key.installed",
+  "key.install_failed",
+]
+
+const defaultMode: Record<NotificationKind, NotifyMode> = {
+  "prompt.waiting": "alert",
+  "host.down": "alert",
+  "host.up": "in-app",
+  "forward.dropped": "alert",
+  "forward.back": "in-app",
+  "aws.session.expiring": "alert",
+  "aws.session.expired": "alert",
+  "key.installed": "in-app",
+  "key.install_failed": "alert",
+}
+
+export function prefs(overrides: Partial<Record<NotificationKind, NotifyMode>> = {}): NotifyPref[] {
+  return kinds.map((kind) => ({ kind, mode: overrides[kind] ?? defaultMode[kind], default: defaultMode[kind] }))
+}
+
+export function status(now: number): Status {
+  return {
+    version: "0.1.0-mock",
+    commit: "mock",
+    pid: 4242,
+    started_at: iso(now - 3 * hour),
+    uptime_seconds: 3 * 60 * 60,
+    workspace: "/Users/you/ferrybox",
+    socket: "/Users/you/ferrybox/ferrybox.sock",
+    http_addr: "127.0.0.1:7319",
+    schema: { core: 3, keys: 2, sshm: 4, notify: 2, sync: 5 },
+    terminal: "Terminal",
+    hold_for: "12h0m0s",
+  }
+}
+
+export const signedIn: SessionInfo = { authenticated: true, password_set: true }

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"io/fs"
 	"os"
 	"testing"
@@ -23,4 +24,16 @@ func TestApp(t *testing.T) {
 	if assets, err := fs.ReadDir(app, "assets"); err != nil || len(assets) == 0 {
 		t.Fatalf("assets: %v %d", err, len(assets))
 	}
+	// The mock API (web/dev) is for browser checks only: nothing of it may
+	// reach the binary.
+	fs.WalkDir(app, ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := fs.ReadFile(app, path)
+		if err == nil && (bytes.Contains(b, []byte("/__mock")) || bytes.Contains(b, []byte("mock_fixture"))) {
+			t.Errorf("%s contains the dev mock", path)
+		}
+		return err
+	})
 }

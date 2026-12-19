@@ -1,0 +1,1054 @@
+// A mock of the ferrybox daemon's HTTP API, for looking at dashboard screens
+// in a browser without running ferrybox, ssh or aws at all:
+//
+//	bun run mock        # this server, on 127.0.0.1:7499 (MOCK_PORT)
+//	bun run dev:mock    # vite, with /v1 proxied to it
+//
+// Pick a scenario with ?fixture=<name> on the page's address (it is read
+// from the Referer and kept in a cookie), or for every client with
+// POST /__mock/fixture?name=<name>. Scenarios are in dev/fixtures. State
+// (hosts added, keys removed, notifications read) lives in memory per
+// scenario until POST /__mock/reset or a restart.
+//
+// POST /__mock/event pushes a notification down the SSE stream (a toast):
+//
+//	curl -X POST 127.0.0.1:7499/__mock/event -d '{"title":"web-prod is down","kind":"host.down","severity":"error"}'
+//
+// Routes the real daemon keeps off HTTP (SocketOnly: forwards, the host
+// check) are served too, so screens that will need them can be looked at;
+// MOCK_STRICT=1 answers them 404 as the daemon's HTTP listener does. The
+// IAM token route is not mocked: the browser never gets a token.
+//
+// This file and dev/fixtures are never imported by src/, so they are not in
+// the production build or the Go embed.
+
+import type {
+  AWSEdit,
+  AWSLogin,
+  Confirm,
+  HostRequest,
+  HostStatus,
+  IncludeResponse,
+  Notification,
+  NotificationKind,
+  NotifyMode,
+  Severity,
+} from "../src/lib/api"
+import { fixtures } from "./fixtures"
+import type { Forward } from "../src/lib/aws-databases"
+import type { KeyDetail, KeyJob, KeyType } from "../src/lib/keys-api"
+import { iso, type Fixture } from "./fixtures/types"
+
+const port = Number(Bun.env.MOCK_PORT ?? 7499)
+const strict = Bun.env.MOCK_STRICT === "1"
+let defaultScenario = Bun.env.MOCK_FIXTURE ?? "default"
+if (!fixtures[defaultScenario]) throw new Error(`MOCK_FIXTURE: no fixture ${defaultScenario}`)
+
+// The dashboard's window for answering a held prompt (T-49).
+const promptWindow = 2 * 60_000
+const confirmFor = 2 * 60_000
+const cookieName = "mock_fixture"
+
+type Client = { send: (text: string) => boolean; close: () => void }
+
+type State = Fixture & {
+  name: string
+  startedAt: number
+  confirms: Map<string, { target: string; expires: number }>
+  refusedOnce: Set<string>
+  logins: Map<string, AWSLogin>
+  clients: Set<Client>
+  nextId: number
+}
+
+const states = new Map<string, State>()
+
+function load(name: string): State {
+  const now = Date.now()
+  const f = fixtures[name](now)
+  const ids = f.notifications.map((n) => n.id)
+  return {
+    ...structuredClone(f),
+    name,
+    startedAt: now,
+    confirms: new Map(),
+    refusedOnce: new Set(),
+    logins: new Map(),
+    clients: states.get(name)?.clients ?? new Set(),
+    nextId: Math.max(100, ...ids) + 1,
+  }
+}
+
+function state(name: string): State {
+  let s = states.get(name)
+  if (!s) {
+    s = load(name)
+    states.set(name, s)
+  }
+  return s
+}
+
+// ---- answers
+
+const enc = new TextEncoder()
+
+function json(status: number, body: unknown, headers: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...headers },
+  })
+}
+
+const fail = (status: number, error: string, extra: Record<string, unknown> = {}) => json(status, { error, ...extra })
+
+const noContent = () => new Response(null, { status: 204 })
+
+// Go's mux answers an unknown route in plain text; screens tell "no such
+// route" (routeMissing) from a JSON 404 by it.
+const notFound = () => new Response("404 page not found\n", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } })
+
+const signedOut = (profile: string) =>
+  fail(409, `the AWS sign-in for ${profile} has ended; sign in again`, { code: "aws_signed_out", profile })
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+const token = () => crypto.randomUUID().replaceAll("-", "")
+
+// ---- routes
+
+type Ctx = {
+  req: Request
+  url: URL
+  s: State
+  p: Record<string, string>
+  body: <T>() => Promise<T>
+}
+
+type Route = {
+  method: string
+  pattern: string
+  socketOnly?: boolean
+  handle: (c: Ctx) => Response | Promise<Response>
+}
+
+function match(pattern: string, path: string): Record<string, string> | undefined {
+  const a = pattern.split("/")
+  const b = path.split("/")
+  if (a.length !== b.length) return undefined
+  const p: Record<string, string> = {}
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].startsWith("{")) {
+      if (!b[i]) return undefined
+      p[a[i].slice(1, -1)] = decodeURIComponent(b[i])
+    } else if (a[i] !== b[i]) {
+      return undefined
+    }
+  }
+  return p
+}
+
+// confirmed is the daemon's confirm-token check (T-47, T-46): with no
+// ?confirm= it answers 409 with a new token from ask; with a token for
+// target it answers nothing (undefined) and the change goes ahead.
+function confirmed(c: Ctx, target: string, ask: (confirm: string, expires: string) => Response): Response | undefined {
+  const now = Date.now()
+  for (const [t, v] of c.s.confirms) if (v.expires < now) c.s.confirms.delete(t)
+  const sent = c.url.searchParams.get("confirm")
+  if (!sent) {
+    const t = token()
+    c.s.confirms.set(t, { target, expires: now + confirmFor })
+    return ask(t, iso(now + confirmFor))
+  }
+  const v = c.s.confirms.get(sent)
+  c.s.confirms.delete(sent)
+  const stale = "that confirmation is unknown, used, expired or for something else: ask again"
+  if (!v || v.target !== target) return fail(409, stale)
+  if (c.s.staleConfirm && !c.s.refusedOnce.has(target)) {
+    c.s.refusedOnce.add(target)
+    return fail(409, stale)
+  }
+  return undefined
+}
+
+function notify(
+  s: State,
+  n: { kind: NotificationKind; severity: Severity; title: string; body?: string; link?: string; key?: string }
+): Notification {
+  const now = iso(Date.now())
+  let out = n.key ? s.notifications.find((x) => x.key === n.key && !x.dismissed) : undefined
+  if (out) {
+    Object.assign(out, n, { count: out.count + 1, updatedAt: now, read: false })
+  } else {
+    out = { id: s.nextId++, ...n, count: 1, createdAt: now, updatedAt: now, read: false, dismissed: false }
+    s.notifications.unshift(out)
+  }
+  const mode = s.prefs.find((p) => p.kind === n.kind)?.mode
+  if (mode !== "off") {
+    const data = `event: notification\nid: ${out.id}\ndata: ${JSON.stringify(out)}\n\n`
+    for (const cl of s.clients) if (!cl.send(data)) s.clients.delete(cl)
+  }
+  return out
+}
+
+function stream(c: Ctx): Response {
+  let client: Client | undefined
+  let ping: ReturnType<typeof setInterval> | undefined
+  const done = () => {
+    clearInterval(ping)
+    if (client) c.s.clients.delete(client)
+  }
+  const body = new ReadableStream<Uint8Array>({
+    start(ctrl) {
+      client = {
+        send: (text) => {
+          try {
+            ctrl.enqueue(enc.encode(text))
+            return true
+          } catch {
+            done()
+            return false
+          }
+        },
+        close: () => {
+          done()
+          try {
+            ctrl.close()
+          } catch {
+            // already closed
+          }
+        },
+      }
+      c.s.clients.add(client)
+      client.send("retry: 5000\n: ferrybox notifications (mock)\n\n")
+      ping = setInterval(() => client?.send(": ping\n\n"), 15_000)
+    },
+    cancel: done,
+  })
+  c.req.signal.addEventListener("abort", done)
+  return new Response(body, {
+    headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-store", "X-Accel-Buffering": "no" },
+  })
+}
+
+const findKey = (s: State, ref: string): KeyDetail | undefined =>
+  s.keys.find((k) => k.id === ref || k.name === ref || k.fingerprint === ref)
+
+const hostByName = (s: State, name: string): HostStatus | undefined =>
+  s.hosts.hosts.find((h) => h.name === name && !h.shadowed)
+
+function hostFrom(req: HostRequest, name: string, s: State, old?: HostStatus): HostStatus | Response {
+  let address = (req.address ?? "").trim()
+  let user = req.user
+  if (address.includes("@")) [user, address] = [address.slice(0, address.indexOf("@")), address.slice(address.indexOf("@") + 1)]
+  if (!address) return fail(400, "bad request: address is required")
+  if (/\s/.test(address)) return fail(400, `bad request: address ${JSON.stringify(address)} has a space`)
+  const port = req.port ?? old?.port ?? 22
+  if (port < 1 || port > 65535) return fail(400, `bad request: port ${port} is not 1-65535`)
+  let identity: string[] | undefined
+  if (req.key) {
+    const k = findKey(s, req.key)
+    if (!k) return fail(400, `no such ferrybox key: ${req.key}`)
+    identity = [`/Users/you/.ssh/ferrybox/keys/${k.name}.pub`]
+  }
+  return {
+    ...(old ?? { source: "ferrybox", file: "/Users/you/.ssh/ferrybox/config", line: s.hosts.hosts.length * 6 + 1 }),
+    name,
+    hostname: address,
+    user: user || old?.user || "you",
+    port,
+    identity_files: identity ?? old?.identity_files,
+    health: old?.health ?? { state: "unknown" },
+  }
+}
+
+function startJob(s: State, k: KeyDetail, host: string, action: "install" | "uninstall"): KeyJob {
+  const job: KeyJob = {
+    id: `j_${token().slice(0, 8)}`,
+    action,
+    key: k.name,
+    key_id: k.id,
+    host,
+    state: "running",
+    started: iso(Date.now()),
+  }
+  s.jobs.unshift(job)
+  setTimeout(() => {
+    if (action === "install" && s.installAsks) {
+      job.state = "waiting-for-you"
+      const h = hostByName(s, host)
+      const now = Date.now()
+      const id = `p_${token().slice(0, 8)}`
+      s.prompts.push({
+        id,
+        host,
+        job: `key install ${k.name}`,
+        kind: "password",
+        text: `${h?.user ?? "you"}@${h?.hostname ?? host}'s password:`,
+        state: "waiting",
+        created: iso(now),
+        expires: iso(now + promptWindow),
+      })
+      notify(s, {
+        kind: "prompt.waiting",
+        severity: "warning",
+        title: `${host} is asking for a password`,
+        body: `key install ${k.name}`,
+        link: "/keys",
+        key: `prompt:${id}`,
+      })
+      return
+    }
+    finishJob(s, job, true)
+  }, 1200)
+  return job
+}
+
+function finishJob(s: State, job: KeyJob, ok: boolean, error?: string) {
+  job.state = ok ? "done" : "failed"
+  job.finished = iso(Date.now())
+  const k = s.keys.find((x) => x.id === job.key_id)
+  if (ok) {
+    job.result = job.action === "install" ? "added" : "removed"
+    if (k && job.action === "install" && !k.hosts?.includes(job.host)) k.hosts = [...(k.hosts ?? []), job.host]
+    if (k && job.action === "uninstall") k.hosts = (k.hosts ?? []).filter((h) => h !== job.host)
+  } else {
+    job.error = error
+  }
+  if (job.action === "install") {
+    notify(
+      s,
+      ok
+        ? { kind: "key.installed", severity: "success", title: `${job.key} is on ${job.host}`, link: "/keys" }
+        : { kind: "key.install_failed", severity: "error", title: `${job.key} was not installed on ${job.host}`, body: error, link: "/keys" }
+    )
+  }
+}
+
+function heldPrompt(c: Ctx): { prompt: State["prompts"][number] } | Response {
+  const pr = c.s.prompts.find((x) => x.id === c.p.id && x.state === "waiting")
+  if (!pr) return fail(404, `no prompt ${c.p.id}`)
+  if (Date.parse(pr.created) + promptWindow < Date.now() || Date.parse(pr.expires) < Date.now())
+    return fail(410, "this question is older than 2 minutes; answer it with `fbx prompts answer` in a terminal")
+  return { prompt: pr }
+}
+
+function awsStatus(s: State) {
+  return s.aws.status
+}
+
+function awsDiff(file: string, lines: string[]): string {
+  return `--- ${file}\n+++ ${file}\n@@ -1,0 +1,${lines.length} @@\n` + lines.map((l) => `+${l}`).join("\n") + "\n"
+}
+
+const routes: Route[] = [
+  // Dashboard sign-in: the mock is always signed in.
+  { method: "GET", pattern: "/v1/auth/session", handle: (c) => json(200, c.s.session) },
+  { method: "POST", pattern: "/v1/auth/login", handle: () => noContent() },
+  { method: "POST", pattern: "/v1/auth/logout", handle: () => noContent() },
+
+  {
+    method: "GET",
+    pattern: "/v1/status",
+    handle: (c) => json(200, { ...c.s.status, uptime_seconds: c.s.status.uptime_seconds + Math.round((Date.now() - c.s.startedAt) / 1000) }),
+  },
+
+  // Hosts (T-47).
+  { method: "GET", pattern: "/v1/hosts", handle: (c) => json(200, c.s.hosts) },
+  {
+    method: "GET",
+    pattern: "/v1/hosts/{name}",
+    handle: (c) => {
+      const h = hostByName(c.s, c.p.name)
+      return h ? json(200, h) : fail(404, `no host named ${c.p.name}`)
+    },
+  },
+  {
+    method: "POST",
+    pattern: "/v1/hosts",
+    handle: async (c) => {
+      const req = await c.body<HostRequest>()
+      const name = (req.name ?? "").trim()
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) return fail(400, `bad request: ${JSON.stringify(name)} is not a host name`)
+      const old = hostByName(c.s, name)
+      if (old?.source === "ferrybox") return fail(409, `ferrybox already has a host named ${name}; change it with PUT /v1/hosts/${name}`)
+      if (old) return fail(409, `${name} is already in your config (${old.file}:${old.line}); ferrybox does not edit that file`)
+      const h = hostFrom(req, name, c.s)
+      if (h instanceof Response) return h
+      c.s.hosts.hosts.push(h)
+      return json(200, { host: h, link: c.s.hosts.link })
+    },
+  },
+  {
+    method: "PUT",
+    pattern: "/v1/hosts/{name}",
+    handle: async (c) => {
+      const old = hostByName(c.s, c.p.name)
+      if (!old) return fail(404, `no host named ${c.p.name}`)
+      if (old.source !== "ferrybox") return fail(409, `${old.name} is in your config (${old.file}:${old.line}); ferrybox does not edit that file`)
+      const req = await c.body<HostRequest>()
+      const name = req.name?.trim() || old.name
+      if (name !== old.name && hostByName(c.s, name)) return fail(409, `there is already a host named ${name}`)
+      const h = hostFrom(req, name, c.s, old)
+      if (h instanceof Response) return h
+      c.s.hosts.hosts[c.s.hosts.hosts.indexOf(old)] = h
+      return json(200, { host: h, link: c.s.hosts.link })
+    },
+  },
+  {
+    method: "DELETE",
+    pattern: "/v1/hosts/{name}",
+    handle: (c) => {
+      const h = hostByName(c.s, c.p.name)
+      if (!h) return fail(404, `no host named ${c.p.name}`)
+      if (h.source !== "ferrybox") return fail(409, `${h.name} is in your config (${h.file}:${h.line}); ferrybox does not edit that file`)
+      const asked = confirmed(c, `host:${h.name}`, (confirm, expires) =>
+        json(409, {
+          error: `this removes ${h.name} from ${h.file} (its group and saved login go too). Send the request again with ?confirm=<token>.`,
+          confirm,
+          expires,
+          host: h,
+        } satisfies Confirm & { host: HostStatus })
+      )
+      if (asked) return asked
+      c.s.hosts.hosts = c.s.hosts.hosts.filter((x) => x !== h)
+      // The host of the same name in ~/.ssh/config, if any, is ssh's now.
+      for (const x of c.s.hosts.hosts) if (x.name === h.name) x.shadowed = false
+      for (const k of c.s.keys) k.hosts = (k.hosts ?? []).filter((x) => x !== h.name)
+      return noContent()
+    },
+  },
+  {
+    method: "POST",
+    pattern: "/v1/hosts/{name}/check",
+    socketOnly: true,
+    handle: (c) => {
+      const h = hostByName(c.s, c.p.name)
+      if (!h) return fail(404, `no host named ${c.p.name}`)
+      h.health = { state: "up", latency_ms: 40 + Math.round(Math.random() * 60), checked_at: iso(Date.now()) }
+      return json(200, h.health)
+    },
+  },
+
+  // The Include line in ~/.ssh/config (T-47).
+  {
+    method: "GET",
+    pattern: "/v1/ssh/include",
+    handle: (c) =>
+      json(200, {
+        link: c.s.hosts.link,
+        line: "Include ~/.ssh/ferrybox/config",
+        file: "/Users/you/.ssh/config",
+        changed: false,
+      } satisfies IncludeResponse),
+  },
+  {
+    method: "POST",
+    pattern: "/v1/ssh/include",
+    handle: (c) => {
+      const file = "/Users/you/.ssh/config"
+      const line = "Include ~/.ssh/ferrybox/config"
+      if (c.s.hosts.link.problem) return fail(409, c.s.hosts.link.problem)
+      if (c.s.hosts.link.linked) return json(200, { link: c.s.hosts.link, line, file, changed: false } satisfies IncludeResponse)
+      const asked = confirmed(c, "include", (confirm, expires) =>
+        json(409, {
+          error: `this adds "${line}" at the top of ${file} (after a backup). Send the request again with ?confirm=<token>.`,
+          confirm,
+          expires,
+          line,
+          file,
+        } satisfies Confirm)
+      )
+      if (asked) return asked
+      c.s.hosts.link = { linked: true, file, line: 1, at_top: true }
+      return json(200, {
+        link: c.s.hosts.link,
+        line,
+        file,
+        backup: "/Users/you/.ssh/ferrybox/backups/config." + new Date().toISOString().replace(/[:.]/g, "-"),
+        changed: true,
+      } satisfies IncludeResponse)
+    },
+  },
+
+  // Keys (T-46).
+  { method: "GET", pattern: "/v1/keys", handle: (c) => json(200, { keys: c.s.keys, ssh_dir: c.s.sshDir }) },
+  {
+    method: "GET",
+    pattern: "/v1/keys/{ref}",
+    handle: (c) => {
+      const k = findKey(c.s, c.p.ref)
+      return k ? json(200, k) : fail(404, `no such ferrybox key: ${c.p.ref}`)
+    },
+  },
+  {
+    method: "GET",
+    pattern: "/v1/keys/{ref}/pub",
+    handle: (c) => {
+      const k = findKey(c.s, c.p.ref)
+      return k ? json(200, { public_key: k.public_key }) : fail(404, `no such ferrybox key: ${c.p.ref}`)
+    },
+  },
+  {
+    method: "POST",
+    pattern: "/v1/keys",
+    handle: async (c) => {
+      const req = await c.body<{ name?: string; type?: KeyType; bits?: number; comment?: string; passphrase?: string; file?: boolean }>()
+      const name = (req.name ?? "").trim()
+      if (!name) return fail(400, "bad request: name is required")
+      if (c.s.keys.some((k) => k.name === name)) return fail(409, `there is already a key named ${name}`)
+      if (req.type?.endsWith("-sk")) return fail(400, "security keys are made with `fbx keys new -type ed25519-sk` in a terminal")
+      const type = req.type ?? "ed25519"
+      const k: KeyDetail = {
+        id: `k_${token().slice(0, 8)}`,
+        name,
+        type,
+        bits: req.bits ?? (type === "rsa" ? 4096 : 256),
+        fingerprint: `SHA256:mock${token()}`.slice(0, 50),
+        comment: req.comment ?? "you@mac",
+        public_key: `ssh-${type} AAAAMock${token()} ${req.comment ?? "you@mac"}`,
+        created: iso(Date.now()),
+        location: req.file ? "file" : "store",
+        path: req.file ? `/Users/you/ferrybox/keys/${name}` : undefined,
+        encrypted: !!req.passphrase,
+        hosts: [],
+      }
+      c.s.keys.push(k)
+      return json(200, k)
+    },
+  },
+  {
+    method: "POST",
+    pattern: "/v1/keys/import",
+    handle: async (c) => {
+      const req = await c.body<{ data?: string; pub?: string; filename?: string; name?: string; passphrase?: string }>()
+      if (!req.data) return fail(400, "bad request: data is required")
+      const name = (req.name || req.filename || "imported").replace(/\.pub$/, "")
+      if (req.data.includes("ENCRYPTED") && !req.passphrase)
+        return fail(400, "keys: the private key is passphrase protected")
+      const k: KeyDetail = {
+        id: `k_${token().slice(0, 8)}`,
+        name,
+        type: "ed25519",
+        bits: 256,
+        fingerprint: `SHA256:mock${token()}`.slice(0, 50),
+        comment: "imported",
+        public_key: req.pub ?? `ssh-ed25519 AAAAMock${token()} imported`,
+        created: iso(Date.now()),
+        location: req.data.startsWith("ssh-") ? "public-only" : "store",
+        encrypted: !!req.passphrase,
+        hosts: [],
+      }
+      c.s.keys.push(k)
+      return json(200, k)
+    },
+  },
+  {
+    method: "DELETE",
+    pattern: "/v1/keys/{ref}",
+    handle: (c) => {
+      const k = findKey(c.s, c.p.ref)
+      if (!k) return fail(404, `no such ferrybox key: ${c.p.ref}`)
+      const asked = confirmed(c, `key:${k.id}`, (confirm, expires) =>
+        json(409, {
+          error: `this removes the key ${k.name} (used on ${k.hosts?.length ?? 0} hosts). Send the request again with ?confirm=<token>.`,
+          confirm,
+          expires,
+          key: k,
+        })
+      )
+      if (asked) return asked
+      c.s.keys = c.s.keys.filter((x) => x !== k)
+      return noContent()
+    },
+  },
+  ...(["install", "uninstall"] as const).map(
+    (action): Route => ({
+      method: "POST",
+      pattern: `/v1/keys/{ref}/${action}`,
+      handle: async (c) => {
+        const k = findKey(c.s, c.p.ref)
+        if (!k) return fail(404, `no such ferrybox key: ${c.p.ref}`)
+        const { host } = await c.body<{ host?: string }>()
+        if (!host || !hostByName(c.s, host)) return fail(400, `bad request: no host named ${host ?? ""}`)
+        return json(202, startJob(c.s, k, host, action))
+      },
+    })
+  ),
+  { method: "GET", pattern: "/v1/key-jobs", handle: (c) => json(200, { jobs: c.s.jobs }) },
+  {
+    method: "GET",
+    pattern: "/v1/key-jobs/{id}",
+    handle: (c) => {
+      const j = c.s.jobs.find((x) => x.id === c.p.id)
+      return j ? json(200, j) : fail(404, `no job ${c.p.id}`)
+    },
+  },
+
+  // Held ssh questions (T-49: password prompts only, 2 minutes).
+  {
+    method: "GET",
+    pattern: "/v1/prompts",
+    handle: (c) => {
+      const now = Date.now()
+      const live = c.s.prompts
+        .filter((p) => p.state === "waiting" && Date.parse(p.created) + promptWindow > now && Date.parse(p.expires) > now)
+        .map((p) => ({ ...p, expires: iso(Math.min(Date.parse(p.expires), Date.parse(p.created) + promptWindow)) }))
+      return json(200, { prompts: live })
+    },
+  },
+  {
+    method: "POST",
+    pattern: "/v1/prompts/{id}/answer",
+    handle: async (c) => {
+      const held = heldPrompt(c)
+      if (held instanceof Response) return held
+      const { answer, save } = await c.body<{ answer?: string; save?: boolean }>()
+      if (save) return fail(400, "the dashboard never saves an answer")
+      if (held.prompt.kind !== "password") return fail(403, "answer this question with `fbx prompts answer` in a terminal")
+      if (!answer) return fail(400, "bad request: answer is empty")
+      held.prompt.state = "answered"
+      const job = c.s.jobs.find((j) => j.host === held.prompt.host && `key ${j.action} ${j.key}` === held.prompt.job)
+      if (job) {
+        job.state = "running"
+        setTimeout(() => finishJob(c.s, job, true), 800)
+      }
+      return json(200, { state: "answered" })
+    },
+  },
+  {
+    method: "POST",
+    pattern: "/v1/prompts/{id}/dismiss",
+    handle: (c) => {
+      const held = heldPrompt(c)
+      if (held instanceof Response) return held
+      held.prompt.state = "dismissed"
+      const job = c.s.jobs.find((j) => j.host === held.prompt.host && `key ${j.action} ${j.key}` === held.prompt.job)
+      if (job) finishJob(c.s, job, false, "you skipped the password question")
+      return json(200, { state: "dismissed" })
+    },
+  },
+
+  // Notifications (T-45, T-48).
+  {
+    method: "GET",
+    pattern: "/v1/notifications",
+    handle: (c) => {
+      const limit = Number(c.url.searchParams.get("limit") ?? 50)
+      const shown = c.s.notifications.filter((n) => !n.dismissed)
+      return json(200, { notifications: shown.slice(0, limit), unread: shown.filter((n) => !n.read).length })
+    },
+  },
+  { method: "GET", pattern: "/v1/notifications/stream", handle: stream },
+  {
+    method: "POST",
+    pattern: "/v1/notifications/{id}/read",
+    handle: (c) => {
+      const n = c.s.notifications.find((x) => x.id === Number(c.p.id))
+      if (!n) return fail(404, `no notification ${c.p.id}`)
+      n.read = true
+      return noContent()
+    },
+  },
+  {
+    method: "POST",
+    pattern: "/v1/notifications/{id}/dismiss",
+    handle: (c) => {
+      const n = c.s.notifications.find((x) => x.id === Number(c.p.id))
+      if (!n) return fail(404, `no notification ${c.p.id}`)
+      n.dismissed = true
+      n.read = true
+      return noContent()
+    },
+  },
+  {
+    method: "POST",
+    pattern: "/v1/notifications/read-all",
+    handle: (c) => {
+      for (const n of c.s.notifications) n.read = true
+      return noContent()
+    },
+  },
+  {
+    method: "POST",
+    pattern: "/v1/notifications/dismiss-all",
+    handle: (c) => {
+      for (const n of c.s.notifications) Object.assign(n, { read: true, dismissed: true })
+      return noContent()
+    },
+  },
+  { method: "GET", pattern: "/v1/notifications/prefs", handle: (c) => json(200, { prefs: c.s.prefs }) },
+  {
+    method: "PUT",
+    pattern: "/v1/notifications/prefs",
+    handle: async (c) => {
+      const modes = await c.body<Partial<Record<NotificationKind, NotifyMode>>>()
+      for (const [kind, mode] of Object.entries(modes)) {
+        const p = c.s.prefs.find((x) => x.kind === kind)
+        if (!p) return fail(400, `bad request: unknown kind ${kind}`)
+        if (!["off", "in-app", "alert"].includes(mode as string)) return fail(400, `bad request: mode ${mode} is not off, in-app or alert`)
+        p.mode = mode as NotifyMode
+      }
+      return json(200, { prefs: c.s.prefs })
+    },
+  },
+
+  // AWS sign-ins (T-39, T-40, T-51).
+  { method: "GET", pattern: "/v1/aws/status", handle: (c) => json(200, awsStatus(c.s)) },
+  {
+    method: "POST",
+    pattern: "/v1/aws/status/refresh",
+    handle: async (c) => {
+      const { profile } = await c.body<{ profile?: string }>()
+      for (const p of c.s.aws.status.profiles) if (!profile || p.profile === profile) p.checked_at = iso(Date.now())
+      return json(200, awsStatus(c.s))
+    },
+  },
+  { method: "GET", pattern: "/v1/aws/settings", handle: (c) => json(200, c.s.aws.status.settings) },
+  {
+    method: "PUT",
+    pattern: "/v1/aws/settings",
+    handle: async (c) => {
+      const set = await c.body<{ default_profile?: string; warn_minutes?: number }>()
+      if (set.default_profile !== undefined) {
+        if (set.default_profile && !c.s.aws.status.profiles.some((p) => p.profile === set.default_profile))
+          return fail(400, `no AWS profile named ${set.default_profile}`)
+        c.s.aws.status.settings.default_profile = set.default_profile || undefined
+        for (const p of c.s.aws.status.profiles) p.default = p.profile === set.default_profile
+      }
+      if (set.warn_minutes !== undefined) {
+        c.s.aws.status.settings.warn_minutes = set.warn_minutes
+        c.s.aws.status.warn_minutes_effective = set.warn_minutes
+      }
+      return json(200, c.s.aws.status.settings)
+    },
+  },
+  {
+    method: "GET",
+    pattern: "/v1/aws/profiles",
+    handle: (c) =>
+      json(200, {
+        profiles: c.s.aws.status.profiles.map((p, i) => ({
+          name: p.profile,
+          kind: p.kind,
+          sso_session: p.sso_session,
+          owner: "yours",
+          files: [`/Users/you/.aws/config:${i * 6 + 1}`],
+        })),
+        warnings: [],
+      }),
+  },
+  { method: "GET", pattern: "/v1/aws/sso", handle: (c) => json(200, { sessions: c.s.aws.sso }) },
+  {
+    method: "POST",
+    pattern: "/v1/aws/sso",
+    handle: async (c) => {
+      const req = await c.body<{ session?: { name: string; start_url: string; region: string; scopes?: string[] }; apply?: boolean; diff?: string }>()
+      const ss = req.session
+      if (!ss?.name || !ss.start_url || !ss.region) return fail(400, "bad request: name, start_url and region are required")
+      if (c.s.aws.sso.some((x) => x.name === ss.name)) return fail(409, `there is already an sso-session ${ss.name}`)
+      const file = "/Users/you/.aws/config"
+      const diff = awsDiff(file, [
+        `[sso-session ${ss.name}]`,
+        `sso_start_url = ${ss.start_url}`,
+        `sso_region = ${ss.region}`,
+        `sso_registration_scopes = ${(ss.scopes ?? ["sso:account:access"]).join(",")}`,
+      ])
+      if (!req.apply) return json(200, { file, diff, applied: false } satisfies AWSEdit)
+      if (req.diff !== diff) return fail(409, "the change is no longer the one shown; look again", { result: { file, diff, applied: false } })
+      c.s.aws.sso.push({ ...ss, owner: "ferrybox", token: { session: ss.name, signed_in: false }, login_running: false })
+      return json(200, { file, diff, applied: true, backup: `/Users/you/.aws/ferrybox/backups/config.${Date.now()}` } satisfies AWSEdit)
+    },
+  },
+  {
+    method: "POST",
+    pattern: "/v1/aws/sso/{name}/login",
+    handle: (c) => {
+      const ss = c.s.aws.sso.find((x) => x.name === c.p.name)
+      if (!ss) return fail(404, `no sso-session ${c.p.name}`)
+      const login: AWSLogin = {
+        running: true,
+        output: "Attempting to automatically open the SSO authorization page in your default browser.\n(mock: signing in in 3 s)\n",
+        started: iso(Date.now()),
+        token: ss.token,
+      }
+      c.s.logins.set(ss.name, login)
+      ss.login_running = true
+      setTimeout(() => {
+        const exp = Date.now() + 8 * 3600_000
+        ss.token = { session: ss.name, signed_in: true, expires_at: iso(exp) }
+        ss.login_running = false
+        Object.assign(login, { running: false, token: ss.token, output: login.output + "Successfully signed in.\n" })
+        for (const p of c.s.aws.status.profiles) {
+          if (p.sso_session !== ss.name) continue
+          Object.assign(p, { healthy: true, needs_sign_in: false, error: undefined, sign_in_expires: iso(exp), sign_in_expires_in: 8 * 3600, checked_at: iso(Date.now()) })
+          c.s.aws.signedOut = c.s.aws.signedOut.filter((x) => x !== p.profile)
+          for (const f of c.s.forwards) if (f.host === p.profile && f.state === "needs-aws-sign-in") Object.assign(f, { state: "connected", since: iso(Date.now()) })
+        }
+        for (const n of c.s.notifications) if (n.key === `aws:session:${ss.name}`) n.dismissed = true
+      }, 3000)
+      return json(202, { started: true })
+    },
+  },
+  {
+    method: "GET",
+    pattern: "/v1/aws/sso/{name}/login",
+    handle: (c) => {
+      const l = c.s.logins.get(c.p.name)
+      return l ? json(200, l) : fail(404, `no sign-in running for ${c.p.name}`)
+    },
+  },
+  {
+    method: "GET",
+    pattern: "/v1/aws/sso/{name}/accounts",
+    handle: (c) => {
+      const ss = c.s.aws.sso.find((x) => x.name === c.p.name)
+      if (!ss) return fail(404, `no sso-session ${c.p.name}`)
+      if (!ss.token.signed_in) return signedOut(ss.name)
+      return json(200, c.s.aws.accounts[ss.name] ?? { accounts: [], profiles: {}, stale: [] })
+    },
+  },
+  {
+    method: "POST",
+    pattern: "/v1/aws/profiles",
+    handle: async (c) => {
+      const req = await c.body<{ profiles?: { name: string; session: string; account_id: string; role_name: string; region?: string }[]; apply?: boolean; diff?: string }>()
+      const ps = req.profiles ?? []
+      if (!ps.length) return fail(400, "bad request: no profiles")
+      const file = "/Users/you/.aws/config"
+      const diff = awsDiff(
+        file,
+        ps.flatMap((p) => [
+          "# managed by ferrybox",
+          `[profile ${p.name}]`,
+          `sso_session = ${p.session}`,
+          `sso_account_id = ${p.account_id}`,
+          `sso_role_name = ${p.role_name}`,
+          ...(p.region ? [`region = ${p.region}`] : []),
+        ])
+      )
+      if (!req.apply) return json(200, { file, diff, applied: false } satisfies AWSEdit)
+      if (req.diff !== diff) return fail(409, "the change is no longer the one shown; look again", { result: { file, diff, applied: false } })
+      for (const p of ps) {
+        c.s.aws.status.profiles.push({ profile: p.name, kind: "sso", sso_session: p.session, healthy: true, account: p.account_id, role: p.role_name })
+        const acc = c.s.aws.accounts[p.session]
+        if (acc) acc.profiles[`${p.account_id}/${p.role_name}`] = p.name
+      }
+      return json(200, { file, diff, applied: true, backup: `/Users/you/.aws/ferrybox/backups/config.${Date.now()}` } satisfies AWSEdit)
+    },
+  },
+
+  // AWS databases (T-42, T-52).
+  {
+    method: "GET",
+    pattern: "/v1/aws/databases",
+    handle: (c) => {
+      const profile = c.url.searchParams.get("profile") || c.s.aws.status.settings.default_profile || ""
+      if (!c.s.aws.status.profiles.some((p) => p.profile === profile)) return fail(400, `no AWS profile named ${profile}`)
+      if (c.s.aws.signedOut.includes(profile)) return signedOut(profile)
+      return json(200, { profile, region: "eu-west-1", databases: c.s.aws.databases[profile] ?? [] })
+    },
+  },
+  {
+    method: "GET",
+    pattern: "/v1/aws/databases/{id}/tunnels",
+    handle: (c) => {
+      const profile = c.url.searchParams.get("profile") ?? ""
+      if (c.s.aws.signedOut.includes(profile)) return signedOut(profile)
+      const db = (c.s.aws.databases[profile] ?? []).find((d) => d.id === c.p.id)
+      if (!db) return fail(404, `no database ${c.p.id} in ${profile}`)
+      return json(200, {
+        database: db,
+        region: "eu-west-1",
+        instances: c.s.aws.instances.map((i) => ({ ...i, same_vpc: i.vpc === db.vpc })),
+      })
+    },
+  },
+  // Forwards and tunnels (T-16, T-41).
+  { method: "GET", pattern: "/v1/forwards", socketOnly: true, handle: (c) => json(200, { forwards: c.s.forwards }) },
+  {
+    method: "POST",
+    pattern: "/v1/forwards",
+    socketOnly: true,
+    handle: async (c) => {
+      const req = await c.body<{ host?: string; kind?: string; spec?: string; via?: string; instance?: string }>()
+      const m = /^(\d+):([^:\s]+):(\d+)$/.exec(req.spec ?? "")
+      if (!req.host || !m) return fail(400, "bad request: host and spec (port:host:port) are required")
+      const [, bindPort, targetHost, targetPort] = m
+      if (c.s.forwards.some((f) => f.bindPort === Number(bindPort) && f.enabled))
+        return fail(409, `127.0.0.1:${bindPort} is already used by another forward`)
+      if (req.via === "ssm" && c.s.aws.signedOut.includes(req.host)) return signedOut(req.host)
+      const f: Forward = {
+        id: Math.max(0, ...c.s.forwards.map((x) => x.id)) + 1,
+        host: req.host,
+        kind: req.kind ?? "L",
+        bindAddr: "127.0.0.1",
+        bindPort: Number(bindPort),
+        targetHost,
+        targetPort: Number(targetPort),
+        via: req.via,
+        instance: req.instance,
+        enabled: true,
+        created: iso(Date.now()),
+        state: "starting",
+        retries: 0,
+      }
+      c.s.forwards.push(f)
+      setTimeout(() => Object.assign(f, { state: "connected", since: iso(Date.now()) }), 1500)
+      return json(200, { forward: f })
+    },
+  },
+  ...(["on", "off"] as const).map(
+    (sw): Route => ({
+      method: "POST",
+      pattern: `/v1/forwards/{id}/${sw}`,
+      socketOnly: true,
+      handle: (c) => {
+        const f = c.s.forwards.find((x) => x.id === Number(c.p.id))
+        if (!f) return fail(404, `no forward ${c.p.id}`)
+        if (sw === "off") Object.assign(f, { enabled: false, state: "off", since: undefined })
+        else {
+          Object.assign(f, { enabled: true, state: c.s.aws.signedOut.includes(f.host) ? "needs-aws-sign-in" : "starting" })
+          if (f.state === "starting") setTimeout(() => Object.assign(f, { state: "connected", since: iso(Date.now()) }), 1500)
+        }
+        return json(200, f)
+      },
+    })
+  ),
+  {
+    method: "DELETE",
+    pattern: "/v1/forwards/{id}",
+    socketOnly: true,
+    handle: (c) => {
+      const before = c.s.forwards.length
+      c.s.forwards = c.s.forwards.filter((x) => x.id !== Number(c.p.id))
+      return c.s.forwards.length < before ? noContent() : fail(404, `no forward ${c.p.id}`)
+    },
+  },
+]
+
+// ---- the mock's own controls (not proxied by vite: call them on MOCK_PORT)
+
+async function control(req: Request, url: URL, name: string): Promise<Response> {
+  const pick = url.searchParams.get("fixture") ?? name
+  if (!fixtures[pick] && url.pathname !== "/__mock" && url.pathname !== "/__mock/fixture")
+    return fail(400, `no fixture ${pick}; one of ${Object.keys(fixtures).join(", ")}`)
+  switch (`${req.method} ${url.pathname}`) {
+    case "GET /__mock":
+      return json(200, { default: defaultScenario, fixtures: Object.keys(fixtures), strict })
+    case "POST /__mock/fixture": {
+      const next = url.searchParams.get("name") ?? ""
+      if (!fixtures[next]) return fail(400, `no fixture ${next}; one of ${Object.keys(fixtures).join(", ")}`)
+      defaultScenario = next
+      return json(200, { default: defaultScenario })
+    }
+    case "POST /__mock/reset": {
+      const all = url.searchParams.get("all") === "1"
+      for (const n of all ? [...states.keys()] : [pick]) if (states.has(n)) states.set(n, load(n))
+      return json(200, { reset: all ? [...states.keys()] : [pick] })
+    }
+    case "POST /__mock/event": {
+      let ev: { kind?: NotificationKind; severity?: Severity; title?: string; body?: string; link?: string; key?: string } = {}
+      try {
+        ev = (await req.json()) as typeof ev
+      } catch {
+        // an empty body is a sample event
+      }
+      const n = notify(state(pick), {
+        kind: ev.kind ?? "host.down",
+        severity: ev.severity ?? "warning",
+        title: ev.title ?? "Mock event",
+        body: ev.body,
+        link: ev.link,
+        key: ev.key,
+      })
+      return json(200, { fixture: pick, notification: n, listeners: state(pick).clients.size })
+    }
+  }
+  return notFound()
+}
+
+// ---- the server
+
+function scenario(req: Request, url: URL): { name: string; remember: boolean } {
+  const q = url.searchParams.get("fixture")
+  if (q) return { name: q, remember: true }
+  const ref = req.headers.get("referer")
+  if (ref) {
+    try {
+      const r = new URL(ref).searchParams.get("fixture")
+      if (r) return { name: r, remember: true }
+    } catch {
+      // not a URL
+    }
+  }
+  const cookie = (req.headers.get("cookie") ?? "")
+    .split(";")
+    .map((c) => c.trim().split("="))
+    .find(([k]) => k === cookieName)?.[1]
+  return { name: cookie ? decodeURIComponent(cookie) : defaultScenario, remember: false }
+}
+
+async function handle(req: Request): Promise<Response> {
+  const url = new URL(req.url)
+  const { name, remember } = scenario(req, url)
+  if (url.pathname === "/__mock" || url.pathname.startsWith("/__mock/")) return control(req, url, name)
+  if (!fixtures[name]) return fail(400, `mock: no fixture ${name}; one of ${Object.keys(fixtures).join(", ")}`)
+  const s = state(name)
+
+  let route: Route | undefined
+  let params: Record<string, string> | undefined
+  let otherMethod = false
+  for (const r of routes) {
+    const p = match(r.pattern, url.pathname)
+    if (!p) continue
+    if (r.method !== req.method) {
+      otherMethod = true
+      continue
+    }
+    route = r
+    params = p
+    break
+  }
+  let res: Response
+  if (!route || !params || (strict && route.socketOnly)) {
+    res = otherMethod && !(strict && route?.socketOnly) ? new Response("Method Not Allowed\n", { status: 405 }) : notFound()
+  } else {
+    const failure = s.errors?.[`${req.method} ${url.pathname}`]
+    if (s.delayMs && route.pattern !== "/v1/notifications/stream") await sleep(s.delayMs)
+    if (failure) {
+      res = fail(failure.status, failure.error)
+    } else {
+      const ctx: Ctx = {
+        req,
+        url,
+        s,
+        p: params,
+        body: async <T>() => {
+          try {
+            return ((await req.json()) ?? {}) as T
+          } catch {
+            return {} as T
+          }
+        },
+      }
+      res = await route.handle(ctx)
+      if (route.socketOnly) res.headers.set("X-Mock-Socket-Only", "1")
+    }
+  }
+  if (remember) res.headers.append("Set-Cookie", `${cookieName}=${encodeURIComponent(name)}; Path=/; SameSite=Lax`)
+  console.log(`${new Date().toISOString().slice(11, 19)} ${name.padEnd(10)} ${req.method} ${url.pathname}${url.search} ${res.status}`)
+  return res
+}
+
+const server = Bun.serve({
+  hostname: "127.0.0.1",
+  port,
+  // The notification stream pings every 15 s.
+  idleTimeout: 60,
+  fetch: handle,
+})
+
+console.log(
+  `ferrybox mock API on http://${server.hostname}:${server.port} (fixture ${defaultScenario}${strict ? ", strict" : ""}); ` +
+    `fixtures: ${Object.keys(fixtures).join(", ")}`
+)

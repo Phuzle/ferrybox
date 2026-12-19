@@ -1,0 +1,18 @@
+import confirm409 from "./confirm409"
+import defaults from "./default"
+import empty from "./empty"
+import error from "./error"
+import expired from "./expired"
+import expiring from "./expiring"
+import slow from "./slow"
+import type { FixtureFn } from "./types"
+
+export const fixtures: Record<string, FixtureFn> = {
+  default: defaults,
+  empty,
+  expiring,
+  expired,
+  error,
+  confirm409,
+  slow,
+}
