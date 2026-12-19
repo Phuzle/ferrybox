@@ -14,10 +14,12 @@
 //
 //	curl -X POST 127.0.0.1:7499/__mock/event -d '{"title":"web-prod is down","kind":"host.down","severity":"error"}'
 //
-// Routes the real daemon keeps off HTTP (SocketOnly: forwards, the host
-// check) are served too, so screens that will need them can be looked at;
+// Routes the real daemon keeps off HTTP (SocketOnly: the host check) are
+// served too, so screens that will need them can be looked at;
 // MOCK_STRICT=1 answers them 404 as the daemon's HTTP listener does. The
-// IAM token route is not mocked: the browser never gets a token.
+// forwards routes are on HTTP since T-58 (loopback forwards only; DELETE
+// asks for a confirm token first). The IAM token route is not mocked: the
+// browser never gets a token.
 //
 // This file and dev/fixtures are never imported by src/, so they are not in
 // the production build or the Go embed.
@@ -35,7 +37,7 @@ import type {
   Severity,
 } from "../src/lib/api"
 import { fixtures } from "./fixtures"
-import type { Forward } from "../src/lib/aws-databases"
+import type { AddForwardResponse, Forward, RemoveForwardConfirm } from "../src/lib/aws-databases"
 import type { KeyDetail, KeyJob, KeyType } from "../src/lib/keys-api"
 import { iso, type Fixture } from "./fixtures/types"
 
@@ -863,17 +865,34 @@ const routes: Route[] = [
       })
     },
   },
-  // Forwards and tunnels (T-16, T-41).
-  { method: "GET", pattern: "/v1/forwards", socketOnly: true, handle: (c) => json(200, { forwards: c.s.forwards }) },
+  // Forwards and tunnels (T-16, T-41), on HTTP since T-58.
+  { method: "GET", pattern: "/v1/forwards", handle: (c) => json(200, { forwards: c.s.forwards }) },
   {
     method: "POST",
     pattern: "/v1/forwards",
-    socketOnly: true,
     handle: async (c) => {
-      const req = await c.body<{ host?: string; kind?: string; spec?: string; via?: string; instance?: string }>()
-      const m = /^(\d+):([^:\s]+):(\d+)$/.exec(req.spec ?? "")
+      const req = await c.body<{
+        host?: string
+        kind?: string
+        spec?: string
+        via?: string
+        instance?: string
+        region?: string
+        public?: boolean
+      }>()
+      // As the daemon from the dashboard: loopback only, never -R or public.
+      const loopback = "the dashboard opens forwards on loopback only"
+      if (req.public) return fail(400, `${loopback}: this one is public; use fbx forwards for that`)
+      if ((req.kind ?? "L").toUpperCase().replace(/^-/, "") === "R")
+        return fail(400, `${loopback}: a -R forward listens on the server; add it with fbx forwards add`)
+      const m = /^(?:(127\.0\.0\.1|localhost|\[::1\]):)?(\d+):([^:\s]+):(\d+)$/.exec(req.spec ?? "")
+      if (!m && /^[^:]+:\d+:[^:]+:\d+$/.test(req.spec ?? ""))
+        return fail(400, `${loopback} (127.0.0.1, localhost or ::1), not ${(req.spec ?? "").split(":")[0]}`)
       if (!req.host || !m) return fail(400, "bad request: host and spec (port:host:port) are required")
-      const [, bindPort, targetHost, targetPort] = m
+      if (req.via === "ssm" && !/^(i|mi)-[0-9a-f]{8,17}$/.test(req.instance ?? ""))
+        return fail(400, `instance "${req.instance ?? ""}": want i-0123456789abcdef0`)
+      const [, bindAddr, bindPort, targetHost, targetPort] = m
+      if (Number(bindPort) < 1 || Number(bindPort) > 65535) return fail(400, `port "${bindPort}": want 1 to 65535`)
       if (c.s.forwards.some((f) => f.bindPort === Number(bindPort) && f.enabled))
         return fail(409, `127.0.0.1:${bindPort} is already used by another forward`)
       if (req.via === "ssm" && c.s.aws.signedOut.includes(req.host)) return signedOut(req.host)
@@ -881,12 +900,13 @@ const routes: Route[] = [
         id: Math.max(0, ...c.s.forwards.map((x) => x.id)) + 1,
         host: req.host,
         kind: req.kind ?? "L",
-        bindAddr: "127.0.0.1",
+        bindAddr: bindAddr?.replace(/^\[|\]$/g, ""),
         bindPort: Number(bindPort),
         targetHost,
         targetPort: Number(targetPort),
         via: req.via,
         instance: req.instance,
+        region: req.region,
         enabled: true,
         created: iso(Date.now()),
         state: "starting",
@@ -894,34 +914,45 @@ const routes: Route[] = [
       }
       c.s.forwards.push(f)
       setTimeout(() => Object.assign(f, { state: "connected", since: iso(Date.now()) }), 1500)
-      return json(200, { forward: f })
+      return json(201, { forward: f } satisfies AddForwardResponse)
     },
   },
   ...(["on", "off"] as const).map(
     (sw): Route => ({
       method: "POST",
       pattern: `/v1/forwards/{id}/${sw}`,
-      socketOnly: true,
       handle: (c) => {
         const f = c.s.forwards.find((x) => x.id === Number(c.p.id))
         if (!f) return fail(404, `no forward ${c.p.id}`)
+        if (sw === "on" && f.public) return fail(403, `the dashboard opens forwards on loopback only: -${f.kind} ${f.bindPort} is public; use fbx forwards for that`)
         if (sw === "off") Object.assign(f, { enabled: false, state: "off", since: undefined })
         else {
           Object.assign(f, { enabled: true, state: c.s.aws.signedOut.includes(f.host) ? "needs-aws-sign-in" : "starting" })
           if (f.state === "starting") setTimeout(() => Object.assign(f, { state: "connected", since: iso(Date.now()) }), 1500)
         }
-        return json(200, f)
+        return json(200, f satisfies Forward)
       },
     })
   ),
   {
     method: "DELETE",
     pattern: "/v1/forwards/{id}",
-    socketOnly: true,
     handle: (c) => {
-      const before = c.s.forwards.length
-      c.s.forwards = c.s.forwards.filter((x) => x.id !== Number(c.p.id))
-      return c.s.forwards.length < before ? noContent() : fail(404, `no forward ${c.p.id}`)
+      const f = c.s.forwards.find((x) => x.id === Number(c.p.id))
+      if (!f) return fail(404, `forward ${c.p.id}: no such forward`)
+      // The daemon binds the token to the forward's id and what it is.
+      const what = `-${f.kind} ${f.bindAddr ? `${f.bindAddr}:` : ""}${f.bindPort}:${f.targetHost}:${f.targetPort}`
+      const asked = confirmed(c, `forward:${f.id}:${f.host} ${what}`, (confirm, expires) =>
+        json(409, {
+          error: `this stops and deletes the forward ${what}${f.instance ? ` via SSM ${f.instance}` : ""} through ${f.host}. Send the request again with ?confirm=<token>.`,
+          confirm,
+          expires,
+          forward: f,
+        } satisfies RemoveForwardConfirm)
+      )
+      if (asked) return asked
+      c.s.forwards = c.s.forwards.filter((x) => x !== f)
+      return json(200, {})
     },
   },
 ]

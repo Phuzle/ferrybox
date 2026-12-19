@@ -11,12 +11,23 @@ import {
   RefreshCwIcon,
   SearchIcon,
   TerminalIcon,
+  Trash2Icon,
 } from "lucide-react"
 import { toast } from "sonner"
 
 import { AWSSignInDialog } from "@/components/aws-sign-in"
 import { HealthDot } from "@/components/health-dot"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -80,6 +91,7 @@ import {
   type AWSInstance,
   type Forward,
   type ForwardState,
+  type RemoveForwardConfirm,
 } from "@/lib/aws-databases"
 import { sentence } from "@/lib/format"
 import { useNotifications } from "@/lib/notifications"
@@ -93,9 +105,10 @@ function errorText(e: unknown) {
 // signedOutError: the AWS sign-in is gone (409 aws_signed_out).
 const signedOutError = awsSignedOut
 
-// The fbx commands that do what the dashboard does not: tunnels while the
-// forwards routes are socket-only, and IAM tokens always (a token never
-// goes to the browser).
+// The fbx commands that do what the dashboard cannot: a tunnel when the
+// daemon would not open it (an error, or a daemon older than T-58 without
+// the forwards routes on HTTP), and IAM tokens always (a token never goes
+// to the browser).
 const cli = {
   tunnel: (profile: string, db: string, instance?: string, port?: number) =>
     [
@@ -395,10 +408,11 @@ export function AWSDatabasesPage() {
           {forwardsMissing && (
             <Alert>
               <TerminalIcon />
-              <AlertTitle>Tunnels are in the CLI for now</AlertTitle>
+              <AlertTitle>Tunnels are in the CLI on this daemon</AlertTitle>
               <AlertDescription>
-                This daemon does not offer its tunnel routes to the dashboard
-                yet. Open tunnel shows the fbx command that does the same.
+                This daemon is older than the dashboard and does not offer its
+                tunnel routes to it. Open tunnel shows the fbx command that does
+                the same; update ferrybox to open tunnels here.
               </AlertDescription>
             </Alert>
           )}
@@ -803,7 +817,30 @@ function TunnelCell({
   onChanged: () => void
 }) {
   const [busy, setBusy] = React.useState(false)
+  const [confirm, setConfirm] = React.useState<RemoveForwardConfirm>()
   const local = `localhost:${f.bindPort}`
+  // askRemove gets the daemon's confirm token; the dialog sends it back.
+  const askRemove = async () => {
+    setBusy(true)
+    try {
+      const r = await awsDB.removeForward(f.id)
+      if ("done" in r) onChanged()
+      else setConfirm(r.confirm)
+    } catch (e) {
+      toast.error("Could not remove the tunnel", { description: errorText(e) })
+    } finally {
+      setBusy(false)
+    }
+  }
+  const remove = async (token: string) => {
+    try {
+      await awsDB.confirmRemoveForward(f.id, token)
+      toast.success(`Tunnel on ${local} removed`)
+      onChanged()
+    } catch (e) {
+      toast.error("Could not remove the tunnel", { description: errorText(e) })
+    }
+  }
   const flip = async (on: boolean) => {
     setBusy(true)
     try {
@@ -861,7 +898,82 @@ function TunnelCell({
           Sign in
         </Button>
       )}
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label={`Remove the tunnel on ${local}`}
+            disabled={busy}
+            onClick={askRemove}
+          >
+            <Trash2Icon />
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>Remove the tunnel</TooltipContent>
+      </Tooltip>
+      <RemoveTunnelDialog
+        confirm={confirm}
+        local={local}
+        onRemove={remove}
+        onClose={() => setConfirm(undefined)}
+      />
     </div>
+  )
+}
+
+// RemoveTunnelDialog asks before a tunnel goes; yes sends the daemon's
+// one-use token back (it is good for 2 minutes and for this tunnel only).
+function RemoveTunnelDialog({
+  confirm,
+  local,
+  onRemove,
+  onClose,
+}: {
+  confirm?: RemoveForwardConfirm
+  local: string
+  onRemove: (token: string) => Promise<void>
+  onClose: () => void
+}) {
+  const [busy, setBusy] = React.useState(false)
+  const f = confirm?.forward
+  return (
+    <AlertDialog
+      open={!!confirm}
+      onOpenChange={(o) => !o && !busy && onClose()}
+    >
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Remove the tunnel on {local}?</AlertDialogTitle>
+          <AlertDialogDescription>
+            ferrybox stops it and forgets it: clients of {local} lose their
+            connection to {f?.targetHost ?? "the database"}
+            {f?.targetPort ? `:${f.targetPort}` : ""}
+            {f?.instance ? ` through ${f.instance}` : ""}. You can open a new
+            one from this row.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            variant="destructive"
+            disabled={busy}
+            onClick={(e) => {
+              e.preventDefault()
+              if (!confirm) return
+              setBusy(true)
+              onRemove(confirm.confirm).finally(() => {
+                setBusy(false)
+                onClose()
+              })
+            }}
+          >
+            {busy && <Spinner data-icon="inline-start" />}
+            Remove
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   )
 }
 
@@ -895,7 +1007,10 @@ function OpenTunnelDialog({
   )
   const [saving, setSaving] = React.useState(false)
   const [error, setError] = React.useState<string>()
+  // command replaces the form when the daemon has no forwards routes on
+  // HTTP; fallback is offered under an error.
   const [command, setCommand] = React.useState<string>()
+  const [fallback, setFallback] = React.useState<string>()
 
   React.useEffect(() => {
     let stop = false
@@ -921,6 +1036,7 @@ function OpenTunnelDialog({
     if (!picked || !portOK || !db.host || !db.port) return
     setSaving(true)
     setError(undefined)
+    setFallback(undefined)
     try {
       const r = await awsDB.openTunnel(
         profile,
@@ -934,9 +1050,12 @@ function OpenTunnelDialog({
       if (r.warning) toast.warning(sentence(r.warning))
       onOpened()
     } catch (e) {
-      if (routeMissing(e))
-        setCommand(cli.tunnel(profile, db.id, picked, portNum))
-      else setError(errorText(e))
+      const command = cli.tunnel(profile, db.id, picked, portNum)
+      if (routeMissing(e)) setCommand(command)
+      else {
+        setError(errorText(e))
+        setFallback(command)
+      }
     } finally {
       setSaving(false)
     }
@@ -1054,6 +1173,9 @@ function OpenTunnelDialog({
                 <AlertTitle>Could not save the tunnel</AlertTitle>
                 <AlertDescription>{error}</AlertDescription>
               </Alert>
+            )}
+            {fallback && (
+              <CLIHint command={fallback} note="Or open it from a terminal:" />
             )}
           </div>
         )}

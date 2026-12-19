@@ -262,7 +262,8 @@ export async function request<T>(
 }
 
 // Confirm is the 409 body of a route that changes nothing until it is sent
-// again with ?confirm=<token> (T-47: host removal, the Include line).
+// again with ?confirm=<token> (T-47: host removal, the Include line; T-58:
+// forward removal).
 export type Confirm = { error: string; confirm: string; expires: string; line?: string; file?: string }
 
 export type HostRequest = { name?: string; address: string; user?: string; port?: number; key?: string }
@@ -273,7 +274,7 @@ export type IncludeResponse = { link: LinkState; line: string; file: string; bac
 
 // confirmFirst sends a request that answers 409 with a Confirm (or, when
 // there is nothing to confirm, a normal answer).
-async function confirmFirst<T>(method: string, path: string): Promise<{ confirm: Confirm } | { done: T }> {
+export async function confirmFirst<T>(method: string, path: string): Promise<{ confirm: Confirm } | { done: T }> {
   try {
     return { done: await request<T>(method, path) }
   } catch (e) {

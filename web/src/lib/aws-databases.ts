@@ -1,9 +1,12 @@
 // The daemon routes behind the AWS Databases screen. Types mirror the Go
-// structs: aws.Database, aws.Instance (T-42), sshm.ForwardStatus and
-// sshm.AddForwardRequest (T-16, T-41). There is no IAM token here: the
-// browser never receives one; the screen shows `fbx aws db token` instead.
+// structs: aws.Database, aws.Instance (T-42), sshm.ForwardStatus,
+// sshm.AddForwardRequest and sshm.RemoveForwardConfirm (T-16, T-41, T-58).
+// The forwards routes are on HTTP behind the session (T-58); the daemon
+// takes only loopback forwards from the dashboard. There is no IAM token
+// here: the browser never receives one; the screen shows
+// `fbx aws db token` instead.
 
-import { ApiError, request } from "@/lib/api"
+import { ApiError, confirmFirst, request, type Confirm } from "@/lib/api"
 
 export type AWSDatabase = {
   id: string
@@ -66,6 +69,8 @@ export type Forward = {
   targetPort?: number
   via?: string
   instance?: string
+  region?: string
+  public?: boolean
   enabled: boolean
   created: string
   state: ForwardState
@@ -76,6 +81,12 @@ export type Forward = {
   nextTry?: string
   warning?: string
 }
+
+// The answer to POST /v1/forwards.
+export type AddForwardResponse = { forward: Forward; warning?: string }
+
+// The 409 body of a first DELETE /v1/forwards/{id}.
+export type RemoveForwardConfirm = Confirm & { forward: Forward }
 
 export type AWSLogin = {
   running: boolean
@@ -108,7 +119,7 @@ export const awsDB = {
     spec: string,
     region?: string
   ) =>
-    request<{ forward: Forward; warning?: string }>("POST", "/v1/forwards", {
+    request<AddForwardResponse>("POST", "/v1/forwards", {
       via: "ssm",
       host: profile,
       kind: "L",
@@ -117,7 +128,15 @@ export const awsDB = {
       region: region || undefined,
     }),
   switchForward: (id: number, on: boolean) =>
-    request<unknown>("POST", `/v1/forwards/${id}/${on ? "on" : "off"}`),
+    request<Forward>("POST", `/v1/forwards/${id}/${on ? "on" : "off"}`),
+  // removeForward changes nothing: it answers with the token to confirm
+  // (or, from an older daemon, has already removed it).
+  removeForward: (id: number) =>
+    confirmFirst<unknown>("DELETE", `/v1/forwards/${id}`) as Promise<
+      { confirm: RemoveForwardConfirm } | { done: unknown }
+    >,
+  confirmRemoveForward: (id: number, token: string) =>
+    request<unknown>("DELETE", `/v1/forwards/${id}?confirm=${enc(token)}`),
   login: (session: string) =>
     request<{ started: boolean }>("POST", `/v1/aws/sso/${enc(session)}/login`),
   loginState: (session: string) =>
