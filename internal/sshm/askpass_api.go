@@ -94,7 +94,9 @@ func readJSON(r *http.Request, v any) error {
 	dec := json.NewDecoder(io.LimitReader(r.Body, 64<<10))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
-		return fmt.Errorf("bad request body: %w", err)
+		// The decoder's message can quote the body, which may hold a
+		// password (an answer): say only that it is not the right JSON.
+		return errors.New("bad request body: not the JSON this route takes (at most 64 KiB, no unknown fields)")
 	}
 	return nil
 }

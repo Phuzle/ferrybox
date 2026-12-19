@@ -113,6 +113,44 @@ func TestDashboardAnswersAPassword(t *testing.T) {
 	if len(d.listHTTP(t)) != 0 {
 		t.Error("answered prompt still listed")
 	}
+	// One use: a second answer, from the dashboard or the CLI, finds no
+	// prompt.
+	if code, body := d.do(d.http, "POST", "/v1/prompts/"+q.ID+"/answer", `{"answer":"again"}`, nil); code != 404 {
+		t.Errorf("second answer over HTTP: %d %s", code, body)
+	}
+	if code, body := d.do(d.sock, "POST", "/v1/prompts/"+q.ID+"/answer", `{"answer":"again"}`, map[string]string{"Sec-Fetch-Site": ""}); code != 404 {
+		t.Errorf("second answer on the socket: %d %s", code, body)
+	}
+}
+
+// The CLI and the dashboard answering at once: exactly one answer reaches
+// ssh, and the other is told the prompt is gone.
+func TestDashboardAndCLIRace(t *testing.T) {
+	for i := 0; i < 20; i++ {
+		d := startDashboard(t)
+		q := d.ask(t, "web", "me@web.example.net's password: ")
+		got := make(chan AskResponse, 1)
+		go func() {
+			res, _ := d.a.Wait(context.Background(), q.ID, q.Token, time.Minute)
+			got <- res
+		}()
+		codes := make(chan int, 2)
+		go func() {
+			code, _ := d.do(d.http, "POST", "/v1/prompts/"+q.ID+"/answer", `{"answer":"from-dashboard"}`, nil)
+			codes <- code
+		}()
+		go func() {
+			code, _ := d.do(d.sock, "POST", "/v1/prompts/"+q.ID+"/answer", `{"answer":"from-cli"}`, map[string]string{"Sec-Fetch-Site": ""})
+			codes <- code
+		}()
+		a, b := <-codes, <-codes
+		if !(a == 200 && b == 404 || a == 404 && b == 200) {
+			t.Fatalf("answers: %d and %d, want one 200 and one 404", a, b)
+		}
+		if res := <-got; res.State != StateAnswered || (res.Answer != "from-dashboard" && res.Answer != "from-cli") {
+			t.Fatalf("ssh got %+v", res)
+		}
+	}
 }
 
 func TestDashboardPromptRules(t *testing.T) {
@@ -138,13 +176,19 @@ func TestDashboardPromptRules(t *testing.T) {
 		{"passphrase", pp.ID, answer, nil, 403},
 		{"unknown id", "nope", answer, nil, 404},
 		{"unknown field", pw.ID, `{"answer":"s3cret-not-echoed","x":1}`, nil, 400},
+		{"Sec-Fetch-Site none", pw.ID, answer, map[string]string{"Sec-Fetch-Site": "none"}, 403},
+		{"Origin null", pw.ID, answer, map[string]string{"Sec-Fetch-Site": "", "Origin": "null"}, 403},
+		{"bad JSON", pw.ID, `{"answer":"s3cret-not-echoed"s}`, nil, 400},
+		{"bad escape", pw.ID, `{"answer":"s3cret\s"}`, nil, 400},
+		{"over 64 KiB", pw.ID, `{"answer":"s3cret` + strings.Repeat("s", 64<<10) + `"}`, nil, 400},
 	}
 	for _, c := range cases {
 		code, body := d.do(d.http, "POST", "/v1/prompts/"+c.id+"/answer", c.body, c.headers)
 		if code != c.code {
 			t.Errorf("%s: %d %s, want %d", c.name, code, body, c.code)
 		}
-		if strings.Contains(body, "s3cret") {
+		// The decoder's own errors quote a character of the body.
+		if strings.Contains(body, "s3cret") || strings.Contains(body, "'s'") || strings.Contains(body, "invalid character") {
 			t.Errorf("%s: the answer is echoed: %s", c.name, body)
 		}
 	}
