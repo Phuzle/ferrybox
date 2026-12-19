@@ -72,6 +72,12 @@ function byHealth(a: HostStatus, b: HostStatus) {
   )
 }
 
+// visible leaves out shadowed hosts: an earlier Host line with the same name
+// wins in ssh, so they are never used (the Hosts screen hides them too).
+export function visible(data: HostsResponse): HostStatus[] {
+  return data.hosts.filter((h) => !h.shadowed)
+}
+
 function countStates(hosts: HostStatus[]) {
   const n: Record<HealthState, number> = { up: 0, slow: 0, down: 0, unknown: 0 }
   for (const h of hosts) n[h.health.state]++
@@ -139,7 +145,7 @@ function SSHCard({ hosts }: { hosts: Poll<HostsResponse> }) {
       </AreaCard>
     )
   }
-  const list = hosts.data.hosts
+  const list = visible(hosts.data)
   const n = countStates(list)
   const lines = [...list]
     .sort(byHealth)
@@ -419,7 +425,7 @@ function NeedsCard({ needs, loading }: { needs: Need[]; loading: boolean }) {
 }
 
 function HostsCard({ hosts }: { hosts: Poll<HostsResponse> }) {
-  const list = hosts.data ? [...hosts.data.hosts].sort(byHealth) : []
+  const list = hosts.data ? visible(hosts.data).sort(byHealth) : []
   return (
     <Card>
       <CardHeader>

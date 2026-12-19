@@ -35,7 +35,7 @@ import { needsFrom } from "@/lib/needs"
 import { NotificationsProvider, useNotifications } from "@/lib/notifications"
 import { navigate, usePath } from "@/lib/router"
 import { usePoll } from "@/lib/use-poll"
-import { HomePage } from "@/pages/home"
+import { HomePage, visible } from "@/pages/home"
 import { HostsPage } from "@/pages/hosts"
 import { KeysPage } from "@/pages/keys"
 import { LoginPage } from "@/pages/login"
@@ -147,7 +147,7 @@ function Dashboard({ onSignOut }: { onSignOut: () => void }) {
 
   const badges: Record<string, React.ReactNode> = {}
   if (needs.length > 0) badges["/"] = needs.length
-  if (hosts.data) badges["/ssh/hosts"] = hosts.data.hosts.length
+  if (hosts.data) badges["/ssh/hosts"] = visible(hosts.data).length
 
   React.useEffect(() => {
     document.title =
