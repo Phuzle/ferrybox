@@ -30,6 +30,7 @@ import {
 import { Toaster } from "@/components/ui/sonner"
 import { Spinner } from "@/components/ui/spinner"
 import { api, setSignedOutHandler, type Notification, type SessionInfo } from "@/lib/api"
+import { keysApi } from "@/lib/keys-api"
 import { pageFor } from "@/lib/nav"
 import { needsFrom } from "@/lib/needs"
 import { NotificationsProvider, useNotifications } from "@/lib/notifications"
@@ -136,14 +137,30 @@ function Dashboard({ onSignOut }: { onSignOut: () => void }) {
   const page = pageFor(path)
   const status = usePoll(api.status, 30_000)
   const hosts = usePoll(api.hosts, 15_000)
-  const needs = React.useMemo(() => needsFrom(hosts.data), [hosts.data])
+  const aws = usePoll(api.awsStatus, 60_000)
+  const prompts = usePoll(keysApi.prompts, 10_000)
+  // A sign-in's countdown moves on between polls.
+  const [now, setNow] = React.useState(() => Date.now())
+  React.useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 30_000)
+    return () => window.clearInterval(id)
+  }, [])
+  const needs = React.useMemo(
+    () => needsFrom({ hosts: hosts.data, aws: aws.data, prompts: prompts.data?.prompts, now }),
+    [hosts.data, aws.data, prompts.data, now]
+  )
   const [bellOpen, setBellOpen] = React.useState(false)
-  // A host went down or came back: show it now, not at the next poll.
+  // A host went down or came back, a sign-in runs out, ssh asks for a
+  // password: show it now, not at the next poll.
   const { last } = useNotifications()
   const refreshHosts = hosts.refresh
+  const refreshAWS = aws.refresh
+  const refreshPrompts = prompts.refresh
   React.useEffect(() => {
     if (last?.kind.startsWith("host.")) refreshHosts()
-  }, [last, refreshHosts])
+    if (last?.kind.startsWith("aws.session.")) refreshAWS()
+    if (last?.kind === "prompt.waiting" || last?.kind.startsWith("key.")) refreshPrompts()
+  }, [last, refreshHosts, refreshAWS, refreshPrompts])
 
   const badges: Record<string, React.ReactNode> = {}
   if (needs.length > 0) badges["/"] = needs.length
@@ -201,13 +218,15 @@ function Dashboard({ onSignOut }: { onSignOut: () => void }) {
           ) : page.path === "/" ? (
             <HomePage
               hosts={hosts}
+              aws={aws}
+              prompts={prompts}
               needs={needs}
               onOpenNotifications={() => setBellOpen(true)}
             />
           ) : page.path === "/ssh/hosts" ? (
             <HostsPage hosts={hosts} />
           ) : page.path === "/keys" ? (
-            <KeysPage hosts={hosts} />
+            <KeysPage hosts={hosts} prompts={prompts} />
           ) : page.path === "/aws/sessions" ? (
             <AWSSessionsPage />
           ) : page.path === "/settings" ? (

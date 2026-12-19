@@ -28,6 +28,7 @@ import {
   Item,
   ItemContent,
   ItemDescription,
+  ItemActions,
   ItemGroup,
   ItemMedia,
   ItemSeparator,
@@ -52,6 +53,7 @@ import {
   type KeysResponse,
 } from "@/lib/api"
 import { countdown, greeting, plural, sentence, timeAgo } from "@/lib/format"
+import type { Prompt } from "@/lib/keys-api"
 import type { Need } from "@/lib/needs"
 import { useNotifications } from "@/lib/notifications"
 import { Link } from "@/lib/router"
@@ -371,13 +373,34 @@ function AlertsCard({ onOpen }: { onOpen: () => void }) {
   )
 }
 
-function NeedsCard({ needs, loading }: { needs: Need[]; loading: boolean }) {
+// unreadParts names what Home could not read, so "nothing needs you" does
+// not claim more than it checked.
+function unreadParts(...parts: [Poll<unknown>, string][]): string[] {
+  return parts.filter(([p]) => p.error && !p.data).map(([, name]) => name)
+}
+
+function NeedsCard({
+  needs,
+  loading,
+  unread,
+}: {
+  needs: Need[]
+  loading: boolean
+  unread: string[]
+}) {
+  const missing =
+    unread.length > 0 &&
+    `${sentence(
+      unread.length === 1
+        ? unread[0]
+        : `${unread.slice(0, -1).join(", ")} and ${unread[unread.length - 1]}`
+    )} could not be read, so ${unread.length === 1 ? "it is" : "they are"} not checked here.`
   return (
     <Card>
       <CardHeader>
         <CardTitle>Needs you</CardTitle>
       </CardHeader>
-      <CardContent>
+      <CardContent className="flex flex-col gap-3">
         {loading ? (
           <Skeleton className="h-12 w-full" />
         ) : needs.length === 0 ? (
@@ -388,36 +411,57 @@ function NeedsCard({ needs, loading }: { needs: Need[]; loading: boolean }) {
             <ItemContent>
               <ItemTitle>Nothing needs you</ItemTitle>
               <ItemDescription>
-                Hosts answer and the SSH config reads cleanly.
+                {missing ||
+                  "No host is down, the SSH config reads cleanly, no AWS sign-in runs out soon and no ssh waits for a password."}
               </ItemDescription>
             </ItemContent>
           </Item>
         ) : (
-          <ItemGroup>
-            {needs.map((need, i) => (
-              <div key={need.key} className="contents">
-                {i > 0 && <ItemSeparator />}
-                <Item>
-                  <ItemMedia variant="icon">
-                    {need.level === "error" ? (
-                      <CircleXIcon className="text-destructive" />
-                    ) : (
-                      <TriangleAlertIcon className="text-status-slow" />
+          <>
+            <ItemGroup>
+              {needs.map((need, i) => (
+                <div key={need.key} className="contents">
+                  {i > 0 && <ItemSeparator />}
+                  <Item>
+                    <ItemMedia variant="icon">
+                      {need.level === "error" ? (
+                        <CircleXIcon className="text-destructive" />
+                      ) : (
+                        <TriangleAlertIcon className="text-status-slow" />
+                      )}
+                    </ItemMedia>
+                    <ItemContent className="min-w-48">
+                      <ItemTitle>{need.title}</ItemTitle>
+                      <ItemDescription>{need.description}</ItemDescription>
+                    </ItemContent>
+                    {(need.command || need.href) && (
+                      <ItemActions className="ml-auto">
+                        {need.command && (
+                          <code className="rounded-md bg-muted px-2 py-1 font-mono text-xs">
+                            {need.command}
+                          </code>
+                        )}
+                        {need.href && (
+                          <Button variant="outline" size="sm" asChild>
+                            <Link
+                              href={need.href}
+                              aria-label={`Open: ${need.title}`}
+                            >
+                              Open
+                              <ChevronRightIcon data-icon="inline-end" />
+                            </Link>
+                          </Button>
+                        )}
+                      </ItemActions>
                     )}
-                  </ItemMedia>
-                  <ItemContent>
-                    <ItemTitle>{need.title}</ItemTitle>
-                    <ItemDescription>{need.description}</ItemDescription>
-                  </ItemContent>
-                  {need.command && (
-                    <code className="rounded-md bg-muted px-2 py-1 font-mono text-xs">
-                      {need.command}
-                    </code>
-                  )}
-                </Item>
-              </div>
-            ))}
-          </ItemGroup>
+                  </Item>
+                </div>
+              ))}
+            </ItemGroup>
+            {missing && (
+              <p className="text-sm text-muted-foreground">{missing}</p>
+            )}
+          </>
         )}
       </CardContent>
     </Card>
@@ -450,8 +494,8 @@ function HostsCard({ hosts }: { hosts: Poll<HostsResponse> }) {
             <TableHeader>
               <TableRow>
                 <TableHead>Host</TableHead>
-                <TableHead>Address</TableHead>
-                <TableHead>Group</TableHead>
+                <TableHead className="hidden sm:table-cell">Address</TableHead>
+                <TableHead className="hidden md:table-cell">Group</TableHead>
                 <TableHead>Status</TableHead>
               </TableRow>
             </TableHeader>
@@ -466,10 +510,10 @@ function HostsCard({ hosts }: { hosts: Poll<HostsResponse> }) {
                       )}
                     </span>
                   </TableCell>
-                  <TableCell className="font-mono text-xs text-muted-foreground">
+                  <TableCell className="hidden font-mono text-xs text-muted-foreground sm:table-cell">
                     {address(h)}
                   </TableCell>
-                  <TableCell className="text-muted-foreground">
+                  <TableCell className="hidden text-muted-foreground md:table-cell">
                     {h.group ?? ""}
                   </TableCell>
                   <TableCell>
@@ -493,15 +537,18 @@ function HostsCard({ hosts }: { hosts: Poll<HostsResponse> }) {
 
 export function HomePage({
   hosts,
+  aws,
+  prompts,
   needs,
   onOpenNotifications,
 }: {
   hosts: Poll<HostsResponse>
+  aws: Poll<AWSStatus>
+  prompts: Poll<{ prompts: Prompt[] }>
   needs: Need[]
   onOpenNotifications: () => void
 }) {
   const keys = usePoll(api.keys, 60_000)
-  const aws = usePoll(api.awsStatus, 60_000)
   const headline = hosts.loading
     ? `${greeting()}.`
     : needs.length === 0
@@ -528,7 +575,15 @@ export function HomePage({
         <AWSCard aws={aws} />
         <AlertsCard onOpen={onOpenNotifications} />
       </section>
-      <NeedsCard needs={needs} loading={hosts.loading} />
+      <NeedsCard
+        needs={needs}
+        loading={hosts.loading}
+        unread={unreadParts(
+          [hosts, "hosts"],
+          [aws, "AWS sign-ins"],
+          [prompts, "waiting password prompts"]
+        )}
+      />
       <HostsCard hosts={hosts} />
     </div>
   )

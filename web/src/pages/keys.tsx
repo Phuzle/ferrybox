@@ -518,7 +518,18 @@ function minSec(seconds: number): string {
 // PromptBox shows the question an install's ssh waits on. A password is
 // answered here (sent once to that ssh; never saved or shown again);
 // anything else is answered in the terminal.
-function PromptBox({ prompt, now, onAnswered }: { prompt: Prompt; now: number; onAnswered: () => void }) {
+function PromptBox({
+  prompt,
+  now,
+  onAnswered,
+  autoFocus = true,
+}: {
+  prompt: Prompt
+  now: number
+  onAnswered: () => void
+  // autoFocus: off where the question can appear while you type elsewhere.
+  autoFocus?: boolean
+}) {
   const [answer, setAnswer] = React.useState("")
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState<string>()
@@ -563,7 +574,7 @@ function PromptBox({ prompt, now, onAnswered }: { prompt: Prompt; now: number; o
                 value={answer}
                 onChange={(e) => setAnswer(e.target.value)}
                 autoComplete="off"
-                autoFocus
+                autoFocus={autoFocus}
                 aria-label={`Password for ${prompt.host}`}
                 disabled={busy}
               />
@@ -897,7 +908,27 @@ function rowsOf(list?: KeyList): Row[] {
 
 type WhereFilter = "all" | "ferrybox" | "ssh-dir"
 
-export function KeysPage({ hosts }: { hosts: Poll<HostsResponse> }) {
+// WaitingPrompts lists the password questions ssh waits on (from Home's
+// "Needs you" or after the install dialog was closed), to answer here.
+function WaitingPrompts({ prompts }: { prompts: Poll<{ prompts: Prompt[] }> }) {
+  const list = prompts.data?.prompts ?? []
+  const now = useNow(list.length > 0)
+  if (list.length === 0) return null
+  return (
+    <section className="flex flex-col gap-3" aria-label="ssh is waiting for you">
+      {list.map((p) => (
+        <div key={p.id} className="flex flex-col gap-1">
+          <p className="text-sm text-muted-foreground">
+            {p.host} · {p.job}
+          </p>
+          <PromptBox prompt={p} now={now} onAnswered={prompts.refresh} autoFocus={false} />
+        </div>
+      ))}
+    </section>
+  )
+}
+
+export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; prompts: Poll<{ prompts: Prompt[] }> }) {
   const list = usePoll(keysApi.list, 30_000)
   const [query, setQuery] = React.useState("")
   const [where, setWhere] = React.useState<WhereFilter>("all")
@@ -984,6 +1015,9 @@ export function KeysPage({ hosts }: { hosts: Poll<HostsResponse> }) {
           </Button>
         </div>
       </header>
+
+      {/* The install dialog shows its own job's question. */}
+      {!installing.key && <WaitingPrompts prompts={prompts} />}
 
       <Card>
         <CardContent className="flex flex-col gap-4">

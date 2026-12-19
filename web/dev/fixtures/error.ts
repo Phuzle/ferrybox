@@ -12,6 +12,7 @@ const fixture: FixtureFn = (now) => {
     "GET /v1/keys": { status: 500, error: "keys: database is locked" },
     "GET /v1/aws/status": { status: 503, error: "aws config: not read yet" },
     "GET /v1/aws/sso": { status: 503, error: "aws config: not read yet" },
+    "GET /v1/prompts": { status: 500, error: "prompts: askpass server is not running" },
     "GET /v1/forwards": { status: 500, error: "forwards: supervisor is not running" },
     "GET /v1/notifications/prefs": { status: 500, error: "notify: database is locked" },
     "POST /v1/hosts": { status: 500, error: "write /Users/you/.ssh/ferrybox/config: permission denied" },
