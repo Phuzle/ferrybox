@@ -134,10 +134,14 @@ git clone https://github.com/Phuzle/ferrybox
 cd ferrybox
 bun install --frozen-lockfile
 bun run --cwd web build          # the dashboard, embedded into the binary
-go build -o ferrybox ./cmd/ferrybox
-./ferrybox version
+go build -ldflags "-X github.com/Phuzle/ferrybox/internal/ns.buildDefault=ferrybox" -o ferrybox ./cmd/ferrybox
+./ferrybox version                # says "namespace ferrybox"
 ./ferrybox setup --link-fbx       # optional: the short name, fbx, next to the binary
 ```
+
+Without that `-ldflags`, a build from source runs as `ferrybox-dev`: its own workspace, `~/.ssh/ferrybox-dev`,
+Keychain items and ports, apart from an installed ferrybox. That is what contributors want (see
+[CONTRIBUTING.md](CONTRIBUTING.md)).
 
 ### Short name
 
