@@ -28,10 +28,33 @@ type Database struct {
 	DBName     string `json:"db_name,omitempty"`
 	MasterUser string `json:"master_user,omitempty"`
 	IAMAuth    bool   `json:"iam_auth"`
-	Public     bool   `json:"public,omitempty"`
-	VPC        string `json:"vpc,omitempty"`
+	// IAMToken: the engine signs in with an IAM token (generate-db-auth-
+	// token). DocumentDB and Neptune have none: they are listed, and can be
+	// tunnelled to, but get no token.
+	IAMToken bool   `json:"iam_token"`
+	Public   bool   `json:"public,omitempty"`
+	VPC      string `json:"vpc,omitempty"`
 	// Cluster is the cluster an instance belongs to (Aurora).
 	Cluster string `json:"cluster,omitempty"`
+}
+
+// ErrNoIAMToken: the database's engine does not sign in with IAM tokens.
+var ErrNoIAMToken = errors.New("no IAM database tokens")
+
+// noTokenEngines name the engines describe-db-* lists that have no IAM
+// database tokens (by prefix: docdb, neptune).
+var noTokenEngines = map[string]string{"docdb": "DocumentDB", "neptune": "Neptune"}
+
+// TokenEngine reports whether engine signs in with an IAM token; name is
+// the service otherwise ("DocumentDB", "Neptune").
+func TokenEngine(engine string) (ok bool, name string) {
+	e := strings.ToLower(engine)
+	for prefix, n := range noTokenEngines {
+		if strings.HasPrefix(e, prefix) {
+			return false, n
+		}
+	}
+	return true, ""
 }
 
 // The kinds of Database.
@@ -40,13 +63,13 @@ const (
 	DBCluster  = "cluster"
 )
 
-// Region is the AWS region in an RDS endpoint
+// Region is the AWS region in an RDS, DocumentDB or Neptune endpoint
 // (<id>.<hash>.<region>.rds.amazonaws.com[.cn]), or "".
 func (d Database) Region() string {
 	return endpointRegion(d.Host)
 }
 
-var endpointRE = regexp.MustCompile(`^[a-z0-9-]+\.[a-z0-9-]+\.([a-z]{2}(?:-[a-z]+)+-[0-9]+)\.rds\.amazonaws\.com(?:\.cn)?$`)
+var endpointRE = regexp.MustCompile(`^[a-z0-9-]+\.[a-z0-9-]+\.([a-z]{2}(?:-[a-z]+)+-[0-9]+)\.(?:rds|docdb|neptune)\.amazonaws\.com(?:\.cn)?$`)
 
 func endpointRegion(host string) string {
 	if m := endpointRE.FindStringSubmatch(strings.ToLower(host)); m != nil {
@@ -173,6 +196,7 @@ func (a *CLI) Databases(ctx context.Context, profile, region string) ([]Database
 	for _, i := range inst.DBInstances {
 		d := Database{ID: i.ID, Kind: DBInstance, Engine: i.Engine, EngineVersion: i.Version, Status: i.Status,
 			DBName: i.DBName, MasterUser: i.Master, IAMAuth: i.IAM, Public: i.Public, Cluster: i.Cluster}
+		d.IAMToken, _ = TokenEngine(d.Engine)
 		if i.Endpoint != nil {
 			d.Host, d.Port = i.Endpoint.Address, i.Endpoint.Port
 		}
@@ -186,6 +210,7 @@ func (a *CLI) Databases(ctx context.Context, profile, region string) ([]Database
 		d := Database{ID: c.ID, Kind: DBCluster, Engine: c.Engine, EngineVersion: c.Version, Status: c.Status,
 			Host: c.Endpoint, Port: c.Port, Reader: c.Reader, DBName: c.DBName, MasterUser: c.Master, IAMAuth: c.IAM,
 			Public: c.Public}
+		d.IAMToken, _ = TokenEngine(d.Engine)
 		// A cluster's VPC is its members' (describe-db-clusters names
 		// only the subnet group).
 		for _, m := range c.Members {

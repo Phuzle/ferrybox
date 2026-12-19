@@ -20,6 +20,9 @@ export type AWSDatabase = {
   db_name?: string
   master_user?: string
   iam_auth: boolean
+  // The engine signs in with an IAM token: false for DocumentDB and
+  // Neptune, which are listed (and tunnelled to) but get no token.
+  iam_token: boolean
   public?: boolean
   vpc?: string
   cluster?: string

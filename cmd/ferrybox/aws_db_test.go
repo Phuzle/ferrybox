@@ -30,7 +30,7 @@ func TestAWSDB(t *testing.T) {
 	}
 	code, out, _ = runCLI("aws", "db", "ls", "-json", "dev")
 	var dbs []aws.Database
-	if err := json.Unmarshal([]byte(out), &dbs); code != exitOK || err != nil || len(dbs) != 4 {
+	if err := json.Unmarshal([]byte(out), &dbs); code != exitOK || err != nil || len(dbs) != 5 {
 		t.Errorf("ls -json: %d %v", code, err)
 	}
 	code, out, _ = runCLI("aws", "db", "tunnels", "dev", "billing-aurora")
@@ -58,6 +58,15 @@ func TestAWSDB(t *testing.T) {
 	}
 	if code, _, errOut := runCLI("aws", "db", "token", "dev", "nope"); code != exitError || !strings.Contains(errOut, "no database nope") {
 		t.Errorf("unknown db: %d %q", code, errOut)
+	}
+	// DocumentDB (and Neptune) have no IAM tokens: refused before aws runs.
+	before, _ := os.ReadFile(os.Getenv("FAKE_LOG"))
+	if code, out, errOut := runCLI("aws", "db", "token", "dev", "docs"); code != exitError || out != "" ||
+		!strings.Contains(errOut, "docs is DocumentDB (engine docdb): no IAM database tokens; sign in with its password") {
+		t.Errorf("DocumentDB token: %d %q %q", code, out, errOut)
+	}
+	if after, _ := os.ReadFile(os.Getenv("FAKE_LOG")); strings.Contains(string(after[len(before):]), "generate-db-auth-token") {
+		t.Errorf("aws ran for a DocumentDB token:\n%s", after[len(before):])
 	}
 	logged, _ := os.ReadFile(os.Getenv("FAKE_LOG"))
 	noToken("aws argv", string(logged))

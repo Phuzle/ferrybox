@@ -3,6 +3,7 @@ package aws
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"sort"
@@ -309,6 +310,8 @@ func (s *Databases) status(err error) int {
 		return http.StatusConflict // apiErr adds code aws_signed_out
 	case errors.As(err, &no):
 		return http.StatusNotFound
+	case errors.Is(err, ErrNoIAMToken):
+		return http.StatusBadRequest
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return http.StatusGatewayTimeout
 	}
@@ -400,6 +403,9 @@ func (s *Databases) handleToken(rw http.ResponseWriter, r *http.Request) {
 
 // MakeToken makes an IAM token for user (default: d's master user) on d.
 func MakeToken(ctx context.Context, a *CLI, profile string, d Database, user string) (TokenResponse, error) {
+	if ok, name := TokenEngine(d.Engine); !ok {
+		return TokenResponse{}, fmt.Errorf("%s is %s (engine %s): %w; sign in with its password (a tunnel still works)", d.ID, name, d.Engine, ErrNoIAMToken)
+	}
 	if user == "" {
 		user = d.MasterUser
 	}

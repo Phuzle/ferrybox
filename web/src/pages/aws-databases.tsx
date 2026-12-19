@@ -732,7 +732,19 @@ function DatabaseRow({
       )}
     </>
   )
-  const token = (
+  // DocumentDB and Neptune sign in with their password: no token button.
+  const token = !d.iam_token ? (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span tabIndex={0} className="text-xs text-muted-foreground">
+          Password only
+        </span>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-64">
+        {`${d.engine} has no IAM tokens: sign in with the database's own password. The tunnel works as for any database.`}
+      </TooltipContent>
+    </Tooltip>
+  ) : (
     <Tooltip>
       <TooltipTrigger asChild>
         <span tabIndex={!d.host ? 0 : undefined}>

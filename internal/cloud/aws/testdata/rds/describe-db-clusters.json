@@ -19,6 +19,19 @@
             ],
             "IAMDatabaseAuthenticationEnabled": true,
             "PubliclyAccessible": false
+        },
+        {
+            "DBClusterIdentifier": "docs",
+            "Status": "available",
+            "Endpoint": "docs.cluster-c1a2b3c4d5e6.eu-west-1.docdb.amazonaws.com",
+            "ReaderEndpoint": "docs.cluster-ro-c1a2b3c4d5e6.eu-west-1.docdb.amazonaws.com",
+            "Engine": "docdb",
+            "EngineVersion": "5.0.0",
+            "Port": 27017,
+            "MasterUsername": "docadmin",
+            "DBSubnetGroup": "data",
+            "DBClusterMembers": [],
+            "PubliclyAccessible": false
         }
     ]
 }

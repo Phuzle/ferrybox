@@ -37,7 +37,7 @@ func TestDatabases(t *testing.T) {
 	for _, d := range dbs {
 		ids = append(ids, d.Kind+":"+d.ID)
 	}
-	if got := strings.Join(ids, " "); got != "cluster:billing-aurora instance:billing-aurora-1 instance:new-db instance:orders-pg" {
+	if got := strings.Join(ids, " "); got != "cluster:billing-aurora cluster:docs instance:billing-aurora-1 instance:new-db instance:orders-pg" {
 		t.Errorf("order: %s", got)
 	}
 	cl, _ := FindDatabase(dbs, "billing-aurora")
@@ -53,6 +53,24 @@ func TestDatabases(t *testing.T) {
 	}
 	if n, _ := FindDatabase(dbs, "new-db"); n.Host != "" {
 		t.Errorf("creating: %+v", n)
+	}
+	for _, d := range dbs {
+		if d.IAMToken != (d.ID != "docs") {
+			t.Errorf("%s (%s): IAMToken %v", d.ID, d.Engine, d.IAMToken)
+		}
+	}
+	// DocumentDB is listed, has its region and port, and gets no token.
+	docs, _ := FindDatabase(dbs, "docs")
+	if docs.Engine != "docdb" || docs.Port != 27017 || docs.Region() != "eu-west-1" {
+		t.Errorf("docs: %+v", docs)
+	}
+	if _, err := MakeToken(context.Background(), cli, "dev", docs, ""); !errors.Is(err, ErrNoIAMToken) || !strings.Contains(err.Error(), "DocumentDB") {
+		t.Errorf("token for DocumentDB: %v", err)
+	}
+	for engine, want := range map[string]bool{"postgres": true, "aurora-mysql": true, "docdb": false, "neptune": false, "DocDB": false} {
+		if ok, _ := TokenEngine(engine); ok != want {
+			t.Errorf("TokenEngine(%s) = %v", engine, ok)
+		}
 	}
 	if _, err := cli.Databases(context.Background(), "dev", "eu-west-2"); err != nil {
 		t.Fatal(err)
@@ -221,7 +239,7 @@ func TestDatabasesService(t *testing.T) {
 		t.Errorf("gave up: %v", err)
 	}
 	cancel()
-	if dbs, err := s.List(ctx, "dev", "", false); err != nil || len(dbs) != 4 || calls("describe-db-instances") != 4 {
+	if dbs, err := s.List(ctx, "dev", "", false); err != nil || len(dbs) != 5 || calls("describe-db-instances") != 4 {
 		t.Errorf("after one gave up: %d %v, %d calls", len(dbs), err, calls("describe-db-instances"))
 	}
 
@@ -279,6 +297,9 @@ func TestDatabasesService(t *testing.T) {
 	}
 	if code, _ := do("POST", "/v1/aws/databases/orders-pg/token", `{"profile":"dev","user":"a b"}`); code != 400 {
 		t.Errorf("bad user: %d", code)
+	}
+	if code, body := do("POST", "/v1/aws/databases/docs/token", `{"profile":"dev"}`); code != 400 || !strings.Contains(body, "DocumentDB") {
+		t.Errorf("DocumentDB token: %d %s", code, body)
 	}
 	clk.set(clk.Now().Add(time.Hour))
 	os.WriteFile(os.Getenv("FAKE_RDS"), []byte("expired"), 0o600)
