@@ -172,10 +172,13 @@ function confirmed(c: Ctx, target: string, ask: (confirm: string, expires: strin
   return undefined
 }
 
+// notify keeps a notification and sends it down the stream, as the daemon's
+// notify.Service.Post does: a kind set to Off is neither kept nor sent.
 function notify(
   s: State,
   n: { kind: NotificationKind; severity: Severity; title: string; body?: string; link?: string; key?: string }
-): Notification {
+): Notification | undefined {
+  if (s.prefs.find((p) => p.kind === n.kind)?.mode === "off") return undefined
   const now = iso(Date.now())
   let out = n.key ? s.notifications.find((x) => x.key === n.key && !x.dismissed) : undefined
   if (out) {
@@ -184,11 +187,8 @@ function notify(
     out = { id: s.nextId++, ...n, count: 1, createdAt: now, updatedAt: now, read: false, dismissed: false }
     s.notifications.unshift(out)
   }
-  const mode = s.prefs.find((p) => p.kind === n.kind)?.mode
-  if (mode !== "off") {
-    const data = `event: notification\nid: ${out.id}\ndata: ${JSON.stringify(out)}\n\n`
-    for (const cl of s.clients) if (!cl.send(data)) s.clients.delete(cl)
-  }
+  const data = `event: notification\nid: ${out.id}\ndata: ${JSON.stringify(out)}\n\n`
+  for (const cl of s.clients) if (!cl.send(data)) s.clients.delete(cl)
   return out
 }
 
@@ -994,7 +994,7 @@ async function control(req: Request, url: URL, name: string): Promise<Response> 
         link: ev.link,
         key: ev.key,
       })
-      return json(200, { fixture: pick, notification: n, listeners: state(pick).clients.size })
+      return json(200, { fixture: pick, notification: n ?? null, off: !n, listeners: state(pick).clients.size })
     }
   }
   return notFound()
