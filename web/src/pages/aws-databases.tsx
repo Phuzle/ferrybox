@@ -393,7 +393,12 @@ export function AWSDatabasesPage() {
         <SignedOut
           profile={profileName}
           session={profile?.sso_session}
-          detail={dbs.error ? errorText(dbs.error) : profile?.error}
+          // A 409 aws_signed_out only repeats the title; say other errors.
+          detail={
+            dbs.error && !signedOutError(dbs.error)
+              ? errorText(dbs.error)
+              : profile?.error && sentence(profile.error)
+          }
           onSignIn={setSignIn}
         />
       ) : dbs.error && !dbs.data ? (
