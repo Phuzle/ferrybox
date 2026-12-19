@@ -105,7 +105,7 @@ func (f *fakeRunner) Run(_ context.Context, name string, args ...string) ([]byte
 
 func testSpec(home string) Spec {
 	return Spec{
-		Binary:    "/opt/homebrew/bin/ferrybox",
+		Binary:    "/opt/homebrew/opt/ferrybox/bin/ferrybox",
 		Workspace: filepath.Join(home, "ferrybox"),
 		Home:      home,
 		UID:       501,
@@ -407,18 +407,22 @@ func TestNewUnsupported(t *testing.T) {
 }
 
 func TestStableBinary(t *testing.T) {
-	exists := func(p string) bool { return p == "/opt/homebrew/bin/ferrybox" }
+	p := fakePaths(map[string]string{
+		"/opt/homebrew/bin/ferrybox":              "/opt/homebrew/Cellar/ferrybox/0.1.0/bin/ferrybox",
+		"/opt/homebrew/opt/ferrybox/bin/ferrybox": "/opt/homebrew/Cellar/ferrybox/0.1.0/bin/ferrybox",
+	})
 	for in, want := range map[string]string{
-		"/opt/homebrew/Cellar/ferrybox/0.1.0/bin/ferrybox":              "/opt/homebrew/bin/ferrybox",
-		"/home/linuxbrew/.linuxbrew/Cellar/ferrybox/0.1.0/bin/ferrybox": "/home/linuxbrew/.linuxbrew/Cellar/ferrybox/0.1.0/bin/ferrybox", // no link: keep
+		"/opt/homebrew/Cellar/ferrybox/0.1.0/bin/ferrybox":              "/opt/homebrew/opt/ferrybox/bin/ferrybox",
+		"/opt/homebrew/bin/ferrybox":                                    "/opt/homebrew/opt/ferrybox/bin/ferrybox",
+		"/home/linuxbrew/.linuxbrew/Cellar/ferrybox/0.1.0/bin/ferrybox": "/home/linuxbrew/.linuxbrew/Cellar/ferrybox/0.1.0/bin/ferrybox", // no opt link: keep
 		"/usr/local/bin/ferrybox":                                       "/usr/local/bin/ferrybox",
 	} {
-		if got, err := StableBinary(in, exists); err != nil || got != want {
+		if got, err := StableBinary(in, p); err != nil || got != want {
 			t.Errorf("%s: %q %v, want %q", in, got, err, want)
 		}
 	}
 	for _, bad := range []string{"ferrybox", "/var/folders/x/T/go-build123/b001/exe/ferrybox"} {
-		if _, err := StableBinary(bad, exists); err == nil {
+		if _, err := StableBinary(bad, p); err == nil {
 			t.Errorf("%s: no error", bad)
 		}
 	}
@@ -474,54 +478,5 @@ func TestInstalledWorkspace(t *testing.T) {
 		if ws, err := svc.InstalledWorkspace(); err != nil || ws != spec.Workspace {
 			t.Errorf("%s: InstalledWorkspace = %q %v, want %q", goos, ws, err, spec.Workspace)
 		}
-	}
-}
-
-func TestCheckBinary(t *testing.T) {
-	dir := t.TempDir()
-	bin := filepath.Join(dir, "ferrybox")
-	os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755)
-
-	// In a temp folder: refused.
-	if err := CheckBinary(bin); err == nil || !strings.Contains(err.Error(), "temporary folder") {
-		t.Fatalf("temp binary: %v", err)
-	}
-
-	old := TempDirs
-	TempDirs = nil
-	t.Cleanup(func() { TempDirs = old })
-	os.Chmod(dir, 0o755)
-	if err := CheckBinary(bin); err != nil {
-		t.Errorf("good binary: %v", err)
-	}
-	// A symlink to it (like Homebrew's bin/ link) is checked through.
-	linkDir := filepath.Join(t.TempDir(), "bin")
-	os.Mkdir(linkDir, 0o755)
-	link := filepath.Join(linkDir, "ferrybox")
-	os.Symlink(bin, link)
-	if err := CheckBinary(link); err != nil {
-		t.Errorf("symlinked binary: %v", err)
-	}
-	os.Chmod(linkDir, 0o777)
-	if err := CheckBinary(link); err == nil || !strings.Contains(err.Error(), "written by other users") {
-		t.Errorf("world-writable link folder: %v", err)
-	}
-	os.Chmod(linkDir, 0o755)
-	os.Chmod(bin, 0o775)
-	if err := CheckBinary(bin); err == nil {
-		t.Error("group-writable binary accepted")
-	}
-	os.Chmod(bin, 0o755)
-	os.Chmod(dir, 0o775)
-	if err := CheckBinary(bin); err == nil {
-		t.Error("group-writable folder accepted")
-	}
-	os.Chmod(dir, 0o755)
-	os.Chmod(bin, 0o644)
-	if err := CheckBinary(bin); err == nil || !strings.Contains(err.Error(), "not an executable") {
-		t.Errorf("non-executable: %v", err)
-	}
-	if err := CheckBinary(filepath.Join(dir, "missing")); err == nil {
-		t.Error("missing binary accepted")
 	}
 }

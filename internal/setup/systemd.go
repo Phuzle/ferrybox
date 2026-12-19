@@ -151,3 +151,30 @@ func (systemd) workspace(file []byte) string {
 	}
 	return ""
 }
+
+// binary reads ExecStart's first word back, undoing systemdQuote.
+func (systemd) binary(file []byte) string {
+	for _, line := range strings.Split(string(file), "\n") {
+		v, ok := strings.CutPrefix(line, "ExecStart=")
+		if !ok || !strings.HasPrefix(v, `"`) {
+			continue
+		}
+		var b strings.Builder
+		for i := 1; i < len(v); i++ {
+			switch c := v[i]; {
+			case c == '"':
+				return b.String()
+			case c == '\\' && i+1 < len(v):
+				i++
+				b.WriteByte(v[i])
+			case (c == '%' || c == '$') && i+1 < len(v) && v[i+1] == c:
+				i++
+				b.WriteByte(c)
+			default:
+				b.WriteByte(c)
+			}
+		}
+		return ""
+	}
+	return ""
+}

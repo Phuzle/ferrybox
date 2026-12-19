@@ -138,3 +138,12 @@ func (launchd) workspace(file []byte) string {
 	}
 	return ""
 }
+
+var plistProgram = regexp.MustCompile(`<key>ProgramArguments</key>\s*<array>\s*<string>([^<]*)</string>`)
+
+func (launchd) binary(file []byte) string {
+	if m := plistProgram.FindSubmatch(file); m != nil {
+		return html.UnescapeString(string(m[1]))
+	}
+	return ""
+}

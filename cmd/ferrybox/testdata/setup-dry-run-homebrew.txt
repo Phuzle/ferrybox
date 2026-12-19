@@ -1,0 +1,43 @@
+Namespace ferrybox-dev: not the installed ferrybox: workspace ~/ferrybox-dev, ~/.ssh/ferrybox-dev, ~/.aws/ferrybox-dev, Keychain service dev.phuzle.ferrybox-dev, launchd label dev.phuzle.ferrybox-dev, ports 7419 and 7420.
+Using /opt/homebrew/opt/ferrybox/bin/ferrybox, Homebrew's path for ferrybox that survives brew upgrade and brew cleanup.
+Note: /opt/homebrew/opt and /opt/homebrew/Cellar can be written by the admin group (Homebrew's layout); accepted because you own them and admins can use sudo anyway.
+Would write $HOME/Library/LaunchAgents/dev.phuzle.ferrybox-dev.plist:
+
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>dev.phuzle.ferrybox-dev</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/opt/homebrew/opt/ferrybox/bin/ferrybox</string>
+		<string>serve</string>
+		<string>-workspace</string>
+		<string>$WS</string>
+		<string>-quiet</string>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>$WS</string>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>ThrottleInterval</key>
+	<integer>10</integer>
+	<key>ExitTimeOut</key>
+	<integer>20</integer>
+	<key>StandardOutPath</key>
+	<string>$WS/logs/service.log</string>
+	<key>StandardErrorPath</key>
+	<string>$WS/logs/service.log</string>
+</dict>
+</plist>
+
+Would run:
+  launchctl bootout gui/$UID/dev.phuzle.ferrybox-dev
+  launchctl enable gui/$UID/dev.phuzle.ferrybox-dev
+  launchctl bootstrap gui/$UID $HOME/Library/LaunchAgents/dev.phuzle.ferrybox-dev.plist

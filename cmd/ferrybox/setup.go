@@ -20,13 +20,16 @@ import (
 	"github.com/Phuzle/ferrybox/internal/setup"
 )
 
-// Seams for tests: the OS, the runner for launchctl/systemctl, and how long
-// setup waits for a freshly started daemon to answer.
+// Seams for tests: the OS, the runner for launchctl/systemctl, how long
+// setup waits for a freshly started daemon to answer, the binary's
+// permission check, and how paths are resolved (Homebrew's opt path).
 var (
 	serviceOS                  = runtime.GOOS
 	serviceRunner setup.Runner = setup.ExecRunner{}
 	serviceWait                = 5 * time.Second
 	checkBinary                = setup.CheckBinary
+	binaryPaths                = setup.OSPaths
+	selfBinary                 = setup.Self
 )
 
 // newService describes the service for this user, workspace and binary.
@@ -85,24 +88,32 @@ func serviceName() string {
 }
 
 // currentBinary is the path a service should run: this executable with
-// symlinks (an fbx link) resolved, mapped off a versioned Homebrew path.
+// symlinks (an fbx link) resolved, mapped to Homebrew's opt path for a
+// Homebrew install.
 func currentBinary() (string, error) {
-	exe, err := setup.Self()
+	exe, err := selfBinary()
 	if err != nil {
 		return "", err
 	}
-	return setup.StableBinary(exe, func(string) bool { return false })
+	return setup.StableBinary(exe, binaryPaths)
 }
 
 func runSetup(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("setup", stderr)
-	serviceOnly := fs.Bool("service-only", false, "install and start the background service (launchd on macOS, systemd user unit on Linux)")
+	serviceOnly := fs.Bool("service-only", false, "install and start the background service (launchd on macOS, systemd user unit on Linux); the same as "+prog+" setup with no mode")
 	uninstall := fs.Bool("uninstall-service", false, "stop the background service and remove its file")
 	dryRun := fs.Bool("dry-run", false, "print the service file and commands without changing anything")
 	wsFlag := fs.String("workspace", "", "workspace folder (default $"+daemon.WorkspaceEnv+", else "+daemon.DefaultWorkspace+")")
 	binFlag := fs.String("binary", "", "ferrybox executable the service runs (default: this one)")
 	replace := fs.Bool("replace", false, "install or uninstall even if the service runs another workspace (there is one service per user)")
 	linkFbx := fs.Bool("link-fbx", false, "add the short name "+setup.ShortName+": a symlink next to the ferrybox binary (never replaces a file, skipped if "+setup.ShortName+" is on PATH)")
+	allowGroup := fs.Bool(strings.TrimPrefix(setup.AllowGroupWritableFlag, "--"), false, "accept a binary in folders its group can write to, with a warning (never folders anyone can write to, or another user's). On macOS, folders you own with the group admin, as Homebrew makes them, are accepted without it")
+	fs.Usage = func() {
+		fmt.Fprintf(stderr, "Usage of %s setup:\n\n", prog)
+		fmt.Fprintf(stderr, "With no mode flag, setup installs and starts the background service (the same as --service-only);\n")
+		fmt.Fprintf(stderr, "the rest of the setup (address, HTTPS) is not built yet. Run it again after an upgrade to restart the daemon.\n\n")
+		fs.PrintDefaults()
+	}
 	if code, ok := parse(fs, args); !ok {
 		return code
 	}
@@ -116,9 +127,9 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 			modes++
 		}
 	}
-	if modes != 1 {
-		fmt.Fprintln(stderr, prog+" setup: the full setup is not built yet. For now, use one of:")
-		fmt.Fprintln(stderr, "  "+prog+" setup --service-only        install and start the background service")
+	if modes > 1 {
+		fmt.Fprintln(stderr, prog+" setup: pick one of:")
+		fmt.Fprintln(stderr, "  "+prog+" setup                       install and start the background service (also --service-only)")
 		fmt.Fprintln(stderr, "  "+prog+" setup --uninstall-service   remove it")
 		fmt.Fprintln(stderr, "  "+prog+" setup --link-fbx            add the short name "+setup.ShortName+" next to the binary")
 		return exitUsage
@@ -143,11 +154,22 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 		if binary, err = currentBinary(); err != nil {
 			return fail(err)
 		}
-	} else if binary, err = setup.StableBinary(binary, func(string) bool { return false }); err != nil {
+	} else if binary, err = setup.StableBinary(binary, binaryPaths); err != nil {
 		return fail(err)
+	} else if binary != *binFlag {
+		fmt.Fprintf(stdout, "Using %s, Homebrew's path for ferrybox that survives brew upgrade and brew cleanup.\n", binary)
 	}
-	if err := checkBinary(binary); err != nil {
-		return fail(err)
+	if !*uninstall {
+		res, err := checkBinary(binary, *allowGroup)
+		if err != nil {
+			return fail(err)
+		}
+		for _, n := range res.Notes {
+			fmt.Fprintln(stdout, n)
+		}
+		for _, w := range res.Warnings {
+			fmt.Fprintln(stderr, w)
+		}
 	}
 	svc, err := newService(ws, binary)
 	if err != nil {

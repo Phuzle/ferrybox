@@ -15,19 +15,20 @@ func TestSelfPathResolvesLinks(t *testing.T) {
 		}
 		return p, nil
 	}
-	exists := func(p string) bool { return p == "/usr/local/bin/ferrybox" }
+	exists := func(p string) bool { return p == "/usr/local/opt/ferrybox/bin/ferrybox" }
+	paths := Paths{Eval: eval, Exists: exists}
 	for in, want := range map[string]string{
-		"/usr/local/bin/fbx":           "/usr/local/bin/ferrybox", // fbx link, then off the Cellar
+		"/usr/local/bin/fbx":           "/usr/local/opt/ferrybox/bin/ferrybox", // fbx link, then off the Cellar
 		"/opt/fb/ferrybox":             "/opt/fb/ferrybox",
 		"/usr/local/bin/ferrybox-gone": "/usr/local/bin/ferrybox-gone",
 	} {
-		if got := selfPath(in, eval, exists); got != want {
+		if got := selfPath(in, paths); got != want {
 			t.Errorf("selfPath(%s) = %s, want %s", in, got, want)
 		}
 	}
 	// A path that cannot be resolved is kept as it is.
 	fail := func(string) (string, error) { return "", errors.New("no") }
-	if got := selfPath("/x/ferrybox", fail, exists); got != "/x/ferrybox" {
+	if got := selfPath("/x/ferrybox", Paths{Eval: fail, Exists: exists}); got != "/x/ferrybox" {
 		t.Errorf("selfPath with a failing eval = %s", got)
 	}
 }

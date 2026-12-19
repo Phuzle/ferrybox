@@ -29,7 +29,7 @@ func TestMain(m *testing.M) {
 	os.Unsetenv(daemon.WorkspaceEnv)
 	serviceRunner = &fakeRunner{}
 	serviceWait = 0
-	checkBinary = func(string) error { return nil } // test binaries live in temp folders
+	checkBinary = func(string, bool) (setup.CheckResult, error) { return setup.CheckResult{}, nil } // test binaries live in temp folders
 	setup.RetryDelay = 0
 	code := m.Run()
 	os.RemoveAll(home)
@@ -79,12 +79,34 @@ func useFake(t *testing.T, goos string, replies map[string]fakeReply) *fakeRunne
 	return f
 }
 
-func TestSetupNeedsAMode(t *testing.T) {
-	for _, args := range [][]string{{"setup"}, {"setup", "-service-only", "-uninstall-service"}} {
+func TestSetupOneModeAtATime(t *testing.T) {
+	for _, args := range [][]string{{"setup", "-service-only", "-uninstall-service"}, {"setup", "-link-fbx", "-uninstall-service"}} {
 		code, _, errOut := runCLI(args...)
-		if code != exitUsage || !strings.Contains(errOut, "--service-only") {
+		if code != exitUsage || !strings.Contains(errOut, "pick one of") {
 			t.Errorf("%v: code %d, %q", args, code, errOut)
 		}
+	}
+}
+
+// Bare setup installs the service, like --service-only: it is the only
+// step there is so far.
+func TestSetupBareInstallsService(t *testing.T) {
+	ws := shortTempDir(t)
+	var outs []string
+	for _, args := range [][]string{{"setup"}, {"setup", "--service-only"}} {
+		f := useFake(t, "darwin", nil)
+		code, out, errOut := runCLI(append(args, "--dry-run", "-workspace", ws, "-binary", "/usr/local/bin/ferrybox")...)
+		if code != exitOK || !strings.Contains(out, "<string>/usr/local/bin/ferrybox</string>") || len(f.calls) != 0 {
+			t.Errorf("%v: code %d, calls %v, stderr %q\n%s", args, code, f.calls, errOut, out)
+		}
+		outs = append(outs, out)
+	}
+	if outs[0] != outs[1] {
+		t.Errorf("setup and setup --service-only differ:\n%s\n---\n%s", outs[0], outs[1])
+	}
+	_, _, errOut := runCLI("setup", "-h")
+	if !strings.Contains(errOut, "With no mode flag, setup installs and starts the background service") || !strings.Contains(errOut, "-allow-group-writable") {
+		t.Errorf("help:\n%s", errOut)
 	}
 }
 

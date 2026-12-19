@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/api"
@@ -47,6 +48,10 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	var results []checkResult
 	add := func(level, what, fix string) { results = append(results, checkResult{level, what, fix}) }
 
+	// The command that installs the service, as it would work on this
+	// machine: doctor never suggests a setup that the binary check refuses.
+	setupFix, binaryCheck := serviceSetupAdvice()
+
 	// Namespace: which ferrybox this is.
 	switch name := ns.Name(); {
 	case ns.DevAsRelease():
@@ -63,7 +68,7 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		err := fsperm.Check(dir.path)
 		switch {
 		case errors.Is(err, os.ErrNotExist) && dir.what == "workspace":
-			add("fail", "workspace "+ws.Dir+" does not exist", prog+" setup --service-only")
+			add("fail", "workspace "+ws.Dir+" does not exist", setupFix)
 		case errors.Is(err, os.ErrNotExist):
 			// no file-backed secrets yet
 		case errors.Is(err, fsperm.ErrOpen):
@@ -107,7 +112,7 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		running = true
 		add("ok", fmt.Sprintf("daemon %s running (pid %d), dashboard http://%s", st.Version, st.PID, st.HTTPAddr), "")
 	} else if errors.Is(err, api.ErrNotRunning) {
-		add("fail", "daemon is not running", prog+" setup --service-only")
+		add("fail", "daemon is not running", setupFix)
 	} else {
 		add("fail", "daemon: "+err.Error(), "see "+ws.LogPath())
 	}
@@ -135,6 +140,16 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 
 	// Service.
 	svc, err := serviceState(ctx, ws)
+	if svc != nil && binaryCheck != nil {
+		results = append(results, *binaryCheck)
+	}
+	binProblem, binLevel := "", "warn"
+	if svc != nil && svc.Installed {
+		binProblem, _ = setup.ServiceBinaryProblem(svc.Binary, binaryPaths)
+		if binProblem != "" && !binaryPaths.Exists(svc.Binary) {
+			binLevel = "fail"
+		}
+	}
 	switch {
 	case err != nil:
 		add("warn", "service: "+err.Error(), "")
@@ -145,13 +160,18 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		if running {
 			level = "warn" // running by hand is fine, but it won't survive a reboot
 		}
-		add(level, fmt.Sprintf("%s service %s: %s", svc.Manager, svc.Name, svc.Summary()), prog+" setup --service-only")
+		add(level, fmt.Sprintf("%s service %s: %s", svc.Manager, svc.Name, svc.SummaryWith("")), setupFix)
 	case !svc.Running:
-		add("fail", fmt.Sprintf("%s service %s: %s", svc.Manager, svc.Name, svc.Summary()), "see "+ws.LogPath()+" and "+ws.Dir+"/logs/service.log")
-	case !svc.UpToDate:
-		add("warn", fmt.Sprintf("%s service %s runs a different binary or workspace than this ferrybox", svc.Manager, svc.Name), prog+" setup --service-only")
+		add("fail", fmt.Sprintf("%s service %s: %s", svc.Manager, svc.Name, svc.SummaryWith("")), "see "+ws.LogPath()+" and "+ws.Dir+"/logs/service.log")
+	case !svc.UpToDate && binProblem == "":
+		add("warn", fmt.Sprintf("%s service %s runs a different binary or workspace than this ferrybox", svc.Manager, svc.Name), setupFix)
+	case binProblem != "":
+		// Said below.
 	default:
-		add("ok", fmt.Sprintf("%s service %s: %s", svc.Manager, svc.Name, svc.Summary()), "")
+		add("ok", fmt.Sprintf("%s service %s: %s", svc.Manager, svc.Name, svc.SummaryWith("")), "")
+	}
+	if binProblem != "" {
+		add(binLevel, fmt.Sprintf("%s service %s %s", svc.Manager, svc.Name, binProblem), setupFix)
 	}
 	if svc != nil && svc.Installed && serviceOS == "linux" {
 		if u := os.Getenv("USER"); u != "" {
@@ -173,4 +193,28 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		return exitError
 	}
 	return exitOK
+}
+
+// serviceSetupAdvice returns the setup command that installs the service
+// with this ferrybox, and a result line when the binary check has something
+// to say: a warning when only --allow-group-writable gets past it, a
+// failure (whose message names the folder and the fix) when nothing does.
+// The check only reads.
+func serviceSetupAdvice() (string, *checkResult) {
+	cmd := prog + " setup --service-only"
+	binary, err := currentBinary()
+	if err != nil {
+		return cmd + " -binary <installed ferrybox>", &checkResult{"warn", "service binary: " + err.Error(), ""}
+	}
+	_, err = checkBinary(binary, false)
+	switch {
+	case err == nil, errors.Is(err, setup.ErrUnsupported):
+		return cmd, nil
+	}
+	what := "service binary: " + strings.TrimPrefix(err.Error(), "setup: ")
+	if _, err2 := checkBinary(binary, true); err2 == nil {
+		with := cmd + " " + setup.AllowGroupWritableFlag
+		return with, &checkResult{"warn", what, with}
+	}
+	return "fix the service binary's folders (above), then " + cmd, &checkResult{"fail", what, ""}
 }

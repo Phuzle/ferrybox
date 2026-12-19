@@ -4,7 +4,7 @@ Documentation=https://github.com/Phuzle/ferrybox
 
 [Service]
 Type=exec
-ExecStart="/opt/homebrew/bin/ferrybox" "serve" "-workspace" "/home/sam/ferrybox" "-quiet"
+ExecStart="/opt/homebrew/opt/ferrybox/bin/ferrybox" "serve" "-workspace" "/home/sam/ferrybox" "-quiet"
 WorkingDirectory=/home/sam/ferrybox
 Restart=on-failure
 RestartSec=10
