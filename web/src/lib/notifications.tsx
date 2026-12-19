@@ -9,6 +9,9 @@ import {
 
 type Store = {
   list?: NotificationList
+  // last is the latest notification from the stream, so pages can reload
+  // what it is about.
+  last?: Notification
   error?: Error
   read: (id: number) => void
   dismiss: (id: number) => void
@@ -30,6 +33,7 @@ export function NotificationsProvider({
 }) {
   const [list, setList] = React.useState<NotificationList>()
   const [error, setError] = React.useState<Error>()
+  const [last, setLast] = React.useState<Notification>()
   const onEventRef = React.useRef(onEvent)
   React.useEffect(() => {
     onEventRef.current = onEvent
@@ -60,6 +64,7 @@ export function NotificationsProvider({
           return
         }
         onEventRef.current?.(n)
+        setLast(n)
         // The unread count is the daemon's to know: ask again.
         load()
       })
@@ -94,6 +99,7 @@ export function NotificationsProvider({
   const store = React.useMemo<Store>(
     () => ({
       list,
+      last,
       error,
       read: (id) =>
         act(
@@ -132,7 +138,7 @@ export function NotificationsProvider({
           unread: 0,
         })),
     }),
-    [list, error, act]
+    [list, last, error, act]
   )
 
   return <Ctx.Provider value={store}>{children}</Ctx.Provider>

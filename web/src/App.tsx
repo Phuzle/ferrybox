@@ -1,8 +1,10 @@
 import * as React from "react"
 import { RefreshCwIcon, UnplugIcon } from "lucide-react"
 
+import { toast } from "sonner"
+
 import { AppSidebar } from "@/components/app-sidebar"
-import { NotificationBell } from "@/components/notification-bell"
+import { NotificationBell, notificationTitle } from "@/components/notification-bell"
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -25,17 +27,30 @@ import {
   SidebarProvider,
   SidebarTrigger,
 } from "@/components/ui/sidebar"
+import { Toaster } from "@/components/ui/sonner"
 import { Spinner } from "@/components/ui/spinner"
-import { api, setSignedOutHandler, type SessionInfo } from "@/lib/api"
+import { api, setSignedOutHandler, type Notification, type SessionInfo } from "@/lib/api"
 import { pageFor } from "@/lib/nav"
 import { needsFrom } from "@/lib/needs"
-import { NotificationsProvider } from "@/lib/notifications"
-import { usePath } from "@/lib/router"
+import { NotificationsProvider, useNotifications } from "@/lib/notifications"
+import { navigate, usePath } from "@/lib/router"
 import { usePoll } from "@/lib/use-poll"
 import { HomePage } from "@/pages/home"
 import { LoginPage } from "@/pages/login"
 import { PlaceholderPage } from "@/pages/placeholder"
 import { SettingsPage } from "@/pages/settings"
+
+// showToast puts a notification that just arrived on the stream on screen.
+// One toast per notification id: a folded repeat replaces it.
+function showToast(n: Notification) {
+  if (n.dismissed) return
+  const show = { error: toast.error, warning: toast.warning, success: toast.success, info: toast.info }[n.severity] ?? toast
+  show(notificationTitle(n), {
+    id: n.id,
+    description: n.body,
+    action: n.link ? { label: "Open", onClick: () => navigate(n.link!) } : undefined,
+  })
+}
 
 export function App() {
   const [session, setSession] = React.useState<SessionInfo>()
@@ -97,7 +112,8 @@ export function App() {
     )
   }
   return (
-    <NotificationsProvider>
+    <NotificationsProvider onEvent={showToast}>
+      <Toaster position="bottom-right" />
       <Dashboard
         onSignOut={() => {
           api
@@ -118,6 +134,12 @@ function Dashboard({ onSignOut }: { onSignOut: () => void }) {
   const hosts = usePoll(api.hosts, 15_000)
   const needs = React.useMemo(() => needsFrom(hosts.data), [hosts.data])
   const [bellOpen, setBellOpen] = React.useState(false)
+  // A host went down or came back: show it now, not at the next poll.
+  const { last } = useNotifications()
+  const refreshHosts = hosts.refresh
+  React.useEffect(() => {
+    if (last?.kind.startsWith("host.")) refreshHosts()
+  }, [last, refreshHosts])
 
   const badges: Record<string, React.ReactNode> = {}
   if (needs.length > 0) badges["/"] = needs.length
