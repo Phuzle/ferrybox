@@ -1,0 +1,340 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os/exec"
+	"runtime"
+	"strconv"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/Phuzle/ferrybox/internal/cloud/aws"
+	"github.com/Phuzle/ferrybox/internal/daemon"
+	"github.com/Phuzle/ferrybox/internal/sshm"
+)
+
+// awsCopy puts text on the clipboard (pbcopy, wl-copy or xclip), passing it
+// on stdin, never in arguments. A seam for tests.
+var awsCopy = func(text string) error {
+	var argv []string
+	switch runtime.GOOS {
+	case "darwin":
+		argv = []string{"pbcopy"}
+	case "linux":
+		if p, err := exec.LookPath("wl-copy"); err == nil {
+			argv = []string{p}
+		} else if p, err := exec.LookPath("xclip"); err == nil {
+			argv = []string{p, "-selection", "clipboard"}
+		}
+	}
+	if argv == nil {
+		return errors.New("no clipboard tool (pbcopy, wl-copy or xclip)")
+	}
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Stdin = strings.NewReader(text)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("%s: %v: %s", argv[0], err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func awsDB(args []string, stdout, stderr io.Writer) int {
+	usage := func(w io.Writer) {
+		fmt.Fprintln(w, "Usage: "+prog+" aws db ls [-json] [-region r] <profile>")
+		fmt.Fprintln(w, "       "+prog+" aws db tunnels [-json] [-region r] <profile> <db>")
+		fmt.Fprintln(w, "       "+prog+" aws db tunnel [-via i-…] [-port n] [-off] [-region r] <profile> <db>")
+		fmt.Fprintln(w, "       "+prog+" aws db token [-user u] [-copy] [-region r] <profile> <db>")
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, "RDS and Aurora databases: list them, tunnel to one through an instance Session Manager")
+		fmt.Fprintln(w, "reaches (a forward, like "+prog+" forwards add -ssm), and make an IAM sign-in token, which")
+		fmt.Fprintln(w, "ferrybox never keeps.")
+	}
+	if len(args) == 0 {
+		usage(stderr)
+		return exitUsage
+	}
+	switch args[0] {
+	case "ls":
+		return awsDBList(args[1:], stdout, stderr)
+	case "tunnels":
+		return awsDBTunnels(args[1:], stdout, stderr)
+	case "tunnel":
+		return awsDBTunnel(args[1:], stdout, stderr)
+	case "token":
+		return awsDBToken(args[1:], stdout, stderr)
+	case "help", "-h", "-help", "--help":
+		usage(stdout)
+		return exitOK
+	}
+	fmt.Fprintf(stderr, prog+" aws db: unknown command %q\n", args[0])
+	return exitUsage
+}
+
+func awsDBList(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("aws db ls", stderr)
+	asJSON := fs.Bool("json", false, "print JSON")
+	region := fs.String("region", "", "the region (default: the profile's)")
+	pos, code, ok := parseAnyOrder(fs, args)
+	if !ok {
+		return code
+	}
+	if len(pos) != 1 {
+		fmt.Fprintln(stderr, "Usage: "+prog+" aws db ls [-json] [-region r] <profile>")
+		return exitUsage
+	}
+	a, err := awsCLI()
+	if err != nil {
+		fmt.Fprintf(stderr, prog+" aws db ls: %v\n", err)
+		return exitError
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	dbs, err := a.Databases(ctx, pos[0], *region)
+	if err != nil {
+		return dbFail(stderr, "ls", pos[0], err)
+	}
+	if *asJSON {
+		if dbs == nil {
+			dbs = []aws.Database{}
+		}
+		return printJSON(stdout, stderr, dbs)
+	}
+	if len(dbs) == 0 {
+		fmt.Fprintln(stdout, "No RDS databases in this profile and region.")
+		return exitOK
+	}
+	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "ID\tKIND\tENGINE\tSTATUS\tENDPOINT\tIAM\tVPC")
+	for _, d := range dbs {
+		id := d.ID
+		if d.Cluster != "" {
+			id += " (" + d.Cluster + ")"
+		}
+		endpoint := "-"
+		if d.Host != "" {
+			endpoint = d.Host + ":" + strconv.Itoa(d.Port)
+		}
+		iam := "no"
+		if d.IAMAuth {
+			iam = "yes"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", id, d.Kind, strings.TrimSpace(d.Engine+" "+d.EngineVersion), d.Status, endpoint, iam, dash(d.VPC))
+	}
+	tw.Flush()
+	return exitOK
+}
+
+// dbFail prints err, with a hint when the sign-in is gone.
+func dbFail(stderr io.Writer, name, profile string, err error) int {
+	fmt.Fprintf(stderr, prog+" aws db %s: %v\n", name, err)
+	if errors.Is(err, aws.ErrSignedOut) {
+		fmt.Fprintln(stderr, "Sign in again ("+prog+" aws status "+profile+" says how), then retry.")
+	}
+	return exitError
+}
+
+// findDB lists the profile's databases and picks id.
+func findDB(ctx context.Context, a *aws.CLI, profile, region, id string) (aws.Database, error) {
+	if err := aws.ValidDBID(id); err != nil {
+		return aws.Database{}, err
+	}
+	dbs, err := a.Databases(ctx, profile, region)
+	if err != nil {
+		return aws.Database{}, err
+	}
+	d, ok := aws.FindDatabase(dbs, id)
+	if !ok {
+		return aws.Database{}, fmt.Errorf("no database %s in this profile and region (%s aws db ls %s)", id, prog, profile)
+	}
+	return d, nil
+}
+
+// dbTunnelsFor lists the instances to tunnel to db through.
+func dbTunnelsFor(ctx context.Context, a *aws.CLI, profile, region, id string) (aws.Database, []aws.Instance, error) {
+	d, err := findDB(ctx, a, profile, region, id)
+	if err != nil {
+		return d, nil, err
+	}
+	ins, err := a.SSMInstances(ctx, profile, region, d.VPC)
+	return d, ins, err
+}
+
+func printInstances(w io.Writer, ins []aws.Instance) {
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "INSTANCE\tNAME\tVPC\tPRIVATE IP\tSAME VPC")
+	for _, i := range ins {
+		same := "no"
+		if i.SameVPC {
+			same = "yes"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", i.ID, dash(i.Name), dash(i.VPC), dash(i.PrivateIP), same)
+	}
+	tw.Flush()
+}
+
+func awsDBTunnels(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("aws db tunnels", stderr)
+	asJSON := fs.Bool("json", false, "print JSON")
+	region := fs.String("region", "", "the region (default: the profile's)")
+	pos, code, ok := parseAnyOrder(fs, args)
+	if !ok {
+		return code
+	}
+	if len(pos) != 2 {
+		fmt.Fprintln(stderr, "Usage: "+prog+" aws db tunnels [-json] [-region r] <profile> <db>")
+		return exitUsage
+	}
+	a, err := awsCLI()
+	if err != nil {
+		fmt.Fprintf(stderr, prog+" aws db tunnels: %v\n", err)
+		return exitError
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	d, ins, err := dbTunnelsFor(ctx, a, pos[0], *region, pos[1])
+	if err != nil {
+		return dbFail(stderr, "tunnels", pos[0], err)
+	}
+	if *asJSON {
+		if ins == nil {
+			ins = []aws.Instance{}
+		}
+		return printJSON(stdout, stderr, aws.TunnelsResponse{Database: d, Instances: ins})
+	}
+	if len(ins) == 0 {
+		fmt.Fprintln(stdout, "No running instance with an online SSM agent in this profile and region.")
+		return exitOK
+	}
+	printInstances(stdout, ins)
+	return exitOK
+}
+
+func awsDBTunnel(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("aws db tunnel", stderr)
+	via := fs.String("via", "", "the `instance` (i-…) to tunnel through (default: the only SSM-reachable one in the database's VPC)")
+	port := fs.Int("port", 0, "the local `port` (default: the database's)")
+	off := fs.Bool("off", false, "save it switched off")
+	region := fs.String("region", "", "the region (default: the profile's)")
+	fs.StringVar(&forwardsWorkspace, "workspace", "", "workspace `dir` (default $"+daemon.WorkspaceEnv+", else "+daemon.DefaultWorkspace+")")
+	pos, code, ok := parseAnyOrder(fs, args)
+	if !ok {
+		return code
+	}
+	if len(pos) != 2 || *port < 0 || *port > 65535 {
+		fmt.Fprintln(stderr, "Usage: "+prog+" aws db tunnel [-via i-…] [-port n] [-off] [-region r] <profile> <db>")
+		return exitUsage
+	}
+	if *via != "" {
+		if err := sshm.ValidInstanceID(*via); err != nil {
+			fmt.Fprintf(stderr, prog+" aws db tunnel: %v\n", err)
+			return exitUsage
+		}
+	}
+	// The forward runs aws ssm with the profile alone, so in the profile's
+	// region: a database found in another region could not be reached.
+	if *region != "" {
+		c, err := loadAWS()
+		if err != nil {
+			fmt.Fprintf(stderr, prog+" aws db tunnel: %v\n", err)
+			return exitError
+		}
+		if p, ok := c.Profile(pos[0]); ok && p.Region != *region {
+			fmt.Fprintf(stderr, prog+" aws db tunnel: forwards run in the profile's region (%s), not %s; use a profile with region = %s\n", dash(p.Region), *region, *region)
+			return exitError
+		}
+	}
+	a, err := awsCLI()
+	if err != nil {
+		fmt.Fprintf(stderr, prog+" aws db tunnel: %v\n", err)
+		return exitError
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	d, ins, err := dbTunnelsFor(ctx, a, pos[0], *region, pos[1])
+	if err != nil {
+		return dbFail(stderr, "tunnel", pos[0], err)
+	}
+	inst, err := aws.PickTunnel(d, ins, *via)
+	if err != nil {
+		fmt.Fprintf(stderr, prog+" aws db tunnel: %v\n", err)
+		if len(ins) > 0 {
+			printInstances(stderr, ins)
+		}
+		return exitError
+	}
+	spec, err := aws.TunnelSpec(d, *port)
+	if err != nil {
+		fmt.Fprintf(stderr, prog+" aws db tunnel: %v\n", err)
+		return exitError
+	}
+	req := sshm.AddForwardRequest{Host: pos[0], Kind: "L", Spec: spec, Off: *off, Via: sshm.ViaSSM, Instance: inst.ID}
+	return withForwards(stderr, "add", func(ctx context.Context, fc *forwardsClient) error {
+		if _, err := saveForward(ctx, fc, req, stdout, stderr); err != nil {
+			return err
+		}
+		local := strings.SplitN(spec, ":", 2)[0]
+		name := inst.ID
+		if inst.Name != "" {
+			name += " (" + inst.Name + ")"
+		}
+		fmt.Fprintf(stdout, "Connect to localhost:%s for %s, through %s.\n", local, d.ID, name)
+		if d.IAMAuth {
+			fmt.Fprintf(stdout, "Password: an IAM token from %s aws db token %s %s\n", prog, pos[0], d.ID)
+		}
+		return nil
+	})
+}
+
+func awsDBToken(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("aws db token", stderr)
+	user := fs.String("user", "", "the database `user` (default: the master user)")
+	copyIt := fs.Bool("copy", false, "copy the token to the clipboard instead of printing it")
+	region := fs.String("region", "", "the region to look the database up in (default: the profile's)")
+	pos, code, ok := parseAnyOrder(fs, args)
+	if !ok {
+		return code
+	}
+	if len(pos) != 2 {
+		fmt.Fprintln(stderr, "Usage: "+prog+" aws db token [-user u] [-copy] [-region r] <profile> <db>")
+		return exitUsage
+	}
+	if *user != "" {
+		if err := aws.ValidDBUser(*user); err != nil {
+			fmt.Fprintf(stderr, prog+" aws db token: %v\n", err)
+			return exitUsage
+		}
+	}
+	a, err := awsCLI()
+	if err != nil {
+		fmt.Fprintf(stderr, prog+" aws db token: %v\n", err)
+		return exitError
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	d, err := findDB(ctx, a, pos[0], *region, pos[1])
+	if err != nil {
+		return dbFail(stderr, "token", pos[0], err)
+	}
+	resp, err := aws.MakeToken(ctx, a, pos[0], d, *user)
+	if err != nil {
+		return dbFail(stderr, "token", pos[0], err)
+	}
+	if resp.Warning != "" {
+		fmt.Fprintln(stderr, "warning: "+resp.Warning)
+	}
+	if *copyIt {
+		if err := awsCopy(resp.Token); err != nil {
+			fmt.Fprintf(stderr, prog+" aws db token: %v\n", err)
+			return exitError
+		}
+		fmt.Fprintf(stderr, "Copied the token for %s on %s:%d (valid 15 minutes).\n", resp.User, resp.Host, resp.Port)
+		return exitOK
+	}
+	fmt.Fprintln(stdout, resp.Token)
+	fmt.Fprintf(stderr, "Token for %s on %s:%d, valid 15 minutes. ferrybox did not keep it.\n", resp.User, resp.Host, resp.Port)
+	return exitOK
+}

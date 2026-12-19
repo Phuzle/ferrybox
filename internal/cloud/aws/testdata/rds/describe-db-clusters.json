@@ -1,0 +1,24 @@
+{
+    "DBClusters": [
+        {
+            "DBClusterIdentifier": "billing-aurora",
+            "Status": "available",
+            "Endpoint": "billing-aurora.cluster-c1a2b3c4d5e6.eu-west-1.rds.amazonaws.com",
+            "ReaderEndpoint": "billing-aurora.cluster-ro-c1a2b3c4d5e6.eu-west-1.rds.amazonaws.com",
+            "Engine": "aurora-mysql",
+            "EngineVersion": "8.0.mysql_aurora.3.05.2",
+            "Port": 3306,
+            "MasterUsername": "admin",
+            "DatabaseName": "billing",
+            "DBSubnetGroup": "data",
+            "DBClusterMembers": [
+                {
+                    "DBInstanceIdentifier": "billing-aurora-1",
+                    "IsClusterWriter": true
+                }
+            ],
+            "IAMDatabaseAuthenticationEnabled": true,
+            "PubliclyAccessible": false
+        }
+    ]
+}

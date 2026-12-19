@@ -40,7 +40,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	awsSessions := &aws.Sessions{OnSignIn: forwards.AWSSignedIn}
 	opts := daemon.Options{Workspace: ws, HTTPAddr: *httpAddr, Version: version, Commit: commit,
 		Services: []daemon.Service{&keysagent.Service{}, &syncapi.Service{}, sshConfig, &sshm.HealthChecker{Watcher: sshConfig},
-			askpass, forwards, &aws.Watcher{}, awsSessions},
+			askpass, forwards, &aws.Watcher{}, awsSessions, &aws.Databases{}},
 		Dashboard: ui.App()}
 	opts.Services = append(opts.Services, &keysapi.Service{Askpass: askpass})
 	opts.Services = append(opts.Services, &sshm.HostEditor{})

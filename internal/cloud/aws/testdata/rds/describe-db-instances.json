@@ -1,0 +1,58 @@
+{
+    "DBInstances": [
+        {
+            "DBInstanceIdentifier": "orders-pg",
+            "DBInstanceClass": "db.t4g.medium",
+            "Engine": "postgres",
+            "DBInstanceStatus": "available",
+            "MasterUsername": "postgres",
+            "DBName": "orders",
+            "Endpoint": {
+                "Address": "orders-pg.c1a2b3c4d5e6.eu-west-1.rds.amazonaws.com",
+                "Port": 5432,
+                "HostedZoneId": "Z29XKXDKYMONMX"
+            },
+            "AllocatedStorage": 50,
+            "DBSubnetGroup": {
+                "DBSubnetGroupName": "private",
+                "VpcId": "vpc-0aaa1111bbbb2222c",
+                "SubnetGroupStatus": "Complete"
+            },
+            "PubliclyAccessible": false,
+            "EngineVersion": "16.4",
+            "IAMDatabaseAuthenticationEnabled": true,
+            "DBInstanceArn": "arn:aws:rds:eu-west-1:111111111111:db:orders-pg"
+        },
+        {
+            "DBInstanceIdentifier": "billing-aurora-1",
+            "DBInstanceClass": "db.r6g.large",
+            "Engine": "aurora-mysql",
+            "DBInstanceStatus": "available",
+            "MasterUsername": "admin",
+            "Endpoint": {
+                "Address": "billing-aurora-1.c1a2b3c4d5e6.eu-west-1.rds.amazonaws.com",
+                "Port": 3306,
+                "HostedZoneId": "Z29XKXDKYMONMX"
+            },
+            "DBSubnetGroup": {
+                "DBSubnetGroupName": "data",
+                "VpcId": "vpc-0ddd3333eeee4444f",
+                "SubnetGroupStatus": "Complete"
+            },
+            "PubliclyAccessible": false,
+            "EngineVersion": "8.0.mysql_aurora.3.05.2",
+            "IAMDatabaseAuthenticationEnabled": false,
+            "DBClusterIdentifier": "billing-aurora"
+        },
+        {
+            "DBInstanceIdentifier": "new-db",
+            "DBInstanceClass": "db.t4g.micro",
+            "Engine": "mysql",
+            "DBInstanceStatus": "creating",
+            "MasterUsername": "admin",
+            "PubliclyAccessible": false,
+            "EngineVersion": "8.0.39",
+            "IAMDatabaseAuthenticationEnabled": false
+        }
+    ]
+}

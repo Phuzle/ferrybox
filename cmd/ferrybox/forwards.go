@@ -266,29 +266,35 @@ func forwardsAdd(args []string, stdout, stderr io.Writer) int {
 		req.Via, req.Instance = sshm.ViaSSM, *ssm
 	}
 	return withForwards(stderr, "add", func(ctx context.Context, fc *forwardsClient) error {
-		if fc.offline != nil {
-			f, err := req.Parse()
-			if err != nil {
-				return err
-			}
-			if f, err = fc.offline.Add(ctx, f); err != nil {
-				return err
-			}
-			fmt.Fprintf(stdout, "Saved forward %d: %s %s\n", f.ID, f.Host, f)
-			fc.note(stdout)
-			return nil
-		}
-		var resp sshm.AddForwardResponse
-		err := fc.c.Do(ctx, http.MethodPost, "/v1/forwards", req, &resp)
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(stdout, "Saved forward %d: %s %s (%s)\n", resp.Forward.ID, resp.Forward.Host, resp.Forward.String(), resp.Forward.State)
-		if resp.Warning != "" {
-			fmt.Fprintf(stderr, "warning: %s; the forward starts once it is free\n", resp.Warning)
-		}
-		return nil
+		_, err := saveForward(ctx, fc, req, stdout, stderr)
+		return err
 	})
+}
+
+// saveForward saves req through the daemon (or, when it is not running,
+// straight into the store) and says so.
+func saveForward(ctx context.Context, fc *forwardsClient, req sshm.AddForwardRequest, stdout, stderr io.Writer) (sshm.Forward, error) {
+	if fc.offline != nil {
+		f, err := req.Parse()
+		if err != nil {
+			return f, err
+		}
+		if f, err = fc.offline.Add(ctx, f); err != nil {
+			return f, err
+		}
+		fmt.Fprintf(stdout, "Saved forward %d: %s %s\n", f.ID, f.Host, f)
+		fc.note(stdout)
+		return f, nil
+	}
+	var resp sshm.AddForwardResponse
+	if err := fc.c.Do(ctx, http.MethodPost, "/v1/forwards", req, &resp); err != nil {
+		return sshm.Forward{}, err
+	}
+	fmt.Fprintf(stdout, "Saved forward %d: %s %s (%s)\n", resp.Forward.ID, resp.Forward.Host, resp.Forward.String(), resp.Forward.State)
+	if resp.Warning != "" {
+		fmt.Fprintf(stderr, "warning: %s; the forward starts once it is free\n", resp.Warning)
+	}
+	return resp.Forward.Forward, nil
 }
 
 // oneID parses a subcommand that takes exactly one forward id.
