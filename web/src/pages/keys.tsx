@@ -204,6 +204,8 @@ function GenerateDialog({
   const [error, setError] = React.useState<string>()
 
   const mismatch = pass !== pass2
+  // Say so once "Again" has something in it, not while the first is typed.
+  const showMismatch = mismatch && pass2 !== ""
   const sizes = bitsFor[type]
 
   const submit = (e: React.FormEvent) => {
@@ -303,12 +305,12 @@ function GenerateDialog({
                 <FieldLabel htmlFor="key-pass">Passphrase</FieldLabel>
                 <Input id="key-pass" type="password" value={pass} onChange={(e) => setPass(e.target.value)} autoComplete="new-password" placeholder="optional" />
               </Field>
-              <Field data-invalid={mismatch || undefined}>
+              <Field data-invalid={showMismatch || undefined}>
                 <FieldLabel htmlFor="key-pass2">Again</FieldLabel>
-                <Input id="key-pass2" type="password" value={pass2} onChange={(e) => setPass2(e.target.value)} autoComplete="new-password" aria-invalid={mismatch || undefined} />
+                <Input id="key-pass2" type="password" value={pass2} onChange={(e) => setPass2(e.target.value)} autoComplete="new-password" aria-invalid={showMismatch || undefined} />
               </Field>
             </div>
-            {mismatch && <FieldError>The passphrases differ.</FieldError>}
+            {showMismatch && <FieldError>The passphrases differ.</FieldError>}
             <Field orientation="horizontal">
               <Checkbox id="key-file" checked={file} onCheckedChange={(v) => setFile(v === true)} />
               <FieldLabel htmlFor="key-file" className="font-normal">
@@ -412,7 +414,12 @@ function ImportDialog({
       },
       (err: Error) => {
         setBusy(false)
-        if (/passphrase/i.test(err.message)) setNeedPass(true)
+        // The first answer for an encrypted key just asks for its
+        // passphrase: show the field, not a failure.
+        if (/passphrase/i.test(err.message)) {
+          setNeedPass(true)
+          if (!pass) return
+        }
         setError(message(err))
       }
     )
