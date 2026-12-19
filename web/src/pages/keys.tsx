@@ -1101,11 +1101,11 @@ export function KeysPage({ hosts }: { hosts: Poll<HostsResponse> }) {
                   <SortHead k="name" sort={sort} onSort={onSort}>
                     Key
                   </SortHead>
-                  <SortHead k="type" sort={sort} onSort={onSort}>
+                  <SortHead k="type" sort={sort} onSort={onSort} className="hidden sm:table-cell">
                     Type
                   </SortHead>
-                  <TableHead>Where</TableHead>
-                  <TableHead className="hidden lg:table-cell">Fingerprint</TableHead>
+                  <TableHead className="hidden sm:table-cell">Where</TableHead>
+                  <TableHead className="hidden xl:table-cell">Fingerprint</TableHead>
                   <SortHead k="hosts" sort={sort} onSort={onSort} className="hidden md:table-cell">
                     Used on
                   </SortHead>
@@ -1125,7 +1125,7 @@ export function KeysPage({ hosts }: { hosts: Poll<HostsResponse> }) {
                     </TableCell>
                     <TableCell className="font-medium">
                       <span className="flex items-center gap-2">
-                        {r.name}
+                        <span className="max-w-[40vw] truncate sm:max-w-none">{r.name}</span>
                         {r.kind === "key" && r.key.encrypted && (
                           <Tooltip>
                             <TooltipTrigger asChild>
@@ -1135,9 +1135,12 @@ export function KeysPage({ hosts }: { hosts: Poll<HostsResponse> }) {
                           </Tooltip>
                         )}
                       </span>
+                      <span className="text-xs font-normal text-muted-foreground sm:hidden">
+                        {typeText(r.type, r.bits)} · {whereLabel[r.where]}
+                      </span>
                     </TableCell>
-                    <TableCell className="text-muted-foreground">{typeText(r.type, r.bits)}</TableCell>
-                    <TableCell>
+                    <TableCell className="hidden text-muted-foreground sm:table-cell">{typeText(r.type, r.bits)}</TableCell>
+                    <TableCell className="hidden sm:table-cell">
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <Badge variant={r.kind === "found" ? "secondary" : "default"}>{whereLabel[r.where]}</Badge>
@@ -1148,7 +1151,7 @@ export function KeysPage({ hosts }: { hosts: Poll<HostsResponse> }) {
                         </TooltipContent>
                       </Tooltip>
                     </TableCell>
-                    <TableCell className="hidden lg:table-cell">
+                    <TableCell className="hidden xl:table-cell">
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <span className="block max-w-48 cursor-default truncate font-mono text-xs text-muted-foreground">{r.fingerprint}</span>
@@ -1185,7 +1188,7 @@ export function KeysPage({ hosts }: { hosts: Poll<HostsResponse> }) {
                         <div className="flex items-center justify-end gap-1">
                           <Tooltip>
                             <TooltipTrigger asChild>
-                              <Button variant="ghost" size="icon-sm" aria-label={`Copy ${r.name}'s public key`} onClick={() => void copyPublic([r])}>
+                              <Button variant="ghost" size="icon-sm" className="hidden sm:inline-flex" aria-label={`Copy ${r.name}'s public key`} onClick={() => void copyPublic([r])}>
                                 <CopyIcon />
                               </Button>
                             </TooltipTrigger>

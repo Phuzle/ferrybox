@@ -633,11 +633,13 @@ function DatabasesCard({
             <TableHeader>
               <TableRow>
                 <TableHead>Database</TableHead>
-                <TableHead>Engine</TableHead>
-                <TableHead>Endpoint</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Tunnel</TableHead>
-                <TableHead className="text-right">IAM token</TableHead>
+                <TableHead className="hidden md:table-cell">Engine</TableHead>
+                <TableHead className="hidden lg:table-cell">Endpoint</TableHead>
+                <TableHead className="hidden md:table-cell">Status</TableHead>
+                <TableHead className="hidden sm:table-cell">Tunnel</TableHead>
+                <TableHead className="hidden text-right sm:table-cell">
+                  IAM token
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -692,6 +694,67 @@ function DatabaseRow({
   onForwardChanged: () => void
 }) {
   const endpoint = d.host ? `${d.host}:${d.port}` : ""
+  // The tunnel and token actions sit in their own columns, and on a phone
+  // under the database's name.
+  const tunnel = (
+    <>
+      {forward ? (
+        <TunnelCell
+          f={forward}
+          onSignIn={onSignIn}
+          onChanged={onForwardChanged}
+        />
+      ) : (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span tabIndex={!d.host ? 0 : undefined}>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!d.host}
+                onClick={onTunnel}
+              >
+                {forwardsMissing ? (
+                  <TerminalIcon data-icon="inline-start" />
+                ) : (
+                  <CableIcon data-icon="inline-start" />
+                )}
+                Open tunnel
+              </Button>
+            </span>
+          </TooltipTrigger>
+          <TooltipContent>
+            {!d.host
+              ? `No endpoint yet (status ${d.status})`
+              : `Forward a local port to ${d.id} through an SSM-managed instance in ${profile}`}
+          </TooltipContent>
+        </Tooltip>
+      )}
+    </>
+  )
+  const token = (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span tabIndex={!d.host ? 0 : undefined}>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={!d.host}
+            onClick={onCopyToken}
+          >
+            <KeyRoundIcon data-icon="inline-start" />
+            IAM token
+            {!d.iam_auth && <AlertTriangleIcon className="text-status-slow" />}
+          </Button>
+        </span>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-64">
+        {d.iam_auth
+          ? `A 15-minute password for ${d.master_user ?? "the master user"}: fbx copies it to the clipboard and never keeps it`
+          : `IAM database authentication is off for ${d.id}: the database will refuse the token until it is turned on`}
+      </TooltipContent>
+    </Tooltip>
+  )
   return (
     <TableRow>
       <TableCell>
@@ -716,14 +779,35 @@ function DatabaseRow({
             {d.cluster ? `in cluster ${d.cluster}` : `database ${d.db_name}`}
           </div>
         )}
+        {/* On narrow screens the engine, status and endpoint columns are
+            hidden: the same facts go here. */}
+        <div className="flex items-center gap-1.5 text-xs text-muted-foreground md:hidden">
+          <HealthDot state={dbHealth(d.status)} />
+          {d.status} · {d.engine}
+        </div>
+        {endpoint && (
+          <div className="flex max-w-[70vw] items-center gap-1 sm:max-w-[40vw] lg:hidden">
+            <span
+              className="truncate font-mono text-xs text-muted-foreground"
+              title={endpoint}
+            >
+              {endpoint}
+            </span>
+            <CopyButton text={endpoint} label="Copy the endpoint" />
+          </div>
+        )}
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 sm:hidden">
+          {tunnel}
+          {token}
+        </div>
       </TableCell>
-      <TableCell>
+      <TableCell className="hidden md:table-cell">
         {d.engine}
         {d.engine_version && (
           <span className="text-muted-foreground"> {d.engine_version}</span>
         )}
       </TableCell>
-      <TableCell className="max-w-80">
+      <TableCell className="hidden max-w-80 lg:table-cell">
         {endpoint ? (
           <div className="flex items-center gap-1">
             <span className="truncate font-mono text-xs" title={endpoint}>
@@ -743,71 +827,14 @@ function DatabaseRow({
           </div>
         )}
       </TableCell>
-      <TableCell>
+      <TableCell className="hidden md:table-cell">
         <div className="flex items-center gap-2">
           <HealthDot state={dbHealth(d.status)} />
           {d.status}
         </div>
       </TableCell>
-      <TableCell>
-        {forward ? (
-          <TunnelCell
-            f={forward}
-            onSignIn={onSignIn}
-            onChanged={onForwardChanged}
-          />
-        ) : (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span tabIndex={!d.host ? 0 : undefined}>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={!d.host}
-                  onClick={onTunnel}
-                >
-                  {forwardsMissing ? (
-                    <TerminalIcon data-icon="inline-start" />
-                  ) : (
-                    <CableIcon data-icon="inline-start" />
-                  )}
-                  Open tunnel
-                </Button>
-              </span>
-            </TooltipTrigger>
-            <TooltipContent>
-              {!d.host
-                ? `No endpoint yet (status ${d.status})`
-                : `Forward a local port to ${d.id} through an SSM-managed instance in ${profile}`}
-            </TooltipContent>
-          </Tooltip>
-        )}
-      </TableCell>
-      <TableCell className="text-right">
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span tabIndex={!d.host ? 0 : undefined}>
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={!d.host}
-                onClick={onCopyToken}
-              >
-                <KeyRoundIcon data-icon="inline-start" />
-                IAM token
-                {!d.iam_auth && (
-                  <AlertTriangleIcon className="text-status-slow" />
-                )}
-              </Button>
-            </span>
-          </TooltipTrigger>
-          <TooltipContent className="max-w-64">
-            {d.iam_auth
-              ? `A 15-minute password for ${d.master_user ?? "the master user"}: fbx copies it to the clipboard and never keeps it`
-              : `IAM database authentication is off for ${d.id}: the database will refuse the token until it is turned on`}
-          </TooltipContent>
-        </Tooltip>
-      </TableCell>
+      <TableCell className="hidden sm:table-cell">{tunnel}</TableCell>
+      <TableCell className="hidden text-right sm:table-cell">{token}</TableCell>
     </TableRow>
   )
 }

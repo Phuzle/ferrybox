@@ -645,7 +645,7 @@ export function HostsPage({ hosts }: { hosts: Poll<HostsResponse> }) {
                   <SortHead k="name" sort={sort} onSort={onSort}>
                     Host
                   </SortHead>
-                  <SortHead k="address" sort={sort} onSort={onSort}>
+                  <SortHead k="address" sort={sort} onSort={onSort} className="hidden sm:table-cell">
                     Address
                   </SortHead>
                   <SortHead k="user" sort={sort} onSort={onSort} className="hidden md:table-cell">
@@ -676,8 +676,9 @@ export function HostsPage({ hosts }: { hosts: Poll<HostsResponse> }) {
                             </TooltipContent>
                           </Tooltip>
                         </span>
+                        <span className="block max-w-[55vw] truncate font-mono text-xs font-normal text-muted-foreground sm:hidden">{address(h)}</span>
                       </TableCell>
-                      <TableCell className="font-mono text-xs">{address(h)}</TableCell>
+                      <TableCell className="hidden font-mono text-xs sm:table-cell">{address(h)}</TableCell>
                       <TableCell className="hidden text-muted-foreground md:table-cell">{h.user}</TableCell>
                       <TableCell className="hidden md:table-cell">
                         {k ? (
@@ -707,7 +708,7 @@ export function HostsPage({ hosts }: { hosts: Poll<HostsResponse> }) {
                         <div className="flex items-center justify-end gap-1">
                           <Tooltip>
                             <TooltipTrigger asChild>
-                              <Button variant="ghost" size="icon-sm" aria-label={`Copy ssh ${h.name}`} onClick={() => copySSH(h.name)}>
+                              <Button variant="ghost" size="icon-sm" className="hidden sm:inline-flex" aria-label={`Copy ssh ${h.name}`} onClick={() => copySSH(h.name)}>
                                 <CopyIcon />
                               </Button>
                             </TooltipTrigger>
