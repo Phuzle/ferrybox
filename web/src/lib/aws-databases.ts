@@ -1,6 +1,7 @@
 // The daemon routes behind the AWS Databases screen. Types mirror the Go
-// structs: aws.Database, aws.Instance, aws.TokenResponse (T-42),
-// sshm.ForwardStatus and sshm.AddForwardRequest (T-16, T-41).
+// structs: aws.Database, aws.Instance (T-42), sshm.ForwardStatus and
+// sshm.AddForwardRequest (T-16, T-41). There is no IAM token here: the
+// browser never receives one; the screen shows `fbx aws db token` instead.
 
 import { ApiError, request } from "@/lib/api"
 
@@ -43,17 +44,6 @@ export type AWSTunnels = {
   // The region forwards to it must run in (from its endpoint).
   region?: string
   instances: AWSInstance[]
-}
-
-// The answer that carries an IAM token. The screen never keeps it: it goes
-// straight to the clipboard (see copyDBToken).
-type DBTokenResponse = {
-  token: string
-  user: string
-  host: string
-  port: number
-  expires_in: number
-  warning?: string
 }
 
 export type ForwardState =
@@ -142,62 +132,4 @@ export function routeMissing(e: unknown): boolean {
     e instanceof ApiError &&
     (e.status === 405 || (e.status === 404 && e.message.startsWith("404")))
   )
-}
-
-// copyDBToken asks the daemon for an IAM token and writes it to the
-// clipboard. The token lives only inside this call: it is not returned,
-// stored, logged or put in React state. What comes back is what to tell
-// the user.
-export async function copyDBToken(
-  profile: string,
-  id: string
-): Promise<{
-  user: string
-  host: string
-  port: number
-  minutes: number
-  warning?: string
-}> {
-  let info: Omit<DBTokenResponse, "token"> | undefined
-  let failure: unknown
-  const fetchToken = async () => {
-    try {
-      const { token, ...rest } = await request<DBTokenResponse>(
-        "POST",
-        `/v1/aws/databases/${enc(id)}/token`,
-        { profile }
-      )
-      info = rest
-      return token
-    } catch (e) {
-      failure = e
-      throw e
-    }
-  }
-  // ClipboardItem with a promise keeps the click's permission while the
-  // daemon answers (Safari needs this); writeText is the fallback.
-  try {
-    if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
-      await navigator.clipboard.write([
-        new ClipboardItem({
-          "text/plain": fetchToken().then(
-            (t) => new Blob([t], { type: "text/plain" })
-          ),
-        }),
-      ])
-    } else {
-      await navigator.clipboard.writeText(await fetchToken())
-    }
-  } catch (e) {
-    // The daemon's answer says more than the clipboard's.
-    throw failure ?? e
-  }
-  const r = info!
-  return {
-    user: r.user,
-    host: r.host,
-    port: r.port,
-    minutes: Math.round(r.expires_in / 60),
-    warning: r.warning,
-  }
 }

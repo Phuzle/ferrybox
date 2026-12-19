@@ -74,7 +74,6 @@ import {
 import { api, awsSignedOut, type AWSProfile, type HealthState } from "@/lib/api"
 import {
   awsDB,
-  copyDBToken,
   routeMissing,
   type AWSDatabase,
   type AWSDatabases,
@@ -94,8 +93,9 @@ function errorText(e: unknown) {
 // signedOutError: the AWS sign-in is gone (409 aws_signed_out).
 const signedOutError = awsSignedOut
 
-// The fbx commands that do what a socket-only route does, until the daemon
-// offers it to the dashboard.
+// The fbx commands that do what the dashboard does not: tunnels while the
+// forwards routes are socket-only, and IAM tokens always (a token never
+// goes to the browser).
 const cli = {
   tunnel: (profile: string, db: string, instance?: string, port?: number) =>
     [
@@ -295,33 +295,14 @@ export function AWSDatabasesPage() {
     reload(true)
   }
 
-  const copyToken = async (d: AWSDatabase) => {
+  // The browser never receives an IAM token: the CLI makes it and copies
+  // it to the clipboard itself.
+  const copyToken = (d: AWSDatabase) => {
     if (!profileName) return
-    const id = toast.loading(`Getting an IAM token for ${d.id}…`)
-    try {
-      const r = await copyDBToken(profileName, d.id)
-      toast.success(`Copied an IAM token for ${r.user}`, {
-        id,
-        description: `For ${r.host}:${r.port}, valid ${r.minutes} minutes. ferrybox did not keep it.`,
-      })
-      if (r.warning) toast.warning(sentence(r.warning))
-    } catch (e) {
-      toast.dismiss(id)
-      if (routeMissing(e)) {
-        setCliHint({
-          title: "Copy the IAM token from the terminal",
-          command: cli.token(profileName, d.id),
-        })
-      } else if (signedOutError(e)) {
-        status.refresh()
-        reload(true)
-        toast.error(`Sign in to AWS first`, { description: errorText(e) })
-      } else {
-        toast.error("Could not make an IAM token", {
-          description: errorText(e),
-        })
-      }
-    }
+    setCliHint({
+      title: `IAM token for ${d.id}`,
+      command: cli.token(profileName, d.id),
+    })
   }
 
   if (status.loading && !status.data) {
@@ -414,13 +395,10 @@ export function AWSDatabasesPage() {
           {forwardsMissing && (
             <Alert>
               <TerminalIcon />
-              <AlertTitle>
-                Tunnels and IAM tokens are in the CLI for now
-              </AlertTitle>
+              <AlertTitle>Tunnels are in the CLI for now</AlertTitle>
               <AlertDescription>
-                This daemon does not offer its tunnel and token routes to the
-                dashboard yet. The buttons show the fbx command that does the
-                same.
+                This daemon does not offer its tunnel routes to the dashboard
+                yet. Open tunnel shows the fbx command that does the same.
               </AlertDescription>
             </Alert>
           )}
@@ -797,7 +775,7 @@ function DatabaseRow({
                 onClick={onCopyToken}
               >
                 <KeyRoundIcon data-icon="inline-start" />
-                Copy IAM token
+                IAM token
                 {!d.iam_auth && (
                   <AlertTriangleIcon className="text-status-slow" />
                 )}
@@ -806,7 +784,7 @@ function DatabaseRow({
           </TooltipTrigger>
           <TooltipContent className="max-w-64">
             {d.iam_auth
-              ? `A 15-minute password for ${d.master_user ?? "the master user"}, copied to the clipboard and never kept`
+              ? `A 15-minute password for ${d.master_user ?? "the master user"}: fbx copies it to the clipboard and never keeps it`
               : `IAM database authentication is off for ${d.id}: the database will refuse the token until it is turned on`}
           </TooltipContent>
         </Tooltip>
@@ -1103,13 +1081,16 @@ function OpenTunnelDialog({
   )
 }
 
-function CLIHint({ command }: { command: string }) {
+function CLIHint({
+  command,
+  note = "This daemon does not let the dashboard do this yet. Run it in a terminal instead:",
+}: {
+  command: string
+  note?: string
+}) {
   return (
     <div className="flex flex-col gap-2">
-      <p className="text-sm text-muted-foreground">
-        This daemon does not let the dashboard do this yet. Run it in a terminal
-        instead:
-      </p>
+      {note && <p className="text-sm text-muted-foreground">{note}</p>}
       <div className="flex items-center gap-2 rounded-md border bg-muted/50 p-2">
         <code className="flex-1 font-mono text-xs break-all">{command}</code>
         <CopyButton text={command} label="Copy the command" />
@@ -1133,10 +1114,12 @@ function CLIHintDialog({
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
-            ferrybox prints or copies the token and does not keep it.
+            The dashboard never receives IAM tokens. Run this in a terminal: it
+            copies a 15-minute token to the clipboard, and ferrybox does not
+            keep it.
           </DialogDescription>
         </DialogHeader>
-        <CLIHint command={command} />
+        <CLIHint command={command} note="" />
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
             Close
