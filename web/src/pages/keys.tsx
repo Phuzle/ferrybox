@@ -71,6 +71,7 @@ import {
   type KeyLocation,
   type KeyType,
   type Prompt,
+  type SecretStore,
 } from "@/lib/keys-api"
 import { usePoll, type Poll } from "@/lib/use-poll"
 
@@ -84,7 +85,7 @@ type Row =
 type Where = KeyLocation | "ssh-dir"
 
 const whereLabel: Record<Where, string> = {
-  store: "Keychain",
+  store: "Secret store",
   file: "File",
   "security-key": "Security key",
   "public-only": "Public only",
@@ -92,12 +93,35 @@ const whereLabel: Record<Where, string> = {
 }
 
 const whereHelp: Record<Where, string> = {
-  store: "The private key is in ferrybox's secret store (the macOS Keychain), not on disk.",
+  store: "The private key is in ferrybox's secret store, not in ~/.ssh.",
   file: "The private key is a 0600 file in ~/.ssh/ferrybox/keys.",
   "security-key": "The private key never leaves the security key; using it needs a touch.",
   "public-only": "Only the public half is known: ferrybox can install it but not log in with it.",
   "ssh-dir": "A key file in ~/.ssh that ferrybox has not imported. Drop it on Import, or run ferrybox keys import.",
 }
+
+// How the screen names the daemon's secret store (GET /v1/keys says which
+// it is): a badge, the place in a sentence, and the badge's tooltip.
+type StoreWords = { label: string; place: string; help: string }
+
+function storeWords(s: SecretStore | undefined): StoreWords {
+  switch (s) {
+    case "keychain":
+      return { label: "Keychain", place: "the Keychain", help: "The private key is in the macOS Keychain, not on disk." }
+    case "file":
+      return {
+        label: "Secret file",
+        place: "ferrybox's secret files",
+        help: "The private key is in a 0600 file in ferrybox's workspace, not encrypted (FERRYBOX_SECRET_STORE=file).",
+      }
+    case "memory":
+      return { label: "Memory", place: "memory", help: "The private key is kept in memory only: it is gone when ferrybox stops." }
+  }
+  return { label: whereLabel.store, place: "ferrybox's secret store", help: whereHelp.store }
+}
+
+const whereText = (w: Where, store: StoreWords) => (w === "store" ? store.label : whereLabel[w])
+const whereTip = (w: Where, store: StoreWords) => (w === "store" ? store.help : whereHelp[w])
 
 const typeLabel: Record<KeyType, string> = {
   ed25519: "Ed25519",
@@ -189,10 +213,12 @@ function GenerateDialog({
   open,
   onOpenChange,
   onDone,
+  store,
 }: {
   open: boolean
   onOpenChange: (o: boolean) => void
   onDone: (k: KeyDetail) => void
+  store: StoreWords
 }) {
   const [name, setName] = React.useState("")
   const [type, setType] = React.useState<KeyType>("ed25519")
@@ -315,7 +341,7 @@ function GenerateDialog({
             <Field orientation="horizontal">
               <Checkbox id="key-file" checked={file} onCheckedChange={(v) => setFile(v === true)} />
               <FieldLabel htmlFor="key-file" className="font-normal">
-                Keep the private key as a file in ~/.ssh/ferrybox/keys instead of the Keychain
+                Keep the private key as a file in ~/.ssh/ferrybox/keys instead of {store.place}
               </FieldLabel>
             </Field>
             <p className="text-xs text-muted-foreground">Security keys (-sk) need a touch: make them with ferrybox keys new -type ed25519-sk.</p>
@@ -365,10 +391,12 @@ function ImportDialog({
   open,
   onOpenChange,
   onDone,
+  store,
 }: {
   open: boolean
   onOpenChange: (o: boolean) => void
   onDone: (k: KeyDetail) => void
+  store: StoreWords
 }) {
   const [dropped, setDropped] = React.useState<Dropped>()
   const [name, setName] = React.useState("")
@@ -433,7 +461,7 @@ function ImportDialog({
           <DialogHeader>
             <DialogTitle>Import a key</DialogTitle>
             <DialogDescription>
-              Drop a private key (OpenSSH or PEM), with its .pub if you have it, or a public key alone. The private key moves into the Keychain;
+              Drop a private key (OpenSSH or PEM), with its .pub if you have it, or a public key alone. The private key moves into {store.place};
               the file you dropped is left as it is.
             </DialogDescription>
           </DialogHeader>
@@ -940,6 +968,7 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
   const [removal, setRemoval] = React.useState<Removal>()
 
   const all = React.useMemo(() => rowsOf(list.data), [list.data])
+  const store = storeWords(list.data?.secret_store)
   const hostNames = React.useMemo(
     () => (hosts.data?.hosts ?? []).filter((h) => !h.shadowed).map((h) => h.name).sort((a, b) => a.localeCompare(b)),
     [hosts.data]
@@ -1002,7 +1031,7 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex flex-col gap-1">
           <h1 className="text-3xl font-semibold tracking-tight">Keys</h1>
-          <p className="text-muted-foreground">Your SSH keys: kept in the Keychain, installed on servers, used by your hosts.</p>
+          <p className="text-muted-foreground">Your SSH keys: kept in {store.place}, installed on servers, used by your hosts.</p>
         </div>
         <div className="flex gap-2">
           <Button variant="outline" onClick={() => setDialog((d) => ({ kind: "import", n: d.n + 1 }))}>
@@ -1170,17 +1199,17 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
                         )}
                       </span>
                       <span className="text-xs font-normal text-muted-foreground lg:hidden">
-                        {typeText(r.type, r.bits)} · {whereLabel[r.where]}
+                        {typeText(r.type, r.bits)} · {whereText(r.where, store)}
                       </span>
                     </TableCell>
                     <TableCell className="hidden text-muted-foreground lg:table-cell">{typeText(r.type, r.bits)}</TableCell>
                     <TableCell className="hidden lg:table-cell">
                       <Tooltip>
                         <TooltipTrigger asChild>
-                          <Badge variant={r.kind === "found" ? "secondary" : "default"}>{whereLabel[r.where]}</Badge>
+                          <Badge variant={r.kind === "found" ? "secondary" : "default"}>{whereText(r.where, store)}</Badge>
                         </TooltipTrigger>
                         <TooltipContent className="max-w-xs">
-                          {whereHelp[r.where]}
+                          {whereTip(r.where, store)}
                           {r.kind === "found" && ` (${r.found.Path})`}
                         </TooltipContent>
                       </Tooltip>
@@ -1278,8 +1307,8 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
         </CardContent>
       </Card>
 
-      <GenerateDialog key={`g${dialog.n}`} open={dialog.kind === "generate"} onOpenChange={(o) => !o && setDialog((d) => ({ n: d.n }))} onDone={added("Generated")} />
-      <ImportDialog key={`i${dialog.n}`} open={dialog.kind === "import"} onOpenChange={(o) => !o && setDialog((d) => ({ n: d.n }))} onDone={added("Imported")} />
+      <GenerateDialog key={`g${dialog.n}`} open={dialog.kind === "generate"} onOpenChange={(o) => !o && setDialog((d) => ({ n: d.n }))} onDone={added("Generated")} store={store} />
+      <ImportDialog key={`i${dialog.n}`} open={dialog.kind === "import"} onOpenChange={(o) => !o && setDialog((d) => ({ n: d.n }))} onDone={added("Imported")} store={store} />
       <InstallDialog
         key={`s${installing.n}`}
         target={installing.key}

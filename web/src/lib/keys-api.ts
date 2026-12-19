@@ -6,7 +6,7 @@ import { ApiError, request } from "@/lib/api"
 
 export type KeyType = "ed25519" | "rsa" | "ecdsa" | "ed25519-sk" | "ecdsa-sk"
 
-// Where the private key is: the secret store (Keychain on macOS), a 0600
+// Where the private key is: the secret store (see SecretStore), a 0600
 // file, a security key, or nowhere (a public key only).
 export type KeyLocation = "store" | "file" | "security-key" | "public-only"
 
@@ -40,7 +40,12 @@ export type FoundKey = {
   imported?: string
 }
 
-export type KeyList = { keys: KeyDetail[]; ssh_dir: FoundKey[] | null }
+// The daemon's secret store (store.Store.Backend()): the macOS Keychain,
+// or 0600 files in the workspace (FERRYBOX_SECRET_STORE=file, and off
+// macOS), or memory (tests).
+export type SecretStore = "keychain" | "file" | "memory"
+
+export type KeyList = { keys: KeyDetail[]; ssh_dir: FoundKey[] | null; secret_store: SecretStore }
 
 export type NewKeyRequest = {
   name: string

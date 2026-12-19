@@ -286,7 +286,7 @@ func TestNewListShowPub(t *testing.T) {
 	}
 
 	var list ListResponse
-	if code := e.do("GET", "/v1/keys", nil, &list); code != 200 || len(list.Keys) != 1 || list.SSHDir == nil {
+	if code := e.do("GET", "/v1/keys", nil, &list); code != 200 || len(list.Keys) != 1 || list.SSHDir == nil || list.SecretStore != "memory" {
 		t.Errorf("list: %d %+v", code, list)
 	}
 	var shown keys.Key

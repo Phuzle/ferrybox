@@ -1,5 +1,6 @@
 // empty: a fresh install: no hosts, no Include line yet, no keys, no AWS
-// config, nothing to notify.
+// config, nothing to notify. Secrets go to files (as with
+// FERRYBOX_SECRET_STORE=file, or off macOS), so the Keys screen says so.
 
 import { prefs, signedIn, status, type Fixture, type FixtureFn } from "./types"
 
@@ -10,6 +11,7 @@ const fixture: FixtureFn = (now) =>
     hosts: { hosts: [], link: { linked: false, at_top: false } },
     keys: [],
     sshDir: [],
+    secretStore: "file",
     jobs: [],
     prompts: [],
     notifications: [],

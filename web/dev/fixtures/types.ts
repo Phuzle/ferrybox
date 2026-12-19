@@ -17,7 +17,7 @@ import type {
   Status,
 } from "../../src/lib/api"
 import type { AWSDatabase, AWSInstance, Forward } from "../../src/lib/aws-databases"
-import type { FoundKey, KeyDetail, KeyJob, Prompt } from "../../src/lib/keys-api"
+import type { FoundKey, KeyDetail, KeyJob, Prompt, SecretStore } from "../../src/lib/keys-api"
 
 export type Fixture = {
   session: SessionInfo
@@ -25,6 +25,8 @@ export type Fixture = {
   hosts: HostsResponse
   keys: KeyDetail[]
   sshDir: FoundKey[]
+  // Where the daemon keeps private keys (GET /v1/keys secret_store).
+  secretStore: SecretStore
   jobs: KeyJob[]
   prompts: Prompt[]
   notifications: Notification[]

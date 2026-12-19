@@ -38,7 +38,7 @@ import type {
 } from "../src/lib/api"
 import { fixtures } from "./fixtures"
 import type { AddForwardResponse, Forward, RemoveForwardConfirm } from "../src/lib/aws-databases"
-import type { KeyDetail, KeyJob, KeyType } from "../src/lib/keys-api"
+import type { KeyDetail, KeyJob, KeyList, KeyType } from "../src/lib/keys-api"
 import { iso, type Fixture } from "./fixtures/types"
 
 const port = Number(Bun.env.MOCK_PORT ?? 7499)
@@ -475,7 +475,7 @@ const routes: Route[] = [
   },
 
   // Keys (T-46).
-  { method: "GET", pattern: "/v1/keys", handle: (c) => json(200, { keys: c.s.keys, ssh_dir: c.s.sshDir }) },
+  { method: "GET", pattern: "/v1/keys", handle: (c) => json(200, { keys: c.s.keys, ssh_dir: c.s.sshDir, secret_store: c.s.secretStore } satisfies KeyList) },
   {
     method: "GET",
     pattern: "/v1/keys/{ref}",

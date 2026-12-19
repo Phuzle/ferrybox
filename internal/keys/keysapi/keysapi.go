@@ -132,7 +132,7 @@ func (s *Service) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 // HTTP address behind the dashboard password (the Keys screen uses them),
 // as T-45's notification routes are.
 //
-//	GET    /v1/keys                    {"keys": [...], "ssh_dir": [keys in ~/.ssh not imported]}
+//	GET    /v1/keys                    {"keys": [...], "ssh_dir": [keys in ~/.ssh not imported], "secret_store": "keychain"|"file"}
 //	POST   /v1/keys                    new key: {"name", "type", "bits", "comment", "passphrase", "file"}
 //	POST   /v1/keys/import             {"data", "pub", "filename", "name", "comment", "passphrase"}
 //	GET    /v1/keys/{ref}              one key
@@ -210,6 +210,10 @@ type ListResponse struct {
 	Keys []keys.Key `json:"keys"`
 	// SSHDir are the keys in ~/.ssh that are not in ferrybox yet.
 	SSHDir []keys.FoundKey `json:"ssh_dir"`
+	// SecretStore is where the private keys "in the store" are:
+	// "keychain", "file" (0600 files in the workspace, not encrypted) or
+	// "memory" (tests). The Keys screen names it.
+	SecretStore string `json:"secret_store"`
 }
 
 func (s *Service) serveList(w http.ResponseWriter, r *http.Request) {
@@ -223,7 +227,7 @@ func (s *Service) serveList(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	out := ListResponse{Keys: make([]keys.Key, 0, len(list)), SSHDir: []keys.FoundKey{}}
+	out := ListResponse{Keys: make([]keys.Key, 0, len(list)), SSHDir: []keys.FoundKey{}, SecretStore: s.m.Store.Backend()}
 	for _, k := range list {
 		out.Keys = append(out.Keys, withHosts(k))
 	}

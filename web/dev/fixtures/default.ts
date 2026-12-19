@@ -193,6 +193,7 @@ const fixture: FixtureFn = (now) =>
       warnings: ["/Users/you/.ssh/config:20: Host staging is also in ferrybox's file; ssh uses the first one it reads"],
     },
     keys: keyList(now),
+    secretStore: "keychain",
     sshDir: [
       {
         ID: "/Users/you/.ssh/id_ed25519",
