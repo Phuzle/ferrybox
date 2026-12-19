@@ -48,6 +48,24 @@ test("receipts: trusted, untrusted, rotated and mismatched", () => {
   assert(threw, "bad key refused");
 });
 
+test("namespace: default folders follow FERRYBOX_NAMESPACE", () => {
+  equal(fb.namespace({}), "ferrybox");
+  equal(fb.defaultStateDir({ XDG_STATE_HOME: "/s" }), join("/s", "ferrybox"));
+  equal(fb.defaultOutboxDir({ XDG_STATE_HOME: "/s" }), join("/s", "ferrybox", "outbox"));
+  equal(fb.defaultStateDir({ XDG_STATE_HOME: "/s", FERRYBOX_NAMESPACE: "ferrybox-dev" }), join("/s", "ferrybox-dev"));
+  equal(fb.defaultOutboxDir({ XDG_STATE_HOME: "/s", FERRYBOX_NAMESPACE: "ferrybox-dev" }), join("/s", "ferrybox-dev", "outbox"));
+  equal(fb.defaultStateDir({ FERRYBOX_STATE: "/x", FERRYBOX_NAMESPACE: "ferrybox-dev" }), "/x");
+  for (const bad of ["", "dev", "ferrybox-", "Ferrybox", "ferrybox/../x", "ferrybox-" + "x".repeat(24)]) {
+    let threw = false;
+    try {
+      fb.namespace({ FERRYBOX_NAMESPACE: bad });
+    } catch {
+      threw = true;
+    }
+    assert(threw, `namespace ${JSON.stringify(bad)} accepted`);
+  }
+});
+
 test("push URLs: HTTPS, or HTTP only to loopback unless insecure", () => {
   for (const ok of ["https://backup.example.com", "http://127.0.0.1:7320", "http://localhost:1", "http://[::1]:7320/", "http://127.3.4.5"]) fb.checkPushURL(ok);
   for (const bad of ["http://backup.example.com", "http://10.0.0.1:7320", "ftp://x", "https://u:p@x.example", "nope"]) {

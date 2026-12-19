@@ -44,18 +44,33 @@ const DAY = 24 * 60 * 60 * 1000;
 const HEARTBEAT_MS = 30_000;
 const STALE_MS = 10 * 60 * 1000;
 
-/** The state folder: $FERRYBOX_STATE, else $XDG_STATE_HOME/ferrybox, else ~/.local/state/ferrybox. */
-export function defaultStateDir(env: NodeJS.ProcessEnv = process.env): string {
-  if (env.FERRYBOX_STATE) return env.FERRYBOX_STATE;
-  if (env.XDG_STATE_HOME) return join(env.XDG_STATE_HOME, "ferrybox");
-  return join(homedir(), ".local", "state", "ferrybox");
+const namespaceRE = /^ferrybox(-[a-z0-9]+)*$/;
+
+/**
+ * The namespace the default folders are named after, as the daemon's: $FERRYBOX_NAMESPACE, else "ferrybox".
+ * A development copy (FERRYBOX_NAMESPACE=ferrybox-dev) keeps its outbox and pins apart from an installed one's.
+ */
+export function namespace(env: NodeJS.ProcessEnv = process.env): string {
+  const ns = env.FERRYBOX_NAMESPACE;
+  if (ns === undefined) return "ferrybox";
+  if (ns.length > 32 || !namespaceRE.test(ns)) {
+    throw new Error(`FERRYBOX_NAMESPACE=${JSON.stringify(ns)} is not a namespace: use ferrybox or ferrybox-<name> (lowercase letters, digits and hyphens, at most 32 characters)`);
+  }
+  return ns;
 }
 
-/** The outbox folder: $FERRYBOX_OUTBOX, else $XDG_STATE_HOME/ferrybox/outbox, else ~/.local/state/ferrybox/outbox. */
+/** The state folder: $FERRYBOX_STATE, else $XDG_STATE_HOME/ferrybox, else ~/.local/state/ferrybox (ferrybox is the namespace()). */
+export function defaultStateDir(env: NodeJS.ProcessEnv = process.env): string {
+  if (env.FERRYBOX_STATE) return env.FERRYBOX_STATE;
+  if (env.XDG_STATE_HOME) return join(env.XDG_STATE_HOME, namespace(env));
+  return join(homedir(), ".local", "state", namespace(env));
+}
+
+/** The outbox folder: $FERRYBOX_OUTBOX, else $XDG_STATE_HOME/ferrybox/outbox, else ~/.local/state/ferrybox/outbox (ferrybox is the namespace()). */
 export function defaultOutboxDir(env: NodeJS.ProcessEnv = process.env): string {
   if (env.FERRYBOX_OUTBOX) return env.FERRYBOX_OUTBOX;
-  if (env.XDG_STATE_HOME) return join(env.XDG_STATE_HOME, "ferrybox", "outbox");
-  return join(homedir(), ".local", "state", "ferrybox", "outbox");
+  if (env.XDG_STATE_HOME) return join(env.XDG_STATE_HOME, namespace(env), "outbox");
+  return join(homedir(), ".local", "state", namespace(env), "outbox");
 }
 
 const isErr = (e: unknown, code: string) => (e as NodeJS.ErrnoException | undefined)?.code === code;

@@ -71,6 +71,8 @@ command-line argument. Exit status: 0 done, 1 error, 2 usage, 3 saved in the out
   layout is part of the protocol (section 11). In a container, put it on a volume.
 - The state folder (pinned receipt keys, file index): `$FERRYBOX_STATE`, else `$XDG_STATE_HOME/ferrybox`, else
   `~/.local/state/ferrybox`.
+- `FERRYBOX_NAMESPACE` (default `ferrybox`) replaces `ferrybox` in those two default folders, as it does for the
+  daemon: `FERRYBOX_NAMESPACE=ferrybox-dev` keeps a development copy's outbox and pins apart from an installed one's.
 
 Restoring is not supported on Windows yet.
 
