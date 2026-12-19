@@ -71,7 +71,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import { api, ApiError, type AWSProfile, type HealthState } from "@/lib/api"
+import { api, awsSignedOut, type AWSProfile, type HealthState } from "@/lib/api"
 import {
   awsDB,
   copyDBToken,
@@ -91,9 +91,8 @@ function errorText(e: unknown) {
   return sentence(e instanceof Error ? e.message : String(e))
 }
 
-function signedOutError(e: unknown) {
-  return e instanceof ApiError && e.status === 401
-}
+// signedOutError: the AWS sign-in is gone (409 aws_signed_out).
+const signedOutError = awsSignedOut
 
 // The fbx commands that do what a socket-only route does, until the daemon
 // offers it to the dashboard.
@@ -910,6 +909,7 @@ function OpenTunnelDialog({
   onOpened: () => void
 }) {
   const [instances, setInstances] = React.useState<AWSInstance[]>()
+  const [region, setRegion] = React.useState<string>()
   const [loadError, setLoadError] = React.useState<unknown>()
   const [picked, setPicked] = React.useState<string>()
   const [port, setPort] = React.useState(() =>
@@ -925,6 +925,7 @@ function OpenTunnelDialog({
       (r) => {
         if (stop) return
         setInstances(r.instances)
+        setRegion(r.region)
         setPicked((p) => p ?? r.instances[0]?.id)
       },
       (e: unknown) => !stop && setLoadError(e)
@@ -946,7 +947,8 @@ function OpenTunnelDialog({
       const r = await awsDB.openTunnel(
         profile,
         picked,
-        `${portNum}:${db.host}:${db.port}`
+        `${portNum}:${db.host}:${db.port}`,
+        region
       )
       toast.success(`Tunnel to ${db.id} saved`, {
         description: `localhost:${portNum} through ${picked}`,

@@ -38,7 +38,12 @@ export type AWSInstance = {
   same_vpc?: boolean
 }
 
-export type AWSTunnels = { database: AWSDatabase; instances: AWSInstance[] }
+export type AWSTunnels = {
+  database: AWSDatabase
+  // The region forwards to it must run in (from its endpoint).
+  region?: string
+  instances: AWSInstance[]
+}
 
 // The answer that carries an IAM token. The screen never keeps it: it goes
 // straight to the clipboard (see copyDBToken).
@@ -107,13 +112,19 @@ export const awsDB = {
       `/v1/aws/databases/${enc(id)}/tunnels?${q(profile, refresh)}`
     ),
   forwards: () => request<{ forwards: Forward[] }>("GET", "/v1/forwards"),
-  openTunnel: (profile: string, instance: string, spec: string) =>
+  openTunnel: (
+    profile: string,
+    instance: string,
+    spec: string,
+    region?: string
+  ) =>
     request<{ forward: Forward; warning?: string }>("POST", "/v1/forwards", {
       via: "ssm",
       host: profile,
       kind: "L",
       instance,
       spec,
+      region: region || undefined,
     }),
   switchForward: (id: number, on: boolean) =>
     request<unknown>("POST", `/v1/forwards/${id}/${on ? "on" : "off"}`),
