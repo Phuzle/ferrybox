@@ -32,6 +32,7 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
+import { SelectAllCheckbox } from "@/components/select-all-checkbox"
 import { Checkbox } from "@/components/ui/checkbox"
 import {
   Dialog,
@@ -1084,8 +1085,9 @@ export function KeysPage({ hosts }: { hosts: Poll<HostsResponse> }) {
               <TableHeader>
                 <TableRow>
                   <TableHead className="w-0">
-                    <Checkbox
-                      checked={allChosen ? true : chosen.length > 0 ? "indeterminate" : false}
+                    <SelectAllCheckbox
+                      all={allChosen}
+                      some={chosen.length > 0}
                       onCheckedChange={(v) => setSelected(v === true ? new Set(visibleIDs) : new Set())}
                       disabled={visibleIDs.length === 0}
                       aria-label="Select all keys"

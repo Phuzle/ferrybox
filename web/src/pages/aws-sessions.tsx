@@ -24,6 +24,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import { SelectAllCheckbox } from "@/components/select-all-checkbox"
 import { Checkbox } from "@/components/ui/checkbox"
 import {
   Dialog,
@@ -1088,8 +1089,9 @@ function PickRoles({ session, onDone, onSignIn }: { session: string; onDone: () 
             <TableHeader>
               <TableRow>
                 <TableHead className="w-8">
-                  <Checkbox
-                    checked={allOn}
+                  <SelectAllCheckbox
+                    all={allOn}
+                    some={free.some((r) => picked.has(r.key))}
                     disabled={free.length === 0}
                     onCheckedChange={(v) => setPicked(v ? new Set(free.map((r) => r.key)) : new Set())}
                     aria-label="All of them"
