@@ -100,10 +100,12 @@ brews:
       owner: Phuzle
       name: homebrew-tap
       branch: main
-      # A fine-grained token with contents:write on Phuzle/homebrew-tap only,
-      # created by @shivam as the HOMEBREW_TAP_TOKEN secret. `index` keeps the
-      # snapshot dry run working without it.
-      token: '{{ index .Env "HOMEBREW_TAP_TOKEN" }}'
+      # Pushed over SSH with a deploy key that can write to Phuzle/homebrew-tap
+      # only (the TAP_DEPLOY_KEY secret: the private key itself). `index` keeps
+      # the snapshot dry run working without it.
+      git:
+        url: "git@github.com:Phuzle/homebrew-tap.git"
+        private_key: '{{ index .Env "TAP_DEPLOY_KEY" }}'
     directory: Formula
     commit_author:
       name: github-actions[bot]

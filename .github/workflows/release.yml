@@ -5,7 +5,7 @@ name: Release
 # checksums, and updates the formula in Phuzle/homebrew-tap.
 #
 # Tagging needs @shivam's yes. Secrets:
-#   HOMEBREW_TAP_TOKEN  fine-grained token, contents:write on Phuzle/homebrew-tap
+#   TAP_DEPLOY_KEY      private half of a deploy key with write access to Phuzle/homebrew-tap only
 #   DEVELOPER_ID...     none yet: darwin binaries are signed ad hoc (plan 8a)
 on:
   push:
@@ -39,12 +39,12 @@ jobs:
             exit 1
           fi
 
-      - name: Tap token present
+      - name: Tap deploy key present
         env:
-          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAP_DEPLOY_KEY: ${{ secrets.TAP_DEPLOY_KEY }}
         run: |
-          if [ -z "$HOMEBREW_TAP_TOKEN" ]; then
-            echo "The HOMEBREW_TAP_TOKEN secret is missing: the release would publish without the formula."
+          if [ -z "$TAP_DEPLOY_KEY" ]; then
+            echo "The TAP_DEPLOY_KEY secret is missing: the release would publish without the formula."
             exit 1
           fi
 
@@ -73,4 +73,4 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAP_DEPLOY_KEY: ${{ secrets.TAP_DEPLOY_KEY }}

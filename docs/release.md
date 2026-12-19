@@ -15,7 +15,7 @@ says so.
   `checksums.txt` (SHA-256).
 - `.github/workflows/release.yml`: on a pushed `v*` tag, on `macos-latest` (Apple's clang builds both darwin
   architectures; Linux cross-compiles). Actions are pinned to commit SHAs and checkout keeps no token. It refuses a
-  tag that is not on `main` and stops early if the `HOMEBREW_TAP_TOKEN` secret is missing. Then `go test ./...`, the
+  tag that is not on `main` and stops early if the `TAP_DEPLOY_KEY` secret is missing. Then `go test ./...`, the
   dashboard build and `goreleaser release --clean`: GitHub release with the archives and checksums, then the formula
   pushed to `Phuzle/homebrew-tap` (`Formula/ferrybox.rb`). A pre-release tag (`v0.1.0-rc.1`) makes a
   pre-release and leaves the tap alone.
@@ -27,9 +27,11 @@ says so.
 
 ### Before the first tag (needs @shivam)
 
-1. Create the tap repository `Phuzle/homebrew-tap` (public, with a `main` branch).
-2. Create a fine-grained token with contents read/write on that repository only, saved in Phuzle/ferrybox as the
-   `HOMEBREW_TAP_TOKEN` Actions secret.
+1. The tap repository `Phuzle/homebrew-tap` (public, `main` branch): done.
+2. Tap access: done 2026-12-19. A deploy key titled "ferrybox release (goreleaser)" with write access on
+   `Phuzle/homebrew-tap` only (deploy keys were allowed in the Phuzle organization for it); its private half is the
+   `TAP_DEPLOY_KEY` Actions secret in Phuzle/ferrybox and was never kept anywhere else. GoReleaser pushes the formula
+   over SSH with it. To rotate: delete the deploy key and the secret, then make a new pair the same way.
 3. Check the latest Release dry run on `main` is green and its formula looks right.
 4. `git tag v0.1.0 && git push origin v0.1.0` (as `shivamdevs`).
 
