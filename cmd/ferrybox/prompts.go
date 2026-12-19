@@ -72,9 +72,7 @@ func runPrompts(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "When an ssh that "+prog+" serve runs (a forward, an install...) asks for a password,")
 		fmt.Fprintln(stderr, "a passphrase or whether to trust a new host key, ferrybox holds it, shows a")
 		fmt.Fprintln(stderr, "notification and waits for an answer here (or from the dashboard).")
-		for _, c := range promptsCommands {
-			fmt.Fprintf(stderr, "  %-8s %s\n", c.name, c.summary)
-		}
+		writeCommands(stderr, promptsCommands)
 	}
 	promptsWorkspace = ""
 	if code, ok := parse(fs, args); !ok {

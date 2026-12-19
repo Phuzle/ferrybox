@@ -6,3 +6,5 @@ dist
 /web/dist/*
 !/web/dist/README.md
 /ferrybox
+# Made by the GoReleaser before hook (ferrybox completion bash|zsh|fish).
+/completions/

@@ -10,7 +10,7 @@
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-0d9488)](LICENSE)
 [![Go](https://img.shields.io/github/go-mod/go-version/Phuzle/ferrybox?color=0d9488)](go.mod)
 ![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Linux-71717a)
-![Status](https://img.shields.io/badge/status-pre--release-f59e0b)
+[![Release](https://img.shields.io/github/v/release/Phuzle/ferrybox?color=0d9488)](https://github.com/Phuzle/ferrybox/releases)
 
 [Install](#install) · [Quick start](#quick-start) · [Features](#features) · [How it works](#how-it-works) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
@@ -19,8 +19,9 @@
 ---
 
 > [!IMPORTANT]
-> **ferrybox is in active development and has no release yet.** Keys, SSH and the Sync store already work from
-> source, and every change is security-reviewed before it lands. Expect breaking changes until v1.0. See
+> **v0.1 is ferrybox's first release.** It covers Keys, Hosts (connecting to them), AWS sign-in and databases, the
+> dashboard and notifications. Sync works from the CLI only; Sync screens, server setup, Clusters and the menu bar app
+> come later. Every change is security-reviewed before it lands. Expect breaking changes until v1.0. See
 > [Status](#status) for what works today.
 
 ## Why
@@ -83,7 +84,7 @@ soon, a menu bar app. Nothing it writes locks you in: plain `ssh <host>` keeps w
 ### Dashboard and CLI
 
 - One CLI, `ferrybox`, or `fbx` for short, for everything
-- A local dashboard at `ferrybox.localhost`, behind a password
+- A local dashboard at `http://127.0.0.1:7319`, behind a password
 - Runs as a background service (launchd or systemd)
 - Coming: a macOS menu bar app with **Touch ID** and **Secure Enclave** keys
 - The [`@phuzle/ferrybox`](clients/js) client for apps that push backups (not on npm yet)
@@ -96,15 +97,24 @@ soon, a menu bar app. Nothing it writes locks you in: plain `ssh <host>` keeps w
 
 ### Homebrew (macOS and Linux)
 
-> [!NOTE]
-> The formula is published with the first release. Until then, [build from source](#from-source).
-
 ```bash
 brew install phuzle/tap/ferrybox   # or: brew tap phuzle/tap && brew install ferrybox
-ferrybox setup
+ferrybox setup                     # the workspace and the background service
+ferrybox password                  # the dashboard password; then open http://127.0.0.1:7319
 ```
 
-The formula installs `ferrybox` and the short name `fbx` next to it.
+If Homebrew refuses the tap because it is not trusted (newer Homebrew versions ask before using a third-party tap),
+run `brew trust phuzle/tap` and install again.
+
+The formula installs `ferrybox`, the short name `fbx` next to it, and bash, zsh and fish completions for both names.
+
+> [!NOTE]
+> Start the service with `ferrybox setup`, not `brew services`. The formula has no `brew services` entry on purpose:
+> `ferrybox setup` installs ferrybox's own launchd agent (systemd user unit on Linux), and a second one from
+> `brew services` would run another copy of the daemon. `ferrybox setup --uninstall-service` removes it again.
+
+Release binaries are signed ad hoc until there is an Apple Developer ID, so after a `brew upgrade` macOS may ask again
+to allow ferrybox's Keychain items: choose **Always Allow**.
 
 ### Downloads
 
@@ -148,24 +158,44 @@ Keychain items and ports, apart from an installed ferrybox. That is what contrib
 The CLI also answers to **`fbx`**: `fbx ssh prod`, `fbx keys ls`, `fbx hosts`. Packages install the `fbx` link; with a
 plain binary, `ferrybox setup --link-fbx` adds it (an existing file is never replaced).
 
+### Shell completions
+
+`ferrybox completion bash|zsh|fish` prints a completion script for both `ferrybox` and `fbx`: every command and flag,
+plus your host, key, forward, tenant, AWS profile and SSO session names. Homebrew installs them for you; the release
+archives have them in `completions/`. To load one yourself:
+
+```bash
+source <(ferrybox completion bash)                                   # bash: in ~/.bashrc
+ferrybox completion zsh > "${fpath[1]}/_ferrybox"                     # zsh: then start a new shell
+ferrybox completion fish > ~/.config/fish/completions/ferrybox.fish   # fish
+```
+
 ## Quick start
 
 ```bash
-ferrybox serve                     # run the daemon (or: ferrybox setup -service-only)
-ferrybox password                  # set the dashboard password
+ferrybox setup                     # the workspace and the background service (launchd or systemd)
+ferrybox password                  # set the dashboard password, then open http://127.0.0.1:7319
 
 # Keys
 ferrybox keys new deploy           # a new Ed25519 key, kept in the Keychain
 ferrybox keys install deploy prod  # add it to prod's authorized_keys
 eval "$(ferrybox agent)"           # point this shell at the ferrybox agent
 
-# SSH
+# Hosts
 ferrybox hosts link                # add the one Include line to ~/.ssh/config (asks first, keeps a backup)
+ferrybox hosts add vps -hostname 203.0.113.10 -user deploy -key deploy   # then plain `ssh vps` works
 ferrybox hosts ls                  # every host, with its health
 ferrybox ssh prod                  # or plain: ssh prod
 ferrybox forwards add prod -L 5432:localhost:5432   # runs in the background from now on
 
-# Sync
+# AWS (drives the aws CLI; asks before changing ~/.aws/config)
+ferrybox aws sso add -name work -start-url https://work.awsapps.com/start -region eu-west-1
+ferrybox aws login work            # sign in in the browser
+ferrybox aws profiles add -session work -all   # a profile for each account and role
+ferrybox aws status                # who each profile is, and when its sign-in expires
+ferrybox aws db ls <profile>       # RDS databases; `aws db tunnel` reaches one through SSM
+
+# Sync (CLI only for now)
 ferrybox tenants add myapp         # prints the push URL and a token, once
 ferrybox snapshots ls myapp
 ferrybox restore myapp/db -to ./restored
@@ -196,19 +226,22 @@ flowchart LR
 
 ## Status
 
-| Area | Today | Next |
+| Area | v0.1 | Next |
 | --- | --- | --- |
-| Keys | Generate, import, Keychain store, agent, install and uninstall | Rotation, Secure Enclave and Touch ID (menu bar app) |
-| SSH | Config sync, hosts, groups, health, quick connect, forwards, prompts, `known_hosts`, drop | Dashboard screens |
-| Sync | Store, push API, signed receipts, retention, scrub, restore, TypeScript client | Pull over SSH, database presets, npm release |
-| Dashboard | Sign-in and Home | Keys, Hosts, Forwards and Sync screens |
-| Releases | Not yet | Homebrew tap, binaries, container image, npm |
+| Keys | Generate, import, Keychain store, agent, install and uninstall; Keys screen | Rotation, Secure Enclave and Touch ID (menu bar app) |
+| Hosts | `~/.ssh/config` read and watched; add, edit and remove ferrybox's hosts behind one `Include` line; Hosts screen. In the CLI: groups, health, quick connect, forwards, prompts, `known_hosts`, drop | Forwards and drop screens, server setup |
+| AWS | SSO sessions, sign-in, accounts and roles to profiles, whoami, expiry alerts, default profile; RDS list, SSM tunnels, IAM tokens; Sessions and Databases screens | Clusters (EKS, kubectl) |
+| Notifications | In the dashboard and as system alerts, set per kind | Menu bar app |
+| Sync | Store, push API, signed receipts, retention, scrub, restore, TypeScript client: CLI only | Sync screens, pull over SSH, database presets, npm release |
+| Dashboard | Sign-in, Home, Keys, Hosts, AWS Sessions and Databases, Settings | `ferrybox.localhost` with HTTPS |
+| Releases | v0.1.0: Homebrew tap, macOS and Linux binaries (signed ad hoc), shell completions | Developer ID signing and notarization, container image, npm |
 
 ## Documentation
 
 - [`docs/protocol.md`](docs/protocol.md): the Sync wire format, manifests, receipts and the client outbox
 - [`clients/js`](clients/js): the TypeScript client and its `ferrybox-client` CLI
 - `ferrybox <command> -h`: every command and flag
+- [`docs/release.md`](docs/release.md): how releases are built, signed and published
 - [`SECURITY.md`](SECURITY.md): how to report a vulnerability, and what ferrybox protects
 
 ## Contributing

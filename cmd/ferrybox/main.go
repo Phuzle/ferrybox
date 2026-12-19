@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"text/tabwriter"
 
 	"github.com/Phuzle/ferrybox/internal/ns"
 	"github.com/Phuzle/ferrybox/internal/setup"
@@ -58,6 +59,9 @@ var commands = []command{
 	{"prompts", "answer the password and host key questions held by the daemon", runPrompts},
 	{"password", "set the dashboard password", runPassword},
 	{"version", "print the version", runVersion},
+	// run is set in completion.go's init: the completion script is built
+	// from this table, and Go refuses an initializer that refers to itself.
+	{"completion", "print a shell completion script: bash, zsh or fish", nil},
 }
 
 // prog is the name usage, help and errors call the CLI by: the name it was
@@ -119,6 +123,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return exitOK
 	case "-v", "-version", "--version":
 		return runVersion(nil, stdout, stderr)
+	case completeCommand:
+		// Hidden: the completion scripts ask it for host, key and other names.
+		return runComplete(args[1:], stdout, stderr)
 	}
 	for _, c := range commands {
 		if c.name == name {
@@ -134,18 +141,33 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, "Usage: "+prog+" <command> [flags]")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Commands:")
-	for _, c := range commands {
-		fmt.Fprintf(w, "  %-8s  %s\n", c.name, c.summary)
-	}
+	writeCommands(w, commands)
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, `Run "`+prog+` <command> -h" for a command's flags.`)
 }
+
+// writeCommands lists cmds for help, one per line, with every summary in the
+// same column however long the longest name is.
+func writeCommands(w io.Writer, cmds []command) {
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	for _, c := range cmds {
+		fmt.Fprintf(tw, "  %s\t%s\n", c.name, c.summary)
+	}
+	tw.Flush()
+}
+
+// flagSetHook, when set, sees every flag set newFlagSet makes. The
+// completion script uses it to read each command's flags (completion.go).
+var flagSetHook func(*flag.FlagSet)
 
 // newFlagSet returns a flag set for a subcommand that writes its output to
 // stderr and returns errors instead of exiting.
 func newFlagSet(name string, stderr io.Writer) *flag.FlagSet {
 	fs := flag.NewFlagSet(prog+" "+name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	if flagSetHook != nil {
+		flagSetHook(fs)
+	}
 	return fs
 }
 

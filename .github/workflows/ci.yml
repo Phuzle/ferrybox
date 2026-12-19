@@ -50,6 +50,12 @@ jobs:
           GOOS: windows
         run: go vet ./...
 
+      # The completion tests check each script with its shell, and skip a
+      # shell that is missing; the runner has bash only.
+      - name: Install zsh and fish
+        if: matrix.os == 'ubuntu-latest'
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends zsh fish
+
       - name: go test
         run: go test -race ./...
 

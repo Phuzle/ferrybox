@@ -20,11 +20,7 @@ import (
 	syncstore "github.com/Phuzle/ferrybox/internal/sync/store"
 )
 
-var snapshotsCommands = []struct {
-	name    string
-	summary string
-	run     func(args []string, stdout, stderr io.Writer) int
-}{
+var snapshotsCommands = []command{
 	{"ls", "list jobs, or the snapshots of one job", snapshotsList},
 	{"show", "show a snapshot's receipt, sources and files", snapshotsShow},
 	{"diff", "list what changed between two snapshots", snapshotsDiff},
@@ -45,9 +41,7 @@ func runSnapshots(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(w, "A snapshot is <tenant>/<job>@<tag>; <tenant>/<job> alone means its latest.")
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "Commands:")
-		for _, c := range snapshotsCommands {
-			fmt.Fprintf(w, "  %-6s  %s\n", c.name, c.summary)
-		}
+		writeCommands(w, snapshotsCommands)
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "To restore one, see "+prog+" restore -h.")
 	}

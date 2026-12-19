@@ -16,11 +16,7 @@ import (
 	syncstore "github.com/Phuzle/ferrybox/internal/sync/store"
 )
 
-var tenantsCommands = []struct {
-	name    string
-	summary string
-	run     func(args []string, stdout, stderr io.Writer) int
-}{
+var tenantsCommands = []command{
 	{"add", "add a tenant (an app that pushes backups) and show its token once", tenantsAdd},
 	{"ls", "list tenants and what they store", tenantsList},
 	{"token", "make a new token for a tenant; the old one stops working", tenantsToken},
@@ -39,9 +35,7 @@ func runTenants(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(w, "Usage: "+prog+" tenants [-workspace dir] <command> [flags]")
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "Commands:")
-		for _, c := range tenantsCommands {
-			fmt.Fprintf(w, "  %-7s  %s\n", c.name, c.summary)
-		}
+		writeCommands(w, tenantsCommands)
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "  -workspace dir  the workspace (default $"+daemon.WorkspaceEnv+", else "+daemon.DefaultWorkspace+")")
 	}
