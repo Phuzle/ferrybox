@@ -118,7 +118,6 @@ export function App() {
   }
   return (
     <NotificationsProvider onEvent={showToast}>
-      <Toaster position="bottom-right" />
       <Dashboard
         onSignOut={() => {
           api
@@ -172,6 +171,15 @@ function Dashboard({ onSignOut }: { onSignOut: () => void }) {
   }, [page])
 
   return (
+    <>
+    {/* The bell's sheet opens on the right with its buttons at the bottom:
+        while it is open, toasts go bottom left (on a phone, where they are
+        full width, above the buttons). Outside the sidebar's wrapper, so
+        they stay above the sheet's overlay. */}
+    <Toaster
+      position={bellOpen ? "bottom-left" : "bottom-right"}
+      mobileOffset={bellOpen ? { bottom: 80 } : undefined}
+    />
     <SidebarProvider>
       <AppSidebar
         current={page?.path ?? ""}
@@ -239,6 +247,7 @@ function Dashboard({ onSignOut }: { onSignOut: () => void }) {
         </div>
       </SidebarInset>
     </SidebarProvider>
+    </>
   )
 }
 
