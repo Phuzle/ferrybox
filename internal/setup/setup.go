@@ -94,17 +94,30 @@ type State struct {
 	Detail string `json:"detail,omitempty"`
 	// Workspace is the workspace the installed file runs.
 	Workspace string `json:"workspace,omitempty"`
+	// Binary is the executable the installed file runs.
+	Binary string `json:"binary,omitempty"`
 }
 
-// Summary is one line for ferrybox status.
-func (st State) Summary() string {
+// Summary is one line for ferrybox status, with what to run when something
+// is missing.
+func (st State) Summary() string { return st.SummaryWith("ferrybox setup --service-only") }
+
+// SummaryWith is Summary with fix as the command to run; an empty fix leaves
+// the hint out (doctor prints its own).
+func (st State) SummaryWith(fix string) string {
+	hint := func(prefix string) string {
+		if fix == "" {
+			return ""
+		}
+		return prefix + "run: " + fix
+	}
 	switch {
 	case !st.Installed && !st.Loaded:
-		return "not installed (run: ferrybox setup --service-only)"
+		return "not installed" + paren(hint(""))
 	case !st.Installed:
-		return "loaded but its file is gone (run: ferrybox setup --service-only)"
+		return "loaded but its file is gone" + paren(hint(""))
 	case !st.Loaded:
-		return "installed, not loaded (run: ferrybox setup --service-only)"
+		return "installed, not loaded" + paren(hint(""))
 	}
 	s := "loaded, "
 	if st.Running {
@@ -119,9 +132,16 @@ func (st State) Summary() string {
 		}
 	}
 	if !st.UpToDate {
-		s += "; file out of date (run: ferrybox setup --service-only)"
+		s += "; file out of date" + paren(hint(""))
 	}
 	return s
+}
+
+func paren(s string) string {
+	if s == "" {
+		return ""
+	}
+	return " (" + s + ")"
 }
 
 // Step is one service-manager command.
@@ -161,6 +181,8 @@ type backend interface {
 	status(ctx context.Context, s Spec, r Runner) (State, error)
 	// workspace reads the workspace back from an installed service file.
 	workspace(file []byte) string
+	// binary reads the executable back from an installed service file.
+	binary(file []byte) string
 }
 
 // Service is ferrybox serve as a background service of this OS.
@@ -248,6 +270,7 @@ func (s *Service) fileState(st *State) error {
 	st.Installed = true
 	st.UpToDate = bytes.Equal(got, s.Render())
 	st.Workspace = s.b.workspace(got)
+	st.Binary = s.b.binary(got)
 	return nil
 }
 
@@ -331,51 +354,28 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 	return os.Rename(tmp.Name(), path)
 }
 
-// StableBinary picks the path the service should run. A Homebrew install
-// resolves to a versioned Cellar path that disappears on upgrade, so it is
-// mapped to the prefix's bin/ link when that exists. A binary from go run or
-// go test (in the build cache) is refused.
-func StableBinary(path string, exists func(string) bool) (string, error) {
-	if !filepath.IsAbs(path) {
-		return "", fmt.Errorf("setup: binary path %q is not absolute", path)
-	}
-	if strings.Contains(path, string(filepath.Separator)+"go-build") {
-		return "", fmt.Errorf("setup: %s is a temporary go run binary; install ferrybox first (or pass -binary)", path)
-	}
-	return homebrewLink(path, exists), nil
-}
-
-// homebrewLink maps a binary in a versioned Homebrew Cellar folder to the
-// prefix's bin/ link, when that exists.
-func homebrewLink(path string, exists func(string) bool) string {
-	if i := strings.Index(path, "/Cellar/ferrybox/"); i >= 0 {
-		link := filepath.Join(path[:i], "bin", filepath.Base(path))
-		if exists(link) {
-			return link
-		}
-	}
-	return path
-}
-
 // Self is the path ferrybox runs itself by: in a service unit, as ssh's
 // askpass helper, in a terminal window it opens. It is this executable with
 // symlinks resolved, so a short-name link such as fbx is never what gets
-// written down (the link may go, or point elsewhere), then mapped off a
-// versioned Homebrew path like StableBinary.
+// written down (the link may go, or point elsewhere), then mapped to
+// Homebrew's opt path like StableBinary.
 func Self() (string, error) {
 	exe, err := executable()
 	if err != nil {
 		return "", err
 	}
-	return selfPath(exe, filepath.EvalSymlinks, func(p string) bool { _, err := os.Stat(p); return err == nil }), nil
+	return selfPath(exe, OSPaths), nil
 }
 
 // executable is os.Executable; tests replace it.
 var executable = os.Executable
 
-func selfPath(exe string, eval func(string) (string, error), exists func(string) bool) string {
-	if real, err := eval(exe); err == nil {
+func selfPath(exe string, p Paths) string {
+	if real, err := p.Eval(exe); err == nil {
 		exe = real
 	}
-	return homebrewLink(exe, exists)
+	if opt, ok := HomebrewOpt(exe, p); ok {
+		return opt
+	}
+	return exe
 }

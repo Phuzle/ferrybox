@@ -75,6 +75,30 @@ survives moving the folder. It never replaces an existing file and does nothing 
 the folder is not writable, it prints the `ln -s` command instead. `ferrybox setup --service-only` prints a one-line
 tip about it when no `fbx` is found.
 
+## The background service under Homebrew
+
+`ferrybox setup` (the same as `ferrybox setup --service-only` until the rest of setup exists) writes the launchd agent
+or systemd unit. For a Homebrew install it always writes the prefix's opt path, `<prefix>/opt/ferrybox/bin/ferrybox`
+(`/opt/homebrew/opt/...` on Apple Silicon, `/usr/local/opt/...` on Intel), never `bin/ferrybox` or a versioned
+`Cellar/ferrybox/<version>` path: Homebrew moves the opt link to each new version, so the service survives
+`brew upgrade` and `brew cleanup`. Any path that resolves into `Cellar/ferrybox/<version>` is mapped to it
+(`setup.HomebrewOpt`); `-binary` paths too, with a line saying so. `ferrybox doctor` flags a service file whose binary
+no longer exists, or that is a Homebrew path other than the opt path.
+
+Before writing the file, setup checks that no other user can swap the binary (`setup.CheckBinary`). It follows every
+symlink and checks the binary and every folder that decides what the path opens, up to `/`: the folders holding the
+links as well as their targets.
+
+- Everything must belong to you or root, and nothing may be writable by everyone. There is no way around these.
+- A group-writable folder is refused, naming the folder, `chmod g-w` and `--allow-group-writable`. That flag accepts
+  group-writable folders (and a group-writable binary) with a warning per folder.
+- Except on macOS, for a folder you own whose group is `admin`: Homebrew creates `bin`, `opt` and `Cellar` as
+  `drwxrwxr-x <you>:admin`, and an admin can use sudo anyway. Setup accepts those without the flag and prints one note
+  naming them. On Linux the same folders need the flag.
+
+`ferrybox doctor` runs the same check (it only reads), so the setup command it suggests is one that works: with
+`--allow-group-writable` when only that gets past the check, and after the folder fix when nothing does.
+
 ## Before the first release, check
 
 - `fbx version` and `ferrybox version` print the same build.

@@ -6,7 +6,7 @@
 	<string>dev.phuzle.ferrybox</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>/opt/homebrew/bin/ferrybox</string>
+		<string>/opt/homebrew/opt/ferrybox/bin/ferrybox</string>
 		<string>serve</string>
 		<string>-workspace</string>
 		<string>/Users/sam/ferrybox</string>
