@@ -28,6 +28,7 @@ import {
   type NotifyPref,
   type Status,
 } from "@/lib/api"
+import { sentence } from "@/lib/format"
 import type { Poll } from "@/lib/use-poll"
 
 // What each kind is, in the order the daemon lists them.
@@ -128,8 +129,8 @@ function NotificationsCard() {
         {error && (
           <Alert variant="destructive">
             <CircleXIcon />
-            <AlertTitle>Settings not saved</AlertTitle>
-            <AlertDescription>{error}</AlertDescription>
+            <AlertTitle>{prefs ? "Settings not saved" : "Could not read the settings"}</AlertTitle>
+            <AlertDescription>{sentence(error)}</AlertDescription>
           </Alert>
         )}
         {!prefs ? (

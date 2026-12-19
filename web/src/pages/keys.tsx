@@ -1011,7 +1011,11 @@ export function KeysPage({ hosts }: { hosts: Poll<HostsResponse> }) {
 
           {!list.data ? (
             list.error ? (
-              <p className="text-sm text-muted-foreground">{list.error.message}</p>
+              <Alert variant="destructive">
+                <TriangleAlertIcon />
+                <AlertTitle>Could not read your keys</AlertTitle>
+                <AlertDescription>{sentence(list.error.message)}</AlertDescription>
+              </Alert>
             ) : (
               <div className="flex flex-col gap-2">
                 <Skeleton className="h-9 w-full" />

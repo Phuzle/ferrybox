@@ -45,7 +45,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import type { Notification, Severity } from "@/lib/api"
-import { timeAgo } from "@/lib/format"
+import { sentence, timeAgo } from "@/lib/format"
 import { useNotifications } from "@/lib/notifications"
 import { navigate } from "@/lib/router"
 import { cn } from "@/lib/utils"
@@ -177,7 +177,7 @@ export function NotificationBell({
                   <CircleAlertIcon />
                 </EmptyMedia>
                 <EmptyTitle>Notifications did not load</EmptyTitle>
-                <EmptyDescription>{error.message}</EmptyDescription>
+                <EmptyDescription>{sentence(error.message)}</EmptyDescription>
               </EmptyHeader>
             </Empty>
           ) : items.length === 0 ? (

@@ -71,7 +71,7 @@ import {
   type AWSStatus,
   type HealthState,
 } from "@/lib/api"
-import { countdown, plural } from "@/lib/format"
+import { countdown, plural, sentence } from "@/lib/format"
 import { useNotifications } from "@/lib/notifications"
 import { usePoll } from "@/lib/use-poll"
 
@@ -178,7 +178,7 @@ export function AWSSessionsPage() {
         <Alert variant="destructive">
           <CircleXIcon />
           <AlertTitle>Could not read the AWS state</AlertTitle>
-          <AlertDescription>{(status.error ?? sso.error)?.message}</AlertDescription>
+          <AlertDescription>{sentence((status.error ?? sso.error)?.message ?? "")}</AlertDescription>
         </Alert>
       )}
 
@@ -187,10 +187,14 @@ export function AWSSessionsPage() {
       <section className="flex flex-col gap-3">
         <h2 className="text-sm font-medium text-muted-foreground">SSO sessions</h2>
         {!sso.data ? (
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            <Skeleton className="h-40" />
-            <Skeleton className="h-40" />
-          </div>
+          sso.error ? (
+            <p className="text-sm text-muted-foreground">Not known until the AWS config is read.</p>
+          ) : (
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+              <Skeleton className="h-40" />
+              <Skeleton className="h-40" />
+            </div>
+          )
         ) : sessions.length === 0 ? (
           <Empty className="border border-dashed">
             <EmptyHeader>
@@ -236,6 +240,7 @@ export function AWSSessionsPage() {
 
       <ProfilesTable
         status={status.data}
+        failed={!!status.error}
         now={now}
         warnMs={warnMs}
         refreshing={refreshing}
@@ -469,6 +474,7 @@ function Countdown({ iso, now, warnMs }: { iso?: string; now: number; warnMs: nu
 
 function ProfilesTable({
   status,
+  failed,
   now,
   warnMs,
   refreshing,
@@ -476,6 +482,7 @@ function ProfilesTable({
   onChanged,
 }: {
   status?: AWSStatus
+  failed: boolean
   now: number
   warnMs: number
   refreshing: string | null
@@ -508,7 +515,11 @@ function ProfilesTable({
         )}
       </div>
       {!status ? (
-        <Skeleton className="h-32" />
+        failed ? (
+          <p className="text-sm text-muted-foreground">Not known until the AWS config is read.</p>
+        ) : (
+          <Skeleton className="h-32" />
+        )
       ) : status.profiles.length === 0 ? (
         <p className="text-sm text-muted-foreground">
           No profiles in ~/.aws/config. Add an SSO session, then pick its accounts and roles.
@@ -981,7 +992,7 @@ function PickRoles({ session, onDone, onSignIn }: { session: string; onDone: () 
         <Alert variant="destructive">
           <CircleXIcon />
           <AlertTitle>{signedOut ? "Sign in to AWS" : "Could not list the accounts"}</AlertTitle>
-          <AlertDescription>{error.message}</AlertDescription>
+          <AlertDescription>{sentence(error.message)}</AlertDescription>
         </Alert>
         <DialogFooter>
           <Button variant="outline" onClick={onDone}>

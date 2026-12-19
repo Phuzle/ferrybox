@@ -570,7 +570,11 @@ export function HostsPage({ hosts }: { hosts: Poll<HostsResponse> }) {
 
           {!hosts.data ? (
             hosts.error ? (
-              <p className="text-sm text-muted-foreground">{hosts.error.message}</p>
+              <Alert variant="destructive">
+                <TriangleAlertIcon />
+                <AlertTitle>Could not read your hosts</AlertTitle>
+                <AlertDescription>{sentence(hosts.error.message)}</AlertDescription>
+              </Alert>
             ) : (
               <div className="flex flex-col gap-2">
                 <Skeleton className="h-9 w-full" />

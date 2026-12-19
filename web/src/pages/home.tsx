@@ -51,7 +51,7 @@ import {
   type HostsResponse,
   type KeysResponse,
 } from "@/lib/api"
-import { countdown, greeting, plural, timeAgo } from "@/lib/format"
+import { countdown, greeting, plural, sentence, timeAgo } from "@/lib/format"
 import type { Need } from "@/lib/needs"
 import { useNotifications } from "@/lib/notifications"
 import { Link } from "@/lib/router"
@@ -135,7 +135,7 @@ function SSHCard({ hosts }: { hosts: Poll<HostsResponse> }) {
     return (
       <AreaCard icon={TerminalIcon} title="SSH" href="/ssh/hosts">
         {hosts.error ? (
-          <p className="text-sm text-muted-foreground">{hosts.error.message}</p>
+          <p className="text-sm text-muted-foreground">{sentence(hosts.error.message)}</p>
         ) : (
           <>
             <Skeleton className="h-8 w-32" />
@@ -189,7 +189,7 @@ function SSHCard({ hosts }: { hosts: Poll<HostsResponse> }) {
 
 function CardLoading<T>({ poll }: { poll: Poll<T> }) {
   return poll.error ? (
-    <p className="text-sm text-muted-foreground">{poll.error.message}</p>
+    <p className="text-sm text-muted-foreground">{sentence(poll.error.message)}</p>
   ) : (
     <>
       <Skeleton className="h-8 w-32" />
@@ -331,7 +331,7 @@ function AlertsCard({ onOpen }: { onOpen: () => void }) {
       <CardContent className="flex flex-col gap-3">
         {!list ? (
           error ? (
-            <p className="text-sm text-muted-foreground">{error.message}</p>
+            <p className="text-sm text-muted-foreground">{sentence(error.message)}</p>
           ) : (
             <Skeleton className="h-8 w-32" />
           )
@@ -519,7 +519,7 @@ export function HomePage({
         <Alert variant="destructive">
           <CircleXIcon />
           <AlertTitle>Hosts are out of date</AlertTitle>
-          <AlertDescription>{hosts.error.message}</AlertDescription>
+          <AlertDescription>{sentence(hosts.error.message)}</AlertDescription>
         </Alert>
       )}
       <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
