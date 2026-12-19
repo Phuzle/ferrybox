@@ -29,3 +29,23 @@ export function sentence(s: string): string {
 export function versionLabel(v: string): string {
   return /^\d/.test(v) ? `v${v}` : v
 }
+
+// timeAgo is "just now", "5 min ago", "3 h ago" or "2 d ago".
+export function timeAgo(iso: string, now = Date.now()): string {
+  const s = (now - new Date(iso).getTime()) / 1000
+  if (s < 45) return "just now"
+  return `${formatUptime(s)} ago`
+}
+
+// countdown is how long until something expires: "2 h 5 min", "12 min",
+// "40 s", or "expired".
+export function countdown(seconds: number): string {
+  if (seconds <= 0) return "expired"
+  const s = Math.floor(seconds)
+  if (s < 60) return `${s} s`
+  const m = Math.floor(s / 60)
+  if (m < 60) return `${m} min`
+  const h = Math.floor(m / 60)
+  if (h < 48) return m % 60 ? `${h} h ${m % 60} min` : `${h} h`
+  return `${Math.floor(h / 24)} d`
+}

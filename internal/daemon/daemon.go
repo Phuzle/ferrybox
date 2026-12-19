@@ -54,6 +54,8 @@ type Daemon struct {
 	sockSrv        *http.Server
 	services       []runningService
 	routes         []api.Route
+	// terminal and holdFor are config.json's, for Status.
+	terminal, holdFor string
 
 	stdlog       *stdlogWriter
 	prevLogOut   io.Writer
@@ -124,6 +126,13 @@ func Start(ctx context.Context, opts Options) (_ *Daemon, err error) {
 		cfg.HTTPAddr = opts.HTTPAddr
 	}
 
+	d.terminal, d.holdFor = cfg.Terminal, cfg.HoldFor
+	if d.terminal == "" {
+		d.terminal = "terminal"
+	}
+	if d.holdFor == "" {
+		d.holdFor = "12h"
+	}
 	if err := d.openLog(cfg, opts.Stderr); err != nil {
 		return nil, err
 	}
@@ -239,6 +248,8 @@ func (d *Daemon) Status(ctx context.Context) (api.Status, error) {
 		Socket:        d.ws.SocketPath(),
 		HTTPAddr:      d.HTTPAddr(),
 		Schema:        schema,
+		Terminal:      d.terminal,
+		HoldFor:       d.holdFor,
 	}, nil
 }
 

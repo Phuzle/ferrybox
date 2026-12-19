@@ -21,6 +21,10 @@ type Status struct {
 	HTTPAddr      string    `json:"http_addr"`
 	// Schema is the applied migration version of each database domain.
 	Schema map[string]int `json:"schema"`
+	// Terminal and HoldFor are config.json's settings of those names (the
+	// dashboard's Settings show them).
+	Terminal string `json:"terminal"`
+	HoldFor  string `json:"hold_for"`
 }
 
 // Backend is what the API serves. The daemon implements it.

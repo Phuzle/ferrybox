@@ -1,32 +1,75 @@
+import * as React from "react"
 import {
+  BellIcon,
   ChevronRightIcon,
   CircleCheckIcon,
   CircleXIcon,
+  CloudIcon,
   KeyRoundIcon,
-  LayersIcon,
   TerminalIcon,
   TriangleAlertIcon,
   type LucideIcon,
 } from "lucide-react"
 
 import { HealthDot, healthLabel } from "@/components/health-dot"
+import { notificationTitle, severityIcon } from "@/components/notification-bell"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Item, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemSeparator, ItemTitle } from "@/components/ui/item"
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
+import {
+  Item,
+  ItemContent,
+  ItemDescription,
+  ItemGroup,
+  ItemMedia,
+  ItemSeparator,
+  ItemTitle,
+} from "@/components/ui/item"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import type { HealthState, HostStatus, HostsResponse } from "@/lib/api"
-import { greeting, plural } from "@/lib/format"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
+import {
+  api,
+  type AWSProfile,
+  type AWSStatus,
+  type HealthState,
+  type HostStatus,
+  type HostsResponse,
+  type KeysResponse,
+} from "@/lib/api"
+import { countdown, greeting, plural, timeAgo } from "@/lib/format"
 import type { Need } from "@/lib/needs"
+import { useNotifications } from "@/lib/notifications"
 import { Link } from "@/lib/router"
-import type { Poll } from "@/lib/use-poll"
+import { usePoll, type Poll } from "@/lib/use-poll"
+import { cn } from "@/lib/utils"
 
-const order: Record<HealthState, number> = { down: 0, slow: 1, unknown: 2, up: 3 }
+const order: Record<HealthState, number> = {
+  down: 0,
+  slow: 1,
+  unknown: 2,
+  up: 3,
+}
 
 function byHealth(a: HostStatus, b: HostStatus) {
-  return order[a.health.state] - order[b.health.state] || a.name.localeCompare(b.name)
+  return (
+    order[a.health.state] - order[b.health.state] ||
+    a.name.localeCompare(b.name)
+  )
 }
 
 function countStates(hosts: HostStatus[]) {
@@ -38,7 +81,8 @@ function countStates(hosts: HostStatus[]) {
 function healthText(h: HostStatus) {
   const s = h.health
   if (s.via) return `through ${s.via}`
-  if ((s.state === "up" || s.state === "slow") && s.latency_ms !== undefined) return `${healthLabel[s.state]} · ${s.latency_ms} ms`
+  if ((s.state === "up" || s.state === "slow") && s.latency_ms !== undefined)
+    return `${healthLabel[s.state]} · ${s.latency_ms} ms`
   return healthLabel[s.state]
 }
 
@@ -97,17 +141,26 @@ function SSHCard({ hosts }: { hosts: Poll<HostsResponse> }) {
   }
   const list = hosts.data.hosts
   const n = countStates(list)
-  const lines = [...list].sort(byHealth).filter((h) => h.health.state !== "up").slice(0, 3)
+  const lines = [...list]
+    .sort(byHealth)
+    .filter((h) => h.health.state !== "up")
+    .slice(0, 3)
   return (
     <AreaCard icon={TerminalIcon} title="SSH" href="/ssh/hosts">
       <div>
         <div className="text-2xl font-semibold tracking-tight">
-          {list.length === 0 ? "No hosts yet" : `${n.up + n.slow} of ${plural(list.length, "host")} up`}
+          {list.length === 0
+            ? "No hosts yet"
+            : `${n.up + n.slow} of ${plural(list.length, "host")} up`}
         </div>
         <p className="text-sm text-muted-foreground">
           {list.length === 0
             ? "Add one with ferrybox hosts add."
-            : [n.slow && `${n.slow} slow`, n.down && `${n.down} down`, n.unknown && `${n.unknown} not checked`]
+            : [
+                n.slow && `${n.slow} slow`,
+                n.down && `${n.down} down`,
+                n.unknown && `${n.unknown} not checked`,
+              ]
                 .filter(Boolean)
                 .join(" · ") || "Every host answers."}
         </p>
@@ -128,11 +181,187 @@ function SSHCard({ hosts }: { hosts: Poll<HostsResponse> }) {
   )
 }
 
-function LaterCard({ icon, title, href, text }: { icon: LucideIcon; title: string; href: string; text: string }) {
+function CardLoading<T>({ poll }: { poll: Poll<T> }) {
+  return poll.error ? (
+    <p className="text-sm text-muted-foreground">{poll.error.message}</p>
+  ) : (
+    <>
+      <Skeleton className="h-8 w-32" />
+      <Skeleton className="h-4 w-48" />
+    </>
+  )
+}
+
+function KeysCard({ keys }: { keys: Poll<KeysResponse> }) {
+  if (!keys.data) {
+    return (
+      <AreaCard icon={KeyRoundIcon} title="Keys" href="/keys">
+        <CardLoading poll={keys} />
+      </AreaCard>
+    )
+  }
+  const list = keys.data.keys
+  const used = list.filter((k) => k.hosts.length > 0).length
+  const found = keys.data.ssh_dir.length
   return (
-    <AreaCard icon={icon} title={title} href={href}>
-      <CardDescription>{text}</CardDescription>
+    <AreaCard icon={KeyRoundIcon} title="Keys" href="/keys">
+      <div>
+        <div className="text-2xl font-semibold tracking-tight">
+          {list.length === 0 ? "No keys yet" : plural(list.length, "key")}
+        </div>
+        <p className="text-sm text-muted-foreground">
+          {list.length === 0
+            ? "Make one with ferrybox keys new."
+            : used === 0
+              ? "None installed on a server yet."
+              : `${used} installed on servers.`}
+        </p>
+      </div>
+      {found > 0 && (
+        <p className="text-sm text-muted-foreground">
+          {plural(found, "key")} in ~/.ssh {found === 1 ? "is" : "are"} not in
+          ferrybox yet.
+        </p>
+      )}
     </AreaCard>
+  )
+}
+
+// useNow ticks every second, for countdowns.
+function useNow() {
+  const [now, setNow] = React.useState(() => Date.now())
+  React.useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(id)
+  }, [])
+  return now
+}
+
+function expiresAt(p: AWSProfile): number | undefined {
+  const at = p.sign_in_expires ?? p.role_expires
+  return at ? new Date(at).getTime() : undefined
+}
+
+function AWSCard({ aws }: { aws: Poll<AWSStatus> }) {
+  const now = useNow()
+  if (!aws.data) {
+    return (
+      <AreaCard icon={CloudIcon} title="AWS" href="/aws/sessions">
+        <CardLoading poll={aws} />
+      </AreaCard>
+    )
+  }
+  const list = aws.data.profiles
+  const warn = aws.data.warn_minutes_effective * 60_000
+  const signedIn = list.filter((p) => p.healthy && !p.needs_sign_in).length
+  const timed = list
+    .map((p) => ({ p, at: expiresAt(p) }))
+    .filter((x): x is { p: AWSProfile; at: number } => x.at !== undefined)
+    .sort((a, b) => a.at - b.at)
+    .slice(0, 3)
+  return (
+    <AreaCard icon={CloudIcon} title="AWS" href="/aws/sessions">
+      <div>
+        <div className="text-2xl font-semibold tracking-tight">
+          {list.length === 0
+            ? "No profiles yet"
+            : `${signedIn} of ${plural(list.length, "profile")} signed in`}
+        </div>
+        <p className="text-sm text-muted-foreground">
+          {list.length === 0
+            ? "Add one with ferrybox aws profiles add."
+            : "Sign-ins and when they run out."}
+        </p>
+      </div>
+      {timed.length > 0 && (
+        <ul className="flex flex-col gap-1.5 text-sm">
+          {timed.map(({ p, at }) => {
+            const left = (at - now) / 1000
+            const state: HealthState =
+              left <= 0 || p.needs_sign_in
+                ? "down"
+                : at - now < warn
+                  ? "slow"
+                  : "up"
+            return (
+              <li key={p.profile} className="flex items-center gap-2">
+                <HealthDot state={state} />
+                <span className="truncate">{p.profile}</span>
+                <span className="ml-auto text-muted-foreground tabular-nums">
+                  {left <= 0 ? "expired" : countdown(left)}
+                </span>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </AreaCard>
+  )
+}
+
+function AlertsCard({ onOpen }: { onOpen: () => void }) {
+  const { list, error } = useNotifications()
+  const latest = (list?.notifications ?? []).filter((n) => !n.read).slice(0, 3)
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <span className="flex size-8 items-center justify-center rounded-md bg-accent text-primary">
+            <BellIcon className="size-4" />
+          </span>
+          Alerts
+        </CardTitle>
+        <CardAction>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Open notifications"
+            onClick={onOpen}
+          >
+            <ChevronRightIcon />
+          </Button>
+        </CardAction>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        {!list ? (
+          error ? (
+            <p className="text-sm text-muted-foreground">{error.message}</p>
+          ) : (
+            <Skeleton className="h-8 w-32" />
+          )
+        ) : (
+          <>
+            <div>
+              <div className="text-2xl font-semibold tracking-tight">
+                {list.unread === 0 ? "All read" : `${list.unread} unread`}
+              </div>
+              <p className="text-sm text-muted-foreground">
+                {list.notifications.length === 0
+                  ? "Nothing has happened yet."
+                  : plural(list.notifications.length, "open notification")}
+              </p>
+            </div>
+            {latest.length > 0 && (
+              <ul className="flex flex-col gap-1.5 text-sm">
+                {latest.map((n) => {
+                  const { icon: Icon, className } =
+                    severityIcon[n.severity] ?? severityIcon.info
+                  return (
+                    <li key={n.id} className="flex items-center gap-2">
+                      <Icon className={cn("size-4 shrink-0", className)} />
+                      <span className="truncate">{notificationTitle(n)}</span>
+                      <span className="ml-auto shrink-0 text-muted-foreground">
+                        {timeAgo(n.updatedAt)}
+                      </span>
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </>
+        )}
+      </CardContent>
+    </Card>
   )
 }
 
@@ -152,7 +381,9 @@ function NeedsCard({ needs, loading }: { needs: Need[]; loading: boolean }) {
             </ItemMedia>
             <ItemContent>
               <ItemTitle>Nothing needs you</ItemTitle>
-              <ItemDescription>Hosts answer and the SSH config reads cleanly.</ItemDescription>
+              <ItemDescription>
+                Hosts answer and the SSH config reads cleanly.
+              </ItemDescription>
             </ItemContent>
           </Item>
         ) : (
@@ -173,7 +404,9 @@ function NeedsCard({ needs, loading }: { needs: Need[]; loading: boolean }) {
                     <ItemDescription>{need.description}</ItemDescription>
                   </ItemContent>
                   {need.command && (
-                    <code className="rounded-md bg-muted px-2 py-1 font-mono text-xs">{need.command}</code>
+                    <code className="rounded-md bg-muted px-2 py-1 font-mono text-xs">
+                      {need.command}
+                    </code>
                   )}
                 </Item>
               </div>
@@ -191,7 +424,10 @@ function HostsCard({ hosts }: { hosts: Poll<HostsResponse> }) {
     <Card>
       <CardHeader>
         <CardTitle>Hosts</CardTitle>
-        <CardDescription>Checked every 5 minutes. A host behind a jump host shows the jump host.</CardDescription>
+        <CardDescription>
+          Checked every 5 minutes. A host behind a jump host shows the jump
+          host.
+        </CardDescription>
       </CardHeader>
       <CardContent>
         {!hosts.data ? (
@@ -200,7 +436,9 @@ function HostsCard({ hosts }: { hosts: Poll<HostsResponse> }) {
             <Skeleton className="h-8 w-full" />
           </div>
         ) : list.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No hosts in your SSH config yet.</p>
+          <p className="text-sm text-muted-foreground">
+            No hosts in your SSH config yet.
+          </p>
         ) : (
           <Table>
             <TableHeader>
@@ -217,13 +455,22 @@ function HostsCard({ hosts }: { hosts: Poll<HostsResponse> }) {
                   <TableCell className="font-medium">
                     <span className="flex items-center gap-2">
                       {h.name}
-                      {h.source === "ferrybox" && <Badge variant="secondary">ferrybox</Badge>}
+                      {h.source === "ferrybox" && (
+                        <Badge variant="secondary">ferrybox</Badge>
+                      )}
                     </span>
                   </TableCell>
-                  <TableCell className="font-mono text-xs text-muted-foreground">{address(h)}</TableCell>
-                  <TableCell className="text-muted-foreground">{h.group ?? ""}</TableCell>
+                  <TableCell className="font-mono text-xs text-muted-foreground">
+                    {address(h)}
+                  </TableCell>
+                  <TableCell className="text-muted-foreground">
+                    {h.group ?? ""}
+                  </TableCell>
                   <TableCell>
-                    <span className="flex items-center gap-2" title={h.health.error}>
+                    <span
+                      className="flex items-center gap-2"
+                      title={h.health.error}
+                    >
                       <HealthDot state={h.health.state} />
                       {healthText(h)}
                     </span>
@@ -238,7 +485,17 @@ function HostsCard({ hosts }: { hosts: Poll<HostsResponse> }) {
   )
 }
 
-export function HomePage({ hosts, needs }: { hosts: Poll<HostsResponse>; needs: Need[] }) {
+export function HomePage({
+  hosts,
+  needs,
+  onOpenNotifications,
+}: {
+  hosts: Poll<HostsResponse>
+  needs: Need[]
+  onOpenNotifications: () => void
+}) {
+  const keys = usePoll(api.keys, 60_000)
+  const aws = usePoll(api.awsStatus, 60_000)
   const headline = hosts.loading
     ? `${greeting()}.`
     : needs.length === 0
@@ -248,7 +505,9 @@ export function HomePage({ hosts, needs }: { hosts: Poll<HostsResponse>; needs: 
     <div className="flex flex-col gap-6">
       <header className="flex flex-col gap-1">
         <h1 className="text-3xl font-semibold tracking-tight">{headline}</h1>
-        <p className="text-muted-foreground">Keys, hosts and backups on this machine.</p>
+        <p className="text-muted-foreground">
+          Keys, hosts and AWS sessions on this machine.
+        </p>
       </header>
       {hosts.error && hosts.data && (
         <Alert variant="destructive">
@@ -257,10 +516,11 @@ export function HomePage({ hosts, needs }: { hosts: Poll<HostsResponse>; needs: 
           <AlertDescription>{hosts.error.message}</AlertDescription>
         </Alert>
       )}
-      <section className="grid gap-4 md:grid-cols-3">
-        <LaterCard icon={KeyRoundIcon} title="Keys" href="/keys" text="Key health shows here once the Keys screen is built." />
+      <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+        <KeysCard keys={keys} />
         <SSHCard hosts={hosts} />
-        <LaterCard icon={LayersIcon} title="Sync" href="/sync/tenants" text="Backup health shows here once the Sync screens are built." />
+        <AWSCard aws={aws} />
+        <AlertsCard onOpen={onOpenNotifications} />
       </section>
       <NeedsCard needs={needs} loading={hosts.loading} />
       <HostsCard hosts={hosts} />

@@ -11,6 +11,8 @@ export type Status = {
   socket: string
   http_addr: string
   schema: Record<string, number>
+  terminal: string
+  hold_for: string
 }
 
 export type HealthState = "up" | "slow" | "down" | "unknown"
@@ -56,6 +58,81 @@ export type HostsResponse = {
   config_error?: string
 }
 
+// Notifications (internal/notify).
+export type NotificationKind =
+  | "prompt.waiting"
+  | "host.down"
+  | "host.up"
+  | "forward.dropped"
+  | "forward.back"
+  | "aws.session.expiring"
+  | "aws.session.expired"
+  | "key.installed"
+  | "key.install_failed"
+
+export type Severity = "info" | "success" | "warning" | "error"
+
+export type Notification = {
+  id: number
+  kind: NotificationKind
+  severity: Severity
+  title: string
+  body?: string
+  link?: string
+  key?: string
+  count: number
+  createdAt: string
+  updatedAt: string
+  read: boolean
+  dismissed: boolean
+  alerted?: boolean
+}
+
+export type NotificationList = { notifications: Notification[]; unread: number }
+
+export type NotifyMode = "off" | "in-app" | "alert"
+
+export type NotifyPref = {
+  kind: NotificationKind
+  mode: NotifyMode
+  default: NotifyMode
+}
+
+// Keys (internal/keys): only the fields the dashboard uses so far.
+export type Key = {
+  id: string
+  name: string
+  type: string
+  fingerprint: string
+  location: string
+  hosts: string[]
+}
+
+export type KeysResponse = { keys: Key[]; ssh_dir: unknown[] }
+
+// AWS sessions (internal/cloud/aws).
+export type AWSProfile = {
+  profile: string
+  kind: string
+  sso_session?: string
+  default?: boolean
+  healthy: boolean
+  needs_sign_in?: boolean
+  error?: string
+  account?: string
+  role?: string
+  checked_at?: string
+  sign_in_expires?: string
+  sign_in_expires_in?: number
+  role_expires?: string
+  role_expires_in?: number
+}
+
+export type AWSStatus = {
+  profiles: AWSProfile[]
+  warn_minutes_effective: number
+}
+
 export type SessionInfo = {
   authenticated: boolean
   password_set: boolean
@@ -75,13 +152,18 @@ export function setSignedOutHandler(f: () => void) {
   onSignedOut = f
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function request<T>(
+  method: string,
+  path: string,
+  body?: unknown
+): Promise<T> {
   let res: Response
   try {
     res = await fetch(path, {
       method,
       credentials: "same-origin",
-      headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+      headers:
+        body === undefined ? undefined : { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     })
   } catch {
@@ -106,8 +188,28 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 
 export const api = {
   session: () => request<SessionInfo>("GET", "/v1/auth/session"),
-  login: (password: string) => request<void>("POST", "/v1/auth/login", { password }),
+  login: (password: string) =>
+    request<void>("POST", "/v1/auth/login", { password }),
   logout: () => request<void>("POST", "/v1/auth/logout"),
   status: () => request<Status>("GET", "/v1/status"),
   hosts: () => request<HostsResponse>("GET", "/v1/hosts"),
+  keys: () => request<KeysResponse>("GET", "/v1/keys"),
+  awsStatus: () => request<AWSStatus>("GET", "/v1/aws/status"),
+  notifications: () =>
+    request<NotificationList>("GET", "/v1/notifications?limit=50"),
+  readNotification: (id: number) =>
+    request<void>("POST", `/v1/notifications/${id}/read`),
+  dismissNotification: (id: number) =>
+    request<void>("POST", `/v1/notifications/${id}/dismiss`),
+  readAllNotifications: () =>
+    request<void>("POST", "/v1/notifications/read-all"),
+  dismissAllNotifications: () =>
+    request<void>("POST", "/v1/notifications/dismiss-all"),
+  notifyPrefs: () =>
+    request<{ prefs: NotifyPref[] }>("GET", "/v1/notifications/prefs"),
+  setNotifyPrefs: (modes: Partial<Record<NotificationKind, NotifyMode>>) =>
+    request<{ prefs: NotifyPref[] }>("PUT", "/v1/notifications/prefs", modes),
 }
+
+// The live stream of new and updated notifications (server-sent events).
+export const notificationStreamURL = "/v1/notifications/stream"

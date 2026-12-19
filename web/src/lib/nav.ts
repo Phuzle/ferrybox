@@ -1,11 +1,8 @@
 import {
-  ArrowDownUpIcon,
-  HistoryIcon,
+  CloudIcon,
+  DatabaseIcon,
   KeyRoundIcon,
-  LayersIcon,
   LayoutDashboardIcon,
-  NetworkIcon,
-  ServerIcon,
   SlidersHorizontalIcon,
   TerminalIcon,
   type LucideIcon,
@@ -21,27 +18,54 @@ export type Page = {
   cli?: string
 }
 
-export const homePage: Page = { title: "Home", path: "/", icon: LayoutDashboardIcon }
+export const homePage: Page = {
+  title: "Home",
+  path: "/",
+  icon: LayoutDashboardIcon,
+}
 
+// The v0.1 areas (plan 12a). Clusters (EKS) stays out until it ships.
 export const sections: { label: string; pages: Page[] }[] = [
   {
     label: "Keys",
-    pages: [{ title: "Keys", path: "/keys", icon: KeyRoundIcon, section: "Keys", cli: "ferrybox keys ls" }],
+    pages: [
+      {
+        title: "Keys",
+        path: "/keys",
+        icon: KeyRoundIcon,
+        section: "Keys",
+        cli: "ferrybox keys ls",
+      },
+    ],
   },
   {
     label: "SSH",
     pages: [
-      { title: "Hosts", path: "/ssh/hosts", icon: TerminalIcon, section: "SSH", cli: "ferrybox hosts ls" },
-      { title: "Forwards", path: "/ssh/forwards", icon: ArrowDownUpIcon, section: "SSH", cli: "ferrybox forwards ls" },
+      {
+        title: "Hosts",
+        path: "/ssh/hosts",
+        icon: TerminalIcon,
+        section: "SSH",
+        cli: "ferrybox hosts ls",
+      },
     ],
   },
   {
-    label: "Sync",
+    label: "AWS",
     pages: [
-      { title: "Connections", path: "/sync/connections", icon: NetworkIcon, section: "Sync" },
-      { title: "Tenants", path: "/sync/tenants", icon: ServerIcon, section: "Sync", cli: "ferrybox tenants ls" },
-      { title: "Snapshots", path: "/sync/snapshots", icon: LayersIcon, section: "Sync" },
-      { title: "Runs", path: "/sync/runs", icon: HistoryIcon, section: "Sync" },
+      {
+        title: "Sessions",
+        path: "/aws/sessions",
+        icon: CloudIcon,
+        section: "AWS",
+        cli: "ferrybox aws status",
+      },
+      {
+        title: "Databases",
+        path: "/aws/databases",
+        icon: DatabaseIcon,
+        section: "AWS",
+      },
     ],
   },
 ]
@@ -50,10 +74,13 @@ export const settingsPage: Page = {
   title: "Settings",
   path: "/settings",
   icon: SlidersHorizontalIcon,
-  cli: "ferrybox password",
 }
 
-export const allPages: Page[] = [homePage, ...sections.flatMap((s) => s.pages), settingsPage]
+export const allPages: Page[] = [
+  homePage,
+  ...sections.flatMap((s) => s.pages),
+  settingsPage,
+]
 
 export function pageFor(path: string): Page | undefined {
   const p = path.length > 1 ? path.replace(/\/+$/, "") : path
