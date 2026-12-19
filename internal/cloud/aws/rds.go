@@ -1,7 +1,6 @@
 package aws
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -98,30 +97,23 @@ func (a *CLI) run(ctx context.Context, profile, region string, v any, args ...st
 	if err := ValidRegion(region); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
 	args = append(args, "--profile", profile, "--output", "json", "--no-cli-pager")
 	if region != "" {
 		args = append(args, "--region", region)
 	}
-	cmd, err := a.command(ctx, args...)
-	if err != nil {
-		return err
-	}
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	name := "aws " + args[0] + " " + args[1]
-	if err := cmd.Run(); err != nil {
-		if ctx.Err() != nil {
-			return fmt.Errorf("%s: %w", name, ctx.Err())
+	stdout, stderr, err := a.runAWS(ctx, call{profile: profile, timeout: time.Minute, args: args})
+	if err != nil {
+		if ctx.Err() != nil || errNoAnswer(err) {
+			return fmt.Errorf("%s: %w", name, err)
 		}
-		msg := lastLine(stderr.String())
-		if signedOutRE.MatchString(stderr.String()) {
+		msg := lastLine(stderr)
+		if signedOutRE.MatchString(stderr) {
 			return fmt.Errorf("%s: %w: %s", name, ErrSignedOut, msg)
 		}
 		return fmt.Errorf("%s: %v: %s", name, err, msg)
 	}
-	if err := json.Unmarshal(stdout.Bytes(), v); err != nil {
+	if err := json.Unmarshal(stdout, v); err != nil {
 		return fmt.Errorf("%s: unexpected output: %v", name, err)
 	}
 	return nil
@@ -414,23 +406,17 @@ func (a *CLI) DBAuthToken(ctx context.Context, profile string, d Database, user 
 	if r := d.Region(); r != "" {
 		args = append(args, "--region", r)
 	}
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
-	cmd, err := a.command(ctx, args...)
-	if err != nil {
-		return DBToken{}, err
-	}
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	runErr := cmd.Run()
-	tok := strings.TrimSpace(stdout.String())
-	clear(stdout.Bytes())
+	// aws signs the token with the profile's credentials, which it may
+	// first fetch (and renew the SSO token for).
+	stdout, stderr, runErr := a.runAWS(ctx, call{profile: profile, timeout: time.Minute, args: args})
+	tok := strings.TrimSpace(string(stdout))
+	clear(stdout)
 	if runErr != nil {
-		msg := lastLine(stderr.String())
-		if tok != "" {
-			msg = strings.ReplaceAll(msg, tok, Hidden)
+		if ctx.Err() != nil || errNoAnswer(runErr) {
+			return DBToken{}, fmt.Errorf("aws rds generate-db-auth-token: %w", runErr)
 		}
-		if signedOutRE.MatchString(stderr.String()) {
+		msg := lastLine(stderr)
+		if signedOutRE.MatchString(stderr) {
 			return DBToken{}, fmt.Errorf("aws rds generate-db-auth-token: %w: %s", ErrSignedOut, msg)
 		}
 		return DBToken{}, fmt.Errorf("aws rds generate-db-auth-token: %v: %s", runErr, msg)

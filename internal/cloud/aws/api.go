@@ -257,7 +257,10 @@ func (w *Watcher) cli() *CLI {
 	if path == "" {
 		path = ToolPath("aws")
 	}
-	return &CLI{Paths: w.Paths, Path: path}
+	w.mu.Lock()
+	log := w.log
+	w.mu.Unlock()
+	return &CLI{Paths: w.Paths, Path: path, Log: log}
 }
 
 func (w *Watcher) handleLogin(rw http.ResponseWriter, r *http.Request) {

@@ -179,7 +179,7 @@ func (s *Sessions) cli() *CLI {
 	if path == "" {
 		path = ToolPath("aws")
 	}
-	return &CLI{Paths: s.Paths, Path: path}
+	return &CLI{Paths: s.Paths, Path: path, Log: s.log}
 }
 
 // Check modes: how fresh an identity must be.

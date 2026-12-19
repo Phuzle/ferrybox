@@ -36,26 +36,24 @@ func (i Identity) Role() string {
 // an expired or missing SSO token, or expired role credentials.
 var signedOutRE = regexp.MustCompile(`(?i)(token has expired|sso session .*(expired|invalid)|ExpiredToken|UnauthorizedException|Error loading SSO Token|aws sso login|InvalidGrantException)`)
 
+// whoamiTimeout bounds one sts get-caller-identity (after the wait for
+// its SSO session's other aws calls).
+var whoamiTimeout = 30 * time.Second
+
 // WhoAmI runs `aws sts get-caller-identity --profile profile`. An error
 // that says the sign-in is gone wraps ErrSignedOut.
 func (a *CLI) WhoAmI(ctx context.Context, profile string) (Identity, error) {
 	if err := ValidProfileName(profile); err != nil {
 		return Identity{}, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	cmd, err := a.command(ctx, "sts", "get-caller-identity", "--profile", profile, "--output", "json", "--no-cli-pager")
+	stdout, stderr, err := a.runAWS(ctx, call{profile: profile, timeout: whoamiTimeout,
+		args: []string{"sts", "get-caller-identity", "--profile", profile, "--output", "json", "--no-cli-pager"}})
 	if err != nil {
-		return Identity{}, err
-	}
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
-		if ctx.Err() != nil {
-			return Identity{}, ctx.Err()
+		if ctx.Err() != nil || errNoAnswer(err) {
+			return Identity{}, err
 		}
-		msg := lastLine(stderr.String())
-		if signedOutRE.MatchString(stderr.String()) {
+		msg := lastLine(stderr)
+		if signedOutRE.MatchString(stderr) {
 			return Identity{}, fmt.Errorf("%w: %s", ErrSignedOut, msg)
 		}
 		return Identity{}, fmt.Errorf("aws sts get-caller-identity: %v: %s", err, msg)
@@ -65,7 +63,7 @@ func (a *CLI) WhoAmI(ctx context.Context, profile string) (Identity, error) {
 		Account string `json:"Account"`
 		ARN     string `json:"Arn"`
 	}
-	if err := json.Unmarshal(stdout.Bytes(), &out); err != nil {
+	if err := json.Unmarshal(stdout, &out); err != nil {
 		return Identity{}, fmt.Errorf("aws sts get-caller-identity: unexpected output: %v", err)
 	}
 	return Identity{Account: out.Account, ARN: out.ARN, UserID: out.UserID}, nil

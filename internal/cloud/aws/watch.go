@@ -32,6 +32,7 @@ type Watcher struct {
 	logins  map[string]*loginState // sign-ins started from the API
 	// accounts shares and keeps the accounts aws lists for an SSO session.
 	accounts oneCall[[]Account]
+	log      *slog.Logger    // aws's failures; set by Start
 	ctx      context.Context // ends when the service stops
 
 	editMu sync.Mutex // one API edit at a time
@@ -62,6 +63,9 @@ func (w *Watcher) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 		w.Interval = DefaultPollInterval
 	}
 	log := h.Logger().With("service", w.Name())
+	w.mu.Lock()
+	w.log = log
+	w.mu.Unlock()
 	w.load(log)
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	w.mu.Lock()

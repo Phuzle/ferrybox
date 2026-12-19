@@ -3,6 +3,7 @@ package aws
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"sort"
 	"sync"
@@ -35,6 +36,7 @@ type Databases struct {
 	once    sync.Once
 	mu      sync.Mutex
 	answers map[string]*answer
+	log     *slog.Logger
 }
 
 // answer is one cached list, or the call that is getting it.
@@ -60,6 +62,9 @@ func (s *Databases) Start(ctx context.Context, h daemon.Host) (func(context.Cont
 		s.Paths = p
 	}
 	s.defaults()
+	s.mu.Lock()
+	s.log = h.Logger().With("service", s.Name())
+	s.mu.Unlock()
 	return func(context.Context) error { return nil }, nil
 }
 
@@ -83,7 +88,10 @@ func (s *Databases) cli() *CLI {
 	if path == "" {
 		path = ToolPath("aws")
 	}
-	return &CLI{Paths: s.Paths, Path: path}
+	s.mu.Lock()
+	log := s.log
+	s.mu.Unlock()
+	return &CLI{Paths: s.Paths, Path: path, Log: log}
 }
 
 // maxAnswers bounds the cache: any valid profile and region add an entry.

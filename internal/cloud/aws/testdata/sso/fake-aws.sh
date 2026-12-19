@@ -7,7 +7,37 @@
 # RDS, SSM and EC2 reads from testdata/rds, and makes a fake IAM token
 # (carrying $FAKE_TOKEN) for rds generate-db-auth-token. The SSO token must
 # come on stdin, never in arguments.
+#
+# With $FAKE_STATE (a folder), sts and the RDS/SSM/EC2 reads act like aws
+# renewing a shared SSO token: a call on a profile whose sso-session has
+# another call running fails as a rotated refresh token would ("overlap"
+# in the log); each call takes $FAKE_SLOW seconds and logs "peak N", the
+# calls running at its end. $FAKE_STS "hang" starts a child, writes both
+# pids to $FAKE_STATE/pids, says something on stderr and never answers.
 echo "$*" >> "$FAKE_LOG"
+
+profile_of() {
+	while [ $# -gt 0 ]; do
+		[ "$1" = --profile ] && { echo "$2"; return; }
+		shift
+	done
+}
+
+guard() {
+	[ -n "$FAKE_STATE" ] || return 0
+	sess=$(awk -v want="[profile $1]" '/^\[/ { on = ($0 == want) } on && /^sso_session/ { sub(/^[^=]*= */, ""); print; exit }' "$AWS_CONFIG_FILE")
+	touch "$FAKE_STATE/run.$$"
+	if [ -n "$sess" ] && ! mkdir "$FAKE_STATE/session.$sess" 2>/dev/null; then
+		echo "overlap $sess $1" >> "$FAKE_LOG"
+		rm -f "$FAKE_STATE/run.$$"
+		echo "Error when retrieving token from sso: Token has expired and refresh failed (InvalidGrantException: refresh token already used)" >&2
+		exit 255
+	fi
+	sleep "${FAKE_SLOW:-0.3}"
+	echo "peak $(ls "$FAKE_STATE" | grep -c '^run\.')" >> "$FAKE_LOG"
+	[ -n "$sess" ] && rmdir "$FAKE_STATE/session.$sess"
+	rm -f "$FAKE_STATE/run.$$"
+}
 for a in "$@"; do
 	case "$a" in *"$FAKE_TOKEN"*) echo "token in argv" >&2; exit 99 ;; esac
 done
@@ -49,6 +79,15 @@ case "$1 $2" in
 	fi
 	mode=ok
 	[ -n "$FAKE_STS" ] && [ -f "$FAKE_STS" ] && mode=$(cat "$FAKE_STS")
+	if [ "$mode" = hang ]; then
+		sleep 60 &
+		echo "$$ $!" > "$FAKE_STATE/pids"
+		echo "Refreshing the SSO token (accessToken=$FAKE_TOKEN)" >&2
+		echo "still waiting for portal.sso.us-east-1.amazonaws.com" >&2
+		wait
+		exit 0
+	fi
+	guard "$4"
 	case "$mode" in
 	expired)
 		echo "Error when retrieving token from sso: Token has expired and refresh failed" >&2
@@ -70,6 +109,7 @@ case "$1 $2" in
 	mode=ok
 	[ -n "$FAKE_RDS" ] && [ -f "$FAKE_RDS" ] && mode=$(cat "$FAKE_RDS")
 	case " $* " in *" --profile "*) ;; *) echo "no --profile: $*" >&2; exit 2 ;; esac
+	guard "$(profile_of "$@")"
 	if [ "$mode" = expired ]; then
 		echo "Error when retrieving token from sso: Token has expired and refresh failed" >&2
 		exit 255

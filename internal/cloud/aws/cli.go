@@ -1,12 +1,12 @@
 package aws
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"runtime"
@@ -44,6 +44,9 @@ type CLI struct {
 	Paths Paths
 	// Path is the aws binary; empty means "aws" on $PATH.
 	Path string
+	// Log gets aws's failures (stderr's end, secrets hidden); nil
+	// discards them.
+	Log *slog.Logger
 }
 
 func (a *CLI) command(ctx context.Context, args ...string) (*exec.Cmd, error) {
@@ -110,7 +113,13 @@ func (a *CLI) Accounts(ctx context.Context, session string) ([]Account, error) {
 	if !ok {
 		return nil, fmt.Errorf("no sso-session %q in %s", session, a.Paths.ConfigPath())
 	}
+	// Read while no aws ferrybox runs is renewing it.
+	unlock, err := lockSession(ctx, a.Paths.Home+"\x00"+session)
+	if err != nil {
+		return nil, err
+	}
 	tok, err := a.Paths.readToken(session)
+	unlock()
 	if err != nil {
 		return nil, err
 	}
@@ -188,22 +197,21 @@ func (a *CLI) sso(ctx context.Context, token secret, region, op string, input ma
 	if err != nil {
 		return err
 	}
-	cmd, err := a.command(ctx, "sso", op, "--region", region, "--cli-input-json", "file:///dev/stdin", "--output", "json", "--no-cli-pager")
-	if err != nil {
-		return err
-	}
-	var stdout, stderr bytes.Buffer
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(body), &stdout, &stderr
-	runErr := cmd.Run()
+	// The token is handed over, so aws renews nothing: no session lock.
+	stdout, stderr, runErr := a.runAWS(ctx, call{timeout: time.Minute, stdin: body, hide: []string{string(token)},
+		args: []string{"sso", op, "--region", region, "--cli-input-json", "file:///dev/stdin", "--output", "json", "--no-cli-pager"}})
 	clear(body)
 	if runErr != nil {
-		msg := strings.TrimSpace(strings.ReplaceAll(stderr.String(), string(token), Hidden))
+		if ctx.Err() != nil || errNoAnswer(runErr) {
+			return fmt.Errorf("aws sso %s: %w", op, runErr)
+		}
+		msg := strings.TrimSpace(stderr)
 		if strings.Contains(msg, "UnauthorizedException") || strings.Contains(msg, "ExpiredToken") {
 			return fmt.Errorf("aws sso %s: %w: %s", op, ErrSignedOut, msg)
 		}
 		return fmt.Errorf("aws sso %s: %v: %s", op, runErr, msg)
 	}
-	if err := json.Unmarshal(stdout.Bytes(), v); err != nil {
+	if err := json.Unmarshal(stdout, v); err != nil {
 		return fmt.Errorf("aws sso %s: unexpected output: %v", op, err)
 	}
 	return nil
