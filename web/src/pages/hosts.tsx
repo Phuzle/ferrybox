@@ -47,7 +47,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { api, type Confirm, type HostStatus, type HostsResponse, type Key, type KeysResponse } from "@/lib/api"
+import { api, ApiError, type Confirm, type HostStatus, type HostsResponse, type Key, type KeysResponse } from "@/lib/api"
 import { plural, sentence } from "@/lib/format"
 import { usePoll, type Poll } from "@/lib/use-poll"
 
@@ -474,7 +474,12 @@ export function HostsPage({ hosts }: { hosts: Poll<HostsResponse> }) {
     toast.error(what, { description: message(e) })
   }
 
-  const askRemove = (h: HostStatus) => {
+  // stale: a 409 for a confirmation, i.e. the target changed or the
+  // question ran out; the screen then asks once more.
+  const stale = (e: Error) => e instanceof ApiError && e.status === 409 && !("confirm" in ((e.body as object | undefined) ?? {}))
+  const again = "It changed since you were asked, or the question ran out: confirm once more. "
+
+  const askRemove = (h: HostStatus, retry = false) => {
     api.removeHost(h.name).then((r) => {
       if ("done" in r) {
         reload()
@@ -483,19 +488,22 @@ export function HostsPage({ hosts }: { hosts: Poll<HostsResponse> }) {
       const c: Confirm = r.confirm
       setPending({
         title: `Remove ${h.name}?`,
-        description: `This takes its Host block out of ~/.ssh/ferrybox/config, so ssh ${h.name} stops working. Its group and saved login go too. Your own ~/.ssh/config is not touched.`,
+        description: `${retry ? again : ""}This takes its Host block out of ~/.ssh/ferrybox/config, so ssh ${h.name} stops working. Its group and saved login go too. Your own ~/.ssh/config is not touched.`,
         action: "Remove",
         destructive: true,
         run: () =>
-          api.confirmRemoveHost(h.name, c.confirm).then(() => {
-            toast.success(`Removed ${h.name}`)
-            reload()
-          }, fail(`${h.name} was not removed`)),
+          api.confirmRemoveHost(h.name, c.confirm).then(
+            () => {
+              toast.success(`Removed ${h.name}`)
+              reload()
+            },
+            (e: Error) => (stale(e) ? askRemove(h, true) : fail(`${h.name} was not removed`)(e))
+          ),
       })
     }, fail(`${h.name} was not removed`))
   }
 
-  const askInclude = () => {
+  const askInclude = (retry = false) => {
     api.addInclude().then((r) => {
       if ("done" in r) {
         reload()
@@ -504,15 +512,18 @@ export function HostsPage({ hosts }: { hosts: Poll<HostsResponse> }) {
       const c: Confirm = r.confirm
       setPending({
         title: "Add the Include line to ~/.ssh/config?",
-        description: `ferrybox puts “${c.line ?? "Include ~/.ssh/ferrybox/config"}” at the top of ${c.file ?? "~/.ssh/config"}, after copying the file to a backup in ~/.ssh/ferrybox/backups. Nothing else in it changes.`,
+        description: `${retry ? again : ""}ferrybox puts “${c.line ?? "Include ~/.ssh/ferrybox/config"}” at the top of ${c.file ?? "~/.ssh/config"}, after copying the file to a backup in ~/.ssh/ferrybox/backups. Nothing else in it changes.`,
         action: "Back up and add",
         run: () =>
-          api.confirmAddInclude(c.confirm).then((res) => {
-            toast.success("ssh now reads ferrybox's hosts", {
-              description: res.backup ? `Backup: ${res.backup}` : "There was no ~/.ssh/config before, so no backup.",
-            })
-            reload()
-          }, fail("The Include line was not added")),
+          api.confirmAddInclude(c.confirm).then(
+            (res) => {
+              toast.success("ssh now reads ferrybox's hosts", {
+                description: res.backup ? `Backup: ${res.backup}` : "There was no ~/.ssh/config before, so no backup.",
+              })
+              reload()
+            },
+            (e: Error) => (stale(e) ? askInclude(true) : fail("The Include line was not added")(e))
+          ),
       })
     }, fail("The Include line was not added"))
   }
@@ -530,7 +541,7 @@ export function HostsPage({ hosts }: { hosts: Poll<HostsResponse> }) {
         </Button>
       </header>
 
-      {hosts.data && <IncludeBanner data={hosts.data} onAsk={askInclude} />}
+      {hosts.data && <IncludeBanner data={hosts.data} onAsk={() => askInclude()} />}
       {hosts.data && hosts.error && (
         <Alert variant="destructive">
           <TriangleAlertIcon />

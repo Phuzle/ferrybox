@@ -58,7 +58,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import type { HostsResponse } from "@/lib/api"
+import { ApiError, type HostsResponse } from "@/lib/api"
 import { plural, sentence, timeAgo } from "@/lib/format"
 import {
   keysApi,
@@ -781,9 +781,22 @@ function InstallDialog({
 
 // ---------- Remove ----------
 
-type Removal = { keys: KeyDetail[]; tokens: Record<string, string> }
+// again: the daemon refused the last confirmation (the key changed, or the
+// question ran out), so this asks once more.
+type Removal = { keys: KeyDetail[]; tokens: Record<string, string>; again?: boolean }
 
-function RemoveDialog({ removal, onClose, onRemoved }: { removal?: Removal; onClose: () => void; onRemoved: () => void }) {
+function RemoveDialog({
+  removal,
+  onClose,
+  onRemoved,
+  onStale,
+}: {
+  removal?: Removal
+  onClose: () => void
+  onRemoved: () => void
+  // onStale asks again for keys whose confirmation the daemon refused (409).
+  onStale: (ks: KeyDetail[]) => void
+}) {
   const [busy, setBusy] = React.useState(false)
   const ks = removal?.keys ?? []
   const one = ks.length === 1 ? ks[0] : undefined
@@ -794,6 +807,7 @@ function RemoveDialog({ removal, onClose, onRemoved }: { removal?: Removal; onCl
         <AlertDialogHeader>
           <AlertDialogTitle>{one ? `Remove ${one.name}?` : `Remove ${ks.length} keys?`}</AlertDialogTitle>
           <AlertDialogDescription>
+            {removal?.again && "It changed since you were asked, or the question ran out: confirm once more. "}
             {one
               ? one.location === "public-only"
                 ? "ferrybox forgets this public key."
@@ -813,14 +827,17 @@ function RemoveDialog({ removal, onClose, onRemoved }: { removal?: Removal; onCl
               setBusy(true)
               const run = async () => {
                 const failed: string[] = []
+                const stale: KeyDetail[] = []
                 for (const k of removal.keys) {
                   try {
                     await keysApi.remove(k.id, removal.tokens[k.id])
                   } catch (err) {
-                    failed.push(`${k.name}: ${message(err as Error)}`)
+                    if (err instanceof ApiError && err.status === 409) stale.push(k)
+                    else failed.push(`${k.name}: ${message(err as Error)}`)
                   }
                 }
-                const done = removal.keys.length - failed.length
+                if (stale.length) onStale(stale)
+                const done = removal.keys.length - failed.length - stale.length
                 if (done > 0) toast.success(done === 1 && one ? `Removed ${one.name}` : `Removed ${plural(done, "key")}`)
                 if (failed.length) toast.error("Some keys were not removed", { description: failed.join("; ") })
               }
@@ -928,9 +945,9 @@ export function KeysPage({ hosts }: { hosts: Poll<HostsResponse> }) {
       return n
     })
 
-  const askRemove = (ks: KeyDetail[]) => {
+  const askRemove = (ks: KeyDetail[], again = false) => {
     Promise.all(ks.map((k) => keysApi.askRemove(k.id).then((c) => [k.id, c.confirm] as const))).then(
-      (pairs) => setRemoval({ keys: ks, tokens: Object.fromEntries(pairs) }),
+      (pairs) => setRemoval({ keys: ks, tokens: Object.fromEntries(pairs), again }),
       (e: Error) => toast.error("Not removed", { description: message(e) })
     )
   }
@@ -1239,6 +1256,7 @@ export function KeysPage({ hosts }: { hosts: Poll<HostsResponse> }) {
           setSelected(new Set())
           list.refresh()
         }}
+        onStale={(ks) => askRemove(ks, true)}
       />
     </div>
   )
