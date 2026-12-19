@@ -189,12 +189,15 @@ function HostSheet({
   onOpenChange,
   editing,
   keys,
+  keysError,
   onSaved,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   editing?: HostStatus
   keys: Key[]
+  // keysError: the key list did not load, so "no keys" is not known.
+  keysError?: string
   onSaved: (name: string, linked: boolean) => void
 }) {
   const [name, setName] = React.useState(editing?.name ?? "")
@@ -341,7 +344,9 @@ function HostSheet({
                 {otherIdentity && key === "none"
                   ? `Saving with no ferrybox key removes this host's IdentityFile line (${editing.identity_files!.join(", ")}), if it is in ferrybox's file. `
                   : ""}
-                {usable.length === 0
+                {keysError
+                  ? `Your keys could not be read (${keysError}), so none are listed here.`
+                  : usable.length === 0
                   ? "No ferrybox keys yet: make one with ferrybox keys new."
                   : "With a key, ssh offers only that key, through the ferrybox agent."}
               </FieldDescription>
@@ -744,6 +749,7 @@ export function HostsPage({ hosts }: { hosts: Poll<HostsResponse> }) {
         open={sheet.open}
         editing={sheet.editing}
         keys={keys}
+        keysError={keysPoll.data ? undefined : keysPoll.error?.message}
         onOpenChange={(open) => setSheet((s) => ({ ...s, open }))}
         onSaved={(name, linked) => {
           toast.success(sheet.editing ? `Saved ${name}` : `Added ${name}`, {
