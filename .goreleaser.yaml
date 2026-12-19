@@ -20,6 +20,11 @@ before:
   hooks:
     # Fails the release if the dashboard did not make it into web/dist/app.
     - sh -c 'FERRYBOX_EXPECT_DASHBOARD=1 go test ./web'
+    # Shell completions for ferrybox and fbx, printed by the CLI itself from
+    # its own commands and flags (cmd/ferrybox/completion.go). The scripts
+    # do not depend on the namespace, so this development build's are the
+    # release's. The archives and the formula ship them.
+    - sh -c 'rm -rf completions && mkdir completions && for s in bash zsh fish; do go run ./cmd/ferrybox completion "$s" > "completions/ferrybox.$s" || exit 1; done'
 
 builds:
   - id: darwin
@@ -62,12 +67,14 @@ archives:
     ids: [darwin, linux]
     formats: [tar.gz]
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
-    # ferrybox alone (plus docs): whether a symlink survives in the archive is
-    # untested, so tarball users run `ferrybox setup --link-fbx` for fbx
-    # (docs/release.md). The Homebrew formula makes the link itself.
+    # ferrybox alone (plus docs and completions): whether a symlink survives
+    # in the archive is untested, so tarball users run
+    # `ferrybox setup --link-fbx` for fbx (docs/release.md). The Homebrew
+    # formula makes the link itself.
     files:
       - LICENSE
       - README.md
+      - completions/*
 
 checksum:
   name_template: checksums.txt
@@ -120,13 +127,26 @@ brews:
     license: AGPL-3.0-only
     # Pre-release tags do not update the tap.
     skip_upload: auto
+    # bash and fish load a completion file by the command's name, so fbx gets
+    # a link to ferrybox's; zsh reads the #compdef line, which names both.
+    # No `service do` block: `ferrybox setup` installs the service, and
+    # `brew services` would start a second copy (README, docs/release.md).
     install: |
       bin.install "ferrybox"
       bin.install_symlink "ferrybox" => "fbx"
+      bash_completion.install "completions/ferrybox.bash" => "ferrybox"
+      bash_completion.install_symlink "ferrybox" => "fbx"
+      zsh_completion.install "completions/ferrybox.zsh" => "_ferrybox"
+      fish_completion.install "completions/ferrybox.fish"
+      fish_completion.install_symlink "ferrybox.fish" => "fbx.fish"
     caveats: |
-      ferrybox is also installed as `fbx`.
-      Set up the workspace and background service with:
+      ferrybox is also installed as `fbx`, with shell completions for both.
+      Set up the workspace and background service, then the dashboard password:
         ferrybox setup
+        ferrybox password
+      The dashboard is at http://127.0.0.1:7319.
+      Use `ferrybox setup`, not `brew services`: ferrybox installs its own
+      service (launchd or systemd), and `brew services` would run a second copy.
       Release binaries are signed ad hoc (no Apple Developer ID yet), so macOS may
       ask again to allow access to ferrybox's Keychain items after an upgrade.
     test: |

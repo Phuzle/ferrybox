@@ -34,9 +34,7 @@ func runKnownHosts(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("knownhosts", stderr)
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: "+prog+" knownhosts [ls | rm | check] ...")
-		for _, c := range knownHostsCommands {
-			fmt.Fprintf(stderr, "  %-6s %s\n", c.name, c.summary)
-		}
+		writeCommands(stderr, knownHostsCommands)
 		fmt.Fprintln(stderr, "ferrybox never adds or accepts a host key; ssh asks you when it meets a new one.")
 	}
 	if code, ok := parse(fs, args); !ok {

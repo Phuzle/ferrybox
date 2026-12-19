@@ -85,9 +85,7 @@ func runKeys(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(w, "Usage: "+prog+" keys [-workspace dir] <command> [flags]")
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "Commands:")
-		for _, c := range keysCommands {
-			fmt.Fprintf(w, "  %-9s  %s\n", c.name, c.summary)
-		}
+		writeCommands(w, keysCommands)
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "  -workspace dir  the workspace (default $"+daemon.WorkspaceEnv+", else "+daemon.DefaultWorkspace+")")
 		fmt.Fprintln(w)

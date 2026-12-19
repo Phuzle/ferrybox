@@ -40,9 +40,7 @@ func runForwards(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(w, "when the network does.")
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "Commands:")
-		for _, c := range forwardsCommands {
-			fmt.Fprintf(w, "  %-4s  %s\n", c.name, c.summary)
-		}
+		writeCommands(w, forwardsCommands)
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "Examples:")
 		fmt.Fprintln(w, "  "+prog+" forwards add db -L 5432:localhost:5432   this Mac's 5432 to the server's 5432")

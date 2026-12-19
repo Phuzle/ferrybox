@@ -1,21 +1,23 @@
 # Release notes for M7
 
-Notes for packaging ferrybox. The pipeline exists (T-53) but has never published: no tags or releases until @shivam
-says so.
+Notes for packaging ferrybox. The pipeline (T-53) published v0.1.0, tagged on f241533, with its formula in
+`Phuzle/homebrew-tap`. No more tags or releases until @shivam says so.
 
 ## The pipeline
 
 - `.goreleaser.yaml`: GoReleaser v2. The workflows build the dashboard first (`bun install --frozen-lockfile`,
   `bun run --cwd web build`) in their own step, so its JavaScript tooling never sees the release tokens; GoReleaser's
   before hook runs `go test ./web` with `FERRYBOX_EXPECT_DASHBOARD=1`, so a release without the dashboard fails
-  (locally, build the dashboard before `goreleaser release --snapshot --clean`). Builds darwin
+  (locally, build the dashboard before `goreleaser release --snapshot --clean`). A second before hook writes the shell
+completions into `completions/` with `go run ./cmd/ferrybox completion bash|zsh|fish` (see
+[Shell completions](#shell-completions)). Builds darwin
   arm64/amd64 with cgo and linux amd64/arm64 without, `-trimpath`, version, commit and date set by `-ldflags -X`, and
   the namespace set to `ferrybox` (`-X github.com/Phuzle/ferrybox/internal/ns.buildDefault=ferrybox`): without it a
   build is a development build, namespace `ferrybox-dev`, with its own workspace, `~/.ssh` and `~/.aws` folders,
   Keychain service, ports and service label (CONTRIBUTING.md).
   Each darwin binary goes through `scripts/codesign.sh`: ad hoc (`codesign --sign -`), as `shivamdevs/tuck` does,
   or with hardened runtime when `DEVELOPER_ID` names an identity in a keychain. Archives are `.tar.gz` with
-  `checksums.txt` (SHA-256).
+  `checksums.txt` (SHA-256); each holds `ferrybox`, LICENSE, README.md and `completions/`.
 - `.github/workflows/release.yml`: on a pushed `v*` tag, on `macos-latest` (Apple's clang builds both darwin
   architectures; Linux cross-compiles). Actions are pinned to commit SHAs and checkout keeps no token. It refuses a
   tag that is not on `main` and stops early if the `TAP_DEPLOY_KEY` secret is missing. Then `go test ./...`, the
@@ -25,10 +27,12 @@ says so.
 - `.github/workflows/release-snapshot.yml`: the dry run, on every push to `main`, on pull requests that touch the
   release files, and by hand. `goreleaser release --snapshot --clean` publishes nothing; the job then checks the
   checksums, the architectures, the ad hoc signatures, that the darwin builds link the Security framework (cgo), runs
-  the arm64 build's `version` and checks it reports namespace `ferrybox`, and checks the formula has the `fbx` link. dist/ is kept as the `ferrybox-snapshot`
-  artifact for 7 days.
+  the arm64 build's `version` and checks it reports namespace `ferrybox`, and checks the formula has the `fbx` link. It
+  also checks that every archive has the three completion scripts, that the formula installs them for `ferrybox` and
+  `fbx` and has no `service do` block, that the bash and zsh scripts parse, and that none names `ferrybox-dev`. dist/
+  is kept as the `ferrybox-snapshot` artifact for 7 days.
 
-### Before the first tag (needs @shivam)
+### Before the first tag (needs @shivam; done for v0.1.0)
 
 1. The tap repository `Phuzle/homebrew-tap` (public, `main` branch): done.
 2. Tap access: done 2026-12-19. A deploy key titled "ferrybox release (goreleaser)" with write access on
@@ -38,7 +42,26 @@ says so.
 3. Check the latest Release dry run on `main` is green and its formula looks right.
 4. `git tag v0.1.0 && git push origin v0.1.0` (as `shivamdevs`).
 
-Notarization is not set up: it needs a Developer ID and a zip per binary for `notarytool`.
+## Developer ID signing and notarization (plan)
+
+Not set up: it needs an Apple Developer Program membership, which @shivam does not have yet. Until then darwin
+binaries are signed ad hoc. An ad hoc signature is only a hash of the binary, so it changes with every build, and the
+Keychain treats each upgrade as a new program: macOS asks again before ferrybox can read its own Keychain items. The
+README and the formula caveats say so ("choose Always Allow"). A Developer ID signature keeps the same designated
+requirement (team ID and identifier) from build to build, so that answer sticks across upgrades.
+
+When there is an account:
+
+1. Make a "Developer ID Application" certificate. Store it as a `.p12` with its password, and an App Store Connect API
+   key for `notarytool`, as Actions secrets of the release environment only (the dry run never gets them).
+2. In `release.yml`, before GoReleaser: import the `.p12` into a temporary keychain and set `DEVELOPER_ID` to its
+   identity. `scripts/codesign.sh` then signs with hardened runtime and a secure timestamp; ferrybox needs no
+   entitlements for the login Keychain or cgo.
+3. Notarize each darwin binary: `notarytool` takes a zip, not a bare binary, so zip it, `xcrun notarytool submit
+   --wait`, and fail the release on anything but Accepted. A bare binary cannot be stapled; Gatekeeper looks the
+   ticket up online the first time it runs. (GoReleaser's own `notarize` section is the other route.)
+4. Make the dry run's signature check strict for tags (`Authority=Developer ID`, `TeamIdentifier` set) while still
+   accepting ad hoc for snapshots, and drop the "asks again after an upgrade" lines from the README and caveats.
 
 ## The short name `fbx`
 
@@ -98,6 +121,37 @@ links as well as their targets.
 
 `ferrybox doctor` runs the same check (it only reads), so the setup command it suggests is one that works: with
 `--allow-group-writable` when only that gets past the check, and after the folder fix when nothing does.
+
+## Shell completions
+
+`ferrybox completion bash|zsh|fish` prints a script for both names. It is built from the CLI's own tables and flag
+sets (each command is run with `-h` while `newFlagSet` reports the flag sets it makes), so a new command or flag is in
+it without further work; `TestCompletionCoversFlagSets` fails if a subcommand with its own flag set is outside the
+tables. Names (hosts, host groups, keys, forwards, tenants, AWS profiles, SSO sessions) come from the hidden
+`ferrybox __complete <kind>`, which the script runs with the binary being completed. It only reads `~/.ssh/config`,
+`~/.aws/config` and the workspace's database (read-only, or immutable when no daemon has it open), and prints nothing
+when anything fails. The scripts never name a namespace: descriptions say `ferrybox`, and the names come from
+whichever build answers.
+
+The formula installs them:
+
+```ruby
+bash_completion.install "completions/ferrybox.bash" => "ferrybox"
+bash_completion.install_symlink "ferrybox" => "fbx"
+zsh_completion.install "completions/ferrybox.zsh" => "_ferrybox"
+fish_completion.install "completions/ferrybox.fish"
+fish_completion.install_symlink "ferrybox.fish" => "fbx.fish"
+```
+
+bash and fish look for a completion file by the command's name, hence the `fbx` links; zsh reads the `#compdef
+ferrybox fbx` line. Each script registers both names itself, and the fish one loads only once.
+
+## brew services
+
+Not supported: the formula has no `service do` block. `ferrybox setup` installs the service (launchd agent
+`dev.phuzle.ferrybox`, or the systemd user unit), knows the workspace and keeps one per user; a second LaunchAgent
+from `brew services` would start another daemon on the same workspace. The README and the caveats say to use
+`ferrybox setup`.
 
 ## Before the first release, check
 

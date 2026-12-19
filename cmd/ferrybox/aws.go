@@ -42,9 +42,7 @@ func runAWS(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(w, "Usage: "+prog+" aws <command> [flags]")
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "Commands:")
-		for _, c := range awsCommands {
-			fmt.Fprintf(w, "  %-8s  %s\n", c.name, c.summary)
-		}
+		writeCommands(w, awsCommands)
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "ferrybox drives the AWS CLI. It changes ~/.aws/config only after asking, with a")
 		fmt.Fprintln(w, "backup in ~/.aws/"+ns.Name()+"/backups.")

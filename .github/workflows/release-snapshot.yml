@@ -11,6 +11,7 @@ on:
     paths:
       - .goreleaser.yaml
       - scripts/codesign.sh
+      - cmd/ferrybox/completion*.go
       - .github/workflows/release.yml
       - .github/workflows/release-snapshot.yml
   workflow_dispatch:
@@ -114,6 +115,33 @@ jobs:
           formula=$(find . -path '*Formula/ferrybox.rb')
           cat "$formula"
           grep -q 'bin.install_symlink "ferrybox" => "fbx"' "$formula"
+
+          # Shell completions: in every archive, installed by the formula for
+          # ferrybox and fbx, valid, and the same for every namespace.
+          for archive in *.tar.gz; do
+            listing=$(tar -tzf "$archive")
+            for shell in bash zsh fish; do
+              grep -qx "completions/ferrybox.$shell" <<<"$listing" || {
+                echo "$archive has no completions/ferrybox.$shell"; exit 1
+              }
+            done
+          done
+          for line in \
+            'bash_completion.install "completions/ferrybox.bash" => "ferrybox"' \
+            'bash_completion.install_symlink "ferrybox" => "fbx"' \
+            'zsh_completion.install "completions/ferrybox.zsh" => "_ferrybox"' \
+            'fish_completion.install "completions/ferrybox.fish"' \
+            'fish_completion.install_symlink "ferrybox.fish" => "fbx.fish"'; do
+            grep -qF "$line" "$formula" || { echo "the formula has no: $line"; exit 1; }
+          done
+          if grep -q 'service do' "$formula"; then
+            echo "the formula has a service block; ferrybox setup installs the service"; exit 1
+          fi
+          bash -n ../completions/ferrybox.bash
+          zsh -n ../completions/ferrybox.zsh
+          if grep -l ferrybox-dev ../completions/*; then
+            echo "a completion script names the ferrybox-dev namespace"; exit 1
+          fi
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
