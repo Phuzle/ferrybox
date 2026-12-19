@@ -531,11 +531,11 @@ function ProfilesTable({
             <TableHeader>
               <TableRow>
                 <TableHead>Profile</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Account</TableHead>
-                <TableHead>Role</TableHead>
-                <TableHead>Sign-in</TableHead>
-                <TableHead>Role session</TableHead>
+                <TableHead className="hidden lg:table-cell">Status</TableHead>
+                <TableHead className="hidden xl:table-cell">Account</TableHead>
+                <TableHead className="hidden xl:table-cell">Role</TableHead>
+                <TableHead className="hidden lg:table-cell">Sign-in</TableHead>
+                <TableHead className="hidden lg:table-cell">Role session</TableHead>
                 <TableHead className="text-right">
                   <span className="sr-only">Actions</span>
                 </TableHead>
@@ -553,16 +553,29 @@ function ProfilesTable({
                       {p.kind}
                       {p.sso_session ? ` · ${p.sso_session}` : ""}
                     </span>
+                    {(p.account || p.role) && (
+                      <span className="block text-xs text-muted-foreground xl:hidden">
+                        {[p.account, p.role].filter(Boolean).join(" · ")}
+                      </span>
+                    )}
+                    <span className="block text-xs lg:hidden">
+                      <ProfileState p={p} />
+                    </span>
+                    {p.sign_in_expires && (
+                      <span className="block text-xs text-muted-foreground lg:hidden">
+                        sign-in <Countdown iso={p.sign_in_expires} now={now} warnMs={warnMs} />
+                      </span>
+                    )}
                   </TableCell>
-                  <TableCell>
+                  <TableCell className="hidden lg:table-cell">
                     <ProfileState p={p} />
                   </TableCell>
-                  <TableCell className="tabular-nums">{p.account ?? "-"}</TableCell>
-                  <TableCell>{p.role ?? "-"}</TableCell>
-                  <TableCell>
+                  <TableCell className="hidden tabular-nums xl:table-cell">{p.account ?? "-"}</TableCell>
+                  <TableCell className="hidden xl:table-cell">{p.role ?? "-"}</TableCell>
+                  <TableCell className="hidden lg:table-cell">
                     <Countdown iso={p.sign_in_expires} now={now} warnMs={warnMs} />
                   </TableCell>
-                  <TableCell>
+                  <TableCell className="hidden lg:table-cell">
                     <Countdown iso={p.role_expires} now={now} warnMs={warnMs} />
                   </TableCell>
                   <TableCell>

@@ -645,13 +645,13 @@ export function HostsPage({ hosts }: { hosts: Poll<HostsResponse> }) {
                   <SortHead k="name" sort={sort} onSort={onSort}>
                     Host
                   </SortHead>
-                  <SortHead k="address" sort={sort} onSort={onSort} className="hidden sm:table-cell">
+                  <SortHead k="address" sort={sort} onSort={onSort} className="hidden lg:table-cell">
                     Address
                   </SortHead>
-                  <SortHead k="user" sort={sort} onSort={onSort} className="hidden md:table-cell">
+                  <SortHead k="user" sort={sort} onSort={onSort} className="hidden lg:table-cell">
                     User
                   </SortHead>
-                  <TableHead className="hidden md:table-cell">Key</TableHead>
+                  <TableHead className="hidden lg:table-cell">Key</TableHead>
                   <TableHead className="w-0">
                     <span className="sr-only">Actions</span>
                   </TableHead>
@@ -676,11 +676,11 @@ export function HostsPage({ hosts }: { hosts: Poll<HostsResponse> }) {
                             </TooltipContent>
                           </Tooltip>
                         </span>
-                        <span className="block max-w-[55vw] truncate font-mono text-xs font-normal text-muted-foreground sm:hidden">{address(h)}</span>
+                        <span className="block max-w-[55vw] truncate font-mono text-xs font-normal text-muted-foreground lg:hidden">{address(h)}</span>
                       </TableCell>
-                      <TableCell className="hidden font-mono text-xs sm:table-cell">{address(h)}</TableCell>
-                      <TableCell className="hidden text-muted-foreground md:table-cell">{h.user}</TableCell>
-                      <TableCell className="hidden md:table-cell">
+                      <TableCell className="hidden font-mono text-xs lg:table-cell">{address(h)}</TableCell>
+                      <TableCell className="hidden text-muted-foreground lg:table-cell">{h.user}</TableCell>
+                      <TableCell className="hidden lg:table-cell">
                         {k ? (
                           <Tooltip>
                             <TooltipTrigger asChild>

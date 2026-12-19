@@ -633,11 +633,11 @@ function DatabasesCard({
             <TableHeader>
               <TableRow>
                 <TableHead>Database</TableHead>
-                <TableHead className="hidden md:table-cell">Engine</TableHead>
-                <TableHead className="hidden lg:table-cell">Endpoint</TableHead>
-                <TableHead className="hidden md:table-cell">Status</TableHead>
-                <TableHead className="hidden sm:table-cell">Tunnel</TableHead>
-                <TableHead className="hidden text-right sm:table-cell">
+                <TableHead className="hidden 2xl:table-cell">Engine</TableHead>
+                <TableHead className="hidden 2xl:table-cell">Endpoint</TableHead>
+                <TableHead className="hidden 2xl:table-cell">Status</TableHead>
+                <TableHead className="hidden lg:table-cell">Tunnel</TableHead>
+                <TableHead className="hidden text-right lg:table-cell">
                   IAM token
                 </TableHead>
               </TableRow>
@@ -694,8 +694,8 @@ function DatabaseRow({
   onForwardChanged: () => void
 }) {
   const endpoint = d.host ? `${d.host}:${d.port}` : ""
-  // The tunnel and token actions sit in their own columns, and on a phone
-  // under the database's name.
+  // The tunnel and token actions sit in their own columns, and below lg
+  // (a phone, or a tablet with the sidebar open) under the database's name.
   const tunnel = (
     <>
       {forward ? (
@@ -779,14 +779,14 @@ function DatabaseRow({
             {d.cluster ? `in cluster ${d.cluster}` : `database ${d.db_name}`}
           </div>
         )}
-        {/* On narrow screens the engine, status and endpoint columns are
-            hidden: the same facts go here. */}
-        <div className="flex items-center gap-1.5 text-xs text-muted-foreground md:hidden">
+        {/* Below 2xl the engine, status and endpoint columns are hidden (the
+            tunnel and token actions must fit): the same facts go here. */}
+        <div className="flex items-center gap-1.5 text-xs text-muted-foreground 2xl:hidden">
           <HealthDot state={dbHealth(d.status)} />
           {d.status} · {d.engine}
         </div>
         {endpoint && (
-          <div className="flex max-w-[70vw] items-center gap-1 sm:max-w-[40vw] lg:hidden">
+          <div className="flex max-w-[70vw] items-center gap-1 sm:max-w-64 2xl:hidden">
             <span
               className="truncate font-mono text-xs text-muted-foreground"
               title={endpoint}
@@ -796,18 +796,18 @@ function DatabaseRow({
             <CopyButton text={endpoint} label="Copy the endpoint" />
           </div>
         )}
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 sm:hidden">
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 lg:hidden">
           {tunnel}
           {token}
         </div>
       </TableCell>
-      <TableCell className="hidden md:table-cell">
+      <TableCell className="hidden 2xl:table-cell">
         {d.engine}
         {d.engine_version && (
           <span className="text-muted-foreground"> {d.engine_version}</span>
         )}
       </TableCell>
-      <TableCell className="hidden max-w-80 lg:table-cell">
+      <TableCell className="hidden max-w-80 2xl:table-cell">
         {endpoint ? (
           <div className="flex items-center gap-1">
             <span className="truncate font-mono text-xs" title={endpoint}>
@@ -827,14 +827,14 @@ function DatabaseRow({
           </div>
         )}
       </TableCell>
-      <TableCell className="hidden md:table-cell">
+      <TableCell className="hidden 2xl:table-cell">
         <div className="flex items-center gap-2">
           <HealthDot state={dbHealth(d.status)} />
           {d.status}
         </div>
       </TableCell>
-      <TableCell className="hidden sm:table-cell">{tunnel}</TableCell>
-      <TableCell className="hidden text-right sm:table-cell">{token}</TableCell>
+      <TableCell className="hidden lg:table-cell">{tunnel}</TableCell>
+      <TableCell className="hidden text-right lg:table-cell">{token}</TableCell>
     </TableRow>
   )
 }

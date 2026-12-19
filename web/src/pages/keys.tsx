@@ -1135,15 +1135,15 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
                   <SortHead k="name" sort={sort} onSort={onSort}>
                     Key
                   </SortHead>
-                  <SortHead k="type" sort={sort} onSort={onSort} className="hidden sm:table-cell">
+                  <SortHead k="type" sort={sort} onSort={onSort} className="hidden lg:table-cell">
                     Type
                   </SortHead>
-                  <TableHead className="hidden sm:table-cell">Where</TableHead>
+                  <TableHead className="hidden lg:table-cell">Where</TableHead>
                   <TableHead className="hidden xl:table-cell">Fingerprint</TableHead>
-                  <SortHead k="hosts" sort={sort} onSort={onSort} className="hidden md:table-cell">
+                  <SortHead k="hosts" sort={sort} onSort={onSort} className="hidden lg:table-cell">
                     Used on
                   </SortHead>
-                  <SortHead k="age" sort={sort} onSort={onSort} className="hidden md:table-cell">
+                  <SortHead k="age" sort={sort} onSort={onSort} className="hidden lg:table-cell">
                     Age
                   </SortHead>
                   <TableHead className="w-0">
@@ -1159,7 +1159,7 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
                     </TableCell>
                     <TableCell className="font-medium">
                       <span className="flex items-center gap-2">
-                        <span className="max-w-[40vw] truncate sm:max-w-none">{r.name}</span>
+                        <span className="max-w-[40vw] truncate lg:max-w-none">{r.name}</span>
                         {r.kind === "key" && r.key.encrypted && (
                           <Tooltip>
                             <TooltipTrigger asChild>
@@ -1169,12 +1169,12 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
                           </Tooltip>
                         )}
                       </span>
-                      <span className="text-xs font-normal text-muted-foreground sm:hidden">
+                      <span className="text-xs font-normal text-muted-foreground lg:hidden">
                         {typeText(r.type, r.bits)} · {whereLabel[r.where]}
                       </span>
                     </TableCell>
-                    <TableCell className="hidden text-muted-foreground sm:table-cell">{typeText(r.type, r.bits)}</TableCell>
-                    <TableCell className="hidden sm:table-cell">
+                    <TableCell className="hidden text-muted-foreground lg:table-cell">{typeText(r.type, r.bits)}</TableCell>
+                    <TableCell className="hidden lg:table-cell">
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <Badge variant={r.kind === "found" ? "secondary" : "default"}>{whereLabel[r.where]}</Badge>
@@ -1193,7 +1193,7 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
                         <TooltipContent className="font-mono">{r.fingerprint}</TooltipContent>
                       </Tooltip>
                     </TableCell>
-                    <TableCell className="hidden md:table-cell">
+                    <TableCell className="hidden lg:table-cell">
                       {r.hosts.length === 0 ? (
                         <span className="text-muted-foreground">{r.kind === "found" ? "–" : "no hosts"}</span>
                       ) : (
@@ -1205,7 +1205,7 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
                         </Tooltip>
                       )}
                     </TableCell>
-                    <TableCell className="hidden text-muted-foreground md:table-cell">
+                    <TableCell className="hidden text-muted-foreground lg:table-cell">
                       {r.created ? (
                         <Tooltip>
                           <TooltipTrigger asChild>

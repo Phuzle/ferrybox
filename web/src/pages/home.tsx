@@ -494,8 +494,8 @@ function HostsCard({ hosts }: { hosts: Poll<HostsResponse> }) {
             <TableHeader>
               <TableRow>
                 <TableHead>Host</TableHead>
-                <TableHead className="hidden sm:table-cell">Address</TableHead>
-                <TableHead className="hidden md:table-cell">Group</TableHead>
+                <TableHead className="hidden lg:table-cell">Address</TableHead>
+                <TableHead className="hidden xl:table-cell">Group</TableHead>
                 <TableHead>Status</TableHead>
               </TableRow>
             </TableHeader>
@@ -510,10 +510,10 @@ function HostsCard({ hosts }: { hosts: Poll<HostsResponse> }) {
                       )}
                     </span>
                   </TableCell>
-                  <TableCell className="hidden font-mono text-xs text-muted-foreground sm:table-cell">
+                  <TableCell className="hidden font-mono text-xs text-muted-foreground lg:table-cell">
                     {address(h)}
                   </TableCell>
-                  <TableCell className="hidden text-muted-foreground md:table-cell">
+                  <TableCell className="hidden text-muted-foreground xl:table-cell">
                     {h.group ?? ""}
                   </TableCell>
                   <TableCell>
