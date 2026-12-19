@@ -75,7 +75,11 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	// create its folder.
 	switch backend := os.Getenv(keys.SecretStoreEnv); {
 	case (backend == "" || backend == "keychain") && store.KeychainBuilt():
-		add("ok", "secret store: macOS Keychain", "")
+		if err := store.CheckHome(); err != nil {
+			add("fail", err.Error(), "")
+		} else {
+			add("ok", "secret store: macOS Keychain", "")
+		}
 	case backend == "keychain":
 		add("fail", "secret store: "+keys.SecretStoreEnv+"=keychain, but this build has no Keychain", "install a release build of ferrybox")
 	case backend == "" && runtime.GOOS == "darwin":

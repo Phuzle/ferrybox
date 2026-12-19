@@ -234,12 +234,26 @@ func TestOpen(t *testing.T) {
 	if _, err := store.Open(store.Options{Backend: "vault"}); err == nil {
 		t.Error("Open accepted an unknown backend")
 	}
-	def, err := store.Open(store.Options{Dir: dir, Service: store.Service + ".test.open"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := map[bool]string{true: "keychain", false: "file"}[runtime.GOOS == "darwin"]; def.Backend() != want {
-		t.Errorf("default backend %q, want %q", def.Backend(), want)
+	if runtime.GOOS == "darwin" {
+		// The default is the Keychain, which a test must not open: with a
+		// HOME that is not the user's own, Open refuses before reaching it.
+		t.Setenv("HOME", t.TempDir())
+		_, err := store.Open(store.Options{Dir: dir, Service: store.Service + ".test.open"})
+		want := store.ErrNotYourHome
+		if !store.KeychainBuilt() {
+			want = store.ErrNoKeychain
+		}
+		if !errors.Is(err, want) {
+			t.Errorf("default on macOS with a temp HOME: %v, want %v", err, want)
+		}
+	} else {
+		def, err := store.Open(store.Options{Dir: dir, Service: store.Service + ".test.open"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if def.Backend() != "file" {
+			t.Errorf("default backend %q, want file", def.Backend())
+		}
 	}
 	if runtime.GOOS != "darwin" {
 		if _, err := store.Open(store.Options{Backend: "keychain"}); !errors.Is(err, store.ErrUnavailable) {

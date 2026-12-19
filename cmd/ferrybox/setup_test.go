@@ -11,6 +11,8 @@ import (
 
 	"github.com/Phuzle/ferrybox/internal/api"
 	"github.com/Phuzle/ferrybox/internal/daemon"
+	"github.com/Phuzle/ferrybox/internal/keys"
+	"github.com/Phuzle/ferrybox/internal/keys/store"
 	"github.com/Phuzle/ferrybox/internal/setup"
 )
 
@@ -200,10 +202,16 @@ func TestDoctor(t *testing.T) {
 	dir := shortTempDir(t)
 
 	// Nothing running, nothing installed.
+	t.Setenv(keys.SecretStoreEnv, "")
 	code, out, _ := runCLI("doctor", "-workspace", dir)
 	if code != exitError || !strings.Contains(out, "fail  daemon is not running") || !strings.Contains(out, "fail  launchd service dev.phuzle.ferrybox: not installed") {
 		t.Errorf("empty: code %d\n%s", code, out)
 	}
+	// HOME is a temp folder (TestMain), so on macOS the Keychain is refused.
+	if store.KeychainBuilt() && !strings.Contains(out, "fail  secret store: HOME is not your home folder") {
+		t.Errorf("temp HOME with the Keychain: doctor does not say so\n%s", out)
+	}
+	t.Setenv(keys.SecretStoreEnv, "file")
 
 	// Running by hand, no service: works, with a warning.
 	d, err := daemon.Start(context.Background(), daemon.Options{Workspace: daemon.Workspace{Dir: dir}, HTTPAddr: "127.0.0.1:0", Version: version})
