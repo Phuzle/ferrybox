@@ -1,7 +1,35 @@
 # Release notes for M7
 
-Notes for packaging ferrybox when releases start (M7). Nothing here is set up yet: no tags or releases until @shivam
+Notes for packaging ferrybox. The pipeline exists (T-53) but has never published: no tags or releases until @shivam
 says so.
+
+## The pipeline
+
+- `.goreleaser.yaml`: GoReleaser v2. Before building it runs `bun install`, `bun run --cwd web build` and
+  `go test ./web` with `FERRYBOX_EXPECT_DASHBOARD=1`, so a release without the dashboard fails. Builds darwin
+  arm64/amd64 with cgo and linux amd64/arm64 without, `-trimpath`, version, commit and date set by `-ldflags -X`.
+  Each darwin binary goes through `scripts/codesign.sh`: ad hoc (`codesign --sign -`), as `shivamdevs/tuck` does,
+  or with hardened runtime when `DEVELOPER_ID` names an identity in a keychain. Archives are `.tar.gz` with
+  `checksums.txt` (SHA-256).
+- `.github/workflows/release.yml`: on a pushed `v*` tag, on `macos-latest` (Apple's clang builds both darwin
+  architectures; Linux cross-compiles). It refuses a tag that is not on `main` and stops early if the
+  `HOMEBREW_TAP_TOKEN` secret is missing. Then `go test ./...` and `goreleaser release --clean`: GitHub release with
+  the archives and checksums, then the formula pushed to `Phuzle/homebrew-tap` (`Formula/ferrybox.rb`). A
+  pre-release tag (`v0.1.0-rc.1`) makes a pre-release and leaves the tap alone.
+- `.github/workflows/release-snapshot.yml`: the dry run, on every push to `main`, on pull requests that touch the
+  release files, and by hand. `goreleaser release --snapshot --clean` publishes nothing; the job then checks the
+  checksums, the architectures, the ad hoc signatures, runs the arm64 build's `version`, and checks the formula has
+  the `fbx` link. dist/ is kept as the `ferrybox-snapshot` artifact for 7 days.
+
+### Before the first tag (needs @shivam)
+
+1. Create the tap repository `Phuzle/homebrew-tap` (public, with a `main` branch).
+2. Create a fine-grained token with contents read/write on that repository only, saved in Phuzle/ferrybox as the
+   `HOMEBREW_TAP_TOKEN` Actions secret.
+3. Check the latest Release dry run on `main` is green and its formula looks right.
+4. `git tag v0.1.0 && git push origin v0.1.0` (as `shivamdevs`).
+
+Notarization is not set up: it needs a Developer ID and a zip per binary for `notarytool`.
 
 ## The short name `fbx`
 
@@ -21,11 +49,13 @@ Each package ships the link:
   end
   ```
 
-  With GoReleaser generating the formula, this goes in the formula's `install` field. Because the link sits in the
+  GoReleaser generates the formula; this is its `install` field in `.goreleaser.yaml` (`brews`, deprecated in
+  GoReleaser 2.10+ in favour of casks, which can't make the link and don't install on Linux). Homebrew does not
+  quarantine formula downloads, so unlike the tuck cask the formula needs no `xattr` step. Because the link sits in the
   prefix's `bin/`, it follows upgrades the way `bin/ferrybox` does.
-- **GoReleaser archives** (`.tar.gz`): ship `fbx` as a relative symlink to `ferrybox` in the same folder. Check that
-  the GoReleaser version in use keeps a symlink in an archive rather than copying the file. If it can't, ship
-  `ferrybox` alone; the README already tells tarball users to run `ferrybox setup --link-fbx`.
+- **GoReleaser archives** (`.tar.gz`): ship `ferrybox` alone, with LICENSE and README. Whether GoReleaser keeps a
+  symlink in an archive rather than copying the file is untested, so the README tells tarball users to run
+  `ferrybox setup --link-fbx`.
 - **Linux packages**, if added (nfpm through GoReleaser): a `contents` entry of `type: symlink` from
   `/usr/bin/fbx` to `/usr/bin/ferrybox`.
 - **Container image**: not needed. The entrypoint is `ferrybox serve`.

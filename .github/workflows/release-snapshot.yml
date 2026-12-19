@@ -1,0 +1,84 @@
+name: Release dry run
+
+# Builds everything the Release workflow would, with
+# `goreleaser release --snapshot`: archives, checksums and the Homebrew
+# formula land in dist/ and are kept as a workflow artifact. Nothing is
+# tagged, published or pushed to the tap.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - .goreleaser.yaml
+      - scripts/codesign.sh
+      - .github/workflows/release.yml
+      - .github/workflows/release-snapshot.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-snapshot-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  snapshot:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
+      - uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --snapshot --clean
+
+      - name: Check the build
+        working-directory: dist
+        run: |
+          set -eu
+          ls -l
+          shasum -a 256 -c checksums.txt
+
+          for arch in arm64 amd64; do
+            bin=$(ls darwin_darwin_${arch}*/ferrybox)
+            lipo -archs "$bin"
+            codesign --verify --strict "$bin"
+            codesign -dv "$bin" 2>&1 | grep -E 'Signature=adhoc|Authority=Developer ID'
+          done
+          lipo -archs darwin_darwin_arm64*/ferrybox | grep -qx arm64
+          lipo -archs darwin_darwin_amd64*/ferrybox | grep -qx x86_64
+
+          for arch in amd64 arm64; do
+            file linux_linux_${arch}*/ferrybox
+          done
+          file linux_linux_amd64*/ferrybox | grep -q 'x86-64'
+          file linux_linux_arm64*/ferrybox | grep -q 'aarch64'
+
+          # The runner is Apple silicon: the arm64 build runs here.
+          ./darwin_darwin_arm64*/ferrybox version
+          ./darwin_darwin_arm64*/ferrybox version --short | grep -q snapshot
+
+          formula=$(find . -path '*Formula/ferrybox.rb')
+          cat "$formula"
+          grep -q 'bin.install_symlink "ferrybox" => "fbx"' "$formula"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ferrybox-snapshot
+          path: |
+            dist/*.tar.gz
+            dist/checksums.txt
+            dist/homebrew/
+          retention-days: 7

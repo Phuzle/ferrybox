@@ -100,16 +100,30 @@ soon, a menu bar app. Nothing it writes locks you in: plain `ssh <host>` keeps w
 > The formula is published with the first release. Until then, [build from source](#from-source).
 
 ```bash
-brew tap phuzle/tap
-brew install ferrybox
+brew install phuzle/tap/ferrybox   # or: brew tap phuzle/tap && brew install ferrybox
 ferrybox setup
 ```
 
+The formula installs `ferrybox` and the short name `fbx` next to it.
+
 ### Downloads
 
-Binaries for macOS (Apple silicon and Intel) and Linux (amd64 and arm64) will be attached to each
-[GitHub release](https://github.com/Phuzle/ferrybox/releases), with checksums. A container image will be published to
-`ghcr.io/phuzle/ferrybox`.
+Each [GitHub release](https://github.com/Phuzle/ferrybox/releases) has a `.tar.gz` for macOS (Apple silicon `arm64`,
+Intel `amd64`) and Linux (`amd64`, `arm64`), and a `checksums.txt` (SHA-256).
+
+```bash
+tar -xzf ferrybox_<version>_darwin_arm64.tar.gz
+shasum -a 256 -c checksums.txt --ignore-missing
+./ferrybox setup --link-fbx      # optional: adds fbx next to the binary
+```
+
+macOS binaries are signed ad hoc until there is an Apple Developer ID. A file downloaded with a browser carries the
+quarantine flag, and Gatekeeper refuses to run it; clear the flag once with
+`xattr -d com.apple.quarantine ./ferrybox` (Homebrew installs and `curl` downloads don't get the flag). Because an ad
+hoc signature changes with every build, macOS may ask again to allow ferrybox's Keychain items after an upgrade:
+choose **Always Allow**.
+
+A container image (`ghcr.io/phuzle/ferrybox`) comes later.
 
 ### From source
 

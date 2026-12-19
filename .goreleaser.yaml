@@ -1,0 +1,126 @@
+# GoReleaser config for ferrybox (plan 8a, 9, 12a; docs/release.md).
+#
+# Runs on a macOS runner only: the darwin builds need cgo (Keychain, peer pid),
+# and Apple's clang builds both arm64 and amd64 from one Mac. Linux builds
+# need no cgo.
+#
+#   Release:  .github/workflows/release.yml, on a pushed v* tag.
+#   Dry run:  .github/workflows/release-snapshot.yml (goreleaser release --snapshot, nothing published).
+#
+# No tags or releases until @shivam says so.
+version: 2
+
+project_name: ferrybox
+
+before:
+  hooks:
+    - bun install --frozen-lockfile
+    - bun run --cwd web build
+    # Fails the release if the dashboard did not make it into web/dist/app.
+    - sh -c 'FERRYBOX_EXPECT_DASHBOARD=1 go test ./web'
+
+builds:
+  - id: darwin
+    main: ./cmd/ferrybox
+    binary: ferrybox
+    goos: [darwin]
+    goarch: [arm64, amd64]
+    env:
+      - CGO_ENABLED=1
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Version }} -X main.commit={{ .ShortCommit }} -X main.date={{ .CommitDate }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    hooks:
+      post:
+        # Ad hoc, or Developer ID when DEVELOPER_ID is set (scripts/codesign.sh).
+        - cmd: scripts/codesign.sh "{{ .Path }}"
+          output: true
+
+  - id: linux
+    main: ./cmd/ferrybox
+    binary: ferrybox
+    goos: [linux]
+    goarch: [amd64, arm64]
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Version }} -X main.commit={{ .ShortCommit }} -X main.date={{ .CommitDate }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: ferrybox
+    ids: [darwin, linux]
+    formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    # ferrybox alone (plus docs): whether a symlink survives in the archive is
+    # untested, so tarball users run `ferrybox setup --link-fbx` for fbx
+    # (docs/release.md). The Homebrew formula makes the link itself.
+    files:
+      - LICENSE
+      - README.md
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-snapshot"
+
+changelog:
+  use: github
+  sort: asc
+  filters:
+    exclude:
+      - "^Merge "
+
+release:
+  github:
+    owner: Phuzle
+    name: ferrybox
+  # A tag like v0.1.0-rc.1 makes a pre-release (and skips the tap below).
+  prerelease: auto
+  name_template: "ferrybox {{ .Version }}"
+
+# The formula in Phuzle/homebrew-tap: `brew install phuzle/tap/ferrybox`.
+# `brews` is deprecated in GoReleaser 2.10+ in favour of casks, but a cask
+# cannot run `bin.install_symlink` and does not install on Linux, so ferrybox
+# stays a formula. Homebrew does not quarantine formula downloads, so the
+# formula needs no `xattr` step (the tuck cask does, for its .app); the README
+# tells tarball users how to clear the flag.
+brews:
+  - name: ferrybox
+    ids: [ferrybox]
+    repository:
+      owner: Phuzle
+      name: homebrew-tap
+      branch: main
+      # A fine-grained token with contents:write on Phuzle/homebrew-tap only,
+      # created by @shivam as the HOMEBREW_TAP_TOKEN secret. `index` keeps the
+      # snapshot dry run working without it.
+      token: '{{ index .Env "HOMEBREW_TAP_TOKEN" }}'
+    directory: Formula
+    commit_author:
+      name: github-actions[bot]
+      email: 41898282+github-actions[bot]@users.noreply.github.com
+    commit_msg_template: "ferrybox {{ .Tag }}"
+    homepage: https://github.com/Phuzle/ferrybox
+    description: Keys, SSH hosts and backups on your own machine
+    license: AGPL-3.0-only
+    # Pre-release tags do not update the tap.
+    skip_upload: auto
+    install: |
+      bin.install "ferrybox"
+      bin.install_symlink "ferrybox" => "fbx"
+    caveats: |
+      ferrybox is also installed as `fbx`.
+      Set up the workspace and background service with:
+        ferrybox setup
+      Release binaries are signed ad hoc (no Apple Developer ID yet), so macOS may
+      ask again to allow access to ferrybox's Keychain items after an upgrade.
+    test: |
+      assert_match version.to_s, shell_output("#{bin}/ferrybox version --short")
+      assert_match version.to_s, shell_output("#{bin}/fbx version --short")
