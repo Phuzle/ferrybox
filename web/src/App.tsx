@@ -162,7 +162,7 @@ function Dashboard({ onSignOut }: { onSignOut: () => void }) {
         status={status}
         onSignOut={onSignOut}
       />
-      <SidebarInset>
+      <SidebarInset className="min-w-0">
         <header className="flex h-16 shrink-0 items-center gap-2 pr-4">
           <div className="flex flex-1 items-center gap-2 px-4">
             <SidebarTrigger className="-ml-1" />
@@ -172,7 +172,7 @@ function Dashboard({ onSignOut }: { onSignOut: () => void }) {
             />
             <Breadcrumb>
               <BreadcrumbList>
-                {page?.section && (
+                {page?.section && page.section !== page.title && (
                   <>
                     <BreadcrumbItem className="hidden md:block">
                       {page.section}
@@ -188,7 +188,7 @@ function Dashboard({ onSignOut }: { onSignOut: () => void }) {
           </div>
           <NotificationBell open={bellOpen} onOpenChange={setBellOpen} />
         </header>
-        <main className="flex flex-1 flex-col gap-4 p-4 pt-0 md:px-8">
+        <div className="flex flex-1 flex-col gap-4 p-4 pt-0 md:px-8">
           {!page ? (
             <Empty className="flex-1">
               <EmptyHeader>
@@ -217,7 +217,7 @@ function Dashboard({ onSignOut }: { onSignOut: () => void }) {
           ) : (
             <PlaceholderPage page={page} />
           )}
-        </main>
+        </div>
       </SidebarInset>
     </SidebarProvider>
   )
