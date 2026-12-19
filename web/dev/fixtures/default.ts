@@ -124,7 +124,7 @@ export const keyList = (now: number): KeyDetail[] => [
     public_key: pub("ed25519", "Yub"),
     created: iso(now - 3 * day),
     location: "security-key",
-    path: "/Users/you/ferrybox/keys/yubikey",
+    path: "/Users/you/.ssh/id_ed25519_sk",
     encrypted: false,
     hosts: [],
   },

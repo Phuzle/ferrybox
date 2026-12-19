@@ -802,6 +802,7 @@ function RemoveDialog({
   const ks = removal?.keys ?? []
   const one = ks.length === 1 ? ks[0] : undefined
   const used = ks.filter((k) => (k.hosts ?? []).length > 0)
+  const sks = ks.filter((k) => k.location === "security-key")
   return (
     <AlertDialog open={!!removal} onOpenChange={(o) => !o && !busy && onClose()}>
       <AlertDialogContent>
@@ -812,8 +813,12 @@ function RemoveDialog({
             {one
               ? one.location === "public-only"
                 ? "ferrybox forgets this public key."
-                : "The private key is deleted from ferrybox: there is no undo, and no copy unless you exported one."
-              : `${ks.map((k) => k.name).join(", ")}. Their private keys are deleted from ferrybox: there is no undo.`}{" "}
+                : one.location === "security-key"
+                  ? `The key itself stays on your security key: ferrybox removes only its record of it and its copy of the key handle${one.path ? ` (${one.path} is left as it is)` : ""}. Without a handle the key cannot log in, unless it is resident on the device (ssh-keygen -K gets the handle back).`
+                  : "The private key is deleted from ferrybox: there is no undo, and no copy unless you exported one."
+              : `${ks.map((k) => k.name).join(", ")}. Their private keys are deleted from ferrybox: there is no undo.${
+                  sks.length > 0 ? ` ${sks.map((k) => k.name).join(", ")} stay${sks.length === 1 ? "s" : ""} on the security key: only ferrybox's record and key handle go.` : ""
+                }`}{" "}
             {used.length > 0 && `Servers keep the public key in their authorized_keys; hosts that log in with it (${used.flatMap((k) => k.hosts ?? []).join(", ")}) stop working through ferrybox.`}
           </AlertDialogDescription>
         </AlertDialogHeader>
