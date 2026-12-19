@@ -1,0 +1,1146 @@
+import * as React from "react"
+import {
+  AlertTriangleIcon,
+  CableIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  CopyIcon,
+  DatabaseIcon,
+  KeyRoundIcon,
+  LogInIcon,
+  RefreshCwIcon,
+  SearchIcon,
+  TerminalIcon,
+} from "lucide-react"
+import { toast } from "sonner"
+
+import { AWSSignInDialog } from "@/components/aws-sign-in"
+import { HealthDot } from "@/components/health-dot"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Skeleton } from "@/components/ui/skeleton"
+import { Spinner } from "@/components/ui/spinner"
+import { Switch } from "@/components/ui/switch"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
+import { api, ApiError, type AWSProfile, type HealthState } from "@/lib/api"
+import {
+  awsDB,
+  copyDBToken,
+  routeMissing,
+  type AWSDatabase,
+  type AWSDatabases,
+  type AWSInstance,
+  type Forward,
+  type ForwardState,
+} from "@/lib/aws-databases"
+import { sentence } from "@/lib/format"
+import { useNotifications } from "@/lib/notifications"
+import { Link } from "@/lib/router"
+import { usePoll } from "@/lib/use-poll"
+
+function errorText(e: unknown) {
+  return sentence(e instanceof Error ? e.message : String(e))
+}
+
+function signedOutError(e: unknown) {
+  return e instanceof ApiError && e.status === 401
+}
+
+// The fbx commands that do what a socket-only route does, until the daemon
+// offers it to the dashboard.
+const cli = {
+  tunnel: (profile: string, db: string, instance?: string, port?: number) =>
+    [
+      "fbx aws db tunnel",
+      instance ? `-via ${instance}` : "",
+      port ? `-port ${port}` : "",
+      profile,
+      db,
+    ]
+      .filter(Boolean)
+      .join(" "),
+  token: (profile: string, db: string) =>
+    `fbx aws db token -copy ${profile} ${db}`,
+}
+
+function dbHealth(status: string): HealthState {
+  switch (status) {
+    case "available":
+      return "up"
+    case "stopped":
+    case "stopping":
+    case "failed":
+    case "deleting":
+    case "inaccessible-encryption-credentials":
+    case "incompatible-network":
+    case "incompatible-parameters":
+    case "incompatible-restore":
+    case "storage-full":
+      return "down"
+    default:
+      return "slow"
+  }
+}
+
+const forwardLabel: Record<ForwardState, string> = {
+  off: "Off",
+  starting: "Starting",
+  connected: "Connected",
+  retrying: "Retrying",
+  "port-in-use": "Port in use",
+  "waiting-for-you": "Waiting for you",
+  "needs-aws-sign-in": "Sign in to AWS",
+  "not-running": "Daemon not running",
+}
+
+const forwardHealth: Record<ForwardState, HealthState> = {
+  off: "unknown",
+  starting: "slow",
+  connected: "up",
+  retrying: "slow",
+  "port-in-use": "down",
+  "waiting-for-you": "slow",
+  "needs-aws-sign-in": "down",
+  "not-running": "unknown",
+}
+
+// tunnelFor is the saved SSM forward that reaches d through profile.
+function tunnelFor(
+  forwards: Forward[] | undefined,
+  profile: string,
+  d: AWSDatabase
+) {
+  return forwards?.find(
+    (f) =>
+      f.via === "ssm" &&
+      f.host === profile &&
+      f.targetHost === d.host &&
+      f.targetPort === d.port
+  )
+}
+
+function useCopy() {
+  const [copied, setCopied] = React.useState<string>()
+  const copy = (key: string, text: string) => {
+    navigator.clipboard.writeText(text).then(
+      () => {
+        setCopied(key)
+        window.setTimeout(
+          () => setCopied((c) => (c === key ? undefined : c)),
+          1500
+        )
+      },
+      () => toast.error("Could not copy to the clipboard")
+    )
+  }
+  return { copied, copy }
+}
+
+function CopyButton({ text, label }: { text: string; label: string }) {
+  const { copied, copy } = useCopy()
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          aria-label={label}
+          onClick={() => copy(text, text)}
+        >
+          {copied ? <CheckIcon /> : <CopyIcon />}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  )
+}
+
+function pickDefault(profiles: AWSProfile[]) {
+  return (profiles.find((p) => p.default) ?? profiles[0])?.profile
+}
+
+type Load = { data?: AWSDatabases; error?: unknown; loading: boolean }
+
+export function AWSDatabasesPage() {
+  const status = usePoll(api.awsStatus, 15_000)
+  const forwards = usePoll(awsDB.forwards, 5_000)
+  const profiles = React.useMemo(
+    () => status.data?.profiles ?? [],
+    [status.data]
+  )
+  const [chosen, setChosen] = React.useState<string>()
+  const profileName =
+    chosen && profiles.some((p) => p.profile === chosen)
+      ? chosen
+      : pickDefault(profiles)
+  const profile = profiles.find((p) => p.profile === profileName)
+
+  const [tick, setTick] = React.useState({ n: 0, refresh: false })
+  const [signIn, setSignIn] = React.useState<string>()
+  const [tunnel, setTunnel] = React.useState<AWSDatabase>()
+  const [cliHint, setCliHint] = React.useState<{
+    title: string
+    command: string
+  }>()
+
+  // The last answer for a profile; a new question (key) is loading until
+  // its answer arrives, and an error keeps the profile's last list.
+  const key = `${profileName}#${tick.n}`
+  const [answer, setAnswer] = React.useState<{
+    key: string
+    profile: string
+    data?: AWSDatabases
+    error?: unknown
+  }>()
+  React.useEffect(() => {
+    if (!profileName) return
+    let stop = false
+    awsDB.list(profileName, tick.refresh).then(
+      (data) => !stop && setAnswer({ key, profile: profileName, data }),
+      (error: unknown) =>
+        !stop &&
+        setAnswer((a) => ({
+          key,
+          profile: profileName,
+          data: a?.profile === profileName ? a.data : undefined,
+          error,
+        }))
+    )
+    return () => {
+      stop = true
+    }
+  }, [key, profileName, tick.refresh])
+  const mine = answer?.profile === profileName ? answer : undefined
+  const dbs: Load = {
+    data: mine?.data,
+    error: mine?.error,
+    loading: answer?.key !== key,
+  }
+
+  // The daemon caches the list for a minute: ask again at that pace.
+  React.useEffect(() => {
+    const id = window.setInterval(() => {
+      if (document.visibilityState === "visible")
+        setTick((t) => ({ n: t.n + 1, refresh: false }))
+    }, 60_000)
+    return () => window.clearInterval(id)
+  }, [])
+
+  const reload = (refresh: boolean) => setTick((t) => ({ n: t.n + 1, refresh }))
+
+  // An AWS sign-in or a tunnel changing: show it now.
+  const { last } = useNotifications()
+  const refreshStatus = status.refresh
+  const refreshForwards = forwards.refresh
+  React.useEffect(() => {
+    if (last?.kind.startsWith("aws.")) refreshStatus()
+    if (last?.kind.startsWith("forward.")) refreshForwards()
+  }, [last, refreshStatus, refreshForwards])
+
+  const forwardsMissing = routeMissing(forwards.error)
+  const signedOut = !!profile?.needs_sign_in || signedOutError(dbs.error)
+
+  const afterSignIn = () => {
+    setSignIn(undefined)
+    status.refresh()
+    forwards.refresh()
+    reload(true)
+  }
+
+  const copyToken = async (d: AWSDatabase) => {
+    if (!profileName) return
+    const id = toast.loading(`Getting an IAM token for ${d.id}…`)
+    try {
+      const r = await copyDBToken(profileName, d.id)
+      toast.success(`Copied an IAM token for ${r.user}`, {
+        id,
+        description: `For ${r.host}:${r.port}, valid ${r.minutes} minutes. ferrybox did not keep it.`,
+      })
+      if (r.warning) toast.warning(sentence(r.warning))
+    } catch (e) {
+      toast.dismiss(id)
+      if (routeMissing(e)) {
+        setCliHint({
+          title: "Copy the IAM token from the terminal",
+          command: cli.token(profileName, d.id),
+        })
+      } else if (signedOutError(e)) {
+        status.refresh()
+        reload(true)
+        toast.error(`Sign in to AWS first`, { description: errorText(e) })
+      } else {
+        toast.error("Could not make an IAM token", {
+          description: errorText(e),
+        })
+      }
+    }
+  }
+
+  if (status.loading && !status.data) {
+    return <Skeleton className="h-64 w-full" />
+  }
+  if (status.error && !status.data) {
+    return (
+      <Alert variant="destructive">
+        <AlertTriangleIcon />
+        <AlertTitle>Could not read the AWS profiles</AlertTitle>
+        <AlertDescription>{errorText(status.error)}</AlertDescription>
+      </Alert>
+    )
+  }
+  if (profiles.length === 0 || !profileName) {
+    return (
+      <Empty className="flex-1">
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <DatabaseIcon />
+          </EmptyMedia>
+          <EmptyTitle>No AWS profiles yet</EmptyTitle>
+          <EmptyDescription>
+            Add an SSO session and pick accounts and roles on the Sessions page;
+            their databases show here.
+          </EmptyDescription>
+        </EmptyHeader>
+        <EmptyContent>
+          <Button variant="outline" asChild>
+            <Link href="/aws/sessions">Open AWS Sessions</Link>
+          </Button>
+        </EmptyContent>
+      </Empty>
+    )
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-col">
+          <h1 className="text-xl font-semibold">Databases</h1>
+          <p className="text-sm text-muted-foreground">
+            RDS and Aurora databases, reached through an SSM tunnel; sign in
+            with an IAM token, no password kept.
+          </p>
+        </div>
+        <div className="ml-auto flex items-center gap-2">
+          <ProfilePicker
+            profiles={profiles}
+            value={profileName}
+            onChange={setChosen}
+          />
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="outline"
+                size="icon"
+                aria-label="Ask AWS again"
+                disabled={dbs.loading}
+                onClick={() => {
+                  reload(true)
+                  forwards.refresh()
+                }}
+              >
+                {dbs.loading ? <Spinner /> : <RefreshCwIcon />}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>
+              Ask AWS again (answers are kept for a minute)
+            </TooltipContent>
+          </Tooltip>
+        </div>
+      </div>
+
+      {signedOut ? (
+        <SignedOut
+          profile={profileName}
+          session={profile?.sso_session}
+          detail={dbs.error ? errorText(dbs.error) : profile?.error}
+          onSignIn={setSignIn}
+        />
+      ) : dbs.error && !dbs.data ? (
+        <Alert variant="destructive">
+          <AlertTriangleIcon />
+          <AlertTitle>Could not list the databases of {profileName}</AlertTitle>
+          <AlertDescription>{errorText(dbs.error)}</AlertDescription>
+        </Alert>
+      ) : (
+        <>
+          {forwardsMissing && (
+            <Alert>
+              <TerminalIcon />
+              <AlertTitle>
+                Tunnels and IAM tokens are in the CLI for now
+              </AlertTitle>
+              <AlertDescription>
+                This daemon does not offer its tunnel and token routes to the
+                dashboard yet. The buttons show the fbx command that does the
+                same.
+              </AlertDescription>
+            </Alert>
+          )}
+          <DatabasesCard
+            profile={profileName}
+            load={dbs}
+            forwards={forwards.data?.forwards}
+            forwardsMissing={forwardsMissing}
+            onTunnel={setTunnel}
+            onCopyToken={copyToken}
+            onSignIn={() =>
+              profile?.sso_session && setSignIn(profile.sso_session)
+            }
+            onForwardChanged={forwards.refresh}
+          />
+        </>
+      )}
+
+      {signIn && (
+        <AWSSignInDialog
+          session={signIn}
+          onClose={() => setSignIn(undefined)}
+          onDone={afterSignIn}
+        />
+      )}
+      {tunnel && (
+        <OpenTunnelDialog
+          profile={profileName}
+          db={tunnel}
+          taken={(forwards.data?.forwards ?? []).map((f) => f.bindPort)}
+          onClose={() => setTunnel(undefined)}
+          onOpened={() => {
+            setTunnel(undefined)
+            forwards.refresh()
+          }}
+        />
+      )}
+      {cliHint && (
+        <CLIHintDialog {...cliHint} onClose={() => setCliHint(undefined)} />
+      )}
+    </div>
+  )
+}
+
+function ProfilePicker({
+  profiles,
+  value,
+  onChange,
+}: {
+  profiles: AWSProfile[]
+  value: string
+  onChange: (p: string) => void
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="outline" className="max-w-64">
+          <span className="truncate">{value}</span>
+          <ChevronDownIcon data-icon="inline-end" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="max-h-80 overflow-y-auto">
+        <DropdownMenuLabel>AWS profile</DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        <DropdownMenuRadioGroup value={value} onValueChange={onChange}>
+          {profiles.map((p) => (
+            <DropdownMenuRadioItem key={p.profile} value={p.profile}>
+              <HealthDot
+                state={p.needs_sign_in ? "down" : p.healthy ? "up" : "unknown"}
+              />
+              <span className="truncate">{p.profile}</span>
+              {p.default && (
+                <span className="text-xs text-muted-foreground">default</span>
+              )}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+function SignedOut({
+  profile,
+  session,
+  detail,
+  onSignIn,
+}: {
+  profile: string
+  session?: string
+  detail?: string
+  onSignIn: (session: string) => void
+}) {
+  return (
+    <Empty className="border">
+      <EmptyHeader>
+        <EmptyMedia variant="icon">
+          <LogInIcon />
+        </EmptyMedia>
+        <EmptyTitle>The AWS sign-in for {profile} has ended</EmptyTitle>
+        <EmptyDescription>
+          {session
+            ? `Sign in to ${session} again to list its databases and to start its tunnels.`
+            : "This profile is not an SSO profile: renew its credentials, then ask AWS again."}
+          {detail && <span className="mt-1 block text-xs">{detail}</span>}
+        </EmptyDescription>
+      </EmptyHeader>
+      {session && (
+        <EmptyContent>
+          <Button onClick={() => onSignIn(session)}>
+            <LogInIcon data-icon="inline-start" />
+            Sign in
+          </Button>
+        </EmptyContent>
+      )}
+    </Empty>
+  )
+}
+
+type KindFilter = "all" | "instance" | "cluster"
+
+function DatabasesCard({
+  profile,
+  load,
+  forwards,
+  forwardsMissing,
+  onTunnel,
+  onCopyToken,
+  onSignIn,
+  onForwardChanged,
+}: {
+  profile: string
+  load: Load
+  forwards?: Forward[]
+  forwardsMissing: boolean
+  onTunnel: (d: AWSDatabase) => void
+  onCopyToken: (d: AWSDatabase) => void
+  onSignIn: () => void
+  onForwardChanged: () => void
+}) {
+  const [search, setSearch] = React.useState("")
+  const [kind, setKind] = React.useState<KindFilter>("all")
+  const all = React.useMemo(() => load.data?.databases ?? [], [load.data])
+  const shown = React.useMemo(() => {
+    const s = search.trim().toLowerCase()
+    return all
+      .filter((d) => kind === "all" || d.kind === kind)
+      .filter(
+        (d) =>
+          !s ||
+          [d.id, d.engine, d.host, d.db_name, d.cluster].some((v) =>
+            v?.toLowerCase().includes(s)
+          )
+      )
+      .sort((a, b) => a.id.localeCompare(b.id))
+  }, [all, search, kind])
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>RDS databases</CardTitle>
+        <CardDescription>
+          {load.data
+            ? `${all.length} in ${profile}${load.data.region ? ` (${load.data.region})` : ""}`
+            : `Asking AWS about ${profile}…`}
+        </CardDescription>
+        <CardAction className="flex items-center gap-2">
+          <ToggleGroup
+            type="single"
+            variant="outline"
+            size="sm"
+            value={kind}
+            onValueChange={(v) => v && setKind(v as KindFilter)}
+          >
+            <ToggleGroupItem value="all">All</ToggleGroupItem>
+            <ToggleGroupItem value="instance">Instances</ToggleGroupItem>
+            <ToggleGroupItem value="cluster">Clusters</ToggleGroupItem>
+          </ToggleGroup>
+          <div className="relative">
+            <SearchIcon className="pointer-events-none absolute top-1/2 left-2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              className="h-8 w-48 pl-8"
+              placeholder="Search"
+              aria-label="Search databases"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+        </CardAction>
+      </CardHeader>
+      <CardContent>
+        {!load.data ? (
+          <div className="flex flex-col gap-2">
+            <Skeleton className="h-8 w-full" />
+            <Skeleton className="h-8 w-full" />
+            <Skeleton className="h-8 w-full" />
+          </div>
+        ) : all.length === 0 ? (
+          <Empty>
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <DatabaseIcon />
+              </EmptyMedia>
+              <EmptyTitle>No databases in {profile}</EmptyTitle>
+              <EmptyDescription>
+                AWS lists no RDS instances or clusters for this profile in its
+                region.
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Database</TableHead>
+                <TableHead>Engine</TableHead>
+                <TableHead>Endpoint</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead>Tunnel</TableHead>
+                <TableHead className="text-right">IAM token</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {shown.length === 0 && (
+                <TableRow>
+                  <TableCell
+                    colSpan={6}
+                    className="text-center text-muted-foreground"
+                  >
+                    Nothing matches.
+                  </TableCell>
+                </TableRow>
+              )}
+              {shown.map((d) => (
+                <DatabaseRow
+                  key={`${d.kind}/${d.id}`}
+                  profile={profile}
+                  d={d}
+                  forward={tunnelFor(forwards, profile, d)}
+                  forwardsMissing={forwardsMissing}
+                  onTunnel={() => onTunnel(d)}
+                  onCopyToken={() => onCopyToken(d)}
+                  onSignIn={onSignIn}
+                  onForwardChanged={onForwardChanged}
+                />
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
+function DatabaseRow({
+  profile,
+  d,
+  forward,
+  forwardsMissing,
+  onTunnel,
+  onCopyToken,
+  onSignIn,
+  onForwardChanged,
+}: {
+  profile: string
+  d: AWSDatabase
+  forward?: Forward
+  forwardsMissing: boolean
+  onTunnel: () => void
+  onCopyToken: () => void
+  onSignIn: () => void
+  onForwardChanged: () => void
+}) {
+  const endpoint = d.host ? `${d.host}:${d.port}` : ""
+  return (
+    <TableRow>
+      <TableCell>
+        <div className="flex items-center gap-2">
+          <span className="font-medium">{d.id}</span>
+          <Badge variant="outline">
+            {d.kind === "cluster" ? "cluster" : "instance"}
+          </Badge>
+          {d.public && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Badge variant="secondary">public</Badge>
+              </TooltipTrigger>
+              <TooltipContent>
+                Publicly accessible: reachable without a tunnel too
+              </TooltipContent>
+            </Tooltip>
+          )}
+        </div>
+        {(d.cluster || d.db_name) && (
+          <div className="text-xs text-muted-foreground">
+            {d.cluster ? `in cluster ${d.cluster}` : `database ${d.db_name}`}
+          </div>
+        )}
+      </TableCell>
+      <TableCell>
+        {d.engine}
+        {d.engine_version && (
+          <span className="text-muted-foreground"> {d.engine_version}</span>
+        )}
+      </TableCell>
+      <TableCell className="max-w-80">
+        {endpoint ? (
+          <div className="flex items-center gap-1">
+            <span className="truncate font-mono text-xs" title={endpoint}>
+              {endpoint}
+            </span>
+            <CopyButton text={endpoint} label="Copy the endpoint" />
+          </div>
+        ) : (
+          <span className="text-muted-foreground">none yet</span>
+        )}
+        {d.reader && (
+          <div
+            className="truncate font-mono text-xs text-muted-foreground"
+            title={d.reader}
+          >
+            reader {d.reader}
+          </div>
+        )}
+      </TableCell>
+      <TableCell>
+        <div className="flex items-center gap-2">
+          <HealthDot state={dbHealth(d.status)} />
+          {d.status}
+        </div>
+      </TableCell>
+      <TableCell>
+        {forward ? (
+          <TunnelCell
+            f={forward}
+            onSignIn={onSignIn}
+            onChanged={onForwardChanged}
+          />
+        ) : (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span tabIndex={!d.host ? 0 : undefined}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={!d.host}
+                  onClick={onTunnel}
+                >
+                  {forwardsMissing ? (
+                    <TerminalIcon data-icon="inline-start" />
+                  ) : (
+                    <CableIcon data-icon="inline-start" />
+                  )}
+                  Open tunnel
+                </Button>
+              </span>
+            </TooltipTrigger>
+            <TooltipContent>
+              {!d.host
+                ? `No endpoint yet (status ${d.status})`
+                : `Forward a local port to ${d.id} through an SSM-managed instance in ${profile}`}
+            </TooltipContent>
+          </Tooltip>
+        )}
+      </TableCell>
+      <TableCell className="text-right">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span tabIndex={!d.host ? 0 : undefined}>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={!d.host}
+                onClick={onCopyToken}
+              >
+                <KeyRoundIcon data-icon="inline-start" />
+                Copy IAM token
+                {!d.iam_auth && (
+                  <AlertTriangleIcon className="text-status-slow" />
+                )}
+              </Button>
+            </span>
+          </TooltipTrigger>
+          <TooltipContent className="max-w-64">
+            {d.iam_auth
+              ? `A 15-minute password for ${d.master_user ?? "the master user"}, copied to the clipboard and never kept`
+              : `IAM database authentication is off for ${d.id}: the database will refuse the token until it is turned on`}
+          </TooltipContent>
+        </Tooltip>
+      </TableCell>
+    </TableRow>
+  )
+}
+
+function TunnelCell({
+  f,
+  onSignIn,
+  onChanged,
+}: {
+  f: Forward
+  onSignIn: () => void
+  onChanged: () => void
+}) {
+  const [busy, setBusy] = React.useState(false)
+  const local = `localhost:${f.bindPort}`
+  const flip = async (on: boolean) => {
+    setBusy(true)
+    try {
+      await awsDB.switchForward(f.id, on)
+      onChanged()
+    } catch (e) {
+      toast.error(`Could not switch the tunnel ${on ? "on" : "off"}`, {
+        description: errorText(e),
+      })
+    } finally {
+      setBusy(false)
+    }
+  }
+  const detail = f.lastError
+    ? sentence(f.lastError)
+    : f.warning
+      ? sentence(f.warning)
+      : `Through ${f.instance}`
+  return (
+    <div className="flex items-center gap-3">
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span>
+            <Switch
+              checked={f.enabled}
+              disabled={busy}
+              onCheckedChange={flip}
+              aria-label={`Tunnel to ${local} ${f.enabled ? "on" : "off"}`}
+            />
+          </span>
+        </TooltipTrigger>
+        <TooltipContent>
+          {f.enabled ? "Switch the tunnel off" : "Switch the tunnel on"}
+        </TooltipContent>
+      </Tooltip>
+      <div className="flex flex-col">
+        <div className="flex items-center gap-1">
+          <span className="font-mono text-xs">{local}</span>
+          <CopyButton text={local} label="Copy the local address" />
+        </div>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <HealthDot state={forwardHealth[f.state] ?? "unknown"} />
+              {forwardLabel[f.state] ?? f.state}
+              {f.retries > 0 && f.state === "retrying" ? ` (${f.retries})` : ""}
+            </span>
+          </TooltipTrigger>
+          <TooltipContent className="max-w-72">{detail}</TooltipContent>
+        </Tooltip>
+      </div>
+      {f.state === "needs-aws-sign-in" && (
+        <Button size="xs" variant="outline" onClick={onSignIn}>
+          <LogInIcon data-icon="inline-start" />
+          Sign in
+        </Button>
+      )}
+    </div>
+  )
+}
+
+// freePort suggests a local port: the database's own, unless a saved
+// forward uses it.
+function freePort(port: number, taken: number[]) {
+  let p = port
+  while (taken.includes(p) && p < 65535) p = p < 10000 ? p + 10000 : p + 1
+  return p
+}
+
+function OpenTunnelDialog({
+  profile,
+  db,
+  taken,
+  onClose,
+  onOpened,
+}: {
+  profile: string
+  db: AWSDatabase
+  taken: number[]
+  onClose: () => void
+  onOpened: () => void
+}) {
+  const [instances, setInstances] = React.useState<AWSInstance[]>()
+  const [loadError, setLoadError] = React.useState<unknown>()
+  const [picked, setPicked] = React.useState<string>()
+  const [port, setPort] = React.useState(() =>
+    String(freePort(db.port ?? 0, taken))
+  )
+  const [saving, setSaving] = React.useState(false)
+  const [error, setError] = React.useState<string>()
+  const [command, setCommand] = React.useState<string>()
+
+  React.useEffect(() => {
+    let stop = false
+    awsDB.tunnels(profile, db.id).then(
+      (r) => {
+        if (stop) return
+        setInstances(r.instances)
+        setPicked((p) => p ?? r.instances[0]?.id)
+      },
+      (e: unknown) => !stop && setLoadError(e)
+    )
+    return () => {
+      stop = true
+    }
+  }, [profile, db.id])
+
+  const portNum = Number(port)
+  const portOK = Number.isInteger(portNum) && portNum >= 1 && portNum <= 65535
+  const portTaken = portOK && taken.includes(portNum)
+
+  const open = async () => {
+    if (!picked || !portOK || !db.host || !db.port) return
+    setSaving(true)
+    setError(undefined)
+    try {
+      const r = await awsDB.openTunnel(
+        profile,
+        picked,
+        `${portNum}:${db.host}:${db.port}`
+      )
+      toast.success(`Tunnel to ${db.id} saved`, {
+        description: `localhost:${portNum} through ${picked}`,
+      })
+      if (r.warning) toast.warning(sentence(r.warning))
+      onOpened()
+    } catch (e) {
+      if (routeMissing(e))
+        setCommand(cli.tunnel(profile, db.id, picked, portNum))
+      else setError(errorText(e))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Open a tunnel to {db.id}</DialogTitle>
+          <DialogDescription>
+            AWS Session Manager forwards a port on this Mac to {db.host}:
+            {db.port} through an instance with the SSM agent: no bastion, no
+            open port. ferrybox keeps it running and reconnects it.
+          </DialogDescription>
+        </DialogHeader>
+
+        {command ? (
+          <CLIHint command={command} />
+        ) : (
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-2">
+              <Label>Instance to go through</Label>
+              {loadError ? (
+                <Alert variant="destructive">
+                  <AlertTriangleIcon />
+                  <AlertTitle>Could not list the instances</AlertTitle>
+                  <AlertDescription>{errorText(loadError)}</AlertDescription>
+                </Alert>
+              ) : !instances ? (
+                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <Spinner /> Asking AWS for instances with an online SSM agent…
+                </div>
+              ) : instances.length === 0 ? (
+                <Alert>
+                  <AlertTriangleIcon />
+                  <AlertTitle>No SSM-managed instance in {profile}</AlertTitle>
+                  <AlertDescription>
+                    Start an EC2 instance with the SSM agent and an instance
+                    profile allowing Session Manager, in the database's VPC
+                    {db.vpc ? ` (${db.vpc})` : ""}.
+                  </AlertDescription>
+                </Alert>
+              ) : (
+                <div
+                  role="radiogroup"
+                  className="flex max-h-56 flex-col gap-1 overflow-y-auto rounded-md border p-1"
+                >
+                  {instances.map((i) => (
+                    <button
+                      key={i.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={picked === i.id}
+                      onClick={() => setPicked(i.id)}
+                      className="flex items-center gap-3 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-muted aria-checked:bg-muted"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="flex size-4 shrink-0 items-center justify-center rounded-full border"
+                      >
+                        {picked === i.id && (
+                          <span className="size-2 rounded-full bg-primary" />
+                        )}
+                      </span>
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span className="truncate font-medium">
+                          {i.name || i.id}
+                        </span>
+                        <span className="truncate text-xs text-muted-foreground">
+                          {[i.name ? i.id : "", i.private_ip, i.platform]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </span>
+                      </span>
+                      {i.same_vpc ? (
+                        <Badge variant="secondary">same VPC</Badge>
+                      ) : (
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Badge variant="outline">other VPC</Badge>
+                          </TooltipTrigger>
+                          <TooltipContent>
+                            It reaches the database only if the VPCs are peered
+                            and the security groups allow it
+                          </TooltipContent>
+                        </Tooltip>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="tunnel-port">Local port</Label>
+              <Input
+                id="tunnel-port"
+                inputMode="numeric"
+                className="w-32"
+                value={port}
+                aria-invalid={!portOK || portTaken}
+                onChange={(e) => setPort(e.target.value.replace(/\D/g, ""))}
+              />
+              <p className="text-xs text-muted-foreground">
+                {!portOK
+                  ? "A port from 1 to 65535."
+                  : portTaken
+                    ? `Another saved forward uses ${portNum}.`
+                    : `Clients connect to localhost:${portNum}.`}
+              </p>
+            </div>
+            {error && (
+              <Alert variant="destructive">
+                <AlertTriangleIcon />
+                <AlertTitle>Could not save the tunnel</AlertTitle>
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
+            )}
+          </div>
+        )}
+
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            {command ? "Close" : "Cancel"}
+          </Button>
+          {!command && (
+            <Button
+              disabled={!picked || !portOK || portTaken || saving}
+              onClick={open}
+            >
+              {saving ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <CableIcon data-icon="inline-start" />
+              )}
+              Open tunnel
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function CLIHint({ command }: { command: string }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="text-sm text-muted-foreground">
+        This daemon does not let the dashboard do this yet. Run it in a terminal
+        instead:
+      </p>
+      <div className="flex items-center gap-2 rounded-md border bg-muted/50 p-2">
+        <code className="flex-1 font-mono text-xs break-all">{command}</code>
+        <CopyButton text={command} label="Copy the command" />
+      </div>
+    </div>
+  )
+}
+
+function CLIHintDialog({
+  title,
+  command,
+  onClose,
+}: {
+  title: string
+  command: string
+  onClose: () => void
+}) {
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>
+            ferrybox prints or copies the token and does not keep it.
+          </DialogDescription>
+        </DialogHeader>
+        <CLIHint command={command} />
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            Close
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}

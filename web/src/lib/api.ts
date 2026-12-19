@@ -226,6 +226,17 @@ export function setSignedOutHandler(f: () => void) {
   onSignedOut = f
 }
 
+// A 401 from a route can also mean something else signed out (an AWS
+// profile, T-42): the dashboard session is checked before it ends here.
+function checkSignedOut() {
+  fetch("/v1/auth/session", { credentials: "same-origin" })
+    .then((r) => (r.ok ? (r.json() as Promise<SessionInfo>) : undefined))
+    .then((s) => {
+      if (!s || !s.authenticated) onSignedOut()
+    })
+    .catch(() => {})
+}
+
 export async function request<T>(
   method: string,
   path: string,
@@ -244,7 +255,7 @@ export async function request<T>(
     throw new ApiError(0, "The ferrybox daemon is not answering.")
   }
   if (res.status === 401 && !path.startsWith("/v1/auth/")) {
-    onSignedOut()
+    checkSignedOut()
   }
   if (!res.ok) {
     let message = `${res.status} ${res.statusText}`

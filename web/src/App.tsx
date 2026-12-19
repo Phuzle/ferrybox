@@ -42,6 +42,7 @@ import { LoginPage } from "@/pages/login"
 import { AWSSessionsPage } from "@/pages/aws-sessions"
 import { PlaceholderPage } from "@/pages/placeholder"
 import { SettingsPage } from "@/pages/settings"
+import { AWSDatabasesPage } from "@/pages/aws-databases"
 
 // showToast puts a notification that just arrived on the stream on screen.
 // One toast per notification id: a folded repeat replaces it.
@@ -211,6 +212,8 @@ function Dashboard({ onSignOut }: { onSignOut: () => void }) {
             <AWSSessionsPage />
           ) : page.path === "/settings" ? (
             <SettingsPage status={status} />
+          ) : page.path === "/aws/databases" ? (
+            <AWSDatabasesPage />
           ) : (
             <PlaceholderPage page={page} />
           )}
