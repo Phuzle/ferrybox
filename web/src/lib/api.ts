@@ -157,7 +157,7 @@ export function setSignedOutHandler(f: () => void) {
   onSignedOut = f
 }
 
-async function request<T>(
+export async function request<T>(
   method: string,
   path: string,
   body?: unknown

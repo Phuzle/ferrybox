@@ -119,3 +119,16 @@ func TestForHTTPCrossOrigin(t *testing.T) {
 		}
 	}
 }
+
+func TestViaHTTP(t *testing.T) {
+	var got []bool
+	route := Route{Pattern: "GET /v1/where", Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, ViaHTTP(r.Context()))
+	})}
+	for _, h := range []http.Handler{NewHandler(fakeBackend{}, route), NewHTTPHandler(fakeBackend{}, route)} {
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/v1/where", nil))
+	}
+	if len(got) != 2 || got[0] || !got[1] {
+		t.Errorf("ViaHTTP on socket, HTTP = %v, want [false true]", got)
+	}
+}

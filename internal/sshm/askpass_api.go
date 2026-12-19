@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -33,18 +34,42 @@ type WaitRequest struct {
 // waitMax is how long one wait request is held open; the helper asks again.
 var waitMax = 25 * time.Second
 
+// DashboardWindow is how long after it was asked the dashboard can see,
+// answer or dismiss a prompt (@shivam, 2026-12-19: prompts expire after
+// 2 min there). The prompt itself stays held for HoldFor: past the window
+// only the CLI (`ferrybox prompts answer`) answers it.
+const DashboardWindow = 2 * time.Minute
+
+// Errors of the dashboard's prompt rules (HTTP only).
+var (
+	errNotSameOrigin    = errors.New("prompts are answered only from the dashboard's own page")
+	errDashboardKind    = errors.New("the dashboard answers password prompts only: answer this one with `ferrybox prompts answer`")
+	errDashboardExpired = errors.New("this prompt was asked more than 2 minutes ago, so the dashboard no longer answers it: use `ferrybox prompts answer`")
+	errDashboardSave    = errors.New("the dashboard never saves a password: use `ferrybox prompts answer -save` to save one")
+)
+
 // Routes implements daemon.Router.
 //
-//	GET  /v1/prompts               pending prompts (no answers)          socket only
+//	GET  /v1/prompts               pending prompts (no answers)          socket; HTTP
+//	POST /v1/prompts/{id}/answer   answer one (AnswerRequest)            socket; HTTP
+//	POST /v1/prompts/{id}/dismiss  skip one                              socket; HTTP
 //
-// The listing is socket-only too for now: hosts, jobs and questions are
-// not for any local process that can reach the loopback HTTP port (until
-// the dashboard login, T-27, gates HTTP).
+// On HTTP (the dashboard, behind its session and api.ForHTTP) the prompt
+// routes follow @shivam's rules of 2026-12-19:
 //
-//	POST /v1/prompts/{id}/answer   answer one (AnswerRequest)            socket only
-//	POST /v1/prompts/{id}/dismiss  skip one                              socket only
-//	POST /v1/askpass               the helper asks (AskRequest)          socket only, peer checked
-//	POST /v1/askpass/{id}/wait     the helper waits (WaitRequest)        socket only, peer checked
+//   - only prompts asked in the last DashboardWindow are listed, answered
+//     or dismissed (their expires is capped to it);
+//
+//   - answer and dismiss need a same-origin request (Sec-Fetch-Site:
+//     same-origin, or an Origin naming the request's own host), stricter
+//     than ForHTTP, which lets requests without either through;
+//
+//   - only password prompts are answered (host keys, passphrases, codes:
+//     the CLI), and never saved: the password goes once to the waiting ssh
+//     and is not stored, logged, echoed or put in a notification.
+//
+//     POST /v1/askpass               the helper asks (AskRequest)          socket only, peer checked
+//     POST /v1/askpass/{id}/wait     the helper waits (WaitRequest)        socket only, peer checked
 //
 // The askpass routes answer only a client whose parent is an ssh the
 // daemon registered (or a hop under one), from the socket's peer pid;
@@ -53,10 +78,13 @@ func (a *Askpass) Routes() []api.Route {
 	sock := func(pattern string, h http.HandlerFunc) api.Route {
 		return api.Route{Pattern: pattern, Handler: h, SocketOnly: true}
 	}
+	both := func(pattern string, h http.HandlerFunc) api.Route {
+		return api.Route{Pattern: pattern, Handler: h}
+	}
 	return []api.Route{
-		sock("GET /v1/prompts", a.handleList),
-		sock("POST /v1/prompts/{id}/answer", a.handleAnswer),
-		sock("POST /v1/prompts/{id}/dismiss", a.handleDismiss),
+		both("GET /v1/prompts", a.handleList),
+		both("POST /v1/prompts/{id}/answer", a.handleAnswer),
+		both("POST /v1/prompts/{id}/dismiss", a.handleDismiss),
 		sock("POST /v1/askpass", a.handleAsk),
 		sock("POST /v1/askpass/{id}/wait", a.handleWait),
 	}
@@ -73,10 +101,70 @@ func readJSON(r *http.Request, v any) error {
 
 func (a *Askpass) handleList(w http.ResponseWriter, r *http.Request) {
 	ps := a.Prompts()
+	if api.ViaHTTP(r.Context()) {
+		ps = dashboardPrompts(ps, a.now())
+	}
 	if ps == nil {
 		ps = []PromptView{}
 	}
 	writeAPI(w, http.StatusOK, PromptsResponse{Prompts: ps})
+}
+
+// dashboardPrompts keeps the prompts asked within DashboardWindow of now,
+// with expires capped to the window's end.
+func dashboardPrompts(ps []PromptView, now time.Time) []PromptView {
+	var out []PromptView
+	for _, p := range ps {
+		end := p.Created.Add(DashboardWindow)
+		if !now.Before(end) {
+			continue
+		}
+		if p.Expires.After(end) {
+			p.Expires = end
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// sameOrigin reports whether a browser sent r from the dashboard's own
+// page: Sec-Fetch-Site says same-origin, or (a browser without it) Origin
+// names r's own host. A request with neither is refused.
+func sameOrigin(r *http.Request) bool {
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "same-origin":
+		return true
+	case "":
+	default:
+		return false
+	}
+	o := r.Header.Get("Origin")
+	if o == "" {
+		return false
+	}
+	u, err := url.Parse(o)
+	return err == nil && u.Host != "" && strings.EqualFold(u.Host, r.Host)
+}
+
+// dashboardRules is the check the dashboard's answer and dismiss make on a
+// prompt (nil on the socket). password says only password prompts pass.
+func (a *Askpass) dashboardRules(r *http.Request, password bool) (func(PromptView) error, error) {
+	if !api.ViaHTTP(r.Context()) {
+		return nil, nil
+	}
+	if !sameOrigin(r) {
+		return nil, errNotSameOrigin
+	}
+	now := a.now()
+	return func(p PromptView) error {
+		if password && p.Kind != KindPassword {
+			return errDashboardKind
+		}
+		if !now.Before(p.Created.Add(DashboardWindow)) {
+			return errDashboardExpired
+		}
+		return nil
+	}, nil
 }
 
 func promptErr(w http.ResponseWriter, err error) {
@@ -85,21 +173,32 @@ func promptErr(w http.ResponseWriter, err error) {
 		apiError(w, http.StatusNotFound, err)
 	case errors.Is(err, errNotStarted):
 		apiError(w, http.StatusServiceUnavailable, err)
-	case errors.Is(err, ErrNotOurSSH):
+	case errors.Is(err, ErrNotOurSSH), errors.Is(err, errNotSameOrigin), errors.Is(err, errDashboardKind):
 		apiError(w, http.StatusForbidden, err)
+	case errors.Is(err, errDashboardExpired):
+		apiError(w, http.StatusGone, err)
 	default:
 		apiError(w, http.StatusBadRequest, err)
 	}
 }
 
 func (a *Askpass) handleAnswer(w http.ResponseWriter, r *http.Request) {
+	allow, err := a.dashboardRules(r, true)
+	if err != nil {
+		promptErr(w, err)
+		return
+	}
 	var req AnswerRequest
 	if err := readJSON(r, &req); err != nil {
 		apiError(w, http.StatusBadRequest, err)
 		return
 	}
+	if allow != nil && req.Save {
+		promptErr(w, errDashboardSave)
+		return
+	}
 	ans := []byte(req.Answer)
-	err := a.Answer(r.PathValue("id"), ans, req.Save)
+	err = a.answer(r.PathValue("id"), ans, req.Save, allow)
 	for i := range ans {
 		ans[i] = 0
 	}
@@ -111,7 +210,12 @@ func (a *Askpass) handleAnswer(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *Askpass) handleDismiss(w http.ResponseWriter, r *http.Request) {
-	if err := a.Dismiss(r.PathValue("id")); err != nil {
+	allow, err := a.dashboardRules(r, false)
+	if err != nil {
+		promptErr(w, err)
+		return
+	}
+	if err := a.dismiss(r.PathValue("id"), allow); err != nil {
 		promptErr(w, err)
 		return
 	}

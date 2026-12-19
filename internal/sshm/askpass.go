@@ -815,12 +815,24 @@ func (a *Askpass) Prompts() []PromptView {
 // the host's own ssh asked it for the host's user and name: never a jump
 // host's.
 func (a *Askpass) Answer(id string, answer []byte, save bool) error {
+	return a.answer(id, answer, save, nil)
+}
+
+// answer is Answer; allow, when set, may refuse the prompt (it sees the
+// prompt under the lock, before anything is done with the answer).
+func (a *Askpass) answer(id string, answer []byte, save bool, allow func(PromptView) error) error {
 	notPending := func() error { return fmt.Errorf("%w %q (answered, dismissed or expired?)", ErrNoPrompt, id) }
 	a.mu.Lock()
 	p, ok := a.prompts[id]
 	if !ok || p.State != StatePending || p.saving {
 		a.mu.Unlock()
 		return notPending()
+	}
+	if allow != nil {
+		if err := allow(p.PromptView); err != nil {
+			a.mu.Unlock()
+			return err
+		}
 	}
 	kind, host, saveable := p.Kind, p.Host, p.saveable
 	a.mu.Unlock()
@@ -878,12 +890,20 @@ func (a *Askpass) Answer(id string, answer []byte, save bool) error {
 
 // Dismiss skips prompt id: its ssh fails, and the same question for that
 // host fails at once until HoldFor passes.
-func (a *Askpass) Dismiss(id string) error {
+func (a *Askpass) Dismiss(id string) error { return a.dismiss(id, nil) }
+
+// dismiss is Dismiss; allow, when set, may refuse the prompt.
+func (a *Askpass) dismiss(id string, allow func(PromptView) error) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	p, ok := a.prompts[id]
 	if !ok || p.State != StatePending || p.saving {
 		return fmt.Errorf("%w %q (answered, dismissed or expired?)", ErrNoPrompt, id)
+	}
+	if allow != nil {
+		if err := allow(p.PromptView); err != nil {
+			return err
+		}
 	}
 	a.dismissed[dismissKey(p.Host, p.Kind, p.target)] = a.now().Add(a.HoldFor)
 	a.finish(p, StateDismissed, nil)

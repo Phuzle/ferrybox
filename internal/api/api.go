@@ -74,7 +74,27 @@ func NewHandler(b Backend, routes ...Route) http.Handler { return newHandler(b, 
 // marked SocketOnly. Wrap it in ForHTTP.
 func NewHTTPHandler(b Backend, routes ...Route) http.Handler { return newHandler(b, routes, false) }
 
+type viaHTTPKey struct{}
+
+// ViaHTTP reports whether the request came in on the loopback HTTP address
+// (the dashboard) rather than the unix socket. A route on both uses it to
+// apply the dashboard's stricter rules (e.g. /v1/prompts answers).
+func ViaHTTP(ctx context.Context) bool {
+	v, _ := ctx.Value(viaHTTPKey{}).(bool)
+	return v
+}
+
 func newHandler(b Backend, routes []Route, socket bool) http.Handler {
+	h := newMux(b, routes, socket)
+	if socket {
+		return h
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), viaHTTPKey{}, true)))
+	})
+}
+
+func newMux(b Backend, routes []Route, socket bool) http.Handler {
 	mux := http.NewServeMux()
 	for _, r := range routes {
 		if socket || !r.SocketOnly {

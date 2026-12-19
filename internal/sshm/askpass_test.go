@@ -692,13 +692,17 @@ func TestAskpassHelper(t *testing.T) {
 	if err := cl.Do(context.Background(), http.MethodPost, "/v1/prompts/"+id+"/answer", AnswerRequest{Answer: "late"}, nil); !errors.As(err, &se) || se.Code != http.StatusNotFound {
 		t.Errorf("answer after dismiss: %v", err)
 	}
-	// The listing is socket-only: not on the HTTP address.
+	// The helper's routes are socket-only: not on the HTTP address. (The
+	// prompts listing is on HTTP for the dashboard, with its own rules:
+	// askpass_dashboard_test.go.)
 	h := api.NewHTTPHandler(statusBackend{}, e.a.Routes()...)
-	rec := &recorder{header: http.Header{}}
-	req, _ := http.NewRequest(http.MethodGet, "/v1/prompts", nil)
-	h.ServeHTTP(rec, req)
-	if rec.code != http.StatusNotFound {
-		t.Errorf("GET /v1/prompts on HTTP: %d", rec.code)
+	for _, path := range []string{"/v1/askpass", "/v1/askpass/" + id + "/wait"} {
+		rec := &recorder{header: http.Header{}}
+		req, _ := http.NewRequest(http.MethodPost, path, strings.NewReader("{}"))
+		h.ServeHTTP(rec, req)
+		if rec.code != http.StatusNotFound {
+			t.Errorf("POST %s on HTTP: %d", path, rec.code)
+		}
 	}
 
 	// A confirm question: the exit status is the answer.
