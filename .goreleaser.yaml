@@ -12,10 +12,12 @@ version: 2
 
 project_name: ferrybox
 
+# The dashboard is built before GoReleaser runs, by the workflow's own steps
+# (bun install --frozen-lockfile; bun run --cwd web build), so its JavaScript
+# tooling never runs with the release tokens in its environment. Locally, run
+# those two first.
 before:
   hooks:
-    - bun install --frozen-lockfile
-    - bun run --cwd web build
     # Fails the release if the dashboard did not make it into web/dist/app.
     - sh -c 'FERRYBOX_EXPECT_DASHBOARD=1 go test ./web'
 

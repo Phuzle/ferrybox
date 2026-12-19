@@ -5,21 +5,25 @@ says so.
 
 ## The pipeline
 
-- `.goreleaser.yaml`: GoReleaser v2. Before building it runs `bun install`, `bun run --cwd web build` and
-  `go test ./web` with `FERRYBOX_EXPECT_DASHBOARD=1`, so a release without the dashboard fails. Builds darwin
+- `.goreleaser.yaml`: GoReleaser v2. The workflows build the dashboard first (`bun install --frozen-lockfile`,
+  `bun run --cwd web build`) in their own step, so its JavaScript tooling never sees the release tokens; GoReleaser's
+  before hook runs `go test ./web` with `FERRYBOX_EXPECT_DASHBOARD=1`, so a release without the dashboard fails
+  (locally, build the dashboard before `goreleaser release --snapshot --clean`). Builds darwin
   arm64/amd64 with cgo and linux amd64/arm64 without, `-trimpath`, version, commit and date set by `-ldflags -X`.
   Each darwin binary goes through `scripts/codesign.sh`: ad hoc (`codesign --sign -`), as `shivamdevs/tuck` does,
   or with hardened runtime when `DEVELOPER_ID` names an identity in a keychain. Archives are `.tar.gz` with
   `checksums.txt` (SHA-256).
 - `.github/workflows/release.yml`: on a pushed `v*` tag, on `macos-latest` (Apple's clang builds both darwin
-  architectures; Linux cross-compiles). It refuses a tag that is not on `main` and stops early if the
-  `HOMEBREW_TAP_TOKEN` secret is missing. Then `go test ./...` and `goreleaser release --clean`: GitHub release with
-  the archives and checksums, then the formula pushed to `Phuzle/homebrew-tap` (`Formula/ferrybox.rb`). A
-  pre-release tag (`v0.1.0-rc.1`) makes a pre-release and leaves the tap alone.
+  architectures; Linux cross-compiles). Actions are pinned to commit SHAs and checkout keeps no token. It refuses a
+  tag that is not on `main` and stops early if the `HOMEBREW_TAP_TOKEN` secret is missing. Then `go test ./...`, the
+  dashboard build and `goreleaser release --clean`: GitHub release with the archives and checksums, then the formula
+  pushed to `Phuzle/homebrew-tap` (`Formula/ferrybox.rb`). A pre-release tag (`v0.1.0-rc.1`) makes a
+  pre-release and leaves the tap alone.
 - `.github/workflows/release-snapshot.yml`: the dry run, on every push to `main`, on pull requests that touch the
   release files, and by hand. `goreleaser release --snapshot --clean` publishes nothing; the job then checks the
-  checksums, the architectures, the ad hoc signatures, runs the arm64 build's `version`, and checks the formula has
-  the `fbx` link. dist/ is kept as the `ferrybox-snapshot` artifact for 7 days.
+  checksums, the architectures, the ad hoc signatures, that the darwin builds link the Security framework (cgo), runs
+  the arm64 build's `version`, and checks the formula has the `fbx` link. dist/ is kept as the `ferrybox-snapshot`
+  artifact for 7 days.
 
 ### Before the first tag (needs @shivam)
 

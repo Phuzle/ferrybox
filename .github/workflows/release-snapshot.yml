@@ -26,23 +26,34 @@ jobs:
   snapshot:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: go.mod
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.5
 
-      - uses: goreleaser/goreleaser-action@v7
+      # As in release.yml: built before GoReleaser, which checks the embed.
+      - name: Build the dashboard
+        run: |
+          bun install --frozen-lockfile
+          bun run --cwd web build
+
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser
           version: "~> v2"
           args: release --snapshot --clean
+        env:
+          # Read-only here (permissions above); the changelog uses the GitHub API
+          # as the real release does. A snapshot publishes nothing.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Check the build
         working-directory: dist
@@ -51,30 +62,54 @@ jobs:
           ls -l
           shasum -a 256 -c checksums.txt
 
-          for arch in arm64 amd64; do
-            bin=$(ls darwin_darwin_${arch}*/ferrybox)
-            lipo -archs "$bin"
+          check_darwin() { # arch, lipo name
+            bin=$(ls darwin_darwin_"$1"*/ferrybox)
+            archs=$(lipo -archs "$bin")
+            echo "$bin: $archs"
+            [ "$archs" = "$2" ]
             codesign --verify --strict "$bin"
-            codesign -dv "$bin" 2>&1 | grep -E 'Signature=adhoc|Authority=Developer ID'
-          done
-          lipo -archs darwin_darwin_arm64*/ferrybox | grep -qx arm64
-          lipo -archs darwin_darwin_amd64*/ferrybox | grep -qx x86_64
+            sig=$(codesign -dv "$bin" 2>&1)
+            echo "$sig"
+            case "$sig" in
+              *Signature=adhoc* | *"Authority=Developer ID"*) ;;
+              *) echo "$bin: not signed ad hoc or with a Developer ID"; exit 1 ;;
+            esac
+            # cgo: a binary without the Security framework cannot use the Keychain.
+            links=$(otool -L "$bin")
+            case "$links" in
+              *Security.framework*) ;;
+              *) echo "$bin: built without cgo (no Security.framework)"; exit 1 ;;
+            esac
+          }
+          check_darwin arm64 arm64
+          check_darwin amd64 x86_64
 
-          for arch in amd64 arm64; do
-            file linux_linux_${arch}*/ferrybox
-          done
-          file linux_linux_amd64*/ferrybox | grep -q 'x86-64'
-          file linux_linux_arm64*/ferrybox | grep -q 'aarch64'
+          check_linux() { # arch, file(1) words
+            bin=$(ls linux_linux_"$1"*/ferrybox)
+            desc=$(file "$bin")
+            echo "$desc"
+            case "$desc" in
+              *"$2"*) ;;
+              *) echo "$bin: not $2"; exit 1 ;;
+            esac
+          }
+          check_linux amd64 x86-64
+          check_linux arm64 aarch64
 
           # The runner is Apple silicon: the arm64 build runs here.
-          ./darwin_darwin_arm64*/ferrybox version
-          ./darwin_darwin_arm64*/ferrybox version --short | grep -q snapshot
+          bin=$(ls darwin_darwin_arm64*/ferrybox)
+          "$bin" version
+          short=$("$bin" version --short)
+          case "$short" in
+            *snapshot*) ;;
+            *) echo "version --short printed $short, not a snapshot version"; exit 1 ;;
+          esac
 
           formula=$(find . -path '*Formula/ferrybox.rb')
           cat "$formula"
           grep -q 'bin.install_symlink "ferrybox" => "fbx"' "$formula"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ferrybox-snapshot
           path: |
