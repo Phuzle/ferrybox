@@ -59,7 +59,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type { HostsResponse } from "@/lib/api"
-import { countdown, plural, sentence, timeAgo } from "@/lib/format"
+import { plural, sentence, timeAgo } from "@/lib/format"
 import {
   keysApi,
   promptFor,
@@ -499,6 +499,14 @@ function ImportDialog({
 
 // ---------- Install ----------
 
+// minSec is a short wait as "1 min 59 s" (format.countdown would round 119 s
+// down to "1 min").
+function minSec(seconds: number): string {
+  const s = Math.ceil(seconds)
+  const m = Math.floor(s / 60)
+  return m === 0 ? `${s} s` : s % 60 ? `${m} min ${s % 60} s` : `${m} min`
+}
+
 // PromptBox shows the question an install's ssh waits on. A password is
 // answered here (sent once to that ssh; never saved or shown again);
 // anything else is answered in the terminal.
@@ -560,7 +568,7 @@ function PromptBox({ prompt, now, onAnswered }: { prompt: Prompt; now: number; o
               </Button>
             </div>
             <span className="text-xs">
-              Sent once to this ssh and not saved. {left > 0 ? `${countdown(left)} left to answer here.` : "Answer in the terminal now."}
+              Sent once to this ssh and not saved. {left > 0 ? `${minSec(left)} left to answer here.` : "Answer in the terminal now."}
             </span>
           </form>
         ) : (
@@ -705,7 +713,10 @@ function InstallDialog({
   return (
     <Dialog open={!!target} onOpenChange={onOpenChange}>
       <DialogContent>
-        <form onSubmit={start} className="flex flex-col gap-6">
+        {/* The prompt box below has a form of its own, so this one wraps only
+            the host field and is submitted by the footer button (forms must
+            not nest). */}
+        <div className="flex flex-col gap-6">
           <DialogHeader>
             <DialogTitle>Install {target?.name} on a server</DialogTitle>
             <DialogDescription>
@@ -713,25 +724,27 @@ function InstallDialog({
             </DialogDescription>
           </DialogHeader>
           <FieldGroup>
-            <Field data-disabled={job ? true : undefined}>
-              <FieldLabel htmlFor="install-host">Host</FieldLabel>
-              <Select value={host} onValueChange={setHost} disabled={!!job}>
-                <SelectTrigger id="install-host" className="w-full">
-                  <SelectValue placeholder={hosts.length ? "Choose a host" : "No hosts yet"} />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {hosts.map((h) => (
-                      <SelectItem key={h} value={h}>
-                        {h}
-                        {target?.hosts?.includes(h) && <span className="text-muted-foreground"> · uses this key</span>}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-              <FieldDescription>Hosts from your SSH config and ferrybox's. Add one on the Hosts screen.</FieldDescription>
-            </Field>
+            <form id="install-key" onSubmit={start}>
+              <Field data-disabled={job ? true : undefined}>
+                <FieldLabel htmlFor="install-host">Host</FieldLabel>
+                <Select value={host} onValueChange={setHost} disabled={!!job}>
+                  <SelectTrigger id="install-host" className="w-full">
+                    <SelectValue placeholder={hosts.length ? "Choose a host" : "No hosts yet"} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      {hosts.map((h) => (
+                        <SelectItem key={h} value={h}>
+                          {h}
+                          {target?.hosts?.includes(h) && <span className="text-muted-foreground"> · uses this key</span>}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+                <FieldDescription>Hosts from your SSH config and ferrybox's. Add one on the Hosts screen.</FieldDescription>
+              </Field>
+            </form>
             {job && <JobStatus job={job} prompts={prompts} now={now} onAnswered={() => setPrompts([])} />}
             {error && (
               <Alert variant="destructive">
@@ -747,13 +760,13 @@ function InstallDialog({
                 Close
               </Button>
             ) : (
-              <Button type="submit" disabled={busy || !host || !!job}>
+              <Button type="submit" form="install-key" disabled={busy || !host || !!job}>
                 {(busy || live) && <Spinner data-icon="inline-start" />}
                 {live ? "Installing" : "Install"}
               </Button>
             )}
           </DialogFooter>
-        </form>
+        </div>
       </DialogContent>
     </Dialog>
   )
