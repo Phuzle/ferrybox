@@ -105,7 +105,10 @@ function SortHead({
 }) {
   const Icon = sort.key !== k ? ArrowUpDownIcon : sort.desc ? ArrowDownIcon : ArrowUpIcon
   return (
-    <TableHead className={className}>
+    <TableHead
+      className={className}
+      aria-sort={sort.key !== k ? undefined : sort.desc ? "descending" : "ascending"}
+    >
       <Button variant="ghost" size="sm" className="-ml-2.5" onClick={() => onSort(k)}>
         {children}
         <Icon data-icon="inline-end" />
@@ -475,7 +478,7 @@ export function HostsPage({ hosts }: { hosts: Poll<HostsResponse> }) {
       const c: Confirm = r.confirm
       setPending({
         title: `Remove ${h.name}?`,
-        description: `This takes its Host block out of ~/.ssh/ferrybox/config, so ssh ${h.name} stops working. Your own ~/.ssh/config is not touched.`,
+        description: `This takes its Host block out of ~/.ssh/ferrybox/config, so ssh ${h.name} stops working. Its group and saved login go too. Your own ~/.ssh/config is not touched.`,
         action: "Remove",
         destructive: true,
         run: () =>
@@ -523,6 +526,13 @@ export function HostsPage({ hosts }: { hosts: Poll<HostsResponse> }) {
       </header>
 
       {hosts.data && <IncludeBanner data={hosts.data} onAsk={askInclude} />}
+      {hosts.data && hosts.error && (
+        <Alert variant="destructive">
+          <TriangleAlertIcon />
+          <AlertTitle>The list may be out of date</AlertTitle>
+          <AlertDescription>{sentence(hosts.error.message).replace(/\.?$/, ".")} These are the hosts from the last answer.</AlertDescription>
+        </Alert>
+      )}
       {hosts.data?.config_error && (
         <Alert variant="destructive">
           <TriangleAlertIcon />
