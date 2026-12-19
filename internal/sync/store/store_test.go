@@ -867,6 +867,11 @@ func TestStaleTemps(t *testing.T) {
 	keep := filepath.Join(snaps, "keep.json.note")
 	os.WriteFile(stale, []byte("x"), 0o600)
 	os.WriteFile(keep, []byte("x"), 0o600)
+	// Their age counts from the fixture's clock, not the wall clock: the test
+	// must not depend on today's date.
+	for _, p := range []string{stale, keep} {
+		os.Chtimes(p, f.now(), f.now())
+	}
 	f.advance(48 * time.Hour)
 	if _, err := f.s.Sweep(ctx); err != nil {
 		t.Fatal(err)
