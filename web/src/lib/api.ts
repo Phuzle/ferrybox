@@ -210,6 +210,16 @@ export class ApiError extends Error {
   }
 }
 
+// awsSignedOut: the daemon answered 409 {code: "aws_signed_out"}: the AWS
+// sign-in is gone (never a 401, which is the dashboard session).
+export function awsSignedOut(e: unknown): boolean {
+  return (
+    e instanceof ApiError &&
+    e.status === 409 &&
+    (e.body as { code?: string } | undefined)?.code === "aws_signed_out"
+  )
+}
+
 // Called when the daemon answers 401: the session ended.
 let onSignedOut: () => void = () => {}
 export function setSignedOutHandler(f: () => void) {

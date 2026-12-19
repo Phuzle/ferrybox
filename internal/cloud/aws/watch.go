@@ -30,7 +30,9 @@ type Watcher struct {
 	cfg     *Config
 	lastErr error
 	logins  map[string]*loginState // sign-ins started from the API
-	ctx     context.Context        // ends when the service stops
+	// accounts shares and keeps the accounts aws lists for an SSO session.
+	accounts oneCall[[]Account]
+	ctx      context.Context // ends when the service stops
 
 	editMu sync.Mutex // one API edit at a time
 }

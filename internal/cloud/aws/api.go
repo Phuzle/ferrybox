@@ -296,6 +296,7 @@ func (w *Watcher) handleLogin(rw http.ResponseWriter, r *http.Request) {
 			l.Error = err.Error()
 		}
 		w.mu.Unlock()
+		w.accounts.forget(name) // a new sign-in: ask aws again
 	}()
 	api.WriteJSON(rw, http.StatusAccepted, map[string]bool{"started": true})
 }
@@ -327,7 +328,12 @@ func (a *CLI) AccountsJSON(ctx context.Context, session string) (AccountsJSON, e
 	if err != nil {
 		return AccountsJSON{}, err
 	}
-	c, err := Load(a.Paths)
+	return accountsJSON(a.Paths, session, accts)
+}
+
+// accountsJSON puts the profiles in ~/.aws/config next to accts.
+func accountsJSON(paths Paths, session string, accts []Account) (AccountsJSON, error) {
+	c, err := Load(paths)
 	if err != nil {
 		return AccountsJSON{}, err
 	}
@@ -348,7 +354,16 @@ func (a *CLI) AccountsJSON(ctx context.Context, session string) (AccountsJSON, e
 func (w *Watcher) handleAccounts(rw http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
-	out, err := w.cli().AccountsJSON(ctx, r.PathValue("name"))
+	// What aws answers is shared and kept a little (1 + N aws calls per
+	// question); the profiles next to it are read fresh each time.
+	session := r.PathValue("name")
+	accts, err := w.accounts.do(ctx, session, func(ctx context.Context) ([]Account, error) {
+		return w.cli().Accounts(ctx, session)
+	})
+	var out AccountsJSON
+	if err == nil {
+		out, err = accountsJSON(w.Paths, session, accts)
+	}
 	switch {
 	case errors.Is(err, ErrSignedOut):
 		apiErr(rw, http.StatusConflict, err) // code aws_signed_out, never 401

@@ -460,6 +460,8 @@ func (s *Sessions) checkToken(ctx context.Context, key string, g *tokenProfiles,
 	}
 	s.mu.Unlock()
 	if due {
+		// The "expiring" row is out of date now.
+		s.dismissKeys(ctx, ExpiringKey(key))
 		s.post(ctx, notify.Event{Kind: notify.AWSSessionExpired, Severity: notify.Error,
 			Title: "AWS sign-in expired: " + key,
 			Body:  "Sign in again to use " + joinNames(profiles) + ".",
@@ -479,6 +481,23 @@ func (s *Sessions) checkToken(ctx context.Context, key string, g *tokenProfiles,
 func ExpiringKey(session string) string { return "aws:session:expiring:" + session }
 func ExpiredKey(session string) string  { return "aws:session:expired:" + session }
 
+func legacyKey(session string) string { return "aws:session:" + session }
+
+// dismissKeys dismisses the alerts with these keys, when Notify can.
+func (s *Sessions) dismissKeys(ctx context.Context, keys ...string) {
+	d, ok := s.Notify.(interface {
+		DismissKey(ctx context.Context, key string) error
+	})
+	if !ok {
+		return
+	}
+	for _, k := range keys {
+		if err := d.DismissKey(ctx, k); err != nil {
+			s.log.Warn("aws sessions: dismissing the alert", "err", err)
+		}
+	}
+}
+
 // signedIn forgets the profiles' cached answers (they were for the old
 // sign-in), clears the alert and calls OnSignIn.
 func (s *Sessions) signedIn(ctx context.Context, key string, profiles []string) {
@@ -487,15 +506,9 @@ func (s *Sessions) signedIn(ctx context.Context, key string, profiles []string) 
 		delete(s.who, p)
 	}
 	s.mu.Unlock()
-	if d, ok := s.Notify.(interface {
-		DismissKey(ctx context.Context, key string) error
-	}); ok {
-		for _, k := range []string{ExpiringKey(key), ExpiredKey(key)} {
-			if err := d.DismissKey(ctx, k); err != nil {
-				s.log.Warn("aws sessions: dismissing the alert", "err", err)
-			}
-		}
-	}
+	// legacyKey: alerts posted before expiring and expired had keys of
+	// their own.
+	s.dismissKeys(ctx, ExpiringKey(key), ExpiredKey(key), legacyKey(key))
 	if s.OnSignIn != nil {
 		s.OnSignIn(append([]string(nil), profiles...))
 	}

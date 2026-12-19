@@ -365,11 +365,16 @@ func TestSessionsAlerts(t *testing.T) {
 	if k := notes.kinds(); !slices.Equal(k, []notify.Kind{notify.AWSSessionExpiring, notify.AWSSessionExpired}) {
 		t.Fatalf("expired: %v", k)
 	}
+	// Posting "expired" dismissed the "expiring" row.
+	if !slices.Equal(notes.dismissed, []string{"aws:session:expiring:corp"}) {
+		t.Fatalf("expired dismissed %v", notes.dismissed)
+	}
+	notes.dismissed = nil
 
 	// A new sign-in: forwards resume, the alert goes.
 	writeToken(t, p, "corp", fakeToken(), t0.Add(4*time.Hour).Format(time.RFC3339))
 	check(71 * time.Minute)
-	if len(signedIn) != 1 || !slices.Equal(signedIn[0], []string{"dev", "ops"}) || !slices.Equal(notes.dismissed, []string{"aws:session:expiring:corp", "aws:session:expired:corp"}) {
+	if len(signedIn) != 1 || !slices.Equal(signedIn[0], []string{"dev", "ops"}) || !slices.Equal(notes.dismissed, []string{"aws:session:expiring:corp", "aws:session:expired:corp", "aws:session:corp"}) {
 		t.Fatalf("sign-in: %v, dismissed %v", signedIn, notes.dismissed)
 	}
 

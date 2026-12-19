@@ -61,6 +61,7 @@ import {
 import {
   api,
   ApiError,
+  awsSignedOut,
   type AWSAccounts,
   type AWSEdit,
   type AWSLogin,
@@ -640,7 +641,11 @@ function ConfirmEdit({
   const [shown, setShown] = React.useState(edit)
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState<string>()
+  // Nothing to write (the file already says it, maybe after a re-preview):
+  // writing would report a change that was not made.
+  const empty = !shown.diff.trim()
   const write = async () => {
+    if (empty) return
     setBusy(true)
     setError(undefined)
     try {
@@ -667,7 +672,11 @@ function ConfirmEdit({
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription>Changes to {shown.file}</DialogDescription>
       </DialogHeader>
-      <DiffView diff={shown.diff} />
+      {empty ? (
+        <p className="text-sm">~/.aws/config already has this: there is nothing to write.</p>
+      ) : (
+        <DiffView diff={shown.diff} />
+      )}
       <p className="text-sm text-muted-foreground">{backupNote}</p>
       {error && (
         <Alert variant="destructive">
@@ -679,7 +688,7 @@ function ConfirmEdit({
         <Button variant="outline" onClick={onCancel} disabled={busy}>
           Back
         </Button>
-        <Button onClick={write} disabled={busy}>
+        <Button onClick={write} disabled={busy || empty}>
           {busy && <Spinner />}
           Write ~/.aws/config
         </Button>
@@ -963,7 +972,7 @@ function PickRoles({ session, onDone, onSignIn }: { session: string; onDone: () 
   }, [session])
 
   if (error) {
-    const signedOut = /not signed in|expired/i.test(error.message)
+    const signedOut = awsSignedOut(error)
     return (
       <>
         <DialogHeader>
@@ -971,7 +980,7 @@ function PickRoles({ session, onDone, onSignIn }: { session: string; onDone: () 
         </DialogHeader>
         <Alert variant="destructive">
           <CircleXIcon />
-          <AlertTitle>{signedOut ? "Sign in first" : "Could not list the accounts"}</AlertTitle>
+          <AlertTitle>{signedOut ? "Sign in to AWS" : "Could not list the accounts"}</AlertTitle>
           <AlertDescription>{error.message}</AlertDescription>
         </Alert>
         <DialogFooter>
