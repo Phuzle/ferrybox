@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -268,7 +269,73 @@ func TestDatabasesService(t *testing.T) {
 	}
 	clk.set(clk.Now().Add(time.Hour))
 	os.WriteFile(os.Getenv("FAKE_RDS"), []byte("expired"), 0o600)
-	if code, body := do("GET", "/v1/aws/databases?profile=dev", ""); code != 401 || strings.Contains(body, fakeToken()) {
+	if code, body := do("GET", "/v1/aws/databases?profile=dev", ""); code != 409 || !strings.Contains(body, `"code":"aws_signed_out"`) || strings.Contains(body, fakeToken()) {
 		t.Errorf("expired: %d %s", code, body)
+	}
+	// The tunnels answer names the region forwards must run in.
+	os.WriteFile(os.Getenv("FAKE_RDS"), []byte("ok"), 0o600)
+	clk.set(clk.Now().Add(time.Hour))
+	if code, body := do("GET", "/v1/aws/databases/orders-pg/tunnels?profile=dev", ""); code != 200 || !strings.Contains(body, `"region":"eu-west-1"`) {
+		t.Errorf("tunnels region: %d %s", code, body)
+	}
+}
+
+// TestDatabasesCache: waiters get the answer they waited for, errors are
+// kept for MinAgain, and the cache is bounded.
+func TestDatabasesCache(t *testing.T) {
+	clk := &clock{now: time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)}
+	s := &Databases{Now: clk.Now}
+	var calls atomic.Int32
+	release := make(chan struct{})
+	fail := func(ctx context.Context, a *answer) {
+		calls.Add(1)
+		<-release
+		a.err = ErrSignedOut
+	}
+	ctx := context.Background()
+	var wg sync.WaitGroup
+	errs := make(chan error, 5)
+	for range 5 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := s.get(ctx, "k", false, fail)
+			errs <- err
+		}()
+	}
+	for s.running("k") == false {
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(20 * time.Millisecond) // the others are waiting
+	close(release)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if !errors.Is(err, ErrSignedOut) {
+			t.Errorf("waiter: %v", err)
+		}
+	}
+	if n := calls.Load(); n != 1 {
+		t.Errorf("signed out, 5 at once: %d aws calls", n)
+	}
+	// The error is kept for MinAgain, then asked again.
+	if _, err := s.get(ctx, "k", false, fail); !errors.Is(err, ErrSignedOut) || calls.Load() != 1 {
+		t.Errorf("cached error: %v, %d calls", err, calls.Load())
+	}
+	clk.set(clk.Now().Add(DefaultListMinAgain))
+	if _, err := s.get(ctx, "k", false, fail); !errors.Is(err, ErrSignedOut) || calls.Load() != 2 {
+		t.Errorf("after MinAgain: %v, %d calls", err, calls.Load())
+	}
+	// Bounded: many keys keep at most maxAnswers entries.
+	ok := func(ctx context.Context, a *answer) {}
+	for i := range maxAnswers * 2 {
+		clk.set(clk.Now().Add(time.Millisecond))
+		s.get(ctx, fmt.Sprint("p", i), false, ok)
+	}
+	s.mu.Lock()
+	n := len(s.answers)
+	s.mu.Unlock()
+	if n > maxAnswers {
+		t.Errorf("cache holds %d answers, want at most %d", n, maxAnswers)
 	}
 }

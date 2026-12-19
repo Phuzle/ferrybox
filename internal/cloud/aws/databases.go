@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"sort"
 	"sync"
 	"time"
 
@@ -85,53 +86,105 @@ func (s *Databases) cli() *CLI {
 	return &CLI{Paths: s.Paths, Path: path}
 }
 
-// get answers key from the cache while fresh enough, else asks once: a
-// second caller waits for the call already running (or gives up when its
-// context ends).
-func (s *Databases) get(ctx context.Context, key string, refresh bool, ask func(context.Context, *answer)) (*answer, error) {
-	s.defaults()
-	for {
-		s.mu.Lock()
-		a := s.answers[key]
-		if a != nil {
-			select {
-			case <-a.done:
-				fresh := s.ListTTL
-				if refresh {
-					fresh = s.MinAgain
-				}
-				if a.err == nil && s.Now().Sub(a.at) < fresh {
-					s.mu.Unlock()
-					return a, nil
-				}
-			default:
-				s.mu.Unlock()
-				select {
-				case <-a.done:
-					continue
-				case <-ctx.Done():
-					return nil, ctx.Err()
-				}
-			}
-		}
-		a = &answer{done: make(chan struct{})}
-		s.answers[key] = a
-		s.mu.Unlock()
-		// The call outlives a caller that gives up, so the others waiting
-		// still get the answer.
-		go func() {
-			defer close(a.done)
-			cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
-			defer cancel()
-			ask(cctx, a)
-			a.at = s.Now()
-		}()
+// maxAnswers bounds the cache: any valid profile and region add an entry.
+const maxAnswers = 128
+
+// fresh says whether a finished answer may still be given: a list for
+// ListTTL (MinAgain when asked to refresh), an error for MinAgain.
+func (s *Databases) fresh(a *answer, refresh bool) bool {
+	ttl := s.ListTTL
+	if refresh || a.err != nil {
+		ttl = s.MinAgain
+	}
+	return s.Now().Sub(a.at) < ttl
+}
+
+// prune drops finished answers that are no longer fresh and, past
+// maxAnswers, the oldest finished ones. Calls still running stay. s.mu is
+// held.
+func (s *Databases) prune() {
+	var done []string
+	for k, a := range s.answers {
 		select {
 		case <-a.done:
-			return a, a.err
-		case <-ctx.Done():
-			return nil, ctx.Err()
+			if !s.fresh(a, false) {
+				delete(s.answers, k)
+			} else {
+				done = append(done, k)
+			}
+		default:
 		}
+	}
+	if len(s.answers) < maxAnswers {
+		return
+	}
+	sort.Slice(done, func(i, j int) bool { return s.answers[done[i]].at.Before(s.answers[done[j]].at) })
+	for _, k := range done {
+		if len(s.answers) < maxAnswers {
+			break
+		}
+		delete(s.answers, k)
+	}
+}
+
+// running says whether a call for key is under way (for tests).
+func (s *Databases) running(key string) bool {
+	s.defaults()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a := s.answers[key]
+	if a == nil {
+		return false
+	}
+	select {
+	case <-a.done:
+		return false
+	default:
+		return true
+	}
+}
+
+// get answers key from the cache while fresh enough (errors too, for
+// MinAgain), else asks once: a caller that finds a call running waits for
+// it and gets its answer, or gives up when its context ends.
+func (s *Databases) get(ctx context.Context, key string, refresh bool, ask func(context.Context, *answer)) (*answer, error) {
+	s.defaults()
+	s.mu.Lock()
+	if a := s.answers[key]; a != nil {
+		select {
+		case <-a.done:
+			if s.fresh(a, refresh) {
+				s.mu.Unlock()
+				return a, a.err
+			}
+		default:
+			s.mu.Unlock()
+			select {
+			case <-a.done:
+				return a, a.err
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+	}
+	s.prune()
+	a := &answer{done: make(chan struct{})}
+	s.answers[key] = a
+	s.mu.Unlock()
+	// The call outlives a caller that gives up, so the others waiting
+	// still get the answer.
+	go func() {
+		defer close(a.done)
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+		defer cancel()
+		ask(cctx, a)
+		a.at = s.Now()
+	}()
+	select {
+	case <-a.done:
+		return a, a.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
 }
 
@@ -214,7 +267,10 @@ type DatabasesResponse struct {
 
 // TunnelsResponse is the answer to GET /v1/aws/databases/{id}/tunnels.
 type TunnelsResponse struct {
-	Database  Database   `json:"database"`
+	Database Database `json:"database"`
+	// Region is the database's, from its endpoint: a saved forward to it
+	// passes it to aws (the daemon's environment may name another).
+	Region    string     `json:"region,omitempty"`
 	Instances []Instance `json:"instances"`
 }
 
@@ -242,7 +298,7 @@ func (s *Databases) status(err error) int {
 	var no errNoDB
 	switch {
 	case errors.Is(err, ErrSignedOut):
-		return http.StatusUnauthorized
+		return http.StatusConflict // apiErr adds code aws_signed_out
 	case errors.As(err, &no):
 		return http.StatusNotFound
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
@@ -294,7 +350,11 @@ func (s *Databases) handleTunnels(rw http.ResponseWriter, r *http.Request) {
 	if ins == nil {
 		ins = []Instance{}
 	}
-	api.WriteJSON(rw, http.StatusOK, TunnelsResponse{Database: d, Instances: ins})
+	reg := d.Region()
+	if reg == "" {
+		reg = region
+	}
+	api.WriteJSON(rw, http.StatusOK, TunnelsResponse{Database: d, Region: reg, Instances: ins})
 }
 
 func (s *Databases) handleToken(rw http.ResponseWriter, r *http.Request) {

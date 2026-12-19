@@ -68,8 +68,16 @@ func TestAWSDB(t *testing.T) {
 	if code != exitOK || !strings.Contains(out, "Saved forward 1: dev -L 5432:orders-pg.c1a2b3c4d5e6.eu-west-1.rds.amazonaws.com:5432 via SSM i-0123456789abcdef0") || !strings.Contains(out, "through i-0123456789abcdef0 (bastion-a)") || !strings.Contains(out, "aws db token dev orders-pg") {
 		t.Errorf("tunnel: %d\n%s%s", code, out, errOut)
 	}
+	// The profile says us-east-1, the endpoint eu-west-1: said, and the
+	// forward runs in the database's region.
+	if !strings.Contains(errOut, "orders-pg is in eu-west-1, not us-east-1") {
+		t.Errorf("tunnel region note: %q", errOut)
+	}
 	if _, out, _ := runCLI("forwards", "-workspace", ws, "ls"); !strings.Contains(out, "via SSM i-0123456789abcdef0") {
 		t.Errorf("forwards ls: %s", out)
+	}
+	if _, out, _ := runCLI("forwards", "-workspace", ws, "ls", "-json"); !strings.Contains(out, `"region":"eu-west-1"`) && !strings.Contains(out, `"region": "eu-west-1"`) {
+		t.Errorf("forwards ls -json: no region: %s", out)
 	}
 	code, out, _ = runCLI("aws", "db", "tunnel", "-workspace", ws, "-via", "i-0fedcba9876543210", "-port", "13306", "-off", "dev", "billing-aurora")
 	if code != exitOK || !strings.Contains(out, "13306:billing-aurora.cluster-c1a2b3c4d5e6.eu-west-1.rds.amazonaws.com:3306") {
@@ -78,9 +86,6 @@ func TestAWSDB(t *testing.T) {
 	// new-db has no endpoint and no VPC: nothing to pick, the list is shown.
 	if code, _, errOut := runCLI("aws", "db", "tunnel", "-workspace", ws, "dev", "new-db"); code != exitError || !strings.Contains(errOut, "-via") || !strings.Contains(errOut, "bastion-a") {
 		t.Errorf("tunnel new-db: %d %q", code, errOut)
-	}
-	if code, _, errOut := runCLI("aws", "db", "tunnel", "-workspace", ws, "-region", "eu-west-1", "dev", "orders-pg"); code != exitError || !strings.Contains(errOut, "profile's region (us-east-1)") {
-		t.Errorf("tunnel in another region: %d %q", code, errOut)
 	}
 	if code, _, _ := runCLI("aws", "db", "tunnel", "-workspace", ws, "-via", "i-nope", "dev", "orders-pg"); code != exitUsage {
 		t.Errorf("bad -via: %d", code)

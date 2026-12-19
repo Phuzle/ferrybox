@@ -28,6 +28,8 @@ type AddForwardRequest struct {
 	// profile, Instance the instance, Kind L.
 	Via      string `json:"via,omitempty"`
 	Instance string `json:"instance,omitempty"`
+	// Region is the AWS region an SSM forward runs in ("" = the profile's).
+	Region string `json:"region,omitempty"`
 }
 
 // Parse turns the request into a Forward (not yet saved).
@@ -36,8 +38,8 @@ func (req AddForwardRequest) Parse() (Forward, error) {
 	var err error
 	switch req.Via {
 	case "":
-		if req.Instance != "" {
-			return f, errors.New("an instance is only for SSM forwards (via ssm)")
+		if req.Instance != "" || req.Region != "" {
+			return f, errors.New("an instance and a region are only for SSM forwards (via ssm)")
 		}
 		f, err = ParseForward(req.Host, req.Kind, req.Spec)
 	case ViaSSM:
@@ -45,6 +47,10 @@ func (req AddForwardRequest) Parse() (Forward, error) {
 			return f, fmt.Errorf("SSM forwards are -L only (not -%s)", k)
 		}
 		f, err = ParseSSMForward(req.Host, req.Instance, req.Spec)
+		if err == nil && req.Region != "" {
+			f.Region = req.Region
+			err = f.validate()
+		}
 	default:
 		return f, fmt.Errorf("forward via %q: ssh or ssm", req.Via)
 	}

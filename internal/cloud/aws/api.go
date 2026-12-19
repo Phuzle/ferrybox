@@ -94,7 +94,15 @@ func (w *Watcher) Routes() []api.Route {
 	}
 }
 
+// CodeSignedOut is the "code" of an answer whose AWS sign-in is gone. It
+// is a 409, never a 401: 401 means the dashboard session ended.
+const CodeSignedOut = "aws_signed_out"
+
 func apiErr(rw http.ResponseWriter, code int, err error) {
+	if errors.Is(err, ErrSignedOut) {
+		api.WriteJSON(rw, http.StatusConflict, map[string]string{"error": err.Error(), "code": CodeSignedOut})
+		return
+	}
 	api.WriteJSON(rw, code, map[string]string{"error": err.Error()})
 }
 
@@ -333,7 +341,7 @@ func (w *Watcher) handleAccounts(rw http.ResponseWriter, r *http.Request) {
 	out, err := w.cli().AccountsJSON(ctx, r.PathValue("name"))
 	switch {
 	case errors.Is(err, ErrSignedOut):
-		apiErr(rw, http.StatusUnauthorized, err)
+		apiErr(rw, http.StatusConflict, err) // code aws_signed_out, never 401
 	case err != nil && strings.Contains(err.Error(), "no sso-session"):
 		apiErr(rw, http.StatusNotFound, err)
 	case err != nil:

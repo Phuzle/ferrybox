@@ -117,6 +117,20 @@ func TestParseSSMForward(t *testing.T) {
 	if got := ssmArgs(f); !slices.Equal(got, want) {
 		t.Errorf("args\n%q\nwant\n%q", got, want)
 	}
+	// A region goes to aws as --region; only on SSM forwards, and checked.
+	r, err := AddForwardRequest{Via: ViaSSM, Host: "acme-dev", Instance: "i-0123456789abcdef0", Spec: "15432:db.internal:5432", Region: "eu-west-1"}.Parse()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ssmArgs(r); !slices.Equal(got[:6], []string{"ssm", "start-session", "--profile", "acme-dev", "--region", "eu-west-1"}) {
+		t.Errorf("region args %q", got)
+	}
+	if _, err := (AddForwardRequest{Via: ViaSSM, Host: "acme-dev", Instance: "i-0123456789abcdef0", Spec: "15432:db.internal:5432", Region: "eu-west-1;x"}).Parse(); err == nil {
+		t.Error("bad region accepted")
+	}
+	if _, err := (AddForwardRequest{Host: "vps", Kind: "L", Spec: "8080:localhost:80", Region: "eu-west-1"}).Parse(); err == nil {
+		t.Error("region on an ssh forward accepted")
+	}
 	for _, target := range []string{"localhost", "127.0.0.1", "i-0123456789abcdef0"} {
 		f, _ := ParseSSMForward("p", "i-0123456789abcdef0", "8080:"+target+":80")
 		if doc, params := f.ssmDocument(); doc != "AWS-StartPortForwardingSession" || params != `{"localPortNumber":["8080"],"portNumber":["80"]}` {

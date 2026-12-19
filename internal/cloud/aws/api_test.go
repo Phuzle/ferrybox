@@ -102,8 +102,10 @@ func TestAPI(t *testing.T) {
 	}
 
 	// Accounts need a sign-in.
-	if code, _ = call("GET", "/v1/aws/sso/corp/accounts", nil); code != http.StatusUnauthorized {
-		t.Errorf("accounts signed out: %d", code)
+	// 409 aws_signed_out, never 401 (the dashboard reads 401 as its own
+	// session ending).
+	if code, body := call("GET", "/v1/aws/sso/corp/accounts", nil); code != http.StatusConflict || body["code"] != "aws_signed_out" {
+		t.Errorf("accounts signed out: %d %s", code, body)
 	}
 	if code, _ = call("GET", "/v1/aws/sso/corp/login", nil); code != http.StatusNotFound {
 		t.Errorf("no login yet: %d", code)

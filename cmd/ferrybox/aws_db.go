@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"runtime"
 	"strconv"
@@ -271,7 +272,22 @@ func awsDBTunnel(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, prog+" aws db tunnel: %v\n", err)
 		return exitError
 	}
-	req := sshm.AddForwardRequest{Host: pos[0], Kind: "L", Spec: spec, Off: *off, Via: sshm.ViaSSM, Instance: inst.ID}
+	// The daemon runs the forward with its own environment (launchd's has
+	// no AWS_REGION), so the forward names the database's region; a
+	// profile set to another region is said, not trusted.
+	fwdRegion := d.Region()
+	if fwdRegion == "" {
+		fwdRegion = *region
+	}
+	if fwdRegion == "" {
+		fwdRegion = os.Getenv("AWS_REGION")
+	}
+	if c, err := loadAWS(); err == nil && fwdRegion != "" {
+		if p, ok := c.Profile(pos[0]); ok && p.Region != "" && p.Region != fwdRegion {
+			fmt.Fprintf(stderr, "%s is in %s, not %s (the profile's region): the tunnel runs in %s.\n", d.ID, fwdRegion, p.Region, fwdRegion)
+		}
+	}
+	req := sshm.AddForwardRequest{Host: pos[0], Kind: "L", Spec: spec, Off: *off, Via: sshm.ViaSSM, Instance: inst.ID, Region: fwdRegion}
 	return withForwards(stderr, "add", func(ctx context.Context, fc *forwardsClient) error {
 		if _, err := saveForward(ctx, fc, req, stdout, stderr); err != nil {
 			return err

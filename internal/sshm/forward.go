@@ -35,8 +35,10 @@ type Forward struct {
 	// the session goes through; see forward_ssm.go).
 	Via      string `json:"via,omitempty"`
 	Instance string `json:"instance,omitempty"`
-	Enabled  bool   `json:"enabled"`
-	Created  string `json:"created"`
+	// Region is the AWS region of an SSM forward; "" is the profile's.
+	Region  string `json:"region,omitempty"`
+	Enabled bool   `json:"enabled"`
+	Created string `json:"created"`
 }
 
 // Exposed reports whether the forward listens where other machines can

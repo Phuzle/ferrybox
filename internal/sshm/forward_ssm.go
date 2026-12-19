@@ -20,6 +20,9 @@ import (
 // port. Only -L forwards, on loopback.
 const ViaSSM = "ssm"
 
+// ssmRegionRE is an AWS region name (aws.ValidRegion's rule).
+var ssmRegionRE = regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-[0-9]+$`)
+
 // StateNeedsAWSSignIn: the forward's AWS profile has no valid sign-in (the
 // SSO session expired). It keeps retrying with backoff; signing in again
 // (fbx aws login) brings it back.
@@ -65,8 +68,8 @@ func ParseSSMForward(profile, instance, spec string) (Forward, error) {
 func (f Forward) validateVia() error {
 	switch f.Via {
 	case "":
-		if f.Instance != "" {
-			return errors.New("an instance is only for SSM forwards")
+		if f.Instance != "" || f.Region != "" {
+			return errors.New("an instance and a region are only for SSM forwards")
 		}
 		return nil
 	case ViaSSM:
@@ -78,6 +81,9 @@ func (f Forward) validateVia() error {
 	}
 	if err := ValidInstanceID(f.Instance); err != nil {
 		return err
+	}
+	if f.Region != "" && !ssmRegionRE.MatchString(f.Region) {
+		return fmt.Errorf("AWS region %q: want e.g. eu-west-1", f.Region)
 	}
 	if f.Kind != "L" {
 		return fmt.Errorf("SSM forwards are -L only (not -%s)", f.Kind)
@@ -108,12 +114,15 @@ func (f Forward) ssmDocument() (string, string) {
 // ssmArgs are the arguments of the aws command that runs an SSM forward.
 func ssmArgs(f Forward) []string {
 	doc, params := f.ssmDocument()
-	return []string{"ssm", "start-session",
-		"--profile", f.Host,
+	args := []string{"ssm", "start-session", "--profile", f.Host}
+	if f.Region != "" {
+		args = append(args, "--region", f.Region)
+	}
+	return append(args,
 		"--target", f.Instance,
 		"--document-name", doc,
 		"--parameters", params,
-	}
+	)
 }
 
 // command is the process that runs f: ssh, or aws for an SSM forward.
