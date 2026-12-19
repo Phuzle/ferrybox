@@ -228,7 +228,18 @@ function GenerateDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={(o) => !busy && onOpenChange(o)}>
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        if (busy) return
+        // The dialog stays mounted while closed: forget the passphrase.
+        if (!o) {
+          setPass("")
+          setPass2("")
+        }
+        onOpenChange(o)
+      }}
+    >
       <DialogContent>
         <form onSubmit={submit} className="flex flex-col gap-6">
           <DialogHeader>
@@ -515,6 +526,7 @@ function PromptBox({ prompt, now, onAnswered }: { prompt: Prompt; now: number; o
     )
   }
   const skip = () => {
+    setAnswer("")
     setBusy(true)
     keysApi.dismiss(prompt.id).then(onAnswered, (err: Error) => {
       setBusy(false)
