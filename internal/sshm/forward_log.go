@@ -73,9 +73,14 @@ type LogLine struct {
 
 // LogResponse is the answer to GET /v1/forwards/{id}/log: lines oldest
 // first. Next is the id to send as ?since= for the lines after these.
+// Enabled says whether the forward is switched on, so a reader following
+// the log (fbx forwards log -f, the dashboard) stops once it is switched
+// off (T-78); the route sets it, Log leaves it nil, and a daemon older
+// than it does not send it.
 type LogResponse struct {
-	Lines []LogLine `json:"lines"`
-	Next  int64     `json:"next"`
+	Lines   []LogLine `json:"lines"`
+	Next    int64     `json:"next"`
+	Enabled *bool     `json:"enabled,omitempty"`
 }
 
 // A HistoryEntry is one thing that happened to a forward's connection.

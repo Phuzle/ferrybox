@@ -42,6 +42,11 @@ import {
   type AWSDatabase,
   type Forward,
 } from "@/lib/aws-databases"
+import {
+  connection,
+  signIn as signInMethod,
+  urlCommand,
+} from "@/lib/db-connect"
 import { sentence, timeAgo } from "@/lib/format"
 import { queryCache } from "@/lib/query"
 import { Link, useSearchParam } from "@/lib/router"
@@ -288,13 +293,6 @@ export function AWSDatabasePage({ id }: { id: string }) {
         </Field>
         {d.db_name && <Field label="Database name">{d.db_name}</Field>}
         {d.master_user && <Field label="Master user">{d.master_user}</Field>}
-        <Field label="Sign-in">
-          {!d.iam_token
-            ? `Password only: ${d.engine} has no IAM tokens`
-            : d.iam_auth
-              ? "IAM token (fbx aws db token) or password"
-              : "Password: IAM database authentication is off"}
-        </Field>
         <Field label="AWS profile">
           <ProfileLink profile={profileName} />
           {profile?.sso_session && (
@@ -349,6 +347,7 @@ export function AWSDatabasePage({ id }: { id: string }) {
       {forward?.state === "needs-tool" && (
         <TunnelNeedsTool key={`t${forward.id}`} f={forward} />
       )}
+      <ConnectSection d={d} forward={forward} profile={profileName} />
       {forward && <HistorySection key={`h${forward.id}`} f={forward} />}
       {forward && <LogSection key={`l${forward.id}`} f={forward} />}
 
@@ -582,6 +581,146 @@ function TunnelFacts({ f, listing }: { f: Forward; listing: string }) {
       )}
       {f.warning && <Field label="Warning">{sentence(f.warning)}</Field>}
     </>
+  )
+}
+
+// ConnectSection says how to connect a client to the database through its
+// tunnel (T-79): how it signs in (from iam_auth), and URLs and a command
+// line built from the tunnel's local port, from this Mac and from a Docker
+// container. The password is a placeholder: ferrybox never keeps or asks
+// for it, and never fetches an IAM token over HTTP (the token route is
+// socket-only), so the page gives the fbx command that copies one.
+function ConnectSection({
+  d,
+  forward,
+  profile,
+}: {
+  d: AWSDatabase
+  forward?: Forward
+  profile: string
+}) {
+  const how = signInMethod(d, profile)
+  const c = connection(d, forward)
+  const mysql = c.state === "ready" && c.local.family === "mysql"
+  return (
+    <Section title="Connect">
+      <Field label="Sign-in">
+        <span className="flex flex-col gap-1">
+          <span>{how.text}</span>
+          {how.kind === "iam" ? (
+            <>
+              <CommandLine text={how.command} what="the token command" />
+              <span className="text-xs text-muted-foreground">
+                The command copies a 15-minute token for{" "}
+                {d.master_user ?? "the master user"}; ferrybox never keeps
+                it. Give it as the password.
+              </span>
+            </>
+          ) : (
+            how.why === "iam-off" && (
+              <span className="text-xs text-muted-foreground">
+                Sign in with the database&apos;s own password.
+              </span>
+            )
+          )}
+        </span>
+      </Field>
+      {c.state === "no-tunnel" ? (
+        <Field label="URL">
+          <span className="text-muted-foreground">
+            {d.host
+              ? "Open a tunnel first: the URL names its local port."
+              : "None yet: a tunnel can be opened once AWS gives the database an endpoint."}
+          </span>
+        </Field>
+      ) : c.state === "unsupported" ? (
+        <Field label="URL">
+          <span className="text-muted-foreground">
+            No URL form for {d.engine} here: point its client at{" "}
+            <code className="font-mono text-xs">localhost:{c.port}</code>.
+          </span>
+        </Field>
+      ) : (
+        <>
+          {c.off && (
+            <Field label="Tunnel">
+              <span className="text-status-slow">
+                Off: these work once it is switched on again.
+              </span>
+            </Field>
+          )}
+          <Field label="URL">
+            <CommandLine text={c.local.url} what="the connection URL" />
+          </Field>
+          <Field label="From Docker">
+            <span className="flex flex-col gap-1">
+              <CommandLine
+                text={c.docker.url}
+                what="the connection URL for Docker"
+              />
+              <span className="text-xs text-muted-foreground">
+                For a client in a container on this Mac (a Drizzle Gateway,
+                say): {c.docker.host} is this Mac as Docker Desktop, Colima
+                and OrbStack containers see it. On Linux, run the container
+                with --add-host=host.docker.internal:host-gateway.
+              </span>
+            </span>
+          </Field>
+          <Field label="Command line">
+            <CommandLine text={c.local.command} what="the command" />
+          </Field>
+          <Field label="Notes">
+            <ul className="flex list-disc flex-col gap-1 pl-4 text-xs text-muted-foreground">
+              <li>
+                Replace{" "}
+                <code className="font-mono">&lt;password&gt;</code> with{" "}
+                {how.kind === "iam"
+                  ? "the database password or an IAM token. A token has characters a URL must encode: put it in the client's password field (or PGPASSWORD, MYSQL_PWD) rather than in the URL."
+                  : "the database password."}
+              </li>
+              <li>
+                {c.local.family === "postgres"
+                  ? "sslmode=require"
+                  : c.local.family === "mysql"
+                    ? "ssl-mode=REQUIRED"
+                    : "tlsAllowInvalidCertificates=true"}{" "}
+                keeps TLS on without checking the certificate: it names the
+                AWS endpoint, not localhost, so a full check would fail. The
+                tunnel itself is encrypted too.
+              </li>
+              {mysql && (
+                <li>
+                  127.0.0.1, not localhost: mysql takes localhost for its
+                  local socket. Some clients spell the TLS option their own
+                  way (mysql2 and Drizzle: ssl={'{"rejectUnauthorized":false}'};
+                  Go: tls=skip-verify; MariaDB&apos;s client: --ssl).
+                </li>
+              )}
+              <li>
+                In a terminal:{" "}
+                <code className="font-mono">
+                  {urlCommand(profile, d.id)}
+                </code>{" "}
+                prints the URL (-docker for a container).
+              </li>
+            </ul>
+          </Field>
+        </>
+      )}
+    </Section>
+  )
+}
+
+// CommandLine is a URL or command in monospace, wrapping, with a copy
+// button.
+function CommandLine({ text, what }: { text: string; what: string }) {
+  return (
+    <span className="flex min-w-0 items-start gap-1">
+      <code className="min-w-0 rounded bg-muted px-1.5 py-0.5 font-mono text-xs break-all">
+        {text}
+      </code>
+      <CopyButton text={text} label={`Copy ${what}`} what={what} />
+    </span>
   )
 }
 

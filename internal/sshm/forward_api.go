@@ -87,7 +87,8 @@ type ForwardsResponse struct {
 //	                              profile ({"profile": "name"})
 //	GET    /v1/forwards/{id}/log  its log, oldest first (LogResponse):
 //	                              ?since=<line id> for the lines after it,
-//	                              ?limit=N (default and most LogKeep)
+//	                              ?limit=N (default and most LogKeep);
+//	                              enabled says whether it is switched on
 //	GET    /v1/forwards/{id}/history  its connection history, newest
 //	                              first (HistoryResponse); ?limit=N
 //
@@ -438,16 +439,17 @@ func queryInt(r *http.Request, name string, def, max int64) (int64, error) {
 }
 
 // forwardFor answers 404 (or 500) unless forward id is saved.
-func forwardFor(w http.ResponseWriter, r *http.Request, st *ForwardStore, id int64) bool {
-	if _, err := st.Get(r.Context(), id); err != nil {
+func forwardFor(w http.ResponseWriter, r *http.Request, st *ForwardStore, id int64) (Forward, bool) {
+	f, err := st.Get(r.Context(), id)
+	if err != nil {
 		code := http.StatusInternalServerError
 		if errors.Is(err, ErrForwardUnknown) {
 			code = http.StatusNotFound
 		}
 		apiError(w, code, err)
-		return false
+		return f, false
 	}
-	return true
+	return f, true
 }
 
 func (s *Forwards) handleLog(w http.ResponseWriter, r *http.Request) {
@@ -469,7 +471,8 @@ func (s *Forwards) handleLog(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadRequest, err)
 		return
 	}
-	if !forwardFor(w, r, st, id) {
+	f, ok := forwardFor(w, r, st, id)
+	if !ok {
 		return
 	}
 	out, err := st.Log(r.Context(), id, since, int(limit))
@@ -477,6 +480,7 @@ func (s *Forwards) handleLog(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusInternalServerError, err)
 		return
 	}
+	out.Enabled = &f.Enabled
 	writeAPI(w, http.StatusOK, out)
 }
 
@@ -494,7 +498,7 @@ func (s *Forwards) handleHistory(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadRequest, err)
 		return
 	}
-	if !forwardFor(w, r, st, id) {
+	if _, ok := forwardFor(w, r, st, id); !ok {
 		return
 	}
 	list, err := st.History(r.Context(), id, int(limit))

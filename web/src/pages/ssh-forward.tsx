@@ -279,6 +279,7 @@ function ForwardDetail({ f }: { f: Forward }) {
       <div id="log" className="scroll-mt-20">
         <LogSection
           f={f}
+          noun="forward"
           title="Forward log"
           label={`Log of forward ${forwardTitle(f)}`}
           empty={`Nothing in the log yet: ferrybox writes here when the forward starts, with what ${ssh ? "ssh" : f.via} says.`}

@@ -7,6 +7,7 @@ import {
   CopyIcon,
   DatabaseIcon,
   KeyRoundIcon,
+  LinkIcon,
   LogInIcon,
   RefreshCwIcon,
   SearchIcon,
@@ -110,6 +111,7 @@ import {
   type ForwardState,
   type RemoveForwardConfirm,
 } from "@/lib/aws-databases"
+import { connectInfo, tokenCommand } from "@/lib/db-connect"
 import { plural, sentence } from "@/lib/format"
 import { queryCache } from "@/lib/query"
 import { Link, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
@@ -145,8 +147,7 @@ export const cli = {
     ]
       .filter(Boolean)
       .join(" "),
-  token: (profile: string, db: string) =>
-    `fbx aws db token -copy ${profile} ${db}`,
+  token: tokenCommand,
 }
 
 export function dbHealth(status: string): HealthState {
@@ -292,11 +293,14 @@ export function CopyButton({
   text,
   label,
   what,
+  icon,
 }: {
   text: string
   label: string
   // what is copied, for the toast ("the endpoint")
   what: string
+  // icon instead of the copy icon (until copied)
+  icon?: React.ReactNode
 }) {
   const [copied, setCopied] = React.useState(false)
   return (
@@ -313,7 +317,7 @@ export function CopyButton({
             window.setTimeout(() => setCopied(false), 1500)
           }}
         >
-          {copied ? <CheckIcon /> : <CopyIcon />}
+          {copied ? <CheckIcon /> : (icon ?? <CopyIcon />)}
         </Button>
       </TooltipTrigger>
       <TooltipContent>{label}</TooltipContent>
@@ -868,6 +872,7 @@ function DatabaseRow({
           f={forward}
           href={href}
           listing={profile}
+          connectURL={connectInfo(d, forward.bindPort)?.url}
           onSignIn={onSignIn}
           onRunAs={() => onRunAs(forward)}
         />
@@ -1094,6 +1099,7 @@ export function TunnelCell({
   f,
   href,
   listing,
+  connectURL,
   onSignIn,
   onRunAs,
 }: {
@@ -1101,6 +1107,9 @@ export function TunnelCell({
   // href is the database's page, where the full reason and the log are.
   href: string
   listing: string
+  // connectURL is the database's connection URL through this tunnel
+  // (T-79), copied from here; the page has the rest (Docker, commands).
+  connectURL?: string
   onSignIn: () => void
   onRunAs: () => void
 }) {
@@ -1132,6 +1141,14 @@ export function TunnelCell({
             label="Copy the local address"
             what="the local address"
           />
+          {connectURL && (
+            <CopyButton
+              text={connectURL}
+              label="Copy the connection URL"
+              what="the connection URL"
+              icon={<LinkIcon />}
+            />
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
           <TunnelBadge f={f} />

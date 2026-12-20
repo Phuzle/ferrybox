@@ -49,12 +49,14 @@ func awsDB(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(w, "       "+prog+" aws db tunnels [-json] [-region r] <profile> <db>")
 		fmt.Fprintln(w, "       "+prog+" aws db tunnel [-via i-…] [-port n] [-aws-profile p] [-off] [-region r] <profile> <db>")
 		fmt.Fprintln(w, "       "+prog+" aws db token [-user u] [-copy] [-region r] <profile> <db>")
+		fmt.Fprintln(w, "       "+prog+" aws db url [-docker] [-region r] <profile> <db>")
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "RDS and Aurora databases: list them, tunnel to one through an instance Session Manager")
 		fmt.Fprintln(w, "reaches (a forward, like "+prog+" forwards add -ssm), and make an IAM sign-in token, which")
 		fmt.Fprintln(w, "ferrybox never keeps. A tunnel runs as <profile> unless -aws-profile names another (the")
 		fmt.Fprintln(w, "listing profile may be read-only): its role needs ssm:StartSession on the instance and on the")
-		fmt.Fprintln(w, "document AWS-StartPortForwardingSessionToRemoteHost.")
+		fmt.Fprintln(w, "document AWS-StartPortForwardingSessionToRemoteHost. url prints the connection URL for the")
+		fmt.Fprintln(w, "open tunnel (-docker: from a container, through "+aws.DockerHost+").")
 	}
 	if len(args) == 0 {
 		usage(stderr)
@@ -69,6 +71,8 @@ func awsDB(args []string, stdout, stderr io.Writer) int {
 		return awsDBTunnel(args[1:], stdout, stderr)
 	case "token":
 		return awsDBToken(args[1:], stdout, stderr)
+	case "url":
+		return awsDBURL(args[1:], stdout, stderr)
 	case "help", "-h", "-help", "--help":
 		usage(stdout)
 		return exitOK
@@ -399,4 +403,115 @@ func awsDBToken(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintln(stdout, resp.Token)
 	fmt.Fprintf(stderr, "Token for %s on %s:%d, valid 15 minutes. ferrybox did not keep it.\n", resp.User, resp.Host, resp.Port)
 	return exitOK
+}
+
+// awsDBURL prints the connection URL of a database through its open
+// tunnel (T-79): the local port, the master user and database name, TLS
+// without the name check (the certificate names the endpoint, not
+// localhost) and a password placeholder; -docker for a client in a
+// container. stderr says how the database signs in.
+func awsDBURL(args []string, stdout, stderr io.Writer) int {
+	use := "Usage: " + prog + " aws db url [-docker] [-region r] <profile> <db>"
+	fs := newFlagSet("aws db url", stderr)
+	docker := fs.Bool("docker", false, "the URL for a client in a Docker container on this machine (host "+aws.DockerHost+")")
+	region := fs.String("region", "", "the region to look the database up in (default: the profile's)")
+	fs.StringVar(&forwardsWorkspace, "workspace", "", "workspace `dir` (default $"+daemon.WorkspaceEnv+", else "+daemon.DefaultWorkspace+")")
+	pos, code, ok := parseAnyOrder(fs, args)
+	if !ok {
+		return code
+	}
+	if len(pos) != 2 {
+		fmt.Fprintln(stderr, use)
+		return exitUsage
+	}
+	profile := pos[0]
+	a, err := awsCLI()
+	if err != nil {
+		fmt.Fprintf(stderr, prog+" aws db url: %v\n", err)
+		return exitError
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	d, err := findDB(ctx, a, profile, *region, pos[1])
+	if err != nil {
+		return dbFail(stderr, "url", profile, err)
+	}
+	fc, err := openForwards(ctx)
+	if err != nil {
+		fmt.Fprintf(stderr, prog+" aws db url: %v\n", err)
+		return exitError
+	}
+	defer fc.closeDB()
+	all, err := fc.statuses(ctx)
+	if err != nil {
+		fmt.Fprintf(stderr, prog+" aws db url: %v\n", err)
+		return exitError
+	}
+	t, off := openTunnel(all, d, profile)
+	if t == nil {
+		if off != nil {
+			fmt.Fprintf(stderr, prog+" aws db url: the tunnel to %s on localhost:%d is off: switch it on with %s forwards on %d\n", d.ID, off.BindPort, prog, off.ID)
+		} else {
+			fmt.Fprintf(stderr, prog+" aws db url: no tunnel to %s: open one with %s aws db tunnel %s %s\n", d.ID, prog, profile, d.ID)
+		}
+		return exitError
+	}
+	c, err := aws.Connect(d, t.BindPort, *docker)
+	if err != nil {
+		fmt.Fprintf(stderr, prog+" aws db url: %v\n", err)
+		return exitError
+	}
+	fmt.Fprintln(stdout, c.URL)
+	switch {
+	case d.IAMAuth && d.IAMToken:
+		fmt.Fprintf(stderr, "Password: the database's, or an IAM token from %s aws db token -copy %s %s (valid 15 minutes; give it as the password, not in the URL).\n", prog, profile, d.ID)
+	case d.IAMToken:
+		fmt.Fprintln(stderr, "Password: the database's own (IAM database authentication is off).")
+	default:
+		fmt.Fprintf(stderr, "Password: the database's own (%s has no IAM tokens).\n", d.Engine)
+	}
+	host := "localhost"
+	if *docker {
+		host = aws.DockerHost
+	}
+	fmt.Fprintf(stderr, "TLS is on without checking the certificate's name: it names the AWS endpoint, not %s.\n", host)
+	switch {
+	case fc.offline != nil:
+		fmt.Fprintln(stderr, "ferrybox is not running: the tunnel opens when it starts ("+prog+" serve).")
+	case t.State != sshm.StateConnected:
+		fmt.Fprintf(stderr, "The tunnel is %s right now (%s forwards ls).\n", t.State, prog)
+	}
+	return exitOK
+}
+
+// openTunnel picks the switched-on SSM forward to d: a connected one
+// first, then one run as profile. off is a switched-off one, if that is
+// all there is.
+func openTunnel(all []sshm.ForwardStatus, d aws.Database, profile string) (t, off *sshm.ForwardStatus) {
+	rank := func(f sshm.ForwardStatus) int {
+		r := 0
+		if f.State == sshm.StateConnected {
+			r += 2
+		}
+		if f.Host == profile {
+			r++
+		}
+		return r
+	}
+	for i := range all {
+		f := &all[i]
+		if f.Via != sshm.ViaSSM || f.TargetHost != d.Host || f.TargetPort != d.Port || d.Host == "" {
+			continue
+		}
+		if !f.Enabled {
+			if off == nil {
+				off = f
+			}
+			continue
+		}
+		if t == nil || rank(*f) > rank(*t) {
+			t = f
+		}
+	}
+	return t, off
 }

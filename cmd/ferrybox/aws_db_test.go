@@ -144,6 +144,35 @@ func TestAWSDB(t *testing.T) {
 		t.Errorf("forwards profile -bad: %d", code)
 	}
 
+	// url (T-79): the connection URL through the open tunnel, a password
+	// placeholder, how the database signs in on stderr.
+	code, out, errOut = runCLI("aws", "db", "url", "-workspace", ws, "dev", "orders-pg")
+	if code != exitOK || out != "postgresql://postgres:<password>@localhost:5432/orders?sslmode=require\n" ||
+		!strings.Contains(errOut, "IAM token from") || !strings.Contains(errOut, "aws db token -copy dev orders-pg") ||
+		!strings.Contains(errOut, "not localhost") || !strings.Contains(errOut, "ferrybox is not running") {
+		t.Errorf("url: %d %q %q", code, out, errOut)
+	}
+	code, out, errOut = runCLI("aws", "db", "url", "-docker", "-workspace", ws, "dev", "orders-pg")
+	if code != exitOK || out != "postgresql://postgres:<password>@host.docker.internal:5432/orders?sslmode=require\n" || !strings.Contains(errOut, "not host.docker.internal") {
+		t.Errorf("url -docker: %d %q %q", code, out, errOut)
+	}
+	// Aurora MySQL with IAM authentication off: password only, 127.0.0.1.
+	runCLI("aws", "db", "tunnel", "-workspace", ws, "-via", "i-0fedcba9876543210", "-port", "23306", "dev", "billing-aurora-1")
+	code, out, errOut = runCLI("aws", "db", "url", "-workspace", ws, "dev", "billing-aurora-1")
+	if code != exitOK || out != "mysql://admin:<password>@127.0.0.1:23306?ssl-mode=REQUIRED\n" || !strings.Contains(errOut, "IAM database authentication is off") || strings.Contains(errOut, "IAM token") {
+		t.Errorf("url mysql: %d %q %q", code, out, errOut)
+	}
+	// A tunnel that is off, and none at all: said, with what to run.
+	if code, out, errOut := runCLI("aws", "db", "url", "-workspace", ws, "dev", "billing-aurora"); code != exitError || out != "" || !strings.Contains(errOut, "on localhost:13306 is off") || !strings.Contains(errOut, "forwards on 2") {
+		t.Errorf("url, tunnel off: %d %q %q", code, out, errOut)
+	}
+	if code, out, errOut := runCLI("aws", "db", "url", "-workspace", ws, "dev", "docs"); code != exitError || out != "" || !strings.Contains(errOut, "no tunnel to docs") || !strings.Contains(errOut, "aws db tunnel dev docs") {
+		t.Errorf("url, no tunnel: %d %q %q", code, out, errOut)
+	}
+	if code, _, _ := runCLI("aws", "db", "url", "dev"); code != exitUsage {
+		t.Errorf("url, one argument: %d", code)
+	}
+
 	os.WriteFile(rds, []byte("expired"), 0o600)
 	if code, _, errOut := runCLI("aws", "db", "ls", "dev"); code != exitError || !strings.Contains(errOut, "aws status dev") {
 		t.Errorf("expired: %d %q", code, errOut)
@@ -195,5 +224,27 @@ func TestWaitAndReportTunnel(t *testing.T) {
 		if code := reportTunnel(c.st, &out, &errOut); code != c.code || !strings.Contains(out.String()+errOut.String(), c.want) {
 			t.Errorf("%s: %d %q %q", c.st.State, code, out.String(), errOut.String())
 		}
+	}
+}
+
+// openTunnel prefers a connected tunnel, then one run as the listing
+// profile; a switched-off one is only reported.
+func TestOpenTunnel(t *testing.T) {
+	d := aws.Database{Host: "db.example", Port: 5432}
+	f := func(id int64, host string, on bool, state string) sshm.ForwardStatus {
+		return sshm.ForwardStatus{Forward: sshm.Forward{ID: id, Host: host, Via: sshm.ViaSSM, TargetHost: "db.example", TargetPort: 5432, Enabled: on}, State: state}
+	}
+	all := []sshm.ForwardStatus{f(1, "dev", false, sshm.StateOff), f(2, "ops", true, sshm.StateRetrying), f(3, "dev", true, sshm.StateRetrying), f(4, "ops", true, sshm.StateConnected)}
+	if got, _ := openTunnel(all, d, "dev"); got == nil || got.ID != 4 {
+		t.Errorf("connected first: %+v", got)
+	}
+	if got, _ := openTunnel(all[:3], d, "dev"); got == nil || got.ID != 3 {
+		t.Errorf("listing profile next: %+v", got)
+	}
+	if got, off := openTunnel(all[:1], d, "dev"); got != nil || off == nil || off.ID != 1 {
+		t.Errorf("only off: %+v %+v", got, off)
+	}
+	if got, off := openTunnel(all, aws.Database{Host: "other", Port: 5432}, "dev"); got != nil || off != nil {
+		t.Errorf("another database: %+v %+v", got, off)
 	}
 }

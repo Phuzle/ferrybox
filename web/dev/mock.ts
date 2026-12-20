@@ -1711,7 +1711,8 @@ const routes: Route[] = [
       if (!Number.isInteger(limit) || limit < 0 || limit > 500) return fail(400, "limit must be a number from 0 to 500")
       const all = c.s.forwardLogs[f.id] ?? []
       const lines = since > 0 ? all.filter((l) => l.id > since).slice(0, limit || 500) : all.slice(-(limit || 500))
-      return json(200, { lines, next: lines.length ? lines[lines.length - 1].id : since } satisfies TunnelLog)
+      // enabled: a reader following the log stops once it is off (T-78).
+      return json(200, { lines, next: lines.length ? lines[lines.length - 1].id : since, enabled: f.enabled } satisfies TunnelLog)
     },
   },
   {

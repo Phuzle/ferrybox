@@ -5,7 +5,7 @@
 // Moved here unchanged from pages/aws-database.tsx (T-80).
 
 import * as React from "react"
-import { ArrowDownToLineIcon, CopyIcon, PauseIcon } from "lucide-react"
+import { ArrowDownToLineIcon, CircleStopIcon, CopyIcon, PauseIcon } from "lucide-react"
 
 import { HealthDot } from "@/components/health-dot"
 import { Badge } from "@/components/ui/badge"
@@ -25,8 +25,10 @@ import type { HealthState } from "@/lib/api"
 import {
   awsDB,
   awsDBKeys,
+  logStoppedAt,
   mergeLog,
   routeMissing,
+  tunnelPollMs,
   type Forward,
   type HistoryEntry,
   type HistoryEvent,
@@ -151,7 +153,10 @@ export function HistorySection({
   f: Forward
   empty?: string
 }) {
-  const q = useQuery<TunnelHistory>(awsDBKeys.history(f.id), { pollMs: 15_000 })
+  // Polled only while the tunnel is on; change events refresh it anyway.
+  const q = useQuery<TunnelHistory>(awsDBKeys.history(f.id), {
+    pollMs: tunnelPollMs(f.enabled),
+  })
   const entries = q.data?.entries ?? []
   return (
     <Section title="Connection history" plain>
@@ -229,8 +234,9 @@ const streamClass: Record<string, string> = {
 
 // useTunnelLog reads a tunnel's log from the query cache: the newest
 // lines first, then only the lines after the last one it has, each time a
-// change event (or the slow poll) says there are more.
-function useTunnelLog(id: number) {
+// change event (or the slow poll, only while the tunnel is on) says there
+// are more. Leaving the page stops both: nothing observes the key then.
+function useTunnelLog(id: number, enabled: boolean) {
   const key = awsDBKeys.log(id)
   return useQuery<TunnelLog>(key, {
     fetcher: async () => {
@@ -239,36 +245,55 @@ function useTunnelLog(id: number) {
       return mergeLog(old, await awsDB.log(id, old.next))
     },
     refresher: () => awsDB.log(id),
-    pollMs: 15_000,
+    pollMs: tunnelPollMs(enabled),
   })
 }
 
-// LogSection is the tunnel's log, newest at the bottom. It follows new
-// lines until the reader scrolls up (or pauses), and again once they
-// scroll back to the bottom. title, label (the log's accessible name) and
-// empty (before the first line) default to an SSM tunnel's.
+// LogSection is the tunnel's log, newest at the bottom. While the tunnel
+// is on it follows new lines until the reader scrolls up (or pauses), and
+// again once they scroll back to the bottom. Switched off, the log stops
+// (T-78): no poll, the last lines stay with an end marker, no Pause or
+// Follow; switched on again, it follows again by itself. title, label
+// (the log's accessible name), empty (before the first line) and noun
+// (the end marker's "Tunnel closed") default to an SSM tunnel's.
 export function LogSection({
   f,
+  noun = "tunnel",
   title = "Tunnel log",
   label = `Log of the tunnel on localhost:${f.bindPort}`,
   empty = "Nothing in the log yet: ferrybox writes here when the tunnel starts, with what aws and the Session Manager plugin say.",
 }: {
   f: Forward
+  noun?: string
   title?: string
   label?: string
   empty?: string
 }) {
-  const q = useTunnelLog(f.id)
+  const q = useTunnelLog(f.id, f.enabled)
+  // The history's newest stop says when it closed (cached: the history
+  // section reads the same key).
+  const history = useQuery<TunnelHistory>(
+    f.enabled ? null : awsDBKeys.history(f.id)
+  )
   const lines = React.useMemo(() => q.data?.lines ?? [], [q.data])
   const [follow, setFollow] = React.useState(true)
   const [pausedAt, setPausedAt] = React.useState(0)
   const box = React.useRef<HTMLDivElement>(null)
   const last = lines.length ? lines[lines.length - 1].id : 0
+  const closed = !f.enabled
+  const stoppedAt = logStoppedAt(f.enabled, lines, history.data?.entries)
+
+  // On again: follow again.
+  const [wasOn, setWasOn] = React.useState(f.enabled)
+  if (wasOn !== f.enabled) {
+    setWasOn(f.enabled)
+    if (f.enabled) setFollow(true)
+  }
 
   React.useLayoutEffect(() => {
     const el = box.current
-    if (follow && el) el.scrollTop = el.scrollHeight
-  }, [last, follow])
+    if ((follow || closed) && el) el.scrollTop = el.scrollHeight
+  }, [last, follow, closed])
 
   const pause = () => {
     setFollow(false)
@@ -277,12 +302,13 @@ export function LogSection({
   const resume = () => setFollow(true)
   const onScroll = () => {
     const el = box.current
-    if (!el) return
+    if (!el || closed) return
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 24
     if (atBottom && !follow) resume()
     else if (!atBottom && follow) pause()
   }
-  const unseen = follow ? 0 : lines.filter((l) => l.id > pausedAt).length
+  const unseen =
+    follow || closed ? 0 : lines.filter((l) => l.id > pausedAt).length
   const copy = () =>
     copyText(
       lines.map((l) => `${l.at} ${l.stream.padEnd(8)} ${l.text}`).join("\n"),
@@ -297,10 +323,10 @@ export function LogSection({
         lines.length > 0 && (
           <div className="flex items-center gap-2">
             <Badge variant="outline" className="gap-1.5">
-              <HealthDot state={follow ? "up" : "unknown"} />
-              {follow ? "Live" : "Paused"}
+              <HealthDot state={!closed && follow ? "up" : "unknown"} />
+              {closed ? "Stopped" : follow ? "Live" : "Paused"}
             </Badge>
-            {follow ? (
+            {closed ? null : follow ? (
               <Button size="sm" variant="outline" onClick={pause}>
                 <PauseIcon data-icon="inline-start" />
                 Pause
@@ -340,12 +366,32 @@ export function LogSection({
             {lines.map((l) => (
               <LogRow key={l.id} l={l} />
             ))}
+            {closed && (
+              <div
+                role="status"
+                className="mt-2 flex items-center gap-2 border-t pt-2 font-sans text-muted-foreground"
+              >
+                <CircleStopIcon className="size-3.5 shrink-0" />
+                <span>
+                  {noun.charAt(0).toUpperCase() + noun.slice(1)} closed
+                  {stoppedAt && (
+                    <>
+                      {" "}
+                      at <span title={stoppedAt}>{when(stoppedAt)}</span>
+                    </>
+                  )}{" "}
+                  — log stopped. It follows again when the {noun} is
+                  switched on.
+                </span>
+              </div>
+            )}
           </div>
           <p className="text-xs text-muted-foreground">
             {plural(lines.length, "line")}, secrets hidden. ferrybox keeps the
             newest 500 of the last 30 days;{" "}
             <code className="font-mono">fbx forwards log {f.id} -f</code>{" "}
-            follows it in a terminal.
+            follows it in a terminal
+            {closed ? ` once the ${noun} is on` : " until it is switched off"}.
           </p>
         </>
       )}
