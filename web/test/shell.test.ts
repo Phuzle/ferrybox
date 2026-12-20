@@ -4,8 +4,10 @@
 import { describe, expect, test } from "bun:test"
 
 import { createRunAction, type Toaster } from "@/lib/actions"
+import type { NotificationKind } from "@/lib/api"
 import { rankCommands, registerCommandProvider, providedCommands, scoreText, type CommandItem } from "@/lib/commands"
-import { detailHref, notificationPage, tunnelHref } from "@/lib/links"
+import { detailHref, detailPrefixes, hostHref, linkPages, notificationPage, profileHref, ssoHref, tunnelHref } from "@/lib/links"
+import pagesTable from "../../internal/notify/testdata/pages.json"
 import { routeFor } from "@/lib/nav"
 import { QueryCache } from "@/lib/query"
 import { invalidationsFor } from "@/lib/query-events"
@@ -189,21 +191,22 @@ describe("event invalidation", () => {
 
 describe("links", () => {
   test("a notification opens its link when the dashboard has it, else its kind's page", () => {
-    // The same cases as TestPage in internal/notify/link_test.go.
-    expect(notificationPage({ kind: "host.down", link: "/ssh/hosts" })).toBe("/ssh/hosts")
-    expect(notificationPage({ kind: "host.up" })).toBe("/ssh/hosts")
-    expect(notificationPage({ kind: "forward.dropped", link: "/ssh/forwards" })).toBe("/aws/databases")
-    expect(notificationPage({ kind: "forward.back", link: "/ssh/forwards" })).toBe("/aws/databases")
-    expect(notificationPage({ kind: "aws.session.expired" })).toBe("/aws/sessions")
-    expect(notificationPage({ kind: "key.install_failed" })).toBe("/keys")
-    expect(notificationPage({ kind: "prompt.waiting" })).toBe("/")
-    expect(notificationPage({ kind: "host.down", link: "/settings" })).toBe("/settings")
-    expect(notificationPage({ kind: "key.installed", link: "/keys/k1" })).toBe("/keys/k1")
-    expect(notificationPage({ kind: "forward.dropped", link: "/aws/databases/orders?profile=dev" })).toBe(
-      "/aws/databases/orders?profile=dev"
-    )
-    expect(notificationPage({ kind: "prompt.waiting", link: "https://evil.example/" })).toBe("/")
-    expect(notificationPage({ kind: "prompt.waiting", link: "//evil.example" })).toBe("/")
+    // The table TestPage in internal/notify/link_test.go runs too.
+    expect([...linkPages].sort()).toEqual(pagesTable.pages)
+    expect([...detailPrefixes].sort()).toEqual(pagesTable.details)
+    for (const c of pagesTable.cases) {
+      expect({ ...c, got: notificationPage({ kind: c.kind as NotificationKind, link: c.link || undefined }) }).toEqual({ ...c, got: c.want })
+    }
+  })
+
+  test("objects link to their own pages", () => {
+    expect(hostHref("web prod")).toBe("/ssh/hosts/web%20prod")
+    expect(profileHref("dev")).toBe("/aws/sessions/dev")
+    expect(ssoHref("corp")).toBe("/aws/sso/corp")
+    // The links the daemon's alerts carry open the same pages.
+    for (const link of [hostHref("web prod"), profileHref("dev"), ssoHref("corp")]) {
+      expect(notificationPage({ kind: "something.new" as NotificationKind, link })).toBe(link)
+    }
   })
 
   test("a detail link falls back until the dashboard has that page", () => {

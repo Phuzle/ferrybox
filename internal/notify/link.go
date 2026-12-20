@@ -27,13 +27,15 @@ type Preparer interface {
 
 // pages are the dashboard's pages (web/src/lib/nav.ts).
 var pages = map[string]bool{
-	"/": true, "/keys": true, "/ssh/hosts": true, "/aws/sessions": true, "/aws/databases": true, "/settings": true,
+	"/": true, "/keys": true, "/ssh/hosts": true, "/aws/sso": true, "/aws/sessions": true, "/aws/databases": true,
+	"/settings": true,
 }
 
 // details are the dashboard's detail pages (detailRoutes in
 // web/src/lib/nav.ts) by the path they sit under: "/keys/<id>" is a key's
-// own page, "/ssh/hosts/<name>" a host's (T-68).
-var details = []string{"/keys/", "/ssh/hosts/", "/aws/databases/"}
+// own page, "/ssh/hosts/<name>" a host's, "/aws/sso/<name>" an SSO
+// session's and "/aws/sessions/<profile>" a profile's.
+var details = []string{"/keys/", "/ssh/hosts/", "/aws/sso/", "/aws/sessions/", "/aws/databases/"}
 
 // detailSegment matches one escaped path segment (url.PathEscape's output).
 var detailSegment = regexp.MustCompile(`^[A-Za-z0-9._~%@+-]+$`)

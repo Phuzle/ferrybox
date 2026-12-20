@@ -2,7 +2,10 @@ package notify
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
+	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -14,44 +17,36 @@ import (
 	"github.com/Phuzle/ferrybox/internal/db"
 )
 
+// pagesTable is testdata/pages.json, which web/test/shell.test.ts runs
+// against notificationPage too.
+type pagesTable struct {
+	Pages   []string `json:"pages"`
+	Details []string `json:"details"`
+	Cases   []struct {
+		Kind Kind   `json:"kind"`
+		Link string `json:"link"`
+		Want string `json:"want"`
+	} `json:"cases"`
+}
+
 func TestPage(t *testing.T) {
-	for _, c := range []struct {
-		e    Event
-		want string
-	}{
-		{Event{Kind: HostDown, Link: "/ssh/hosts"}, "/ssh/hosts"},
-		{Event{Kind: HostUp}, "/ssh/hosts"},
-		// Forwards link to /ssh/forwards, which the dashboard does not have.
-		{Event{Kind: ForwardDropped, Link: "/ssh/forwards"}, "/aws/databases"},
-		{Event{Kind: ForwardBack, Link: "/ssh/forwards"}, "/aws/databases"},
-		{Event{Kind: AWSSessionExpiring, Link: "/aws/sessions"}, "/aws/sessions"},
-		{Event{Kind: AWSSessionExpired}, "/aws/sessions"},
-		{Event{Kind: KeyInstalled, Link: "/keys"}, "/keys"},
-		{Event{Kind: KeyInstallFailed}, "/keys"},
-		{Event{Kind: PromptWaiting}, "/"},
-		{Event{Kind: "something.new"}, "/"},
-		// A known page in Link wins over the kind's.
-		{Event{Kind: HostDown, Link: "/settings"}, "/settings"},
-		// An unknown one does not.
-		{Event{Kind: "something.new", Link: "https://evil.example/"}, "/"},
-		{Event{Kind: "something.new", Link: "//evil.example"}, "/"},
-		// A host's own page (T-68), and nothing that only looks like one.
-		{Event{Kind: HostDown, Link: "/ssh/hosts/web-prod"}, "/ssh/hosts/web-prod"},
-		{Event{Kind: HostDown, Link: "/ssh/hosts/a%20b"}, "/ssh/hosts/a%20b"},
-		{Event{Kind: HostDown, Link: "/ssh/hosts/"}, "/ssh/hosts"},
-		{Event{Kind: HostDown, Link: "/ssh/hosts/.."}, "/ssh/hosts"},
-		{Event{Kind: HostDown, Link: "/ssh/hosts/a/b"}, "/ssh/hosts"},
-		{Event{Kind: HostDown, Link: "/ssh/hosts/x?y=1"}, "/ssh/hosts/x?y=1"},
-		{Event{Kind: HostDown, Link: "/ssh/hosts/x#y"}, "/ssh/hosts"},
-		// Detail pages, with a query; not deeper paths.
-		{Event{Kind: KeyInstalled, Link: "/keys/k1"}, "/keys/k1"},
-		{Event{Kind: ForwardDropped, Link: "/aws/databases/orders?profile=dev"}, "/aws/databases/orders?profile=dev"},
-		{Event{Kind: KeyInstalled, Link: "/keys/"}, "/keys"},
-		{Event{Kind: KeyInstalled, Link: "/keys/a/b"}, "/keys"},
-		{Event{Kind: ForwardDropped, Link: "/aws/databases?profile=dev"}, "/aws/databases?profile=dev"},
-	} {
-		if got := Page(c.e); got != c.want {
-			t.Errorf("Page(%s, %q) = %q, want %q", c.e.Kind, c.e.Link, got, c.want)
+	b, err := os.ReadFile(filepath.Join("testdata", "pages.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tab pagesTable
+	if err := json.Unmarshal(b, &tab); err != nil {
+		t.Fatal(err)
+	}
+	if got := slices.Sorted(maps.Keys(pages)); !slices.Equal(got, tab.Pages) {
+		t.Errorf("pages %v, the table has %v", got, tab.Pages)
+	}
+	if got := slices.Sorted(slices.Values(details)); !slices.Equal(got, tab.Details) {
+		t.Errorf("details %v, the table has %v", got, tab.Details)
+	}
+	for _, c := range tab.Cases {
+		if got := Page(Event{Kind: c.Kind, Link: c.Link}); got != c.Want {
+			t.Errorf("Page(%s, %q) = %q, want %q", c.Kind, c.Link, got, c.Want)
 		}
 	}
 }

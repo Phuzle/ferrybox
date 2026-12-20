@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"slices"
@@ -527,10 +528,7 @@ func (r *runner) post(ctx context.Context, s *Forwards, log *slog.Logger, kind n
 	if !send {
 		return
 	}
-	e := notify.Event{Kind: kind, Key: "forward:" + strconv.FormatInt(r.f.ID, 10), Link: "/ssh/forwards"}
-	if r.f.Via == ViaSSM {
-		e.Link = "/aws/databases" // the tunnel's row says why
-	}
+	e := notify.Event{Kind: kind, Key: "forward:" + strconv.FormatInt(r.f.ID, 10), Link: forwardLink(r.f)}
 	if kind == notify.ForwardDropped {
 		e.Severity, e.Title = notify.Warning, "ferrybox: forward to "+r.f.Host+" dropped"
 		e.Body = r.f.String() + ": " + err.Error() + ". ferrybox keeps trying."
@@ -541,6 +539,23 @@ func (r *runner) post(ctx context.Context, s *Forwards, log *slog.Logger, kind n
 	if err := s.Notify.Post(context.WithoutCancel(ctx), e); err != nil {
 		log.Warn("notification failed", "err", err)
 	}
+}
+
+// forwardLink is the dashboard page of f's alerts. An SSM tunnel's is the
+// page of the database it goes to (the first label of its target, the
+// database's endpoint), with its profile, as tunnelHref in
+// web/src/lib/links.ts; an ssh forward's is /ssh/forwards, which the
+// dashboard does not have yet (notify.Page sends it to the databases page).
+func forwardLink(f Forward) string {
+	if f.Via != ViaSSM {
+		return "/ssh/forwards"
+	}
+	q := url.Values{"profile": {f.Host}}.Encode()
+	id, _, _ := strings.Cut(f.TargetHost, ".")
+	if id == "" {
+		return "/aws/databases?" + q
+	}
+	return "/aws/databases/" + url.PathEscape(id) + "?" + q
 }
 
 // refused records that AWS refused the forward (StateNotAllowed), posts
@@ -556,11 +571,7 @@ func (r *runner) refused(ctx context.Context, s *Forwards, log *slog.Logger, err
 	})
 	log.Warn("AWS did not allow the forward; not retrying it until it is changed or switched on again", "err", err)
 	if s.Notify != nil {
-		link := "/ssh/forwards"
-		if r.f.Via == ViaSSM {
-			link = "/aws/databases"
-		}
-		e := notify.Event{Kind: notify.ForwardDropped, Severity: notify.Error, Key: "forward:" + strconv.FormatInt(r.f.ID, 10), Link: link,
+		e := notify.Event{Kind: notify.ForwardDropped, Severity: notify.Error, Key: "forward:" + strconv.FormatInt(r.f.ID, 10), Link: forwardLink(r.f),
 			Title: "ferrybox: AWS did not allow the tunnel through " + r.f.Host,
 			Body:  err.Error() + " ferrybox does not retry it until you change its profile or switch it on again."}
 		if perr := s.Notify.Post(context.WithoutCancel(ctx), e); perr != nil {

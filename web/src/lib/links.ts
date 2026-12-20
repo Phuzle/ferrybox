@@ -4,8 +4,10 @@
 // later (a host's own page) is picked up in one place.
 
 import type { Notification } from "@/lib/api"
+import { profilePath, ssoPath } from "@/lib/aws"
+import { hostPath } from "@/lib/hosts"
 import { keyPath } from "@/lib/keys"
-import { detailRoutes, routeFor } from "@/lib/nav"
+import { allPages, detailRoutes } from "@/lib/nav"
 import { buildPath, withSearch } from "@/lib/paths"
 
 // detailHref is pattern's page for params when the dashboard has that
@@ -14,10 +16,9 @@ export function detailHref(pattern: string, params: Record<string, string>, fall
   return detailRoutes.some((d) => d.pattern === pattern) ? buildPath(pattern, params) : fallback
 }
 
-// hostHref is a host's page, or until it has one the Hosts list filtered
-// to it.
+// hostHref is a host's own page.
 export function hostHref(name: string): string {
-  return detailHref("/ssh/hosts/:name", { name }, withSearch("/ssh/hosts", { q: name }))
+  return hostPath(name)
 }
 
 // hostsHref is the Hosts list showing only hosts in state ("down", "slow",
@@ -30,16 +31,14 @@ export function keyHref(id: string): string {
   return keyPath(id)
 }
 
-// profileHref is an AWS profile's page, or the Sessions page with the
-// profile in the query.
+// profileHref is an AWS profile's own page.
 export function profileHref(profile: string): string {
-  return detailHref("/aws/sessions/:profile", { profile }, withSearch("/aws/sessions", { profile }))
+  return profilePath(profile)
 }
 
-// ssoHref is an SSO session's page (its sign-in), or the Sessions page
-// with the session in the query.
+// ssoHref is an SSO session's own page (with its sign-in).
 export function ssoHref(name: string): string {
-  return detailHref("/aws/sso/:name", { name }, withSearch("/aws/sessions", { session: name }))
+  return ssoPath(name)
 }
 
 // tunnelHref is the page of the database an SSM tunnel goes to: its
@@ -52,7 +51,8 @@ export function tunnelHref(f: { host: string; targetHost?: string }): string {
 }
 
 // kindPages is the page for each kind of notification, as Page in
-// internal/notify/link.go (the desktop alerts): keep the two in step.
+// internal/notify/link.go (the desktop alerts): keep the two in step
+// (internal/notify/testdata/pages.json runs the same cases on both).
 const kindPages: Record<string, string> = {
   "host.down": "/ssh/hosts",
   "host.up": "/ssh/hosts",
@@ -66,11 +66,35 @@ const kindPages: Record<string, string> = {
   // prompt.waiting: Home lists waiting prompts.
 }
 
+// linkPages are the dashboard's pages, and detailPrefixes the paths its
+// detail pages sit under ("/ssh/hosts/" for /ssh/hosts/:name): the pages
+// and details of notify.Page.
+export const linkPages = allPages.map((p) => p.path)
+export const detailPrefixes = detailRoutes.map((d) => d.pattern.replace(/[^/]*$/, ""))
+
+// detailSegment is one escaped path segment, as notify.Page's.
+const detailSegment = /^[A-Za-z0-9._~%@+-]+$/
+
+// knownLink says whether the dashboard has link's page: a page, or one
+// plain segment (no "/", "..", or fragment) under a detail page's path,
+// with any query. Exactly notify.Page's known.
+function knownLink(link: string): boolean {
+  const q = link.indexOf("?")
+  const path = q < 0 ? link : link.slice(0, q)
+  if (linkPages.includes(path)) return true
+  return detailPrefixes.some((d) => {
+    if (!path.startsWith(d)) return false
+    const rest = path.slice(d.length)
+    return rest !== "." && rest !== ".." && detailSegment.test(rest)
+  })
+}
+
 // notificationPage is where a notification opens: its link when the
-// dashboard has that page (a list or a detail page), else its kind's page,
+// dashboard has that page (a list or a detail page: a host's, an SSO
+// session's, a profile's, a key's, a database's), else its kind's page,
 // else Home. The bell, Home's Alerts card and the toasts all use it.
 export function notificationPage(n: Pick<Notification, "kind" | "link">): string {
   const link = n.link ?? ""
-  if (link.startsWith("/") && !link.startsWith("//") && routeFor(link.split("?")[0])) return link
+  if (knownLink(link)) return link
   return kindPages[n.kind] ?? "/"
 }

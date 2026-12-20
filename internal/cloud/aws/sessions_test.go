@@ -356,7 +356,7 @@ func TestSessionsAlerts(t *testing.T) {
 		t.Fatalf("expiring: %v, %d calls", k, stsCalls(t, log))
 	}
 	e := notes.events[0]
-	if e.Key != "aws:session:expiring:corp" || !strings.Contains(e.Body, "10 minutes") || !strings.Contains(e.Body, "dev and ops") || e.Link != "/aws/sessions" {
+	if e.Key != "aws:session:expiring:corp" || !strings.Contains(e.Body, "10 minutes") || !strings.Contains(e.Body, "dev and ops") || e.Link != "/aws/sso/corp" {
 		t.Errorf("event %+v", e)
 	}
 	// At expiry: the "expired" alert, once.
@@ -548,6 +548,28 @@ func TestConfigIdentity(t *testing.T) {
 	} {
 		if a, r := configIdentity(c.p); a != c.account || r != c.role {
 			t.Errorf("%+v: %q %q", c.p, a, r)
+		}
+	}
+}
+
+// A sign-in's alerts open its SSO session's page, or a legacy start URL's
+// one profile's page (notify.Page knows both).
+func TestSignInLink(t *testing.T) {
+	for _, c := range []struct {
+		key  string
+		g    tokenProfiles
+		want string
+	}{
+		{"corp", tokenProfiles{names: []string{"dev", "ops"}, session: true}, "/aws/sso/corp"},
+		{"my corp", tokenProfiles{names: []string{"dev"}, session: true}, "/aws/sso/my%20corp"},
+		{"https://x.awsapps.com/start", tokenProfiles{names: []string{"legacy"}}, "/aws/sessions/legacy"},
+		{"https://x.awsapps.com/start", tokenProfiles{names: []string{"a", "b"}}, "/aws/sessions"},
+	} {
+		if got := signInLink(c.key, &c.g); got != c.want {
+			t.Errorf("signInLink(%q, %+v) = %q, want %q", c.key, c.g, got, c.want)
+		}
+		if got := notify.Page(notify.Event{Kind: notify.AWSSessionExpired, Link: c.want}); got != c.want {
+			t.Errorf("notify.Page(%q) = %q", c.want, got)
 		}
 	}
 }

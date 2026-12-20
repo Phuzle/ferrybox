@@ -421,7 +421,7 @@ func TestSSMForwardNotAllowed(t *testing.T) {
 	events := slices.Clone(notes.events)
 	notes.mu.Unlock()
 	if len(events) != 1 || events[0].Severity != notify.Error || events[0].Key != fmt.Sprintf("forward:%d", id) ||
-		!strings.Contains(events[0].Body, "AWS did not allow profile readonly") || events[0].Link != "/aws/databases" {
+		!strings.Contains(events[0].Body, "AWS did not allow profile readonly") || events[0].Link != "/aws/databases/db?profile=readonly" {
 		t.Errorf("notifications: %+v", events)
 	}
 
@@ -540,5 +540,22 @@ func TestAWSSignedIn(t *testing.T) {
 		if got := len(s.runners[id].kickc) == 1; got != want {
 			t.Errorf("forward %d kicked: %v", id, got)
 		}
+	}
+}
+
+// A tunnel's alerts open its database's page (tunnelHref in
+// web/src/lib/links.ts), which notify.Page knows.
+func TestForwardLink(t *testing.T) {
+	for f, want := range map[Forward]string{
+		{Via: ViaSSM, Host: "dev", TargetHost: "orders.abc.eu-west-1.rds.amazonaws.com"}: "/aws/databases/orders?profile=dev",
+		{Via: ViaSSM, Host: "my dev", TargetHost: ""}:                                    "/aws/databases?profile=my+dev",
+		{Host: "vps", TargetHost: "localhost"}:                                           "/ssh/forwards",
+	} {
+		if got := forwardLink(f); got != want {
+			t.Errorf("forwardLink(%+v) = %q, want %q", f, got, want)
+		}
+	}
+	if got := notify.Page(notify.Event{Kind: notify.ForwardDropped, Link: "/aws/databases/orders?profile=dev"}); got != "/aws/databases/orders?profile=dev" {
+		t.Errorf("notify.Page = %q", got)
 	}
 }

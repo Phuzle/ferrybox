@@ -506,7 +506,7 @@ func TestInstallJobs(t *testing.T) {
 		t.Errorf("hosts after install: %v", k.Hosts)
 	}
 	ev := e.notes.all()
-	if len(ev) != 1 || ev[0].Kind != notify.KeyInstalled || !strings.Contains(ev[0].Title, "web") {
+	if len(ev) != 1 || ev[0].Kind != notify.KeyInstalled || !strings.Contains(ev[0].Title, "web") || ev[0].Link != "/keys/"+k.ID {
 		t.Errorf("notifications %+v", ev)
 	}
 
