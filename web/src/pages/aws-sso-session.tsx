@@ -11,7 +11,7 @@ import {
 } from "lucide-react"
 
 import { Countdown, Field, OwnerBadge, ProfileState, Section, SignInText, useNow } from "@/components/aws-bits"
-import { AWSSignInDialog } from "@/components/aws-sign-in"
+import { AWSSignInDialog, useFollowSignIns } from "@/components/aws-sign-in"
 import { PickRolesDialog, SignOutDialog } from "@/components/aws-sso-dialogs"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -37,7 +37,17 @@ import {
 import { runAction } from "@/lib/actions"
 import type { AWSStatus } from "@/lib/api"
 import { databasesPath } from "@/lib/aws-databases"
-import { awsApi, awsKeys, profilePath, profilesOf, profilesPath, signInState, ssoListPath } from "@/lib/aws"
+import {
+  awsApi,
+  awsKeys,
+  lastSignInError,
+  profilePath,
+  profilesOf,
+  profilesPath,
+  signingIn,
+  signInState,
+  ssoListPath,
+} from "@/lib/aws"
 import { plural, sentence } from "@/lib/format"
 import { Link, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
 import { useQuery } from "@/lib/use-query"
@@ -59,13 +69,14 @@ export function AWSSSOSessionPage({ name }: { name: string }) {
   // ?signin=1 opens the sign-in too; closing it takes it out of the
   // address.
   const askSignIn = useSearchParam("signin") === "1"
-  const signingIn = signIn || askSignIn
+  const showSignIn = signIn || askSignIn
   const closeSignIn = () => {
     setSignIn(false)
     if (askSignIn) setSearchParams({ signin: undefined }, { replace: true })
   }
 
   const s = sso.data?.sessions.find((x) => x.name === name)
+  useFollowSignIns(s ? [s] : undefined)
   const warnMs = (status.data?.warn_minutes_effective ?? 15) * 60_000
   const profiles = profilesOf(status.data?.profiles, name)
 
@@ -136,11 +147,18 @@ export function AWSSSOSessionPage({ name }: { name: string }) {
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          {state !== "signed-in" && (
-            <Button disabled={s.login_running} onClick={() => setSignIn(true)}>
-              <LogInIcon data-icon="inline-start" />
-              {state === "signed-out" ? "Sign in" : "Sign in again"}
+          {signingIn(s) ? (
+            <Button onClick={() => setSignIn(true)}>
+              <Spinner data-icon="inline-start" />
+              Signing in…
             </Button>
+          ) : (
+            state !== "signed-in" && (
+              <Button onClick={() => setSignIn(true)}>
+                <LogInIcon data-icon="inline-start" />
+                {state === "signed-out" ? "Sign in" : "Sign in again"}
+              </Button>
+            )
           )}
           {signedIn && (
             <Button variant="outline" onClick={() => setSignOut(true)}>
@@ -154,6 +172,20 @@ export function AWSSSOSessionPage({ name }: { name: string }) {
           </Button>
         </div>
       </header>
+
+      {lastSignInError(s) && (
+        <Alert variant="destructive">
+          <CircleXIcon />
+          <AlertTitle>The last sign-in did not finish</AlertTitle>
+          <AlertDescription>
+            {sentence(lastSignInError(s)!)}
+            <Button size="sm" variant="outline" className="mt-2" onClick={() => setSignIn(true)}>
+              <LogInIcon data-icon="inline-start" />
+              Try again
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
 
       <Section title="Sign-in">
         <Field label="State">
@@ -268,7 +300,7 @@ export function AWSSSOSessionPage({ name }: { name: string }) {
         )}
       </Section>
 
-      {signingIn && <AWSSignInDialog session={s.name} onClose={closeSignIn} onDone={closeSignIn} />}
+      {showSignIn && <AWSSignInDialog session={s.name} onClose={closeSignIn} onDone={closeSignIn} />}
       {signOut && <SignOutDialog session={s.name} profiles={profiles} onClose={() => setSignOut(false)} />}
       {picking && (
         <PickRolesDialog
