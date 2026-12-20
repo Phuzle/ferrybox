@@ -1,5 +1,6 @@
 import confirm409 from "./confirm409"
 import defaults from "./default"
+import denied from "./denied"
 import dev from "./dev"
 import empty from "./empty"
 import error from "./error"
@@ -17,4 +18,5 @@ export const fixtures: Record<string, FixtureFn> = {
   error,
   confirm409,
   slow,
+  denied,
 }

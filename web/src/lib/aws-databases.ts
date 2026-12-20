@@ -6,7 +6,13 @@
 // here: the browser never receives one; the screen shows
 // `fbx aws db token` instead.
 
-import { ApiError, confirmFirst, request, type Confirm } from "@/lib/api"
+import {
+  ApiError,
+  confirmFirst,
+  request,
+  type AWSProfile,
+  type Confirm,
+} from "@/lib/api"
 
 export type AWSDatabase = {
   id: string
@@ -60,6 +66,10 @@ export type ForwardState =
   | "port-in-use"
   | "waiting-for-you"
   | "needs-aws-sign-in"
+  // AWS refused the session (access denied): the profile's role lacks a
+  // permission. Not retried until the profile changes or it is switched
+  // on again; lastError says what is missing (sshm.NotAllowedError).
+  | "not-allowed"
   | "not-running"
 
 export type Forward = {
@@ -84,6 +94,9 @@ export type Forward = {
   nextTry?: string
   warning?: string
 }
+
+// The body of POST /v1/forwards/{id}/profile.
+export type SetProfileRequest = { profile: string }
 
 // The answer to POST /v1/forwards.
 export type AddForwardResponse = { forward: Forward; warning?: string }
@@ -132,6 +145,12 @@ export const awsDB = {
     }),
   switchForward: (id: number, on: boolean) =>
     request<Forward>("POST", `/v1/forwards/${id}/${on ? "on" : "off"}`),
+  // setForwardProfile runs an SSM forward as another AWS profile
+  // (sshm.SetProfileRequest); it starts again if it is on.
+  setForwardProfile: (id: number, profile: string) =>
+    request<Forward>("POST", `/v1/forwards/${id}/profile`, {
+      profile,
+    } satisfies SetProfileRequest),
   // removeForward changes nothing: it answers with the token to confirm
   // (or, from an older daemon, has already removed it).
   removeForward: (id: number) =>
@@ -154,4 +173,72 @@ export function routeMissing(e: unknown): boolean {
     e instanceof ApiError &&
     (e.status === 405 || (e.status === 404 && e.message.startsWith("404")))
   )
+}
+
+// TunnelProfiles are the profiles a tunnel can run as, in the order the
+// Open tunnel dialog shows them: the profile the databases are listed
+// with (the default), the other SSO profiles in its account, then the
+// rest (other SSO profiles first).
+export type TunnelProfiles = {
+  listing?: AWSProfile
+  sameAccount: AWSProfile[]
+  others: AWSProfile[]
+}
+
+export function tunnelProfiles(
+  profiles: AWSProfile[],
+  listing: string
+): TunnelProfiles {
+  const me = profiles.find((p) => p.profile === listing)
+  const byName = (a: AWSProfile, b: AWSProfile) =>
+    a.profile.localeCompare(b.profile)
+  const rest = profiles.filter((p) => p.profile !== listing)
+  const same = (p: AWSProfile) =>
+    p.kind === "sso" && !!me?.account && p.account === me.account
+  return {
+    listing: me,
+    sameAccount: rest.filter(same).sort(byName),
+    others: rest
+      .filter((p) => !same(p))
+      .sort((a, b) =>
+        a.kind === "sso" && b.kind !== "sso"
+          ? -1
+          : b.kind === "sso" && a.kind !== "sso"
+            ? 1
+            : byName(a, b)
+      ),
+  }
+}
+
+// readOnlyRole: a role named like a read-only one, which usually may not
+// start Session Manager sessions.
+export function readOnlyRole(role?: string) {
+  return !!role && /read-?only|view-?only/i.test(role)
+}
+
+// The profile a database's tunnel last ran as, per listing profile and
+// database: a name, never a secret, kept in this browser only.
+const tunnelProfileKey = (listing: string, db: string) =>
+  `ferrybox.tunnel-profile:${listing}/${db}`
+
+export function rememberedTunnelProfile(listing: string, db: string) {
+  try {
+    return localStorage.getItem(tunnelProfileKey(listing, db)) ?? undefined
+  } catch {
+    return undefined
+  }
+}
+
+export function rememberTunnelProfile(
+  listing: string,
+  db: string,
+  profile: string
+) {
+  try {
+    if (profile === listing)
+      localStorage.removeItem(tunnelProfileKey(listing, db))
+    else localStorage.setItem(tunnelProfileKey(listing, db), profile)
+  } catch {
+    // storage off (private mode): the dialog starts from the default
+  }
 }

@@ -10,8 +10,10 @@ import {
   LogInIcon,
   RefreshCwIcon,
   SearchIcon,
+  ShieldXIcon,
   TerminalIcon,
   Trash2Icon,
+  UserRoundCogIcon,
 } from "lucide-react"
 import { toast } from "sonner"
 
@@ -64,6 +66,16 @@ import {
 } from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectSeparator,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
@@ -84,7 +96,11 @@ import {
 import { api, awsSignedOut, type AWSProfile, type HealthState } from "@/lib/api"
 import {
   awsDB,
+  readOnlyRole,
+  rememberedTunnelProfile,
+  rememberTunnelProfile,
   routeMissing,
+  tunnelProfiles,
   type AWSDatabase,
   type AWSDatabases,
   type AWSInstance,
@@ -109,11 +125,18 @@ const signedOutError = awsSignedOut
 // the forwards routes on HTTP), and IAM tokens always (a token never goes
 // to the browser).
 const cli = {
-  tunnel: (profile: string, db: string, instance?: string, port?: number) =>
+  tunnel: (
+    profile: string,
+    db: string,
+    instance?: string,
+    port?: number,
+    runAs?: string
+  ) =>
     [
       "fbx aws db tunnel",
       instance ? `-via ${instance}` : "",
       port ? `-port ${port}` : "",
+      runAs && runAs !== profile ? `-aws-profile ${runAs}` : "",
       profile,
       db,
     ]
@@ -150,6 +173,7 @@ const forwardLabel: Record<ForwardState, string> = {
   "port-in-use": "Port in use",
   "waiting-for-you": "Waiting for you",
   "needs-aws-sign-in": "Sign in to AWS",
+  "not-allowed": "Not allowed by AWS",
   "not-running": "Daemon not running",
 }
 
@@ -161,21 +185,23 @@ const forwardHealth: Record<ForwardState, HealthState> = {
   "port-in-use": "down",
   "waiting-for-you": "slow",
   "needs-aws-sign-in": "down",
+  "not-allowed": "down",
   "not-running": "unknown",
 }
 
-// tunnelFor is the saved SSM forward that reaches d through profile.
+// tunnelFor is the saved SSM forward that reaches d: it may run as
+// another profile than the one the databases are listed with. One run as
+// profile comes first, then one that is on.
 function tunnelFor(
   forwards: Forward[] | undefined,
   profile: string,
   d: AWSDatabase
 ) {
-  return forwards?.find(
-    (f) =>
-      f.via === "ssm" &&
-      f.host === profile &&
-      f.targetHost === d.host &&
-      f.targetPort === d.port
+  const all = (forwards ?? []).filter(
+    (f) => f.via === "ssm" && f.targetHost === d.host && f.targetPort === d.port
+  )
+  return (
+    all.find((f) => f.host === profile) ?? all.find((f) => f.enabled) ?? all[0]
   )
 }
 
@@ -238,6 +264,11 @@ export function AWSDatabasesPage() {
   const [tick, setTick] = React.useState({ n: 0, refresh: false })
   const [signIn, setSignIn] = React.useState<string>()
   const [tunnel, setTunnel] = React.useState<AWSDatabase>()
+  // runAs: change the profile an existing tunnel runs as (one AWS refused).
+  const [runAs, setRunAs] = React.useState<{
+    f: Forward
+    db: AWSDatabase
+  }>()
   const [cliHint, setCliHint] = React.useState<{
     title: string
     command: string
@@ -426,6 +457,7 @@ export function AWSDatabasesPage() {
             forwards={forwards.data?.forwards}
             forwardsMissing={forwardsMissing}
             onTunnel={setTunnel}
+            onRunAs={(f, db) => setRunAs({ f, db })}
             onCopyToken={copyToken}
             onSignIn={() =>
               profile?.sso_session && setSignIn(profile.sso_session)
@@ -445,11 +477,25 @@ export function AWSDatabasesPage() {
       {tunnel && (
         <OpenTunnelDialog
           profile={profileName}
+          profiles={profiles}
           db={tunnel}
           taken={(forwards.data?.forwards ?? []).map((f) => f.bindPort)}
           onClose={() => setTunnel(undefined)}
           onOpened={() => {
             setTunnel(undefined)
+            forwards.refresh()
+          }}
+        />
+      )}
+      {runAs && (
+        <TunnelProfileDialog
+          listing={profileName}
+          profiles={profiles}
+          db={runAs.db}
+          f={runAs.f}
+          onClose={() => setRunAs(undefined)}
+          onDone={() => {
+            setRunAs(undefined)
             forwards.refresh()
           }}
         />
@@ -478,7 +524,10 @@ function ProfilePicker({
           <ChevronDownIcon data-icon="inline-end" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="max-h-80 w-auto max-w-80 min-w-(--radix-dropdown-menu-trigger-width) overflow-y-auto">
+      <DropdownMenuContent
+        align="end"
+        className="max-h-80 w-auto max-w-80 min-w-(--radix-dropdown-menu-trigger-width) overflow-y-auto"
+      >
         <DropdownMenuLabel>AWS profile</DropdownMenuLabel>
         <DropdownMenuSeparator />
         <DropdownMenuRadioGroup value={value} onValueChange={onChange}>
@@ -544,6 +593,7 @@ function DatabasesCard({
   forwards,
   forwardsMissing,
   onTunnel,
+  onRunAs,
   onCopyToken,
   onSignIn,
   onForwardChanged,
@@ -553,6 +603,7 @@ function DatabasesCard({
   forwards?: Forward[]
   forwardsMissing: boolean
   onTunnel: (d: AWSDatabase) => void
+  onRunAs: (f: Forward, d: AWSDatabase) => void
   onCopyToken: (d: AWSDatabase) => void
   onSignIn: () => void
   onForwardChanged: () => void
@@ -634,7 +685,9 @@ function DatabasesCard({
               <TableRow>
                 <TableHead>Database</TableHead>
                 <TableHead className="hidden 2xl:table-cell">Engine</TableHead>
-                <TableHead className="hidden 2xl:table-cell">Endpoint</TableHead>
+                <TableHead className="hidden 2xl:table-cell">
+                  Endpoint
+                </TableHead>
                 <TableHead className="hidden 2xl:table-cell">Status</TableHead>
                 <TableHead className="hidden lg:table-cell">Tunnel</TableHead>
                 <TableHead className="hidden text-right lg:table-cell">
@@ -661,6 +714,7 @@ function DatabasesCard({
                   forward={tunnelFor(forwards, profile, d)}
                   forwardsMissing={forwardsMissing}
                   onTunnel={() => onTunnel(d)}
+                  onRunAs={(f) => onRunAs(f, d)}
                   onCopyToken={() => onCopyToken(d)}
                   onSignIn={onSignIn}
                   onForwardChanged={onForwardChanged}
@@ -680,6 +734,7 @@ function DatabaseRow({
   forward,
   forwardsMissing,
   onTunnel,
+  onRunAs,
   onCopyToken,
   onSignIn,
   onForwardChanged,
@@ -689,6 +744,7 @@ function DatabaseRow({
   forward?: Forward
   forwardsMissing: boolean
   onTunnel: () => void
+  onRunAs: (f: Forward) => void
   onCopyToken: () => void
   onSignIn: () => void
   onForwardChanged: () => void
@@ -701,7 +757,9 @@ function DatabaseRow({
       {forward ? (
         <TunnelCell
           f={forward}
+          listing={profile}
           onSignIn={onSignIn}
+          onRunAs={() => onRunAs(forward)}
           onChanged={onForwardChanged}
         />
       ) : (
@@ -853,11 +911,15 @@ function DatabaseRow({
 
 function TunnelCell({
   f,
+  listing,
   onSignIn,
+  onRunAs,
   onChanged,
 }: {
   f: Forward
+  listing: string
   onSignIn: () => void
+  onRunAs: () => void
   onChanged: () => void
 }) {
   const [busy, setBusy] = React.useState(false)
@@ -931,6 +993,7 @@ function TunnelCell({
               <HealthDot state={forwardHealth[f.state] ?? "unknown"} />
               {forwardLabel[f.state] ?? f.state}
               {f.retries > 0 && f.state === "retrying" ? ` (${f.retries})` : ""}
+              {f.host !== listing && ` · as ${f.host}`}
             </span>
           </TooltipTrigger>
           <TooltipContent className="max-w-72">{detail}</TooltipContent>
@@ -941,6 +1004,20 @@ function TunnelCell({
           <LogInIcon data-icon="inline-start" />
           Sign in
         </Button>
+      )}
+      {f.state === "not-allowed" && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button size="xs" variant="outline" onClick={onRunAs}>
+              <UserRoundCogIcon data-icon="inline-start" />
+              Change profile
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent className="max-w-72">
+            AWS refused {f.host}: run the tunnel as a profile whose role may
+            start Session Manager sessions
+          </TooltipContent>
+        </Tooltip>
       )}
       <Tooltip>
         <TooltipTrigger asChild>
@@ -1031,17 +1108,25 @@ function freePort(port: number, taken: number[]) {
 
 function OpenTunnelDialog({
   profile,
+  profiles,
   db,
   taken,
   onClose,
   onOpened,
 }: {
   profile: string
+  profiles: AWSProfile[]
   db: AWSDatabase
   taken: number[]
   onClose: () => void
   onOpened: () => void
 }) {
+  // The profile the tunnel runs as: the listing profile unless another
+  // was used for this database before.
+  const [runAs, setRunAs] = React.useState(() => {
+    const last = rememberedTunnelProfile(profile, db.id)
+    return last && profiles.some((p) => p.profile === last) ? last : profile
+  })
   const [instances, setInstances] = React.useState<AWSInstance[]>()
   const [region, setRegion] = React.useState<string>()
   const [loadError, setLoadError] = React.useState<unknown>()
@@ -1083,18 +1168,19 @@ function OpenTunnelDialog({
     setFallback(undefined)
     try {
       const r = await awsDB.openTunnel(
-        profile,
+        runAs,
         picked,
         `${portNum}:${db.host}:${db.port}`,
         region
       )
+      rememberTunnelProfile(profile, db.id, runAs)
       toast.success(`Tunnel to ${db.id} saved`, {
-        description: `localhost:${portNum} through ${picked}`,
+        description: `localhost:${portNum} through ${picked}, as ${runAs}`,
       })
       if (r.warning) toast.warning(sentence(r.warning))
       onOpened()
     } catch (e) {
-      const command = cli.tunnel(profile, db.id, picked, portNum)
+      const command = cli.tunnel(profile, db.id, picked, portNum, runAs)
       if (routeMissing(e)) setCommand(command)
       else {
         setError(errorText(e))
@@ -1193,6 +1279,13 @@ function OpenTunnelDialog({
                 </div>
               )}
             </div>
+            <TunnelProfileField
+              id="tunnel-profile"
+              listing={profile}
+              profiles={profiles}
+              value={runAs}
+              onChange={setRunAs}
+            />
             <div className="flex flex-col gap-2">
               <Label htmlFor="tunnel-port">Local port</Label>
               <Input
@@ -1241,6 +1334,214 @@ function OpenTunnelDialog({
               Open tunnel
             </Button>
           )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+// profileDetail is a profile's role and account, as the picker shows them.
+function profileDetail(p: AWSProfile) {
+  return [p.role, p.account].filter(Boolean).join(" · ")
+}
+
+function ProfileOption({ p, note }: { p: AWSProfile; note?: string }) {
+  return (
+    <SelectItem value={p.profile}>
+      <HealthDot
+        state={p.needs_sign_in ? "down" : p.healthy ? "up" : "unknown"}
+      />
+      <span className="truncate">{p.profile}</span>
+      {(note || profileDetail(p)) && (
+        <span className="truncate text-xs text-muted-foreground">
+          {note ?? profileDetail(p)}
+        </span>
+      )}
+    </SelectItem>
+  )
+}
+
+// TunnelProfileField picks the profile a tunnel runs as: the listing
+// profile, the other SSO profiles in its account, then the rest.
+function TunnelProfileField({
+  id,
+  listing,
+  profiles,
+  value,
+  onChange,
+  refused,
+}: {
+  id: string
+  listing: string
+  profiles: AWSProfile[]
+  value: string
+  onChange: (p: string) => void
+  // refused: the profile AWS refused for this tunnel, marked as such.
+  refused?: string
+}) {
+  const groups = React.useMemo(
+    () => tunnelProfiles(profiles, listing),
+    [profiles, listing]
+  )
+  const chosen = profiles.find((p) => p.profile === value)
+  const note = (p: AWSProfile) =>
+    p.profile === refused
+      ? "refused by AWS"
+      : p.profile === listing
+        ? `listing profile${p.role ? ` · ${p.role}` : ""}`
+        : undefined
+  return (
+    <div className="flex flex-col gap-2">
+      <Label htmlFor={id}>Run the tunnel as</Label>
+      <Select value={value} onValueChange={onChange}>
+        <SelectTrigger id={id} className="w-full max-w-sm">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent position="popper" className="max-h-72">
+          {groups.listing && (
+            <SelectGroup>
+              <ProfileOption p={groups.listing} note={note(groups.listing)} />
+            </SelectGroup>
+          )}
+          {groups.sameAccount.length > 0 && (
+            <>
+              <SelectSeparator />
+              <SelectGroup>
+                <SelectLabel>
+                  Same account
+                  {groups.listing?.account
+                    ? ` (${groups.listing.account})`
+                    : ""}
+                </SelectLabel>
+                {groups.sameAccount.map((p) => (
+                  <ProfileOption key={p.profile} p={p} note={note(p)} />
+                ))}
+              </SelectGroup>
+            </>
+          )}
+          {groups.others.length > 0 && (
+            <>
+              <SelectSeparator />
+              <SelectGroup>
+                <SelectLabel>Other profiles</SelectLabel>
+                {groups.others.map((p) => (
+                  <ProfileOption key={p.profile} p={p} note={note(p)} />
+                ))}
+              </SelectGroup>
+            </>
+          )}
+        </SelectContent>
+      </Select>
+      <p className="text-xs text-muted-foreground">
+        {value === refused
+          ? `AWS refused ${value} for this tunnel: pick another profile, or try again once its role allows it.`
+          : readOnlyRole(chosen?.role)
+            ? `${chosen?.role} looks read-only: AWS usually refuses Session Manager to such roles.`
+            : "Its role needs ssm:StartSession on the instance and on the AWS-StartPortForwardingSessionToRemoteHost document."}
+      </p>
+    </div>
+  )
+}
+
+// TunnelProfileDialog runs an existing tunnel as another profile, e.g.
+// after AWS refused the one it had; the same profile means try again.
+function TunnelProfileDialog({
+  listing,
+  profiles,
+  db,
+  f,
+  onClose,
+  onDone,
+}: {
+  listing: string
+  profiles: AWSProfile[]
+  db: AWSDatabase
+  f: Forward
+  onClose: () => void
+  onDone: () => void
+}) {
+  const refused = f.state === "not-allowed" ? f.host : undefined
+  const [value, setValue] = React.useState(() => {
+    const last = rememberedTunnelProfile(listing, db.id)
+    if (last && last !== f.host && profiles.some((p) => p.profile === last))
+      return last
+    const g = tunnelProfiles(profiles, listing)
+    const next = [g.listing, ...g.sameAccount, ...g.others].find(
+      (p) => p && p.profile !== f.host && !readOnlyRole(p.role)
+    )
+    return next?.profile ?? f.host
+  })
+  const [busy, setBusy] = React.useState(false)
+  const [error, setError] = React.useState<string>()
+  const local = `localhost:${f.bindPort}`
+  const same = value === f.host
+  const save = async () => {
+    setBusy(true)
+    setError(undefined)
+    try {
+      if (same) await awsDB.switchForward(f.id, true)
+      else await awsDB.setForwardProfile(f.id, value)
+      rememberTunnelProfile(listing, db.id, value)
+      toast.success(
+        same
+          ? `Trying the tunnel on ${local} again`
+          : `Tunnel on ${local} now runs as ${value}`
+      )
+      onDone()
+    } catch (e) {
+      setError(errorText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>
+            Run the tunnel to {db.id} as another profile
+          </DialogTitle>
+          <DialogDescription>
+            The tunnel on {local} goes through {f.instance}. It runs as {f.host}{" "}
+            now.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="flex flex-col gap-4">
+          {refused && f.lastError && (
+            <Alert variant="destructive">
+              <ShieldXIcon />
+              <AlertTitle>Not allowed by AWS</AlertTitle>
+              <AlertDescription>{sentence(f.lastError)}</AlertDescription>
+            </Alert>
+          )}
+          <TunnelProfileField
+            id="run-as-profile"
+            listing={listing}
+            profiles={profiles}
+            value={value}
+            onChange={setValue}
+            refused={refused}
+          />
+          {error && (
+            <Alert variant="destructive">
+              <AlertTriangleIcon />
+              <AlertTitle>Could not change the tunnel</AlertTitle>
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          )}
+        </div>
+        <DialogFooter>
+          <Button variant="outline" disabled={busy} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button disabled={busy} onClick={save}>
+            {busy ? (
+              <Spinner data-icon="inline-start" />
+            ) : (
+              <UserRoundCogIcon data-icon="inline-start" />
+            )}
+            {same ? "Try again" : `Run as ${value}`}
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

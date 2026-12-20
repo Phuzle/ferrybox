@@ -352,6 +352,8 @@ const fixture: FixtureFn = (now) =>
         { id: "i-0f0e4e0000000002", name: "worker", vpc: "vpc-0mock9", subnet: "subnet-0z", private_ip: "10.9.2.8", platform: "Linux", same_vpc: false },
       ],
       signedOut: [],
+      // prod-readonly's role (ReadOnly) may not start SSM sessions.
+      notAllowed: ["prod-readonly"],
     },
     forwards: [
       {

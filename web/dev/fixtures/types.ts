@@ -40,6 +40,9 @@ export type Fixture = {
     // Profiles whose sign-in is gone: their AWS routes answer 409
     // {code: "aws_signed_out"} until a sign-in (POST .../login) succeeds.
     signedOut: string[]
+    // Profiles whose role AWS refuses Session Manager (no
+    // ssm:StartSession): their tunnels end up "not-allowed".
+    notAllowed?: string[]
   }
   forwards: Forward[]
   // A key install asks for the server's password (a held prompt) before it
