@@ -634,7 +634,7 @@ function PromptBox({
   )
 }
 
-function JobStatus({ job, prompts, now, onAnswered }: { job: KeyJob; prompts: Prompt[]; now: number; onAnswered: () => void }) {
+export function JobStatus({ job, prompts, now, onAnswered }: { job: KeyJob; prompts: Prompt[]; now: number; onAnswered: () => void }) {
   const p = promptFor(job, prompts)
   if (job.state === "done") {
     return (
@@ -693,18 +693,10 @@ export function useNow(on: boolean) {
   return now
 }
 
-export function InstallDialog({
-  target,
-  hosts,
-  onOpenChange,
-  onFinished,
-}: {
-  target?: KeyDetail
-  hosts: string[]
-  onOpenChange: (o: boolean) => void
-  onFinished: (job: KeyJob) => void
-}) {
-  const [host, setHost] = React.useState<string>()
+// useKeyJob starts an install of a key on a host and follows the job (and,
+// while it waits, the held questions) once a second; onFinished gets the
+// job once it is done or failed.
+export function useKeyJob(onFinished: (job: KeyJob) => void) {
   const [job, setJob] = React.useState<KeyJob>()
   const [prompts, setPrompts] = React.useState<Prompt[]>([])
   const [busy, setBusy] = React.useState(false)
@@ -716,7 +708,6 @@ export function InstallDialog({
     finishedRef.current = onFinished
   })
 
-  // Follow the job (and, while it waits, the prompts) once a second.
   const jobID = job?.id
   React.useEffect(() => {
     if (!jobID || !live) return
@@ -743,12 +734,10 @@ export function InstallDialog({
     }
   }, [jobID, live])
 
-  const start = (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!target || !host) return
+  const start = (keyID: string, host: string) => {
     setBusy(true)
     setError(undefined)
-    keysApi.install(target.id, host).then(
+    keysApi.install(keyID, host).then(
       (j) => {
         setBusy(false)
         setJob(j)
@@ -758,6 +747,29 @@ export function InstallDialog({
         setError(message(err))
       }
     )
+  }
+
+  return { job, prompts, busy, error, live, now, start, clearPrompts: () => setPrompts([]) }
+}
+
+export function InstallDialog({
+  target,
+  hosts,
+  onOpenChange,
+  onFinished,
+}: {
+  target?: KeyDetail
+  hosts: string[]
+  onOpenChange: (o: boolean) => void
+  onFinished: (job: KeyJob) => void
+}) {
+  const [host, setHost] = React.useState<string>()
+  const { job, prompts, busy, error, live, now, start: startJob, clearPrompts } = useKeyJob(onFinished)
+
+  const start = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!target || !host) return
+    startJob(target.id, host)
   }
 
   return (
@@ -795,7 +807,7 @@ export function InstallDialog({
                 <FieldDescription>Hosts from your SSH config and ferrybox's. Add one on the Hosts screen.</FieldDescription>
               </Field>
             </form>
-            {job && <JobStatus job={job} prompts={prompts} now={now} onAnswered={() => setPrompts([])} />}
+            {job && <JobStatus job={job} prompts={prompts} now={now} onAnswered={clearPrompts} />}
             {error && (
               <Alert variant="destructive">
                 <TriangleAlertIcon />

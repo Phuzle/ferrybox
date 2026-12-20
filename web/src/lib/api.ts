@@ -39,10 +39,25 @@ export type HostStatus = {
   port: number
   identity_files?: string[]
   proxy_jump?: string
+  proxy_command?: string
   uncertain?: string[]
   group?: string
   container?: string
   health: Health
+  // The last login check (POST /v1/hosts/{name}/check) since the daemon
+  // started.
+  login_check?: LoginCheck
+}
+
+// A login check (sshm.LoginCheck): a real ssh login in BatchMode, so it
+// never asks anything.
+export type LoginResult = "ok" | "auth_failed" | "host_key" | "unreachable" | "error"
+
+export type LoginCheck = {
+  result: LoginResult
+  message?: string
+  duration_ms: number
+  checked_at: string
 }
 
 export type LinkState = {
