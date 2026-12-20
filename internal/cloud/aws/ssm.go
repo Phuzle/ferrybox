@@ -32,6 +32,15 @@ func ToolPath(name string) string {
 	return ""
 }
 
+// LookTool is ToolPath as a lookPath for DetectTools: an error when the
+// tool is not found.
+func LookTool(name string) (string, error) {
+	if p := ToolPath(name); p != "" {
+		return p, nil
+	}
+	return "", fmt.Errorf("%s: %w", name, exec.ErrNotFound)
+}
+
 // AWSPath is ToolPath("aws"), or "aws" when it is not found (the error
 // then names it).
 func AWSPath() string {

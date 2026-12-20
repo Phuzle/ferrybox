@@ -9,7 +9,9 @@
 # come in the file --cli-input-json names, never in arguments; like aws-cli
 # 2.43 on macOS, file:///dev/stdin is refused as invalid JSON. Each input
 # file is logged as "input <file mode> <folder mode> <path>"; with
-# $FAKE_INPUT_HANG set, sso calls then never answer.
+# $FAKE_INPUT_HANG set, sso calls then never answer. With $FAKE_LOGIN_HANG
+# (a file), sso login prints its code, starts a child, writes both pids
+# there and waits (a sign-in nobody approves).
 #
 # With $FAKE_STATE (a folder), sts and the RDS/SSM/EC2 reads act like aws
 # renewing a shared SSO token: a call on a profile whose sso-session has
@@ -47,6 +49,13 @@ done
 case "$1 $2" in
 "sso login")
 	[ "$3 $4" = "--sso-session corp" ] || { echo "bad login args: $*" >&2; exit 2; }
+	if [ -n "$FAKE_LOGIN_HANG" ]; then
+		echo "Attempting to open your browser. Code: WXYZ-WXYZ"
+		sleep 60 &
+		echo "$$ $!" > "$FAKE_LOGIN_HANG"
+		wait
+		exit 0
+	fi
 	mkdir -p "$HOME/.aws/sso/cache"
 	printf '{"startUrl":"x","region":"eu-west-1","accessToken":"%s","expiresAt":"%s"}' "$FAKE_TOKEN" "$FAKE_EXPIRES" > "$FAKE_CACHE"
 	echo "Attempting to open your browser. Code: ABCD-EFGH"

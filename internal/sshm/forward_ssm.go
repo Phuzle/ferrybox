@@ -42,6 +42,59 @@ const StateNotAllowed = "not-allowed"
 // (a *NotAllowedError).
 var ErrAWSNotAllowed = errors.New("not allowed by AWS")
 
+// StateNeedsTool: a program the forward needs is not installed
+// (session-manager-plugin, for an SSM forward). Retrying cannot help, so
+// the forward is not started again until it is switched on again (Try
+// again), which looks for the program again: installing it needs no
+// daemon restart.
+const StateNeedsTool = "needs-tool"
+
+// ErrNeedsTool is in the error of a forward that could not start because
+// a program it needs is not installed (a *NeedsToolError).
+var ErrNeedsTool = errors.New("a needed tool is not installed")
+
+// SSMPlugin is the program aws runs for an SSM forward, and SSMPluginInstall
+// the command that installs it: a Homebrew cask, not a formula.
+const (
+	SSMPlugin        = "session-manager-plugin"
+	SSMPluginInstall = "brew install --cask session-manager-plugin"
+)
+
+// NeedsToolError says which program a forward needs and how to install it.
+type NeedsToolError struct {
+	Tool    string
+	Install string
+}
+
+func (e *NeedsToolError) Error() string {
+	return e.Tool + " is not installed. Install it with: " + e.Install + ", then press Try again"
+}
+
+// Is makes errors.Is(err, ErrNeedsTool) true.
+func (e *NeedsToolError) Is(target error) bool { return target == ErrNeedsTool }
+
+// pluginMissing is a *NeedsToolError for session-manager-plugin.
+func pluginMissing() *NeedsToolError {
+	return &NeedsToolError{Tool: SSMPlugin, Install: SSMPluginInstall}
+}
+
+// pluginMissingLines are what aws prints when it cannot find
+// session-manager-plugin.
+var pluginMissingLines = []string{"sessionmanagerplugin is not found", "session-manager-plugin-not-found"}
+
+// preflight checks, before f starts, what it needs that ferrybox can look
+// for: session-manager-plugin for an SSM forward (when s.SSMPluginPath is
+// set). Looked up at every start.
+func (s *Forwards) preflight(f Forward) error {
+	if f.Via != ViaSSM || s.SSMPluginPath == nil {
+		return nil
+	}
+	if s.SSMPluginPath() == "" {
+		return pluginMissing()
+	}
+	return nil
+}
+
 // NotAllowedError says, in plain words, that AWS refused an SSM forward's
 // profile and what the profile's role needs instead.
 type NotAllowedError struct {
@@ -292,14 +345,20 @@ var awsSignInLines = []string{
 	"expiredtoken",
 }
 
-// ssmError marks err with ErrNeedsAWSSignIn when aws's output says the
-// profile's sign-in is gone, and turns it into a *NotAllowedError when aws
-// says the profile lacks a permission.
+// ssmError turns err into a *NeedsToolError when aws says it cannot find
+// session-manager-plugin, marks it with ErrNeedsAWSSignIn when aws's output
+// says the profile's sign-in is gone, and turns it into a *NotAllowedError
+// when aws says the profile lacks a permission.
 func ssmError(f Forward, err error) error {
 	if err == nil {
 		return nil
 	}
 	low := strings.ToLower(err.Error())
+	for _, l := range pluginMissingLines {
+		if strings.Contains(low, l) {
+			return pluginMissing()
+		}
+	}
 	for _, l := range awsSignInLines {
 		if strings.Contains(low, l) {
 			return fmt.Errorf("%w: %v", ErrNeedsAWSSignIn, err)

@@ -2,39 +2,11 @@
 // upgrade job, and the pure rules the header badge, the upgrade dialog and
 // the reload after an update go by.
 
-import { request, type Status } from "@/lib/api"
+import { request, type Status, type UpdateInfo, type UpdateJob, type UpdateState } from "@/lib/api"
 
-// UpdateInfo is api.Update: /v1/status's update, POST /v1/update/check's
-// answer. Absent on a development build.
-export type UpdateInfo = {
-  current: string
-  latest?: string
-  available: boolean
-  install_method: "brew" | "other"
-  notes_url?: string
-  checked_at?: string
-  error?: string
-  pending_restart?: boolean
-  blocked_by?: string[]
-  /** A newer version installed on disk that the daemon does not run yet. */
-  available_version?: string
-  /** The daemon runs as its service and restarts itself into a new version. */
-  auto_restart?: boolean
-  restart_error?: string
-  upgrading?: boolean
-}
-
-// UpdateJob is the running or last brew upgrade.
-export type UpdateJob = {
-  running: boolean
-  log: string
-  error?: string
-  started: string
-  ended?: string
-  installed?: string
-}
-
-export type UpdateResponse = { update: UpdateInfo; job?: UpdateJob }
+// The types are api.ts's (UpdateInfo, UpdateJob, UpdateState).
+export type { UpdateInfo, UpdateJob } from "@/lib/api"
+export type UpdateResponse = UpdateState
 
 export const updateKeys = { status: "/v1/status", update: "/v1/update" }
 

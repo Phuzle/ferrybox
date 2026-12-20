@@ -81,9 +81,10 @@ type whoami struct {
 // flight is a whoami being asked: others asking about the same profile
 // meanwhile wait for its answer instead of running aws again.
 type flight struct {
-	done chan struct{}
-	w    whoami
-	ok   bool // false: the one asking was cancelled
+	done    chan struct{}
+	started time.Time // for Activity
+	w       whoami
+	ok      bool // false: the one asking was cancelled
 }
 
 // tracked is what the expiry check remembers about one SSO token.
@@ -243,7 +244,7 @@ func (s *Sessions) identity(ctx context.Context, profile string, mode checkMode)
 			}
 			continue // the one asking gave up: ask again
 		}
-		f := &flight{done: make(chan struct{})}
+		f := &flight{done: make(chan struct{}), started: now}
 		s.flights[profile] = f
 		s.mu.Unlock()
 

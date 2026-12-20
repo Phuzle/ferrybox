@@ -1,3 +1,4 @@
+import activity from "./activity"
 import confirm409 from "./confirm409"
 import defaults from "./default"
 import denied from "./denied"
@@ -7,7 +8,9 @@ import empty from "./empty"
 import error from "./error"
 import expired from "./expired"
 import expiring from "./expiring"
+import noplugin from "./noplugin"
 import slow from "./slow"
+import update from "./update"
 import type { FixtureFn } from "./types"
 
 export const fixtures: Record<string, FixtureFn> = {
@@ -21,4 +24,7 @@ export const fixtures: Record<string, FixtureFn> = {
   slow,
   denied,
   dropped,
+  noplugin,
+  activity,
+  update,
 }

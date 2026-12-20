@@ -20,6 +20,8 @@ import (
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	"github.com/Phuzle/ferrybox/internal/db"
 	"github.com/Phuzle/ferrybox/internal/notify"
+	"github.com/Phuzle/ferrybox/internal/ns"
+	"github.com/Phuzle/ferrybox/internal/setup"
 )
 
 func TestNewer(t *testing.T) {
@@ -600,5 +602,18 @@ func TestAnnounceUpdated(t *testing.T) {
 	stop(context.Background())
 	if len(p.ev) != 0 {
 		t.Errorf("posted %q", p.titles())
+	}
+}
+
+// The installed daemon's launchd job is dev.phuzle.ferrybox, and launchd
+// puts exactly that in $XPC_SERVICE_NAME (checked on a real install);
+// ServiceManaged compares with setup.LaunchdLabel, ns.Label of the
+// namespace.
+func TestReleaseLaunchdLabel(t *testing.T) {
+	if got := ns.Label(ns.Release); got != "dev.phuzle.ferrybox" {
+		t.Errorf("release label = %q", got)
+	}
+	if setup.LaunchdLabel != ns.Label(ns.Name()) {
+		t.Errorf("setup.LaunchdLabel = %q, want ns.Label(%q)", setup.LaunchdLabel, ns.Name())
 	}
 }

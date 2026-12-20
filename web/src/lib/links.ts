@@ -63,6 +63,7 @@ const kindPages: Record<string, string> = {
   "aws.session.expired": "/aws/sessions",
   "key.installed": "/keys",
   "key.install_failed": "/keys",
+  "ferrybox.update": "/settings/updates",
   // prompt.waiting: Home lists waiting prompts.
 }
 

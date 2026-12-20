@@ -1,10 +1,12 @@
 import * as React from "react"
-import { CircleXIcon } from "lucide-react"
+import { CircleXIcon, RotateCcwIcon } from "lucide-react"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import {
   Card,
+  CardAction,
   CardContent,
   CardDescription,
   CardHeader,
@@ -19,7 +21,9 @@ import {
   ItemSeparator,
   ItemTitle,
 } from "@/components/ui/item"
+import { NavTabs, type NavTab } from "@/components/nav-tabs"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import {
   api,
@@ -30,8 +34,10 @@ import {
 } from "@/lib/api"
 import { runAction } from "@/lib/actions"
 import { sentence } from "@/lib/format"
+import { isActivePath, settingsTabs } from "@/lib/nav"
 import { queryCache } from "@/lib/query"
 import { useQuery, type Query } from "@/lib/use-query"
+import { UpdatesSettings } from "@/pages/settings-updates"
 
 // What each kind is, in the order the daemon lists them.
 const kindText: Record<
@@ -98,37 +104,66 @@ const terminalText: Record<string, string> = {
 // The query cache's key for the notification settings (a GET of it).
 const prefsKey = "/v1/notifications/prefs"
 
+// customPrefs are the kinds not set to their default.
+export function customPrefs(prefs: NotifyPref[]): NotifyPref[] {
+  return prefs.filter((p) => p.mode !== p.default)
+}
+
+// defaultModes is the change that puts prefs back to their defaults.
+export function defaultModes(prefs: NotifyPref[]): Partial<Record<NotificationKind, NotifyMode>> {
+  return Object.fromEntries(customPrefs(prefs).map((p) => [p.kind, p.default]))
+}
+
+// The segmented control: the chosen segment filled, the others muted.
+const segment =
+  "px-2.5 text-muted-foreground data-[state=on]:border-primary data-[state=on]:bg-primary data-[state=on]:text-primary-foreground data-[state=on]:hover:bg-primary/90"
+
 function NotificationsCard() {
   const q = useQuery<{ prefs: NotifyPref[] }>(prefsKey)
   const prefs = q.data?.prefs
   const error = q.error?.message
+  const custom = prefs ? customPrefs(prefs) : []
 
-  // set shows the change at once; the toast says it was saved, or the
-  // daemon's message, and the old setting comes back.
-  const set = (kind: NotificationKind, mode: NotifyMode) => {
-    const title = kindText[kind]?.title ?? kind
+  // save shows the change at once; the toast says it was saved, or the
+  // daemon's message, and the old settings come back.
+  const save = (modes: Partial<Record<NotificationKind, NotifyMode>>, success: string, error: string) => {
     const before = q.data
     queryCache.set<{ prefs: NotifyPref[] }>(prefsKey, (old) => ({
-      prefs: (old?.prefs ?? []).map((x) => (x.kind === kind ? { ...x, mode } : x)),
+      prefs: (old?.prefs ?? []).map((x) => (modes[x.kind] ? { ...x, mode: modes[x.kind]! } : x)),
     }))
-    void runAction(() => api.setNotifyPrefs({ [kind]: mode }), {
-      success: `${title}: ${modeText[mode].toLowerCase()}`,
-      error: `Could not change ${title.toLowerCase()}`,
-    }).then((r) => {
+    void runAction(() => api.setNotifyPrefs(modes), { success, error }).then((r) => {
       if (r.ok) queryCache.set(prefsKey, r.value)
       else if (before) queryCache.set(prefsKey, before)
     })
   }
+  const titleOf = (kind: NotificationKind) => kindText[kind]?.title ?? kind
+  const set = (kind: NotificationKind, mode: NotifyMode) =>
+    save({ [kind]: mode }, `${titleOf(kind)}: ${modeText[mode].toLowerCase()}`, `Could not change ${titleOf(kind).toLowerCase()}`)
+  const reset = (p: NotifyPref) =>
+    save(
+      { [p.kind]: p.default },
+      `${titleOf(p.kind)}: back to ${modeText[p.default].toLowerCase()}`,
+      `Could not reset ${titleOf(p.kind).toLowerCase()}`
+    )
+  const resetAll = () =>
+    prefs && save(defaultModes(prefs), "Notifications are back to their defaults", "Could not reset the notifications")
 
   return (
     <Card>
       <CardHeader>
         <CardTitle>Notifications</CardTitle>
         <CardDescription>
-          In-app keeps it in the bell. Alert also shows a desktop notification.
-          Off drops it. A waiting prompt always alerts at once; the others are
-          held back if they repeat.
+          In-app keeps it in the bell; Alert also shows a desktop notification; Off drops it. Repeats are held back,
+          except a waiting prompt.
         </CardDescription>
+        {custom.length > 1 && (
+          <CardAction>
+            <Button variant="outline" size="sm" onClick={resetAll}>
+              <RotateCcwIcon data-icon="inline-start" />
+              Reset all to defaults
+            </Button>
+          </CardAction>
+        )}
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {error && (
@@ -147,46 +182,66 @@ function NotificationsCard() {
             </div>
           )
         ) : (
-          <ItemGroup>
-            {prefs.map((p, i) => {
-              const text = kindText[p.kind] ?? {
-                title: p.kind,
-                description: "",
-              }
-              return (
-                <React.Fragment key={p.kind}>
-                  {i > 0 && <ItemSeparator />}
-                  <Item size="sm" className="flex-wrap px-0">
-                    <ItemContent className="min-w-56">
-                      <ItemTitle>
-                        {text.title}
-                        {p.mode !== p.default && (
-                          <Badge variant="outline">changed</Badge>
-                        )}
-                      </ItemTitle>
-                      <ItemDescription>{text.description}</ItemDescription>
-                    </ItemContent>
-                    <ItemActions>
-                      <ToggleGroup
-                        type="single"
-                        variant="outline"
-                        size="sm"
-                        value={p.mode}
-                        onValueChange={(v) => v && set(p.kind, v as NotifyMode)}
-                        aria-label={`${text.title}: how to notify`}
-                      >
-                        {(["off", "in-app", "alert"] as const).map((m) => (
-                          <ToggleGroupItem key={m} value={m}>
-                            {modeText[m]}
-                          </ToggleGroupItem>
-                        ))}
-                      </ToggleGroup>
-                    </ItemActions>
-                  </Item>
-                </React.Fragment>
-              )
-            })}
-          </ItemGroup>
+          <div className="rounded-lg border">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Event</TableHead>
+                  <TableHead className="w-0 text-right">Delivery</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {prefs.map((p) => {
+                  const text = kindText[p.kind] ?? { title: p.kind, description: "" }
+                  const isCustom = p.mode !== p.default
+                  return (
+                    <TableRow key={p.kind}>
+                      <TableCell className="py-2 whitespace-normal">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          <span className="font-medium">{text.title}</span>
+                          {isCustom && (
+                            <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                              <Badge variant="secondary" className="h-4 px-1.5 text-[0.65rem]" title={`Default: ${modeText[p.default]}`}>
+                                Custom
+                              </Badge>
+                              <Button
+                                variant="link"
+                                size="xs"
+                                className="h-auto p-0 text-xs text-muted-foreground"
+                                onClick={() => reset(p)}
+                                aria-label={`Reset ${text.title.toLowerCase()} to its default, ${modeText[p.default].toLowerCase()}`}
+                              >
+                                Reset
+                              </Button>
+                            </span>
+                          )}
+                        </div>
+                        {text.description && <p className="text-xs text-muted-foreground">{text.description}</p>}
+                      </TableCell>
+                      <TableCell className="py-2 text-right">
+                        <ToggleGroup
+                          type="single"
+                          variant="outline"
+                          size="sm"
+                          spacing={0}
+                          value={p.mode}
+                          onValueChange={(v) => v && v !== p.mode && set(p.kind, v as NotifyMode)}
+                          aria-label={`${text.title}: delivery`}
+                          className="ml-auto"
+                        >
+                          {(["off", "in-app", "alert"] as const).map((m) => (
+                            <ToggleGroupItem key={m} value={m} className={segment}>
+                              {modeText[m]}
+                            </ToggleGroupItem>
+                          ))}
+                        </ToggleGroup>
+                      </TableCell>
+                    </TableRow>
+                  )
+                })}
+              </TableBody>
+            </Table>
+          </div>
         )}
       </CardContent>
     </Card>
@@ -229,57 +284,78 @@ function CLIRow({
   )
 }
 
-export function SettingsPage({ status }: { status: Query<Status> }) {
+// GeneralSettings: the terminal app, keep-alive and the dashboard
+// password, set from the command line in this release.
+function GeneralSettings({ status }: { status: Query<Status> }) {
   const st = status.data
   return (
-    <div className="flex max-w-4xl flex-col gap-6">
-      <header className="flex flex-col gap-1">
-        <h1 className="text-3xl font-semibold tracking-tight">Settings</h1>
-        <p className="text-muted-foreground">
-          How ferrybox tells you things, and how it opens your sessions.
-        </p>
+    <Card>
+      <CardHeader>
+        <CardTitle>Connections and the dashboard</CardTitle>
+        <CardDescription>
+          In this first release these are set from the command line.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <ItemGroup>
+          <CLIRow
+            title="Terminal app"
+            value={
+              st ? (
+                <Badge variant="secondary">
+                  {terminalText[st.terminal] ?? st.terminal}
+                </Badge>
+              ) : (
+                <Skeleton className="h-5 w-16" />
+              )
+            }
+            description={
+              'Where ferrybox ssh -open starts sessions. Set "terminal" in the workspace\'s config.json, then restart the daemon.'
+            }
+            command="ferrybox ssh -open <host>"
+          />
+          <ItemSeparator />
+          <CLIRow
+            title="Keep-alive"
+            description="Keeps idle sessions open on ferrybox's hosts (ServerAliveInterval 60). With no arguments it shows which have it."
+            command="ferrybox hosts keepalive on"
+          />
+          <ItemSeparator />
+          <CLIRow
+            title="Dashboard password"
+            description="Changes this dashboard's password and signs every browser out, this one too."
+            command="ferrybox password"
+          />
+        </ItemGroup>
+      </CardContent>
+    </Card>
+  )
+}
+
+const tabs: NavTab[] = settingsTabs.map((t) => ({ label: t.title, href: t.path, icon: t.icon }))
+
+// SettingsPage is Settings with its tab group: each tab is its own page
+// (/settings/general, /settings/notifications...; lib/nav settingsTabs).
+export function SettingsPage({ status, path }: { status: Query<Status>; path: string }) {
+  const tab = settingsTabs.find((t) => isActivePath(t.path, path))?.path
+  return (
+    <div className="flex max-w-4xl min-w-0 flex-col gap-6">
+      <header className="flex flex-col gap-4">
+        <div className="flex flex-col gap-1">
+          <h1 className="text-3xl font-semibold tracking-tight">Settings</h1>
+          <p className="text-muted-foreground">
+            How ferrybox tells you things, how it opens your sessions, and its updates.
+          </p>
+        </div>
+        <NavTabs tabs={tabs} path={path} label="Settings" />
       </header>
-      <NotificationsCard />
-      <Card>
-        <CardHeader>
-          <CardTitle>Connections and the dashboard</CardTitle>
-          <CardDescription>
-            In this first release these are set from the command line.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <ItemGroup>
-            <CLIRow
-              title="Terminal app"
-              value={
-                st ? (
-                  <Badge variant="secondary">
-                    {terminalText[st.terminal] ?? st.terminal}
-                  </Badge>
-                ) : (
-                  <Skeleton className="h-5 w-16" />
-                )
-              }
-              description={
-                'Where ferrybox ssh -open starts sessions. Set "terminal" in the workspace\'s config.json, then restart the daemon.'
-              }
-              command="ferrybox ssh -open <host>"
-            />
-            <ItemSeparator />
-            <CLIRow
-              title="Keep-alive"
-              description="Keeps idle sessions open on ferrybox's hosts (ServerAliveInterval 60). With no arguments it shows which have it."
-              command="ferrybox hosts keepalive on"
-            />
-            <ItemSeparator />
-            <CLIRow
-              title="Dashboard password"
-              description="Changes this dashboard's password and signs every browser out, this one too."
-              command="ferrybox password"
-            />
-          </ItemGroup>
-        </CardContent>
-      </Card>
+      {tab === "/settings/notifications" ? (
+        <NotificationsCard />
+      ) : tab === "/settings/updates" ? (
+        <UpdatesSettings status={status} />
+      ) : (
+        <GeneralSettings status={status} />
+      )}
     </div>
   )
 }

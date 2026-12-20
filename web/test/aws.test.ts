@@ -4,7 +4,18 @@
 import { describe, expect, test } from "bun:test"
 
 import type { AWSSSOSession, AWSStatus } from "@/lib/api"
-import { awsKeys, profileCommands, profilePath, profilesOf, profilesPath, signInState, ssoCommands, ssoPath } from "@/lib/aws"
+import {
+  awsKeys,
+  lastSignInError,
+  profileCommands,
+  profilePath,
+  profilesOf,
+  profilesPath,
+  signingIn,
+  signInState,
+  ssoCommands,
+  ssoPath,
+} from "@/lib/aws"
 import { databasesPath, sessionPath } from "@/lib/aws-databases"
 import { routeFor } from "@/lib/nav"
 import { QueryCache } from "@/lib/query"
@@ -89,5 +100,41 @@ describe("aws command providers", () => {
       ["ci", "/aws/sessions/ci", "keys"],
     ])
     expect(profilesOf(status.profiles, "work").map((p) => p.profile)).toEqual(["dev"])
+  })
+})
+
+describe("aws sign-ins the daemon runs", () => {
+  const out = { session: "work", signed_in: false }
+  const login = (l: Partial<NonNullable<AWSSSOSession["login"]>>): AWSSSOSession["login"] => ({
+    session: "work",
+    running: false,
+    started: "2026-12-20T10:00:00Z",
+    token: out,
+    ...l,
+  })
+
+  test("signing in: the login object, else login_running (an older daemon)", () => {
+    expect(signingIn({ login_running: true })).toBe(true)
+    expect(signingIn({ login_running: false })).toBe(false)
+    expect(signingIn({ login_running: false, login: login({ running: true }) })).toBe(true)
+    expect(signingIn({ login_running: true, login: login({ running: false }) })).toBe(false)
+  })
+
+  test("the last sign-in's error: not while running, not a cancel, not once signed in", () => {
+    expect(lastSignInError({ token: out })).toBeUndefined()
+    expect(lastSignInError({ token: out, login: login({ error: "aws sso login: exit status 2" }) })).toBe(
+      "aws sso login: exit status 2"
+    )
+    expect(lastSignInError({ token: out, login: login({ running: true, error: "x" }) })).toBeUndefined()
+    expect(lastSignInError({ token: out, login: login({ cancelled: true, error: "sign-in cancelled" }) })).toBeUndefined()
+    expect(
+      lastSignInError({ token: { ...out, signed_in: true }, login: login({ error: "x" }) })
+    ).toBeUndefined()
+  })
+
+  test("the logins list is under the AWS key mutations invalidate", () => {
+    expect(awsKeys.logins.startsWith(awsKeys.all)).toBe(true)
+    // ssoCommands reads only the sessions list, not the logins list.
+    expect(awsKeys.logins).not.toBe(awsKeys.sso)
   })
 })

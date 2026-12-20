@@ -203,6 +203,9 @@ func forwardsList(args []string, stdout, stderr io.Writer) int {
 				fmt.Fprintf(stdout, "\nForward %d is not allowed by AWS. %s\n", f.ID, f.LastError)
 				fmt.Fprint(stdout, notAllowedHint(f.ID))
 			}
+			if f.State == sshm.StateNeedsTool {
+				fmt.Fprintf(stdout, "\nForward %d cannot start: %s\n", f.ID, needsToolHint(f))
+			}
 		}
 		return nil
 	})
@@ -364,6 +367,15 @@ func forwardsSwitch(name string, args []string, stdout, stderr io.Writer) int {
 	})
 }
 
+// needsToolHint says which program a forward needs and how to go on.
+func needsToolHint(f sshm.ForwardStatus) string {
+	tool, install := f.NeedsTool, f.Install
+	if tool == "" {
+		tool, install = sshm.SSMPlugin, sshm.SSMPluginInstall
+	}
+	return fmt.Sprintf("%s is not installed. Install it with: %s\nthen try again (%s forwards on %d); ferrybox does not retry it until then.\n", tool, install, prog, f.ID)
+}
+
 // notAllowedHint says how to go on with a forward AWS refused.
 func notAllowedHint(id int64) string {
 	return fmt.Sprintf("ferrybox does not retry it. Run it as another profile (%s forwards profile %d <aws-profile>),\n"+
@@ -478,6 +490,9 @@ func reportTunnel(f sshm.ForwardStatus, stdout, stderr io.Writer) int {
 	case sshm.StateNotAllowed:
 		fmt.Fprintln(stderr, f.LastError)
 		fmt.Fprint(stderr, notAllowedHint(f.ID))
+		return exitError
+	case sshm.StateNeedsTool:
+		fmt.Fprint(stderr, "It cannot start: "+needsToolHint(f))
 		return exitError
 	case sshm.StateNeedsAWSSignIn:
 		fmt.Fprintf(stderr, "It needs an AWS sign-in for profile %s (aws sso login --profile %s); it starts once you sign in.\n", f.Host, f.Host)

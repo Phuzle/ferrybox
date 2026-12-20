@@ -256,8 +256,8 @@ function Warnings({ update }: { update: UpdateInfo }) {
           </li>
         ) : (
           <li>
-            Then ferrybox restarts into the new version; nothing running now is
-            cut off.
+            Then ferrybox restarts into the new version, waiting first for
+            sign-ins, checks and key installs that are running.
           </li>
         )}
         <li>

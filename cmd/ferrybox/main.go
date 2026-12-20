@@ -58,6 +58,7 @@ var commands = []command{
 	{"aws", "AWS profiles and tools: ~/.aws/config, aws, session-manager-plugin, kubectl", runAWS},
 	{"drop", "copy files to a host's drop folder", runDrop},
 	{"prompts", "answer the password and host key questions held by the daemon", runPrompts},
+	{"activity", "list and manage what the daemon is doing in the background", runActivity},
 	{"password", "set the dashboard password", runPassword},
 	{"upgrade", "check for a newer ferrybox and upgrade a Homebrew install", runUpgrade},
 	{"version", "print the version", runVersion},

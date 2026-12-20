@@ -52,6 +52,10 @@ type ForwardStatus struct {
 	// Warning is about the host's ssh config: forwards of its own that run
 	// alongside this one.
 	Warning string `json:"warning,omitempty"`
+	// NeedsTool is the program that is not installed and Install the
+	// command that installs it, in StateNeedsTool.
+	NeedsTool string `json:"needsTool,omitempty"`
+	Install   string `json:"install,omitempty"`
 }
 
 // Forwards is the daemon service that runs every enabled saved forward as a
@@ -93,6 +97,11 @@ type Forwards struct {
 	// nor session-manager-plugin.
 	AWS    func() string
 	AWSEnv func() []string
+	// SSMPluginPath returns session-manager-plugin's path, looked up at
+	// each start of an SSM forward; "" means it is not installed, and the
+	// forward waits in StateNeedsTool without running aws. nil skips the
+	// check (aws then says so itself, which is treated the same).
+	SSMPluginPath func() string
 	// Askpass, when set, sends ssh's questions (a password, a new host key)
 	// to the user instead of failing them: ssh runs without BatchMode and
 	// with Askpass.Env.
@@ -497,10 +506,16 @@ type runner struct {
 	why *HistoryEntry
 
 	lines lineBudget
+
+	// started is when the runner began, and last its log's newest line,
+	// for Activity.
+	started time.Time
+	last    string
 }
 
 func newRunner(f Forward) *runner {
-	return &runner{f: f, kickc: make(chan struct{}, 1), done: make(chan struct{}), st: ForwardStatus{Forward: f, State: StateStarting}}
+	return &runner{f: f, kickc: make(chan struct{}, 1), done: make(chan struct{}), st: ForwardStatus{Forward: f, State: StateStarting},
+		started: time.Now()}
 }
 
 func (r *runner) status() ForwardStatus {
@@ -563,17 +578,37 @@ func forwardLink(f Forward) string {
 // starts again only when it is changed or switched on again (Forwards.retry),
 // never by itself, a network change or a sign-in.
 func (r *runner) refused(ctx context.Context, s *Forwards, log *slog.Logger, err error) {
+	log.Warn("AWS did not allow the forward; not retrying it until it is changed or switched on again", "err", err)
+	r.halt(ctx, s, log, StateNotAllowed, err, notify.Event{Key: "forward:" + strconv.FormatInt(r.f.ID, 10),
+		Title: "ferrybox: AWS did not allow the tunnel through " + r.f.Host,
+		Body:  err.Error() + " ferrybox does not retry it until you change its profile or switch it on again."})
+}
+
+// needsTool records that a program the forward needs is not installed
+// (StateNeedsTool), posts one notification (one for all the forwards
+// waiting on that program) and waits, as refused does: switching the
+// forward on again looks for the program again.
+func (r *runner) needsTool(ctx context.Context, s *Forwards, log *slog.Logger, err error) {
+	var nt *NeedsToolError
+	errors.As(err, &nt)
+	r.set(func(st *ForwardStatus) { st.NeedsTool, st.Install = nt.Tool, nt.Install })
+	log.Warn("a program the forward needs is not installed; not retrying it until it is switched on again", "tool", nt.Tool)
+	r.halt(ctx, s, log, StateNeedsTool, err, notify.Event{Key: "tool:" + nt.Tool,
+		Title: "ferrybox: " + nt.Tool + " is not installed",
+		Body:  "Tunnels through AWS Session Manager need it. Install it with: " + nt.Install + ", then press Try again on the tunnel."})
+}
+
+// halt puts the forward in state (not retried), posts e as an error
+// notification about it and waits for the runner to be stopped.
+func (r *runner) halt(ctx context.Context, s *Forwards, log *slog.Logger, state string, err error, e notify.Event) {
 	now := time.Now()
 	r.set(func(st *ForwardStatus) {
 		st.Retries++
-		st.State, st.Since, st.NextTry = StateNotAllowed, "", ""
+		st.State, st.Since, st.NextTry = state, "", ""
 		st.LastError, st.LastErrorAt = err.Error(), now.UTC().Format(time.RFC3339)
 	})
-	log.Warn("AWS did not allow the forward; not retrying it until it is changed or switched on again", "err", err)
 	if s.Notify != nil {
-		e := notify.Event{Kind: notify.ForwardDropped, Severity: notify.Error, Key: "forward:" + strconv.FormatInt(r.f.ID, 10), Link: forwardLink(r.f),
-			Title: "ferrybox: AWS did not allow the tunnel through " + r.f.Host,
-			Body:  err.Error() + " ferrybox does not retry it until you change its profile or switch it on again."}
+		e.Kind, e.Severity, e.Link = notify.ForwardDropped, notify.Error, forwardLink(r.f)
 		if perr := s.Notify.Post(context.WithoutCancel(ctx), e); perr != nil {
 			log.Warn("notification failed", "err", perr)
 		}
@@ -581,15 +616,20 @@ func (r *runner) refused(ctx context.Context, s *Forwards, log *slog.Logger, err
 	<-ctx.Done()
 }
 
-// retry starts forward id again if AWS refused it (StateNotAllowed): it is
-// what switching such a forward on (it is still enabled) means. The next
+// halted reports whether a forward in this state waits to be switched on
+// again (it is not retried by itself).
+func halted(state string) bool { return state == StateNotAllowed || state == StateNeedsTool }
+
+// retry starts forward id again if it is not retried by itself (AWS refused
+// it, or a program it needs is missing): it is what switching such a
+// forward on (it is still enabled) means. The next
 // Reload stops the old runner and starts a new one after it, as for a
 // changed forward, so the old runner's "restarted" entry comes before the
 // new one's "starting" (and its port is free first).
 func (s *Forwards) retry(id int64, why string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if r := s.runners[id]; r != nil && r.status().State == StateNotAllowed {
+	if r := s.runners[id]; r != nil && halted(r.status().State) {
 		s.stopWhy[id] = HistoryEntry{Event: HistRestarted, Reason: why}
 		s.restart[id] = true
 	}
@@ -650,10 +690,14 @@ func (r *runner) loop(parent context.Context, s *Forwards) {
 		state := StateRetrying
 		connectedFor := time.Duration(0)
 		kicked := false
-		if perr := s.PortFree(r.f); perr != nil {
+		if terr := s.preflight(r.f); terr != nil {
+			err = terr
+		} else if perr := s.PortFree(r.f); perr != nil {
 			err, state = perr, StatePortInUse
 		} else {
-			r.set(func(st *ForwardStatus) { st.State, st.NextTry, st.Since = StateStarting, "", "" })
+			r.set(func(st *ForwardStatus) {
+				st.State, st.NextTry, st.Since, st.NeedsTool, st.Install = StateStarting, "", "", "", ""
+			})
 			if try > 1 {
 				s.logLine(r, LogFerrybox, fmt.Sprintf("Starting again (try %d)", try))
 			}
@@ -673,6 +717,11 @@ func (r *runner) loop(parent context.Context, s *Forwards) {
 		if !kicked && errors.Is(err, ErrAWSNotAllowed) {
 			s.note(r, HistoryEntry{Event: HistNotAllowed, Reason: err.Error()}, "Not allowed by AWS: "+err.Error()+" Not retried until it is changed or switched on again.")
 			r.refused(ctx, s, log, err)
+			return
+		}
+		if !kicked && errors.Is(err, ErrNeedsTool) {
+			s.note(r, HistoryEntry{Event: HistNeedsTool, Reason: err.Error()}, "Cannot start: "+err.Error()+". Not retried until it is switched on again.")
+			r.needsTool(ctx, s, log, err)
 			return
 		}
 		if connectedFor >= s.StableAfter || kicked {

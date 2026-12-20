@@ -188,6 +188,8 @@ func TestWaitAndReportTunnel(t *testing.T) {
 		{sshm.ForwardStatus{State: sshm.StateConnected}, exitOK, "Connected."},
 		{sshm.ForwardStatus{Forward: sshm.Forward{Host: "dev"}, State: sshm.StateNeedsAWSSignIn}, exitOK, "aws sso login --profile dev"},
 		{sshm.ForwardStatus{State: sshm.StateRetrying, LastError: "TargetNotConnected"}, exitOK, "Not connected yet (retrying): TargetNotConnected. ferrybox keeps trying"},
+		{sshm.ForwardStatus{Forward: sshm.Forward{ID: 7}, State: sshm.StateNeedsTool, NeedsTool: sshm.SSMPlugin, Install: sshm.SSMPluginInstall}, exitError,
+			"It cannot start: session-manager-plugin is not installed. Install it with: brew install --cask session-manager-plugin\nthen try again (ferrybox forwards on 7)"},
 	} {
 		var out, errOut strings.Builder
 		if code := reportTunnel(c.st, &out, &errOut); code != c.code || !strings.Contains(out.String()+errOut.String(), c.want) {
