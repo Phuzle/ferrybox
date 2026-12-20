@@ -4,22 +4,27 @@ import { CornerDownLeftIcon, SearchIcon } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { Kbd } from "@/components/ui/kbd"
 import { providedCommands, rankCommands, type CommandItem } from "@/lib/commands"
-import { allPages } from "@/lib/nav"
+import { allPages, pageFor } from "@/lib/nav"
 import { queryCache } from "@/lib/query"
 import { navigate, plainClick } from "@/lib/router"
 import { useCacheVersion } from "@/lib/use-query"
 import { cn } from "@/lib/utils"
 
-// The pages, first in the box with an empty query.
-const pageItems: CommandItem[] = allPages.map((p) => ({
-  id: `page:${p.path}`,
-  group: "Pages",
-  label: p.title,
-  hint: p.section && p.section !== p.title ? p.section : undefined,
-  keywords: p.cli ? [p.cli] : undefined,
-  icon: p.icon,
-  href: p.path,
-}))
+// The pages, first in the box with an empty query. A page's tab is named
+// with its parent: "Settings: Notifications".
+const pageItems: CommandItem[] = allPages.map((p) => {
+  const parent = p.parent ? pageFor(p.parent) : undefined
+  const keywords = [...(p.cli ? [p.cli] : []), ...(p.keywords ?? [])]
+  return {
+    id: `page:${p.path}`,
+    group: "Pages",
+    label: parent ? `${parent.title}: ${p.title}` : p.title,
+    hint: p.section && p.section !== p.title ? p.section : undefined,
+    keywords: keywords.length ? keywords : undefined,
+    icon: p.icon,
+    href: p.path,
+  }
+})
 
 // useCommandShortcut opens the box on Cmd-K (Ctrl-K off a Mac), from
 // anywhere, inputs included.

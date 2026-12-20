@@ -44,6 +44,7 @@ import type {
   NotificationKind,
   NotifyMode,
   Severity,
+  UpdateJob,
 } from "../src/lib/api"
 import type { ActivityAction, ActivityItem, ActivityList, ActivityState } from "../src/lib/activity"
 import { fixtures } from "./fixtures"
@@ -85,6 +86,8 @@ type State = Fixture & {
   loginTimers: Map<string, ReturnType<typeof setTimeout>>
   // Finished activity dismissed, by id: the updated time it had.
   dismissedActivity: Map<string, string>
+  // The upgrade started from the dashboard (GET /v1/update job).
+  updateJob?: UpdateJob
   clients: Set<Client>
   nextId: number
 }
@@ -696,6 +699,49 @@ const routes: Route[] = [
     method: "GET",
     pattern: "/v1/status",
     handle: (c) => json(200, { ...c.s.status, uptime_seconds: c.s.status.uptime_seconds + Math.round((Date.now() - c.s.startedAt) / 1000) }),
+  },
+
+  // The update check and the upgrade. A status with no update (the dev
+  // fixture: a development build, or an older daemon) has no such routes.
+  {
+    method: "GET",
+    pattern: "/v1/update",
+    handle: (c) => (c.s.status.update ? json(200, { update: c.s.status.update, job: c.s.updateJob }) : notFound()),
+  },
+  {
+    method: "POST",
+    pattern: "/v1/update/check",
+    handle: (c) => {
+      const u = c.s.status.update
+      if (!u) return notFound()
+      u.checked_at = iso(Date.now())
+      delete u.error
+      return json(200, u)
+    },
+  },
+  {
+    method: "POST",
+    pattern: "/v1/update/upgrade",
+    handle: (c) => {
+      const u = c.s.status.update
+      if (!u) return notFound()
+      if (c.s.updateJob?.running) return fail(409, "an upgrade is already running")
+      if (!u.available || !u.latest) return fail(409, "ferrybox is up to date")
+      const latest = u.latest
+      const cmd = u.install_method === "brew" ? "brew upgrade phuzle/tap/ferrybox" : "ferrybox upgrade"
+      const job: UpdateJob = { running: true, log: `$ ${cmd}\n==> Fetching phuzle/tap/ferrybox\n`, started: iso(Date.now()) }
+      c.s.updateJob = job
+      setTimeout(() => {
+        job.log += `==> Upgrading ferrybox ${u.current} -> ${latest}\n==> Pouring ferrybox--${latest}.bottle.tar.gz\n`
+      }, 1500)
+      setTimeout(() => {
+        job.log += `ferrybox ${latest} is installed; restart the daemon to run it.\n`
+        job.running = false
+        job.ended = iso(Date.now())
+        Object.assign(u, { current: latest, available: false, pending_restart: true, blocked_by: undefined })
+      }, 4000)
+      return json(202, { job })
+    },
   },
 
   // Hosts (T-47).
