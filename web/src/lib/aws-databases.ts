@@ -166,7 +166,9 @@ export type LogLine = {
   text: string
 }
 
-export type TunnelLog = { lines: LogLine[]; next: number }
+// enabled: whether the forward is switched on (daemons since T-78); the
+// page goes by the forwards list.
+export type TunnelLog = { lines: LogLine[]; next: number; enabled?: boolean }
 
 // A forward's connection history (sshm.HistoryEntry), newest first.
 export type HistoryEvent =
@@ -207,6 +209,28 @@ export function mergeLog(old: TunnelLog | undefined, more: TunnelLog, keep = log
   const seen = old.lines.length ? old.lines[old.lines.length - 1].id : 0
   const lines = [...old.lines, ...more.lines.filter((l) => l.id > seen)].slice(-keep)
   return { lines, next: Math.max(old.next, more.next) }
+}
+
+// livePollMs is how often a tunnel's log and history are asked for
+// besides the daemon's change events: only while it is switched on. A
+// switched-off tunnel's log stops (T-78): no poll, and nothing to show
+// until it is on again.
+export const livePollMs = 15_000
+export const tunnelPollMs = (enabled: boolean) => (enabled ? livePollMs : undefined)
+
+// logStoppedAt is when a switched-off tunnel's log stopped: its last log
+// line, or its newest "stopped" history entry if that is later; nothing
+// while it is on, or with no log.
+export function logStoppedAt(
+  enabled: boolean,
+  lines: LogLine[],
+  history?: HistoryEntry[]
+): string | undefined {
+  if (enabled || lines.length === 0) return undefined
+  const last = lines[lines.length - 1].at
+  const stopped = history?.find((e) => e.event === "stopped")?.at
+  // An older stop (lines came after it) is not this one.
+  return stopped && new Date(stopped).getTime() > new Date(last).getTime() ? stopped : last
 }
 
 // The answer to POST /v1/forwards.

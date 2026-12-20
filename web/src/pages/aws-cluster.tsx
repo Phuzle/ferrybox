@@ -9,17 +9,9 @@ import {
 import { toast } from "sonner"
 
 import { AWSSignInDialog } from "@/components/aws-sign-in"
+import { Field, HistorySection, LogSection, Section } from "@/components/forward-sections"
 import { HealthDot } from "@/components/health-dot"
-import {
-  Field,
-  HistorySection,
-  LogSection,
-  ProfileLink,
-  Section,
-  TunnelActions,
-  TunnelFacts,
-  TunnelNeedsTool,
-} from "@/components/tunnel-panels"
+import { ProfileLink, TunnelActions, TunnelFacts, TunnelNeedsTool } from "@/components/tunnel-panels"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -481,8 +473,19 @@ function ForwardsPart({
             </TunnelFacts>
           </Section>
           {selected.state === "needs-tool" && <TunnelNeedsTool key={`t${selected.id}`} f={selected} />}
-          <HistorySection key={`h${selected.id}`} f={selected} />
-          <LogSection key={`l${selected.id}`} f={selected} />
+          <HistorySection
+            key={`h${selected.id}`}
+            f={selected}
+            empty="Nothing yet: entries come as the port-forward starts, connects or drops."
+          />
+          <LogSection
+            key={`l${selected.id}`}
+            f={selected}
+            noun="port-forward"
+            title="Port-forward log"
+            label={`Log of the port-forward on localhost:${selected.bindPort}`}
+            empty="Nothing in the log yet: ferrybox writes here when the port-forward starts, with what kubectl says."
+          />
         </>
       )}
     </>

@@ -49,10 +49,7 @@ func forwardTitle(f Forward) string {
 // forwardActivityLink is f's dashboard page: an SSM tunnel's database, an
 // ssh forward's host.
 func forwardActivityLink(f Forward) string {
-	if f.Via == ViaSSM {
-		return forwardLink(f)
-	}
-	return "/ssh/hosts/" + url.PathEscape(f.Host)
+	return forwardLink(f)
 }
 
 func parseTime(s string) time.Time {

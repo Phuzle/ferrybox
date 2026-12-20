@@ -14,6 +14,7 @@ const fixture: FixtureFn = (now) => {
     status: {
       ...status,
       namespace: "ferrybox-dev",
+      ssh_dir: "~/.ssh/ferrybox-dev",
       workspace: "/Users/you/ferrybox-dev",
       socket: "/Users/you/ferrybox-dev/ferrybox.sock",
       http_addr: "127.0.0.1:7419",

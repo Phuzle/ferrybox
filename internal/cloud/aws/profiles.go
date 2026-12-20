@@ -28,6 +28,13 @@ type Profile struct {
 	AccountID string `json:"account_id,omitempty"`
 	RoleName  string `json:"role_name,omitempty"`
 	RoleARN   string `json:"role_arn,omitempty"`
+	// Keys says where its static keys are: KeysPlaintext (in a file) or
+	// KeysFerrybox (in ferrybox's secret store, read through its
+	// credential_process); "" when it has none.
+	Keys string `json:"keys,omitempty"`
+	// KeysFile is the file with the keys, or with the credential_process
+	// that reads them.
+	KeysFile string `json:"keys_file,omitempty"`
 	// Config and Credentials are the profile's sections (nil when absent).
 	Config      *Section `json:"-"`
 	Credentials *Section `json:"-"`
@@ -42,9 +49,7 @@ func (p Profile) Settings() []Setting {
 			continue
 		}
 		for _, st := range s.Settings {
-			if Secret(st.Key) {
-				st.Value = Hidden
-			}
+			st.Value = shownValue(st.Key, st.Value)
 			out = append(out, st)
 		}
 	}
@@ -102,6 +107,21 @@ func (c *Config) Profile(name string) (Profile, bool) {
 	p.AccountID = get("sso_account_id")
 	p.RoleName = get("sso_role_name")
 	p.RoleARN = get("role_arn")
+	for _, f := range []*File{c.Credentials, c.Config} {
+		s := f.Profile(name)
+		if s == nil {
+			continue
+		}
+		if _, ok := s.Get("aws_access_key_id"); ok {
+			p.Keys, p.KeysFile = KeysPlaintext, f.Path
+			break
+		}
+		if v, ok := s.Get("credential_process"); ok && p.Keys == "" {
+			if n, ok := CredentialProcessProfile(v); ok && n == name {
+				p.Keys, p.KeysFile = KeysFerrybox, f.Path
+			}
+		}
+	}
 	switch {
 	case p.SSOSession != "" || p.StartURL != "":
 		p.Kind = KindSSO

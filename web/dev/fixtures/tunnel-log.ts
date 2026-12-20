@@ -47,7 +47,7 @@ export class TunnelStory {
     const f = this.f
     if (f.via === "kubectl")
       return `${this.local} to ${f.resource}:${f.targetPort}${f.namespace ? ` in ${f.namespace}` : ""} with kubectl, context ${f.host}`
-    if (f.via !== "ssm") return `-${f.kind} ${f.bindPort}:${f.targetHost}:${f.targetPort} through ${f.host}`
+    if (f.via !== "ssm") return `-${f.kind} ${f.bindPort}${f.kind === "D" ? "" : `:${f.targetHost}:${f.targetPort}`} through ${f.host}`
     return `${this.local} to ${f.targetHost}:${f.targetPort} through ${f.instance} as AWS profile ${f.host}${f.region ? ` in ${f.region}` : ""}`
   }
 

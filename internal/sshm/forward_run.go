@@ -574,11 +574,11 @@ func (r *runner) post(ctx context.Context, s *Forwards, log *slog.Logger, kind n
 // forwardLink is the dashboard page of f's alerts. An SSM tunnel's is the
 // page of the database it goes to (the first label of its target, the
 // database's endpoint), with its profile, as tunnelHref in
-// web/src/lib/links.ts; an ssh forward's is /ssh/forwards, which the
-// dashboard does not have yet (notify.Page sends it to the databases page).
+// web/src/lib/links.ts; any other forward's is its own page,
+// /ssh/forwards/<id> (forwardHref there).
 func forwardLink(f Forward) string {
 	if f.Via != ViaSSM {
-		return "/ssh/forwards"
+		return "/ssh/forwards/" + strconv.FormatInt(f.ID, 10)
 	}
 	q := url.Values{"profile": {f.Host}}.Encode()
 	id, _, _ := strings.Cut(f.TargetHost, ".")

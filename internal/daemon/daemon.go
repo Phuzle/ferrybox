@@ -252,6 +252,7 @@ func (d *Daemon) Status(ctx context.Context) (api.Status, error) {
 		Version:       d.version,
 		Commit:        d.commit,
 		Namespace:     ns.Name(),
+		SSHDir:        "~/.ssh/" + ns.Name(),
 		PID:           os.Getpid(),
 		StartedAt:     d.started.UTC().Truncate(time.Second),
 		UptimeSeconds: int64(time.Since(d.started).Seconds()),

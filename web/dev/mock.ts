@@ -62,6 +62,7 @@ import type {
   TunnelLog,
 } from "../src/lib/aws-databases"
 import type { AWSLogout, AWSProfileConfig, AWSProfiles, AWSSetting } from "../src/lib/aws"
+import type { KeysAction, KeysPreview, KeysResult } from "../src/lib/aws-keys"
 import type {
   AWSConflict,
   AWSHistoryEntry,
@@ -109,6 +110,8 @@ type State = Fixture & {
   // How many more GET /v1/kube/contexts a "checking" context waits before
   // it settles, by context name.
   kubeWaits: Map<string, number>
+  // Profiles whose static keys were moved into the Keychain (T-44).
+  movedKeys: Set<string>
 }
 
 const brewLines = [
@@ -163,6 +166,7 @@ function load(name: string): State {
     nextId: Math.max(100, ...ids) + 1,
     history: copy.awsHistory ?? [],
     kubeWaits: new Map(),
+    movedKeys: new Set(),
   }
 }
 
@@ -317,13 +321,16 @@ function activityItems(s: State): ActivityItem[] {
     const started = f.since ?? iso(s.startedAt)
     out.push({
       id: `forward:${f.id}`,
-      kind: "forward",
+      // A kubectl port-forward is a "forward" too, as the daemon says
+      // (T-54); a forward of another via as a kind the dashboard may not
+      // know yet.
+      kind: !f.via || ssm || kubectl ? "forward" : `${f.via}-forward`,
       ref: String(f.id),
       title: kubectl
         ? `Port-forward to ${f.resource} on ${f.kubeCluster ?? f.host}`
         : ssm
           ? `Tunnel to ${target} via ${f.host}`
-          : `Forward -${f.kind} ${f.bindPort}:${f.targetHost}:${f.targetPort} through ${f.host}`,
+          : `Forward -${f.kind} ${f.bindPort}${f.kind === "D" ? "" : `:${f.targetHost}:${f.targetPort}`} through ${f.host}`,
       detail,
       state,
       started,
@@ -332,7 +339,7 @@ function activityItems(s: State): ActivityItem[] {
         ? kubectlLink(f)
         : ssm
           ? `/aws/databases/${encodeURIComponent(target ?? "")}?profile=${encodeURIComponent(f.host)}`
-          : `/ssh/hosts/${encodeURIComponent(f.host)}`,
+          : `/ssh/forwards/${f.id}`,
       actions: state === "up" || state === "running" || f.state === "waiting-for-you" ? ["stop"] : ["retry", "stop"],
     })
   }
@@ -374,7 +381,7 @@ function activityAct(s: State, id: string, action: ActivityAction): Response {
   } else if (it.kind === "sso-login") {
     if (action === "cancel") cancelLogin(s, it.ref)
     else startLogin(s, it.ref)
-  } else if (it.kind === "forward") {
+  } else if (it.kind === "forward" || it.kind.endsWith("-forward")) {
     const f = s.forwards.find((x) => String(x.id) === it.ref)!
     if (action === "stop") Object.assign(f, { enabled: false, state: "off", since: undefined })
     else {
@@ -527,7 +534,7 @@ function describe(f: Forward) {
     return `localhost:${f.bindPort} to ${f.resource}:${f.targetPort}${f.namespace ? ` in ${f.namespace}` : ""} with kubectl, context ${f.host}`
   return f.via === "ssm"
     ? `localhost:${f.bindPort} to ${f.targetHost}:${f.targetPort} through ${f.instance} as AWS profile ${f.host}${f.region ? ` in ${f.region}` : ""}`
-    : `-${f.kind} ${f.bindPort}:${f.targetHost}:${f.targetPort} through ${f.host}`
+    : `-${f.kind} ${f.bindPort}${f.kind === "D" ? "" : `:${f.targetHost}:${f.targetPort}`} through ${f.host}`
 }
 
 // deniedMessage is what the daemon says of an SSM forward AWS refused
@@ -553,6 +560,7 @@ function startTunnel(s: State, f: Forward) {
     retries: 0,
     lastError: undefined,
     lastErrorAt: undefined,
+    nextTry: undefined,
     needsTool: undefined,
     install: undefined,
   })
@@ -609,8 +617,17 @@ function startTunnel(s: State, f: Forward) {
         link: `/aws/databases/${encodeURIComponent(f.targetHost?.split(".")[0] ?? "")}?profile=${encodeURIComponent(f.host)}`,
         key: `forward:${f.id}`,
       })
+    } else if (!f.via && s.hosts.hosts.find((h) => h.name === f.host && !h.shadowed)?.health.state === "down") {
+      // An ssh forward through a host that does not answer: ssh fails and
+      // the daemon tries again with backoff.
+      const h = s.hosts.hosts.find((x) => x.name === f.host && !x.shadowed)!
+      const reason = `exit status 255: ssh: connect to host ${h.hostname} port ${h.port || 22}: ${h.health.error?.split(": ").pop() ?? "Connection refused"}`
+      Object.assign(f, { state: "retrying", retries: 1, lastError: reason, lastErrorAt: iso(Date.now()), nextTry: iso(Date.now() + 30_000) })
+      logLine(s, f, "stderr", reason.replace(/^exit status 255: /, ""))
+      historyEntry(s, f, { event: "failed", reason }, `Could not connect: ${reason}. Trying again in 30s.`)
     } else {
       Object.assign(f, { state: "connected", since: iso(Date.now()) })
+      if (!f.via) logLine(s, f, "stderr", `Authenticated to ${f.host} using "publickey".`)
       if (f.via === "ssm") {
         const id = `me-${Date.now().toString(16)}`
         logLine(s, f, "stdout", `Starting session with SessionId: ${id}`)
@@ -848,6 +865,74 @@ function awsDiff(file: string, lines: string[]): string {
 // history_api.go)
 
 const awsConfigFile = "/Users/you/.aws/config"
+const awsCredentialsFile = "/Users/you/.aws/credentials"
+
+// ---- static keys in the Keychain (T-44)
+
+const credentialLine = (profile: string) => `"/opt/homebrew/opt/ferrybox/bin/ferrybox" aws credentials ${profile}`
+
+function keysPreview(s: State, profile: string, action: KeysAction): KeysPreview | undefined {
+  const p = s.aws.status.profiles.find((x) => x.profile === profile)
+  if (!p) return undefined
+  const moved = s.movedKeys.has(profile)
+  const base: KeysPreview = {
+    action,
+    profile,
+    file: awsCredentialsFile,
+    backup_dir: "/Users/you/.aws/ferrybox/backups",
+    store: "keychain",
+    store_encrypted: true,
+    diff: "",
+    changes: [],
+    warnings: [],
+  }
+  if (action === "move") {
+    if (moved) return { ...base, blocked: `The keys of ${profile} are in the Keychain already: its credential_process runs ferrybox.` }
+    if (p.kind !== "keys") return { ...base, blocked: `Profile ${profile} has no access keys in ${awsCredentialsFile} or ${awsConfigFile}.` }
+    const line = credentialLine(profile)
+    return {
+      ...base,
+      access_key_id: "AKIA…MPLE",
+      credential_process: line,
+      diff: `  [${profile}]\n- aws_access_key_id = AKIA…MPLE\n- aws_secret_access_key = (hidden)\n+ credential_process = ${line}\n`,
+      changes: [
+        {
+          kind: "profile",
+          name: profile,
+          change: "changed",
+          fields: [
+            { key: "aws_access_key_id", from: "AKIA…MPLE" },
+            { key: "aws_secret_access_key", from: "(hidden)" },
+            { key: "credential_process", to: line },
+          ],
+        },
+      ],
+      warnings: [
+        `Tools that read ${awsCredentialsFile} themselves, rather than through the AWS CLI or an AWS SDK, will no longer find these keys.`,
+        "The AWS CLI runs /opt/homebrew/opt/ferrybox/bin/ferrybox each time it needs the keys: keep ferrybox installed there.",
+        "The backup in /Users/you/.aws/ferrybox/backups keeps the keys in plaintext (readable only by you) until it is pruned; reverting the move needs it.",
+      ],
+      confirm: hashOf({ profile, action, n: s.history.length }),
+    }
+  }
+  if (!moved) return { ...base, blocked: `Profile ${profile} does not get its keys from ferrybox.` }
+  return {
+    ...base,
+    access_key_id: "AKIA…MPLE",
+    credential_process: credentialLine(profile),
+    diff: `  [${profile}]\n- credential_process = ${credentialLine(profile)}\n+ aws_access_key_id = AKIA…MPLE\n+ aws_secret_access_key = (hidden)\n`,
+    warnings: [`The keys go back into ${awsCredentialsFile} in plaintext.`, "Once they are written and read back, ferrybox deletes them from the Keychain."],
+    confirm: hashOf({ profile, action, n: s.history.length }),
+  }
+}
+
+// setKeysMoved moves profile's keys into the Keychain or back.
+function setKeysMoved(s: State, profile: string, moved: boolean) {
+  const p = s.aws.status.profiles.find((x) => x.profile === profile)
+  if (moved) s.movedKeys.add(profile)
+  else s.movedKeys.delete(profile)
+  if (p) p.kind = moved ? "process" : "keys"
+}
 // hashOf is a short FNV-1a hash of v's JSON: the mock's confirm tokens.
 function hashOf(v: unknown): string {
   let h = 0x811c9dc5
@@ -958,6 +1043,12 @@ function revertPreview(s: State, id: string): AWSRevertPreview | undefined {
     diff: h.diff ?? diffOf(changes),
     tunnels,
     cannot_undo: (h.entry.signed_out ?? []).map((x) => `You will need to sign in to ${x} again: a sign-out cannot be reverted.`),
+    notes:
+      h.entry.action === "keys.move"
+        ? [`The keys of ${h.entry.keys_profile} come back in plaintext from the backup. The copy in ferrybox's secret store stays; remove it with ferrybox aws keys forget ${h.entry.keys_profile}.`]
+        : h.entry.action === "keys.restore"
+          ? [`Profile ${h.entry.keys_profile} reads its keys from the Keychain again; the plaintext keys go from ${awsCredentialsFile}.`]
+          : [],
     conflicts,
   }
   p.confirm = hashOf({ id, n: s.history.length, t: tunnels.map((t) => [t.id, t.restore]), c: conflicts.length })
@@ -973,6 +1064,60 @@ function record(s: State, h: MockHistory) {
 }
 
 const historyRoutes: Route[] = [
+  ...(["move", "restore"] as const).flatMap((action): Route[] => [
+    {
+      method: "GET",
+      pattern: `/v1/aws/profiles/{name}/keys/${action}`,
+      handle: (c) => {
+        const p = keysPreview(c.s, c.p.name, action)
+        return p ? json(200, p) : fail(404, `no such AWS profile: "${c.p.name}"`)
+      },
+    },
+    {
+      method: "POST",
+      pattern: `/v1/aws/profiles/{name}/keys/${action}`,
+      handle: async (c) => {
+        const profile = c.p.name
+        const p = keysPreview(c.s, profile, action)
+        if (!p) return fail(404, `no such AWS profile: "${profile}"`)
+        const req = await c.body<{ confirm?: string }>()
+        if (p.blocked) return fail(409, `cannot be done now: ${p.blocked}`, { preview: p })
+        if (req.confirm !== p.confirm) return fail(409, "something changed since the preview; look again", { preview: p })
+        const moving = action === "move"
+        setKeysMoved(c.s, profile, moving)
+        const backup = `/Users/you/.aws/ferrybox/backups/credentials-${historyId()}`
+        const summary = moving ? `Moved the keys of profile ${profile} to the Keychain` : `Put the keys of profile ${profile} back in ${awsCredentialsFile}`
+        const entry = record(c.s, {
+          entry: {
+            id: "",
+            time: iso(Date.now()),
+            file: awsCredentialsFile,
+            file_kind: "aws-credentials",
+            action: moving ? "keys.move" : "keys.restore",
+            summary,
+            backup,
+            before: hashOf(Math.random()),
+            after: hashOf(Math.random()),
+            keys_profile: profile,
+            changes: p.changes,
+          },
+          diff: p.diff,
+          undoKeys: { profile, moved: !moving },
+        })
+        return json(200, {
+          done: true,
+          action,
+          profile,
+          file: awsCredentialsFile,
+          summary,
+          credential_process: moving ? p.credential_process : undefined,
+          backup,
+          history: entry.id,
+          warnings: moving ? [`The backup ${backup} still holds the keys in plaintext; delete it once the profile works, if you will not revert.`] : undefined,
+        } satisfies KeysResult)
+      },
+    },
+  ]),
   {
     method: "GET",
     pattern: "/v1/aws/sso/{name}/delete",
@@ -1076,6 +1221,7 @@ const historyRoutes: Route[] = [
       c.s.aws.status.profiles = c.s.aws.status.profiles.filter((x) => !(u.removeProfiles ?? []).includes(x.profile))
       for (const ss of u.sso ?? []) if (!c.s.aws.sso.some((x) => x.name === ss.name)) c.s.aws.sso.push(structuredClone(ss))
       for (const pr of u.profiles ?? []) if (!profileExists(c.s, pr.profile)) c.s.aws.status.profiles.push(structuredClone(pr))
+      if (h.undoKeys) setKeysMoved(c.s, h.undoKeys.profile, h.undoKeys.moved)
       const restored: number[] = []
       if (req.restore_forwards) {
         for (const t of p.tunnels) {
@@ -1088,14 +1234,15 @@ const historyRoutes: Route[] = [
           restored.push(f.id)
         }
       }
-      const backup = `/Users/you/.aws/ferrybox/backups/config-${historyId()}`
+      const credentials = h.entry.file === awsCredentialsFile
+      const backup = `/Users/you/.aws/ferrybox/backups/${credentials ? "credentials" : "config"}-${historyId()}`
       const summary = `Reverted: ${h.entry.summary}`
       const entry = record(c.s, {
         entry: {
           id: "",
           time: iso(Date.now()),
-          file: awsConfigFile,
-          file_kind: "aws-config",
+          file: h.entry.file,
+          file_kind: h.entry.file_kind,
           action: "revert",
           summary,
           backup,
@@ -1104,6 +1251,7 @@ const historyRoutes: Route[] = [
           revert_of: h.entry.id,
           changes: p.changes,
         },
+        undoKeys: h.undoKeys ? { profile: h.undoKeys.profile, moved: !h.undoKeys.moved } : undefined,
         undo: {
           sso: takenSSO,
           profiles: takenProfiles,
@@ -1596,10 +1744,13 @@ const routes: Route[] = [
                   { key: "sso_role_name", value: p.role ?? "", line: line + 3 },
                   { key: "region", value: region!, line: line + 4 },
                 ]
-              : [
-                  { key: "aws_access_key_id", value: "AKIA…EXAMPLE", line: 2 },
-                  { key: "aws_secret_access_key", value: "(hidden)", line: 3 },
-                ]
+              : c.s.movedKeys.has(p.profile)
+                ? [{ key: "credential_process", value: credentialLine(p.profile), line: 2 }]
+                : [
+                    { key: "aws_access_key_id", value: "AKIA…MPLE", line: 2 },
+                    { key: "aws_secret_access_key", value: "(hidden)", line: 3 },
+                  ]
+          const keys = p.kind === "keys" ? "plaintext" : c.s.movedKeys.has(p.profile) ? "ferrybox" : undefined
           return {
             name: p.profile,
             kind: p.kind,
@@ -1610,6 +1761,8 @@ const routes: Route[] = [
             owner: p.kind === "sso" && p.profile !== "dev" ? "ferrybox" : "yours",
             settings,
             files: p.kind === "sso" ? [`/Users/you/.aws/config:${line}`] : [`/Users/you/.aws/credentials:1`],
+            keys,
+            keys_file: keys ? awsCredentialsFile : undefined,
           }
         }),
         warnings: [],
@@ -1893,7 +2046,8 @@ const routes: Route[] = [
       if (!Number.isInteger(limit) || limit < 0 || limit > 500) return fail(400, "limit must be a number from 0 to 500")
       const all = c.s.forwardLogs[f.id] ?? []
       const lines = since > 0 ? all.filter((l) => l.id > since).slice(0, limit || 500) : all.slice(-(limit || 500))
-      return json(200, { lines, next: lines.length ? lines[lines.length - 1].id : since } satisfies TunnelLog)
+      // enabled: a reader following the log stops once it is off (T-78).
+      return json(200, { lines, next: lines.length ? lines[lines.length - 1].id : since, enabled: f.enabled } satisfies TunnelLog)
     },
   },
   {
@@ -1923,13 +2077,19 @@ const routes: Route[] = [
       if (req.via === "kubectl") return addKubectlForward(c, req)
       // As the daemon from the dashboard: loopback only, never -R or public.
       const loopback = "the dashboard opens forwards on loopback only"
+      const kind = (req.kind ?? "L").toUpperCase().replace(/^-/, "")
       if (req.public) return fail(400, `${loopback}: this one is public; use fbx forwards for that`)
-      if ((req.kind ?? "L").toUpperCase().replace(/^-/, "") === "R")
-        return fail(400, `${loopback}: a -R forward listens on the server; add it with fbx forwards add`)
-      const m = /^(?:(127\.0\.0\.1|localhost|\[::1\]):)?(\d+):([^:\s]+):(\d+)$/.exec(req.spec ?? "")
-      if (!m && /^[^:]+:\d+:[^:]+:\d+$/.test(req.spec ?? ""))
-        return fail(400, `${loopback} (127.0.0.1, localhost or ::1), not ${(req.spec ?? "").split(":")[0]}`)
-      if (!req.host || !m) return fail(400, "bad request: host and spec (port:host:port) are required")
+      if (kind === "R") return fail(400, `${loopback}: a -R forward listens on the server; add it with fbx forwards add`)
+      if (kind !== "L" && kind !== "D") return fail(400, `forward kind "${req.kind}": use L, R or D`)
+      if (req.via === "ssm" && kind !== "L") return fail(400, `SSM forwards are -L only (not -${kind})`)
+      // -D is [bind:]port, as the daemon's ParseForward; matched as an -L
+      // with no target below.
+      const spec = kind === "D" ? `${req.spec ?? ""}:-:1` : (req.spec ?? "")
+      const m = /^(?:(127\.0\.0\.1|localhost|\[::1\]):)?(\d+):([^:\s]+):(\d+)$/.exec(spec)
+      if (!m && /^[^:]+:\d+:[^:]+:\d+$/.test(spec))
+        return fail(400, `${loopback} (127.0.0.1, localhost or ::1), not ${spec.split(":")[0]}`)
+      if (!req.host || !m)
+        return fail(400, kind === "D" ? `forward "${req.spec ?? ""}": -D takes [bind_address:]port` : "bad request: host and spec (port:host:port) are required")
       if (req.via === "ssm" && !/^(i|mi)-[0-9a-f]{8,17}$/.test(req.instance ?? ""))
         return fail(400, `instance "${req.instance ?? ""}": want i-0123456789abcdef0`)
       const [, bindAddr, bindPort, targetHost, targetPort] = m
@@ -1940,11 +2100,11 @@ const routes: Route[] = [
       const f: Forward = {
         id: Math.max(0, ...c.s.forwards.map((x) => x.id)) + 1,
         host: req.host,
-        kind: req.kind ?? "L",
+        kind,
         bindAddr: bindAddr?.replace(/^\[|\]$/g, ""),
         bindPort: Number(bindPort),
-        targetHost,
-        targetPort: Number(targetPort),
+        targetHost: kind === "D" ? undefined : targetHost,
+        targetPort: kind === "D" ? undefined : Number(targetPort),
         via: req.via,
         instance: req.instance,
         region: req.region,
@@ -2020,7 +2180,7 @@ const routes: Route[] = [
       const what =
         f.via === "kubectl"
           ? `-${f.kind} ${f.bindPort}:${f.resource}:${f.targetPort}${f.namespace ? ` in ${f.namespace}` : ""}`
-          : `-${f.kind} ${f.bindAddr ? `${f.bindAddr}:` : ""}${f.bindPort}:${f.targetHost}:${f.targetPort}`
+          : `-${f.kind} ${f.bindAddr ? `${f.bindAddr}:` : ""}${f.bindPort}${f.kind === "D" ? "" : `:${f.targetHost}:${f.targetPort}`}`
       const asked = confirmed(c, `forward:${f.id}:${f.host} ${what}`, (confirm, expires) =>
         json(409, {
           error: `this stops and deletes the forward ${what}${f.instance ? ` via SSM ${f.instance}` : ""} through ${f.host}. Send the request again with ?confirm=<token>.`,

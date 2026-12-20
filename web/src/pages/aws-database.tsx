@@ -4,21 +4,23 @@ import {
   ArrowLeftIcon,
   CableIcon,
   DatabaseIcon,
+  LogInIcon,
+  PowerIcon,
+  PowerOffIcon,
   RefreshCwIcon,
+  Trash2Icon,
+  UserRoundCogIcon,
 } from "lucide-react"
 
 import { AWSSignInDialog } from "@/components/aws-sign-in"
-import { HealthDot } from "@/components/health-dot"
 import {
   Field,
   HistorySection,
   LogSection,
-  ProfileLink,
+  nextTry,
   Section,
-  TunnelActions,
-  TunnelFacts,
-  TunnelNeedsTool,
-} from "@/components/tunnel-panels"
+} from "@/components/forward-sections"
+import { HealthDot } from "@/components/health-dot"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -36,9 +38,16 @@ import {
   awsDBKeys,
   databasePath,
   databasesPath,
+  sessionPath,
   type AWSDatabase,
   type Forward,
 } from "@/lib/aws-databases"
+import {
+  connection,
+  signIn as signInMethod,
+  urlCommand,
+} from "@/lib/db-connect"
+import { sentence, timeAgo } from "@/lib/format"
 import { queryCache } from "@/lib/query"
 import { Link, useSearchParam } from "@/lib/router"
 import {
@@ -46,12 +55,15 @@ import {
   CopyButton,
   dbHealth,
   errorText,
+  NeedsToolAlert,
   OpenTunnelDialog,
   SignedOut,
   tunnelByName,
   tunnelFor,
+  TunnelBadge,
   TunnelProfileDialog,
   useAWSDatabases,
+  useTunnelControls,
 } from "@/pages/aws-databases"
 
 // AWSDatabasePage is one database's own page (/aws/databases/:id?profile=,
@@ -115,7 +127,7 @@ export function AWSDatabasePage({ id }: { id: string }) {
               {kept.targetHost}:{kept.targetPort}
             </span>
           </Field>
-          <DBTunnelFacts f={kept} listing={profileName} />
+          <TunnelFacts f={kept} listing={profileName} />
         </Section>
         <HistorySection key={`h${kept.id}`} f={kept} />
         <LogSection key={`l${kept.id}`} f={kept} />
@@ -281,13 +293,6 @@ export function AWSDatabasePage({ id }: { id: string }) {
         </Field>
         {d.db_name && <Field label="Database name">{d.db_name}</Field>}
         {d.master_user && <Field label="Master user">{d.master_user}</Field>}
-        <Field label="Sign-in">
-          {!d.iam_token
-            ? `Password only: ${d.engine} has no IAM tokens`
-            : d.iam_auth
-              ? "IAM token (fbx aws db token) or password"
-              : "Password: IAM database authentication is off"}
-        </Field>
         <Field label="AWS profile">
           <ProfileLink profile={profileName} />
           {profile?.sso_session && (
@@ -327,7 +332,7 @@ export function AWSDatabasePage({ id }: { id: string }) {
         }
       >
         {forward ? (
-          <DBTunnelFacts f={forward} listing={profileName} />
+          <TunnelFacts f={forward} listing={profileName} />
         ) : (
           <Field label="State">
             <span className="text-muted-foreground">
@@ -342,6 +347,7 @@ export function AWSDatabasePage({ id }: { id: string }) {
       {forward?.state === "needs-tool" && (
         <TunnelNeedsTool key={`t${forward.id}`} f={forward} />
       )}
+      <ConnectSection d={d} forward={forward} profile={profileName} />
       {forward && <HistorySection key={`h${forward.id}`} f={forward} />}
       {forward && <LogSection key={`l${forward.id}`} f={forward} />}
 
@@ -413,6 +419,99 @@ export function AWSDatabasePage({ id }: { id: string }) {
   )
 }
 
+// ProfileLink is an AWS profile, linked to where its sign-in is shown.
+function ProfileLink({ profile }: { profile: string }) {
+  return (
+    <Link href={sessionPath(profile)} className="underline underline-offset-4">
+      {profile}
+    </Link>
+  )
+}
+
+// TunnelActions switches the tunnel on or off, runs it as another profile
+// (the Open tunnel dialog's picker), signs in, or removes it.
+function TunnelActions({
+  f,
+  onRunAs,
+  onSignIn,
+}: {
+  f: Forward
+  // Change profile (Pick a profile when its profile is gone).
+  onRunAs?: () => void
+  onSignIn: () => void
+}) {
+  const { busy, flip, askRemove, dialog } = useTunnelControls(f)
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {f.state === "needs-aws-sign-in" && (
+        <Button size="sm" variant="outline" onClick={onSignIn}>
+          <LogInIcon data-icon="inline-start" />
+          Sign in
+        </Button>
+      )}
+      {f.profileMissing && (
+        <span className="text-sm text-destructive">
+          Needs a profile: {f.host} is gone from ~/.aws/config.
+        </span>
+      )}
+      <Button
+        size="sm"
+        variant={f.enabled ? "outline" : "default"}
+        disabled={busy || (f.profileMissing && !f.enabled)}
+        onClick={() => flip(!f.enabled)}
+      >
+        {busy ? (
+          <Spinner data-icon="inline-start" />
+        ) : f.enabled ? (
+          <PowerOffIcon data-icon="inline-start" />
+        ) : (
+          <PowerIcon data-icon="inline-start" />
+        )}
+        {f.enabled
+          ? f.state === "not-allowed" || f.state === "needs-tool"
+            ? "Switch off"
+            : "Close tunnel"
+          : "Open tunnel"}
+      </Button>
+      {(f.state === "not-allowed" || f.state === "needs-tool") && (
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={busy}
+          onClick={() => flip(true)}
+        >
+          <RefreshCwIcon data-icon="inline-start" />
+          Try again
+        </Button>
+      )}
+      {onRunAs && (
+        <Button size="sm" variant="outline" onClick={onRunAs}>
+          <UserRoundCogIcon data-icon="inline-start" />
+          {f.profileMissing ? "Pick a profile" : "Change profile"}
+        </Button>
+      )}
+      <Button
+        size="sm"
+        variant="ghost"
+        disabled={busy}
+        onClick={askRemove}
+        aria-label="Remove the tunnel"
+      >
+        <Trash2Icon data-icon="inline-start" />
+        Remove
+      </Button>
+      {dialog}
+    </div>
+  )
+}
+
+// TunnelNeedsTool is the alert of a tunnel that cannot start because
+// session-manager-plugin is not installed, with Try again.
+function TunnelNeedsTool({ f }: { f: Forward }) {
+  const { busy, flip } = useTunnelControls(f)
+  return <NeedsToolAlert f={f} busy={busy} onRetry={() => flip(true)} />
+}
+
 function DBLink({ profile, d }: { profile: string; d: AWSDatabase }) {
   return (
     <Link
@@ -424,11 +523,25 @@ function DBLink({ profile, d }: { profile: string; d: AWSDatabase }) {
   )
 }
 
-// DBTunnelFacts is an SSM tunnel's state and last error, with the profile
-// it runs as and the instance it goes through.
-function DBTunnelFacts({ f, listing }: { f: Forward; listing: string }) {
+// TunnelFacts shows the tunnel's state with its last error in plain sight
+// (not only in a tooltip).
+function TunnelFacts({ f, listing }: { f: Forward; listing: string }) {
   return (
-    <TunnelFacts f={f}>
+    <>
+      <Field label="State">
+        <span className="flex flex-wrap items-center gap-2">
+          <TunnelBadge f={f} />
+          {!f.enabled && f.state !== "off" ? "(switched off)" : ""}
+          {f.since && (
+            <span className="text-muted-foreground">
+              since {timeAgo(f.since)}
+            </span>
+          )}
+          {f.state === "retrying" && f.nextTry && (
+            <span className="text-muted-foreground">{nextTry(f.nextTry)}</span>
+          )}
+        </span>
+      </Field>
       <Field label="Runs as">
         <ProfileLink profile={f.host} />
         {f.host !== listing && (
@@ -446,6 +559,171 @@ function DBTunnelFacts({ f, listing }: { f: Forward; listing: string }) {
           )}
         </Field>
       )}
-    </TunnelFacts>
+      {f.lastError && f.state !== "needs-tool" && (
+        // needs-tool: the alert below the section says it, with the command.
+        <Field label={f.state === "connected" ? "Last error" : "Why"}>
+          <span
+            className={
+              f.state === "connected"
+                ? "text-muted-foreground"
+                : "text-destructive"
+            }
+          >
+            {sentence(f.lastError)}
+          </span>
+          {f.lastErrorAt && (
+            <span className="text-muted-foreground">
+              {" "}
+              · {timeAgo(f.lastErrorAt)}
+            </span>
+          )}
+        </Field>
+      )}
+      {f.warning && <Field label="Warning">{sentence(f.warning)}</Field>}
+    </>
   )
 }
+
+// ConnectSection says how to connect a client to the database through its
+// tunnel (T-79): how it signs in (from iam_auth), and URLs and a command
+// line built from the tunnel's local port, from this Mac and from a Docker
+// container. The password is a placeholder: ferrybox never keeps or asks
+// for it, and never fetches an IAM token over HTTP (the token route is
+// socket-only), so the page gives the fbx command that copies one.
+function ConnectSection({
+  d,
+  forward,
+  profile,
+}: {
+  d: AWSDatabase
+  forward?: Forward
+  profile: string
+}) {
+  const how = signInMethod(d, profile)
+  const c = connection(d, forward)
+  const mysql = c.state === "ready" && c.local.family === "mysql"
+  return (
+    <Section title="Connect">
+      <Field label="Sign-in">
+        <span className="flex flex-col gap-1">
+          <span>{how.text}</span>
+          {how.kind === "iam" ? (
+            <>
+              <CommandLine text={how.command} what="the token command" />
+              <span className="text-xs text-muted-foreground">
+                The command copies a 15-minute token for{" "}
+                {d.master_user ?? "the master user"}; ferrybox never keeps
+                it. Give it as the password.
+              </span>
+            </>
+          ) : (
+            how.why === "iam-off" && (
+              <span className="text-xs text-muted-foreground">
+                Sign in with the database&apos;s own password.
+              </span>
+            )
+          )}
+        </span>
+      </Field>
+      {c.state === "no-tunnel" ? (
+        <Field label="URL">
+          <span className="text-muted-foreground">
+            {d.host
+              ? "Open a tunnel first: the URL names its local port."
+              : "None yet: a tunnel can be opened once AWS gives the database an endpoint."}
+          </span>
+        </Field>
+      ) : c.state === "unsupported" ? (
+        <Field label="URL">
+          <span className="text-muted-foreground">
+            No URL form for {d.engine} here: point its client at{" "}
+            <code className="font-mono text-xs">localhost:{c.port}</code>.
+          </span>
+        </Field>
+      ) : (
+        <>
+          {c.off && (
+            <Field label="Tunnel">
+              <span className="text-status-slow">
+                Off: these work once it is switched on again.
+              </span>
+            </Field>
+          )}
+          <Field label="URL">
+            <CommandLine text={c.local.url} what="the connection URL" />
+          </Field>
+          <Field label="From Docker">
+            <span className="flex flex-col gap-1">
+              <CommandLine
+                text={c.docker.url}
+                what="the connection URL for Docker"
+              />
+              <span className="text-xs text-muted-foreground">
+                For a client in a container on this Mac (a Drizzle Gateway,
+                say): {c.docker.host} is this Mac as Docker Desktop, Colima
+                and OrbStack containers see it. On Linux, run the container
+                with --add-host=host.docker.internal:host-gateway.
+              </span>
+            </span>
+          </Field>
+          <Field label="Command line">
+            <CommandLine text={c.local.command} what="the command" />
+          </Field>
+          <Field label="Notes">
+            <ul className="flex list-disc flex-col gap-1 pl-4 text-xs text-muted-foreground">
+              <li>
+                Replace{" "}
+                <code className="font-mono">&lt;password&gt;</code> with{" "}
+                {how.kind === "iam"
+                  ? "the database password or an IAM token. A token has characters a URL must encode: put it in the client's password field (or PGPASSWORD, MYSQL_PWD) rather than in the URL."
+                  : "the database password."}
+              </li>
+              <li>
+                {c.local.family === "postgres"
+                  ? "sslmode=require"
+                  : c.local.family === "mysql"
+                    ? "ssl-mode=REQUIRED"
+                    : "tlsAllowInvalidCertificates=true"}{" "}
+                keeps TLS on without checking the certificate: it names the
+                AWS endpoint, not localhost, so a full check would fail. The
+                tunnel itself is encrypted too.
+              </li>
+              {mysql && (
+                <li>
+                  127.0.0.1, not localhost: mysql takes localhost for its
+                  local socket. Some clients spell the TLS option their own
+                  way (mysql2 and Drizzle: ssl={'{"rejectUnauthorized":false}'};
+                  Go: tls=skip-verify; MariaDB&apos;s client: --ssl).
+                </li>
+              )}
+              <li>
+                In a terminal:{" "}
+                <code className="font-mono">
+                  {urlCommand(profile, d.id)}
+                </code>{" "}
+                prints the URL (-docker for a container).
+              </li>
+            </ul>
+          </Field>
+        </>
+      )}
+    </Section>
+  )
+}
+
+// CommandLine is a URL or command in monospace, wrapping, with a copy
+// button.
+function CommandLine({ text, what }: { text: string; what: string }) {
+  return (
+    <span className="flex min-w-0 items-start gap-1">
+      <code className="min-w-0 rounded bg-muted px-1.5 py-0.5 font-mono text-xs break-all">
+        {text}
+      </code>
+      <CopyButton text={text} label={`Copy ${what}`} what={what} />
+    </span>
+  )
+}
+
+// The history, log and section parts moved to components/forward-sections
+// (T-80); kept importable from here too.
+export { Field, HistorySection, LogSection, Section }

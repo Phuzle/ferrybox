@@ -19,6 +19,7 @@ import {
   ItemContent,
   ItemDescription,
   ItemGroup,
+  ItemMedia,
   ItemTitle,
 } from "@/components/ui/item"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -37,6 +38,7 @@ import {
   canOpenSignIn,
   groupActivity,
   itemTime,
+  kindInfo,
   stateLabel,
   stateTone,
   type ActivityAction,
@@ -76,6 +78,22 @@ export function ActivityStateBadge({ state }: { state: ActivityState }) {
       {state === "running" && <Spinner className="size-3" />}
       {stateLabel[state] ?? state}
     </Badge>
+  )
+}
+
+// KindIcon is a job's kind as an icon, named for screen readers and in a
+// tooltip (lib/activity kindInfo).
+export function KindIcon({ kind, className }: { kind: string; className?: string }) {
+  const { label, icon: Icon } = kindInfo(kind)
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span className={`inline-flex shrink-0 text-muted-foreground ${className ?? ""}`} role="img" aria-label={label} data-row-ignore>
+          <Icon className="size-4" aria-hidden />
+        </span>
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
   )
 }
 
@@ -174,6 +192,9 @@ function Row({
 }) {
   return (
     <Item size="sm" variant="outline" className="flex-nowrap items-start">
+      <ItemMedia variant="icon">
+        <KindIcon kind={item.kind} />
+      </ItemMedia>
       <ItemContent className="min-w-0">
         <ItemTitle className="w-full">
           {item.link ? (

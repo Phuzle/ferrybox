@@ -32,6 +32,9 @@ import type { FoundKey, KeyDetail, KeyJob, Prompt, SecretStore } from "../../src
 export type MockHistory = {
   entry: AWSHistoryEntry
   undo?: { sso?: AWSSSOSession[]; profiles?: AWSProfile[]; removeSSO?: string[]; removeProfiles?: string[] }
+  // A keys.move or keys.restore: reverting it puts the profile's keys
+  // back where they were (moved: in the Keychain).
+  undoKeys?: { profile: string; moved: boolean }
   diff?: string
   outsideEdit?: boolean
   unavailable?: string
@@ -159,6 +162,7 @@ export function status(now: number): Status {
     version: "0.1.0-mock",
     commit: "mock",
     namespace: "ferrybox",
+    ssh_dir: "~/.ssh/ferrybox",
     pid: 4242,
     started_at: iso(now - 3 * hour),
     uptime_seconds: 3 * 60 * 60,

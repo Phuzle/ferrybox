@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -25,11 +26,12 @@ var logFollowContext = func() (context.Context, context.CancelFunc) {
 
 // forwardsLog prints a forward's log: what ferrybox did with it and what
 // ssh, aws and session-manager-plugin said (secrets hidden), oldest first.
-// -f keeps printing new lines until Ctrl-C. With the daemon stopped it
-// reads the saved log from the workspace database.
+// -f keeps printing new lines until the forward is switched off (then
+// "tunnel closed", exit 0) or Ctrl-C. With the daemon stopped it reads the
+// saved log from the workspace database.
 func forwardsLog(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("forwards log", stderr)
-	follow := fs.Bool("f", false, "keep printing new lines (needs "+prog+" serve running)")
+	follow := fs.Bool("f", false, "keep printing new lines until the forward is switched off (needs "+prog+" serve running)")
 	n := fs.Int("n", 100, "print the last `n` lines (at most "+strconv.Itoa(sshm.LogKeep)+")")
 	asJSON := fs.Bool("json", false, "print JSON, one line per log line")
 	fs.Usage = func() {
@@ -74,10 +76,13 @@ func forwardsLog(args []string, stdout, stderr io.Writer) int {
 	return withForwards(stderr, "log", func(ctx context.Context, fc *forwardsClient) error {
 		get := func(ctx context.Context, since int64, limit int) (sshm.LogResponse, error) {
 			if fc.offline != nil {
-				if _, err := fc.offline.Get(ctx, id); err != nil {
+				f, err := fc.offline.Get(ctx, id)
+				if err != nil {
 					return sshm.LogResponse{}, err
 				}
-				return fc.offline.Log(ctx, id, since, limit)
+				lr, err := fc.offline.Log(ctx, id, since, limit)
+				lr.Enabled = &f.Enabled
+				return lr, err
 			}
 			var lr sshm.LogResponse
 			path := fmt.Sprintf("/v1/forwards/%d/log?limit=%d", id, limit)
@@ -115,7 +120,15 @@ func forwardsLog(args []string, stdout, stderr io.Writer) int {
 		}
 		fctx, stop := logFollowContext()
 		defer stop()
+		// It follows until the forward is switched off (T-78): a forward
+		// that is off to start with is waited on until it is switched on.
+		// A daemon older than that does not say (Enabled nil): Ctrl-C.
+		wasOn := isOn(lr)
+		if lr.Enabled != nil && !wasOn && !*asJSON {
+			fmt.Fprintf(stderr, "Forward %d is off: waiting for it to be switched on (Ctrl-C to stop).\n", id)
+		}
 		next := lr.Next
+		closed := 0 // polls since it was seen switched off
 		for {
 			select {
 			case <-fctx.Done():
@@ -131,9 +144,49 @@ func forwardsLog(args []string, stdout, stderr io.Writer) int {
 			}
 			print(more.Lines)
 			next = more.Next
+			if closed > 0 {
+				// The runner writes its last line (Stopped: …) just after
+				// the switch: a few more looks for it.
+				if closed >= closeDrain || hasStopped(more.Lines) {
+					if !*asJSON {
+						fmt.Fprintln(stdout, "tunnel closed")
+					}
+					return nil
+				}
+				closed++
+				continue
+			}
+			on := isOn(more)
+			if wasOn && more.Enabled != nil && !on {
+				if hasStopped(more.Lines) {
+					if !*asJSON {
+						fmt.Fprintln(stdout, "tunnel closed")
+					}
+					return nil
+				}
+				closed = 1
+			}
+			wasOn = wasOn || on
 		}
 	})
 }
+
+// closeDrain is how many more polls `forwards log -f` makes for the last
+// line of a forward switched off before it ends.
+const closeDrain = 5
+
+// hasStopped reports whether lines have ferrybox's line for a stop.
+func hasStopped(lines []sshm.LogLine) bool {
+	for _, l := range lines {
+		if l.Stream == sshm.LogFerrybox && strings.HasPrefix(l.Text, "Stopped") {
+			return true
+		}
+	}
+	return false
+}
+
+// isOn reports whether lr says its forward is switched on.
+func isOn(lr sshm.LogResponse) bool { return lr.Enabled != nil && *lr.Enabled }
 
 // logTime shows a log time in local time: "2026-12-20 15:04:05".
 func logTime(at string) string {

@@ -4,6 +4,17 @@
 // this file has the types, the API calls and the pure helpers (grouping,
 // labels, elapsed time) that bun test drives.
 
+import {
+  ActivityIcon,
+  CableIcon,
+  CircleArrowUpIcon,
+  CloudIcon,
+  ContainerIcon,
+  LogInIcon,
+  PlugZapIcon,
+  type LucideIcon,
+} from "lucide-react"
+
 import { request } from "@/lib/api"
 import type { KeyMatch } from "@/lib/query"
 
@@ -14,7 +25,7 @@ export type ActivityState = "running" | "waiting" | "retrying" | "up" | "failed"
 
 export type ActivityAction = "cancel" | "stop" | "retry" | "dismiss"
 
-export type ActivityKind = "sso-login" | "forward" | "host-check" | "aws-check"
+export type ActivityKind = "sso-login" | "forward" | "host-check" | "aws-check" | "upgrade"
 
 // An activity.Item.
 export type ActivityItem = {
@@ -132,6 +143,33 @@ export function stateTone(s: ActivityState): { variant: "default" | "secondary" 
   return { variant: "outline", className: "text-muted-foreground" }
 }
 
+// words is a kind as words: "kubectl-forward" is "kubectl forward".
+const words = (kind: string) => kind.replace(/[-_.]+/g, " ").trim()
+
+// kindInfo is how a job's kind is shown: an icon and a label (its tooltip
+// and screen-reader name). Kinds this dashboard does not know yet keep a
+// meaningful one where the name says enough: anything ending in
+// "forward" (a kubectl forward) is a forward, anything kubectl or k8s a
+// cluster job; the rest get the generic icon and their name as words.
+export function kindInfo(kind: string): { label: string; icon: LucideIcon } {
+  switch (kind) {
+    case "sso-login":
+      return { label: "AWS sign-in", icon: LogInIcon }
+    case "forward":
+      return { label: "Forward", icon: CableIcon }
+    case "host-check":
+      return { label: "Login check", icon: PlugZapIcon }
+    case "aws-check":
+      return { label: "AWS profile check", icon: CloudIcon }
+    case "upgrade":
+      return { label: "ferrybox upgrade", icon: CircleArrowUpIcon }
+  }
+  const w = words(kind)
+  if (/forward$/i.test(w)) return { label: w.charAt(0).toUpperCase() + w.slice(1), icon: CableIcon }
+  if (/\b(kubectl|kube|k8s|eks|cluster)\b/i.test(w)) return { label: w.charAt(0).toUpperCase() + w.slice(1), icon: ContainerIcon }
+  return { label: w ? w.charAt(0).toUpperCase() + w.slice(1) : "Background job", icon: ActivityIcon }
+}
+
 export const actionLabel: Record<ActivityAction, string> = {
   cancel: "Cancel",
   stop: "Stop",
@@ -169,6 +207,12 @@ export function activityInvalidations(item: Pick<ActivityItem, "kind">): KeyMatc
     case "aws-check":
       keys.push("/v1/aws")
       break
+    case "upgrade":
+      keys.push("/v1/status", "/v1/update")
+      break
+    default:
+      // A forward of a kind the dashboard does not know yet (kubectl).
+      if (/forward$/.test(item.kind)) keys.push("/v1/forwards")
   }
   return keys
 }

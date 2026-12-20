@@ -116,6 +116,10 @@ func (w *Watcher) Routes() []api.Route {
 		{Pattern: "GET /v1/aws/config/history", Handler: http.HandlerFunc(w.handleHistory)},
 		{Pattern: "GET /v1/aws/config/history/{id}/revert", Handler: http.HandlerFunc(w.handleRevertPreview)},
 		{Pattern: "POST /v1/aws/config/history/{id}/revert", Handler: http.HandlerFunc(w.handleRevert)},
+		{Pattern: "GET /v1/aws/profiles/{name}/keys/move", Handler: http.HandlerFunc(w.handleKeysPreview)},
+		{Pattern: "POST /v1/aws/profiles/{name}/keys/move", Handler: http.HandlerFunc(w.handleKeys)},
+		{Pattern: "GET /v1/aws/profiles/{name}/keys/restore", Handler: http.HandlerFunc(w.handleKeysPreview)},
+		{Pattern: "POST /v1/aws/profiles/{name}/keys/restore", Handler: http.HandlerFunc(w.handleKeys)},
 	}
 }
 

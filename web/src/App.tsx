@@ -66,6 +66,8 @@ import { useQuery } from "@/lib/use-query"
 import { HomePage, visible } from "@/pages/home"
 import { HostPage } from "@/pages/host"
 import { HostsPage } from "@/pages/hosts"
+import { SSHForwardPage } from "@/pages/ssh-forward"
+import { SSHForwardsPage } from "@/pages/ssh-forwards"
 import { KeysPage } from "@/pages/keys"
 import { KeyPage } from "@/pages/key"
 import { LoginPage } from "@/pages/login"
@@ -334,6 +336,8 @@ function Dashboard({
             <AWSClusterPage key={route.params.name} name={route.params.name} />
           ) : route?.detail?.pattern === "/ssh/hosts/:name" ? (
             <HostPage key={route.params.name} name={route.params.name} />
+          ) : route?.detail?.pattern === "/ssh/forwards/:id" ? (
+            <SSHForwardPage key={route.params.id} id={route.params.id} />
           ) : route?.detail?.pattern === "/aws/sso/:name" ? (
             <AWSSSOSessionPage key={route.params.name} name={route.params.name} />
           ) : route?.detail?.pattern === "/aws/sessions/:profile" ? (
@@ -359,6 +363,8 @@ function Dashboard({
             />
           ) : page.path === "/ssh/hosts" ? (
             <HostsPage />
+          ) : page.path === "/ssh/forwards" ? (
+            <SSHForwardsPage />
           ) : page.path === "/keys" ? (
             <KeysPage hosts={hosts} prompts={prompts} />
           ) : page.path === "/aws/history" ? (
