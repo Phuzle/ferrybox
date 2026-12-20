@@ -44,20 +44,20 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import {
-  api,
   type AWSProfile,
   type AWSStatus,
   type HealthState,
   type HostStatus,
   type HostsResponse,
-  type KeysResponse,
 } from "@/lib/api"
 import { countdown, greeting, plural, sentence, timeAgo } from "@/lib/format"
-import type { Prompt } from "@/lib/keys-api"
+import { hiddenCount, keysKeys } from "@/lib/keys"
+import type { KeyList, Prompt } from "@/lib/keys-api"
 import type { Need } from "@/lib/needs"
 import { useNotifications } from "@/lib/notifications"
 import { Link } from "@/lib/router"
-import { usePoll, type Poll } from "@/lib/use-poll"
+import { type Poll } from "@/lib/use-poll"
+import { useQuery } from "@/lib/use-query"
 import { cn } from "@/lib/utils"
 
 const order: Record<HealthState, number> = {
@@ -200,7 +200,9 @@ function CardLoading<T>({ poll }: { poll: Poll<T> }) {
   )
 }
 
-function KeysCard({ keys }: { keys: Poll<KeysResponse> }) {
+// KeysCard counts the keys the Keys list shows: hidden ones (T-67) only
+// as a footnote.
+function KeysCard({ keys }: { keys: Poll<KeyList> }) {
   if (!keys.data) {
     return (
       <AreaCard icon={KeyRoundIcon} title="Keys" href="/keys">
@@ -208,9 +210,10 @@ function KeysCard({ keys }: { keys: Poll<KeysResponse> }) {
       </AreaCard>
     )
   }
-  const list = keys.data.keys
-  const used = list.filter((k) => k.hosts.length > 0).length
-  const found = keys.data.ssh_dir.length
+  const list = keys.data.keys.filter((k) => !k.hidden)
+  const used = list.filter((k) => (k.hosts ?? []).length > 0).length
+  const found = (keys.data.ssh_dir ?? []).filter((f) => !f.imported && !f.hidden).length
+  const hidden = hiddenCount(keys.data)
   return (
     <AreaCard icon={KeyRoundIcon} title="Keys" href="/keys">
       <div>
@@ -230,6 +233,9 @@ function KeysCard({ keys }: { keys: Poll<KeysResponse> }) {
           {plural(found, "key")} in ~/.ssh {found === 1 ? "is" : "are"} not in
           ferrybox yet.
         </p>
+      )}
+      {hidden > 0 && (
+        <p className="text-sm text-muted-foreground">{plural(hidden, "hidden key")} not counted.</p>
       )}
     </AreaCard>
   )
@@ -548,7 +554,7 @@ export function HomePage({
   needs: Need[]
   onOpenNotifications: () => void
 }) {
-  const keys = usePoll(api.keys, 60_000)
+  const keys = useQuery<KeyList>(keysKeys.list, { pollMs: 60_000 })
   const headline = hosts.loading
     ? `${greeting()}.`
     : needs.length === 0

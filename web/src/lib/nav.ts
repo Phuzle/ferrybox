@@ -8,7 +8,16 @@ import {
   type LucideIcon,
 } from "lucide-react"
 
+import { baseName, findAnyKey, keysKeys } from "@/lib/keys"
+import type { KeyList } from "@/lib/keys-api"
 import { matchPath } from "@/lib/paths"
+import { queryCache } from "@/lib/query"
+
+// keyTitle names a key's page from the cached list (its ID until loaded).
+function keyTitle(id: string) {
+  const k = findAnyKey(queryCache.state<KeyList>(keysKeys.list).data, id)
+  return !k ? id : k.kind === "key" ? k.key.name : baseName(k.found.Path)
+}
 
 export type Page = {
   title: string
@@ -92,7 +101,7 @@ export function pageFor(path: string): Page | undefined {
 // Detail pages (convention 2): one object's own page under a list page,
 // e.g. /aws/databases/:id under Databases. The sidebar marks the list page;
 // the breadcrumbs go Section > list page > title(params). Add one here and
-// render it in App by its pattern; later: /keys/:id, /ssh/hosts/:name,
+// render it in App by its pattern; later: /ssh/hosts/:name,
 // /aws/sso/:name, /aws/sessions/:profile.
 export type DetailRoute = {
   pattern: string
@@ -102,6 +111,7 @@ export type DetailRoute = {
 
 export const detailRoutes: DetailRoute[] = [
   { pattern: "/aws/databases/:id", parent: "/aws/databases", title: (p) => p.id },
+  { pattern: "/keys/:id", parent: "/keys", title: (p) => keyTitle(p.id) },
 ]
 
 export type Route = {

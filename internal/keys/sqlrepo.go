@@ -98,6 +98,49 @@ func (r *SQLRepo) RemoveHost(id, host string) error {
 	})
 }
 
+func (r *SQLRepo) Hide(h HiddenKey) error {
+	return r.write(func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO keys_hidden (fingerprint, label, hidden_at) VALUES (?, ?, ?)
+			ON CONFLICT (fingerprint) DO UPDATE SET label = excluded.label, hidden_at = excluded.hidden_at`,
+			h.Fingerprint, h.Label, h.HiddenAt.UTC().Format(time.RFC3339Nano))
+		return err
+	})
+}
+
+func (r *SQLRepo) Unhide(fingerprint string) error {
+	return r.write(func(ctx context.Context, tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `DELETE FROM keys_hidden WHERE fingerprint = ?`, fingerprint)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return fmt.Errorf("%w: %s", ErrNotHidden, fingerprint)
+		}
+		return nil
+	})
+}
+
+func (r *SQLRepo) HiddenKeys() ([]HiddenKey, error) {
+	rows, err := r.DB.QueryContext(context.Background(), `SELECT fingerprint, label, hidden_at FROM keys_hidden ORDER BY fingerprint`)
+	if err != nil {
+		return nil, fmt.Errorf("keys: %w", err)
+	}
+	defer rows.Close()
+	out := []HiddenKey{}
+	for rows.Next() {
+		var h HiddenKey
+		var at string
+		if err := rows.Scan(&h.Fingerprint, &h.Label, &at); err != nil {
+			return nil, fmt.Errorf("keys: %w", err)
+		}
+		if h.HiddenAt, err = time.Parse(time.RFC3339Nano, at); err != nil {
+			return nil, fmt.Errorf("keys: hidden %s: bad hidden_at %q", h.Fingerprint, at)
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
 func keyExists(ctx context.Context, tx *sql.Tx, id string) error {
 	var one int
 	err := tx.QueryRowContext(ctx, `SELECT 1 FROM keys WHERE id = ?`, id).Scan(&one)

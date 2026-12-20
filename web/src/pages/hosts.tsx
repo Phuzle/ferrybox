@@ -12,6 +12,7 @@ import {
   TerminalIcon,
   Trash2Icon,
   TriangleAlertIcon,
+  XIcon,
 } from "lucide-react"
 import { toast } from "sonner"
 
@@ -47,36 +48,14 @@ import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { api, ApiError, type Confirm, type HostStatus, type HostsResponse, type Key, type KeysResponse } from "@/lib/api"
+import { api, ApiError, type Confirm, type HostStatus, type HostsResponse, type Key } from "@/lib/api"
 import { plural, sentence } from "@/lib/format"
-import { usePoll, type Poll } from "@/lib/use-poll"
+import { findAnyKey, hostsUsing, keyIDOf, keyOf, keyPath, keysKeys } from "@/lib/keys"
+import type { KeyList } from "@/lib/keys-api"
+import { Link, setSearchParams, useSearchParam } from "@/lib/router"
+import { type Poll } from "@/lib/use-poll"
+import { useQuery } from "@/lib/use-query"
 
-// keyIDOf is the ID of the ferrybox key a host logs in with: its
-// IdentityFile is the key's public half, ~/.ssh/ferrybox/pubkeys/<id>.pub
-// (T-47). It needs no key list, so an edit keeps the key even when the
-// list has not loaded.
-function keyIDOf(h: HostStatus): string | undefined {
-  for (const f of h.identity_files ?? []) {
-    const m = /\/ferrybox\/pubkeys\/([0-9a-f]+)\.pub$/.exec(f)
-    if (m) return m[1]
-  }
-  return undefined
-}
-
-// keyOf finds that key in keys. A security key is named by its handle file
-// instead (written with % doubled).
-function keyOf(h: HostStatus, keys: Key[]): Key | undefined {
-  const id = keyIDOf(h)
-  const byID = id && keys.find((k) => k.id === id)
-  if (byID) return byID
-  const files = h.identity_files ?? []
-  return keys.find(
-    (k) =>
-      k.location === "security-key" &&
-      !!k.path &&
-      (files.includes(k.path) || files.includes(k.path.replaceAll("%", "%%")))
-  )
-}
 
 function fileName(path: string) {
   return path.split("/").pop() ?? path
@@ -195,7 +174,7 @@ function HostSheet({
   open: boolean
   onOpenChange: (open: boolean) => void
   editing?: HostStatus
-  keys: Key[]
+  keys: Omit<Key, "hosts">[]
   // keysError: the key list did not load, so "no keys" is not known.
   keysError?: string
   onSaved: (name: string, linked: boolean) => void
@@ -438,9 +417,15 @@ function IncludeBanner({ data, onAsk }: { data: HostsResponse; onAsk: () => void
 }
 
 export function HostsPage({ hosts }: { hosts: Poll<HostsResponse> }) {
-  const keysPoll = usePoll(api.keys, 60_000)
-  const keys = React.useMemo(() => (keysPoll.data as KeysResponse | undefined)?.keys ?? [], [keysPoll.data])
-  const [query, setQuery] = React.useState("")
+  const keysPoll = useQuery<KeyList>(keysKeys.list, { pollMs: 60_000 })
+  const keys = React.useMemo(() => keysPoll.data?.keys ?? [], [keysPoll.data])
+  // The search and the key filter are in the address (convention 1): a
+  // key's page links to the hosts that use it, ?key=<id>.
+  const query = useSearchParam("q") ?? ""
+  const setQuery = (q: string) => setSearchParams({ q: q || undefined }, { replace: true })
+  const keyFilter = useSearchParam("key")
+  const filterKey = keyFilter ? findAnyKey(keysPoll.data, keyFilter) : undefined
+  const filterKeyName = filterKey ? (filterKey.kind === "key" ? filterKey.key.name : filterKey.found.Path.split("/").pop()) : keyFilter
   const [source, setSource] = React.useState<Source>("all")
   const [sort, setSort] = React.useState<{ key: SortKey; desc: boolean }>({ key: "name", desc: false })
   const [sheet, setSheet] = React.useState<{ open: boolean; editing?: HostStatus; n: number }>({ open: false, n: 0 })
@@ -450,15 +435,17 @@ export function HostsPage({ hosts }: { hosts: Poll<HostsResponse> }) {
   const rows = React.useMemo(() => {
     const q = query.trim().toLowerCase()
     const value = (h: HostStatus) => (sort.key === "name" ? h.name : sort.key === "address" ? address(h) : h.user)
+    const usingKey = filterKey ? new Set(hostsUsing(filterKey, all).map((h) => h.name)) : undefined
     return all
       .filter((h) => source === "all" || h.source === source)
+      .filter((h) => !keyFilter || (usingKey ? usingKey.has(h.name) : keyIDOf(h) === keyFilter))
       .filter(
         (h) =>
           !q ||
           [h.name, h.hostname, h.user, keyOf(h, keys)?.name ?? ""].some((v) => v.toLowerCase().includes(q))
       )
       .sort((a, b) => value(a).localeCompare(value(b)) * (sort.desc ? -1 : 1))
-  }, [all, query, source, sort, keys])
+  }, [all, query, source, sort, keys, keyFilter, filterKey])
   const counts = { all: all.length, config: all.filter((h) => h.source === "config").length, ferrybox: all.filter((h) => h.source === "ferrybox").length }
 
   // The daemon notices a config change on its next file poll (every 2 s), so
@@ -582,6 +569,12 @@ export function HostsPage({ hosts }: { hosts: Poll<HostsResponse> }) {
               <ToggleGroupItem value="config">Yours {counts.config}</ToggleGroupItem>
               <ToggleGroupItem value="ferrybox">ferrybox {counts.ferrybox}</ToggleGroupItem>
             </ToggleGroup>
+            {keyFilter && (
+              <Button variant="secondary" size="sm" onClick={() => setSearchParams({ key: undefined })} aria-label={`Stop showing only hosts that use ${filterKeyName}`}>
+                Key: {filterKeyName}
+                <XIcon data-icon="inline-end" />
+              </Button>
+            )}
           </div>
 
           {!hosts.data ? (
@@ -619,7 +612,9 @@ export function HostsPage({ hosts }: { hosts: Poll<HostsResponse> }) {
               <EmptyHeader>
                 <EmptyTitle>No hosts match</EmptyTitle>
                 <EmptyDescription>
-                  {query.trim()
+                  {keyFilter && !query.trim()
+                    ? `No host logs in with ${filterKeyName}${source === "all" ? "" : source === "config" ? " in your config" : " in ferrybox's file"}.`
+                    : query.trim()
                     ? `Nothing matches “${query.trim()}” in ${source === "all" ? "any host" : source === "config" ? "your hosts" : "ferrybox's hosts"}.`
                     : source === "config"
                       ? "Your ~/.ssh/config has no hosts."
@@ -630,11 +625,11 @@ export function HostsPage({ hosts }: { hosts: Poll<HostsResponse> }) {
                 <Button
                   variant="outline"
                   onClick={() => {
-                    setQuery("")
+                    setSearchParams({ q: undefined, key: undefined })
                     setSource("all")
                   }}
                 >
-                  {query.trim() ? "Clear search" : "Show all hosts"}
+                  {query.trim() && !keyFilter ? "Clear search" : "Show all hosts"}
                 </Button>
               </EmptyContent>
             </Empty>
@@ -684,7 +679,9 @@ export function HostsPage({ hosts }: { hosts: Poll<HostsResponse> }) {
                         {k ? (
                           <Tooltip>
                             <TooltipTrigger asChild>
-                              <span className="cursor-default">{k.name}</span>
+                              <Link href={keyPath(k.id)} className="underline-offset-4 hover:underline">
+                                {k.name}
+                              </Link>
                             </TooltipTrigger>
                             <TooltipContent>
                               {k.type} · {k.fingerprint}

@@ -623,3 +623,59 @@ func TestInstallPromptGoesThroughTheHold(t *testing.T) {
 		t.Error("the answer is in the log")
 	}
 }
+
+func TestHideUnhide(t *testing.T) {
+	e := newEnv(t)
+	var k keys.Key
+	if code := e.do("POST", "/v1/keys", NewRequest{Name: "laptop"}, &k); code != 201 {
+		t.Fatalf("new: %d", code)
+	}
+	// An org-managed key in ~/.ssh, not imported.
+	g, _ := keys.Generate(nil, keys.Ed25519, 0, "", nil)
+	if err := os.WriteFile(filepath.Join(e.m.SSHDir, "org_managed.pub"), []byte(keys.AuthorizedLine(g.Pub, "org")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var h keys.HiddenKey
+	if code := e.do("POST", "/v1/keys/hide", HideRequest{Key: "laptop"}, &h); code != 200 || h.Fingerprint != k.Fingerprint || h.Label != "laptop" {
+		t.Fatalf("hide: %d %+v", code, h)
+	}
+	if code := e.do("POST", "/v1/keys/hide", HideRequest{Key: "org_managed.pub"}, &h); code != 200 || h.Label != "org_managed.pub" {
+		t.Fatalf("hide ~/.ssh key: %d %+v", code, h)
+	}
+	var list ListResponse
+	if code := e.do("GET", "/v1/keys", nil, &list); code != 200 || len(list.Keys) != 1 || !list.Keys[0].Hidden ||
+		len(list.SSHDir) != 1 || !list.SSHDir[0].Hidden {
+		t.Fatalf("list after hide: %d %+v", code, list)
+	}
+	var shown keys.Key
+	if code := e.do("GET", "/v1/keys/laptop", nil, &shown); code != 200 || !shown.Hidden {
+		t.Errorf("show hidden: %d %+v", code, shown)
+	}
+
+	if code := e.do("POST", "/v1/keys/unhide", HideRequest{Key: k.Fingerprint}, &h); code != 200 || h.Fingerprint != k.Fingerprint {
+		t.Errorf("unhide: %d %+v", code, h)
+	}
+	if code := e.do("POST", "/v1/keys/unhide", HideRequest{Key: "laptop"}, nil); code != 404 {
+		t.Errorf("unhide twice: %d", code)
+	}
+	if code := e.do("GET", "/v1/keys", nil, &list); code != 200 || list.Keys[0].Hidden || !list.SSHDir[0].Hidden {
+		t.Errorf("list after unhide: %d %+v", code, list)
+	}
+	for body, want := range map[string]int{
+		`{"key":""}`:             400,
+		`{"key":"x","more":1}`:   400,
+		`{"key":"nope"}`:         404,
+		`{"key":"SHA256:short"}`: 404,
+	} {
+		if code := e.do("POST", "/v1/keys/hide", body, nil); code != want {
+			t.Errorf("hide %s: %d, want %d", body, code, want)
+		}
+	}
+	// The dashboard hides keys: the routes are on HTTP (behind the session).
+	for _, r := range e.s.Routes() {
+		if strings.Contains(r.Pattern, "hide") && r.SocketOnly {
+			t.Errorf("%s is socket only", r.Pattern)
+		}
+	}
+}

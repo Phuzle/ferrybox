@@ -23,6 +23,9 @@ export type KeyDetail = {
   path?: string
   encrypted: boolean
   hosts: string[] | null
+  // hidden: left out of lists (display only: it still signs and stays on
+  // its hosts). POST /v1/keys/hide and /unhide.
+  hidden?: boolean
 }
 
 // A key file in ~/.ssh that ferrybox has not imported (keys.FoundKey: the
@@ -38,7 +41,12 @@ export type FoundKey = {
   HasPrivate: boolean
   Encrypted: boolean
   imported?: string
+  hidden?: boolean
 }
+
+// A hide (keys.HiddenKey): by fingerprint, so any key can be hidden, also
+// one ferrybox does not hold (a file in ~/.ssh, an org-managed agent key).
+export type HiddenKey = { fingerprint: string; label: string; hidden_at: string }
 
 // The daemon's secret store (store.Store.Backend()): the macOS Keychain,
 // or 0600 files in the workspace (FERRYBOX_SECRET_STORE=file, and off
@@ -121,6 +129,9 @@ export const keysApi = {
     }
     throw new Error("the daemon removed the key without asking")
   },
+  // hide and unhide take a key's ID, name or fingerprint, or a ~/.ssh file.
+  hide: (key: string) => request<HiddenKey>("POST", "/v1/keys/hide", { key }),
+  unhide: (key: string) => request<HiddenKey>("POST", "/v1/keys/unhide", { key }),
   remove: (id: string, token: string) => request<void>("DELETE", `/v1/keys/${ref(id)}?confirm=${ref(token)}`),
   prompts: () => request<{ prompts: Prompt[] }>("GET", "/v1/prompts"),
   answer: (id: string, answer: string) => request<{ state: string }>("POST", `/v1/prompts/${ref(id)}/answer`, { answer }),

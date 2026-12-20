@@ -133,6 +133,7 @@ func (s *Service) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 // as T-45's notification routes are.
 //
 //	GET    /v1/keys                    {"keys": [...], "ssh_dir": [keys in ~/.ssh not imported], "secret_store": "keychain"|"file"}
+//	                                   (hidden keys included, with "hidden": true: the dashboard leaves them out)
 //	POST   /v1/keys                    new key: {"name", "type", "bits", "comment", "passphrase", "file"}
 //	POST   /v1/keys/import             {"data", "pub", "filename", "name", "comment", "passphrase"}
 //	GET    /v1/keys/{ref}              one key
@@ -140,12 +141,16 @@ func (s *Service) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 //	POST   /v1/keys/{ref}/install      {"host"} -> 202 a Job
 //	POST   /v1/keys/{ref}/uninstall    {"host", "force"} -> 202 a Job
 //	DELETE /v1/keys/{ref}              409 with a confirm token; again with ?confirm=<token> -> 204
+//	POST   /v1/keys/hide               {"key": name|id|fingerprint|~/.ssh file} -> the keys.HiddenKey
+//	POST   /v1/keys/unhide             {"key": ...} -> the hide it removed; 404 if not hidden
 //	GET    /v1/key-jobs, /v1/key-jobs/{id}
 func (s *Service) Routes() []api.Route {
 	return []api.Route{
 		{Pattern: "GET /v1/keys", Handler: http.HandlerFunc(s.serveList)},
 		{Pattern: "POST /v1/keys", Handler: http.HandlerFunc(s.serveNew)},
 		{Pattern: "POST /v1/keys/import", Handler: http.HandlerFunc(s.serveImport)},
+		{Pattern: "POST /v1/keys/hide", Handler: http.HandlerFunc(s.serveHide)},
+		{Pattern: "POST /v1/keys/unhide", Handler: http.HandlerFunc(s.serveHide)},
 		{Pattern: "GET /v1/keys/{ref}", Handler: http.HandlerFunc(s.serveShow)},
 		{Pattern: "GET /v1/keys/{ref}/pub", Handler: http.HandlerFunc(s.servePub)},
 		{Pattern: "POST /v1/keys/{ref}/install", Handler: http.HandlerFunc(s.serveInstall)},
@@ -165,7 +170,7 @@ func fail(w http.ResponseWriter, err error) {
 	case errors.As(err, &tooBig):
 		code = http.StatusRequestEntityTooLarge
 		err = fmt.Errorf("the request is larger than %d bytes", tooBig.Limit)
-	case errors.Is(err, keys.ErrNotFound):
+	case errors.Is(err, keys.ErrNotFound), errors.Is(err, keys.ErrNotHidden):
 		code = http.StatusNotFound
 	case errors.Is(err, keys.ErrExists), errors.Is(err, keys.ErrNameTaken), errors.Is(err, keys.ErrAmbiguous):
 		code = http.StatusConflict
@@ -329,6 +334,45 @@ func (s *Service) serveImport(w http.ResponseWriter, r *http.Request) {
 	}
 	s.log.Info("key imported", "key", k.Name, "location", k.Location, "fingerprint", k.Fingerprint)
 	api.WriteJSON(w, http.StatusCreated, withHosts(k))
+}
+
+// HideRequest is the body of POST /v1/keys/hide and /v1/keys/unhide. Key is
+// a ferrybox key (name, ID or fingerprint), a key file in ~/.ssh (path or
+// file name), or the "SHA256:…" fingerprint of any other key, e.g. an
+// org-managed one in another agent. Hiding is display only: a hidden key
+// still signs and stays on its hosts.
+type HideRequest struct {
+	Key string `json:"key"`
+}
+
+func (s *Service) serveHide(w http.ResponseWriter, r *http.Request) {
+	var req HideRequest
+	if err := decode(w, r, &req); err != nil {
+		fail(w, err)
+		return
+	}
+	if strings.TrimSpace(req.Key) == "" {
+		fail(w, badRequest("no key"))
+		return
+	}
+	hide := strings.HasSuffix(r.URL.Path, "/hide")
+	var h keys.HiddenKey
+	var err error
+	if hide {
+		h, err = s.m.Hide(req.Key)
+	} else {
+		h, err = s.m.Unhide(req.Key)
+	}
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if hide {
+		s.log.Info("key hidden", "key", h.Label, "fingerprint", h.Fingerprint)
+	} else {
+		s.log.Info("key shown again", "key", h.Label, "fingerprint", h.Fingerprint)
+	}
+	api.WriteJSON(w, http.StatusOK, h)
 }
 
 // RemoveResponse is the 409 body of a first DELETE /v1/keys/{ref}: what

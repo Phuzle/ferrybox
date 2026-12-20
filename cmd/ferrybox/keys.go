@@ -36,6 +36,8 @@ var keysCommands = []command{
 	{"rm", "remove keys from ferrybox (asks first)", keysRemove},
 	{"install", "add a key to a server's authorized_keys over ssh", keysInstall},
 	{"uninstall", "remove a key from a server's authorized_keys over ssh", keysUninstall},
+	{"hide", "hide keys from lists (they still work)", keysHide},
+	{"unhide", "show hidden keys in lists again", keysUnhide},
 }
 
 // Seams for tests: where prompts are read from, how passphrases are read
@@ -435,6 +437,7 @@ func keysList(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("keys ls", stderr)
 	asJSON := fs.Bool("json", false, "print JSON")
 	sshDir := fs.Bool("ssh", true, "also list keys found in ~/.ssh that are not imported")
+	all := fs.Bool("all", false, "also list hidden keys ("+prog+" keys hide)")
 	if code, ok := parse(fs, args); !ok {
 		return code
 	}
@@ -459,6 +462,10 @@ func keysList(args []string, stdout, stderr io.Writer) int {
 				outside = append(outside, f)
 			}
 		}
+		hiddenCount := 0
+		if !*all {
+			list, outside, hiddenCount = withoutHidden(list, outside)
+		}
 		if *asJSON {
 			if outside == nil {
 				outside = []keys.FoundKey{}
@@ -466,15 +473,29 @@ func keysList(args []string, stdout, stderr io.Writer) int {
 			if list == nil {
 				list = []keys.Key{}
 			}
-			return writeJSON(stdout, stderr, map[string]any{"keys": list, "ssh_dir": outside})
+			out := map[string]any{"keys": list, "ssh_dir": outside}
+			if *all {
+				hidden, err := m.HiddenKeys()
+				if err != nil {
+					return keysFail(stderr, "ls", err)
+				}
+				out["hidden"] = hidden
+			}
+			return writeJSON(stdout, stderr, out)
 		}
-		if len(list) == 0 {
+		if len(list) == 0 && hiddenCount > 0 {
+			fmt.Fprintln(stdout, "No keys to show.")
+		} else if len(list) == 0 {
 			fmt.Fprintln(stdout, `No keys in ferrybox yet. Make one with "`+prog+` keys new" or import one with "`+prog+` keys import".`)
 		} else {
 			tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
 			fmt.Fprintln(tw, "NAME\tTYPE\tFINGERPRINT\tWHERE\tCREATED\tHOSTS")
 			for _, k := range list {
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%d\n", k.Name, describeType(k), k.Fingerprint,
+				name := k.Name
+				if k.Hidden {
+					name += " (hidden)"
+				}
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%d\n", name, describeType(k), k.Fingerprint,
 					locationLabel(m, k), k.Created.Local().Format("2006-01-02"), len(k.Hosts))
 			}
 			tw.Flush()
@@ -495,9 +516,18 @@ func keysList(args []string, stdout, stderr io.Writer) int {
 				case f.Encrypted:
 					file += " (passphrase)"
 				}
+				if f.Hidden {
+					file += " (hidden)"
+				}
 				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", file, typ, f.Fingerprint, f.Comment)
 			}
 			tw.Flush()
+		}
+		if *all {
+			return listHiddenElsewhere(m, list, found, stdout, stderr)
+		}
+		if hiddenCount > 0 {
+			fmt.Fprintf(stdout, "\n%s hidden: %s keys ls -all shows them.\n", countKeys(hiddenCount), prog)
 		}
 		return exitOK
 	})
@@ -576,6 +606,9 @@ func keysShow(args []string, stdout, stderr io.Writer) int {
 			}
 		}
 		row("Hosts:", hosts)
+		if k.Hidden {
+			row("Hidden:", "yes, from lists only: it still works ("+prog+" keys unhide "+k.Name+")")
+		}
 		tw.Flush()
 		fmt.Fprintln(stdout)
 		fmt.Fprintln(stdout, k.PublicKey)

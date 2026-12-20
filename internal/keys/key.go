@@ -58,6 +58,21 @@ type Key struct {
 	Encrypted bool `json:"encrypted"`
 	// Hosts are the SSH hosts that use this key. Filled in by the SSH pillar.
 	Hosts []string `json:"hosts"`
+	// Hidden: the user hid it from lists (see HiddenKey). Filled in by the
+	// Manager when it lists keys; a Repo does not store it.
+	Hidden bool `json:"hidden"`
+}
+
+// HiddenKey is a key hidden from the dashboard's and the CLI's lists. It is
+// only about display: a hidden key still signs in the agent and stays on
+// its hosts. It is keyed by fingerprint, so any key can be hidden, also one
+// ferrybox does not hold (a file in ~/.ssh, an org-managed agent key).
+type HiddenKey struct {
+	Fingerprint string `json:"fingerprint"` // "SHA256:…"
+	// Label is what the key was called when it was hidden (its name or
+	// file), for listing hides whose key is not around.
+	Label    string    `json:"label"`
+	HiddenAt time.Time `json:"hidden_at"`
 }
 
 // RSA sizes: ferrybox refuses RSA keys under RSAMinBits and warns under
@@ -80,4 +95,5 @@ var (
 	ErrWeakKey          = errors.New("keys: key too weak")
 	ErrNotAKey          = errors.New("keys: not a key file we can read")
 	ErrInvalidName      = errors.New("keys: invalid name")
+	ErrNotHidden        = errors.New("keys: key is not hidden")
 )
