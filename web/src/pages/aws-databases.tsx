@@ -1655,7 +1655,8 @@ export function TunnelProfileDialog({
 }: {
   listing: string
   profiles: AWSProfile[]
-  db: AWSDatabase
+  // Only its id is used: a database AWS no longer lists still has one.
+  db: Pick<AWSDatabase, "id">
   f: Forward
   onClose: () => void
   onDone: () => void

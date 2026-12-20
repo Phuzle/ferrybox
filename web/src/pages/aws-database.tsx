@@ -126,6 +126,7 @@ export function AWSDatabasePage({ id }: { id: string }) {
             <TunnelActions
               key={kept.id}
               f={kept}
+              onRunAs={() => setRunAs(kept)}
               onSignIn={() =>
                 profile?.sso_session && setSignIn(profile.sso_session)
               }
@@ -141,6 +142,16 @@ export function AWSDatabasePage({ id }: { id: string }) {
         </Section>
         <HistorySection key={`h${kept.id}`} f={kept} />
         <LogSection key={`l${kept.id}`} f={kept} />
+        {runAs && (
+          <TunnelProfileDialog
+            listing={profileName}
+            profiles={profiles}
+            db={{ id }}
+            f={runAs}
+            onClose={() => setRunAs(undefined)}
+            onDone={() => setRunAs(undefined)}
+          />
+        )}
       </div>
     )
     if (profile?.needs_sign_in) {
@@ -442,7 +453,7 @@ function TunnelActions({
   onSignIn,
 }: {
   f: Forward
-  // Without it (the database is not listed) there is no Change profile.
+  // Change profile (Pick a profile when its profile is gone).
   onRunAs?: () => void
   onSignIn: () => void
 }) {
@@ -493,7 +504,7 @@ function TunnelActions({
       {onRunAs && (
         <Button size="sm" variant="outline" onClick={onRunAs}>
           <UserRoundCogIcon data-icon="inline-start" />
-          Change profile
+          {f.profileMissing ? "Pick a profile" : "Change profile"}
         </Button>
       )}
       <Button
