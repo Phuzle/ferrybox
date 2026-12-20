@@ -1,6 +1,8 @@
 // The daemon's HTTP API, as the dashboard uses it. Types mirror the Go
 // structs: api.Status, sshm.HostsResponse, web.SessionInfo.
 
+import type { UpdateInfo } from "@/lib/update"
+
 export type Status = {
   version: string
   commit: string
@@ -15,6 +17,8 @@ export type Status = {
   schema: Record<string, number>
   terminal: string
   hold_for: string
+  /** Newer releases and an upgrade waiting for a restart; absent on a development build. */
+  update?: UpdateInfo
 }
 
 export type HealthState = "up" | "slow" | "down" | "unknown"
@@ -86,6 +90,7 @@ export type NotificationKind =
   | "aws.session.expired"
   | "key.installed"
   | "key.install_failed"
+  | "ferrybox.update"
 
 export type Severity = "info" | "success" | "warning" | "error"
 

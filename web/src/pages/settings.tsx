@@ -75,6 +75,10 @@ const kindText: Record<
     title: "Key install failed",
     description: "Adding a key to a server did not work.",
   },
+  "ferrybox.update": {
+    title: "ferrybox updated",
+    description: "A new version is installed, ferrybox restarts into it, or the upgrade failed.",
+  },
 }
 
 const modeText: Record<NotifyMode, string> = {

@@ -48,6 +48,49 @@ type Service struct {
 	log   *slog.Logger
 	bg    context.Context // ends when the service stops
 	wg    *sync.WaitGroup
+	// pushes counts push API requests in flight, and lastPush is when the
+	// last one ended (Busy).
+	pushes   int
+	lastPush time.Time
+}
+
+// pushQuiet is how long after its last request a push counts as still
+// going: a backup is many requests (blobs, then the snapshot).
+const pushQuiet = 30 * time.Second
+
+// countPushes wraps the push API so Busy sees uploads in flight.
+func (s *Service) countPushes(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		s.pushes++
+		s.mu.Unlock()
+		defer func() {
+			s.mu.Lock()
+			s.pushes--
+			s.lastPush = time.Now()
+			s.mu.Unlock()
+		}()
+		h.ServeHTTP(w, r)
+	})
+}
+
+// Busy says a backup is being pushed (selfupdate.Busy).
+func (s *Service) Busy() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pushes > 0 || (!s.lastPush.IsZero() && time.Since(s.lastPush) < pushQuiet) {
+		return []string{"a backup upload"}
+	}
+	return nil
+}
+
+// Scrubbing says a scrub runs; it can take long, so a restart waits for it
+// only so long (selfupdate's Soft).
+func (s *Service) Scrubbing() []string {
+	if st := s.Store(); st != nil && st.ScrubProgress() != nil {
+		return []string{"a backup scrub"}
+	}
+	return nil
 }
 
 var (
@@ -106,7 +149,7 @@ func (s *Service) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 		return nil, fmt.Errorf("sync: push address %s: %w (set push_addr in %s)", addr, err, ws.ConfigPath())
 	}
 	srv := &http.Server{
-		Handler:           NewHandler(st, log),
+		Handler:           s.countPushes(NewHandler(st, log)),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    64 << 10,

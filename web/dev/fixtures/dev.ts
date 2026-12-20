@@ -14,6 +14,8 @@ const fixture: FixtureFn = (now) => {
       workspace: "/Users/you/ferrybox-dev",
       socket: "/Users/you/ferrybox-dev/ferrybox.sock",
       http_addr: "127.0.0.1:7419",
+      // A development build does not check for or install updates.
+      update: undefined,
     },
   } satisfies Fixture
 }

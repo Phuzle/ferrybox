@@ -87,6 +87,7 @@ const kinds: NotificationKind[] = [
   "aws.session.expired",
   "key.installed",
   "key.install_failed",
+  "ferrybox.update",
 ]
 
 const defaultMode: Record<NotificationKind, NotifyMode> = {
@@ -99,6 +100,7 @@ const defaultMode: Record<NotificationKind, NotifyMode> = {
   "aws.session.expired": "alert",
   "key.installed": "in-app",
   "key.install_failed": "alert",
+  "ferrybox.update": "alert",
 }
 
 export function prefs(overrides: Partial<Record<NotificationKind, NotifyMode>> = {}): NotifyPref[] {
@@ -119,6 +121,15 @@ export function status(now: number): Status {
     schema: { core: 3, keys: 2, sshm: 4, notify: 2, sync: 5 },
     terminal: "Terminal",
     hold_for: "12h0m0s",
+    update: {
+      current: "0.1.0-mock",
+      latest: "v0.2.0",
+      available: true,
+      install_method: "brew",
+      notes_url: "https://github.com/Phuzle/ferrybox/releases/tag/v0.2.0",
+      checked_at: iso(now - hour),
+      auto_restart: true,
+    },
   }
 }
 

@@ -111,7 +111,8 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 	fs.Usage = func() {
 		fmt.Fprintf(stderr, "Usage of %s setup:\n\n", prog)
 		fmt.Fprintf(stderr, "With no mode flag, setup installs and starts the background service (the same as --service-only);\n")
-		fmt.Fprintf(stderr, "the rest of the setup (address, HTTPS) is not built yet. Run it again after an upgrade to restart the daemon.\n\n")
+		fmt.Fprintf(stderr, "the rest of the setup (address, HTTPS) is not built yet. After brew upgrade the daemon restarts itself into\n")
+		fmt.Fprintf(stderr, "the new version once idle, so setup is only needed for the first install or when ferrybox asks for it.\n\n")
 		fs.PrintDefaults()
 	}
 	if code, ok := parse(fs, args); !ok {

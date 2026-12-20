@@ -80,6 +80,38 @@ type State = Fixture & {
   logins: Map<string, AWSLogin>
   clients: Set<Client>
   nextId: number
+  // The upgrade job (POST /v1/update/upgrade): brew's lines appear one by
+  // one, then the "daemon" restarts as v0.2.0.
+  upgradeJob?: { running: boolean; log: string; error?: string; started: string; ended?: string; installed?: string }
+}
+
+const brewLines = [
+  "$ brew update --quiet\n",
+  "Updated 1 tap (phuzle/tap).\n",
+  "$ brew upgrade phuzle/tap/ferrybox\n",
+  "==> Upgrading 1 outdated package:\nphuzle/tap/ferrybox 0.1.0 -> 0.2.0\n",
+  "==> Pouring ferrybox--0.2.0.arm64_sequoia.bottle.tar.gz\n",
+  "🍺  /opt/homebrew/Cellar/ferrybox/0.2.0: 9 files, 31.2MB\n",
+]
+
+function startUpgrade(s: State) {
+  const job = { running: true, log: "", started: new Date().toISOString() } as NonNullable<State["upgradeJob"]>
+  s.upgradeJob = job
+  const u = s.status.update!
+  u.upgrading = true
+  brewLines.forEach((line, i) =>
+    setTimeout(() => {
+      job.log += line
+      if (i < brewLines.length - 1) return
+      job.running = false
+      job.ended = new Date().toISOString()
+      job.installed = "0.2.0"
+      Object.assign(u, { upgrading: false, available: false, pending_restart: true, available_version: "0.2.0" })
+      setTimeout(() => {
+        s.status = { ...s.status, version: "0.2.0", update: { ...u, current: "0.2.0", pending_restart: false, available_version: undefined } }
+      }, 3000)
+    }, 700 * (i + 1))
+  )
 }
 
 const states = new Map<string, State>()
@@ -472,6 +504,35 @@ const routes: Route[] = [
     method: "GET",
     pattern: "/v1/status",
     handle: (c) => json(200, { ...c.s.status, uptime_seconds: c.s.status.uptime_seconds + Math.round((Date.now() - c.s.startedAt) / 1000) }),
+  },
+
+  // Updates (internal/selfupdate).
+  {
+    method: "GET",
+    pattern: "/v1/update",
+    handle: (c) => (c.s.status.update ? json(200, { update: c.s.status.update, job: c.s.upgradeJob }) : fail(409, "a development build does not update itself")),
+  },
+  {
+    method: "POST",
+    pattern: "/v1/update/check",
+    handle: (c) => {
+      const u = c.s.status.update
+      if (!u) return fail(409, "a development build does not update itself")
+      u.checked_at = new Date().toISOString()
+      return json(200, u)
+    },
+  },
+  {
+    method: "POST",
+    pattern: "/v1/update/upgrade",
+    handle: (c) => {
+      const u = c.s.status.update
+      if (!u) return fail(409, "a development build does not update itself")
+      if (u.install_method !== "brew") return fail(409, "this ferrybox was not installed with Homebrew, so it cannot upgrade itself")
+      if (c.s.upgradeJob?.running) return fail(409, "an upgrade is running already")
+      startUpgrade(c.s)
+      return json(202, { update: u, job: c.s.upgradeJob })
+    },
   },
 
   // Hosts (T-47).

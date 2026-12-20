@@ -12,6 +12,7 @@ const byPrefix: [string, string[]][] = [
   ["aws.", ["/v1/aws", "/v1/forwards"]],
   ["key.", ["/v1/keys", "/v1/key-jobs", "/v1/prompts"]],
   ["prompt.", ["/v1/prompts"]],
+  ["ferrybox.update", ["/v1/status", "/v1/update"]],
 ]
 
 export function invalidationsFor(kind: NotificationKind | string): string[] {

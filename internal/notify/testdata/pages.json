@@ -12,6 +12,7 @@
     { "kind": "key.installed", "link": "/keys", "want": "/keys" },
     { "kind": "key.install_failed", "link": "", "want": "/keys" },
     { "kind": "prompt.waiting", "link": "", "want": "/" },
+    { "kind": "ferrybox.update", "link": "", "want": "/" },
     { "kind": "something.new", "link": "", "want": "/" },
     { "kind": "host.down", "link": "/settings", "want": "/settings" },
     { "kind": "something.new", "link": "https://evil.example/", "want": "/" },

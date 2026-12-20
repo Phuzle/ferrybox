@@ -114,8 +114,21 @@ The formula installs `ferrybox`, the short name `fbx` next to it, and bash, zsh 
 > `ferrybox setup` installs ferrybox's own launchd agent (systemd user unit on Linux), and a second one from
 > `brew services` would run another copy of the daemon. `ferrybox setup --uninstall-service` removes it again.
 
-Release binaries are signed ad hoc until there is an Apple Developer ID, so after a `brew upgrade` macOS may ask again
-to allow ferrybox's Keychain items: choose **Always Allow**.
+### Upgrading
+
+`brew upgrade ferrybox` is enough: `ferrybox setup` is only for the first install, or when `ferrybox doctor` or
+`ferrybox status` asks for it. The running daemon notices the new version behind Homebrew's opt link and restarts into
+it once nothing it would cut off is running (an AWS sign-in waiting on the browser, a key install, a login check, a
+backup upload; a held password prompt or a backup scrub for at most 30 minutes). Saved forwards and tunnels go down for
+a moment and reconnect by themselves. A notification says when the new version is installed and when it runs.
+
+ferrybox also checks GitHub for a new release every 6 hours (an anonymous request that sends nothing about you) and
+shows **Upgrade available** in the dashboard's header. Its dialog, or `ferrybox upgrade`, runs `brew update` and
+`brew upgrade phuzle/tap/ferrybox` for you; `ferrybox upgrade --check` only checks. An open dashboard tab reloads
+itself once the new version answers.
+
+Release binaries are signed ad hoc until there is an Apple Developer ID, so after an upgrade macOS may ask again to
+allow ferrybox's Keychain items: choose **Always Allow**.
 
 ### Downloads
 
@@ -133,6 +146,9 @@ quarantine flag, and Gatekeeper refuses to run it; clear the flag once with
 `xattr -d com.apple.quarantine ./ferrybox` (Homebrew installs and `curl` downloads don't get the flag). Because an ad
 hoc signature changes with every build, macOS may ask again to allow ferrybox's Keychain items after an upgrade:
 choose **Always Allow**.
+
+A downloaded binary does not upgrade itself: the dashboard and `ferrybox upgrade` link the new release. Replace the
+binary, then run `ferrybox setup` to restart the service on it.
 
 A container image (`ghcr.io/phuzle/ferrybox`) comes later.
 

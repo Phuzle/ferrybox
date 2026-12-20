@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -133,4 +134,16 @@ func (hc *HealthChecker) serveKnownHosts(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	api.WriteJSON(w, http.StatusOK, resp)
+}
+
+// Busy lists the login checks running now (selfupdate.Busy).
+func (hc *HealthChecker) Busy() []string {
+	hc.mu.Lock()
+	defer hc.mu.Unlock()
+	var out []string
+	for name := range hc.checking {
+		out = append(out, "login check of "+name)
+	}
+	slices.Sort(out)
+	return out
 }

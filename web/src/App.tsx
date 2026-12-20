@@ -1,7 +1,9 @@
 import * as React from "react"
 import {
+  ArrowUpCircleIcon,
   BellIcon,
   CheckCheckIcon,
+  CloudDownloadIcon,
   LockIcon,
   MoonIcon,
   PanelLeftIcon,
@@ -18,6 +20,7 @@ import { CommandHint, InFlight, refreshPage, RefreshButton } from "@/components/
 import { NotificationBell, notificationTitle } from "@/components/notification-bell"
 import { Breadcrumbs, crumbsFor } from "@/components/page-breadcrumbs"
 import { useTheme } from "@/components/theme-provider"
+import { UpgradeButton, UpgradeDialog, useReloadOnUpdate } from "@/components/upgrade-dialog"
 import { Button } from "@/components/ui/button"
 import {
   Empty,
@@ -57,6 +60,7 @@ import { NotificationsProvider, useNotifications } from "@/lib/notifications"
 import { queryCache } from "@/lib/query"
 import { changeInvalidations, invalidationsFor } from "@/lib/query-events"
 import { navigate, usePath, useSearch } from "@/lib/router"
+import { statusUpdate, updateApi, updateKeys, v, type UpdateInfo } from "@/lib/update"
 import { useQuery } from "@/lib/use-query"
 import { HomePage, visible } from "@/pages/home"
 import { HostPage } from "@/pages/host"
@@ -216,7 +220,15 @@ function Dashboard({
   const search = useSearch()
   const route = routeFor(path)
   const page = route?.page
-  const status = useQuery<Status>("/v1/status", { pollMs: 30_000 })
+  // The status is polled faster while an upgrade runs or waits to restart,
+  // so the page reloads soon after the new version answers.
+  const [upgradeOpen, setUpgradeOpen] = React.useState(false)
+  const [fastStatus, setFastStatus] = React.useState(false)
+  const status = useQuery<Status>("/v1/status", { pollMs: fastStatus ? 5_000 : 30_000 })
+  const update = statusUpdate(status.data)
+  const waiting = !!(update?.upgrading || update?.pending_restart)
+  if (waiting !== fastStatus) setFastStatus(waiting)
+  useReloadOnUpdate(status.data?.version)
   const hosts = useQuery<HostsResponse>(hostsKeys.list, { pollMs: 15_000 })
   const aws = useQuery<AWSStatus>("/v1/aws/status", { pollMs: 60_000 })
   const prompts = useQuery<{ prompts: Prompt[] }>("/v1/prompts", { pollMs: 10_000 })
@@ -263,7 +275,10 @@ function Dashboard({
         onOpenChange={setCommandOpen}
         onOpenNotifications={() => setBellOpen(true)}
         onSignOut={onSignOut}
+        update={update}
+        onOpenUpgrade={() => setUpgradeOpen(true)}
       />
+      <UpgradeDialog open={upgradeOpen} onOpenChange={setUpgradeOpen} />
       <AppSidebar
         current={page?.path ?? ""}
         badges={badges}
@@ -281,6 +296,7 @@ function Dashboard({
             <Breadcrumbs crumbs={crumbs} />
           </div>
           <div className="flex items-center gap-1">
+            <UpgradeButton update={update} onOpen={() => setUpgradeOpen(true)} />
             <CommandHint onOpen={() => setCommandOpen(true)} />
             <InFlight />
             <RefreshButton />
@@ -343,11 +359,15 @@ function ShellCommandBox({
   onOpenChange,
   onOpenNotifications,
   onSignOut,
+  update,
+  onOpenUpgrade,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   onOpenNotifications: () => void
   onSignOut: () => void
+  update: UpdateInfo | undefined
+  onOpenUpgrade: () => void
 }) {
   const { toggleSidebar } = useSidebar()
   const { theme, setTheme } = useTheme()
@@ -373,10 +393,38 @@ function ShellCommandBox({
         run: () => setTheme(dark ? "light" : "dark"),
       },
       { id: "act:lock", group: "Actions", label: "Lock dashboard", icon: LockIcon, keywords: ["sign out", "log out", "sign off"], run: onSignOut },
+      // A development build has no update status and does not update itself.
+      ...(update
+        ? [
+            { id: "act:check-update", group: "Actions", label: "Check for updates", icon: CloudDownloadIcon, keywords: ["upgrade", "version", "release"], run: () => void checkForUpdates() },
+            {
+              id: "act:upgrade",
+              group: "Actions",
+              label: update.available ? `Upgrade ferrybox to ${v(update.latest)}` : "Upgrade ferrybox",
+              icon: ArrowUpCircleIcon,
+              keywords: ["update", "brew", "version", "release"],
+              run: onOpenUpgrade,
+            },
+          ]
+        : []),
     ],
-    [dark, onOpenNotifications, onSignOut, readAll, setTheme, toggleSidebar, unread]
+    [dark, onOpenNotifications, onOpenUpgrade, onSignOut, readAll, setTheme, toggleSidebar, unread, update]
   )
   return <CommandBox open={open} onOpenChange={onOpenChange} actions={actions} />
+}
+
+// checkForUpdates asks GitHub now (through the daemon), with a toast.
+export function checkForUpdates() {
+  return runAction(updateApi.check, {
+    success: (u) =>
+      u.error
+        ? { title: "Could not check for updates", description: u.error }
+        : u.available
+          ? { title: `ferrybox ${v(u.latest)} is available`, description: `This is ${v(u.current)}.` }
+          : `ferrybox ${v(u.current)} is up to date`,
+    error: "Could not check for updates",
+    invalidate: [updateKeys.status, updateKeys.update],
+  })
 }
 
 export default App

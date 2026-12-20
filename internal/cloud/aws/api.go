@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -426,4 +427,20 @@ func (w *Watcher) handleAccounts(rw http.ResponseWriter, r *http.Request) {
 	default:
 		api.WriteJSON(rw, http.StatusOK, out)
 	}
+}
+
+// Busy lists the AWS SSO sign-ins started from the API that are still
+// running (waiting on the browser): a daemon restart would end them
+// (selfupdate.Busy).
+func (w *Watcher) Busy() []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var out []string
+	for name, l := range w.logins {
+		if l != nil && l.Running {
+			out = append(out, "AWS sign-in for "+name)
+		}
+	}
+	slices.Sort(out)
+	return out
 }

@@ -147,6 +147,9 @@ brews:
       The dashboard is at http://127.0.0.1:7319.
       Use `ferrybox setup`, not `brew services`: ferrybox installs its own
       service (launchd or systemd), and `brew services` would run a second copy.
+      Upgrades: `brew upgrade ferrybox` is enough. The daemon restarts itself into
+      the new version once it is idle; `ferrybox setup` is only needed for the
+      first install, or if ferrybox asks for it.
       Release binaries are signed ad hoc (no Apple Developer ID yet), so macOS may
       ask again to allow access to ferrybox's Keychain items after an upgrade.
     test: |
