@@ -101,6 +101,7 @@ var compSubs = map[string][]command{
 	"aws sso": {
 		{"ls", "list SSO sessions", nil},
 		{"add", "add an SSO session", nil},
+		{"delete", "delete an SSO session and its profiles", nil},
 	},
 	"aws db": {
 		{"ls", "list a profile's RDS and Aurora databases", nil},
@@ -150,6 +151,7 @@ var compArgs = map[string][]string{
 	"aws profiles show": {"profiles"},
 	"aws login":         {"sessions"},
 	"aws accounts":      {"sessions"},
+	"aws sso delete":    {"sessions"},
 	"aws status":        {"profiles"},
 	"aws default":       {"profiles"},
 	"aws db ls":         {"profiles"},

@@ -17,13 +17,15 @@ import (
 
 var awsCommands = []command{
 	{"profiles", "list, show and add AWS profiles: yours and ferrybox's", awsProfiles},
-	{"sso", "list and add SSO sessions ([sso-session] blocks)", awsSSO},
+	{"sso", "list, add and delete SSO sessions ([sso-session] blocks)", awsSSO},
 	{"login", "sign in to an SSO session (aws sso login; opens the browser)", awsLogin},
 	{"accounts", "list the accounts and roles an SSO session can reach", awsAccounts},
 	{"db", "RDS databases: list, tunnel through SSM, IAM token", awsDB},
 	{"status", "who each profile is, and when its sign-in expires", awsStatus},
 	{"env", "print the line that sets AWS_PROFILE in new shells", awsEnv},
 	{"default", "show or set the default profile and the sign-in alert time", awsDefault},
+	{"history", "list the changes ferrybox made to ~/.aws/config", awsHistory},
+	{"revert", "undo one of those changes (its backup is written back)", awsRevert},
 	{"tools", "check aws, session-manager-plugin and kubectl; offer to install the missing ones", awsTools},
 }
 

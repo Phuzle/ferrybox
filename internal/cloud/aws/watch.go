@@ -27,6 +27,13 @@ type Watcher struct {
 	OnChange func(*Config)
 	// AWSPath is the aws binary the API runs; empty means "aws" on $PATH.
 	AWSPath string
+	// Tunnels, if set, are the SSM forwards: deleting an SSO session
+	// switches off those of its profiles, and reverting it switches them
+	// back on.
+	Tunnels Tunnels
+	// OnProfilesRemoved, if set, hears which profiles a delete removed
+	// (the database cache forgets them).
+	OnProfilesRemoved func(profiles []string)
 
 	mu      sync.Mutex
 	cfg     *Config

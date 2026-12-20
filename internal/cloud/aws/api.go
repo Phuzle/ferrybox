@@ -54,6 +54,8 @@ type EditResult struct {
 	Diff    string `json:"diff"`
 	Applied bool   `json:"applied"`
 	Backup  string `json:"backup,omitempty"`
+	// History is the id of the change's history entry, once applied.
+	History string `json:"history,omitempty"`
 }
 
 // loginState is one `aws sso login` the daemon runs (logins.go has the
@@ -109,6 +111,11 @@ func (w *Watcher) Routes() []api.Route {
 		{Pattern: "POST /v1/aws/sso/{name}/logout", Handler: http.HandlerFunc(w.handleLogout)},
 		{Pattern: "GET /v1/aws/sso/{name}/accounts", Handler: http.HandlerFunc(w.handleAccounts)},
 		{Pattern: "POST /v1/aws/profiles", Handler: http.HandlerFunc(w.handleAddProfiles)},
+		{Pattern: "GET /v1/aws/sso/{name}/delete", Handler: http.HandlerFunc(w.handleDeletePreview)},
+		{Pattern: "DELETE /v1/aws/sso/{name}", Handler: http.HandlerFunc(w.handleDelete)},
+		{Pattern: "GET /v1/aws/config/history", Handler: http.HandlerFunc(w.handleHistory)},
+		{Pattern: "GET /v1/aws/config/history/{id}/revert", Handler: http.HandlerFunc(w.handleRevertPreview)},
+		{Pattern: "POST /v1/aws/config/history/{id}/revert", Handler: http.HandlerFunc(w.handleRevert)},
 	}
 }
 
@@ -207,7 +214,7 @@ type editRequest struct {
 	Diff  string `json:"diff"`
 }
 
-func (w *Watcher) edit(rw http.ResponseWriter, req editRequest, change func(*Config, *File) error) {
+func (w *Watcher) edit(rw http.ResponseWriter, req editRequest, action string, change func(*Config, *File) error) {
 	w.editMu.Lock()
 	defer w.editMu.Unlock()
 	c, err := Load(w.Paths)
@@ -233,7 +240,7 @@ func (w *Watcher) edit(rw http.ResponseWriter, req editRequest, change func(*Con
 		api.WriteJSON(rw, http.StatusConflict, map[string]any{"error": "the change is no longer the one shown; look again", "result": res})
 		return
 	}
-	backup, err := c.Save(f, time.Now())
+	saved, err := c.SaveChange(f, time.Now(), Change{Action: action})
 	if errors.Is(err, ErrChanged) {
 		apiErr(rw, http.StatusConflict, err)
 		return
@@ -242,7 +249,11 @@ func (w *Watcher) edit(rw http.ResponseWriter, req editRequest, change func(*Con
 		apiErr(rw, http.StatusInternalServerError, err)
 		return
 	}
-	res.Applied, res.Backup = true, backup
+	w.historyWarn(saved)
+	res.Applied, res.Backup = true, saved.Backup
+	if saved.Entry != nil {
+		res.History = saved.Entry.ID
+	}
 	// The next request (the dashboard signs in to the session it just
 	// added) must see the change, not the copy from before it.
 	w.reload()
@@ -267,7 +278,13 @@ func (w *Watcher) handleAddSession(rw http.ResponseWriter, r *http.Request) {
 	if !decode(rw, r, &req) {
 		return
 	}
-	w.edit(rw, req.editRequest, func(_ *Config, f *File) error { return f.SetSSOSession(req.Session) })
+	action := "sso.add"
+	if c, err := w.Config(); err == nil && c != nil {
+		if _, ok := c.SSOSession(req.Session.Name); ok {
+			action = "sso.edit"
+		}
+	}
+	w.edit(rw, req.editRequest, action, func(_ *Config, f *File) error { return f.SetSSOSession(req.Session) })
 }
 
 func (w *Watcher) handleAddProfiles(rw http.ResponseWriter, r *http.Request) {
@@ -285,7 +302,7 @@ func (w *Watcher) handleAddProfiles(rw http.ResponseWriter, r *http.Request) {
 		apiErr(rw, http.StatusBadRequest, errors.New("no profiles"))
 		return
 	}
-	w.edit(rw, req.editRequest, func(c *Config, f *File) error {
+	w.edit(rw, req.editRequest, "profiles.add", func(c *Config, f *File) error {
 		if err := c.CheckRoleProfiles(req.Profiles, req.Repoint); err != nil {
 			return err
 		}
@@ -401,6 +418,18 @@ func (w *Watcher) handleLogout(rw http.ResponseWriter, r *http.Request) {
 		apiErr(rw, http.StatusConflict, errors.New("a sign-in for this session is running; wait for it to end"))
 		return
 	}
+	removed, err := w.signOut(c, name)
+	if err != nil {
+		apiErr(rw, http.StatusInternalServerError, err)
+		return
+	}
+	w.accounts.forget(name)
+	api.WriteJSON(rw, http.StatusOK, map[string]any{"signed_out": true, "removed": removed})
+}
+
+// signOut removes SSO session name's cached token and the cached role
+// credentials of its profiles in c, and says how many files went.
+func (w *Watcher) signOut(c *Config, name string) (int, error) {
 	files := []string{w.Paths.TokenPath(name)}
 	for _, p := range c.Profiles() {
 		if p.SSOSession != name {
@@ -416,12 +445,10 @@ func (w *Watcher) handleLogout(rw http.ResponseWriter, r *http.Request) {
 		case err == nil:
 			removed++
 		case !errors.Is(err, fs.ErrNotExist):
-			apiErr(rw, http.StatusInternalServerError, fmt.Errorf("sign out of %s: %w", name, err))
-			return
+			return removed, fmt.Errorf("sign out of %s: %w", name, err)
 		}
 	}
-	w.accounts.forget(name)
-	api.WriteJSON(rw, http.StatusOK, map[string]any{"signed_out": true, "removed": removed})
+	return removed, nil
 }
 
 func (w *Watcher) handleLoginState(rw http.ResponseWriter, r *http.Request) {

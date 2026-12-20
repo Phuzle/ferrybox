@@ -69,11 +69,19 @@ func awsEdit(name string, yes bool, stdout, stderr io.Writer, change func(*aws.C
 		fmt.Fprintln(stderr, "Nothing written.")
 		return exitOK
 	}
-	backup, err := c.Save(f, awsNow())
+	action := strings.ReplaceAll(name, " ", ".")
+	if ch := aws.SemanticDiff(c.Config, f); name == "sso add" && len(ch) == 1 && ch[0].Change == aws.Changed {
+		action = "sso.edit"
+	}
+	saved, err := c.SaveChange(f, awsNow(), aws.Change{Action: action})
 	if err != nil {
 		fmt.Fprintf(stderr, prog+" aws %s: %v\n", name, err)
 		return exitError
 	}
+	if saved.HistoryErr != nil {
+		fmt.Fprintf(stderr, "warning: not added to the history: %v\n", saved.HistoryErr)
+	}
+	backup := saved.Backup
 	if backup != "" {
 		fmt.Fprintf(stdout, "Saved %s (the old one is in %s).\n", f.Path, backup)
 	} else {
@@ -89,8 +97,10 @@ func awsSSO(args []string, stdout, stderr io.Writer) int {
 			return awsSSOList(args[1:], stdout, stderr)
 		case "add":
 			return awsSSOAdd(args[1:], stdout, stderr)
+		case "delete", "rm":
+			return awsSSODelete(args[1:], stdout, stderr)
 		case "help", "-h", "-help", "--help":
-			fmt.Fprintln(stdout, "Usage: "+prog+" aws sso [ls [-json] | add -name n -start-url u -region r [-scopes a,b] [-y]]")
+			fmt.Fprintln(stdout, "Usage: "+prog+" aws sso [ls [-json] | add -name n -start-url u -region r [-scopes a,b] [-y] | delete [-y] name]")
 			return exitOK
 		}
 		if !strings.HasPrefix(args[0], "-") {

@@ -178,8 +178,60 @@ func readFile(path string) ([]byte, error) {
 // to a temp file (0600) and renames it into place. A symlinked file is
 // written where the link points, so the link stays. Other ferrybox
 // processes wait for a lock while it checks and writes. On success c is
-// read again.
+// read again. The change goes in the history (an "edit" summarised from
+// what changed); SaveChange says more about it.
 func (c *Config) Save(f *File, now time.Time) (backup string, err error) {
+	s, err := c.SaveChange(f, now, Change{})
+	return s.Backup, err
+}
+
+// Saved is what SaveChange did: the backup and the history entry (nil if it
+// could not be written: the file is saved all the same; HistoryErr says
+// why).
+type Saved struct {
+	Backup     string
+	Entry      *HistoryEntry
+	HistoryErr error
+}
+
+// SaveChange is Save, with ch for the history entry.
+func (c *Config) SaveChange(f *File, now time.Time, ch Change) (Saved, error) {
+	var out Saved
+	backup, err := c.save(f, now, func(before []byte, backup string) {
+		out.Entry, out.HistoryErr = c.record(f, before, backup, now, ch)
+	})
+	out.Backup = backup
+	return out, err
+}
+
+// record writes the history entry of a save that just replaced before with
+// f (the lock is held).
+func (c *Config) record(f *File, before []byte, backup string, now time.Time, ch Change) (*HistoryEntry, error) {
+	old := Parse(f.Path, f.Kind, before)
+	changes := SemanticDiff(old, f)
+	e := &HistoryEntry{
+		Time: now.UTC(), File: f.Path, FileKind: HistoryKind,
+		Action: ch.Action, Summary: ch.Summary,
+		Backup: backup, Before: hashOf(before), After: hashOf(f.Bytes()),
+		Tunnels: ch.Tunnels, RemovedProfiles: ch.RemovedProfiles, SignedOut: ch.SignedOut,
+		RevertOf: ch.RevertOf, Changes: changes,
+	}
+	if f.Kind == CredentialsKind {
+		e.FileKind = "aws-credentials"
+	}
+	if e.Action == "" {
+		e.Action = "edit"
+	}
+	if e.Summary == "" {
+		e.Summary = Summarize(changes)
+	}
+	if err := c.Paths.recordHistory(e, now); err != nil {
+		return nil, err
+	}
+	return e, nil
+}
+
+func (c *Config) save(f *File, now time.Time, done func(before []byte, backup string)) (backup string, err error) {
 	var was *File
 	switch f.Path {
 	case c.Config.Path:
@@ -220,6 +272,9 @@ func (c *Config) Save(f *File, now time.Time) (backup string, err error) {
 	}
 	if err := writeAtomic(real, f.Bytes(), 0o600); err != nil {
 		return backup, err
+	}
+	if done != nil {
+		done(data, backup)
 	}
 	n, err := Load(c.Paths)
 	if err != nil {

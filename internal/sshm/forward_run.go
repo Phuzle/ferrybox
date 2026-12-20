@@ -56,6 +56,10 @@ type ForwardStatus struct {
 	// command that installs it, in StateNeedsTool.
 	NeedsTool string `json:"needsTool,omitempty"`
 	Install   string `json:"install,omitempty"`
+	// ProfileMissing: an SSM forward whose AWS profile is no longer in the
+	// AWS config (its SSO session was deleted). It cannot be switched on
+	// until it is given another profile.
+	ProfileMissing bool `json:"profileMissing,omitempty"`
 }
 
 // Forwards is the daemon service that runs every enabled saved forward as a
@@ -102,6 +106,9 @@ type Forwards struct {
 	// forward waits in StateNeedsTool without running aws. nil skips the
 	// check (aws then says so itself, which is treated the same).
 	SSMPluginPath func() string
+	// AWSProfileExists, if set, says whether an AWS profile is in the AWS
+	// config (ForwardStatus.ProfileMissing).
+	AWSProfileExists func(profile string) bool
 	// Askpass, when set, sends ssh's questions (a password, a new host key)
 	// to the user instead of failing them: ssh runs without BatchMode and
 	// with Askpass.Env.
@@ -297,13 +304,18 @@ func (s *Forwards) Status(ctx context.Context) ([]ForwardStatus, error) {
 		return nil, err
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	out := make([]ForwardStatus, len(saved))
 	for i, f := range saved {
 		out[i] = ForwardStatus{Forward: f, State: StateOff}
 		if r := s.runners[f.ID]; r != nil && f.Enabled {
 			out[i] = r.status()
 			out[i].Forward = f
+		}
+	}
+	s.mu.Unlock()
+	if s.AWSProfileExists != nil {
+		for i := range out {
+			out[i].ProfileMissing = out[i].Via == ViaSSM && !s.AWSProfileExists(out[i].Host)
 		}
 	}
 	return out, nil

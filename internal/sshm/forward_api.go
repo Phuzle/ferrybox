@@ -318,6 +318,12 @@ func (s *Forwards) handleSwitch(w http.ResponseWriter, r *http.Request, on bool)
 	if !ok {
 		return
 	}
+	if on && s.AWSProfileExists != nil {
+		if f, err := st.Get(r.Context(), id); err == nil && f.Via == ViaSSM && !s.AWSProfileExists(f.Host) {
+			apiError(w, http.StatusConflict, fmt.Errorf("AWS profile %s is no longer in the AWS config: pick another profile for this tunnel first", f.Host))
+			return
+		}
+	}
 	if on && api.ViaHTTP(r.Context()) {
 		f, err := st.Get(r.Context(), id)
 		if err == nil {

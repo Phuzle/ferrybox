@@ -40,11 +40,22 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	forwards := &sshm.Forwards{Askpass: askpass, AWS: aws.AWSPath, AWSEnv: aws.ToolEnv,
 		SSMPluginPath: func() string { return aws.ToolPath(sshm.SSMPlugin) }}
 	awsSessions := &aws.Sessions{OnSignIn: forwards.AWSSignedIn}
-	awsConfig := &aws.Watcher{}
+	awsDatabases := &aws.Databases{}
+	// Deleting an SSO session switches off its tunnels, and the database
+	// cache forgets its profiles; a revert switches the tunnels back on.
+	awsConfig := &aws.Watcher{Tunnels: forwards, OnProfilesRemoved: awsDatabases.Forget}
+	forwards.AWSProfileExists = func(profile string) bool {
+		c, _ := awsConfig.Config()
+		if c == nil {
+			return true // not read yet: do not say it is missing
+		}
+		_, ok := c.Profile(profile)
+		return ok
+	}
 	health := &sshm.HealthChecker{Watcher: sshConfig}
 	opts := daemon.Options{Workspace: ws, HTTPAddr: *httpAddr, Version: version, Commit: commit,
 		Services: []daemon.Service{&keysagent.Service{}, &syncapi.Service{}, sshConfig, health,
-			askpass, forwards, awsConfig, awsSessions, &aws.Databases{}},
+			askpass, forwards, awsConfig, awsSessions, awsDatabases},
 		Dashboard: ui.App()}
 	opts.Services = append(opts.Services, &keysapi.Service{Askpass: askpass})
 	opts.Services = append(opts.Services, &sshm.HostEditor{})
