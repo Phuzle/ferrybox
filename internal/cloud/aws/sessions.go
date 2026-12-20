@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -46,6 +47,20 @@ type ProfileStatus struct {
 	SignInExpiresIn *int64    `json:"sign_in_expires_in,omitempty"`
 	RoleExpires     time.Time `json:"role_expires,omitzero"`
 	RoleExpiresIn   *int64    `json:"role_expires_in,omitempty"`
+}
+
+// configIdentity is the account and role p's config names: an SSO
+// profile's sso_account_id and sso_role_name, or the parts of role_arn.
+func configIdentity(p Profile) (account, role string) {
+	if p.AccountID != "" || p.RoleName != "" {
+		return p.AccountID, p.RoleName
+	}
+	// arn:aws:iam::123456789012:role/path/Name
+	parts := strings.SplitN(p.RoleARN, ":", 6)
+	if len(parts) == 6 && strings.HasPrefix(parts[5], "role/") {
+		return parts[4], parts[5][strings.LastIndex(parts[5], "/")+1:]
+	}
+	return "", ""
 }
 
 // Status is every profile's health, and the settings.
@@ -283,6 +298,8 @@ func (s *Sessions) status(ctx context.Context, only string, mode checkMode, ssoO
 	sem := make(chan struct{}, whoamiWorkers)
 	for i, p := range profiles {
 		out[i] = ProfileStatus{Profile: p.Name, Kind: p.Kind, SSOSession: p.SSOSession, Default: p.Name == set.DefaultProfile}
+		// Until a check answers, the account and role the config names.
+		out[i].Account, out[i].Role = configIdentity(p)
 		if p.Kind == KindOther || ValidProfileName(p.Name) != nil {
 			out[i].Error = "nothing to sign in with"
 			if p.Kind != KindOther {

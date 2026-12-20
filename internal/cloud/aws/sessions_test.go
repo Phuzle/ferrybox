@@ -533,3 +533,21 @@ func TestSessionsAPI(t *testing.T) {
 		t.Errorf("get settings: %d %s", code, body)
 	}
 }
+
+// Before a check answers, a profile's account and role come from its
+// config (the dashboard groups profiles by account with them).
+func TestConfigIdentity(t *testing.T) {
+	for _, c := range []struct {
+		p             Profile
+		account, role string
+	}{
+		{Profile{AccountID: "111111111111", RoleName: "ReadOnly"}, "111111111111", "ReadOnly"},
+		{Profile{RoleARN: "arn:aws:iam::222222222222:role/ops/Deploy"}, "222222222222", "Deploy"},
+		{Profile{RoleARN: "arn:aws:iam::222222222222:user/ci"}, "", ""},
+		{Profile{}, "", ""},
+	} {
+		if a, r := configIdentity(c.p); a != c.account || r != c.role {
+			t.Errorf("%+v: %q %q", c.p, a, r)
+		}
+	}
+}

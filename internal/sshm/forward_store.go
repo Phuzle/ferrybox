@@ -192,6 +192,27 @@ func (s *ForwardStore) SetEnabled(ctx context.Context, id int64, on bool) (Forwa
 	return s.Get(ctx, id)
 }
 
+// SetProfile changes the AWS profile an SSM forward runs as.
+func (s *ForwardStore) SetProfile(ctx context.Context, id int64, profile string) (Forward, error) {
+	if err := ValidAWSProfile(profile); err != nil {
+		return Forward{}, err
+	}
+	f, err := s.Get(ctx, id)
+	if err != nil {
+		return f, err
+	}
+	if f.Via != ViaSSM {
+		return f, fmt.Errorf("forward %d: %w", id, errNotSSM)
+	}
+	if _, err := s.DB.ExecContext(ctx, `UPDATE ssh_forwards SET host = ? WHERE id = ?`, profile, id); err != nil {
+		return f, err
+	}
+	return s.Get(ctx, id)
+}
+
+// errNotSSM: only an SSM forward has an AWS profile to change.
+var errNotSSM = errors.New("not an SSM forward: only those have an AWS profile")
+
 // recordProc remembers a running ssh, by pid (its process group) and the
 // command line ps shows for it.
 func (s *ForwardStore) recordProc(ctx context.Context, pid int, id int64, command string) error {

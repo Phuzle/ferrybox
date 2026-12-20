@@ -83,6 +83,8 @@ type ForwardsResponse struct {
 //	DELETE /v1/forwards/{id}      stop and delete one
 //	POST   /v1/forwards/{id}/on   switch one on
 //	POST   /v1/forwards/{id}/off  switch one off
+//	POST   /v1/forwards/{id}/profile  run an SSM forward as another AWS
+//	                              profile ({"profile": "name"})
 func (s *Forwards) Routes() []api.Route {
 	route := func(pattern string, h http.HandlerFunc) api.Route {
 		return api.Route{Pattern: pattern, Handler: h}
@@ -93,6 +95,7 @@ func (s *Forwards) Routes() []api.Route {
 		route("DELETE /v1/forwards/{id}", s.handleRemove),
 		route("POST /v1/forwards/{id}/on", func(w http.ResponseWriter, r *http.Request) { s.handleSwitch(w, r, true) }),
 		route("POST /v1/forwards/{id}/off", func(w http.ResponseWriter, r *http.Request) { s.handleSwitch(w, r, false) }),
+		route("POST /v1/forwards/{id}/profile", s.handleProfile),
 	}
 }
 
@@ -322,6 +325,9 @@ func (s *Forwards) handleSwitch(w http.ResponseWriter, r *http.Request, on bool)
 			return
 		}
 	}
+	if on {
+		s.retry(id) // AWS refused it: switching it on tries again
+	}
 	if _, err := st.SetEnabled(r.Context(), id, on); err != nil {
 		code := http.StatusInternalServerError
 		if errors.Is(err, ErrForwardUnknown) {
@@ -340,4 +346,55 @@ func (s *Forwards) handleSwitch(w http.ResponseWriter, r *http.Request, on bool)
 		return
 	}
 	writeAPI(w, http.StatusOK, f)
+}
+
+// SetProfileRequest is the body of POST /v1/forwards/{id}/profile.
+type SetProfileRequest struct {
+	Profile string `json:"profile"`
+}
+
+// handleProfile changes the AWS profile of an SSM forward (e.g. after AWS
+// refused the one it had): it starts again as the new profile if it is on.
+func (s *Forwards) handleProfile(w http.ResponseWriter, r *http.Request) {
+	st, ok := s.storeOr503(w)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var req SetProfileRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
+		apiError(w, http.StatusBadRequest, err)
+		return
+	}
+	f, err := st.Get(r.Context(), id)
+	if err == nil && api.ViaHTTP(r.Context()) {
+		if derr := dashboardForward(f); derr != nil {
+			apiError(w, http.StatusForbidden, derr)
+			return
+		}
+	}
+	if err == nil {
+		_, err = st.SetProfile(r.Context(), id, req.Profile)
+	}
+	if err != nil {
+		code := http.StatusBadRequest
+		if errors.Is(err, ErrForwardUnknown) {
+			code = http.StatusNotFound
+		}
+		apiError(w, code, err)
+		return
+	}
+	if err := s.Reload(r.Context()); err != nil {
+		apiError(w, http.StatusInternalServerError, err)
+		return
+	}
+	out, err := s.statusOf(r, id)
+	if err != nil {
+		apiError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeAPI(w, http.StatusOK, out)
 }

@@ -47,12 +47,14 @@ func awsDB(args []string, stdout, stderr io.Writer) int {
 	usage := func(w io.Writer) {
 		fmt.Fprintln(w, "Usage: "+prog+" aws db ls [-json] [-region r] <profile>")
 		fmt.Fprintln(w, "       "+prog+" aws db tunnels [-json] [-region r] <profile> <db>")
-		fmt.Fprintln(w, "       "+prog+" aws db tunnel [-via i-…] [-port n] [-off] [-region r] <profile> <db>")
+		fmt.Fprintln(w, "       "+prog+" aws db tunnel [-via i-…] [-port n] [-aws-profile p] [-off] [-region r] <profile> <db>")
 		fmt.Fprintln(w, "       "+prog+" aws db token [-user u] [-copy] [-region r] <profile> <db>")
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "RDS and Aurora databases: list them, tunnel to one through an instance Session Manager")
 		fmt.Fprintln(w, "reaches (a forward, like "+prog+" forwards add -ssm), and make an IAM sign-in token, which")
-		fmt.Fprintln(w, "ferrybox never keeps.")
+		fmt.Fprintln(w, "ferrybox never keeps. A tunnel runs as <profile> unless -aws-profile names another (the")
+		fmt.Fprintln(w, "listing profile may be read-only): its role needs ssm:StartSession on the instance and on the")
+		fmt.Fprintln(w, "document AWS-StartPortForwardingSessionToRemoteHost.")
 	}
 	if len(args) == 0 {
 		usage(stderr)
@@ -215,9 +217,11 @@ func awsDBTunnels(args []string, stdout, stderr io.Writer) int {
 }
 
 func awsDBTunnel(args []string, stdout, stderr io.Writer) int {
+	use := "Usage: " + prog + " aws db tunnel [-via i-…] [-port n] [-aws-profile p] [-off] [-region r] <profile> <db>"
 	fs := newFlagSet("aws db tunnel", stderr)
 	via := fs.String("via", "", "the `instance` (i-…) to tunnel through (default: the only SSM-reachable one in the database's VPC)")
 	port := fs.Int("port", 0, "the local `port` (default: the database's)")
+	runAs := fs.String("aws-profile", "", "the AWS `profile` the tunnel runs as (default: <profile>); its role needs ssm:StartSession")
 	off := fs.Bool("off", false, "save it switched off")
 	region := fs.String("region", "", "the region (default: the profile's)")
 	fs.StringVar(&forwardsWorkspace, "workspace", "", "workspace `dir` (default $"+daemon.WorkspaceEnv+", else "+daemon.DefaultWorkspace+")")
@@ -226,13 +230,28 @@ func awsDBTunnel(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	if len(pos) != 2 || *port < 0 || *port > 65535 {
-		fmt.Fprintln(stderr, "Usage: "+prog+" aws db tunnel [-via i-…] [-port n] [-off] [-region r] <profile> <db>")
+		fmt.Fprintln(stderr, use)
 		return exitUsage
 	}
 	if *via != "" {
 		if err := sshm.ValidInstanceID(*via); err != nil {
 			fmt.Fprintf(stderr, prog+" aws db tunnel: %v\n", err)
 			return exitUsage
+		}
+	}
+	listing, tunnelAs := pos[0], pos[0]
+	if *runAs != "" {
+		if err := sshm.ValidAWSProfile(*runAs); err != nil {
+			fmt.Fprintf(stderr, prog+" aws db tunnel: -aws-profile: %v\n", err)
+			return exitUsage
+		}
+		tunnelAs = *runAs
+	}
+	cfg, cfgErr := loadAWS()
+	if cfgErr == nil && tunnelAs != listing {
+		if _, ok := cfg.Profile(tunnelAs); !ok {
+			fmt.Fprintf(stderr, prog+" aws db tunnel: no AWS profile %q (%s aws profiles lists them)\n", tunnelAs, prog)
+			return exitError
 		}
 	}
 	a, err := awsCLI()
@@ -242,9 +261,9 @@ func awsDBTunnel(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	d, ins, err := dbTunnelsFor(ctx, a, pos[0], *region, pos[1])
+	d, ins, err := dbTunnelsFor(ctx, a, listing, *region, pos[1])
 	if err != nil {
-		return dbFail(stderr, "tunnel", pos[0], err)
+		return dbFail(stderr, "tunnel", listing, err)
 	}
 	inst, err := aws.PickTunnel(d, ins, *via)
 	if err != nil {
@@ -269,27 +288,67 @@ func awsDBTunnel(args []string, stdout, stderr io.Writer) int {
 	if fwdRegion == "" {
 		fwdRegion = os.Getenv("AWS_REGION")
 	}
-	if c, err := loadAWS(); err == nil && fwdRegion != "" {
-		if p, ok := c.Profile(pos[0]); ok && p.Region != "" && p.Region != fwdRegion {
+	if cfgErr == nil && fwdRegion != "" {
+		if p, ok := cfg.Profile(tunnelAs); ok && p.Region != "" && p.Region != fwdRegion {
 			fmt.Fprintf(stderr, "%s is in %s, not %s (the profile's region): the tunnel runs in %s.\n", d.ID, fwdRegion, p.Region, fwdRegion)
 		}
 	}
-	req := sshm.AddForwardRequest{Host: pos[0], Kind: "L", Spec: spec, Off: *off, Via: sshm.ViaSSM, Instance: inst.ID, Region: fwdRegion}
-	return withForwards(stderr, "add", func(ctx context.Context, fc *forwardsClient) error {
-		if _, err := saveForward(ctx, fc, req, stdout, stderr); err != nil {
+	req := sshm.AddForwardRequest{Host: tunnelAs, Kind: "L", Spec: spec, Off: *off, Via: sshm.ViaSSM, Instance: inst.ID, Region: fwdRegion}
+	code = exitOK
+	if c := withForwards(stderr, "add", func(ctx context.Context, fc *forwardsClient) error {
+		var f sshm.Forward
+		// With -aws-profile, a tunnel to this database (on this port) run as
+		// another profile, e.g. one AWS refused, is run as this one instead.
+		var existing *sshm.ForwardStatus
+		if *runAs != "" {
+			var err error
+			if existing, err = findTunnel(ctx, fc, d, *port, tunnelAs); err != nil {
+				return err
+			}
+		}
+		var err error
+		if existing != nil {
+			if f, err = setForwardProfile(ctx, fc, existing.ID, tunnelAs, stdout); err != nil {
+				return err
+			}
+		} else if f, err = saveForward(ctx, fc, req, stdout, stderr); err != nil {
 			return err
 		}
-		local := strings.SplitN(spec, ":", 2)[0]
+		local := strconv.Itoa(f.BindPort)
 		name := inst.ID
 		if inst.Name != "" {
 			name += " (" + inst.Name + ")"
 		}
-		fmt.Fprintf(stdout, "Connect to localhost:%s for %s, through %s.\n", local, d.ID, name)
+		if existing != nil {
+			name = f.Instance
+		}
+		fmt.Fprintf(stdout, "Connect to localhost:%s for %s, through %s, as AWS profile %s.\n", local, d.ID, name, tunnelAs)
 		if d.IAMAuth {
-			fmt.Fprintf(stdout, "Password: an IAM token from %s aws db token %s %s\n", prog, pos[0], d.ID)
+			fmt.Fprintf(stdout, "Password: an IAM token from %s aws db token %s %s\n", prog, listing, d.ID)
+		}
+		if fc.offline == nil && f.Enabled {
+			code = reportTunnel(waitForward(ctx, fc.statuses, f.ID, tunnelWait), stdout, stderr)
 		}
 		return nil
-	})
+	}); c != exitOK {
+		return c
+	}
+	return code
+}
+
+// findTunnel returns the saved SSM forward to d (on local port, if not 0)
+// that runs as a profile other than profile, if any.
+func findTunnel(ctx context.Context, fc *forwardsClient, d aws.Database, port int, profile string) (*sshm.ForwardStatus, error) {
+	all, err := fc.statuses(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range all {
+		if f.Via == sshm.ViaSSM && f.TargetHost == d.Host && f.TargetPort == d.Port && (port == 0 || f.BindPort == port) && f.Host != profile {
+			return &f, nil
+		}
+	}
+	return nil, nil
 }
 
 func awsDBToken(args []string, stdout, stderr io.Writer) int {

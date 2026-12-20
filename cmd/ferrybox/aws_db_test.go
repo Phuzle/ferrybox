@@ -1,13 +1,16 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Phuzle/ferrybox/internal/cloud/aws"
+	"github.com/Phuzle/ferrybox/internal/sshm"
 )
 
 func TestAWSDB(t *testing.T) {
@@ -106,8 +109,89 @@ func TestAWSDB(t *testing.T) {
 		t.Errorf("bad -via: %d", code)
 	}
 
+	// -aws-profile: the tunnel runs as another profile than the one the
+	// database is listed with (e.g. a read-only one).
+	code, out, errOut = runCLI("aws", "db", "tunnel", "-workspace", ws, "-aws-profile", "ferry-ops", "-port", "25432", "-off", "dev", "orders-pg")
+	if code != exitOK || !strings.Contains(out, "Saved forward 4: ferry-ops -L 25432:orders-pg") || !strings.Contains(out, "as AWS profile ferry-ops") ||
+		!strings.Contains(out, "aws db token dev orders-pg") {
+		t.Errorf("tunnel -aws-profile: %d\n%s%s", code, out, errOut)
+	}
+	// Again with another profile: the same tunnel changes profile.
+	code, out, errOut = runCLI("aws", "db", "tunnel", "-workspace", ws, "-aws-profile", "dev", "-port", "25432", "dev", "orders-pg")
+	if code != exitOK || !strings.Contains(out, "Forward 4 now runs as AWS profile dev.") || strings.Contains(out, "Saved forward") {
+		t.Errorf("tunnel -aws-profile again: %d\n%s%s", code, out, errOut)
+	}
+	if _, out, _ := runCLI("forwards", "-workspace", ws, "ls"); !strings.Contains(out, "4   dev ") && !strings.Contains(out, "4  dev ") {
+		t.Errorf("forwards ls after the change:\n%s", out)
+	}
+	for _, bad := range [][]string{{"-aws-profile", "-x"}, {"-aws-profile", "a b"}} {
+		if code, _, _ := runCLI(append(append([]string{"aws", "db", "tunnel", "-workspace", ws}, bad...), "dev", "orders-pg")...); code != exitUsage {
+			t.Errorf("tunnel %v: %d", bad, code)
+		}
+	}
+	if code, _, errOut := runCLI("aws", "db", "tunnel", "-workspace", ws, "-aws-profile", "nope", "dev", "orders-pg"); code != exitError || !strings.Contains(errOut, `no AWS profile "nope"`) {
+		t.Errorf("tunnel -aws-profile nope: %d %q", code, errOut)
+	}
+	// fbx forwards profile does the same by id; only for SSM forwards.
+	if code, out, errOut := runCLI("forwards", "-workspace", ws, "profile", "4", "ferry-ops"); code != exitOK || !strings.Contains(out, "Forward 4 now runs as AWS profile ferry-ops.") {
+		t.Errorf("forwards profile: %d %q %q", code, out, errOut)
+	}
+	runCLI("forwards", "-workspace", ws, "add", "web", "-L", "18080:localhost:80", "-off")
+	if code, _, errOut := runCLI("forwards", "-workspace", ws, "profile", "5", "dev"); code != exitError || !strings.Contains(errOut, "not an SSM forward") {
+		t.Errorf("forwards profile of an ssh forward: %d %q", code, errOut)
+	}
+	if code, _, _ := runCLI("forwards", "-workspace", ws, "profile", "4", "-bad"); code != exitUsage {
+		t.Errorf("forwards profile -bad: %d", code)
+	}
+
 	os.WriteFile(rds, []byte("expired"), 0o600)
 	if code, _, errOut := runCLI("aws", "db", "ls", "dev"); code != exitError || !strings.Contains(errOut, "aws status dev") {
 		t.Errorf("expired: %d %q", code, errOut)
+	}
+}
+
+// The CLI waits for a new tunnel to connect or fail, and says in plain
+// words when AWS refused it.
+func TestWaitAndReportTunnel(t *testing.T) {
+	denied := "AWS did not allow profile ro (role ReadOnly in account 111111111111) to start this tunnel: it may not use ssm:StartSession on instance i-0123456789abcdef0. A tunnel needs ssm:StartSession on instance i-0123456789abcdef0 and on the document AWS-StartPortForwardingSessionToRemoteHost. Pick a profile whose role allows that."
+	states := []sshm.ForwardStatus{
+		{Forward: sshm.Forward{ID: 7}, State: sshm.StateStarting},
+		{Forward: sshm.Forward{ID: 7}, State: sshm.StateStarting},
+		{Forward: sshm.Forward{ID: 7, Host: "ro"}, State: sshm.StateNotAllowed, LastError: denied},
+	}
+	calls := 0
+	list := func(context.Context) ([]sshm.ForwardStatus, error) {
+		st := states[min(calls, len(states)-1)]
+		calls++
+		return []sshm.ForwardStatus{{Forward: sshm.Forward{ID: 3}, State: sshm.StateConnected}, st}, nil
+	}
+	got := waitForward(context.Background(), list, 7, 10*time.Second)
+	if got.State != sshm.StateNotAllowed || calls != 3 {
+		t.Fatalf("waited for %+v after %d calls", got, calls)
+	}
+	var out, errOut strings.Builder
+	if code := reportTunnel(got, &out, &errOut); code != exitError || !strings.Contains(errOut.String(), denied) ||
+		!strings.Contains(errOut.String(), "forwards profile 7 <aws-profile>") || !strings.Contains(errOut.String(), "does not retry") {
+		t.Errorf("not allowed: %d %q %q", code, out.String(), errOut.String())
+	}
+	// Still starting when the time is up.
+	calls = 0
+	states = states[:1]
+	if got := waitForward(context.Background(), list, 7, 300*time.Millisecond); got.State != sshm.StateStarting {
+		t.Errorf("timed out: %+v", got)
+	}
+	for _, c := range []struct {
+		st   sshm.ForwardStatus
+		code int
+		want string
+	}{
+		{sshm.ForwardStatus{State: sshm.StateConnected}, exitOK, "Connected."},
+		{sshm.ForwardStatus{Forward: sshm.Forward{Host: "dev"}, State: sshm.StateNeedsAWSSignIn}, exitOK, "aws sso login --profile dev"},
+		{sshm.ForwardStatus{State: sshm.StateRetrying, LastError: "TargetNotConnected"}, exitOK, "Not connected yet (retrying): TargetNotConnected. ferrybox keeps trying"},
+	} {
+		var out, errOut strings.Builder
+		if code := reportTunnel(c.st, &out, &errOut); code != c.code || !strings.Contains(out.String()+errOut.String(), c.want) {
+			t.Errorf("%s: %d %q %q", c.st.State, code, out.String(), errOut.String())
+		}
 	}
 }
