@@ -108,6 +108,7 @@ var compSubs = map[string][]command{
 		{"tunnels", "list a database's tunnels", nil},
 		{"tunnel", "save a tunnel to a database through SSM", nil},
 		{"token", "print an IAM sign-in token for a database", nil},
+		{"url", "print a database's connection URL through its tunnel", nil},
 	},
 }
 
@@ -158,6 +159,7 @@ var compArgs = map[string][]string{
 	"aws db tunnels":    {"profiles"},
 	"aws db tunnel":     {"profiles"},
 	"aws db token":      {"profiles"},
+	"aws db url":        {"profiles"},
 }
 
 // compFlagKinds are the kinds of flag values, by flag name; compFlagPaths

@@ -1,5 +1,6 @@
 import activity from "./activity"
 import confirm409 from "./confirm409"
+import connect from "./connect"
 import defaults from "./default"
 import denied from "./denied"
 import dev from "./dev"
@@ -29,4 +30,5 @@ export const fixtures: Record<string, FixtureFn> = {
   activity,
   update,
   ssodelete,
+  connect,
 }

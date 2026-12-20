@@ -120,8 +120,14 @@ func TestForwardsOnline(t *testing.T) {
 	if code, _, errOut := cli("on", "9"); code != exitError || !strings.Contains(errOut, "no such forward") {
 		t.Errorf("on 9: %d %q", code, errOut)
 	}
-	// Its log: ferrybox's lines and ssh's failures, oldest first.
-	code, out, errOut = cli("log", "1")
+	// Its log: ferrybox's lines and ssh's failures, oldest first. The
+	// stopped runner writes its last line just after `off` answers.
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		code, out, errOut = cli("log", "1")
+		if strings.Contains(out, "Stopped: switched off") || time.Now().After(deadline) {
+			break
+		}
+	}
 	if code != exitOK || !strings.Contains(out, "ferrybox  Starting -D 127.0.0.1:18181 through web") ||
 		!strings.Contains(out, "ferrybox  Could not connect: exit status 1") || !strings.Contains(out, "Stopped: switched off from the CLI") {
 		t.Errorf("log: %d %q %q", code, out, errOut)
@@ -129,20 +135,35 @@ func TestForwardsOnline(t *testing.T) {
 	if code, out, _ := cli("log", "-n", "1", "-json", "1"); code != exitOK || strings.Count(out, "\n") != 1 || !strings.Contains(out, `"stream":"ferrybox"`) {
 		t.Errorf("log -n 1 -json: %d %q", code, out)
 	}
-	// -f prints what comes after: here, the forward switched on again.
+	// -f prints what comes after: here, the forward switched on again, and
+	// ends by itself once it is switched off again (T-78), well before
+	// the follow's own timeout.
 	oldPoll, oldCtx := logPoll, logFollowContext
 	logPoll = 20 * time.Millisecond
 	logFollowContext = func() (context.Context, context.CancelFunc) {
-		return context.WithTimeout(context.Background(), time.Second)
+		return context.WithTimeout(context.Background(), 20*time.Second)
 	}
 	defer func() { logPoll, logFollowContext = oldPoll, oldCtx }()
+	sock := api.NewSocketClient(daemon.Workspace{Dir: ws}.SocketPath())
 	go func() {
 		time.Sleep(200 * time.Millisecond)
-		api.NewSocketClient(daemon.Workspace{Dir: ws}.SocketPath()).Do(context.Background(), "POST", "/v1/forwards/1/on", nil, nil)
+		sock.Do(context.Background(), "POST", "/v1/forwards/1/on", nil, nil)
+		time.Sleep(300 * time.Millisecond)
+		sock.Do(context.Background(), "POST", "/v1/forwards/1/off", nil, nil)
 	}()
+	start := time.Now()
 	code, out, errOut = cli("log", "1", "-f", "-n", "1")
-	if code != exitOK || !strings.Contains(out, "Stopped: switched off") || !strings.Contains(out, "Starting -D 127.0.0.1:18181") {
+	if code != exitOK || strings.Count(out, "Stopped: switched off") != 2 || !strings.Contains(out, "Starting -D 127.0.0.1:18181") ||
+		!strings.HasSuffix(out, "tunnel closed\n") || !strings.Contains(errOut, "Forward 1 is off: waiting") {
 		t.Errorf("log -f: %d %q %q", code, out, errOut)
+	}
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("log -f did not end when the forward was switched off (%s)", took)
+	}
+	// The log route says whether the forward is on.
+	var lr sshm.LogResponse
+	if err := sock.Do(context.Background(), "GET", "/v1/forwards/1/log?limit=1", nil, &lr); err != nil || lr.Enabled == nil || *lr.Enabled {
+		t.Errorf("log route enabled: %+v %v", lr, err)
 	}
 	for _, args := range [][]string{{"log"}, {"log", "x"}, {"log", "1", "2"}, {"log", "-n", "0", "1"}, {"log", "1", "-n", "9999"}} {
 		if code, _, _ := cli(args...); code != exitUsage {

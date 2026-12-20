@@ -4,7 +4,17 @@
 
 import { describe, expect, test } from "bun:test"
 
-import { mergeLog, ssmPluginInstall, toolInstall, type Forward, type LogLine, type TunnelLog } from "@/lib/aws-databases"
+import {
+  logStoppedAt,
+  mergeLog,
+  ssmPluginInstall,
+  toolInstall,
+  tunnelPollMs,
+  type Forward,
+  type HistoryEntry,
+  type LogLine,
+  type TunnelLog,
+} from "@/lib/aws-databases"
 import { matches, QueryCache } from "@/lib/query"
 import { changeInvalidations } from "@/lib/query-events"
 import { expectFor, TunnelWatch } from "@/lib/tunnel-watch"
@@ -27,6 +37,25 @@ describe("mergeLog", () => {
     const m = mergeLog(page(1, 2, 3), page(4, 5), 3)
     expect(m.lines.map((l) => l.id)).toEqual([3, 4, 5])
     expect(mergeLog(undefined, page(1, 2, 3, 4), 2).lines.map((l) => l.id)).toEqual([3, 4])
+  })
+})
+
+// A closed tunnel's log stops (T-78): no poll, and the end marker's time.
+describe("closed tunnel log", () => {
+  test("polled only while on", () => {
+    expect(tunnelPollMs(true)).toBe(15_000)
+    expect(tunnelPollMs(false)).toBeUndefined()
+  })
+
+  const stop = (sec: number): HistoryEntry => ({ id: sec, at: new Date(sec * 1000).toISOString(), event: "stopped", count: 1 })
+  test("closed at: the last line, or a later stop", () => {
+    const lines = page(1, 2, 3).lines
+    expect(logStoppedAt(true, lines, [stop(9)])).toBeUndefined()
+    expect(logStoppedAt(false, [], [stop(9)])).toBeUndefined()
+    expect(logStoppedAt(false, lines)).toBe(line(3).at)
+    expect(logStoppedAt(false, lines, [stop(9)])).toBe(stop(9).at)
+    // An older stop (the tunnel ran again after it) is not this one.
+    expect(logStoppedAt(false, lines, [stop(1)])).toBe(line(3).at)
   })
 })
 
