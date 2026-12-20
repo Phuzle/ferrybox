@@ -108,6 +108,10 @@ var compSubs = map[string][]command{
 		{"restore", "put them back into the file", nil},
 		{"forget", "delete a profile's keys from the Keychain", nil},
 	},
+	"aws eks": {
+		{"ls", "list a profile's EKS clusters", nil},
+		{"add", "add a cluster to the kubeconfig", nil},
+	},
 	"aws db": {
 		{"ls", "list a profile's RDS and Aurora databases", nil},
 		{"tunnels", "list a database's tunnels", nil},
@@ -169,6 +173,8 @@ var compArgs = map[string][]string{
 	"aws db tunnel":     {"profiles"},
 	"aws db token":      {"profiles"},
 	"aws db url":        {"profiles"},
+	"aws eks ls":        {"profiles"},
+	"aws eks add":       {"profiles"},
 }
 
 // compFlagKinds are the kinds of flag values, by flag name; compFlagPaths
@@ -212,6 +218,7 @@ func compGroups() map[string][]command {
 		"tenants":    tenantsCommands,
 		"snapshots":  snapshotsCommands,
 		"aws":        awsCommands,
+		"kube":       kubeCommands,
 	}
 }
 

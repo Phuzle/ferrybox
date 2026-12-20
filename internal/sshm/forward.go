@@ -36,9 +36,14 @@ type Forward struct {
 	Via      string `json:"via,omitempty"`
 	Instance string `json:"instance,omitempty"`
 	// Region is the AWS region of an SSM forward; "" is the profile's.
-	Region  string `json:"region,omitempty"`
-	Enabled bool   `json:"enabled"`
-	Created string `json:"created"`
+	Region string `json:"region,omitempty"`
+	// Namespace and Resource are a kubectl forward's (ViaKubectl): Host
+	// is then the kubeconfig context and Resource svc/<name> or
+	// pod/<name>, in Namespace ("" = the context's).
+	Namespace string `json:"namespace,omitempty"`
+	Resource  string `json:"resource,omitempty"`
+	Enabled   bool   `json:"enabled"`
+	Created   string `json:"created"`
 }
 
 // Exposed reports whether the forward listens where other machines can
@@ -70,6 +75,10 @@ func (f Forward) Spec() string {
 		b.WriteByte(':')
 	}
 	b.WriteString(strconv.Itoa(f.BindPort))
+	if f.Via == ViaKubectl {
+		fmt.Fprintf(&b, ":%d", f.TargetPort)
+		return b.String()
+	}
 	if f.Kind != "D" {
 		fmt.Fprintf(&b, ":%s:%d", bracket(f.TargetHost), f.TargetPort)
 	}
@@ -81,6 +90,13 @@ func (f Forward) Spec() string {
 func (f Forward) String() string {
 	if f.Via == ViaSSM {
 		return "-" + f.Kind + " " + f.Spec() + " via SSM " + f.Instance
+	}
+	if f.Via == ViaKubectl {
+		s := "-L " + f.Spec() + " to " + f.Resource
+		if f.Namespace != "" {
+			s += " in " + f.Namespace
+		}
+		return s + " via kubectl"
 	}
 	return "-" + f.Kind + " " + f.Spec()
 }
@@ -173,14 +189,25 @@ func parsePort(s string, zeroOK bool) (int, error) {
 
 // validate checks the fields of a forward from any source.
 func (f Forward) validate() error {
-	if err := validName(f.Host); err != nil {
-		return err
+	if f.Via != ViaKubectl {
+		if err := validName(f.Host); err != nil {
+			return err
+		}
 	}
 	if f.Kind != "L" && f.Kind != "R" && f.Kind != "D" {
 		return fmt.Errorf("forward kind %q: use L, R or D", f.Kind)
 	}
 	if err := f.validateVia(); err != nil {
 		return err
+	}
+	if f.Via == ViaKubectl {
+		if f.BindPort < 1 || f.BindPort > 65535 {
+			return fmt.Errorf("port %d: want 1 to 65535", f.BindPort)
+		}
+		if f.TargetPort < 1 || f.TargetPort > 65535 {
+			return fmt.Errorf("target port %d: want 1 to 65535", f.TargetPort)
+		}
+		return nil
 	}
 	if err := validAddr(f.BindAddr, true); err != nil {
 		return fmt.Errorf("bind address: %w", err)

@@ -31,12 +31,20 @@ type AddForwardRequest struct {
 	Instance string `json:"instance,omitempty"`
 	// Region is the AWS region an SSM forward runs in ("" = the profile's).
 	Region string `json:"region,omitempty"`
+	// Via "kubectl" runs it as kubectl port-forward: Host is the
+	// kubeconfig context, Resource svc/<name> or pod/<name> in Namespace
+	// ("" = the context's), Spec LOCAL:REMOTE.
+	Namespace string `json:"namespace,omitempty"`
+	Resource  string `json:"resource,omitempty"`
 }
 
 // Parse turns the request into a Forward (not yet saved).
 func (req AddForwardRequest) Parse() (Forward, error) {
 	var f Forward
 	var err error
+	if req.Via != ViaKubectl && (req.Namespace != "" || req.Resource != "") {
+		return f, errors.New("a namespace and a resource are only for kubectl forwards (via kubectl)")
+	}
 	switch req.Via {
 	case "":
 		if req.Instance != "" || req.Region != "" {
@@ -52,8 +60,16 @@ func (req AddForwardRequest) Parse() (Forward, error) {
 			f.Region = req.Region
 			err = f.validate()
 		}
+	case ViaKubectl:
+		if k := strings.ToUpper(strings.TrimPrefix(req.Kind, "-")); k != "" && k != "L" {
+			return f, fmt.Errorf("kubectl forwards are -L only (not -%s)", k)
+		}
+		if req.Instance != "" || req.Region != "" {
+			return f, errors.New("an instance and a region are only for SSM forwards (via ssm)")
+		}
+		f, err = ParseKubectlForward(req.Host, req.Namespace, req.Resource, req.Spec)
 	default:
-		return f, fmt.Errorf("forward via %q: ssh or ssm", req.Via)
+		return f, fmt.Errorf("forward via %q: ssh, ssm or kubectl", req.Via)
 	}
 	f.Enabled, f.Public = !req.Off, req.Public
 	return f, err

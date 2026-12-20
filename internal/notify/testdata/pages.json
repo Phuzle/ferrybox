@@ -1,7 +1,7 @@
 {
   "comment": "Where a notification opens: notify.Page (internal/notify/link.go) and notificationPage (web/src/lib/links.ts) both run these cases, so the desktop alerts and the dashboard's bell agree. pages are the dashboard's pages (web/src/lib/nav.ts) and details the paths its detail pages sit under (detailRoutes); both sides check they match.",
-  "pages": ["/", "/about", "/activity", "/aws/databases", "/aws/history", "/aws/sessions", "/aws/sso", "/keys", "/settings", "/settings/general", "/settings/notifications", "/settings/updates", "/ssh/forwards", "/ssh/hosts"],
-  "details": ["/aws/databases/", "/aws/sessions/", "/aws/sso/", "/keys/", "/ssh/forwards/", "/ssh/hosts/"],
+  "pages": ["/", "/about", "/activity", "/aws/clusters", "/aws/contexts", "/aws/databases", "/aws/history", "/aws/sessions", "/aws/sso", "/keys", "/settings", "/settings/general", "/settings/notifications", "/settings/updates", "/ssh/forwards", "/ssh/hosts"],
+  "details": ["/aws/clusters/", "/aws/databases/", "/aws/sessions/", "/aws/sso/", "/keys/", "/ssh/forwards/", "/ssh/hosts/"],
   "cases": [
     { "kind": "host.down", "link": "/ssh/hosts", "want": "/ssh/hosts" },
     { "kind": "host.up", "link": "", "want": "/ssh/hosts" },
@@ -41,6 +41,8 @@
     { "kind": "key.installed", "link": "/keys/a/b", "want": "/keys" },
     { "kind": "forward.dropped", "link": "/aws/databases/orders?profile=dev", "want": "/aws/databases/orders?profile=dev" },
     { "kind": "forward.dropped", "link": "/aws/databases?profile=dev", "want": "/aws/databases?profile=dev" },
-    { "kind": "forward.dropped", "link": "/aws/databases/", "want": "/aws/databases" }
+    { "kind": "forward.dropped", "link": "/aws/databases/", "want": "/aws/databases" },
+    { "kind": "forward.dropped", "link": "/aws/clusters/orders-eks?profile=dev", "want": "/aws/clusters/orders-eks?profile=dev" },
+    { "kind": "forward.back", "link": "/aws/clusters", "want": "/aws/clusters" }
   ]
 }

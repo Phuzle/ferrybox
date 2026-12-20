@@ -447,6 +447,17 @@ func (r *runner) local() string {
 // describe is the forward in words, for the log's first line.
 func (r *runner) describe() string {
 	f := r.f
+	if f.Via == ViaKubectl {
+		ns := f.Namespace
+		if ns == "" {
+			ns = "its default namespace"
+		}
+		s := fmt.Sprintf("%s to %s port %d in %s, kubeconfig context %s", r.local(), f.Resource, f.TargetPort, ns, f.Host)
+		if p := r.status().AWSProfile; p != "" {
+			s += " (AWS profile " + p + ")"
+		}
+		return s
+	}
 	if f.Via == ViaSSM {
 		s := fmt.Sprintf("%s to %s through %s as AWS profile %s", r.local(), net.JoinHostPort(f.TargetHost, strconv.Itoa(f.TargetPort)), f.Instance, f.Host)
 		if f.Region != "" {

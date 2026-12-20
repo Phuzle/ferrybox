@@ -86,6 +86,12 @@ var pluginMissingLines = []string{"sessionmanagerplugin is not found", "session-
 // for: session-manager-plugin for an SSM forward (when s.SSMPluginPath is
 // set). Looked up at every start.
 func (s *Forwards) preflight(f Forward) error {
+	if f.Via == ViaKubectl {
+		if s.Kubectl != nil && s.Kubectl() == "" {
+			return kubectlMissing()
+		}
+		return nil
+	}
 	if f.Via != ViaSSM || s.SSMPluginPath == nil {
 		return nil
 	}
@@ -216,10 +222,18 @@ func (f Forward) validateVia() error {
 		if f.Instance != "" || f.Region != "" {
 			return errors.New("an instance and a region are only for SSM forwards")
 		}
+		if f.Namespace != "" || f.Resource != "" {
+			return errors.New("a namespace and a resource are only for kubectl forwards")
+		}
 		return nil
+	case ViaKubectl:
+		return f.validateKubectl()
 	case ViaSSM:
+		if f.Namespace != "" || f.Resource != "" {
+			return errors.New("a namespace and a resource are only for kubectl forwards")
+		}
 	default:
-		return fmt.Errorf("forward via %q: ssh or ssm", f.Via)
+		return fmt.Errorf("forward via %q: ssh, ssm or kubectl", f.Via)
 	}
 	if err := ValidAWSProfile(f.Host); err != nil {
 		return err
@@ -272,6 +286,13 @@ func ssmArgs(f Forward) []string {
 
 // command is the process that runs f: ssh, or aws for an SSM forward.
 func (s *Forwards) command(f Forward, fork bool) *exec.Cmd {
+	if f.Via == ViaKubectl {
+		cmd := exec.Command(s.kubectl(), kubectlArgs(f)...)
+		if s.KubeEnv != nil {
+			cmd.Env = s.KubeEnv()
+		}
+		return cmd
+	}
 	if f.Via != ViaSSM {
 		return exec.Command(s.SSH, s.sshArgsFor(f, fork)...)
 	}
@@ -370,14 +391,23 @@ func ssmError(f Forward, err error) error {
 	return err
 }
 
-// AWSSignedIn starts again now the SSM forwards of these AWS profiles that
+// AWSSignedIn starts again now the SSM forwards of these AWS profiles (and
+// the kubectl forwards whose context gets its credentials from one) that
 // are waiting in StateNeedsAWSSignIn (instead of at their next retry).
 // aws.Sessions calls it when a profile's sign-in comes back.
 func (s *Forwards) AWSSignedIn(profiles []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, r := range s.runners {
-		if r.f.Via != ViaSSM || !slices.Contains(profiles, r.f.Host) {
+		profile := r.f.Host
+		switch r.f.Via {
+		case ViaSSM:
+		case ViaKubectl:
+			profile = r.status().AWSProfile // looked up when it last started
+		default:
+			continue
+		}
+		if profile == "" || !slices.Contains(profiles, profile) {
 			continue
 		}
 		if r.status().State == StateNeedsAWSSignIn {

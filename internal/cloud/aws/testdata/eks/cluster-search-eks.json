@@ -1,0 +1,11 @@
+{
+    "cluster": {
+        "name": "search-eks",
+        "arn": "arn:aws:eks:eu-west-1:111111111111:cluster/search-eks",
+        "createdAt": 1735725600.5,
+        "version": "1.30",
+        "endpoint": "https://9999ZZZZ.gr7.eu-west-1.eks.amazonaws.com",
+        "status": "ACTIVE",
+        "platformVersion": "eks.20"
+    }
+}

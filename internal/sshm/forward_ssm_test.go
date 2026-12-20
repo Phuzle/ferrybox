@@ -502,7 +502,7 @@ func TestSSMBindAndLines(t *testing.T) {
 		}
 	}
 	var auth int
-	ssm := &stderrLines{onAuth: func() { auth++ }, ssm: true}
+	ssm := &stderrLines{onAuth: func() { auth++ }, via: ViaSSM}
 	ssm.Write([]byte("Starting session with SessionId: x-1\nPort 15432 opened for sessionId x-1.\nWaiting for connections...\nConnection accepted for session [x-1]\nPort 15432 is in use\n"))
 	if auth != 1 || !slices.Equal(ssm.lines(), []string{"Port 15432 is in use"}) {
 		t.Errorf("ssm lines: auth %d, tail %q", auth, ssm.lines())

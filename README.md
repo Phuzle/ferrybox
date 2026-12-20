@@ -213,6 +213,9 @@ ferrybox aws profiles add -session work -all   # a profile for each account and 
 ferrybox aws status                # who each profile is, and when its sign-in expires
 ferrybox aws db ls <profile>       # RDS databases; `aws db tunnel` reaches one through SSM
 ferrybox aws db tunnel -aws-profile <admin> <profile> <db>   # tunnel as a role allowed ssm:StartSession
+ferrybox aws eks ls <profile>      # EKS clusters; `aws eks add` puts one in the kubeconfig (backup first)
+ferrybox kube contexts             # kubeconfig contexts, their health and the AWS profile each needs
+ferrybox forwards add -kube <context> -n <ns> svc/web 8080:80   # a supervised kubectl port-forward
 
 # Sync (CLI only for now)
 ferrybox tenants add myapp         # prints the push URL and a token, once

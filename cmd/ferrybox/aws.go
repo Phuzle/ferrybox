@@ -21,6 +21,7 @@ var awsCommands = []command{
 	{"login", "sign in to an SSO session (aws sso login; opens the browser)", awsLogin},
 	{"accounts", "list the accounts and roles an SSO session can reach", awsAccounts},
 	{"db", "RDS databases: list, tunnel through SSM, IAM token", awsDB},
+	{"eks", "EKS clusters: list them, add one to the kubeconfig", awsEKS},
 	{"status", "who each profile is, and when its sign-in expires", awsStatus},
 	{"env", "print the line that sets AWS_PROFILE in new shells", awsEnv},
 	{"default", "show or set the default profile and the sign-in alert time", awsDefault},
