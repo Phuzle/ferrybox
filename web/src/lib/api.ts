@@ -15,7 +15,38 @@ export type Status = {
   schema: Record<string, number>
   terminal: string
   hold_for: string
+  /** The update check; absent on development builds and older daemons. */
+  update?: UpdateInfo
 }
+
+// UpdateInfo is what the daemon knows about a newer ferrybox (GET
+// /v1/status update, POST /v1/update/check).
+export type UpdateInfo = {
+  current: string
+  latest?: string
+  available: boolean
+  /** "brew": installed with Homebrew; the upgrade runs brew upgrade. */
+  install_method: "brew" | "other"
+  notes_url?: string
+  checked_at?: string
+  /** The last check failed. */
+  error?: string
+  /** Upgraded; the running daemon is still the old version until it restarts. */
+  pending_restart?: boolean
+  /** What stops an upgrade now (background work that would be cut off). */
+  blocked_by?: string[]
+}
+
+// UpdateJob is an upgrade started from the dashboard (GET /v1/update).
+export type UpdateJob = {
+  running: boolean
+  log: string
+  error?: string
+  started: string
+  ended?: string
+}
+
+export type UpdateState = { update?: UpdateInfo; job?: UpdateJob }
 
 export type HealthState = "up" | "slow" | "down" | "unknown"
 

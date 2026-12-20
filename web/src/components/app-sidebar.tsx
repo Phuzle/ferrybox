@@ -18,7 +18,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type { Status } from "@/lib/api"
 import { namespaceSuffix } from "@/lib/namespace"
-import { settingsPage } from "@/lib/nav"
+import { aboutPage, settingsPage } from "@/lib/nav"
 import { Link } from "@/lib/router"
 import type { Poll } from "@/lib/use-poll"
 
@@ -74,7 +74,7 @@ export function AppSidebar({
       </SidebarHeader>
       <SidebarContent>
         <NavMain current={current} badges={badges} />
-        <NavSecondary pages={[settingsPage]} current={current} className="mt-auto" />
+        <NavSecondary pages={[settingsPage, aboutPage]} current={current} className="mt-auto" />
       </SidebarContent>
       <SidebarFooter>
         <DaemonStatus status={status} onSignOut={onSignOut} />

@@ -3,6 +3,7 @@ import {
   ActivityIcon,
   BellIcon,
   CheckCheckIcon,
+  CircleArrowUpIcon,
   LockIcon,
   MoonIcon,
   PanelLeftIcon,
@@ -53,7 +54,7 @@ import { hostsKeys } from "@/lib/hosts"
 import type { Prompt } from "@/lib/keys-api"
 import { notificationPage } from "@/lib/links"
 import { appTitle } from "@/lib/namespace"
-import { routeFor } from "@/lib/nav"
+import { navPath, pageTitle as titleFor, redirectFor, routeFor } from "@/lib/nav"
 import { needsFrom } from "@/lib/needs"
 import { NotificationsProvider, useNotifications } from "@/lib/notifications"
 import { queryCache } from "@/lib/query"
@@ -69,12 +70,14 @@ import { LoginPage } from "@/pages/login"
 import { AWSSessionsPage } from "@/pages/aws-sessions"
 import { PlaceholderPage } from "@/pages/placeholder"
 import { SettingsPage } from "@/pages/settings"
+import { openUpdates } from "@/pages/settings-updates"
 import { AWSDatabasesPage } from "@/pages/aws-databases"
 import { AWSDatabasePage } from "@/pages/aws-database"
 import { AWSSSOPage } from "@/pages/aws-sso"
 import { AWSSSOSessionPage } from "@/pages/aws-sso-session"
 import { AWSProfilePage } from "@/pages/aws-profile"
 import { ActivityPage } from "@/pages/activity"
+import { AboutPage } from "@/pages/about"
 
 // showToast puts a notification that just arrived on the stream on screen.
 // One toast per notification id: a folded repeat replaces it.
@@ -223,8 +226,15 @@ function Dashboard({
     window.addEventListener("scroll", onScroll, { passive: true })
     return () => window.removeEventListener("scroll", onScroll)
   }, [])
-  const path = usePath()
+  const here = usePath()
   const search = useSearch()
+  // A redirect (/settings to its first tab) shows its target at once and
+  // replaces the address, so Back skips it.
+  const redirect = redirectFor(here)
+  const path = redirect ?? here
+  React.useEffect(() => {
+    if (redirect) navigate(redirect + search, { replace: true })
+  }, [redirect, search])
   const route = routeFor(path)
   const page = route?.page
   const status = useQuery<Status>("/v1/status", { pollMs: 30_000 })
@@ -259,11 +269,7 @@ function Dashboard({
 
   const title = appTitle(status.data?.namespace)
   const crumbs = crumbsFor(route, search)
-  const pageTitle = route?.detail
-    ? `${route.detail.title(route.params)} · ${route.page.title}`
-    : page && page.path !== "/"
-      ? page.title
-      : ""
+  const pageTitle = titleFor(route)
   React.useEffect(() => {
     document.title = pageTitle ? `${pageTitle} · ${title}` : title
   }, [pageTitle, title])
@@ -278,7 +284,7 @@ function Dashboard({
         onSignOut={onSignOut}
       />
       <AppSidebar
-        current={page?.path ?? ""}
+        current={navPath(route)}
         badges={badges}
         status={status}
         onSignOut={onSignOut}
@@ -340,12 +346,14 @@ function Dashboard({
             <AWSSSOPage />
           ) : page.path === "/aws/sessions" ? (
             <AWSSessionsPage />
-          ) : page.path === "/settings" ? (
-            <SettingsPage status={status} />
+          ) : page.parent === "/settings" ? (
+            <SettingsPage status={status} path={page.path} />
           ) : page.path === "/aws/databases" ? (
             <AWSDatabasesPage />
           ) : page.path === "/activity" ? (
             <ActivityPage />
+          ) : page.path === "/about" ? (
+            <AboutPage status={status} />
           ) : (
             <PlaceholderPage page={page} />
           )}
@@ -392,6 +400,14 @@ function ShellCommandBox({
       ...(unread > 0
         ? [{ id: "act:read-all", group: "Actions", label: "Mark all notifications read", icon: CheckCheckIcon, keywords: ["bell", "alerts", "clear"], run: readAll }]
         : []),
+      {
+        id: "act:check-updates",
+        group: "Actions",
+        label: "Check for updates",
+        icon: CircleArrowUpIcon,
+        keywords: ["upgrade", "version", "release", "new"],
+        run: openUpdates,
+      },
       { id: "act:sidebar", group: "Actions", label: "Toggle the sidebar", icon: PanelLeftIcon, keywords: ["collapse", "expand"], run: toggleSidebar },
       {
         id: "act:theme",

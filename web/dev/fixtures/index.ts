@@ -10,6 +10,7 @@ import expired from "./expired"
 import expiring from "./expiring"
 import noplugin from "./noplugin"
 import slow from "./slow"
+import update from "./update"
 import type { FixtureFn } from "./types"
 
 export const fixtures: Record<string, FixtureFn> = {
@@ -25,4 +26,5 @@ export const fixtures: Record<string, FixtureFn> = {
   dropped,
   noplugin,
   activity,
+  update,
 }
