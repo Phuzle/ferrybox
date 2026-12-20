@@ -177,6 +177,8 @@ export type AWSLogin = {
   output: string
   error?: string
   started: string
+  // ended: when it finished (absent while running).
+  ended?: string
   token: { session: string; signed_in: boolean; expires_at?: string }
 }
 

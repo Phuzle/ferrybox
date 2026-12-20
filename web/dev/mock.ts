@@ -44,6 +44,7 @@ import type {
   NotifyMode,
   Severity,
 } from "../src/lib/api"
+import type { ActivityAction, ActivityItem, ActivityList, ActivityState } from "../src/lib/activity"
 import { fixtures } from "./fixtures"
 import type {
   AddForwardResponse,
@@ -78,6 +79,10 @@ type State = Fixture & {
   confirms: Map<string, { target: string; expires: number }>
   refusedOnce: Set<string>
   logins: Map<string, AWSLogin>
+  // The timers that finish running sign-ins (cleared by a cancel).
+  loginTimers: Map<string, ReturnType<typeof setTimeout>>
+  // Finished activity dismissed, by id: the updated time it had.
+  dismissedActivity: Map<string, string>
   clients: Set<Client>
   nextId: number
 }
@@ -88,13 +93,16 @@ function load(name: string): State {
   const now = Date.now()
   const f = fixtures[name](now)
   const ids = f.notifications.map((n) => n.id)
+  const copy = structuredClone(f)
   return {
-    ...structuredClone(f),
+    ...copy,
     name,
     startedAt: now,
     confirms: new Map(),
     refusedOnce: new Set(),
-    logins: new Map(),
+    logins: new Map(Object.entries(copy.signIns ?? {})),
+    loginTimers: new Map(),
+    dismissedActivity: new Map(),
     clients: states.get(name)?.clients ?? new Set(),
     nextId: Math.max(100, ...ids) + 1,
   }
@@ -134,6 +142,180 @@ const signedOut = (profile: string) =>
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 const token = () => crypto.randomUUID().replaceAll("-", "")
+
+// startLogin is the daemon's `aws sso login`: it waits on the browser for
+// 3 s, then signs in (unless cancelled from the activity).
+function startLogin(s: State, name: string) {
+  const ss = s.aws.sso.find((x) => x.name === name)
+  if (!ss) return
+  const login: AWSLogin = {
+    running: true,
+    output:
+      "Attempting to automatically open the SSO authorization page in your default browser.\n" +
+      "If the browser does not open, open the following URL:\n\nhttps://device.sso.eu-west-1.amazonaws.com/?user_code=MOCK-CODE\n(mock: signing in in 3 s)\n",
+    started: iso(Date.now()),
+    token: ss.token,
+  }
+  s.logins.set(ss.name, login)
+  ss.login_running = true
+  s.loginTimers.set(
+    ss.name,
+    setTimeout(() => {
+      s.loginTimers.delete(ss.name)
+      const exp = Date.now() + 8 * 3600_000
+      ss.token = { session: ss.name, signed_in: true, expires_at: iso(exp) }
+      ss.login_running = false
+      Object.assign(login, { running: false, ended: iso(Date.now()), token: ss.token, output: login.output + "Successfully signed in.\n" })
+      for (const p of s.aws.status.profiles) {
+        if (p.sso_session !== ss.name) continue
+        Object.assign(p, { healthy: true, needs_sign_in: false, error: undefined, sign_in_expires: iso(exp), sign_in_expires_in: 8 * 3600, checked_at: iso(Date.now()) })
+        s.aws.signedOut = s.aws.signedOut.filter((x) => x !== p.profile)
+        for (const f of s.forwards) if (f.host === p.profile && f.state === "needs-aws-sign-in") Object.assign(f, { state: "connected", since: iso(Date.now()) })
+      }
+      for (const n of s.notifications) if (n.key === `aws:session:${ss.name}`) n.dismissed = true
+    }, 3000)
+  )
+}
+
+// cancelLogin ends a running sign-in, as Watcher.CancelLogin.
+function cancelLogin(s: State, name: string): boolean {
+  const login = s.logins.get(name)
+  if (!login?.running) return false
+  clearTimeout(s.loginTimers.get(name))
+  s.loginTimers.delete(name)
+  Object.assign(login, { running: false, ended: iso(Date.now()), error: "the sign-in was cancelled" })
+  const ss = s.aws.sso.find((x) => x.name === name)
+  if (ss) ss.login_running = false
+  return true
+}
+
+// ---- activity (internal/activity), from the mock's state as the daemon
+// builds it from its subsystems', plus the fixture's other jobs.
+
+const activityKeep = 10 * 60_000
+
+const forwardActivity: Record<string, ActivityState> = {
+  starting: "running",
+  connected: "up",
+  retrying: "retrying",
+  "port-in-use": "retrying",
+  "waiting-for-you": "waiting",
+  "needs-aws-sign-in": "waiting",
+  "not-allowed": "failed",
+  "needs-tool": "failed",
+}
+
+function activityItems(s: State): ActivityItem[] {
+  const out: ActivityItem[] = []
+  for (const [name, l] of s.logins) {
+    const it: ActivityItem = {
+      id: `sso-login:${name}`,
+      kind: "sso-login",
+      ref: name,
+      title: `Sign in to ${name}`,
+      state: "done",
+      started: l.started,
+      updated: l.ended ?? l.started,
+      link: `/aws/sso/${encodeURIComponent(name)}`,
+      actions: [],
+    }
+    if (l.running) {
+      const waiting = l.output.includes("https://")
+      Object.assign(it, { state: waiting ? "waiting" : "running", detail: waiting ? "Waiting for you to approve in the browser" : "Starting aws sso login", actions: ["cancel"] })
+    } else if (l.error === "the sign-in was cancelled") {
+      Object.assign(it, { state: "stopped", detail: "Cancelled", actions: ["retry"] })
+    } else if (l.error) {
+      Object.assign(it, { state: "failed", detail: l.error, actions: ["retry"] })
+    } else {
+      it.detail = "Signed in"
+    }
+    out.push(it)
+  }
+  for (const f of s.forwards) {
+    if (!f.enabled) continue
+    const state = forwardActivity[f.state] ?? "retrying"
+    const ssm = f.via === "ssm"
+    const target = f.targetHost?.split(".")[0] || f.instance
+    const local = `${f.bindAddr || "localhost"}:${f.bindPort}`
+    const detail =
+      f.state === "connected"
+        ? `Connected, listening on ${local}`
+        : f.state === "waiting-for-you"
+          ? "ssh asked a question: answer it on Home or with fbx prompts"
+          : f.state === "needs-aws-sign-in"
+            ? `Needs an AWS sign-in for profile ${f.host}`
+            : f.state === "starting"
+              ? "Connecting"
+              : f.lastError
+    const started = f.since ?? iso(s.startedAt)
+    out.push({
+      id: `forward:${f.id}`,
+      kind: "forward",
+      ref: String(f.id),
+      title: ssm ? `Tunnel to ${target} via ${f.host}` : `Forward -${f.kind} ${f.bindPort}:${f.targetHost}:${f.targetPort} through ${f.host}`,
+      detail,
+      state,
+      started,
+      updated: f.lastErrorAt ?? started,
+      link: ssm ? `/aws/databases/${encodeURIComponent(target ?? "")}?profile=${encodeURIComponent(f.host)}` : `/ssh/hosts/${encodeURIComponent(f.host)}`,
+      actions: state === "up" || state === "running" || f.state === "waiting-for-you" ? ["stop"] : ["retry", "stop"],
+    })
+  }
+  out.push(...(s.activity ?? []))
+  return out
+}
+
+const finished = (st: ActivityState) => st === "failed" || st === "done" || st === "stopped"
+
+// activityList is GET /v1/activity: finished jobs older than 10 minutes or
+// dismissed are left out, the rest can be dismissed.
+function activityList(s: State): ActivityList {
+  const now = Date.now()
+  const items: ActivityItem[] = []
+  for (const it of activityItems(s)) {
+    if (finished(it.state)) {
+      if (now - Date.parse(it.updated) > activityKeep) continue
+      const d = s.dismissedActivity.get(it.id)
+      if (d && Date.parse(it.updated) <= Date.parse(d)) continue
+      items.push({ ...it, actions: [...it.actions.filter((a) => a !== "dismiss"), "dismiss"] })
+    } else {
+      items.push(it)
+    }
+  }
+  return { items, running: items.filter((i) => i.state === "running" || i.state === "waiting" || i.state === "retrying").length }
+}
+
+// activityAct is POST /v1/activity/{id}/{action}.
+function activityAct(s: State, id: string, action: ActivityAction): Response {
+  if (!["cancel", "stop", "retry", "dismiss"].includes(action)) return fail(400, `unknown action "${action}": cancel, stop, retry or dismiss`)
+  const it = activityList(s).items.find((i) => i.id === id)
+  if (!it) return fail(404, `no such activity: ${id}`)
+  if (!it.actions.includes(action)) {
+    return fail(409, action === "dismiss" ? `that action is not available: ${it.title} is still running; cancel or stop it first` : `that action is not available: ${it.title} cannot be ${action === "stop" ? "stopped" : action + "ed"} now`)
+  }
+  const now = iso(Date.now())
+  if (action === "dismiss") {
+    s.dismissedActivity.set(id, it.updated)
+  } else if (it.kind === "sso-login") {
+    if (action === "cancel") cancelLogin(s, it.ref)
+    else startLogin(s, it.ref)
+  } else if (it.kind === "forward") {
+    const f = s.forwards.find((x) => String(x.id) === it.ref)!
+    if (action === "stop") Object.assign(f, { enabled: false, state: "off", since: undefined })
+    else {
+      Object.assign(f, { state: "starting", lastError: undefined, lastErrorAt: undefined, since: now })
+      setTimeout(() => {
+        if (f.enabled && f.state === "starting") Object.assign(f, { state: "connected", since: iso(Date.now()), retries: 0 })
+      }, 1500)
+    }
+  } else {
+    const extra = s.activity?.find((x) => x.id === id)
+    if (extra && action === "cancel") Object.assign(extra, { state: "stopped", detail: "Cancelled", updated: now, actions: [] })
+    if (extra && action === "retry") Object.assign(extra, { state: "running", started: now, updated: now, actions: ["cancel"] })
+    if (extra && action === "stop") s.activity = s.activity?.filter((x) => x !== extra)
+  }
+  return json(200, activityList(s))
+}
 
 // ---- routes
 
@@ -928,6 +1110,12 @@ const routes: Route[] = [
         warnings: [],
       } satisfies AWSProfiles),
   },
+  { method: "GET", pattern: "/v1/activity", handle: (c) => json(200, activityList(c.s)) },
+  {
+    method: "POST",
+    pattern: "/v1/activity/{id}/{action}",
+    handle: (c) => activityAct(c.s, c.p.id, c.p.action as ActivityAction),
+  },
   { method: "GET", pattern: "/v1/aws/sso", handle: (c) => json(200, { sessions: c.s.aws.sso }) },
   {
     method: "POST",
@@ -956,27 +1144,8 @@ const routes: Route[] = [
     handle: (c) => {
       const ss = c.s.aws.sso.find((x) => x.name === c.p.name)
       if (!ss) return fail(404, `no sso-session ${c.p.name}`)
-      const login: AWSLogin = {
-        running: true,
-        output: "Attempting to automatically open the SSO authorization page in your default browser.\n(mock: signing in in 3 s)\n",
-        started: iso(Date.now()),
-        token: ss.token,
-      }
-      c.s.logins.set(ss.name, login)
-      ss.login_running = true
-      setTimeout(() => {
-        const exp = Date.now() + 8 * 3600_000
-        ss.token = { session: ss.name, signed_in: true, expires_at: iso(exp) }
-        ss.login_running = false
-        Object.assign(login, { running: false, token: ss.token, output: login.output + "Successfully signed in.\n" })
-        for (const p of c.s.aws.status.profiles) {
-          if (p.sso_session !== ss.name) continue
-          Object.assign(p, { healthy: true, needs_sign_in: false, error: undefined, sign_in_expires: iso(exp), sign_in_expires_in: 8 * 3600, checked_at: iso(Date.now()) })
-          c.s.aws.signedOut = c.s.aws.signedOut.filter((x) => x !== p.profile)
-          for (const f of c.s.forwards) if (f.host === p.profile && f.state === "needs-aws-sign-in") Object.assign(f, { state: "connected", since: iso(Date.now()) })
-        }
-        for (const n of c.s.notifications) if (n.key === `aws:session:${ss.name}`) n.dismissed = true
-      }, 3000)
+      if (c.s.logins.get(ss.name)?.running) return fail(409, "a sign-in for this session is already running")
+      startLogin(c.s, ss.name)
       return json(202, { started: true })
     },
   },

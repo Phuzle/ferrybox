@@ -182,8 +182,8 @@ describe("command box matching", () => {
 describe("event invalidation", () => {
   test("maps notification kinds to cache keys", () => {
     expect(invalidationsFor("host.down")).toEqual(["/v1/hosts"])
-    expect(invalidationsFor("forward.dropped")).toEqual(["/v1/forwards"])
-    expect(invalidationsFor("aws.session.expired")).toEqual(["/v1/aws", "/v1/forwards"])
+    expect(invalidationsFor("forward.dropped")).toEqual(["/v1/forwards", "/v1/activity"])
+    expect(invalidationsFor("aws.session.expired")).toEqual(["/v1/aws", "/v1/forwards", "/v1/activity"])
     expect(invalidationsFor("prompt.waiting")).toEqual(["/v1/prompts"])
     expect(invalidationsFor("something.else")).toEqual([])
   })

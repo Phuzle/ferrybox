@@ -1,3 +1,4 @@
+import activity from "./activity"
 import confirm409 from "./confirm409"
 import defaults from "./default"
 import denied from "./denied"
@@ -21,4 +22,5 @@ export const fixtures: Record<string, FixtureFn> = {
   slow,
   denied,
   dropped,
+  activity,
 }

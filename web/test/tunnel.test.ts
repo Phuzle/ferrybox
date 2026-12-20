@@ -44,6 +44,7 @@ describe("change events", () => {
     const m = changeInvalidations({ kind: "forward.history", id: 3 })
     if (typeof m !== "function") throw new Error("want a predicate")
     expect(m("/v1/forwards")).toBeTrue()
+    expect(m("/v1/activity")).toBeTrue()
     expect(m("/v1/forwards/3/history")).toBeTrue()
     expect(m("/v1/forwards/3/log")).toBeFalse()
     expect(m("/v1/forwards/30/history")).toBeFalse()

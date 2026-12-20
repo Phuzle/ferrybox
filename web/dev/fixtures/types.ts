@@ -4,8 +4,10 @@
 // keys-api.ts, aws-databases.ts), so a change there that the fixtures no
 // longer match fails `bun run typecheck`.
 
+import type { ActivityItem } from "../../src/lib/activity"
 import type {
   AWSAccounts,
+  AWSLogin,
   AWSSSOSession,
   AWSStatus,
   HostsResponse,
@@ -65,6 +67,13 @@ export type Fixture = {
   // Routes that wait longer, by "METHOD pattern" as in mock.ts's routes
   // ("GET /v1/aws/databases"): the ones that ask AWS.
   routeDelayMs?: Record<string, number>
+  // Sign-ins already running or ended when the mock starts, by SSO
+  // session (GET /v1/aws/sso/{name}/login; they show in the activity).
+  signIns?: Record<string, AWSLogin>
+  // Background jobs the mock cannot derive from its state (login checks
+  // and AWS profile checks running or ended): GET /v1/activity lists them
+  // after the sign-ins and the forwards that are switched on.
+  activity?: ActivityItem[]
   // Confirm tokens are refused once ("unknown, used or expired: ask
   // again"), as when the target changed after the dialog opened.
   staleConfirm?: boolean
