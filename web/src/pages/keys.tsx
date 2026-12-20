@@ -6,6 +6,8 @@ import {
   CheckCircle2Icon,
   CopyIcon,
   EllipsisIcon,
+  EyeIcon,
+  EyeOffIcon,
   FileUpIcon,
   KeyRoundIcon,
   PlusIcon,
@@ -62,6 +64,18 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { ApiError, type HostsResponse } from "@/lib/api"
 import { plural, sentence, timeAgo } from "@/lib/format"
 import {
+  baseName,
+  hiddenCount,
+  hideKey,
+  keyPath,
+  keysKeys,
+  setShowHiddenKeys,
+  showHiddenKeys,
+  subscribeShowHidden,
+  typeLabel,
+  typeText,
+} from "@/lib/keys"
+import {
   keysApi,
   promptFor,
   type FoundKey,
@@ -73,18 +87,23 @@ import {
   type Prompt,
   type SecretStore,
 } from "@/lib/keys-api"
-import { usePoll, type Poll } from "@/lib/use-poll"
+import { queryCache } from "@/lib/query"
+import { Link, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
+import { type Poll } from "@/lib/use-poll"
+import { useQuery } from "@/lib/use-query"
+import { cn } from "@/lib/utils"
 
 // A row of the table: a ferrybox key, or a key file found in ~/.ssh that
 // is not imported (shown so the table is the whole picture; it can only be
 // copied or imported).
-type Row =
-  | { kind: "key"; id: string; name: string; type: KeyType; bits: number; fingerprint: string; where: Where; hosts: string[]; created?: string; key: KeyDetail }
-  | { kind: "found"; id: string; name: string; type: KeyType; bits: number; fingerprint: string; where: Where; hosts: string[]; created?: string; found: FoundKey }
+// href is the row's own page (/keys/:id); hidden rows show only with
+// "Show hidden" on.
+type RowBase = { id: string; name: string; type: KeyType; bits: number; fingerprint: string; where: Where; hosts: string[]; created?: string; hidden: boolean; href: string }
+type Row = (RowBase & { kind: "key"; key: KeyDetail }) | (RowBase & { kind: "found"; found: FoundKey })
 
-type Where = KeyLocation | "ssh-dir"
+export type Where = KeyLocation | "ssh-dir"
 
-const whereLabel: Record<Where, string> = {
+export const whereLabel: Record<Where, string> = {
   store: "Secret store",
   file: "File",
   "security-key": "Security key",
@@ -92,7 +111,7 @@ const whereLabel: Record<Where, string> = {
   "ssh-dir": "~/.ssh",
 }
 
-const whereHelp: Record<Where, string> = {
+export const whereHelp: Record<Where, string> = {
   store: "The private key is in ferrybox's secret store, not in ~/.ssh.",
   file: "The private key is a 0600 file in ~/.ssh/ferrybox/keys.",
   "security-key": "The private key never leaves the security key; using it needs a touch.",
@@ -102,9 +121,9 @@ const whereHelp: Record<Where, string> = {
 
 // How the screen names the daemon's secret store (GET /v1/keys says which
 // it is): a badge, the place in a sentence, and the badge's tooltip.
-type StoreWords = { label: string; place: string; help: string }
+export type StoreWords = { label: string; place: string; help: string }
 
-function storeWords(s: SecretStore | undefined): StoreWords {
+export function storeWords(s: SecretStore | undefined): StoreWords {
   switch (s) {
     case "keychain":
       return { label: "Keychain", place: "the Keychain", help: "The private key is in the macOS Keychain, not on disk." }
@@ -120,28 +139,12 @@ function storeWords(s: SecretStore | undefined): StoreWords {
   return { label: whereLabel.store, place: "ferrybox's secret store", help: whereHelp.store }
 }
 
-const whereText = (w: Where, store: StoreWords) => (w === "store" ? store.label : whereLabel[w])
-const whereTip = (w: Where, store: StoreWords) => (w === "store" ? store.help : whereHelp[w])
-
-const typeLabel: Record<KeyType, string> = {
-  ed25519: "Ed25519",
-  rsa: "RSA",
-  ecdsa: "ECDSA",
-  "ed25519-sk": "Ed25519-SK",
-  "ecdsa-sk": "ECDSA-SK",
-}
-
-function typeText(t: KeyType, bits: number) {
-  return t === "rsa" || t === "ecdsa" ? `${typeLabel[t]} ${bits}` : typeLabel[t]
-}
-
-function baseName(path: string) {
-  return path.split("/").pop() ?? path
-}
+export const whereText = (w: Where, store: StoreWords) => (w === "store" ? store.label : whereLabel[w])
+export const whereTip = (w: Where, store: StoreWords) => (w === "store" ? store.help : whereHelp[w])
 
 // message is an API error for people: without the "bad request: " the
 // daemon puts in front.
-function message(e: Error) {
+export function message(e: Error) {
   return sentence(e.message.replace(/^bad request: /i, ""))
 }
 
@@ -165,7 +168,7 @@ async function copyText(text: string) {
   }
 }
 
-async function copyPublic(rows: Row[]) {
+export async function copyPublic(rows: ({ kind: "key"; id: string; key: KeyDetail } | { kind: "found" })[]) {
   const lines: string[] = []
   for (const r of rows) {
     if (r.kind === "key") lines.push(r.key.public_key || (await keysApi.pub(r.id)).public_key)
@@ -269,7 +272,7 @@ function GenerateDialog({
         onOpenChange(o)
       }}
     >
-      <DialogContent>
+      <DialogContent className="sm:max-w-lg">
         <form onSubmit={submit} className="flex flex-col gap-6">
           <DialogHeader>
             <DialogTitle>Generate a key</DialogTitle>
@@ -456,7 +459,7 @@ function ImportDialog({
 
   return (
     <Dialog open={open} onOpenChange={close}>
-      <DialogContent>
+      <DialogContent className="sm:max-w-lg">
         <form onSubmit={submit} className="flex flex-col gap-6">
           <DialogHeader>
             <DialogTitle>Import a key</DialogTitle>
@@ -680,7 +683,7 @@ function JobStatus({ job, prompts, now, onAnswered }: { job: KeyJob; prompts: Pr
 }
 
 // useNow ticks every second while on.
-function useNow(on: boolean) {
+export function useNow(on: boolean) {
   const [now, setNow] = React.useState(() => Date.now())
   React.useEffect(() => {
     if (!on) return
@@ -690,7 +693,7 @@ function useNow(on: boolean) {
   return now
 }
 
-function InstallDialog({
+export function InstallDialog({
   target,
   hosts,
   onOpenChange,
@@ -759,7 +762,7 @@ function InstallDialog({
 
   return (
     <Dialog open={!!target} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent className="sm:max-w-lg">
         {/* The prompt box below has a form of its own, so this one wraps only
             the host field and is submitted by the footer button (forms must
             not nest). */}
@@ -823,9 +826,9 @@ function InstallDialog({
 
 // again: the daemon refused the last confirmation (the key changed, or the
 // question ran out), so this asks once more.
-type Removal = { keys: KeyDetail[]; tokens: Record<string, string>; again?: boolean }
+export type Removal = { keys: KeyDetail[]; tokens: Record<string, string>; again?: boolean }
 
-function RemoveDialog({
+export function RemoveDialog({
   removal,
   onClose,
   onRemoved,
@@ -844,7 +847,7 @@ function RemoveDialog({
   const sks = ks.filter((k) => k.location === "security-key")
   return (
     <AlertDialog open={!!removal} onOpenChange={(o) => !o && !busy && onClose()}>
-      <AlertDialogContent>
+      <AlertDialogContent className="data-[size=default]:sm:max-w-lg">
         <AlertDialogHeader>
           <AlertDialogTitle>{one ? `Remove ${one.name}?` : `Remove ${ks.length} keys?`}</AlertDialogTitle>
           <AlertDialogDescription>
@@ -916,6 +919,8 @@ function rowsOf(list?: KeyList): Row[] {
     where: k.location,
     hosts: k.hosts ?? [],
     created: k.created,
+    hidden: !!k.hidden,
+    href: keyPath(k.id),
     key: k,
   }))
   const found: Row[] = (list.ssh_dir ?? [])
@@ -929,6 +934,8 @@ function rowsOf(list?: KeyList): Row[] {
       fingerprint: f.Fingerprint,
       where: "ssh-dir",
       hosts: [],
+      hidden: !!f.hidden,
+      href: keyPath(f.ID),
       found: f,
     }))
   return [...keys, ...found]
@@ -938,7 +945,7 @@ type WhereFilter = "all" | "ferrybox" | "ssh-dir"
 
 // WaitingPrompts lists the password questions ssh waits on (from Home's
 // "Needs you" or after the install dialog was closed), to answer here.
-function WaitingPrompts({ prompts }: { prompts: Poll<{ prompts: Prompt[] }> }) {
+export function WaitingPrompts({ prompts }: { prompts: Poll<{ prompts: Prompt[] }> }) {
   const list = prompts.data?.prompts ?? []
   const now = useNow(list.length > 0)
   if (list.length === 0) return null
@@ -956,18 +963,45 @@ function WaitingPrompts({ prompts }: { prompts: Poll<{ prompts: Prompt[] }> }) {
   )
 }
 
+// useShowHidden is the "Show hidden" preference (lib/keys): kept in this
+// browser, shared with the command box.
+export function useShowHidden(): [boolean, (on: boolean) => void] {
+  const on = React.useSyncExternalStore(subscribeShowHidden, showHiddenKeys)
+  return [on, setShowHiddenKeys]
+}
+
+// HiddenNote says what hiding means, wherever a key can be hidden.
+export const hiddenNote = "Hidden keys still work: the agent signs with them and hosts keep using them. Hiding only keeps them out of lists."
+
 export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; prompts: Poll<{ prompts: Prompt[] }> }) {
-  const list = usePoll(keysApi.list, 30_000)
+  const list = useQuery<KeyList>(keysKeys.list, { pollMs: 30_000 })
   const [query, setQuery] = React.useState("")
   const [where, setWhere] = React.useState<WhereFilter>("all")
   const [type, setType] = React.useState<"all" | KeyType>("all")
+  const [showHidden, setShowHidden] = useShowHidden()
   const [sort, setSort] = React.useState<{ key: SortKey; desc: boolean }>({ key: "name", desc: false })
   const [selected, setSelected] = React.useState<Set<string>>(new Set())
   const [dialog, setDialog] = React.useState<{ kind?: "generate" | "import"; n: number }>({ n: 0 })
   const [installing, setInstalling] = React.useState<{ key?: KeyDetail; n: number }>({ n: 0 })
   const [removal, setRemoval] = React.useState<Removal>()
 
-  const all = React.useMemo(() => rowsOf(list.data), [list.data])
+  // ?new=generate|import opens that dialog (the command box's actions).
+  // The dialog opens while rendering (React's "adjust state when a prop
+  // changes"); the effect then takes the parameter out of the address.
+  const asked = useSearchParam("new")
+  const [seen, setSeen] = React.useState<string>()
+  if (asked !== seen) {
+    setSeen(asked)
+    if (asked === "generate" || asked === "import") setDialog((d) => ({ kind: asked, n: d.n + 1 }))
+  }
+  React.useEffect(() => {
+    if (asked) setSearchParams({ new: undefined }, { replace: true })
+  }, [asked])
+
+  const everything = React.useMemo(() => rowsOf(list.data), [list.data])
+  const hidden = hiddenCount(list.data)
+  // Hidden keys are left out unless "Show hidden" is on (T-67).
+  const all = React.useMemo(() => everything.filter((r) => showHidden || !r.hidden), [everything, showHidden])
   const store = storeWords(list.data?.secret_store)
   const hostNames = React.useMemo(
     () => (hosts.data?.hosts ?? []).filter((h) => !h.shadowed).map((h) => h.name).sort((a, b) => a.localeCompare(b)),
@@ -1021,10 +1055,12 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
   const added = (verb: string) => (k: KeyDetail) => {
     toast.success(`${verb} ${k.name}`, {
       description: `${typeText(k.type, k.bits)} · ${k.fingerprint}`,
-      action: { label: "Copy public key", onClick: () => void copyPublic([{ kind: "key", id: k.id, name: k.name, type: k.type, bits: k.bits, fingerprint: k.fingerprint, where: k.location, hosts: [], key: k }]) },
+      action: { label: "Copy public key", onClick: () => void copyPublic([{ kind: "key", id: k.id, key: k }]) },
     })
-    list.refresh()
+    queryCache.invalidate(keysKeys.list)
   }
+
+  const anyKey = (r: Row) => (r.kind === "key" ? { kind: "key" as const, key: r.key } : { kind: "found" as const, found: r.found })
 
   return (
     <div className="flex flex-col gap-6">
@@ -1075,6 +1111,17 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
                 </SelectGroup>
               </SelectContent>
             </Select>
+            {(hidden > 0 || showHidden) && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button variant={showHidden ? "secondary" : "outline"} size="sm" aria-pressed={showHidden} onClick={() => setShowHidden(!showHidden)}>
+                    {showHidden ? <EyeIcon data-icon="inline-start" /> : <EyeOffIcon data-icon="inline-start" />}
+                    {showHidden ? `Showing hidden (${hidden})` : `Show hidden (${hidden})`}
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent className="max-w-xs">{hiddenNote}</TooltipContent>
+              </Tooltip>
+            )}
           </div>
 
           {chosen.length > 0 && (
@@ -1109,7 +1156,7 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
                 <Skeleton className="h-9 w-full" />
               </div>
             )
-          ) : all.length === 0 ? (
+          ) : everything.length === 0 ? (
             <Empty>
               <EmptyHeader>
                 <EmptyMedia variant="icon">
@@ -1132,8 +1179,10 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
           ) : rows.length === 0 ? (
             <Empty>
               <EmptyHeader>
-                <EmptyTitle>No keys match</EmptyTitle>
-                <EmptyDescription>{query.trim() ? `Nothing matches “${query.trim()}”.` : "No key of this kind."}</EmptyDescription>
+                <EmptyTitle>{all.length === 0 ? "Every key is hidden" : "No keys match"}</EmptyTitle>
+                <EmptyDescription>
+                  {all.length === 0 ? hiddenNote : query.trim() ? `Nothing matches “${query.trim()}”.` : "No key of this kind."}
+                </EmptyDescription>
               </EmptyHeader>
               <EmptyContent>
                 <Button
@@ -1142,9 +1191,10 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
                     setQuery("")
                     setWhere("all")
                     setType("all")
+                    if (all.length === 0) setShowHidden(true)
                   }}
                 >
-                  Show all keys
+                  {all.length === 0 ? `Show hidden (${hidden})` : "Show all keys"}
                 </Button>
               </EmptyContent>
             </Empty>
@@ -1181,126 +1231,172 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {rows.map((r) => (
-                  <TableRow key={r.id} data-state={selected.has(r.id) ? "selected" : undefined}>
-                    <TableCell>
-                      {r.kind === "key" && <Checkbox checked={selected.has(r.id)} onCheckedChange={(v) => toggle(r.id, v === true)} aria-label={`Select ${r.name}`} />}
-                    </TableCell>
-                    <TableCell className="font-medium">
-                      <span className="flex items-center gap-2">
-                        <span className="max-w-[40vw] truncate lg:max-w-none">{r.name}</span>
-                        {r.kind === "key" && r.key.encrypted && (
+                {rows.map((r) => {
+                  const link = rowLink(r.href)
+                  return (
+                    <TableRow
+                      key={r.id}
+                      data-state={selected.has(r.id) ? "selected" : undefined}
+                      data-hidden={r.hidden || undefined}
+                      {...link}
+                      className={cn(link.className, r.hidden && "text-muted-foreground [&>td]:opacity-75")}
+                    >
+                      <TableCell>
+                        {r.kind === "key" && <Checkbox checked={selected.has(r.id)} onCheckedChange={(v) => toggle(r.id, v === true)} aria-label={`Select ${r.name}`} />}
+                      </TableCell>
+                      <TableCell className="font-medium">
+                        <span className="flex items-center gap-2">
+                          <Link href={r.href} className="max-w-[40vw] truncate underline-offset-4 hover:underline lg:max-w-none">
+                            {r.name}
+                          </Link>
+                          {r.hidden && (
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Badge variant="outline" className="text-muted-foreground">
+                                  <EyeOffIcon data-icon="inline-start" />
+                                  hidden
+                                </Badge>
+                              </TooltipTrigger>
+                              <TooltipContent className="max-w-xs">{hiddenNote}</TooltipContent>
+                            </Tooltip>
+                          )}
+                          {r.kind === "key" && r.key.encrypted && (
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Badge variant="outline">passphrase</Badge>
+                              </TooltipTrigger>
+                              <TooltipContent>Stored encrypted: using it asks for the passphrase.</TooltipContent>
+                            </Tooltip>
+                          )}
+                        </span>
+                        <span className="text-xs font-normal text-muted-foreground lg:hidden">
+                          {typeText(r.type, r.bits)} · {whereText(r.where, store)}
+                        </span>
+                      </TableCell>
+                      <TableCell className="hidden text-muted-foreground lg:table-cell">{typeText(r.type, r.bits)}</TableCell>
+                      <TableCell className="hidden lg:table-cell">
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Badge variant={r.kind === "found" || r.hidden ? "secondary" : "default"}>{whereText(r.where, store)}</Badge>
+                          </TooltipTrigger>
+                          <TooltipContent className="max-w-xs">
+                            {whereTip(r.where, store)}
+                            {r.kind === "found" && ` (${r.found.Path})`}
+                          </TooltipContent>
+                        </Tooltip>
+                      </TableCell>
+                      <TableCell className="hidden xl:table-cell">
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <span className="block max-w-48 cursor-default truncate font-mono text-xs text-muted-foreground">{r.fingerprint}</span>
+                          </TooltipTrigger>
+                          <TooltipContent className="font-mono">{r.fingerprint}</TooltipContent>
+                        </Tooltip>
+                      </TableCell>
+                      <TableCell className="hidden lg:table-cell">
+                        {r.hosts.length === 0 ? (
+                          <span className="text-muted-foreground">{r.kind === "found" ? "–" : "no hosts"}</span>
+                        ) : (
                           <Tooltip>
                             <TooltipTrigger asChild>
-                              <Badge variant="outline">passphrase</Badge>
+                              <span className="cursor-default">{plural(r.hosts.length, "host")}</span>
                             </TooltipTrigger>
-                            <TooltipContent>Stored encrypted: using it asks for the passphrase.</TooltipContent>
+                            <TooltipContent>{r.hosts.join(", ")}</TooltipContent>
                           </Tooltip>
                         )}
-                      </span>
-                      <span className="text-xs font-normal text-muted-foreground lg:hidden">
-                        {typeText(r.type, r.bits)} · {whereText(r.where, store)}
-                      </span>
-                    </TableCell>
-                    <TableCell className="hidden text-muted-foreground lg:table-cell">{typeText(r.type, r.bits)}</TableCell>
-                    <TableCell className="hidden lg:table-cell">
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Badge variant={r.kind === "found" ? "secondary" : "default"}>{whereText(r.where, store)}</Badge>
-                        </TooltipTrigger>
-                        <TooltipContent className="max-w-xs">
-                          {whereTip(r.where, store)}
-                          {r.kind === "found" && ` (${r.found.Path})`}
-                        </TooltipContent>
-                      </Tooltip>
-                    </TableCell>
-                    <TableCell className="hidden xl:table-cell">
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <span className="block max-w-48 cursor-default truncate font-mono text-xs text-muted-foreground">{r.fingerprint}</span>
-                        </TooltipTrigger>
-                        <TooltipContent className="font-mono">{r.fingerprint}</TooltipContent>
-                      </Tooltip>
-                    </TableCell>
-                    <TableCell className="hidden lg:table-cell">
-                      {r.hosts.length === 0 ? (
-                        <span className="text-muted-foreground">{r.kind === "found" ? "–" : "no hosts"}</span>
-                      ) : (
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <span className="cursor-default">{plural(r.hosts.length, "host")}</span>
-                          </TooltipTrigger>
-                          <TooltipContent>{r.hosts.join(", ")}</TooltipContent>
-                        </Tooltip>
-                      )}
-                    </TableCell>
-                    <TableCell className="hidden text-muted-foreground lg:table-cell">
-                      {r.created ? (
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <span className="cursor-default">{timeAgo(r.created).replace(/ ago$/, "")}</span>
-                          </TooltipTrigger>
-                          <TooltipContent>Added {new Date(r.created).toLocaleString()}</TooltipContent>
-                        </Tooltip>
-                      ) : (
-                        "–"
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      {r.kind === "key" ? (
-                        <div className="flex items-center justify-end gap-1">
+                      </TableCell>
+                      <TableCell className="hidden text-muted-foreground lg:table-cell">
+                        {r.created ? (
                           <Tooltip>
                             <TooltipTrigger asChild>
-                              <Button variant="ghost" size="icon-sm" className="hidden sm:inline-flex" aria-label={`Copy ${r.name}'s public key`} onClick={() => void copyPublic([r])}>
-                                <CopyIcon />
-                              </Button>
+                              <span className="cursor-default">{timeAgo(r.created).replace(/ ago$/, "")}</span>
                             </TooltipTrigger>
-                            <TooltipContent>Copy public key</TooltipContent>
+                            <TooltipContent>Added {new Date(r.created).toLocaleString()}</TooltipContent>
                           </Tooltip>
+                        ) : (
+                          "–"
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex items-center justify-end gap-1">
+                          {r.hidden ? (
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Button variant="ghost" size="icon-sm" className="text-foreground" aria-label={`Unhide ${r.name}`} onClick={() => void hideKey(anyKey(r), false)}>
+                                  <EyeIcon />
+                                </Button>
+                              </TooltipTrigger>
+                              <TooltipContent>Unhide: list it again</TooltipContent>
+                            </Tooltip>
+                          ) : r.kind === "key" ? (
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Button variant="ghost" size="icon-sm" className="hidden sm:inline-flex" aria-label={`Copy ${r.name}'s public key`} onClick={() => void copyPublic([r])}>
+                                  <CopyIcon />
+                                </Button>
+                              </TooltipTrigger>
+                              <TooltipContent>Copy public key</TooltipContent>
+                            </Tooltip>
+                          ) : (
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Button variant="ghost" size="icon-sm" className="hidden sm:inline-flex" aria-label={`Import ${r.name}`} onClick={() => setDialog((d) => ({ kind: "import", n: d.n + 1 }))}>
+                                  <UploadIcon />
+                                </Button>
+                              </TooltipTrigger>
+                              <TooltipContent className="max-w-xs">
+                                Drop {r.found.Path} on the Import dialog, or run ferrybox keys import {r.found.Path}
+                              </TooltipContent>
+                            </Tooltip>
+                          )}
                           <DropdownMenu>
                             <DropdownMenuTrigger asChild>
-                              <Button variant="ghost" size="icon-sm" aria-label={`More for ${r.name}`}>
+                              <Button variant="ghost" size="icon-sm" aria-label={`More for ${r.name}`} className="text-foreground">
                                 <EllipsisIcon />
                               </Button>
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end" className="w-auto min-w-44 max-w-64">
                               <DropdownMenuGroup>
-                                <DropdownMenuItem onSelect={() => void copyPublic([r])}>
-                                  <CopyIcon />
-                                  Copy public key
-                                </DropdownMenuItem>
-                                <DropdownMenuItem onSelect={() => setInstalling((s) => ({ key: r.key, n: s.n + 1 }))}>
-                                  <ServerIcon />
-                                  Install on a server…
+                                {r.kind === "key" ? (
+                                  <>
+                                    <DropdownMenuItem onSelect={() => void copyPublic([r])}>
+                                      <CopyIcon />
+                                      Copy public key
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem onSelect={() => setInstalling((s) => ({ key: r.key, n: s.n + 1 }))}>
+                                      <ServerIcon />
+                                      Install on a server…
+                                    </DropdownMenuItem>
+                                  </>
+                                ) : (
+                                  <DropdownMenuItem onSelect={() => setDialog((d) => ({ kind: "import", n: d.n + 1 }))}>
+                                    <UploadIcon />
+                                    Import…
+                                  </DropdownMenuItem>
+                                )}
+                                <DropdownMenuItem onSelect={() => void hideKey(anyKey(r), !r.hidden)}>
+                                  {r.hidden ? <EyeIcon /> : <EyeOffIcon />}
+                                  {r.hidden ? "Unhide" : "Hide"}
                                 </DropdownMenuItem>
                               </DropdownMenuGroup>
-                              <DropdownMenuSeparator />
-                              <DropdownMenuGroup>
-                                <DropdownMenuItem variant="destructive" onSelect={() => askRemove([r.key])}>
-                                  <Trash2Icon />
-                                  Remove
-                                </DropdownMenuItem>
-                              </DropdownMenuGroup>
+                              {r.kind === "key" && (
+                                <>
+                                  <DropdownMenuSeparator />
+                                  <DropdownMenuGroup>
+                                    <DropdownMenuItem variant="destructive" onSelect={() => askRemove([r.key])}>
+                                      <Trash2Icon />
+                                      Remove
+                                    </DropdownMenuItem>
+                                  </DropdownMenuGroup>
+                                </>
+                              )}
                             </DropdownMenuContent>
                           </DropdownMenu>
                         </div>
-                      ) : (
-                        <div className="flex justify-end">
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button variant="ghost" size="sm" onClick={() => setDialog((d) => ({ kind: "import", n: d.n + 1 }))}>
-                                Import
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent className="max-w-xs">
-                              Drop {r.found.Path} on the Import dialog, or run ferrybox keys import {r.found.Path}
-                            </TooltipContent>
-                          </Tooltip>
-                        </div>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                ))}
+                      </TableCell>
+                    </TableRow>
+                  )
+                })}
               </TableBody>
             </Table>
           )}
@@ -1315,7 +1411,7 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
         hosts={hostNames}
         onOpenChange={(o) => !o && setInstalling((s) => ({ n: s.n }))}
         onFinished={(j) => {
-          list.refresh()
+          queryCache.invalidate(keysKeys.list)
           if (!installing.key) {
             if (j.state === "done") toast.success(`Installed ${j.key} on ${j.host}`)
             else toast.error(`${j.key} was not installed on ${j.host}`, { description: j.error })
@@ -1327,7 +1423,7 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
         onClose={() => setRemoval(undefined)}
         onRemoved={() => {
           setSelected(new Set())
-          list.refresh()
+          queryCache.invalidate(keysKeys.list)
         }}
         onStale={(ks) => askRemove(ks, true)}
       />

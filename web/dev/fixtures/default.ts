@@ -130,6 +130,35 @@ export const keyList = (now: number): KeyDetail[] => [
   },
 ]
 
+// Keys in ~/.ssh that are not imported: the user's old key, and an
+// org-managed one (only its .pub is here; the private key is in the org's
+// agent) that the user hid (T-67).
+export const sshDirList = (): Fixture["sshDir"] => [
+  {
+    ID: "7c3e9a1b2d4f",
+    Type: "ed25519",
+    Bits: 256,
+    Fingerprint: "SHA256:mockidedfile00000000000000000000000000000",
+    Comment: "you@mac",
+    Path: "/Users/you/.ssh/id_ed25519",
+    PubPath: "/Users/you/.ssh/id_ed25519.pub",
+    HasPrivate: true,
+    Encrypted: true,
+  },
+  {
+    ID: "0f9e8d7c6b5a",
+    Type: "ecdsa",
+    Bits: 256,
+    Fingerprint: "SHA256:mockorgmanaged0000000000000000000000000000",
+    Comment: "managed by Acme IT",
+    Path: "/Users/you/.ssh/acme_managed.pub",
+    PubPath: "/Users/you/.ssh/acme_managed.pub",
+    HasPrivate: false,
+    Encrypted: false,
+    hidden: true,
+  },
+]
+
 export const notificationList = (now: number): Notification[] => [
   {
     id: 4,
@@ -194,19 +223,7 @@ const fixture: FixtureFn = (now) =>
     },
     keys: keyList(now),
     secretStore: "keychain",
-    sshDir: [
-      {
-        ID: "/Users/you/.ssh/id_ed25519",
-        Type: "ed25519",
-        Bits: 256,
-        Fingerprint: "SHA256:mockidedfile00000000000000000000000000000",
-        Comment: "you@mac",
-        Path: "/Users/you/.ssh/id_ed25519",
-        PubPath: "/Users/you/.ssh/id_ed25519.pub",
-        HasPrivate: true,
-        Encrypted: true,
-      },
-    ],
+    sshDir: sshDirList(),
     jobs: [
       {
         id: "j_1",

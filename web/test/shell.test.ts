@@ -159,16 +159,20 @@ describe("command box matching", () => {
   test("providers add items from the cache and can be removed", async () => {
     const cache = new QueryCache({ fetch: async () => ({ names: ["a", "b"] }) })
     await cache.fetch("/v1/things")
+    // Other test files' modules may have registered theirs (lib/keys adds
+    // actions even with an empty cache): only this test's count.
+    const others = providedCommands(cache).map((i) => i.id)
+    const ours = () => providedCommands(cache).filter((i) => !others.includes(i.id))
     const stop = registerCommandProvider("things", (c) =>
       c.data<{ names: string[] }>("/v1/things").flatMap(({ data }) => data.names.map((n) => ({ id: `t:${n}`, group: "Things", label: n })))
     )
     const broken = registerCommandProvider("broken", () => {
       throw new Error("bug")
     })
-    expect(providedCommands(cache).map((i) => i.id)).toEqual(["t:a", "t:b"])
+    expect(ours().map((i) => i.id)).toEqual(["t:a", "t:b"])
     stop()
     broken()
-    expect(providedCommands(cache)).toEqual([])
+    expect(ours()).toEqual([])
   })
 })
 

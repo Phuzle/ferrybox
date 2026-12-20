@@ -599,6 +599,30 @@ const routes: Route[] = [
       return noContent()
     },
   },
+  // Hiding (T-67): display only. By a key's ID, name or fingerprint, or a
+  // ~/.ssh file's path, name or fingerprint.
+  ...(["hide", "unhide"] as const).map(
+    (action): Route => ({
+      method: "POST",
+      pattern: `/v1/keys/${action}`,
+      handle: async (c) => {
+        const { key } = await c.body<{ key?: string }>()
+        if (!key?.trim()) return fail(400, "bad request: no key")
+        const k = findKey(c.s, key)
+        const f = k ? undefined : c.s.sshDir.find((x) => x.Path === key || x.Path.split("/").pop() === key || x.Fingerprint === key || x.ID === key)
+        const target = k ?? f
+        if (!target) return fail(404, `keys: no such key: "${key}"`)
+        const hidden = !!target.hidden
+        if (action === "unhide" && !hidden) return fail(404, `keys: key is not hidden: "${key}"`)
+        target.hidden = action === "hide"
+        return json(200, {
+          fingerprint: k ? k.fingerprint : f!.Fingerprint,
+          label: k ? k.name : f!.Path.split("/").pop()!,
+          hidden_at: iso(Date.now()),
+        } satisfies import("../src/lib/keys-api").HiddenKey)
+      },
+    })
+  ),
   ...(["install", "uninstall"] as const).map(
     (action): Route => ({
       method: "POST",

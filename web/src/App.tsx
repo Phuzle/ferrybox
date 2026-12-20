@@ -50,6 +50,7 @@ import { useQuery } from "@/lib/use-query"
 import { HomePage, visible } from "@/pages/home"
 import { HostsPage } from "@/pages/hosts"
 import { KeysPage } from "@/pages/keys"
+import { KeyPage } from "@/pages/key"
 import { LoginPage } from "@/pages/login"
 import { AWSSessionsPage } from "@/pages/aws-sessions"
 import { PlaceholderPage } from "@/pages/placeholder"
@@ -242,6 +243,8 @@ function Dashboard({ onSignOut }: { onSignOut: () => void }) {
         <div className="flex flex-1 flex-col gap-4 p-4 pt-0 md:px-8">
           {route?.detail?.pattern === "/aws/databases/:id" ? (
             <AWSDatabasePage key={route.params.id} id={route.params.id} />
+          ) : route?.detail?.pattern === "/keys/:id" ? (
+            <KeyPage key={route.params.id} id={route.params.id} hosts={hosts} prompts={prompts} />
           ) : !page || route?.detail ? (
             <Empty className="flex-1">
               <EmptyHeader>
