@@ -508,9 +508,9 @@ type runner struct {
 	// stopAsked: stop was called, maybe before loop set cancel (a forward
 	// switched off right after it was switched on).
 	stopAsked bool
-	kickc  chan struct{}
-	done   chan struct{} // closed when loop returns
-	prev   chan struct{} // the previous runner of this forward, if any
+	kickc     chan struct{}
+	done      chan struct{} // closed when loop returns
+	prev      chan struct{} // the previous runner of this forward, if any
 
 	mu      sync.Mutex
 	st      ForwardStatus
