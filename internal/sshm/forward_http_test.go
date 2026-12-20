@@ -58,7 +58,7 @@ func newForwardsHTTP(t *testing.T) *forwardsHTTP {
 	t.Cleanup(anon.CloseIdleConnections)
 	for _, rt := range []struct{ method, path string }{
 		{"GET", "/v1/forwards"}, {"POST", "/v1/forwards"}, {"DELETE", "/v1/forwards/1"},
-		{"POST", "/v1/forwards/1/on"}, {"POST", "/v1/forwards/1/off"},
+		{"POST", "/v1/forwards/1/on"}, {"POST", "/v1/forwards/1/off"}, {"POST", "/v1/forwards/1/profile"},
 	} {
 		if code, body := fh.do(anon, rt.method, rt.path, nil); code != http.StatusUnauthorized {
 			t.Errorf("%s %s without a session: %d %s", rt.method, rt.path, code, body)
@@ -146,7 +146,14 @@ func TestForwardsOverHTTP(t *testing.T) {
 		ids = append(ids, fh.add(AddForwardRequest{Host: "web", Kind: "L", Spec: fmt.Sprintf(spec, fh.port())}))
 	}
 	fh.add(AddForwardRequest{Host: "web", Kind: "D", Spec: fmt.Sprint(fh.port())})
-	fh.add(AddForwardRequest{Via: ViaSSM, Host: "dev", Instance: "i-0123456789abcdef0", Spec: fmt.Sprintf("%d:orders.abc.eu-west-1.rds.amazonaws.com:5432", fh.port()), Region: "eu-west-1"})
+	tunnel := fh.add(AddForwardRequest{Via: ViaSSM, Host: "dev", Instance: "i-0123456789abcdef0", Spec: fmt.Sprintf("%d:orders.abc.eu-west-1.rds.amazonaws.com:5432", fh.port()), Region: "eu-west-1"})
+	// The dashboard can run a tunnel as another profile.
+	var moved ForwardStatus
+	json.Unmarshal(fh.want(http.StatusOK, "POST", fmt.Sprintf("/v1/forwards/%d/profile", tunnel), SetProfileRequest{Profile: "dev-admin"}), &moved)
+	if moved.Host != "dev-admin" || moved.Enabled {
+		t.Errorf("after the profile change: %+v", moved)
+	}
+	fh.want(http.StatusBadRequest, "POST", fmt.Sprintf("/v1/forwards/%d/profile", ids[0]), SetProfileRequest{Profile: "dev"})
 
 	// Anything else is refused, public or not, and nothing is saved.
 	for _, req := range []AddForwardRequest{

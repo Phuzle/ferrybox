@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -333,5 +334,128 @@ func TestAccountsThrottled(t *testing.T) {
 	// Each listing: account 222 three times (two retries), account 111 once.
 	if n := strings.Count(string(logged), "list-account-roles"); n != 4+4 {
 		t.Errorf("%d list-account-roles runs", n)
+	}
+}
+
+// inputs are the input files the fake aws was handed, from its log: file
+// mode, folder mode and path of each.
+func inputs(t *testing.T, log string) [][3]string {
+	t.Helper()
+	b, _ := os.ReadFile(log)
+	var out [][3]string
+	for _, l := range strings.Split(string(b), "\n") {
+		if f := strings.Fields(l); len(f) == 4 && f[0] == "input" {
+			out = append(out, [3]string{f[1], f[2], f[3]})
+		}
+	}
+	return out
+}
+
+// The token goes to aws in a private file (0600, in a fresh 0700 folder
+// under TempDir), never on /dev/stdin, which aws-cli 2.43 cannot read; the
+// file is gone once aws exits.
+func TestAccountsInputFile(t *testing.T) {
+	p := fakeHome(t)
+	a, log := fakeAWS(t, p)
+	if _, err := a.Login(context.Background(), "corp", io.Discard); err != nil {
+		t.Fatal(err)
+	}
+
+	// The fake refuses /dev/stdin as aws-cli 2.43 does, so the old way fails.
+	cmd := exec.Command(a.Path, "sso", "list-accounts", "--region", "eu-west-1", "--cli-input-json", "file:///dev/stdin")
+	cmd.Stdin = strings.NewReader(`{"accessToken":"x"}`)
+	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "Invalid JSON received") {
+		t.Fatalf("fake aws took /dev/stdin: %v %s", err, out)
+	}
+
+	for _, tmp := range []string{filepath.Join(t.TempDir(), "ws", "tmp"), ""} {
+		os.Remove(log)
+		a.TempDir = tmp
+		if _, err := a.Accounts(context.Background(), "corp"); err != nil {
+			t.Fatalf("TempDir %q: %v", tmp, err)
+		}
+		in := inputs(t, log)
+		if len(in) != 3 { // list-accounts, then the roles of two accounts
+			t.Fatalf("TempDir %q: %d input files: %v", tmp, len(in), in)
+		}
+		want := tmp
+		if want == "" {
+			want = os.TempDir()
+		}
+		for _, f := range in {
+			if f[0] != "600" || f[1] != "700" {
+				t.Errorf("modes %s %s, want 600 700", f[0], f[1])
+			}
+			if filepath.Dir(filepath.Dir(f[2])) != filepath.Clean(want) {
+				t.Errorf("input %s not in %s", f[2], want)
+			}
+			if _, err := os.Stat(filepath.Dir(f[2])); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("input folder left: %s (%v)", f[2], err)
+			}
+		}
+		if tmp != "" {
+			fi, err := os.Stat(tmp)
+			if err != nil || fi.Mode().Perm() != 0o700 {
+				t.Errorf("TempDir: %v %v", fi.Mode(), err)
+			}
+			if left, _ := os.ReadDir(tmp); len(left) != 0 {
+				t.Errorf("left in TempDir: %v", left)
+			}
+		}
+		if b, _ := os.ReadFile(log); strings.Contains(string(b), fakeToken()) {
+			t.Error("token in aws's arguments")
+		}
+	}
+
+	// Cancelled while aws runs, and aws not answering: the file goes too.
+	a.TempDir = filepath.Join(t.TempDir(), "tmp")
+	t.Setenv("FAKE_INPUT_HANG", "1")
+	old := ssoTimeout
+	t.Cleanup(func() { ssoTimeout = old })
+	for _, how := range []string{"cancel", "timeout"} {
+		os.Remove(log)
+		ctx, cancel := context.WithCancel(context.Background())
+		ssoTimeout = time.Minute
+		if how == "timeout" {
+			ssoTimeout = 300 * time.Millisecond
+		} else {
+			go func() {
+				for len(inputs(t, log)) == 0 {
+					time.Sleep(20 * time.Millisecond)
+				}
+				cancel()
+			}()
+		}
+		start := time.Now()
+		_, err := a.Accounts(ctx, "corp")
+		cancel()
+		if err == nil || time.Since(start) > 10*time.Second {
+			t.Fatalf("%s: %v after %v", how, err, time.Since(start))
+		}
+		if how == "timeout" && !errNoAnswer(err) {
+			t.Errorf("timeout: %v", err)
+		}
+		in := inputs(t, log)
+		if len(in) == 0 {
+			t.Fatalf("%s: aws never got its input", how)
+		}
+		for _, f := range in {
+			if _, err := os.Stat(filepath.Dir(f[2])); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("%s: input folder left: %s", how, f[2])
+			}
+		}
+	}
+
+	// Folders a crashed run left are cleaned at start.
+	stale := filepath.Join(a.TempDir, inputPrefix+"123")
+	os.MkdirAll(stale, 0o700)
+	keep := filepath.Join(a.TempDir, "other")
+	os.MkdirAll(keep, 0o700)
+	CleanInputs(a.TempDir)
+	if _, err := os.Stat(stale); !errors.Is(err, os.ErrNotExist) {
+		t.Error("stale input folder kept")
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Error("CleanInputs removed another folder")
 	}
 }

@@ -37,7 +37,7 @@ import type {
   Severity,
 } from "../src/lib/api"
 import { fixtures } from "./fixtures"
-import type { AddForwardResponse, Forward, RemoveForwardConfirm } from "../src/lib/aws-databases"
+import type { AddForwardResponse, Forward, RemoveForwardConfirm, SetProfileRequest } from "../src/lib/aws-databases"
 import type { KeyDetail, KeyJob, KeyList, KeyType } from "../src/lib/keys-api"
 import { iso, type Fixture } from "./fixtures/types"
 
@@ -190,6 +190,40 @@ function notify(
   const data = `event: notification\nid: ${out.id}\ndata: ${JSON.stringify(out)}\n\n`
   for (const cl of s.clients) if (!cl.send(data)) s.clients.delete(cl)
   return out
+}
+
+// deniedMessage is what the daemon says of an SSM forward AWS refused
+// (sshm.NotAllowedError), from aws's AccessDeniedException.
+function deniedMessage(s: State, f: Forward): string {
+  const p = s.aws.status.profiles.find((x) => x.profile === f.host)
+  const who =
+    p?.role && p.account ? ` (role ${p.role} in account ${p.account})` : p?.role ? ` (role ${p.role})` : ""
+  return (
+    `AWS did not allow profile ${f.host}${who} to start this tunnel: it may not use ssm:StartSession on instance ${f.instance}. ` +
+    `A tunnel needs ssm:StartSession on instance ${f.instance} and on the document AWS-StartPortForwardingSessionToRemoteHost. ` +
+    "Pick a profile whose role allows that."
+  )
+}
+
+// startTunnel runs a forward that was just added, switched on or given
+// another profile: connected after a moment, or, for a profile AWS refuses,
+// not-allowed with one notification and no retries.
+function startTunnel(s: State, f: Forward) {
+  Object.assign(f, { state: "starting", since: undefined, retries: 0, lastError: undefined, lastErrorAt: undefined })
+  setTimeout(() => {
+    if (!f.enabled || f.state !== "starting") return
+    if (f.via === "ssm" && s.aws.notAllowed?.includes(f.host)) {
+      Object.assign(f, { state: "not-allowed", retries: 1, lastError: deniedMessage(s, f), lastErrorAt: iso(Date.now()) })
+      notify(s, {
+        kind: "forward.dropped",
+        severity: "error",
+        title: `ferrybox: AWS did not allow the tunnel through ${f.host}`,
+        body: `${f.lastError} ferrybox does not retry it until you change its profile or switch it on again.`,
+        link: "/aws/databases",
+        key: `forward:${f.id}`,
+      })
+    } else Object.assign(f, { state: "connected", since: iso(Date.now()) })
+  }, 1500)
 }
 
 function stream(c: Ctx): Response {
@@ -915,7 +949,7 @@ const routes: Route[] = [
         retries: 0,
       }
       c.s.forwards.push(f)
-      setTimeout(() => Object.assign(f, { state: "connected", since: iso(Date.now()) }), 1500)
+      startTunnel(c.s, f)
       return json(201, { forward: f } satisfies AddForwardResponse)
     },
   },
@@ -928,14 +962,34 @@ const routes: Route[] = [
         if (!f) return fail(404, `no forward ${c.p.id}`)
         if (sw === "on" && f.public) return fail(403, `the dashboard opens forwards on loopback only: -${f.kind} ${f.bindPort} is public; use fbx forwards for that`)
         if (sw === "off") Object.assign(f, { enabled: false, state: "off", since: undefined })
-        else {
-          Object.assign(f, { enabled: true, state: c.s.aws.signedOut.includes(f.host) ? "needs-aws-sign-in" : "starting" })
-          if (f.state === "starting") setTimeout(() => Object.assign(f, { state: "connected", since: iso(Date.now()) }), 1500)
+        else if (c.s.aws.signedOut.includes(f.host)) Object.assign(f, { enabled: true, state: "needs-aws-sign-in" })
+        else if (!f.enabled || f.state === "not-allowed") {
+          // As the daemon: switching on a refused tunnel tries once more.
+          f.enabled = true
+          startTunnel(c.s, f)
         }
         return json(200, f satisfies Forward)
       },
     })
   ),
+  {
+    method: "POST",
+    pattern: "/v1/forwards/{id}/profile",
+    handle: async (c) => {
+      const f = c.s.forwards.find((x) => x.id === Number(c.p.id))
+      if (!f) return fail(404, `forward ${c.p.id}: no such forward`)
+      const req = await c.body<Partial<SetProfileRequest>>()
+      if (!/^[A-Za-z0-9][A-Za-z0-9_.@+-]*$/.test(req.profile ?? ""))
+        return fail(400, `AWS profile "${req.profile ?? ""}": use letters, digits and - _ . @ +`)
+      if (f.via !== "ssm") return fail(400, `forward ${f.id}: not an SSM forward: only those have an AWS profile`)
+      f.host = req.profile!
+      if (f.enabled) {
+        if (c.s.aws.signedOut.includes(f.host)) Object.assign(f, { state: "needs-aws-sign-in" })
+        else startTunnel(c.s, f)
+      }
+      return json(200, f satisfies Forward)
+    },
+  },
   {
     method: "DELETE",
     pattern: "/v1/forwards/{id}",

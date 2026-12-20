@@ -32,6 +32,98 @@ const StateNeedsAWSSignIn = "needs-aws-sign-in"
 // its AWS sign-in expired.
 var ErrNeedsAWSSignIn = errors.New("needs AWS sign-in")
 
+// StateNotAllowed: AWS refused the session (access denied): the forward's
+// profile, or rather its role, may not start it. Retrying cannot help, so
+// the forward is not started again until it is changed (another profile)
+// or switched on again.
+const StateNotAllowed = "not-allowed"
+
+// ErrAWSNotAllowed is in the error of an SSM forward AWS refused to start
+// (a *NotAllowedError).
+var ErrAWSNotAllowed = errors.New("not allowed by AWS")
+
+// NotAllowedError says, in plain words, that AWS refused an SSM forward's
+// profile and what the profile's role needs instead.
+type NotAllowedError struct {
+	Profile  string
+	Role     string // the role (an SSO permission set's name), if aws said
+	Account  string
+	Action   string // e.g. ssm:StartSession, if aws said
+	Resource string // what the action was refused on, if aws said
+	Instance string
+	Document string // the Session Manager document of the forward
+}
+
+func (e *NotAllowedError) Error() string {
+	who := "profile " + e.Profile
+	switch {
+	case e.Role != "" && e.Account != "":
+		who += " (role " + e.Role + " in account " + e.Account + ")"
+	case e.Role != "":
+		who += " (role " + e.Role + ")"
+	}
+	msg := "AWS did not allow " + who + " to start this tunnel"
+	if e.Action != "" {
+		msg += ": it may not use " + e.Action
+		if e.Resource != "" {
+			msg += " on " + e.Resource
+		}
+	}
+	return msg + ". A tunnel needs ssm:StartSession on instance " + e.Instance + " and on the document " + e.Document +
+		". Pick a profile whose role allows that."
+}
+
+// Is makes errors.Is(err, ErrAWSNotAllowed) true.
+func (e *NotAllowedError) Is(target error) bool { return target == ErrAWSNotAllowed }
+
+var (
+	// deniedRE matches aws's ways of saying the caller lacks a permission.
+	deniedRE      = regexp.MustCompile(`(?i)AccessDenied|not authorized to perform|UnauthorizedOperation|is not authorized to`)
+	deniedActRE   = regexp.MustCompile(`not authorized to perform:? ([A-Za-z0-9-]+:[A-Za-z0-9*]+)`)
+	deniedResRE   = regexp.MustCompile(`on resource:? (arn:[^\s;]+)`)
+	deniedUserRE  = regexp.MustCompile(`arn:aws[a-z-]*:(?:sts|iam)::([0-9]{12}):(assumed-role|role|user)/([^/\s;]+)`)
+	ssoRoleNameRE = regexp.MustCompile(`^AWSReservedSSO_(.+)_[0-9a-f]{16}$`)
+)
+
+// notAllowed reads aws's output for f: a *NotAllowedError when it says the
+// profile lacks a permission, else nil.
+func notAllowed(f Forward, out string) *NotAllowedError {
+	if !deniedRE.MatchString(out) {
+		return nil
+	}
+	doc, _ := f.ssmDocument()
+	e := &NotAllowedError{Profile: f.Host, Instance: f.Instance, Document: doc}
+	if m := deniedActRE.FindStringSubmatch(out); m != nil {
+		e.Action = m[1]
+	}
+	if m := deniedResRE.FindStringSubmatch(out); m != nil {
+		e.Resource = resourceName(m[1])
+	}
+	if m := deniedUserRE.FindStringSubmatch(out); m != nil {
+		e.Account = m[1]
+		if m[2] != "user" {
+			e.Role = m[3]
+			if r := ssoRoleNameRE.FindStringSubmatch(m[3]); r != nil {
+				e.Role = r[1]
+			}
+		}
+	}
+	return e
+}
+
+// resourceName shortens an ARN to what it names: "instance i-…",
+// "document AWS-…"; other ARNs as they are.
+func resourceName(arn string) string {
+	parts := strings.SplitN(arn, ":", 6)
+	if len(parts) == 6 {
+		kind, id, ok := strings.Cut(parts[5], "/")
+		if ok && (kind == "instance" || kind == "document" || kind == "managed-instance") {
+			return kind + " " + id
+		}
+	}
+	return arn
+}
+
 var (
 	instanceRE   = regexp.MustCompile(`^(i|mi)-[0-9a-f]{8,17}$`)
 	awsProfileRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.@+-]*$`)
@@ -201,8 +293,9 @@ var awsSignInLines = []string{
 }
 
 // ssmError marks err with ErrNeedsAWSSignIn when aws's output says the
-// profile's sign-in is gone.
-func ssmError(err error) error {
+// profile's sign-in is gone, and turns it into a *NotAllowedError when aws
+// says the profile lacks a permission.
+func ssmError(f Forward, err error) error {
 	if err == nil {
 		return nil
 	}
@@ -211,6 +304,9 @@ func ssmError(err error) error {
 		if strings.Contains(low, l) {
 			return fmt.Errorf("%w: %v", ErrNeedsAWSSignIn, err)
 		}
+	}
+	if e := notAllowed(f, err.Error()); e != nil {
+		return e
 	}
 	return err
 }

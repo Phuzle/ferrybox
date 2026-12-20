@@ -15,10 +15,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/db"
+	"github.com/Phuzle/ferrybox/internal/notify"
 )
 
 // fakeSSMMain makes the test binary a fake aws (FB_FAKE_AWS) or a fake
@@ -27,7 +29,8 @@ import (
 // The fake aws checks `ssm start-session --profile p --target i-…
 // --document-name d --parameters json`, then starts session-manager-plugin
 // found on its PATH, as the real one does. Profile "expired" fails the way
-// an expired SSO sign-in does. The fake plugin listens on localPortNumber
+// an expired SSO sign-in does, and profile "readonly" the way AWS refuses
+// a role without ssm:StartSession. The fake plugin listens on localPortNumber
 // and relays each connection to 127.0.0.1:portNumber (standing in for the
 // instance or the remote host).
 func fakeSSMMain() (int, bool) {
@@ -54,6 +57,10 @@ func fakeAWS(args []string) int {
 	if args[3] == "expired" {
 		fmt.Fprintln(os.Stderr, "\nError when retrieving token from sso: Token has expired and refresh failed")
 		return 255
+	}
+	if args[3] == "readonly" {
+		fmt.Fprintln(os.Stderr, "\naws: [ERROR]: "+deniedOutput(args[5]))
+		return 254
 	}
 	var params map[string][]string
 	if err := json.Unmarshal([]byte(args[9]), &params); err != nil {
@@ -164,15 +171,70 @@ func TestParseSSMForward(t *testing.T) {
 	}
 }
 
+// deniedOutput is what aws says when the role lacks ssm:StartSession on
+// the instance (as seen from aws-cli 2.43; the account and names made up).
+func deniedOutput(instance string) string {
+	return "An error occurred (AccessDeniedException) when calling the StartSession operation: User: " +
+		"arn:aws:sts::111111111111:assumed-role/AWSReservedSSO_ReadOnly_0123456789abcdef/me@example.com is not authorized " +
+		"to perform: ssm:StartSession on resource: arn:aws:ec2:us-east-1:111111111111:instance/" + instance +
+		" because no identity-based policy allows the ssm:StartSession action"
+}
+
 func TestSSMError(t *testing.T) {
-	if err := ssmError(errors.New("exit status 255: Error when retrieving token from sso: Token has expired and refresh failed")); !errors.Is(err, ErrNeedsAWSSignIn) {
+	f, _ := ParseSSMForward("readonly", "i-0123456789abcdef0", "15432:db.internal:5432")
+	if err := ssmError(f, errors.New("exit status 255: Error when retrieving token from sso: Token has expired and refresh failed")); !errors.Is(err, ErrNeedsAWSSignIn) {
 		t.Errorf("expired: %v", err)
 	}
-	if err := ssmError(errors.New("exit status 254: TargetNotConnected")); errors.Is(err, ErrNeedsAWSSignIn) {
+	if err := ssmError(f, errors.New("exit status 254: TargetNotConnected")); errors.Is(err, ErrNeedsAWSSignIn) || errors.Is(err, ErrAWSNotAllowed) {
 		t.Errorf("not a sign-in error: %v", err)
 	}
-	if ssmError(nil) != nil {
+	if ssmError(f, nil) != nil {
 		t.Error("nil")
+	}
+
+	// Access denied: plain words, which profile and role, and what it needs.
+	err := ssmError(f, errors.New("exit status 254: aws: [ERROR]: "+deniedOutput("i-0123456789abcdef0")))
+	var na *NotAllowedError
+	if !errors.Is(err, ErrAWSNotAllowed) || !errors.As(err, &na) || errors.Is(err, ErrNeedsAWSSignIn) {
+		t.Fatalf("denied: %v", err)
+	}
+	want := "AWS did not allow profile readonly (role ReadOnly in account 111111111111) to start this tunnel: " +
+		"it may not use ssm:StartSession on instance i-0123456789abcdef0. A tunnel needs ssm:StartSession on instance " +
+		"i-0123456789abcdef0 and on the document AWS-StartPortForwardingSessionToRemoteHost. Pick a profile whose role allows that."
+	if err.Error() != want {
+		t.Errorf("message\n%s\nwant\n%s", err, want)
+	}
+	if strings.Contains(err.Error(), "me@example.com") {
+		t.Error("the user's session name is in the message")
+	}
+
+	// The document refused, an IAM user, a bare AccessDenied, a forward to
+	// the instance itself.
+	g, _ := ParseSSMForward("ops", "i-0123456789abcdef0", "2222:localhost:22")
+	for _, c := range []struct {
+		f        Forward
+		out      string
+		contains []string
+	}{
+		{f, "An error occurred (AccessDeniedException) when calling the StartSession operation: User: arn:aws:sts::222222222222:assumed-role/Developer/me is not authorized to perform: ssm:StartSession on resource: arn:aws:ssm:us-east-1::document/AWS-StartPortForwardingSessionToRemoteHost",
+			[]string{"(role Developer in account 222222222222)", "may not use ssm:StartSession on document AWS-StartPortForwardingSessionToRemoteHost."}},
+		{g, "An error occurred (AccessDeniedException) when calling the StartSession operation: User: arn:aws:iam::333333333333:user/ci is not authorized to perform: ssm:StartSession on resource: arn:aws:ec2:eu-west-1:333333333333:instance/i-0123456789abcdef0",
+			[]string{"AWS did not allow profile ops to start", "on the document AWS-StartPortForwardingSession."}},
+		{g, "An error occurred (AccessDenied) when calling the StartSession operation: Access Denied",
+			[]string{"AWS did not allow profile ops to start this tunnel. A tunnel needs ssm:StartSession on instance i-0123456789abcdef0"}},
+		{g, "An error occurred (AccessDeniedException) when calling the StartSession operation: User: arn:aws:sts::111111111111:assumed-role/Ops/me is not authorized to perform: kms:GenerateDataKey on resource: arn:aws:kms:eu-west-1:111111111111:key/abc",
+			[]string{"may not use kms:GenerateDataKey on arn:aws:kms:eu-west-1:111111111111:key/abc."}},
+	} {
+		err := ssmError(c.f, errors.New("exit status 254: "+c.out))
+		if !errors.Is(err, ErrAWSNotAllowed) {
+			t.Errorf("%s: not refused: %v", c.out, err)
+			continue
+		}
+		for _, w := range c.contains {
+			if !strings.Contains(err.Error(), w) {
+				t.Errorf("%q\nlacks %q", err, w)
+			}
+		}
 	}
 }
 
@@ -306,6 +368,98 @@ func TestSSMForwardRuns(t *testing.T) {
 	logged, _ := os.ReadFile(os.Getenv("FB_FAKE_AWS_LOG"))
 	if !strings.Contains(string(logged), "--profile acme-dev --target i-0123456789abcdef0 --document-name AWS-StartPortForwardingSessionToRemoteHost") {
 		t.Errorf("aws runs:\n%s", logged)
+	}
+}
+
+// A forward AWS refuses (access denied) shows not-allowed with a plain
+// message, posts one notification and is not started again: not by its
+// backoff, a network change or a sign-in, only by switching it on again or
+// changing its profile.
+func TestSSMForwardNotAllowed(t *testing.T) {
+	svc := fakeSSMSetup(t)
+	notes := &fakeNotifier{}
+	svc.Notify = notes
+	var network atomic.Value
+	network.Store("wifi-1")
+	svc.Network, svc.NetInterval = func() string { return network.Load().(string) }, 20*time.Millisecond
+	c := forwardsDaemon(t, svc)
+	ctx := context.Background()
+	runs := func(profile string) int {
+		b, _ := os.ReadFile(os.Getenv("FB_FAKE_AWS_LOG"))
+		return strings.Count(string(b), "--profile "+profile+" ")
+	}
+
+	var added AddForwardResponse
+	req := AddForwardRequest{Host: "readonly", Spec: fmt.Sprintf("%d:db.internal:5432", freePort(t)), Via: ViaSSM, Instance: "i-0123456789abcdef0"}
+	if err := c.Do(ctx, http.MethodPost, "/v1/forwards", req, &added); err != nil {
+		t.Fatal(err)
+	}
+	id := added.Forward.ID
+	st := waitFor(t, svc, id, "not-allowed", func(f ForwardStatus) bool { return f.State == StateNotAllowed })
+	if !strings.Contains(st.LastError, "AWS did not allow profile readonly (role ReadOnly in account 111111111111)") ||
+		!strings.Contains(st.LastError, "AWS-StartPortForwardingSessionToRemoteHost") || st.NextTry != "" || st.Retries != 1 {
+		t.Errorf("status %+v", st)
+	}
+	// Many backoffs (50 to 200 ms) pass, the network changes, the profile
+	// signs in: aws is not run again.
+	time.Sleep(400 * time.Millisecond)
+	network.Store("wifi-2")
+	svc.AWSSignedIn([]string{"readonly"})
+	time.Sleep(400 * time.Millisecond)
+	if n := runs("readonly"); n != 1 {
+		t.Errorf("aws ran %d times for a refused forward", n)
+	}
+	if st := waitFor(t, svc, id, "still not-allowed", func(ForwardStatus) bool { return true }); st.State != StateNotAllowed {
+		t.Errorf("after waiting: %+v", st)
+	}
+	notes.mu.Lock()
+	events := slices.Clone(notes.events)
+	notes.mu.Unlock()
+	if len(events) != 1 || events[0].Severity != notify.Error || events[0].Key != fmt.Sprintf("forward:%d", id) ||
+		!strings.Contains(events[0].Body, "AWS did not allow profile readonly") || events[0].Link != "/aws/databases" {
+		t.Errorf("notifications: %+v", events)
+	}
+
+	// Switching it on again (it is still on) tries once more.
+	if err := c.Do(ctx, http.MethodPost, fmt.Sprintf("/v1/forwards/%d/on", id), nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "a second try", func() bool { return runs("readonly") == 2 })
+	waitFor(t, svc, id, "not-allowed again", func(f ForwardStatus) bool { return f.State == StateNotAllowed && f.Retries == 1 })
+	time.Sleep(300 * time.Millisecond)
+	if n := runs("readonly"); n != 2 {
+		t.Errorf("aws ran %d times after one switch-on", n)
+	}
+
+	// Another profile: it starts as that one and connects.
+	var sw ForwardStatus
+	if err := c.Do(ctx, http.MethodPost, fmt.Sprintf("/v1/forwards/%d/profile", id), SetProfileRequest{Profile: "acme-dev"}, &sw); err != nil {
+		t.Fatal(err)
+	}
+	if sw.Host != "acme-dev" {
+		t.Errorf("after the profile change: %+v", sw)
+	}
+	waitFor(t, svc, id, "connected as acme-dev", func(f ForwardStatus) bool { return f.State == StateConnected && f.Host == "acme-dev" })
+
+	// Only SSM forwards have a profile; names and ids are checked.
+	for _, bad := range []struct {
+		path string
+		body any
+	}{
+		{fmt.Sprintf("/v1/forwards/%d/profile", id), SetProfileRequest{Profile: "-x"}},
+		{fmt.Sprintf("/v1/forwards/%d/profile", id), SetProfileRequest{Profile: ""}},
+		{"/v1/forwards/999/profile", SetProfileRequest{Profile: "dev"}},
+	} {
+		if err := c.Do(ctx, http.MethodPost, bad.path, bad.body, nil); err == nil {
+			t.Errorf("%s %+v accepted", bad.path, bad.body)
+		}
+	}
+	var ssh AddForwardResponse
+	if err := c.Do(ctx, http.MethodPost, "/v1/forwards", AddForwardRequest{Host: "web", Kind: "L", Spec: fmt.Sprintf("%d:localhost:80", freePort(t)), Off: true}, &ssh); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Do(ctx, http.MethodPost, fmt.Sprintf("/v1/forwards/%d/profile", ssh.Forward.ID), SetProfileRequest{Profile: "dev"}, nil); err == nil || !strings.Contains(err.Error(), "not an SSM forward") {
+		t.Errorf("profile of an ssh forward: %v", err)
 	}
 }
 

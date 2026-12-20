@@ -3,6 +3,7 @@ package aws
 import (
 	"context"
 	"log/slog"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -34,6 +35,7 @@ type Watcher struct {
 	accounts oneCall[[]Account]
 	log      *slog.Logger    // aws's failures; set by Start
 	ctx      context.Context // ends when the service stops
+	tempDir  string          // CLI.TempDir: <workspace>/tmp; set by Start
 
 	editMu sync.Mutex // one API edit at a time
 }
@@ -63,8 +65,14 @@ func (w *Watcher) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 		w.Interval = DefaultPollInterval
 	}
 	log := h.Logger().With("service", w.Name())
+	tmp := "" // no workspace (tests): the system's temp folder
+	if ws := h.Workspace().Dir; ws != "" {
+		tmp = filepath.Join(ws, "tmp")
+		CleanInputs(tmp)
+	}
 	w.mu.Lock()
 	w.log = log
+	w.tempDir = tmp
 	w.mu.Unlock()
 	w.load(log)
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))

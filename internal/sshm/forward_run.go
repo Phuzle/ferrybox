@@ -504,6 +504,45 @@ func (r *runner) post(ctx context.Context, s *Forwards, log *slog.Logger, kind n
 	}
 }
 
+// refused records that AWS refused the forward (StateNotAllowed), posts
+// one notification, and waits for the runner to be stopped: the forward
+// starts again only when it is changed or switched on again (Forwards.retry),
+// never by itself, a network change or a sign-in.
+func (r *runner) refused(ctx context.Context, s *Forwards, log *slog.Logger, err error) {
+	now := time.Now()
+	r.set(func(st *ForwardStatus) {
+		st.Retries++
+		st.State, st.Since, st.NextTry = StateNotAllowed, "", ""
+		st.LastError, st.LastErrorAt = err.Error(), now.UTC().Format(time.RFC3339)
+	})
+	log.Warn("AWS did not allow the forward; not retrying it until it is changed or switched on again", "err", err)
+	if s.Notify != nil {
+		link := "/ssh/forwards"
+		if r.f.Via == ViaSSM {
+			link = "/aws/databases"
+		}
+		e := notify.Event{Kind: notify.ForwardDropped, Severity: notify.Error, Key: "forward:" + strconv.FormatInt(r.f.ID, 10), Link: link,
+			Title: "ferrybox: AWS did not allow the tunnel through " + r.f.Host,
+			Body:  err.Error() + " ferrybox does not retry it until you change its profile or switch it on again."}
+		if perr := s.Notify.Post(context.WithoutCancel(ctx), e); perr != nil {
+			log.Warn("notification failed", "err", perr)
+		}
+	}
+	<-ctx.Done()
+}
+
+// retry starts forward id again if AWS refused it (StateNotAllowed): it is
+// what switching such a forward on (it is still enabled) means. The next
+// Reload starts a new runner.
+func (s *Forwards) retry(id int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r := s.runners[id]; r != nil && r.status().State == StateNotAllowed {
+		r.stop()
+		delete(s.runners, id)
+	}
+}
+
 func (r *runner) stop() {
 	r.mu.Lock()
 	cancel := r.cancel
@@ -552,6 +591,10 @@ func (r *runner) loop(parent context.Context, s *Forwards) {
 			}
 		}
 		if ctx.Err() != nil {
+			return
+		}
+		if !kicked && errors.Is(err, ErrAWSNotAllowed) {
+			r.refused(ctx, s, log, err)
 			return
 		}
 		if connectedFor >= s.StableAfter || kicked {
@@ -878,7 +921,7 @@ func (r *runner) runOnce(ctx context.Context, s *Forwards, log *slog.Logger) (co
 	}
 	mu.Unlock()
 	if r.f.Via == ViaSSM {
-		err = ssmError(err)
+		err = ssmError(r.f, err)
 	}
 	return connected, kicked, err
 }

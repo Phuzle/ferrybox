@@ -6,7 +6,10 @@
 # $FAKE_STS_GATE set, it first waits for that file. It also answers T-42's
 # RDS, SSM and EC2 reads from testdata/rds, and makes a fake IAM token
 # (carrying $FAKE_TOKEN) for rds generate-db-auth-token. The SSO token must
-# come on stdin, never in arguments.
+# come in the file --cli-input-json names, never in arguments; like aws-cli
+# 2.43 on macOS, file:///dev/stdin is refused as invalid JSON. Each input
+# file is logged as "input <file mode> <folder mode> <path>"; with
+# $FAKE_INPUT_HANG set, sso calls then never answer.
 #
 # With $FAKE_STATE (a folder), sts and the RDS/SSM/EC2 reads act like aws
 # renewing a shared SSO token: a call on a profile whose sso-session has
@@ -49,8 +52,23 @@ case "$1 $2" in
 	echo "Attempting to open your browser. Code: ABCD-EFGH"
 	;;
 "sso list-accounts" | "sso list-account-roles")
-	[ "$3 $4 $5 $6" = "--region eu-west-1 --cli-input-json file:///dev/stdin" ] || { echo "bad args: $*" >&2; exit 2; }
-	in=$(cat)
+	[ "$3 $4 $5" = "--region eu-west-1 --cli-input-json" ] || { echo "bad args: $*" >&2; exit 2; }
+	case "$6" in
+	file:///dev/stdin)
+		echo "" >&2
+		echo "aws: [ERROR]: An error occurred (ParamValidation): Error parsing parameter 'cli-input-json': Invalid JSON received." >&2
+		exit 252
+		;;
+	file://*) f=${6#file://} ;;
+	*) echo "bad input: $6" >&2; exit 2 ;;
+	esac
+	mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+	echo "input $(mode_of "$f") $(mode_of "$(dirname "$f")") $f" >> "$FAKE_LOG"
+	if [ -n "$FAKE_INPUT_HANG" ]; then
+		sleep 30
+		exit 0
+	fi
+	in=$(cat "$f")
 	case "$in" in
 	*"\"accessToken\":\"$FAKE_TOKEN\""*) ;;
 	*) echo "An error occurred (UnauthorizedException) when calling the $2 operation: input was $in" >&2; exit 254 ;;

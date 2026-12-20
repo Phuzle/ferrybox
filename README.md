@@ -194,6 +194,7 @@ ferrybox aws login work            # sign in in the browser
 ferrybox aws profiles add -session work -all   # a profile for each account and role
 ferrybox aws status                # who each profile is, and when its sign-in expires
 ferrybox aws db ls <profile>       # RDS databases; `aws db tunnel` reaches one through SSM
+ferrybox aws db tunnel -aws-profile <admin> <profile> <db>   # tunnel as a role allowed ssm:StartSession
 
 # Sync (CLI only for now)
 ferrybox tenants add myapp         # prints the push URL and a token, once

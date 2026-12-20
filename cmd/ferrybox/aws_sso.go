@@ -6,12 +6,15 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/cloud/aws"
+	"github.com/Phuzle/ferrybox/internal/daemon"
 )
 
 // awsNow is the clock for backup names (a seam for tests).
@@ -27,7 +30,20 @@ func awsCLI() (*aws.CLI, error) {
 	if err != nil {
 		return nil, errors.New("the aws CLI is not installed (" + prog + " aws tools -install)")
 	}
-	return &aws.CLI{Paths: p, Path: path}, nil
+	return &aws.CLI{Paths: p, Path: path, TempDir: awsTempDir()}, nil
+}
+
+// awsTempDir is where aws's private input files go: the workspace's tmp
+// folder when the workspace exists, else the system's temp folder ("").
+func awsTempDir() string {
+	ws, err := daemon.ResolveWorkspace("")
+	if err != nil {
+		return ""
+	}
+	if fi, err := os.Stat(ws.Dir); err != nil || !fi.IsDir() {
+		return ""
+	}
+	return filepath.Join(ws.Dir, "tmp")
 }
 
 // awsEdit applies change to a copy of ~/.aws/config, shows the diff, asks

@@ -91,7 +91,6 @@ type call struct {
 	// timeout.
 	profile string
 	timeout time.Duration
-	stdin   []byte
 	args    []string
 	// hide are strings (tokens) never logged or returned.
 	hide []string
@@ -122,9 +121,6 @@ func (a *CLI) runAWS(ctx context.Context, c call) (stdout []byte, stderr string,
 	ownGroup(cmd)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
-	if c.stdin != nil {
-		cmd.Stdin = bytes.NewReader(c.stdin)
-	}
 	start := time.Now()
 	runErr := cmd.Run()
 	stderr = scrub(errb.String(), c.hide)

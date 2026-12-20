@@ -25,6 +25,7 @@ var forwardsCommands = []command{
 	{"rm", "stop and delete a forward", forwardsRemove},
 	{"on", "switch a forward on", func(a []string, o, e io.Writer) int { return forwardsSwitch("on", a, o, e) }},
 	{"off", "switch a forward off", func(a []string, o, e io.Writer) int { return forwardsSwitch("off", a, o, e) }},
+	{"profile", "run an SSM forward as another AWS profile: profile <id> <aws-profile>", forwardsProfile},
 }
 
 // forwardsWorkspace is the -workspace flag of `ferrybox forwards`.
@@ -197,6 +198,10 @@ func forwardsList(args []string, stdout, stderr io.Writer) int {
 			if f.State == sshm.StateNeedsAWSSignIn {
 				fmt.Fprintf(stdout, "\nForward %d needs an AWS sign-in for profile %s (aws sso login --profile %s).\n", f.ID, f.Host, f.Host)
 			}
+			if f.State == sshm.StateNotAllowed {
+				fmt.Fprintf(stdout, "\nForward %d is not allowed by AWS. %s\n", f.ID, f.LastError)
+				fmt.Fprint(stdout, notAllowedHint(f.ID))
+			}
 		}
 		return nil
 	})
@@ -356,4 +361,134 @@ func forwardsSwitch(name string, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "Forward %d (%s %s) is %s: %s.\n", f.ID, f.Host, f.String(), name, f.State)
 		return nil
 	})
+}
+
+// notAllowedHint says how to go on with a forward AWS refused.
+func notAllowedHint(id int64) string {
+	return fmt.Sprintf("ferrybox does not retry it. Run it as another profile (%s forwards profile %d <aws-profile>),\n"+
+		"or switch it on again once its role allows it (%s forwards on %d).\n", prog, id, prog, id)
+}
+
+func forwardsProfile(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("forwards profile", stderr)
+	fs.Usage = func() { fmt.Fprintln(stderr, "Usage: "+prog+" forwards profile <id> <aws-profile>") }
+	if code, ok := parse(fs, args); !ok {
+		return code
+	}
+	if fs.NArg() != 2 {
+		fs.Usage()
+		return exitUsage
+	}
+	id, err := strconv.ParseInt(fs.Arg(0), 10, 64)
+	if err != nil || id < 1 {
+		fmt.Fprintf(stderr, prog+" forwards profile: %q is not a forward id (see "+prog+" forwards ls)\n", fs.Arg(0))
+		return exitUsage
+	}
+	if err := sshm.ValidAWSProfile(fs.Arg(1)); err != nil {
+		fmt.Fprintf(stderr, prog+" forwards profile: %v\n", err)
+		return exitUsage
+	}
+	code := exitOK
+	if c := withForwards(stderr, "profile", func(ctx context.Context, fc *forwardsClient) error {
+		f, err := setForwardProfile(ctx, fc, id, fs.Arg(1), stdout)
+		if err != nil || fc.offline != nil || !f.Enabled {
+			return err
+		}
+		code = reportTunnel(waitForward(ctx, fc.statuses, id, tunnelWait), stdout, stderr)
+		return nil
+	}); c != exitOK {
+		return c
+	}
+	return code
+}
+
+// setForwardProfile runs SSM forward id as profile.
+func setForwardProfile(ctx context.Context, fc *forwardsClient, id int64, profile string, stdout io.Writer) (sshm.Forward, error) {
+	if fc.offline != nil {
+		f, err := fc.offline.SetProfile(ctx, id, profile)
+		if err != nil {
+			return f, err
+		}
+		fmt.Fprintf(stdout, "Forward %d now runs as AWS profile %s.\n", id, profile)
+		fc.note(stdout)
+		return f, nil
+	}
+	var st sshm.ForwardStatus
+	if err := fc.c.Do(ctx, http.MethodPost, "/v1/forwards/"+strconv.FormatInt(id, 10)+"/profile", sshm.SetProfileRequest{Profile: profile}, &st); err != nil {
+		return sshm.Forward{}, err
+	}
+	fmt.Fprintf(stdout, "Forward %d now runs as AWS profile %s.\n", id, profile)
+	return st.Forward, nil
+}
+
+// statuses lists the forwards with their states from the daemon, or (not
+// running) as saved.
+func (fc *forwardsClient) statuses(ctx context.Context) ([]sshm.ForwardStatus, error) {
+	if fc.offline != nil {
+		saved, err := fc.offline.List(ctx)
+		var out []sshm.ForwardStatus
+		for _, f := range saved {
+			out = append(out, sshm.ForwardStatus{Forward: f, State: sshm.StateNotRunning})
+		}
+		return out, err
+	}
+	var resp sshm.ForwardsResponse
+	err := fc.c.Do(ctx, http.MethodGet, "/v1/forwards", nil, &resp)
+	return resp.Forwards, err
+}
+
+// tunnelWait is how long the CLI waits for a new SSM forward to connect or
+// fail (a seam for tests).
+var tunnelWait = 20 * time.Second
+
+// waitForward polls forward id until it is no longer starting, or for at
+// most wait; it returns the last status seen (State "" if none).
+func waitForward(ctx context.Context, list func(context.Context) ([]sshm.ForwardStatus, error), id int64, wait time.Duration) sshm.ForwardStatus {
+	deadline := time.Now().Add(wait)
+	var last sshm.ForwardStatus
+	for {
+		if all, err := list(ctx); err == nil {
+			for _, f := range all {
+				if f.ID == id {
+					last = f
+				}
+			}
+		}
+		if last.State != "" && last.State != sshm.StateStarting {
+			return last
+		}
+		if !time.Now().Before(deadline) {
+			return last
+		}
+		select {
+		case <-ctx.Done():
+			return last
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+}
+
+// reportTunnel says how a new SSM forward is doing: an exit code of 1 when
+// AWS refused it.
+func reportTunnel(f sshm.ForwardStatus, stdout, stderr io.Writer) int {
+	switch f.State {
+	case sshm.StateConnected:
+		fmt.Fprintln(stdout, "Connected.")
+	case sshm.StateNotAllowed:
+		fmt.Fprintln(stderr, f.LastError)
+		fmt.Fprint(stderr, notAllowedHint(f.ID))
+		return exitError
+	case sshm.StateNeedsAWSSignIn:
+		fmt.Fprintf(stderr, "It needs an AWS sign-in for profile %s (aws sso login --profile %s); it starts once you sign in.\n", f.Host, f.Host)
+	case sshm.StateStarting:
+		fmt.Fprintln(stdout, "Still starting; "+prog+" forwards ls shows how it is doing.")
+	case "":
+	default:
+		msg := "Not connected yet (" + f.State + ")"
+		if f.LastError != "" {
+			msg += ": " + f.LastError
+		}
+		fmt.Fprintln(stderr, msg+". ferrybox keeps trying; "+prog+" forwards ls shows how it is doing.")
+	}
+	return exitOK
 }
