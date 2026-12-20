@@ -43,8 +43,20 @@ export function ssoHref(name: string): string {
 
 // tunnelHref is the page of the database an SSM tunnel goes to: its
 // target is the database's endpoint, whose first label is the database's
-// id. A tunnel with no such target opens the Databases list.
-export function tunnelHref(f: { host: string; targetHost?: string }): string {
+// id. A tunnel with no such target opens the Databases list. A kubectl
+// port-forward opens its EKS cluster's page when the daemon knows the
+// cluster and its AWS profile, else the Clusters list (as notify's link).
+export function tunnelHref(f: {
+  host: string
+  targetHost?: string
+  via?: string
+  kubeCluster?: string
+  awsProfile?: string
+}): string {
+  if (f.via === "kubectl") {
+    if (!f.kubeCluster || !f.awsProfile) return "/aws/clusters"
+    return withSearch(buildPath("/aws/clusters/:name", { name: f.kubeCluster }), { profile: f.awsProfile })
+  }
   const id = f.targetHost?.split(".")[0]
   if (!id) return withSearch("/aws/databases", { profile: f.host })
   return withSearch(buildPath("/aws/databases/:id", { id }), { profile: f.host })

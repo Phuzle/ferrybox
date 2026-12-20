@@ -3,6 +3,7 @@ import {
   BellIcon,
   CircleArrowUpIcon,
   CloudIcon,
+  ContainerIcon,
   DatabaseIcon,
   HistoryIcon,
   KeyRoundIcon,
@@ -10,6 +11,7 @@ import {
   LifeBuoyIcon,
   Settings2Icon,
   ShieldCheckIcon,
+  ShipWheelIcon,
   SlidersHorizontalIcon,
   TerminalIcon,
   type LucideIcon,
@@ -49,7 +51,7 @@ export const homePage: Page = {
   icon: LayoutDashboardIcon,
 }
 
-// The v0.1 areas (plan 12a). Clusters (EKS) stays out until it ships.
+// The dashboard's areas (plan 12a).
 export const sections: { label: string; pages: Page[] }[] = [
   {
     label: "Keys",
@@ -98,9 +100,28 @@ export const sections: { label: string; pages: Page[] }[] = [
         icon: DatabaseIcon,
         section: "AWS",
       },
+      {
+        title: "Clusters",
+        path: "/aws/clusters",
+        icon: ShipWheelIcon,
+        section: "AWS",
+        keywords: ["eks", "kubernetes", "k8s", "kubectl", "kubeconfig", "port-forward"],
+      },
     ],
   },
 ]
+
+// contextsPage is the Clusters page's second tab, the kubeconfig's
+// contexts: its sidebar item is Clusters (parent), and it is its own path
+// (not /aws/clusters/contexts, which would be a cluster's page).
+export const contextsPage: Page = {
+  title: "Contexts",
+  path: "/aws/contexts",
+  icon: ContainerIcon,
+  section: "AWS",
+  parent: "/aws/clusters",
+  keywords: ["kubeconfig", "kubectl", "kubernetes", "k8s", "use-context", "current context"],
+}
 
 // settingsPage is the sidebar's Settings item; its path redirects to the
 // first of its tabs (redirects below).
@@ -174,6 +195,7 @@ export const allPages: Page[] = [
   activityPage,
   aboutPage,
   awsHistoryPage,
+  contextsPage,
   // Last: the command box shows the first few pages with an empty query.
   ...settingsTabs,
 ]
@@ -237,6 +259,7 @@ export type DetailRoute = {
 
 export const detailRoutes: DetailRoute[] = [
   { pattern: "/aws/databases/:id", parent: "/aws/databases", title: (p) => p.id },
+  { pattern: "/aws/clusters/:name", parent: "/aws/clusters", title: (p) => p.name },
   { pattern: "/keys/:id", parent: "/keys", title: (p) => keyTitle(p.id) },
   { pattern: "/ssh/hosts/:name", parent: "/ssh/hosts", title: (p) => p.name },
   { pattern: "/aws/sso/:name", parent: "/aws/sso", title: (p) => p.name },

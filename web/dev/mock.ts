@@ -26,7 +26,10 @@
 // 404 as the daemon's HTTP listener does. The host check (login test) is
 // on HTTP since T-68. The forwards routes are on HTTP since T-58 (loopback forwards only; DELETE
 // asks for a confirm token first). The IAM token route is not mocked: the
-// browser never gets a token.
+// browser never gets a token. EKS clusters, the kubeconfig's contexts
+// (health "checking" settles after a couple of polls) and kubectl
+// port-forwards (POST /v1/forwards with via "kubectl") are mocked too
+// (T-43, T-54; fixtures eks and nokubectl show every state).
 //
 // This file and dev/fixtures are never imported by src/, so they are not in
 // the production build or the Go embed.
@@ -73,7 +76,8 @@ import type {
 import type { HostKnownHosts } from "../src/lib/hosts"
 import type { KeyDetail, KeyJob, KeyList, KeyType } from "../src/lib/keys-api"
 import { noPluginMessage } from "./fixtures/tunnel-log"
-import { iso, type Fixture, type MockHistory } from "./fixtures/types"
+import { iso, type Fixture, type MockHistory, type MockKube } from "./fixtures/types"
+import type { KubeconfigConfirm, KubeconfigResult, KubeContext, KubeContexts } from "../src/lib/aws-clusters"
 
 const port = Number(Bun.env.MOCK_PORT ?? 7499)
 const strict = Bun.env.MOCK_STRICT === "1"
@@ -102,6 +106,9 @@ type State = Fixture & {
   clients: Set<Client>
   nextId: number
   history: MockHistory[]
+  // How many more GET /v1/kube/contexts a "checking" context waits before
+  // it settles, by context name.
+  kubeWaits: Map<string, number>
 }
 
 const brewLines = [
@@ -155,6 +162,7 @@ function load(name: string): State {
     clients: states.get(name)?.clients ?? new Set(),
     nextId: Math.max(100, ...ids) + 1,
     history: copy.awsHistory ?? [],
+    kubeWaits: new Map(),
   }
 }
 
@@ -293,6 +301,7 @@ function activityItems(s: State): ActivityItem[] {
     if (!f.enabled) continue
     const state = forwardActivity[f.state] ?? "retrying"
     const ssm = f.via === "ssm"
+    const kubectl = f.via === "kubectl"
     const target = f.targetHost?.split(".")[0] || f.instance
     const local = `${f.bindAddr || "localhost"}:${f.bindPort}`
     const detail =
@@ -301,7 +310,7 @@ function activityItems(s: State): ActivityItem[] {
         : f.state === "waiting-for-you"
           ? "ssh asked a question: answer it on Home or with fbx prompts"
           : f.state === "needs-aws-sign-in"
-            ? `Needs an AWS sign-in for profile ${f.host}`
+            ? `Needs an AWS sign-in for profile ${forwardProfile(f)}`
             : f.state === "starting"
               ? "Connecting"
               : f.lastError
@@ -310,12 +319,20 @@ function activityItems(s: State): ActivityItem[] {
       id: `forward:${f.id}`,
       kind: "forward",
       ref: String(f.id),
-      title: ssm ? `Tunnel to ${target} via ${f.host}` : `Forward -${f.kind} ${f.bindPort}:${f.targetHost}:${f.targetPort} through ${f.host}`,
+      title: kubectl
+        ? `Port-forward to ${f.resource} on ${f.kubeCluster ?? f.host}`
+        : ssm
+          ? `Tunnel to ${target} via ${f.host}`
+          : `Forward -${f.kind} ${f.bindPort}:${f.targetHost}:${f.targetPort} through ${f.host}`,
       detail,
       state,
       started,
       updated: f.lastErrorAt ?? started,
-      link: ssm ? `/aws/databases/${encodeURIComponent(target ?? "")}?profile=${encodeURIComponent(f.host)}` : `/ssh/hosts/${encodeURIComponent(f.host)}`,
+      link: kubectl
+        ? kubectlLink(f)
+        : ssm
+          ? `/aws/databases/${encodeURIComponent(target ?? "")}?profile=${encodeURIComponent(f.host)}`
+          : `/ssh/hosts/${encodeURIComponent(f.host)}`,
       actions: state === "up" || state === "running" || f.state === "waiting-for-you" ? ["stop"] : ["retry", "stop"],
     })
   }
@@ -488,7 +505,26 @@ function historyEntry(s: State, f: Forward, e: Omit<HistoryEntry, "id" | "at" | 
 
 const upFor = (f: Forward) => (f.state === "connected" && f.since ? Date.now() - new Date(f.since).getTime() : 0)
 
+// kubeOf is the scenario's kubeconfig (an empty one with kubectl when the
+// fixture has none).
+function kubeOf(s: State): MockKube {
+  return (s.kube ??= { file: "/Users/you/.kube/config", kubectl: true, contexts: [] })
+}
+
+// forwardProfile is the AWS profile a forward's sign-in comes from: an SSM
+// tunnel's own, a kubectl port-forward's context's.
+const forwardProfile = (f: Forward) => (f.via === "kubectl" ? f.awsProfile : f.host)
+
+// kubectlLink is where a kubectl port-forward's notification and activity
+// open (notify.Page's link for it).
+const kubectlLink = (f: Forward) =>
+  f.kubeCluster && f.awsProfile
+    ? `/aws/clusters/${encodeURIComponent(f.kubeCluster)}?profile=${encodeURIComponent(f.awsProfile)}`
+    : "/aws/clusters"
+
 function describe(f: Forward) {
+  if (f.via === "kubectl")
+    return `localhost:${f.bindPort} to ${f.resource}:${f.targetPort}${f.namespace ? ` in ${f.namespace}` : ""} with kubectl, context ${f.host}`
   return f.via === "ssm"
     ? `localhost:${f.bindPort} to ${f.targetHost}:${f.targetPort} through ${f.instance} as AWS profile ${f.host}${f.region ? ` in ${f.region}` : ""}`
     : `-${f.kind} ${f.bindPort}:${f.targetHost}:${f.targetPort} through ${f.host}`
@@ -523,6 +559,10 @@ function startTunnel(s: State, f: Forward) {
   historyEntry(s, f, { event: "starting", localPort: f.bindPort, profile: f.via === "ssm" ? f.host : undefined }, `Starting ${describe(f)}`)
   setTimeout(() => {
     if (!f.enabled || f.state !== "starting") return
+    if (f.via === "kubectl") {
+      startKubectl(s, f)
+      return
+    }
     if (f.via === "ssm" && s.aws.noPlugin) {
       // As the daemon: no session-manager-plugin, so aws is not run.
       Object.assign(f, {
@@ -580,6 +620,75 @@ function startTunnel(s: State, f: Forward) {
       historyEntry(s, f, { event: "connected", localPort: f.bindPort }, `Connected: listening on localhost:${f.bindPort}`)
     }
   }, 1500)
+}
+
+// startKubectl is how a kubectl port-forward that is starting turns out:
+// needs-tool without kubectl, needs-aws-sign-in when its context's AWS
+// sign-in is gone, else connected.
+function startKubectl(s: State, f: Forward) {
+  const kube = kubeOf(s)
+  if (!kube.kubectl) {
+    const message = "kubectl is not installed. Install it with: brew install kubectl, then press Try again"
+    Object.assign(f, {
+      state: "needs-tool",
+      retries: 1,
+      lastError: message,
+      lastErrorAt: iso(Date.now()),
+      needsTool: "kubectl",
+      install: kube.install ?? "brew install kubectl",
+    })
+    historyEntry(s, f, { event: "needs-tool", reason: message }, `Cannot start: ${message}. Not retried until it is switched on again.`)
+    notify(s, {
+      kind: "forward.dropped",
+      severity: "error",
+      title: "ferrybox: kubectl is not installed",
+      body: "Port-forwards run kubectl. Install it with: brew install kubectl, then press Try again on the port-forward.",
+      link: kubectlLink(f),
+      key: "tool:kubectl",
+    })
+    return
+  }
+  if (f.awsProfile && s.aws.signedOut.includes(f.awsProfile)) {
+    const reason = "needs AWS sign-in: exit status 1: Error when retrieving token from sso: Token has expired and refresh failed"
+    Object.assign(f, { state: "needs-aws-sign-in", retries: 1, lastError: reason, lastErrorAt: iso(Date.now()) })
+    logLine(s, f, "stderr", "Error when retrieving token from sso: Token has expired and refresh failed")
+    historyEntry(s, f, { event: "failed", reason }, `Could not connect: ${reason}. Waiting for an AWS sign-in.`)
+    return
+  }
+  Object.assign(f, { state: "connected", since: iso(Date.now()) })
+  logLine(s, f, "stdout", `Forwarding from 127.0.0.1:${f.bindPort} -> ${f.targetPort}`)
+  logLine(s, f, "stdout", `Forwarding from [::1]:${f.bindPort} -> ${f.targetPort}`)
+  historyEntry(s, f, { event: "connected", localPort: f.bindPort }, `Connected: listening on localhost:${f.bindPort}`)
+}
+
+// kubeContexts is GET /v1/kube/contexts: contexts still "checking" settle
+// after a couple of asks (refresh starts every check again).
+function kubeContexts(s: State, refresh: boolean): KubeContexts {
+  const kube = kubeOf(s)
+  if (!kube.kubectl) return { file: kube.file, kubectl: false, install: kube.install ?? "brew install kubectl", contexts: [] }
+  const settle = (kube.settle ??= {})
+  for (const c of kube.contexts) {
+    if (refresh && c.health.state !== "checking") {
+      settle[c.name] = { state: c.health.state, error: c.health.error }
+      c.health = { state: "checking" }
+      s.kubeWaits.set(c.name, 2)
+    }
+    if (c.health.state !== "checking") continue
+    const left = s.kubeWaits.get(c.name) ?? 2
+    if (left > 0) {
+      s.kubeWaits.set(c.name, left - 1)
+      continue
+    }
+    s.kubeWaits.delete(c.name)
+    c.health = { ...(settle[c.name] ?? { state: "ok" }), checked: iso(Date.now()) }
+    delete settle[c.name]
+  }
+  return {
+    file: kube.file,
+    kubectl: true,
+    current: kube.contexts.find((c) => c.current)?.name,
+    contexts: kube.contexts,
+  }
 }
 
 function stream(c: Ctx): Response {
@@ -1678,6 +1787,91 @@ const routes: Route[] = [
       })
     },
   },
+  // EKS clusters and the kubeconfig (T-43).
+  {
+    method: "GET",
+    pattern: "/v1/aws/clusters",
+    handle: (c) => {
+      const profile = c.url.searchParams.get("profile") || c.s.aws.status.settings.default_profile || ""
+      const region = c.url.searchParams.get("region") || undefined
+      if (!c.s.aws.status.profiles.some((p) => p.profile === profile)) return fail(400, `no AWS profile named ${profile}`)
+      if (c.s.aws.signedOut.includes(profile)) return signedOut(profile)
+      const clusters = (c.s.aws.clusters?.[profile] ?? []).filter((x) => !region || x.region === region)
+      return json(200, { profile, region, kubeconfig: kubeOf(c.s).file, clusters })
+    },
+  },
+  {
+    method: "POST",
+    pattern: "/v1/aws/clusters/{name}/kubeconfig",
+    handle: (c) => {
+      const profile = c.url.searchParams.get("profile") ?? ""
+      const alias = c.url.searchParams.get("alias") || undefined
+      if (!c.s.aws.status.profiles.some((p) => p.profile === profile)) return fail(400, `no AWS profile named ${profile}`)
+      if (c.s.aws.signedOut.includes(profile)) return signedOut(profile)
+      const cl = (c.s.aws.clusters?.[profile] ?? []).find((x) => x.name === c.p.name)
+      if (!cl) return fail(404, `no EKS cluster ${c.p.name} in ${profile}`)
+      const region = c.url.searchParams.get("region") || cl.region
+      const kube = kubeOf(c.s)
+      const backupDir = kube.file.replace(/\/[^/]*$/, "/ferrybox/backups")
+      const command = `aws eks update-kubeconfig --name ${cl.name} --region ${region} --profile ${profile}${alias ? ` --alias ${alias}` : ""} --kubeconfig ${kube.file}`
+      const asked = confirmed(c, `kubeconfig:${cl.name}:${profile}:${region}:${alias ?? ""}`, (confirm, expires) =>
+        json(409, {
+          error: `this backs up ${kube.file} to ${backupDir} and runs ${command}. Send the request again with ?confirm=<token>.`,
+          confirm,
+          expires,
+          command,
+          file: kube.file,
+          backup_dir: backupDir,
+        } satisfies KubeconfigConfirm)
+      )
+      if (asked) return asked
+      const name = alias ?? cl.arn
+      cl.context = name
+      if (!kube.contexts.some((x) => x.name === name)) {
+        const ctx: KubeContext = {
+          name,
+          cluster: cl.arn,
+          user: cl.arn,
+          server: cl.endpoint,
+          current: false,
+          profile,
+          eks_cluster: cl.name,
+          region,
+          health: { state: "checking" },
+        }
+        kube.contexts.push(ctx)
+        ;(kube.settle ??= {})[name] = { state: "ok" }
+        c.s.kubeWaits.set(name, 2)
+      }
+      // update-kubeconfig makes the new context the current one.
+      for (const x of kube.contexts) x.current = x.name === name
+      return json(200, {
+        cluster: cl.name,
+        context: name,
+        file: kube.file,
+        backup: `${backupDir}/config-${historyId()}`,
+        output: `Added new context ${name} to ${kube.file}`,
+      } satisfies KubeconfigResult)
+    },
+  },
+  {
+    method: "GET",
+    pattern: "/v1/kube/contexts",
+    handle: (c) => json(200, kubeContexts(c.s, c.url.searchParams.get("refresh") === "1")),
+  },
+  {
+    method: "POST",
+    pattern: "/v1/kube/current",
+    handle: async (c) => {
+      const kube = kubeOf(c.s)
+      if (!kube.kubectl) return fail(503, "kubectl is not installed: brew install kubectl")
+      const req = await c.body<{ context?: string }>()
+      const ctx = kube.contexts.find((x) => x.name === req.context)
+      if (!ctx) return fail(404, `no context "${req.context ?? ""}" in ${kube.file}`)
+      for (const x of kube.contexts) x.current = x === ctx
+      return json(200, { current: ctx.name })
+    },
+  },
   // Forwards and tunnels (T-16, T-41), on HTTP since T-58.
   {
     method: "GET",
@@ -1723,7 +1917,10 @@ const routes: Route[] = [
         instance?: string
         region?: string
         public?: boolean
+        namespace?: string
+        resource?: string
       }>()
+      if (req.via === "kubectl") return addKubectlForward(c, req)
       // As the daemon from the dashboard: loopback only, never -R or public.
       const loopback = "the dashboard opens forwards on loopback only"
       if (req.public) return fail(400, `${loopback}: this one is public; use fbx forwards for that`)
@@ -1778,7 +1975,7 @@ const routes: Route[] = [
             historyEntry(c.s, f, { event: "stopped", reason, durationMs: up || undefined }, `Stopped: ${reason}`)
           }
           Object.assign(f, { enabled: false, state: "off", since: undefined })
-        } else if (c.s.aws.signedOut.includes(f.host)) Object.assign(f, { enabled: true, state: "needs-aws-sign-in" })
+        } else if (c.s.aws.signedOut.includes(forwardProfile(f) ?? "")) Object.assign(f, { enabled: true, state: "needs-aws-sign-in" })
         else if (!f.enabled || f.state === "not-allowed" || f.state === "needs-tool") {
           // As the daemon: switching on a refused tunnel (or one waiting
           // for session-manager-plugin) tries once more.
@@ -1820,7 +2017,10 @@ const routes: Route[] = [
       const f = c.s.forwards.find((x) => x.id === Number(c.p.id))
       if (!f) return fail(404, `forward ${c.p.id}: no such forward`)
       // The daemon binds the token to the forward's id and what it is.
-      const what = `-${f.kind} ${f.bindAddr ? `${f.bindAddr}:` : ""}${f.bindPort}:${f.targetHost}:${f.targetPort}`
+      const what =
+        f.via === "kubectl"
+          ? `-${f.kind} ${f.bindPort}:${f.resource}:${f.targetPort}${f.namespace ? ` in ${f.namespace}` : ""}`
+          : `-${f.kind} ${f.bindAddr ? `${f.bindAddr}:` : ""}${f.bindPort}:${f.targetHost}:${f.targetPort}`
       const asked = confirmed(c, `forward:${f.id}:${f.host} ${what}`, (confirm, expires) =>
         json(409, {
           error: `this stops and deletes the forward ${what}${f.instance ? ` via SSM ${f.instance}` : ""} through ${f.host}. Send the request again with ?confirm=<token>.`,
@@ -1837,6 +2037,46 @@ const routes: Route[] = [
     },
   },
 ]
+
+// addKubectlForward is POST /v1/forwards with via "kubectl" (T-54): host
+// is a context of the kubeconfig, resource svc/<name> or pod/<name>, spec
+// LOCAL:REMOTE.
+function addKubectlForward(c: Ctx, req: { host?: string; spec?: string; namespace?: string; resource?: string }): Response {
+  const kube = kubeOf(c.s)
+  const ctx = kube.contexts.find((x) => x.name === req.host)
+  if (!req.host) return fail(400, "bad request: host (the kubeconfig context) is required")
+  if (kube.kubectl && !ctx) return fail(400, `no context "${req.host}" in ${kube.file}`)
+  if (!/^(svc|pod)\/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$/.test(req.resource ?? ""))
+    return fail(400, `resource "${req.resource ?? ""}": want svc/<name> or pod/<name>`)
+  if (req.namespace && !/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(req.namespace))
+    return fail(400, `namespace "${req.namespace}": lower case letters, digits and -`)
+  const m = /^(\d+):(\d+)$/.exec(req.spec ?? "")
+  if (!m) return fail(400, "bad request: spec is LOCAL:REMOTE (8080:80)")
+  const [bindPort, targetPort] = [Number(m[1]), Number(m[2])]
+  if (bindPort < 1 || bindPort > 65535 || targetPort < 1 || targetPort > 65535) return fail(400, "ports: want 1 to 65535")
+  if (c.s.forwards.some((f) => f.bindPort === bindPort && f.enabled))
+    return fail(409, `127.0.0.1:${bindPort} is already used by another forward`)
+  const f: Forward = {
+    id: Math.max(0, ...c.s.forwards.map((x) => x.id)) + 1,
+    host: req.host,
+    kind: "L",
+    bindAddr: "127.0.0.1",
+    bindPort,
+    targetPort,
+    via: "kubectl",
+    namespace: req.namespace || ctx?.namespace,
+    resource: req.resource,
+    awsProfile: ctx?.profile,
+    kubeCluster: ctx?.eks_cluster,
+    enabled: true,
+    created: iso(Date.now()),
+    state: "starting",
+    retries: 0,
+  }
+  c.s.forwards.push(f)
+  startTunnel(c.s, f)
+  return json(201, { forward: f } satisfies AddForwardResponse)
+}
 
 // ---- the mock's own controls (not proxied by vite: call them on MOCK_PORT)
 

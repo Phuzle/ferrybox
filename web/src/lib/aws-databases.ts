@@ -87,21 +87,33 @@ export type ForwardState =
 // a daemon that does not send Forward.install.
 export const ssmPluginInstall = "brew install --cask session-manager-plugin"
 
+// The command that installs kubectl, for a daemon that does not send it.
+export const kubectlInstall = "brew install kubectl"
+
 // toolInstall is what a needs-tool tunnel lacks and the command that
 // installs it, else undefined.
 export function toolInstall(
   f: Forward
 ): { tool: string; command: string } | undefined {
   if (f.state !== "needs-tool") return undefined
+  const kubectl = f.via === "kubectl"
   return {
-    tool: f.needsTool || "session-manager-plugin",
-    command: f.install || ssmPluginInstall,
+    tool: f.needsTool || (kubectl ? "kubectl" : "session-manager-plugin"),
+    command: f.install || (kubectl ? kubectlInstall : ssmPluginInstall),
   }
+}
+
+// forwardNoun is what the dashboard calls a forward in its toasts and
+// dialogs: a kubectl port-forward, or a tunnel (SSM, ssh).
+export function forwardNoun(f: Pick<Forward, "via">): string {
+  return f.via === "kubectl" ? "port-forward" : "tunnel"
 }
 
 export type Forward = {
   id: number
-  host: string // the AWS profile, for an SSM forward
+  // The AWS profile, for an SSM forward; the kubeconfig context, for a
+  // kubectl port-forward (via "kubectl").
+  host: string
   kind: string
   bindAddr?: string
   bindPort: number
@@ -128,6 +140,15 @@ export type Forward = {
   // ~/.aws/config (its SSO session was deleted). It cannot be switched on
   // until it is given another profile.
   profileMissing?: boolean
+  // A kubectl port-forward (via "kubectl", T-54): the namespace (absent:
+  // the context's default) and "svc/<name>" or "pod/<name>"; bindPort and
+  // targetPort are LOCAL:REMOTE, there is no targetHost.
+  namespace?: string
+  resource?: string
+  // The context's AWS profile and EKS cluster name, when its credentials
+  // come from aws eks get-token (status only: links, sign-in).
+  awsProfile?: string
+  kubeCluster?: string
 }
 
 // The body of POST /v1/forwards/{id}/profile.
