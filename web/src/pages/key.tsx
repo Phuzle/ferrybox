@@ -20,7 +20,7 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTi
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { copyText } from "@/lib/actions"
+import { copyText, runAction } from "@/lib/actions"
 import type { HostsResponse } from "@/lib/api"
 import { sentence, timeAgo } from "@/lib/format"
 import {
@@ -42,7 +42,6 @@ import { useQuery } from "@/lib/use-query"
 import {
   hiddenNote,
   InstallDialog,
-  message,
   RemoveDialog,
   storeWords,
   WaitingPrompts,
@@ -105,9 +104,9 @@ export function KeyPage({ id, hosts, prompts }: { id: string; hosts: Poll<HostsR
   }
 
   const askRemove = (target: KeyDetail, again = false) => {
-    keysApi.askRemove(target.id).then(
-      (c) => setRemoval({ keys: [target], tokens: { [target.id]: c.confirm }, again }),
-      (e: Error) => toast.error(`${target.name} was not removed`, { description: message(e) })
+    // Only a failure toasts: the confirm dialog opens.
+    runAction(() => keysApi.askRemove(target.id), { error: `${target.name} was not removed` }).then(
+      (r) => r.ok && setRemoval({ keys: [target], tokens: { [target.id]: r.value.confirm }, again })
     )
   }
 

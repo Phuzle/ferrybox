@@ -61,6 +61,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { runAction } from "@/lib/actions"
 import { ApiError, type HostsResponse } from "@/lib/api"
 import { plural, sentence, timeAgo } from "@/lib/format"
 import {
@@ -243,20 +244,22 @@ function GenerateDialog({
     if (mismatch) return
     setBusy(true)
     setError(undefined)
-    keysApi
-      .create({ name: name.trim(), type, bits: sizes ? (bits ?? sizes[0]) : undefined, comment: comment.trim() || undefined, passphrase: pass || undefined, file })
-      .then(
-        (k) => {
-          setPass("")
-          setPass2("")
-          onOpenChange(false)
-          onDone(k)
-        },
-        (err: Error) => {
-          setBusy(false)
-          setError(message(err))
-        }
-      )
+    // onDone toasts the new key; the dialog shows a failure.
+    runAction(
+      () =>
+        keysApi.create({ name: name.trim(), type, bits: sizes ? (bits ?? sizes[0]) : undefined, comment: comment.trim() || undefined, passphrase: pass || undefined, file }),
+      { error: "The key was not generated", quiet: true, invalidate: keysKeys.list }
+    ).then((r) => {
+      if (r.ok) {
+        setPass("")
+        setPass2("")
+        onOpenChange(false)
+        onDone(r.value)
+      } else {
+        setBusy(false)
+        setError(message(r.error as Error))
+      }
+    })
   }
 
   return (
@@ -436,25 +439,28 @@ function ImportDialog({
     if (!dropped) return
     setBusy(true)
     setError(undefined)
-    keysApi.import({ data: dropped.data, pub: dropped.pub, filename: dropped.filename, name: name.trim() || undefined, passphrase: pass || undefined }).then(
-      (k) => {
-        setBusy(false)
+    // onDone toasts the imported key; the dialog shows a failure.
+    runAction(
+      () => keysApi.import({ data: dropped.data, pub: dropped.pub, filename: dropped.filename, name: name.trim() || undefined, passphrase: pass || undefined }),
+      { error: "The key was not imported", quiet: true, invalidate: keysKeys.list }
+    ).then((r) => {
+      setBusy(false)
+      if (r.ok) {
         setDropped(undefined)
         setPass("")
         onOpenChange(false)
-        onDone(k)
-      },
-      (err: Error) => {
-        setBusy(false)
-        // The first answer for an encrypted key just asks for its
-        // passphrase: show the field, not a failure.
-        if (/passphrase/i.test(err.message)) {
-          setNeedPass(true)
-          if (!pass) return
-        }
-        setError(message(err))
+        onDone(r.value)
+        return
       }
-    )
+      const err = r.error as Error
+      // The first answer for an encrypted key just asks for its
+      // passphrase: show the field, not a failure.
+      if (/passphrase/i.test(err.message)) {
+        setNeedPass(true)
+        if (!pass) return
+      }
+      setError(message(err))
+    })
   }
 
   return (
@@ -570,25 +576,32 @@ function PromptBox({
     e.preventDefault()
     setBusy(true)
     setError(undefined)
-    keysApi.answer(prompt.id, answer).then(
-      () => {
-        setAnswer("")
-        setBusy(false)
-        onAnswered()
-      },
-      (err: Error) => {
-        setAnswer("")
-        setBusy(false)
-        setError(message(err))
-      }
-    )
+    runAction(() => keysApi.answer(prompt.id, answer), {
+      success: "Answered ssh",
+      error: "ssh did not get the answer",
+      quiet: true,
+      invalidate: "/v1/prompts",
+    }).then((r) => {
+      setAnswer("")
+      setBusy(false)
+      if (r.ok) onAnswered()
+      else setError(message(r.error as Error))
+    })
   }
   const skip = () => {
     setAnswer("")
     setBusy(true)
-    keysApi.dismiss(prompt.id).then(onAnswered, (err: Error) => {
-      setBusy(false)
-      setError(message(err))
+    runAction(() => keysApi.dismiss(prompt.id), {
+      success: "Skipped the question",
+      error: "The question was not skipped",
+      quiet: true,
+      invalidate: "/v1/prompts",
+    }).then((r) => {
+      if (r.ok) onAnswered()
+      else {
+        setBusy(false)
+        setError(message(r.error as Error))
+      }
     })
   }
 
@@ -737,16 +750,17 @@ export function useKeyJob(onFinished: (job: KeyJob) => void) {
   const start = (keyID: string, host: string) => {
     setBusy(true)
     setError(undefined)
-    keysApi.install(keyID, host).then(
-      (j) => {
-        setBusy(false)
-        setJob(j)
-      },
-      (err: Error) => {
-        setBusy(false)
-        setError(message(err))
-      }
-    )
+    // The job's end toasts the outcome; the dialog shows a failure to start.
+    runAction(() => keysApi.install(keyID, host), {
+      success: (j) => `Installing ${j.key} on ${j.host}`,
+      error: "The install did not start",
+      quiet: true,
+      invalidate: "/v1/key-jobs",
+    }).then((r) => {
+      setBusy(false)
+      if (r.ok) setJob(r.value)
+      else setError(message(r.error as Error))
+    })
   }
 
   return { job, prompts, busy, error, live, now, start, clearPrompts: () => setPrompts([]) }
@@ -886,20 +900,29 @@ export function RemoveDialog({
               if (!removal) return
               setBusy(true)
               const run = async () => {
-                const failed: string[] = []
-                const stale: KeyDetail[] = []
-                for (const k of removal.keys) {
-                  try {
-                    await keysApi.remove(k.id, removal.tokens[k.id])
-                  } catch (err) {
-                    if (err instanceof ApiError && err.status === 409) stale.push(k)
-                    else failed.push(`${k.name}: ${message(err as Error)}`)
+                const r = await runAction(
+                  async () => {
+                    const failed: string[] = []
+                    const stale: KeyDetail[] = []
+                    for (const k of removal.keys) {
+                      try {
+                        await keysApi.remove(k.id, removal.tokens[k.id])
+                      } catch (err) {
+                        if (err instanceof ApiError && err.status === 409) stale.push(k)
+                        else failed.push(`${k.name}: ${message(err as Error)}`)
+                      }
+                    }
+                    return { failed, stale, done: removal.keys.length - failed.length - stale.length }
+                  },
+                  {
+                    success: ({ done }) => (done > 0 ? (done === 1 && one ? `Removed ${one.name}` : `Removed ${plural(done, "key")}`) : undefined),
+                    error: "The keys were not removed",
+                    invalidate: keysKeys.list,
                   }
-                }
-                if (stale.length) onStale(stale)
-                const done = removal.keys.length - failed.length - stale.length
-                if (done > 0) toast.success(done === 1 && one ? `Removed ${one.name}` : `Removed ${plural(done, "key")}`)
-                if (failed.length) toast.error("Some keys were not removed", { description: failed.join("; ") })
+                )
+                if (!r.ok) return
+                if (r.value.stale.length) onStale(r.value.stale)
+                if (r.value.failed.length) toast.error("Some keys were not removed", { description: r.value.failed.join("; ") })
               }
               run().finally(() => {
                 setBusy(false)
@@ -1058,9 +1081,9 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
     })
 
   const askRemove = (ks: KeyDetail[], again = false) => {
-    Promise.all(ks.map((k) => keysApi.askRemove(k.id).then((c) => [k.id, c.confirm] as const))).then(
-      (pairs) => setRemoval({ keys: ks, tokens: Object.fromEntries(pairs), again }),
-      (e: Error) => toast.error("Not removed", { description: message(e) })
+    // Only a failure toasts: the confirm dialog opens.
+    runAction(() => Promise.all(ks.map((k) => keysApi.askRemove(k.id).then((c) => [k.id, c.confirm] as const))), { error: "Not removed" }).then(
+      (r) => r.ok && setRemoval({ keys: ks, tokens: Object.fromEntries(r.value), again })
     )
   }
 

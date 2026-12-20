@@ -1,7 +1,8 @@
 import * as React from "react"
-import { CircleXIcon, ExternalLinkIcon, LogInIcon, LogOutIcon } from "lucide-react"
+import { CircleXIcon, LogInIcon, LogOutIcon } from "lucide-react"
 import { toast } from "sonner"
 
+import { SignInView } from "@/components/aws-sign-in"
 import { SelectAllCheckbox } from "@/components/select-all-checkbox"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -33,7 +34,6 @@ import {
   awsSignedOut,
   type AWSAccounts,
   type AWSEdit,
-  type AWSLogin,
   type AWSProfile,
   type AWSRoleProfile,
 } from "@/lib/api"
@@ -108,23 +108,21 @@ function ConfirmEdit({
     if (empty) return
     setBusy(true)
     setError(undefined)
-    try {
-      onApplied(await apply(shown.diff))
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 409) {
-        // The file changed since: show the new change before writing.
-        try {
-          setShown(await preview())
-          setError("~/.aws/config changed meanwhile; this is the change now. Look again, then write.")
-        } catch (e2) {
-          setError(errorText(e2))
-        }
-      } else {
-        setError(errorText(e))
+    // The dialog shows a failure; onApplied toasts the change.
+    const r = await runAction(() => apply(shown.diff), { error: "~/.aws/config was not changed", quiet: true, invalidate: awsKeys.all })
+    if (r.ok) onApplied(r.value)
+    else if (r.error instanceof ApiError && r.error.status === 409) {
+      // The file changed since: show the new change before writing.
+      try {
+        setShown(await preview())
+        setError("~/.aws/config changed meanwhile; this is the change now. Look again, then write.")
+      } catch (e2) {
+        setError(errorText(e2))
       }
-    } finally {
-      setBusy(false)
+    } else {
+      setError(errorText(r.error))
     }
+    setBusy(false)
   }
   return (
     <>
@@ -151,102 +149,6 @@ function ConfirmEdit({
         <Button onClick={write} disabled={busy || empty}>
           {busy && <Spinner />}
           Write ~/.aws/config
-        </Button>
-      </DialogFooter>
-    </>
-  )
-}
-
-// SignInView runs `aws sso login` in the daemon (it opens the browser) and
-// follows it until it ends.
-export function SignInView({ session, onDone, onCancel }: { session: string; onDone: () => void; onCancel: () => void }) {
-  const [state, setState] = React.useState<AWSLogin>()
-  const [error, setError] = React.useState<string>()
-  const started = React.useRef(false)
-  React.useEffect(() => {
-    let stop = false
-    let timer = 0
-    const poll = async () => {
-      try {
-        const st = await api.awsLoginState(session)
-        if (stop) return
-        setState(st)
-        if (!st.running) {
-          if (st.error) setError(st.error)
-          else onDone()
-          return
-        }
-      } catch (e) {
-        if (stop) return
-        setError(errorText(e))
-        return
-      }
-      timer = window.setTimeout(poll, 1500)
-    }
-    const start = async () => {
-      if (!started.current) {
-        started.current = true
-        try {
-          await api.awsLogin(session)
-        } catch (e) {
-          // 409: one is already running; follow it.
-          if (!(e instanceof ApiError && e.status === 409)) {
-            setError(errorText(e))
-            return
-          }
-        }
-      }
-      poll()
-    }
-    start()
-    return () => {
-      stop = true
-      window.clearTimeout(timer)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session])
-  const url = state?.output.match(/https:\/\/\S+/)?.[0]
-  const code = state?.output.match(/\b[A-Z0-9]{4}-[A-Z0-9]{4}\b/)?.[0]
-  return (
-    <>
-      <DialogHeader>
-        <DialogTitle>Sign in to {session}</DialogTitle>
-        <DialogDescription>
-          Your browser opens the AWS access portal. Approve the request there; ferrybox continues on its own.
-        </DialogDescription>
-      </DialogHeader>
-      {error ? (
-        <Alert variant="destructive">
-          <CircleXIcon />
-          <AlertTitle>Sign-in did not finish</AlertTitle>
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      ) : (
-        <div className="flex flex-col gap-3">
-          <div className="flex items-center gap-2 text-sm">
-            <Spinner /> Waiting for you to approve in the browser…
-          </div>
-          {code && (
-            <div className="rounded-md border p-3 text-sm">
-              <div className="text-muted-foreground">Check that the portal shows this code:</div>
-              <div className="font-mono text-lg tracking-widest">{code}</div>
-            </div>
-          )}
-          {url && (
-            <a
-              className="inline-flex items-center gap-1 text-sm underline underline-offset-4"
-              href={url}
-              target="_blank"
-              rel="noreferrer noopener"
-            >
-              Browser did not open? Open the portal <ExternalLinkIcon className="size-3.5" />
-            </a>
-          )}
-        </div>
-      )}
-      <DialogFooter>
-        <Button variant="outline" onClick={onCancel}>
-          {error ? "Close" : "Hide"}
         </Button>
       </DialogFooter>
     </>
@@ -368,11 +270,7 @@ export function AddSessionDialog({ onClose }: { onClose: () => void }) {
           <SignInView
             session={session.name}
             onCancel={onClose}
-            onDone={() => {
-              toast.success(`Signed in to ${session.name}`)
-              changed()
-              setStep({ step: "roles" })
-            }}
+            onDone={() => setStep({ step: "roles" })}
           />
         )}
         {step.step === "roles" && <PickRoles session={session.name} onDone={onClose} />}
@@ -501,13 +399,10 @@ function PickRoles({ session, onDone, onSignIn }: { session: string; onDone: () 
 
   const review = async () => {
     setBusy(true)
-    try {
-      setEdit(await api.awsAddProfiles(chosen))
-    } catch (e) {
-      toast.error("Those profiles cannot be added", { description: errorText(e) })
-    } finally {
-      setBusy(false)
-    }
+    // The next step shows the change; only a failure toasts.
+    const r = await runAction(() => api.awsAddProfiles(chosen), { error: "Those profiles cannot be added" })
+    setBusy(false)
+    if (r.ok) setEdit(r.value)
   }
 
   return (
