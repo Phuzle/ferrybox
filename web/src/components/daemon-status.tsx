@@ -13,6 +13,7 @@ import {
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from "@/components/ui/sidebar"
 import type { Status } from "@/lib/api"
 import { formatUptime, versionLabel } from "@/lib/format"
+import { pendingText } from "@/lib/update"
 import type { Poll } from "@/lib/use-poll"
 import { cn } from "@/lib/utils"
 
@@ -25,7 +26,11 @@ export function DaemonStatus({ status, onSignOut }: { status: Poll<Status>; onSi
     theme === "dark" || (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches)
   const up = status.data !== undefined && status.error === undefined
   const title = status.loading ? "Checking the daemon" : up ? "Daemon running" : "Daemon not answering"
-  const detail = up && status.data ? `up ${formatUptime(status.data.uptime_seconds)} · ${versionLabel(status.data.version)}` : status.error?.message
+  // While an installed update waits to restart, that is what it says.
+  const pending = up ? pendingText(status.data?.update) : undefined
+  const detail =
+    pending ??
+    (up && status.data ? `up ${formatUptime(status.data.uptime_seconds)} · ${versionLabel(status.data.version)}` : status.error?.message)
 
   return (
     <SidebarMenu>
@@ -46,7 +51,9 @@ export function DaemonStatus({ status, onSignOut }: { status: Poll<Status>; onSi
               </span>
               <span className="grid flex-1 text-left text-sm leading-tight">
                 <span className="truncate font-medium">{title}</span>
-                <span className="truncate text-xs text-muted-foreground">{detail}</span>
+                <span className="truncate text-xs text-muted-foreground" title={pending}>
+                  {detail}
+                </span>
               </span>
               <EllipsisIcon className="ml-auto" />
             </SidebarMenuButton>

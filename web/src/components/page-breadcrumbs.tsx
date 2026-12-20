@@ -8,18 +8,21 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb"
-import type { Route } from "@/lib/nav"
+import { pageFor, type Route } from "@/lib/nav"
 import { Link } from "@/lib/router"
 
 export type Crumb = { label: string; href?: string }
 
 // crumbsFor is a route's trail: Section > Page, and on a detail page
-// Section > Page (a link back, keeping the list's filters) > the object.
+// Section > Page (a link back, keeping the list's filters) > the object. A
+// page's tab (Settings' Notifications) goes Parent (a link) > Tab.
 export function crumbsFor(route: Route | undefined, search = ""): Crumb[] {
   if (!route) return [{ label: "Not found" }]
   const { page, detail, params } = route
   const out: Crumb[] = []
   if (page.section && page.section !== page.title) out.push({ label: page.section })
+  const parent = page.parent ? pageFor(page.parent) : undefined
+  if (parent) out.push({ label: parent.title, href: parent.path })
   if (detail) {
     // A detail page's filters (the AWS profile) are the list's too.
     out.push({ label: page.title, href: page.path + search })

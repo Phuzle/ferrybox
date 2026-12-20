@@ -44,6 +44,7 @@ import type {
   NotificationKind,
   NotifyMode,
   Severity,
+  UpdateJob,
 } from "../src/lib/api"
 import type { ActivityAction, ActivityItem, ActivityList, ActivityState } from "../src/lib/activity"
 import { fixtures } from "./fixtures"
@@ -85,8 +86,42 @@ type State = Fixture & {
   loginTimers: Map<string, ReturnType<typeof setTimeout>>
   // Finished activity dismissed, by id: the updated time it had.
   dismissedActivity: Map<string, string>
+  // The upgrade started from the dashboard (GET /v1/update job).
+  updateJob?: UpdateJob
   clients: Set<Client>
   nextId: number
+}
+
+const brewLines = [
+  "$ brew update --quiet\n",
+  "Updated 1 tap (phuzle/tap).\n",
+  "$ brew upgrade phuzle/tap/ferrybox\n",
+  "==> Upgrading 1 outdated package:\nphuzle/tap/ferrybox 0.1.0 -> 0.2.0\n",
+  "==> Pouring ferrybox--0.2.0.arm64_sequoia.bottle.tar.gz\n",
+  "🍺  /opt/homebrew/Cellar/ferrybox/0.2.0: 9 files, 31.2MB\n",
+]
+
+// startUpgrade runs the upgrade job: brew's lines appear one by one, then
+// the "daemon" waits for its restart and comes back as the new version.
+function startUpgrade(s: State) {
+  const job: UpdateJob = { running: true, log: "", started: iso(Date.now()) }
+  s.updateJob = job
+  const u = s.status.update!
+  const latest = (u.latest ?? "0.2.0").replace(/^v/, "")
+  u.upgrading = true
+  brewLines.forEach((line, i) =>
+    setTimeout(() => {
+      job.log += line
+      if (i < brewLines.length - 1) return
+      job.running = false
+      job.ended = iso(Date.now())
+      job.installed = latest
+      Object.assign(u, { upgrading: false, available: false, pending_restart: true, available_version: latest })
+      setTimeout(() => {
+        s.status = { ...s.status, version: latest, update: { ...u, current: latest, pending_restart: false, available_version: undefined } }
+      }, 3000)
+    }, 700 * (i + 1))
+  )
 }
 
 const states = new Map<string, State>()
@@ -696,6 +731,38 @@ const routes: Route[] = [
     method: "GET",
     pattern: "/v1/status",
     handle: (c) => json(200, { ...c.s.status, uptime_seconds: c.s.status.uptime_seconds + Math.round((Date.now() - c.s.startedAt) / 1000) }),
+  },
+
+  // The update check and the upgrade. A status with no update (the dev
+  // fixture: a development build, or an older daemon) has no such routes.
+  {
+    method: "GET",
+    pattern: "/v1/update",
+    handle: (c) => (c.s.status.update ? json(200, { update: c.s.status.update, job: c.s.updateJob }) : notFound()),
+  },
+  {
+    method: "POST",
+    pattern: "/v1/update/check",
+    handle: (c) => {
+      const u = c.s.status.update
+      if (!u) return notFound()
+      u.checked_at = iso(Date.now())
+      delete u.error
+      return json(200, u)
+    },
+  },
+  {
+    method: "POST",
+    pattern: "/v1/update/upgrade",
+    handle: (c) => {
+      const u = c.s.status.update
+      if (!u) return notFound()
+      if (c.s.updateJob?.running) return fail(409, "an upgrade is already running")
+      if (u.install_method !== "brew") return fail(409, "this ferrybox was not installed with Homebrew, so it cannot upgrade itself")
+      if (!u.available || !u.latest) return fail(409, "ferrybox is up to date")
+      startUpgrade(c.s)
+      return json(202, { update: u, job: c.s.updateJob })
+    },
   },
 
   // Hosts (T-47).

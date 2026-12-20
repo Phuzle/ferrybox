@@ -146,6 +146,34 @@ fish_completion.install_symlink "ferrybox.fish" => "fbx.fish"
 bash and fish look for a completion file by the command's name, hence the `fbx` links; zsh reads the `#compdef
 ferrybox fbx` line. Each script registers both names itself, and the fish one loads only once.
 
+## Upgrades without setup
+
+`internal/selfupdate` makes `brew upgrade ferrybox` enough:
+
+- **Noticing.** At start the daemon records the file it runs (`os.Executable`, symlinks resolved, and its inode). Every
+  10 s it resolves the opt path again; another executable file there is a new version. It asks it for
+  `version --short` (10 s timeout) and does not restart into a binary that cannot answer (a notification says so).
+- **Restarting.** Only the installed ferrybox (release build, release namespace) running as its own service (launchd
+  puts the label in `$XPC_SERVICE_NAME`; systemd runs the unit in a cgroup of that name) from the opt path
+  (`argv[0]`, so an old service file naming a Cellar path is not restarted into a version brew removed). It waits
+  until no `selfupdate.Busy` source answers: AWS SSO sign-ins, login checks, key jobs that are not waiting on a
+  password, backup uploads (within 30 s of their last request). Held password prompts and a backup scrub are waited
+  for at most 30 minutes. Then it shuts down gracefully and exits with code 75: the launchd agent's KeepAlive
+  (`SuccessfulExit` false) and the systemd unit's `Restart=on-failure` start the new binary. ferrybox serve in a
+  terminal, or a dev build, never restarts itself; it reports "installed, restart to use it".
+- **After.** Saved forwards and SSM tunnels keep their on/off state in the database and come back on start. The
+  notifier app's copy of the binary is rewritten by the new daemon (its stamp covers the binary). `last-version` in
+  the workspace makes the new daemon post "ferrybox updated to vX".
+- **Release check.** Every 6 h, and on `POST /v1/update/check`: an unauthenticated
+  `GET https://api.github.com/repos/Phuzle/ferrybox/releases/latest` with `User-Agent: ferrybox/<version>` and the
+  last ETag. Failures are kept quietly in `update.error`. Development builds never check.
+- **Upgrade action.** `POST /v1/update/upgrade` (dashboard, `ferrybox upgrade` through the socket) runs
+  `brew update --quiet` and `brew upgrade phuzle/tap/ferrybox` with the Homebrew prefix's own brew, without
+  `HOMEBREW_NO_INSTALL_CLEANUP`; `GET /v1/update` shows its output. Installs Homebrew did not make get the release
+  link. Without a daemon, `ferrybox upgrade` runs brew itself.
+
+`/v1/status` carries all of it as `update` (absent for a dev build); `ferrybox status` prints one line about it.
+
 ## brew services
 
 Not supported: the formula has no `service do` block. `ferrybox setup` installs the service (launchd agent

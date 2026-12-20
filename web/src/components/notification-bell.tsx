@@ -182,7 +182,7 @@ export function NotificationBell({
           <SheetDescription>
             {unread === 0 ? "Nothing unread." : `${unread} unread.`} Which kinds
             also show as desktop alerts is in{" "}
-            <Link href="/settings" className="underline underline-offset-4" onClick={(e) => plainClick(e) && onOpenChange(false)}>
+            <Link href="/settings/notifications" className="underline underline-offset-4" onClick={(e) => plainClick(e) && onOpenChange(false)}>
               Settings
             </Link>
             .

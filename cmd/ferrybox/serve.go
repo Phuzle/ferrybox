@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
+	"runtime"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/Phuzle/ferrybox/internal/activity"
@@ -13,6 +16,8 @@ import (
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	keysagent "github.com/Phuzle/ferrybox/internal/keys/agent"
 	"github.com/Phuzle/ferrybox/internal/keys/keysapi"
+	"github.com/Phuzle/ferrybox/internal/ns"
+	"github.com/Phuzle/ferrybox/internal/selfupdate"
 	"github.com/Phuzle/ferrybox/internal/sshm"
 	syncapi "github.com/Phuzle/ferrybox/internal/sync/api"
 	ui "github.com/Phuzle/ferrybox/web"
@@ -40,6 +45,8 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	forwards := &sshm.Forwards{Askpass: askpass, AWS: aws.AWSPath, AWSEnv: aws.ToolEnv,
 		SSMPluginPath: func() string { return aws.ToolPath(sshm.SSMPlugin) }}
 	awsSessions := &aws.Sessions{OnSignIn: forwards.AWSSignedIn}
+	syncSvc := &syncapi.Service{}
+	health := &sshm.HealthChecker{Watcher: sshConfig}
 	awsDatabases := &aws.Databases{}
 	// Deleting an SSO session switches off its tunnels, and the database
 	// cache forgets its profiles; a revert switches the tunnels back on.
@@ -52,25 +59,65 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		_, ok := c.Profile(profile)
 		return ok
 	}
-	health := &sshm.HealthChecker{Watcher: sshConfig}
-	opts := daemon.Options{Workspace: ws, HTTPAddr: *httpAddr, Version: version, Commit: commit,
-		Services: []daemon.Service{&keysagent.Service{}, &syncapi.Service{}, sshConfig, health,
-			askpass, forwards, awsConfig, awsSessions, awsDatabases},
-		Dashboard: ui.App()}
-	opts.Services = append(opts.Services, &keysapi.Service{Askpass: askpass})
-	opts.Services = append(opts.Services, &sshm.HostEditor{})
+	keysSvc := &keysapi.Service{Askpass: askpass}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ctx, restart := context.WithCancelCause(ctx)
+	defer restart(nil)
+	var restarting atomic.Bool
+	updater := newUpdater(func() {
+		restarting.Store(true)
+		restart(errRestartForUpdate)
+	})
 	// What runs in the background (GET /v1/activity), each part from its
 	// own state.
-	opts.Services = append(opts.Services, &activity.Registry{Sources: []activity.Source{awsConfig, forwards, health, awsSessions}})
+	activitySources := []activity.Source{awsConfig, forwards, health, awsSessions, updater}
+	// What a restart into a new version waits for (selfupdate.Busy): the
+	// finite jobs in Activity (sign-ins, login and profile checks; not
+	// forwards and tunnels, which the new daemon starts again), key jobs
+	// and backup uploads. Held prompts and a scrub only for so long.
+	updater.Busy = []selfupdate.Busy{selfupdate.ActivityBusy(activitySources...), keysSvc, syncSvc}
+	updater.Soft = []selfupdate.Busy{askpass, selfupdate.BusyFunc(syncSvc.Scrubbing)}
+
+	opts := daemon.Options{Workspace: ws, HTTPAddr: *httpAddr, Version: version, Commit: commit,
+		Services: []daemon.Service{&keysagent.Service{}, syncSvc, sshConfig, health,
+			askpass, forwards, awsConfig, awsSessions, awsDatabases},
+		Dashboard: ui.App(), Update: updater.Status}
+	opts.Services = append(opts.Services, keysSvc)
+	opts.Services = append(opts.Services, &sshm.HostEditor{})
+	opts.Services = append(opts.Services, updater)
+	opts.Services = append(opts.Services, &activity.Registry{Sources: activitySources})
 	opts.Services = withNotifications(opts.Services)
 	if !*quiet {
 		opts.Stderr = stderr
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	if err := daemon.Run(ctx, opts); err != nil {
 		fmt.Fprintf(stderr, prog+" serve: %v\n", err)
 		return exitError
 	}
+	if restarting.Load() {
+		// launchd (KeepAlive, SuccessfulExit false) and systemd
+		// (Restart=on-failure) start the new binary after a failing exit.
+		fmt.Fprintln(stderr, prog+" serve: restarting into the new version")
+		return selfupdate.ExitRestart
+	}
 	return exitOK
+}
+
+// errRestartForUpdate is the daemon's stop reason when it restarts into a
+// new binary.
+var errRestartForUpdate = errors.New("restarting into the new version")
+
+// newUpdater is the self-update service: on for the installed ferrybox only
+// (a release build in its own namespace), restarting itself only when it
+// runs as its own launchd agent or systemd unit. restart stops the daemon.
+func newUpdater(restart func()) *selfupdate.Updater {
+	return &selfupdate.Updater{
+		Version: version,
+		Enabled: ns.Name() == ns.Release && ns.Default() == ns.Release,
+		Managed: selfupdate.ServiceManaged(runtime.GOOS, os.Getenv, os.ReadFile),
+		Argv0:   os.Args[0],
+		Restart: restart,
+	}
 }

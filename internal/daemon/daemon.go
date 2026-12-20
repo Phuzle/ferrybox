@@ -37,6 +37,9 @@ type Options struct {
 	// (ui.App() in ferrybox serve). Nil serves a page that says it was not
 	// built.
 	Dashboard fs.FS
+	// Update, when set, is the update part of /v1/status
+	// (selfupdate.Updater.Status).
+	Update func() *api.Update
 }
 
 // Daemon is a running ferrybox serve.
@@ -57,6 +60,7 @@ type Daemon struct {
 	routes         []api.Route
 	// terminal and holdFor are config.json's, for Status.
 	terminal, holdFor string
+	update            func() *api.Update
 
 	stdlog       *stdlogWriter
 	prevLogOut   io.Writer
@@ -103,7 +107,7 @@ func Start(ctx context.Context, opts Options) (_ *Daemon, err error) {
 	}
 
 	d := &Daemon{ws: ws, version: opts.Version, commit: opts.Commit, started: time.Now(), errc: make(chan error, 2),
-		closing: make(chan struct{})}
+		closing: make(chan struct{}), update: opts.Update}
 	// Undo whatever was set up if a later step fails.
 	defer func() {
 		if err != nil {
@@ -239,7 +243,12 @@ func (d *Daemon) Status(ctx context.Context) (api.Status, error) {
 	if err != nil {
 		return api.Status{}, err
 	}
+	var update *api.Update
+	if d.update != nil {
+		update = d.update()
+	}
 	return api.Status{
+		Update:        update,
 		Version:       d.version,
 		Commit:        d.commit,
 		Namespace:     ns.Name(),

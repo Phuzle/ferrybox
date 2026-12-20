@@ -1,10 +1,14 @@
 import {
   ActivityIcon,
+  BellIcon,
+  CircleArrowUpIcon,
   CloudIcon,
   DatabaseIcon,
   HistoryIcon,
   KeyRoundIcon,
   LayoutDashboardIcon,
+  LifeBuoyIcon,
+  Settings2Icon,
   ShieldCheckIcon,
   SlidersHorizontalIcon,
   TerminalIcon,
@@ -30,6 +34,13 @@ export type Page = {
   section?: string
   // cli is the command that does this page's job until the page is built.
   cli?: string
+  // parent is the path of the page this one is a tab of (/settings for
+  // /settings/notifications): the sidebar marks the parent, the
+  // breadcrumbs go parent > page, and the command box says "Settings:
+  // Notifications".
+  parent?: string
+  // keywords help the command box find the page.
+  keywords?: string[]
 }
 
 export const homePage: Page = {
@@ -91,10 +102,48 @@ export const sections: { label: string; pages: Page[] }[] = [
   },
 ]
 
+// settingsPage is the sidebar's Settings item; its path redirects to the
+// first of its tabs (redirects below).
 export const settingsPage: Page = {
   title: "Settings",
   path: "/settings",
   icon: SlidersHorizontalIcon,
+}
+
+// settingsTabs are Settings' own pages, in the order its tab group shows
+// them.
+export const settingsTabs: Page[] = [
+  {
+    title: "General",
+    path: "/settings/general",
+    icon: Settings2Icon,
+    parent: settingsPage.path,
+    keywords: ["terminal", "keep-alive", "password"],
+  },
+  {
+    title: "Notifications",
+    path: "/settings/notifications",
+    icon: BellIcon,
+    parent: settingsPage.path,
+    keywords: ["alerts", "bell"],
+  },
+  {
+    title: "Updates",
+    path: "/settings/updates",
+    icon: CircleArrowUpIcon,
+    parent: settingsPage.path,
+    keywords: ["upgrade", "version", "release"],
+  },
+
+]
+
+// aboutPage is which ferrybox this is, the CLI's common commands, the
+// shortcuts, and where to get help; in the sidebar's bottom group.
+export const aboutPage: Page = {
+  title: "About",
+  path: "/about",
+  icon: LifeBuoyIcon,
+  keywords: ["help", "version", "shortcuts", "keyboard", "docs", "report a problem", "bug", "issue"],
 }
 
 // activityPage is what the daemon runs in the background; the header's
@@ -115,19 +164,65 @@ export const awsHistoryPage: Page = {
   icon: HistoryIcon,
   section: "AWS",
   cli: "ferrybox aws history",
+  keywords: ["undo", "revert", "backup", "changes", "aws config"],
 }
 
 export const allPages: Page[] = [
   homePage,
   ...sections.flatMap((s) => s.pages),
-  awsHistoryPage,
   settingsPage,
   activityPage,
+  aboutPage,
+  awsHistoryPage,
+  // Last: the command box shows the first few pages with an empty query.
+  ...settingsTabs,
 ]
 
+const trimSlash = (path: string) => (path.length > 1 ? path.replace(/\/+$/, "") : path)
+
 export function pageFor(path: string): Page | undefined {
-  const p = path.length > 1 ? path.replace(/\/+$/, "") : path
+  const p = trimSlash(path)
   return allPages.find((page) => page.path === p)
+}
+
+// redirects are paths that show another page: the address is replaced
+// (no history entry), so Back skips them.
+export const redirects: Record<string, string> = {
+  [settingsPage.path]: settingsTabs[0].path,
+}
+
+// redirectFor is where path goes instead, or undefined. A trailing slash
+// is ignored.
+export function redirectFor(path: string): string | undefined {
+  return redirects[trimSlash(path)]
+}
+
+// isActivePath says whether a link to href marks the page at path as
+// current: the same page, or a page under it ("/settings" for
+// "/settings/updates"). "/" is only active on "/".
+export function isActivePath(href: string, path: string): boolean {
+  const h = trimSlash(href)
+  const p = trimSlash(path)
+  if (h === "/") return p === "/"
+  return p === h || p.startsWith(h + "/")
+}
+
+// navPath is the path the sidebar marks for a route: a tab's parent (the
+// Settings item for every Settings tab), else the page itself.
+export function navPath(route: Route | undefined): string {
+  if (!route) return ""
+  return route.page.parent ?? route.page.path
+}
+
+// pageTitle is the page's name in the browser title, before the app's:
+// "orders · Databases", "Notifications · Settings", "Hosts"; "" for Home.
+export function pageTitle(route: Route | undefined): string {
+  if (!route) return ""
+  const { page, detail, params } = route
+  if (detail) return `${detail.title(params)} · ${page.title}`
+  if (page.path === "/") return ""
+  const parent = page.parent ? pageFor(page.parent) : undefined
+  return parent ? `${page.title} · ${parent.title}` : page.title
 }
 
 // Detail pages (convention 2): one object's own page under a list page,

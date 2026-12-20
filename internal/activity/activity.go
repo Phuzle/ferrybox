@@ -55,6 +55,7 @@ const (
 	KindForward   = "forward"
 	KindHostCheck = "host-check"
 	KindAWSCheck  = "aws-check"
+	KindUpgrade   = "upgrade" // a brew upgrade, or a restart into a new version (internal/selfupdate)
 )
 
 // Item is one background job.

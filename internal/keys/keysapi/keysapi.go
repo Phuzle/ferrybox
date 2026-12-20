@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -654,4 +655,27 @@ func (s *Service) serveJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	api.WriteJSON(w, http.StatusOK, s.view(j))
+}
+
+// Busy lists the install and uninstall jobs at work (selfupdate.Busy). A
+// job waiting for a password is left out: its prompt is listed by the
+// askpass service, which a restart waits for only so long.
+func (s *Service) Busy() []string {
+	s.mu.Lock()
+	var running []*job
+	for _, j := range s.jobs {
+		if j.Finished == nil {
+			running = append(running, j)
+		}
+	}
+	s.mu.Unlock()
+	var out []string
+	for _, j := range running {
+		if j.ask != nil && j.ask.Waiting() {
+			continue
+		}
+		out = append(out, fmt.Sprintf("key %s of %s on %s", j.Action, j.Key, j.Host))
+	}
+	slices.Sort(out)
+	return out
 }

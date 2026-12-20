@@ -1,6 +1,6 @@
 {
   "comment": "Where a notification opens: notify.Page (internal/notify/link.go) and notificationPage (web/src/lib/links.ts) both run these cases, so the desktop alerts and the dashboard's bell agree. pages are the dashboard's pages (web/src/lib/nav.ts) and details the paths its detail pages sit under (detailRoutes); both sides check they match.",
-  "pages": ["/", "/activity", "/aws/databases", "/aws/history", "/aws/sessions", "/aws/sso", "/keys", "/settings", "/ssh/hosts"],
+  "pages": ["/", "/about", "/activity", "/aws/databases", "/aws/history", "/aws/sessions", "/aws/sso", "/keys", "/settings", "/settings/general", "/settings/notifications", "/settings/updates", "/ssh/hosts"],
   "details": ["/aws/databases/", "/aws/sessions/", "/aws/sso/", "/keys/", "/ssh/hosts/"],
   "cases": [
     { "kind": "host.down", "link": "/ssh/hosts", "want": "/ssh/hosts" },
@@ -12,8 +12,11 @@
     { "kind": "key.installed", "link": "/keys", "want": "/keys" },
     { "kind": "key.install_failed", "link": "", "want": "/keys" },
     { "kind": "prompt.waiting", "link": "", "want": "/" },
+    { "kind": "ferrybox.update", "link": "", "want": "/settings/updates" },
     { "kind": "something.new", "link": "", "want": "/" },
     { "kind": "host.down", "link": "/settings", "want": "/settings" },
+    { "kind": "something.new", "link": "/settings/updates", "want": "/settings/updates" },
+    { "kind": "host.down", "link": "/settings/nope", "want": "/ssh/hosts" },
     { "kind": "something.new", "link": "https://evil.example/", "want": "/" },
     { "kind": "something.new", "link": "//evil.example", "want": "/" },
     { "kind": "host.down", "link": "/ssh/hosts/web-prod", "want": "/ssh/hosts/web-prod" },

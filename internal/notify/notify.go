@@ -27,11 +27,12 @@ const (
 	KeyInstallFailed   Kind = "key.install_failed"
 	ForwardDropped     Kind = "forward.dropped" // a saved forward or SSM tunnel went down
 	ForwardBack        Kind = "forward.back"
+	Update             Kind = "ferrybox.update" // a new version installed, restarting, or updated
 )
 
 // Kinds lists every kind, in the order settings show them.
 var Kinds = []Kind{PromptWaiting, HostDown, HostUp, ForwardDropped, ForwardBack, AWSSessionExpiring,
-	AWSSessionExpired, KeyInstalled, KeyInstallFailed}
+	AWSSessionExpired, KeyInstalled, KeyInstallFailed, Update}
 
 // Severity is how much an event matters.
 type Severity string
@@ -57,6 +58,7 @@ const (
 var DefaultModes = map[Kind]Mode{
 	PromptWaiting: Alert, HostDown: Alert, HostUp: InApp, ForwardDropped: Alert, ForwardBack: InApp,
 	AWSSessionExpiring: Alert, AWSSessionExpired: Alert, KeyInstalled: InApp, KeyInstallFailed: Alert,
+	Update: Alert,
 }
 
 // Event is what a caller posts.

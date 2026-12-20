@@ -99,6 +99,7 @@ const kinds: NotificationKind[] = [
   "aws.session.expired",
   "key.installed",
   "key.install_failed",
+  "ferrybox.update",
 ]
 
 const defaultMode: Record<NotificationKind, NotifyMode> = {
@@ -111,6 +112,7 @@ const defaultMode: Record<NotificationKind, NotifyMode> = {
   "aws.session.expired": "alert",
   "key.installed": "in-app",
   "key.install_failed": "alert",
+  "ferrybox.update": "alert",
 }
 
 export function prefs(overrides: Partial<Record<NotificationKind, NotifyMode>> = {}): NotifyPref[] {
@@ -131,6 +133,15 @@ export function status(now: number): Status {
     schema: { core: 3, keys: 2, sshm: 4, notify: 2, sync: 5 },
     terminal: "Terminal",
     hold_for: "12h0m0s",
+    // Up to date, checked two hours ago (the update fixture has a newer
+    // release; dev, a development build, has no update check).
+    update: {
+      current: "0.1.0-mock",
+      latest: "0.1.0-mock",
+      available: false,
+      install_method: "brew",
+      checked_at: iso(now - 2 * hour),
+    },
   }
 }
 

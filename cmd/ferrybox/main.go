@@ -60,6 +60,7 @@ var commands = []command{
 	{"prompts", "answer the password and host key questions held by the daemon", runPrompts},
 	{"activity", "list and manage what the daemon is doing in the background", runActivity},
 	{"password", "set the dashboard password", runPassword},
+	{"upgrade", "check for a newer ferrybox and upgrade a Homebrew install", runUpgrade},
 	{"version", "print the version", runVersion},
 	// run is set in completion.go's init: the completion script is built
 	// from this table, and Go refuses an initializer that refers to itself.

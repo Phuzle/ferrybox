@@ -5,6 +5,7 @@ import (
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	"github.com/Phuzle/ferrybox/internal/keys/keysapi"
 	"github.com/Phuzle/ferrybox/internal/notify"
+	"github.com/Phuzle/ferrybox/internal/selfupdate"
 	"github.com/Phuzle/ferrybox/internal/sshm"
 )
 
@@ -24,6 +25,8 @@ func withNotifications(services []daemon.Service) []daemon.Service {
 		case *keysapi.Service:
 			s.Notify = n
 		case *aws.Sessions:
+			s.Notify = n
+		case *selfupdate.Updater:
 			s.Notify = n
 		}
 	}
