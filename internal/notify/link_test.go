@@ -154,8 +154,10 @@ func TestServiceLinksAlerts(t *testing.T) {
 		"ferrybox: forward to db dropped | http://127.0.0.1:7419/aws/databases | forward:3",
 		"ferrybox: web is down | http://127.0.0.1:7419/ssh/hosts | host:web",
 	}
-	if got := la.all(); !slices.Equal(got, want) {
-		t.Errorf("alerts:\n%q\nwant\n%q", got, want)
+	alerts := la.all()
+	slices.Sort(alerts) // each alert runs in its own goroutine: any order
+	if !slices.Equal(alerts, want) {
+		t.Errorf("alerts:\n%q\nwant\n%q", alerts, want)
 	}
 }
 
