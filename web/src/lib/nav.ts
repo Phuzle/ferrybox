@@ -2,6 +2,7 @@ import {
   ActivityIcon,
   CloudIcon,
   DatabaseIcon,
+  HistoryIcon,
   KeyRoundIcon,
   LayoutDashboardIcon,
   ShieldCheckIcon,
@@ -105,9 +106,21 @@ export const activityPage: Page = {
   cli: "ferrybox activity",
 }
 
+// awsHistoryPage lists the changes ferrybox made to ~/.aws/config, each
+// with Revert. The SSO page's header links it (and the command box), not
+// the sidebar.
+export const awsHistoryPage: Page = {
+  title: "Config history",
+  path: "/aws/history",
+  icon: HistoryIcon,
+  section: "AWS",
+  cli: "ferrybox aws history",
+}
+
 export const allPages: Page[] = [
   homePage,
   ...sections.flatMap((s) => s.pages),
+  awsHistoryPage,
   settingsPage,
   activityPage,
 ]

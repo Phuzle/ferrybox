@@ -220,6 +220,8 @@ export type AWSEdit = {
   diff: string
   applied: boolean
   backup?: string
+  // The change's history entry, once applied (GET /v1/aws/config/history).
+  history?: string
 }
 
 export type SessionInfo = {
