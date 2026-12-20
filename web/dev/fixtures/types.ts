@@ -4,8 +4,12 @@
 // keys-api.ts, aws-databases.ts), so a change there that the fixtures no
 // longer match fails `bun run typecheck`.
 
+import type { ActivityItem } from "../../src/lib/activity"
+import type { AWSHistoryEntry } from "../../src/lib/aws-history"
 import type {
   AWSAccounts,
+  AWSLogin,
+  AWSProfile,
   AWSSSOSession,
   AWSStatus,
   HostsResponse,
@@ -19,6 +23,18 @@ import type {
 import type { AWSDatabase, AWSInstance, Forward, HistoryEntry, LogLine } from "../../src/lib/aws-databases"
 import type { KnownHost } from "../../src/lib/hosts"
 import type { FoundKey, KeyDetail, KeyJob, Prompt, SecretStore } from "../../src/lib/keys-api"
+
+// One change to ~/.aws/config in the mock's history. undo is what
+// reverting it puts back into the mock's state (and takes out); outsideEdit:
+// ~/.aws/config was edited outside ferrybox after it; unavailable: its
+// backup is gone.
+export type MockHistory = {
+  entry: AWSHistoryEntry
+  undo?: { sso?: AWSSSOSession[]; profiles?: AWSProfile[]; removeSSO?: string[]; removeProfiles?: string[] }
+  diff?: string
+  outsideEdit?: boolean
+  unavailable?: string
+}
 
 export type Fixture = {
   session: SessionInfo
@@ -44,8 +60,14 @@ export type Fixture = {
     // Profiles whose role AWS refuses Session Manager (no
     // ssm:StartSession): their tunnels end up "not-allowed".
     notAllowed?: string[]
+    // session-manager-plugin is not installed: SSM tunnels end up
+    // "needs-tool" without running aws, Try again included.
+    noPlugin?: boolean
   }
   forwards: Forward[]
+  // The changes ferrybox made to ~/.aws/config, newest first (GET
+  // /v1/aws/config/history).
+  awsHistory?: MockHistory[]
   // known_hosts entries by host name (GET /v1/hosts/{name}/known-hosts).
   knownHosts?: Record<string, KnownHost[]>
   // Hosts whose server refuses every key: a login check answers
@@ -65,6 +87,13 @@ export type Fixture = {
   // Routes that wait longer, by "METHOD pattern" as in mock.ts's routes
   // ("GET /v1/aws/databases"): the ones that ask AWS.
   routeDelayMs?: Record<string, number>
+  // Sign-ins already running or ended when the mock starts, by SSO
+  // session (GET /v1/aws/sso/{name}/login; they show in the activity).
+  signIns?: Record<string, AWSLogin>
+  // Background jobs the mock cannot derive from its state (login checks
+  // and AWS profile checks running or ended): GET /v1/activity lists them
+  // after the sign-ins and the forwards that are switched on.
+  activity?: ActivityItem[]
   // Confirm tokens are refused once ("unknown, used or expired: ask
   // again"), as when the target changed after the dialog opened.
   staleConfirm?: boolean
@@ -87,6 +116,7 @@ const kinds: NotificationKind[] = [
   "aws.session.expired",
   "key.installed",
   "key.install_failed",
+  "ferrybox.update",
 ]
 
 const defaultMode: Record<NotificationKind, NotifyMode> = {
@@ -99,6 +129,7 @@ const defaultMode: Record<NotificationKind, NotifyMode> = {
   "aws.session.expired": "alert",
   "key.installed": "in-app",
   "key.install_failed": "alert",
+  "ferrybox.update": "alert",
 }
 
 export function prefs(overrides: Partial<Record<NotificationKind, NotifyMode>> = {}): NotifyPref[] {
@@ -119,6 +150,15 @@ export function status(now: number): Status {
     schema: { core: 3, keys: 2, sshm: 4, notify: 2, sync: 5 },
     terminal: "Terminal",
     hold_for: "12h0m0s",
+    // Up to date, checked two hours ago (the update fixture has a newer
+    // release; dev, a development build, has no update check).
+    update: {
+      current: "0.1.0-mock",
+      latest: "0.1.0-mock",
+      available: false,
+      install_method: "brew",
+      checked_at: iso(now - 2 * hour),
+    },
   }
 }
 

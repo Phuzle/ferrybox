@@ -30,7 +30,7 @@ type forwardsHTTP struct {
 	nextPt int
 }
 
-func newForwardsHTTP(t *testing.T) *forwardsHTTP {
+func newForwardsHTTP(t *testing.T, configure ...func(*Forwards)) *forwardsHTTP {
 	t.Helper()
 	// Nothing here switches a forward on, but if something did, the fake
 	// ssh would only wait.
@@ -40,6 +40,9 @@ func newForwardsHTTP(t *testing.T) *forwardsHTTP {
 	fh.nowNS.Store(time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC).UnixNano())
 	fh.svc = &Forwards{SSH: os.Args[0], AWS: func() string { return "/nonexistent/aws" },
 		Now: func() time.Time { return time.Unix(0, fh.nowNS.Load()) }}
+	for _, c := range configure {
+		c(fh.svc)
+	}
 	dir, err := os.MkdirTemp("", "fb")
 	if err != nil {
 		t.Fatal(err)

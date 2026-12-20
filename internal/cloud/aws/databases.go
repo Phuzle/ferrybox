@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -421,4 +423,24 @@ func MakeToken(ctx context.Context, a *CLI, profile string, d Database, user str
 		resp.Warning = "IAM database authentication is off for " + d.ID + "; the database will refuse the token until it is turned on"
 	}
 	return resp, nil
+}
+
+// Forget drops what is cached for these profiles (finished answers; a call
+// still running ends on its own). The AWS config watcher calls it when a
+// delete removed them.
+func (s *Databases) Forget(profiles []string) {
+	s.defaults()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k, a := range s.answers {
+		parts := strings.SplitN(k, "\x00", 3)
+		if len(parts) < 2 || !slices.Contains(profiles, parts[1]) {
+			continue
+		}
+		select {
+		case <-a.done:
+			delete(s.answers, k)
+		default:
+		}
+	}
 }

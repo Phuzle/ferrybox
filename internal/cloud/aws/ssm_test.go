@@ -1,7 +1,9 @@
 package aws
 
 import (
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -49,6 +51,9 @@ func TestToolPathAndEnv(t *testing.T) {
 	if AWSPath() != filepath.Join(dir, "aws") {
 		t.Errorf("AWSPath %q", AWSPath())
 	}
+	if p, err := LookTool("aws"); err != nil || p != filepath.Join(dir, "aws") {
+		t.Errorf("LookTool %q %v", p, err)
+	}
 	var path string
 	for _, kv := range ToolEnv() {
 		if strings.HasPrefix(kv, "PATH=") {
@@ -65,6 +70,13 @@ func TestToolPathAndEnv(t *testing.T) {
 	t.Setenv("PATH", "/nonexistent")
 	if env := ToolEnv(); !slices.Contains(env, "AWS_PAGER=") || slices.Contains(env, "AWS_PAGER=less") {
 		t.Error("AWS_PAGER not cleared without the tools")
+	}
+	if _, err := LookTool("no-such-tool-here"); !errors.Is(err, exec.ErrNotFound) {
+		t.Errorf("LookTool of a missing tool: %v", err)
+	}
+	// session-manager-plugin's own installer puts it here, off PATH.
+	if !slices.Contains(toolDirs, "/usr/local/sessionmanagerplugin/bin") || !slices.Contains(toolDirs, "/opt/homebrew/bin") || !slices.Contains(toolDirs, "/usr/local/bin") {
+		t.Errorf("toolDirs %q", toolDirs)
 	}
 	if ToolPath("no-such-tool-here") != "" {
 		t.Error("found a missing tool")

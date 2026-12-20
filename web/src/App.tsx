@@ -1,7 +1,9 @@
 import * as React from "react"
 import {
+  ActivityIcon,
   BellIcon,
   CheckCheckIcon,
+  CircleArrowUpIcon,
   LockIcon,
   MoonIcon,
   PanelLeftIcon,
@@ -12,12 +14,14 @@ import {
 
 import { toast } from "sonner"
 
+import { ActivityButton } from "@/components/activity"
 import { AppSidebar } from "@/components/app-sidebar"
 import { CommandBox, useCommandShortcut } from "@/components/command-box"
 import { CommandHint, InFlight, refreshPage, RefreshButton } from "@/components/header-actions"
 import { NotificationBell, notificationTitle } from "@/components/notification-bell"
 import { Breadcrumbs, crumbsFor } from "@/components/page-breadcrumbs"
 import { useTheme } from "@/components/theme-provider"
+import { UpgradeButton, UpgradeDialog, useReloadOnUpdate } from "@/components/upgrade-dialog"
 import { Button } from "@/components/ui/button"
 import {
   Empty,
@@ -51,12 +55,13 @@ import { hostsKeys } from "@/lib/hosts"
 import type { Prompt } from "@/lib/keys-api"
 import { notificationPage } from "@/lib/links"
 import { appTitle } from "@/lib/namespace"
-import { routeFor } from "@/lib/nav"
+import { navPath, pageTitle as titleFor, redirectFor, routeFor } from "@/lib/nav"
 import { needsFrom } from "@/lib/needs"
 import { NotificationsProvider, useNotifications } from "@/lib/notifications"
 import { queryCache } from "@/lib/query"
 import { changeInvalidations, invalidationsFor } from "@/lib/query-events"
 import { navigate, usePath, useSearch } from "@/lib/router"
+import { statusUpdate, v, type UpdateInfo } from "@/lib/update"
 import { useQuery } from "@/lib/use-query"
 import { HomePage, visible } from "@/pages/home"
 import { HostPage } from "@/pages/host"
@@ -67,11 +72,15 @@ import { LoginPage } from "@/pages/login"
 import { AWSSessionsPage } from "@/pages/aws-sessions"
 import { PlaceholderPage } from "@/pages/placeholder"
 import { SettingsPage } from "@/pages/settings"
+import { openUpdates } from "@/pages/settings-updates"
 import { AWSDatabasesPage } from "@/pages/aws-databases"
 import { AWSDatabasePage } from "@/pages/aws-database"
 import { AWSSSOPage } from "@/pages/aws-sso"
+import { AWSHistoryPage } from "@/pages/aws-history"
 import { AWSSSOSessionPage } from "@/pages/aws-sso-session"
 import { AWSProfilePage } from "@/pages/aws-profile"
+import { ActivityPage } from "@/pages/activity"
+import { AboutPage } from "@/pages/about"
 
 // showToast puts a notification that just arrived on the stream on screen.
 // One toast per notification id: a folded repeat replaces it.
@@ -212,11 +221,34 @@ function Dashboard({
   setBellOpen: (open: boolean) => void
   onSignOut: () => void
 }) {
-  const path = usePath()
+  // The header stays at the top; it gets a border once the page scrolls under it.
+  const [scrolled, setScrolled] = React.useState(false)
+  React.useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 0)
+    onScroll()
+    window.addEventListener("scroll", onScroll, { passive: true })
+    return () => window.removeEventListener("scroll", onScroll)
+  }, [])
+  const here = usePath()
   const search = useSearch()
+  // A redirect (/settings to its first tab) shows its target at once and
+  // replaces the address, so Back skips it.
+  const redirect = redirectFor(here)
+  const path = redirect ?? here
+  React.useEffect(() => {
+    if (redirect) navigate(redirect + search, { replace: true })
+  }, [redirect, search])
   const route = routeFor(path)
   const page = route?.page
-  const status = useQuery<Status>("/v1/status", { pollMs: 30_000 })
+  // The status is polled faster while an upgrade runs or waits to restart,
+  // so the page reloads soon after the new version answers.
+  const [upgradeOpen, setUpgradeOpen] = React.useState(false)
+  const [fastStatus, setFastStatus] = React.useState(false)
+  const status = useQuery<Status>("/v1/status", { pollMs: fastStatus ? 5_000 : 30_000 })
+  const update = statusUpdate(status.data)
+  const waiting = !!(update?.upgrading || update?.pending_restart)
+  if (waiting !== fastStatus) setFastStatus(waiting)
+  useReloadOnUpdate(status.data?.version)
   const hosts = useQuery<HostsResponse>(hostsKeys.list, { pollMs: 15_000 })
   const aws = useQuery<AWSStatus>("/v1/aws/status", { pollMs: 60_000 })
   const prompts = useQuery<{ prompts: Prompt[] }>("/v1/prompts", { pollMs: 10_000 })
@@ -239,6 +271,7 @@ function Dashboard({
     queryCache.invalidate(invalidationsFor(last.kind))
   }, [last])
   const [commandOpen, setCommandOpen] = React.useState(false)
+  const [activityOpen, setActivityOpen] = React.useState(false)
   useCommandShortcut(() => setCommandOpen((o) => !o))
 
   const badges: Record<string, React.ReactNode> = {}
@@ -247,11 +280,7 @@ function Dashboard({
 
   const title = appTitle(status.data?.namespace)
   const crumbs = crumbsFor(route, search)
-  const pageTitle = route?.detail
-    ? `${route.detail.title(route.params)} · ${route.page.title}`
-    : page && page.path !== "/"
-      ? page.title
-      : ""
+  const pageTitle = titleFor(route)
   React.useEffect(() => {
     document.title = pageTitle ? `${pageTitle} · ${title}` : title
   }, [pageTitle, title])
@@ -262,28 +291,37 @@ function Dashboard({
         open={commandOpen}
         onOpenChange={setCommandOpen}
         onOpenNotifications={() => setBellOpen(true)}
+        onOpenActivity={() => setActivityOpen(true)}
         onSignOut={onSignOut}
+        update={update}
+        onOpenUpgrade={() => setUpgradeOpen(true)}
       />
+      <UpgradeDialog open={upgradeOpen} onOpenChange={setUpgradeOpen} />
       <AppSidebar
-        current={page?.path ?? ""}
+        current={navPath(route)}
         badges={badges}
         status={status}
         onSignOut={onSignOut}
       />
       <SidebarInset className="min-w-0">
-        <header className="flex h-16 shrink-0 items-center gap-2 pr-4">
+        <header
+          data-scrolled={scrolled}
+          className="sticky top-0 z-20 flex h-16 shrink-0 items-center gap-2 border-b border-transparent bg-background/80 pr-4 backdrop-blur-md transition-[border-color] data-[scrolled=true]:border-border md:rounded-t-xl"
+        >
           <div className="flex min-w-0 flex-1 items-center gap-2 px-4">
             <SidebarTrigger className="-ml-1" />
             <Separator
               orientation="vertical"
-              className="mr-2 data-[orientation=vertical]:h-4"
+              className="mr-2 data-vertical:h-4 data-vertical:self-center"
             />
             <Breadcrumbs crumbs={crumbs} />
           </div>
           <div className="flex items-center gap-1">
+            <UpgradeButton update={update} onOpen={() => setUpgradeOpen(true)} />
             <CommandHint onOpen={() => setCommandOpen(true)} />
             <InFlight />
             <RefreshButton />
+            <ActivityButton open={activityOpen} onOpenChange={setActivityOpen} />
             <NotificationBell open={bellOpen} onOpenChange={setBellOpen} />
           </div>
         </header>
@@ -319,14 +357,20 @@ function Dashboard({
             <HostsPage />
           ) : page.path === "/keys" ? (
             <KeysPage hosts={hosts} prompts={prompts} />
+          ) : page.path === "/aws/history" ? (
+            <AWSHistoryPage />
           ) : page.path === "/aws/sso" ? (
             <AWSSSOPage />
           ) : page.path === "/aws/sessions" ? (
             <AWSSessionsPage />
-          ) : page.path === "/settings" ? (
-            <SettingsPage status={status} />
+          ) : page.parent === "/settings" ? (
+            <SettingsPage status={status} path={page.path} />
           ) : page.path === "/aws/databases" ? (
             <AWSDatabasesPage />
+          ) : page.path === "/activity" ? (
+            <ActivityPage />
+          ) : page.path === "/about" ? (
+            <AboutPage status={status} />
           ) : (
             <PlaceholderPage page={page} />
           )}
@@ -342,12 +386,18 @@ function ShellCommandBox({
   open,
   onOpenChange,
   onOpenNotifications,
+  onOpenActivity,
   onSignOut,
+  update,
+  onOpenUpgrade,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   onOpenNotifications: () => void
+  onOpenActivity: () => void
   onSignOut: () => void
+  update: UpdateInfo | undefined
+  onOpenUpgrade: () => void
 }) {
   const { toggleSidebar } = useSidebar()
   const { theme, setTheme } = useTheme()
@@ -360,9 +410,25 @@ function ShellCommandBox({
     () => [
       { id: "act:refresh", group: "Actions", label: "Refresh this page", icon: RefreshCwIcon, keywords: ["reload"], run: () => void refreshPage() },
       { id: "act:notifications", group: "Actions", label: "Open notifications", icon: BellIcon, keywords: ["bell", "alerts"], run: onOpenNotifications },
+      {
+        id: "act:activity",
+        group: "Actions",
+        label: "Show background activity",
+        icon: ActivityIcon,
+        keywords: ["activity", "running", "jobs", "tasks", "sign-in", "tunnels", "ps"],
+        run: onOpenActivity,
+      },
       ...(unread > 0
         ? [{ id: "act:read-all", group: "Actions", label: "Mark all notifications read", icon: CheckCheckIcon, keywords: ["bell", "alerts", "clear"], run: readAll }]
         : []),
+      {
+        id: "act:check-updates",
+        group: "Actions",
+        label: "Check for updates",
+        icon: CircleArrowUpIcon,
+        keywords: ["upgrade", "version", "release", "new"],
+        run: openUpdates,
+      },
       { id: "act:sidebar", group: "Actions", label: "Toggle the sidebar", icon: PanelLeftIcon, keywords: ["collapse", "expand"], run: toggleSidebar },
       {
         id: "act:theme",
@@ -373,8 +439,21 @@ function ShellCommandBox({
         run: () => setTheme(dark ? "light" : "dark"),
       },
       { id: "act:lock", group: "Actions", label: "Lock dashboard", icon: LockIcon, keywords: ["sign out", "log out", "sign off"], run: onSignOut },
+      // A development build has no update status and does not update itself.
+      ...(update
+        ? [
+            {
+              id: "act:upgrade",
+              group: "Actions",
+              label: update.available ? `Upgrade ferrybox to ${v(update.latest)}` : "Upgrade ferrybox",
+              icon: CircleArrowUpIcon,
+              keywords: ["update", "brew", "version", "release"],
+              run: onOpenUpgrade,
+            },
+          ]
+        : []),
     ],
-    [dark, onOpenNotifications, onSignOut, readAll, setTheme, toggleSidebar, unread]
+    [dark, onOpenActivity, onOpenNotifications, onOpenUpgrade, onSignOut, readAll, setTheme, toggleSidebar, unread, update]
   )
   return <CommandBox open={open} onOpenChange={onOpenChange} actions={actions} />
 }

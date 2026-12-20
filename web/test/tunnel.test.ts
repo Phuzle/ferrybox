@@ -4,7 +4,7 @@
 
 import { describe, expect, test } from "bun:test"
 
-import { mergeLog, type Forward, type LogLine, type TunnelLog } from "@/lib/aws-databases"
+import { mergeLog, ssmPluginInstall, toolInstall, type Forward, type LogLine, type TunnelLog } from "@/lib/aws-databases"
 import { matches, QueryCache } from "@/lib/query"
 import { changeInvalidations } from "@/lib/query-events"
 import { expectFor, TunnelWatch } from "@/lib/tunnel-watch"
@@ -44,6 +44,7 @@ describe("change events", () => {
     const m = changeInvalidations({ kind: "forward.history", id: 3 })
     if (typeof m !== "function") throw new Error("want a predicate")
     expect(m("/v1/forwards")).toBeTrue()
+    expect(m("/v1/activity")).toBeTrue()
     expect(m("/v1/forwards/3/history")).toBeTrue()
     expect(m("/v1/forwards/3/log")).toBeFalse()
     expect(m("/v1/forwards/30/history")).toBeFalse()
@@ -109,6 +110,24 @@ describe("tunnel toasts", () => {
     expect(t[0].title).toBe("AWS did not allow the tunnel on localhost:15432")
   })
 
+  test("a missing session-manager-plugin: the command, once", () => {
+    const now = 100_000
+    const w = new TunnelWatch(() => now)
+    w.expect(1, "localhost:15432")
+    expect(w.settle([fwd({ state: "needs-tool", lastErrorAt: new Date(now - 60_000).toISOString() })])).toEqual([])
+    const t = w.settle([
+      fwd({ state: "needs-tool", needsTool: "session-manager-plugin", install: ssmPluginInstall, lastErrorAt: new Date(now).toISOString() }),
+    ])
+    expect(t).toEqual([
+      {
+        id: 1,
+        kind: "error",
+        title: "Tunnel on localhost:15432 cannot start: session-manager-plugin is not installed",
+        description: "Install it with: brew install --cask session-manager-plugin, then press Try again.",
+      },
+    ])
+  })
+
   test("failures, sign-ins, and giving up", () => {
     let now = 100_000
     const w = new TunnelWatch(() => now)
@@ -129,5 +148,18 @@ describe("tunnel toasts", () => {
     // 4 is gone from the list (removed): forgotten too; nothing is left.
     now += expectFor + 1
     expect(w.settle([fwd({ id: 3, state: "connected", since: new Date(now).toISOString() })])).toEqual([])
+  })
+})
+
+describe("toolInstall", () => {
+  test("only in needs-tool", () => {
+    expect(toolInstall(fwd({ state: "retrying" }))).toBeUndefined()
+    expect(toolInstall(fwd({ state: "needs-tool", needsTool: "x", install: "brew install x" }))).toEqual({ tool: "x", command: "brew install x" })
+  })
+  test("an older daemon without the fields: the plugin's cask", () => {
+    expect(toolInstall(fwd({ state: "needs-tool" }))).toEqual({
+      tool: "session-manager-plugin",
+      command: "brew install --cask session-manager-plugin",
+    })
   })
 })

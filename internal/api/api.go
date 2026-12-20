@@ -29,6 +29,64 @@ type Status struct {
 	// dashboard's Settings show them).
 	Terminal string `json:"terminal"`
 	HoldFor  string `json:"hold_for"`
+	// Update is what the daemon knows about newer releases and an upgrade
+	// waiting for a restart (internal/selfupdate). Absent for a development
+	// build, which never checks or restarts itself.
+	Update *Update `json:"update,omitempty"`
+}
+
+// Update is the update state of /v1/status and GET /v1/update.
+type Update struct {
+	// Current is the running version.
+	Current string `json:"current"`
+	// Latest is the newest release on GitHub as last checked (absent before
+	// the first answer), and Available whether it is newer than what runs
+	// and than what is installed already.
+	Latest    string `json:"latest,omitempty"`
+	Available bool   `json:"available"`
+	// InstallMethod is "brew" when Homebrew installed the running binary
+	// (ferrybox can upgrade it), else "other" (the user downloads it).
+	InstallMethod string `json:"install_method"`
+	// NotesURL is the latest release's page.
+	NotesURL string `json:"notes_url,omitempty"`
+	// CheckedAt is the last successful check; Error the last failure
+	// (offline, rate limited), kept until a check works.
+	CheckedAt *time.Time `json:"checked_at,omitempty"`
+	Error     string     `json:"error,omitempty"`
+	// PendingRestart says a newer ferrybox is installed on disk
+	// (AvailableVersion) and the daemon restarts into it once nothing in
+	// BlockedBy runs.
+	PendingRestart   bool     `json:"pending_restart,omitempty"`
+	BlockedBy        []string `json:"blocked_by,omitempty"`
+	AvailableVersion string   `json:"available_version,omitempty"`
+	// AutoRestart says the daemon can restart itself: it runs as its
+	// launchd agent or systemd unit from Homebrew's opt path. Without it
+	// (ferrybox serve in a terminal), a new binary waits for the user to
+	// restart ferrybox.
+	AutoRestart bool `json:"auto_restart"`
+	// RestartError says why an installed upgrade is not used (the new
+	// binary does not run).
+	RestartError string `json:"restart_error,omitempty"`
+	// Upgrading says an upgrade job runs (GET /v1/update has its log).
+	Upgrading bool `json:"upgrading,omitempty"`
+}
+
+// UpdateJob is the running or last upgrade: brew update, then brew upgrade.
+type UpdateJob struct {
+	Running bool       `json:"running"`
+	Started time.Time  `json:"started"`
+	Ended   *time.Time `json:"ended,omitempty"`
+	// Log is what brew printed (its last 64 KiB).
+	Log   string `json:"log"`
+	Error string `json:"error,omitempty"`
+	// Installed is the version brew put on disk, when it changed.
+	Installed string `json:"installed,omitempty"`
+}
+
+// UpdateResponse is the body of GET /v1/update.
+type UpdateResponse struct {
+	Update Update     `json:"update"`
+	Job    *UpdateJob `json:"job,omitempty"`
 }
 
 // Backend is what the API serves. The daemon implements it.

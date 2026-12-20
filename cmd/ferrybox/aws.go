@@ -17,19 +17,21 @@ import (
 
 var awsCommands = []command{
 	{"profiles", "list, show and add AWS profiles: yours and ferrybox's", awsProfiles},
-	{"sso", "list and add SSO sessions ([sso-session] blocks)", awsSSO},
+	{"sso", "list, add and delete SSO sessions ([sso-session] blocks)", awsSSO},
 	{"login", "sign in to an SSO session (aws sso login; opens the browser)", awsLogin},
 	{"accounts", "list the accounts and roles an SSO session can reach", awsAccounts},
 	{"db", "RDS databases: list, tunnel through SSM, IAM token", awsDB},
 	{"status", "who each profile is, and when its sign-in expires", awsStatus},
 	{"env", "print the line that sets AWS_PROFILE in new shells", awsEnv},
 	{"default", "show or set the default profile and the sign-in alert time", awsDefault},
+	{"history", "list the changes ferrybox made to ~/.aws/config", awsHistory},
+	{"revert", "undo one of those changes (its backup is written back)", awsRevert},
 	{"tools", "check aws, session-manager-plugin and kubectl; offer to install the missing ones", awsTools},
 }
 
 // Seams for tests: how tools are found, and how brew runs.
 var (
-	awsLookPath = exec.LookPath
+	awsLookPath = aws.LookTool
 	awsRunBrew  = func(args []string, stdout, stderr io.Writer) error {
 		cmd := exec.Command(args[0], args[1:]...)
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = keysStdin, stdout, stderr
@@ -228,11 +230,15 @@ func awsTools(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stdout, "-     %s: not installed (needed for %s)\n", t.Name, t.NeededFor)
 		}
 	}
-	cmd := aws.InstallCommand(tools)
-	if cmd == nil {
+	cmds := aws.InstallCommands(tools)
+	if cmds == nil {
 		return exitOK
 	}
-	line := strings.Join(cmd, " ")
+	lines := make([]string, len(cmds))
+	for i, c := range cmds {
+		lines[i] = strings.Join(c, " ")
+	}
+	line := strings.Join(lines, " && ")
 	if !*install {
 		fmt.Fprintf(stdout, "\nTo install: %s (or %s aws tools -install)\n", line, prog)
 		return exitOK
@@ -246,9 +252,11 @@ func awsTools(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "Nothing installed.")
 		return exitOK
 	}
-	if err := awsRunBrew(cmd, stdout, stderr); err != nil {
-		fmt.Fprintf(stderr, prog+" aws tools: %s: %v\n", line, err)
-		return exitError
+	for i, c := range cmds {
+		if err := awsRunBrew(c, stdout, stderr); err != nil {
+			fmt.Fprintf(stderr, prog+" aws tools: %s: %v\n", lines[i], err)
+			return exitError
+		}
 	}
 	return exitOK
 }
@@ -261,9 +269,9 @@ func awsDoctor(ctx context.Context, add func(level, what, fix string)) {
 		case t.Problem == "":
 			add("ok", fmt.Sprintf("%s %s", t.Name, t.Version), "")
 		case t.Installed():
-			add("warn", fmt.Sprintf("%s %s: %s", t.Name, t.Version, t.Problem), "brew upgrade "+t.Formula)
+			add("warn", fmt.Sprintf("%s %s: %s", t.Name, t.Version, t.Problem), strings.Join(t.Brew("upgrade"), " "))
 		default:
-			add("ok", fmt.Sprintf("%s not installed (needed only for %s)", t.Name, t.NeededFor), "brew install "+t.Formula+" when you want it")
+			add("ok", fmt.Sprintf("%s not installed (needed only for %s)", t.Name, t.NeededFor), t.Install+" when you want it")
 		}
 	}
 	c, err := loadAWS()

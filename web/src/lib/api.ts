@@ -15,7 +15,48 @@ export type Status = {
   schema: Record<string, number>
   terminal: string
   hold_for: string
+  /** The update check; absent on development builds and older daemons. */
+  update?: UpdateInfo
 }
+
+// UpdateInfo is what the daemon knows about a newer ferrybox (GET
+// /v1/status update, POST /v1/update/check).
+export type UpdateInfo = {
+  current: string
+  latest?: string
+  available: boolean
+  /** "brew": installed with Homebrew; the upgrade runs brew upgrade. */
+  install_method: "brew" | "other"
+  notes_url?: string
+  checked_at?: string
+  /** The last check failed. */
+  error?: string
+  /** Upgraded; the running daemon is still the old version until it restarts. */
+  pending_restart?: boolean
+  /** What stops an upgrade now (background work that would be cut off). */
+  blocked_by?: string[]
+  /** A newer version installed on disk that the daemon does not run yet. */
+  available_version?: string
+  /** The daemon runs as its service and restarts itself into a new version. */
+  auto_restart?: boolean
+  /** The installed new version does not start. */
+  restart_error?: string
+  /** An upgrade job runs (GET /v1/update has its log). */
+  upgrading?: boolean
+}
+
+// UpdateJob is an upgrade started from the dashboard (GET /v1/update).
+export type UpdateJob = {
+  running: boolean
+  log: string
+  error?: string
+  started: string
+  ended?: string
+  /** The version brew installed, when it changed. */
+  installed?: string
+}
+
+export type UpdateState = { update?: UpdateInfo; job?: UpdateJob }
 
 export type HealthState = "up" | "slow" | "down" | "unknown"
 
@@ -86,6 +127,7 @@ export type NotificationKind =
   | "aws.session.expired"
   | "key.installed"
   | "key.install_failed"
+  | "ferrybox.update"
 
 export type Severity = "info" | "success" | "warning" | "error"
 
@@ -170,15 +212,26 @@ export type AWSSSOSession = {
   line?: number
   token: { session: string; signed_in: boolean; expires_at?: string }
   login_running: boolean
+  // The last sign-in the daemon ran for it: running, or how it ended
+  // (aws.LoginJSON). Absent when none ran since the daemon started.
+  login?: AWSLoginSummary
 }
 
-export type AWSLogin = {
+// A sign-in without its output (aws.LoginJSON): GET /v1/aws/sso/logins
+// lists them; each SSO session carries its own.
+export type AWSLoginSummary = {
+  session: string
   running: boolean
-  output: string
   error?: string
   started: string
+  ended?: string
+  // cancelled: stopped from the dashboard (POST …/login/cancel).
+  cancelled?: boolean
   token: { session: string; signed_in: boolean; expires_at?: string }
 }
+
+// A sign-in with aws's output (GET /v1/aws/sso/{name}/login).
+export type AWSLogin = AWSLoginSummary & { output: string }
 
 export type AWSAccount = {
   id: string
@@ -209,6 +262,8 @@ export type AWSEdit = {
   diff: string
   applied: boolean
   backup?: string
+  // The change's history entry, once applied (GET /v1/aws/config/history).
+  history?: string
 }
 
 export type SessionInfo = {

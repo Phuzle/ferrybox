@@ -6,7 +6,14 @@
 
 import { CloudIcon, LogInIcon, ShieldCheckIcon } from "lucide-react"
 
-import { request, type AWSOwner, type AWSProfile, type AWSSSOSession, type AWSStatus } from "@/lib/api"
+import {
+  request,
+  type AWSLoginSummary,
+  type AWSOwner,
+  type AWSProfile,
+  type AWSSSOSession,
+  type AWSStatus,
+} from "@/lib/api"
 import { registerCommandProvider } from "@/lib/commands"
 import { buildPath, withSearch } from "@/lib/paths"
 import type { QueryCache } from "@/lib/query"
@@ -46,6 +53,7 @@ export const awsKeys = {
   sso: "/v1/aws/sso",
   profiles: "/v1/aws/profiles",
   accounts: (session: string) => `/v1/aws/sso/${enc(session)}/accounts`,
+  logins: "/v1/aws/sso/logins",
 }
 
 export const awsApi = {
@@ -54,6 +62,13 @@ export const awsApi = {
   // logout signs out of one SSO session on this machine: its cached
   // token and its profiles' cached role credentials go.
   logout: (session: string) => request<AWSLogout>("POST", `/v1/aws/sso/${enc(session)}/logout`),
+  // logins lists the sign-ins the daemon runs or ran (the last of each
+  // session), newest first.
+  logins: () => request<{ logins: AWSLoginSummary[] }>("GET", awsKeys.logins),
+  // cancelLogin stops a running sign-in (aws is killed); it then ends
+  // with "sign-in cancelled". 409 when it had already ended.
+  cancelLogin: (session: string) =>
+    request<{ cancelled: boolean; login: AWSLoginSummary }>("POST", `/v1/aws/sso/${enc(session)}/login/cancel`),
 }
 
 // ---- paths
@@ -91,6 +106,20 @@ export function signInState(s: Pick<AWSSSOSession, "token">, now: number, warnMs
   if (!s.token.signed_in) return "signed-out"
   if (at - now < warnMs) return "expiring"
   return "signed-in"
+}
+
+// signingIn: the daemon is running a sign-in for s (also after a reload,
+// or once its dialog was hidden).
+export function signingIn(s: Pick<AWSSSOSession, "login_running" | "login">): boolean {
+  return s.login?.running ?? s.login_running
+}
+
+// lastSignInError is how s's last sign-in failed, when it did and no
+// token came since (a cancel is not a failure).
+export function lastSignInError(s: Pick<AWSSSOSession, "login" | "token">): string | undefined {
+  const l = s.login
+  if (!l || l.running || !l.error || l.cancelled || s.token.signed_in) return undefined
+  return l.error
 }
 
 export const signInWords: Record<SignInState, string> = {

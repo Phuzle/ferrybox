@@ -6,10 +6,13 @@ import type { Fixture, FixtureFn } from "./types"
 
 const fixture: FixtureFn = (now) => {
   const f = base(now)
+  // A development build has no update check.
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { update, ...status } = f.status
   return {
     ...f,
     status: {
-      ...f.status,
+      ...status,
       namespace: "ferrybox-dev",
       workspace: "/Users/you/ferrybox-dev",
       socket: "/Users/you/ferrybox-dev/ferrybox.sock",

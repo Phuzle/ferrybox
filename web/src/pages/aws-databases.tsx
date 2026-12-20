@@ -101,6 +101,7 @@ import {
   rememberedTunnelProfile,
   rememberTunnelProfile,
   routeMissing,
+  toolInstall,
   tunnelProfiles,
   type AWSDatabase,
   type AWSDatabases,
@@ -176,6 +177,7 @@ export const forwardLabel: Record<ForwardState, string> = {
   "waiting-for-you": "Waiting for you",
   "needs-aws-sign-in": "Sign in to AWS",
   "not-allowed": "Not allowed by AWS",
+  "needs-tool": "Plugin not installed",
   "not-running": "Daemon not running",
 }
 
@@ -188,6 +190,7 @@ export const forwardHealth: Record<ForwardState, HealthState> = {
   "waiting-for-you": "slow",
   "needs-aws-sign-in": "down",
   "not-allowed": "down",
+  "needs-tool": "down",
   "not-running": "unknown",
 }
 
@@ -214,6 +217,8 @@ export function TunnelBadge({ f }: { f: Forward }) {
 export function tunnelReason(f: Forward): string | undefined {
   if (f.state === "connected" || f.state === "off" || !f.enabled)
     return undefined
+  const tool = toolInstall(f)
+  if (tool) return `${tool.tool} is not installed`
   if (f.lastError) return sentence(shortReason(f.lastError))
   if (f.state === "waiting-for-you")
     return "ssh asked a question: answer it with fbx prompts"
@@ -313,6 +318,59 @@ export function CopyButton({
       </TooltipTrigger>
       <TooltipContent>{label}</TooltipContent>
     </Tooltip>
+  )
+}
+
+// NeedsToolAlert says that a tunnel cannot start because a program it
+// needs (session-manager-plugin) is not installed: the command that
+// installs it, to copy, and Try again (switching it on again makes the
+// daemon look for the program again). Nothing in any other state.
+export function NeedsToolAlert({
+  f,
+  busy,
+  onRetry,
+}: {
+  f: Forward
+  busy?: boolean
+  onRetry: () => void
+}) {
+  const t = toolInstall(f)
+  if (!t) return null
+  return (
+    <Alert variant="destructive">
+      <AlertTriangleIcon />
+      <AlertTitle>{t.tool} is not installed</AlertTitle>
+      <AlertDescription>
+        <p>
+          Tunnels through AWS Session Manager need it. ferrybox does not run aws
+          or retry until it is there. Install it, then press Try again:
+        </p>
+        <div className="mt-1 flex items-center gap-1">
+          <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
+            {t.command}
+          </code>
+          <CopyButton
+            text={t.command}
+            label="Copy the install command"
+            what="the install command"
+          />
+        </div>
+        <Button
+          size="sm"
+          variant="outline"
+          className="mt-2"
+          disabled={busy}
+          onClick={onRetry}
+        >
+          {busy ? (
+            <Spinner data-icon="inline-start" />
+          ) : (
+            <RefreshCwIcon data-icon="inline-start" />
+          )}
+          Try again
+        </Button>
+      </AlertDescription>
+    </Alert>
   )
 }
 
@@ -1048,6 +1106,7 @@ export function TunnelCell({
 }) {
   const { busy, local, flip, askRemove, dialog } = useTunnelControls(f)
   const reason = tunnelReason(f)
+  const tool = toolInstall(f)
   return (
     <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
       <Tooltip>
@@ -1055,7 +1114,7 @@ export function TunnelCell({
           <span className="pt-0.5">
             <Switch
               checked={f.enabled}
-              disabled={busy}
+              disabled={busy || (f.profileMissing && !f.enabled)}
               onCheckedChange={flip}
               aria-label={`Tunnel to ${local} ${f.enabled ? "on" : "off"}`}
             />
@@ -1076,7 +1135,11 @@ export function TunnelCell({
         </div>
         <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
           <TunnelBadge f={f} />
-          {f.host !== listing && <span>as {f.host}</span>}
+          {f.profileMissing ? (
+            <span className="text-destructive">needs a profile ({f.host} is gone)</span>
+          ) : (
+            f.host !== listing && <span>as {f.host}</span>
+          )}
         </div>
         {reason && (
           // The reason in plain sight, cut to one line; the database's
@@ -1088,6 +1151,19 @@ export function TunnelCell({
             {reason}
           </Link>
         )}
+        {tool && (
+          // The command to copy, in plain sight.
+          <div className="flex items-center gap-1">
+            <code className="block max-w-56 truncate font-mono text-xs sm:max-w-44 2xl:max-w-72">
+              {tool.command}
+            </code>
+            <CopyButton
+              text={tool.command}
+              label="Copy the install command"
+              what="the install command"
+            />
+          </div>
+        )}
       </div>
       {f.state === "needs-aws-sign-in" && (
         <Button size="xs" variant="outline" onClick={onSignIn}>
@@ -1095,7 +1171,38 @@ export function TunnelCell({
           Sign in
         </Button>
       )}
-      {f.state === "not-allowed" && (
+      {tool && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={busy}
+              onClick={() => flip(true)}
+            >
+              <RefreshCwIcon data-icon="inline-start" />
+              Try again
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent className="max-w-72">
+            Once {tool.tool} is installed: ferrybox looks for it again
+          </TooltipContent>
+        </Tooltip>
+      )}
+      {f.profileMissing && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button size="xs" variant="outline" onClick={onRunAs}>
+              <UserRoundCogIcon data-icon="inline-start" />
+              Pick a profile
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent className="max-w-72">
+            Profile {f.host} is gone from ~/.aws/config: pick another for the tunnel to run as
+          </TooltipContent>
+        </Tooltip>
+      )}
+      {f.state === "not-allowed" && !f.profileMissing && (
         <Tooltip>
           <TooltipTrigger asChild>
             <Button size="xs" variant="outline" onClick={onRunAs}>
@@ -1548,7 +1655,8 @@ export function TunnelProfileDialog({
 }: {
   listing: string
   profiles: AWSProfile[]
-  db: AWSDatabase
+  // Only its id is used: a database AWS no longer lists still has one.
+  db: Pick<AWSDatabase, "id">
   f: Forward
   onClose: () => void
   onDone: () => void

@@ -78,6 +78,13 @@ func (a *CLI) command(ctx context.Context, args ...string) (*exec.Cmd, error) {
 // returns once aws exits, and checks that a token newer than the one before
 // is in the cache.
 func (a *CLI) Login(ctx context.Context, session string, out io.Writer) (TokenStatus, error) {
+	return a.login(ctx, session, out, false)
+}
+
+// login is Login; with group, aws runs in a process group of its own that
+// ctx's end kills whole (the daemon's cancel). The CLI leaves aws in the
+// terminal's group, so Ctrl-C reaches it.
+func (a *CLI) login(ctx context.Context, session string, out io.Writer, group bool) (TokenStatus, error) {
 	if !sessionNameRE.MatchString(session) {
 		return TokenStatus{}, fmt.Errorf("session name %q", session)
 	}
@@ -85,6 +92,9 @@ func (a *CLI) Login(ctx context.Context, session string, out io.Writer) (TokenSt
 	cmd, err := a.command(ctx, "sso", "login", "--sso-session", session)
 	if err != nil {
 		return TokenStatus{}, err
+	}
+	if group {
+		ownGroup(cmd)
 	}
 	cmd.Stdout, cmd.Stderr = out, out
 	if err := cmd.Run(); err != nil {

@@ -66,6 +66,7 @@ import {
   CopyButton,
   dbHealth,
   errorText,
+  NeedsToolAlert,
   OpenTunnelDialog,
   SignedOut,
   tunnelByName,
@@ -125,6 +126,7 @@ export function AWSDatabasePage({ id }: { id: string }) {
             <TunnelActions
               key={kept.id}
               f={kept}
+              onRunAs={() => setRunAs(kept)}
               onSignIn={() =>
                 profile?.sso_session && setSignIn(profile.sso_session)
               }
@@ -140,6 +142,16 @@ export function AWSDatabasePage({ id }: { id: string }) {
         </Section>
         <HistorySection key={`h${kept.id}`} f={kept} />
         <LogSection key={`l${kept.id}`} f={kept} />
+        {runAs && (
+          <TunnelProfileDialog
+            listing={profileName}
+            profiles={profiles}
+            db={{ id }}
+            f={runAs}
+            onClose={() => setRunAs(undefined)}
+            onDone={() => setRunAs(undefined)}
+          />
+        )}
       </div>
     )
     if (profile?.needs_sign_in) {
@@ -350,6 +362,9 @@ export function AWSDatabasePage({ id }: { id: string }) {
         )}
       </Section>
 
+      {forward?.state === "needs-tool" && (
+        <TunnelNeedsTool key={`t${forward.id}`} f={forward} />
+      )}
       {forward && <HistorySection key={`h${forward.id}`} f={forward} />}
       {forward && <LogSection key={`l${forward.id}`} f={forward} />}
 
@@ -438,7 +453,7 @@ function TunnelActions({
   onSignIn,
 }: {
   f: Forward
-  // Without it (the database is not listed) there is no Change profile.
+  // Change profile (Pick a profile when its profile is gone).
   onRunAs?: () => void
   onSignIn: () => void
 }) {
@@ -451,10 +466,15 @@ function TunnelActions({
           Sign in
         </Button>
       )}
+      {f.profileMissing && (
+        <span className="text-sm text-destructive">
+          Needs a profile: {f.host} is gone from ~/.aws/config.
+        </span>
+      )}
       <Button
         size="sm"
         variant={f.enabled ? "outline" : "default"}
-        disabled={busy}
+        disabled={busy || (f.profileMissing && !f.enabled)}
         onClick={() => flip(!f.enabled)}
       >
         {busy ? (
@@ -465,12 +485,12 @@ function TunnelActions({
           <PowerIcon data-icon="inline-start" />
         )}
         {f.enabled
-          ? f.state === "not-allowed"
+          ? f.state === "not-allowed" || f.state === "needs-tool"
             ? "Switch off"
             : "Close tunnel"
           : "Open tunnel"}
       </Button>
-      {f.state === "not-allowed" && (
+      {(f.state === "not-allowed" || f.state === "needs-tool") && (
         <Button
           size="sm"
           variant="outline"
@@ -484,7 +504,7 @@ function TunnelActions({
       {onRunAs && (
         <Button size="sm" variant="outline" onClick={onRunAs}>
           <UserRoundCogIcon data-icon="inline-start" />
-          Change profile
+          {f.profileMissing ? "Pick a profile" : "Change profile"}
         </Button>
       )}
       <Button
@@ -500,6 +520,13 @@ function TunnelActions({
       {dialog}
     </div>
   )
+}
+
+// TunnelNeedsTool is the alert of a tunnel that cannot start because
+// session-manager-plugin is not installed, with Try again.
+function TunnelNeedsTool({ f }: { f: Forward }) {
+  const { busy, flip } = useTunnelControls(f)
+  return <NeedsToolAlert f={f} busy={busy} onRetry={() => flip(true)} />
 }
 
 function DBLink({ profile, d }: { profile: string; d: AWSDatabase }) {
@@ -549,7 +576,8 @@ function TunnelFacts({ f, listing }: { f: Forward; listing: string }) {
           )}
         </Field>
       )}
-      {f.lastError && (
+      {f.lastError && f.state !== "needs-tool" && (
+        // needs-tool: the alert below the section says it, with the command.
         <Field label={f.state === "connected" ? "Last error" : "Why"}>
           <span
             className={
@@ -612,6 +640,7 @@ const eventLabel: Record<HistoryEvent, string> = {
   dropped: "Dropped",
   restarted: "Restarted",
   "not-allowed": "Not allowed",
+  "needs-tool": "Plugin not installed",
   stopped: "Stopped",
   "profile-changed": "Profile changed",
 }
@@ -623,6 +652,7 @@ const eventHealth: Record<HistoryEvent, HealthState> = {
   dropped: "down",
   restarted: "slow",
   "not-allowed": "down",
+  "needs-tool": "down",
   stopped: "unknown",
   "profile-changed": "unknown",
 }

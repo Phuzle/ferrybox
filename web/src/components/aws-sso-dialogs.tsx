@@ -60,7 +60,7 @@ const backupNote =
   "ferrybox saves a backup of ~/.aws/config in ~/.aws/ferrybox/backups before it writes, and keeps your own profiles and comments as they are."
 
 // DiffView shows a unified diff of ~/.aws/config.
-function DiffView({ diff }: { diff: string }) {
+export function DiffView({ diff }: { diff: string }) {
   return (
     <pre className="max-h-72 overflow-auto rounded-md bg-muted p-3 font-mono text-xs leading-relaxed">
       {diff.split("\n").map((l, i) => (
@@ -199,7 +199,7 @@ export function AddSessionDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className={step.step === "roles" || step.step === "confirm" ? "sm:max-w-2xl" : "sm:max-w-md"}>
+      <DialogContent className={step.step === "roles" || step.step === "confirm" ? "sm:max-w-2xl" : "sm:max-w-lg"}>
         {step.step === "form" && (
           <form onSubmit={next} className="flex flex-col gap-4">
             <DialogHeader>

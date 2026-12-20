@@ -987,3 +987,14 @@ func PasswordHosts(st store.Store) ([]string, error) {
 	sort.Strings(out)
 	return out, nil
 }
+
+// Busy lists the prompts waiting for the user: a daemon restart would fail
+// the ssh that asks (selfupdate.Busy). A prompt can be held for hours, so
+// the updater waits for these only so long.
+func (a *Askpass) Busy() []string {
+	var out []string
+	for _, p := range a.Prompts() {
+		out = append(out, "a prompt for "+p.Host)
+	}
+	return out
+}

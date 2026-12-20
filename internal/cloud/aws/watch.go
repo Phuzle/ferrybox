@@ -21,11 +21,19 @@ type Watcher struct {
 	Paths Paths
 	// Interval defaults to DefaultPollInterval.
 	Interval time.Duration
-	// OnChange, if set, is called (on the watcher's goroutine) after each
-	// successful read.
+	// OnChange, if set, is called after each successful read (one call at
+	// a time: on the watcher's goroutine, or on an API handler's after a
+	// write; see reload).
 	OnChange func(*Config)
 	// AWSPath is the aws binary the API runs; empty means "aws" on $PATH.
 	AWSPath string
+	// Tunnels, if set, are the SSM forwards: deleting an SSO session
+	// switches off those of its profiles, and reverting it switches them
+	// back on.
+	Tunnels Tunnels
+	// OnProfilesRemoved, if set, hears which profiles a delete removed
+	// (the database cache forgets them).
+	OnProfilesRemoved func(profiles []string)
 
 	mu      sync.Mutex
 	cfg     *Config
@@ -38,6 +46,7 @@ type Watcher struct {
 	tempDir  string          // CLI.TempDir: <workspace>/tmp; set by Start
 
 	editMu sync.Mutex // one API edit at a time
+	loadMu sync.Mutex // one read of the files at a time, stored in order
 }
 
 // Name implements daemon.Service.
@@ -109,11 +118,30 @@ func (w *Watcher) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 	}, nil
 }
 
-func (w *Watcher) load(log *slog.Logger) {
+// reload reads the files now, as the next tick would, and returns what
+// it read (also when that was not kept because the file changed while
+// being read). The API calls it after it writes ~/.aws/config, so the
+// next request sees the change, and when a name it looks up is missing
+// from the copy in memory (an edit made since the last tick).
+func (w *Watcher) reload() (*Config, error) {
+	w.mu.Lock()
+	log := w.log
+	w.mu.Unlock()
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	return w.loadRead(log)
+}
+
+func (w *Watcher) load(log *slog.Logger) { w.loadRead(log) }
+
+func (w *Watcher) loadRead(log *slog.Logger) (*Config, error) {
+	w.loadMu.Lock()
+	defer w.loadMu.Unlock()
 	c, err := Load(w.Paths)
 	if err == nil && c.Changed() {
 		// Written to while being read: the next tick reads it again.
-		return
+		return c, nil
 	}
 	w.mu.Lock()
 	prevErr := w.lastErr
@@ -128,7 +156,7 @@ func (w *Watcher) load(log *slog.Logger) {
 		if prevErr == nil || prevErr.Error() != err.Error() {
 			log.Warn("cannot read the AWS config; keeping the last good one", "err", err)
 		}
-		return
+		return nil, err
 	case prevErr != nil:
 		log.Info("AWS config readable again")
 	}
@@ -139,4 +167,5 @@ func (w *Watcher) load(log *slog.Logger) {
 	if w.OnChange != nil {
 		w.OnChange(c)
 	}
+	return c, nil
 }

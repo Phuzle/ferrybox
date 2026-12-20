@@ -13,6 +13,7 @@ import (
 
 	"github.com/Phuzle/ferrybox/internal/api"
 	"github.com/Phuzle/ferrybox/internal/daemon"
+	"github.com/Phuzle/ferrybox/internal/selfupdate"
 	"github.com/Phuzle/ferrybox/internal/setup"
 )
 
@@ -75,6 +76,9 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "  service    unknown (%v)\n", svcErr)
 	case svc != nil:
 		fmt.Fprintf(stdout, "  service    %s %s: %s\n", svc.Manager, svc.Name, svc.Summary())
+	}
+	if line := selfupdate.Describe(st.Update); line != "" {
+		fmt.Fprintf(stdout, "  update     %s\n", line)
 	}
 	return exitOK
 }
