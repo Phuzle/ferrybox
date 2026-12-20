@@ -1,6 +1,7 @@
 import {
   ActivityIcon,
   BellIcon,
+  CableIcon,
   CircleArrowUpIcon,
   CloudIcon,
   DatabaseIcon,
@@ -15,6 +16,8 @@ import {
   type LucideIcon,
 } from "lucide-react"
 
+import type { Forward } from "@/lib/aws-databases"
+import { findForward, forwardsKeys, forwardTitle } from "@/lib/forwards"
 import { baseName, findAnyKey, keysKeys } from "@/lib/keys"
 import type { KeyList } from "@/lib/keys-api"
 import { matchPath } from "@/lib/paths"
@@ -24,6 +27,13 @@ import { queryCache } from "@/lib/query"
 function keyTitle(id: string) {
   const k = findAnyKey(queryCache.state<KeyList>(keysKeys.list).data, id)
   return !k ? id : k.kind === "key" ? k.key.name : baseName(k.found.Path)
+}
+
+// forwardPageTitle names a forward's page from the cached list ("web-prod
+// -L 5432"; "Forward <id>" until loaded).
+function forwardPageTitle(id: string) {
+  const f = findForward(queryCache.state<{ forwards: Forward[] }>(forwardsKeys.list).data?.forwards, id)
+  return f ? forwardTitle(f) : `Forward ${id}`
 }
 
 export type Page = {
@@ -72,6 +82,14 @@ export const sections: { label: string; pages: Page[] }[] = [
         icon: TerminalIcon,
         section: "SSH",
         cli: "ferrybox hosts ls",
+      },
+      {
+        title: "Forwards",
+        path: "/ssh/forwards",
+        icon: CableIcon,
+        section: "SSH",
+        cli: "ferrybox forwards ls",
+        keywords: ["port forward", "tunnel", "socks", "ssh -L", "ssh -R", "ssh -D"],
       },
     ],
   },
@@ -239,6 +257,7 @@ export const detailRoutes: DetailRoute[] = [
   { pattern: "/aws/databases/:id", parent: "/aws/databases", title: (p) => p.id },
   { pattern: "/keys/:id", parent: "/keys", title: (p) => keyTitle(p.id) },
   { pattern: "/ssh/hosts/:name", parent: "/ssh/hosts", title: (p) => p.name },
+  { pattern: "/ssh/forwards/:id", parent: "/ssh/forwards", title: (p) => forwardPageTitle(p.id) },
   { pattern: "/aws/sso/:name", parent: "/aws/sso", title: (p) => p.name },
   { pattern: "/aws/sessions/:profile", parent: "/aws/sessions", title: (p) => p.profile },
 ]

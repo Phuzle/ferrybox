@@ -152,7 +152,7 @@ func TestServiceLinksAlerts(t *testing.T) {
 		t.Fatal("Prepare not called")
 	}
 	ctx := context.Background()
-	if err := s.Post(ctx, Event{Kind: ForwardDropped, Title: "ferrybox: forward to db dropped", Link: "/ssh/forwards", Key: "forward:3"}); err != nil {
+	if err := s.Post(ctx, Event{Kind: ForwardDropped, Title: "ferrybox: forward to db dropped", Link: "/ssh/forwards/3", Key: "forward:3"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Post(ctx, Event{Kind: HostDown, Title: "ferrybox: web is down", Link: "/ssh/hosts", Key: "host:web", NoRow: true}); err != nil {
@@ -160,7 +160,7 @@ func TestServiceLinksAlerts(t *testing.T) {
 	}
 	s.wg.Wait()
 	want := []string{
-		"ferrybox: forward to db dropped | http://127.0.0.1:7419/aws/databases | forward:3",
+		"ferrybox: forward to db dropped | http://127.0.0.1:7419/ssh/forwards/3 | forward:3",
 		"ferrybox: web is down | http://127.0.0.1:7419/ssh/hosts | host:web",
 	}
 	alerts := la.all()

@@ -17,3 +17,13 @@ export function appTitle(namespace: string | undefined): string {
   const suffix = namespaceSuffix(namespace)
   return suffix ? `${releaseNamespace} (${suffix})` : releaseNamespace
 }
+
+/**
+ * The namespace's folder in ~/.ssh as the dashboard names it: GET
+ * /v1/status ssh_dir ("~/.ssh/ferrybox-dev" for a development build), else
+ * (an older daemon) ~/.ssh/<namespace>, as internal/ns derives it.
+ */
+export function sshFolder(status: { namespace?: string; ssh_dir?: string } | undefined): string {
+  if (status?.ssh_dir) return status.ssh_dir
+  return `~/.ssh/${status?.namespace || releaseNamespace}`
+}

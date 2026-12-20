@@ -8,6 +8,7 @@ import empty from "./empty"
 import error from "./error"
 import expired from "./expired"
 import expiring from "./expiring"
+import forwards from "./forwards"
 import noplugin from "./noplugin"
 import slow from "./slow"
 import ssodelete from "./ssodelete"
@@ -29,4 +30,5 @@ export const fixtures: Record<string, FixtureFn> = {
   activity,
   update,
   ssodelete,
+  forwards,
 }

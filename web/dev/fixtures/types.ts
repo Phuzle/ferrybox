@@ -141,6 +141,7 @@ export function status(now: number): Status {
     version: "0.1.0-mock",
     commit: "mock",
     namespace: "ferrybox",
+    ssh_dir: "~/.ssh/ferrybox",
     pid: 4242,
     started_at: iso(now - 3 * hour),
     uptime_seconds: 3 * 60 * 60,

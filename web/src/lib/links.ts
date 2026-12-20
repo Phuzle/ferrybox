@@ -7,6 +7,7 @@ import type { Notification } from "@/lib/api"
 import { profilePath, ssoPath } from "@/lib/aws"
 import { hostPath } from "@/lib/hosts"
 import { keyPath } from "@/lib/keys"
+import { forwardPath, listedHere } from "@/lib/forwards"
 import { allPages, detailRoutes } from "@/lib/nav"
 import { buildPath, withSearch } from "@/lib/paths"
 
@@ -48,6 +49,13 @@ export function tunnelHref(f: { host: string; targetHost?: string }): string {
   const id = f.targetHost?.split(".")[0]
   if (!id) return withSearch("/aws/databases", { profile: f.host })
   return withSearch(buildPath("/aws/databases/:id", { id }), { profile: f.host })
+}
+
+// forwardHref is a saved forward's page: an SSM tunnel's database, any
+// other forward's own page (/ssh/forwards/:id), as the daemon's
+// forwardLink.
+export function forwardHref(f: { id: number; host: string; via?: string; targetHost?: string }): string {
+  return listedHere(f) ? forwardPath(f.id) : tunnelHref(f)
 }
 
 // kindPages is the page for each kind of notification, as Page in

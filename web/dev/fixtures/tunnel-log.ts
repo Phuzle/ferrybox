@@ -45,7 +45,7 @@ export class TunnelStory {
 
   private describe() {
     const f = this.f
-    if (f.via !== "ssm") return `-${f.kind} ${f.bindPort}:${f.targetHost}:${f.targetPort} through ${f.host}`
+    if (f.via !== "ssm") return `-${f.kind} ${f.bindPort}${f.kind === "D" ? "" : `:${f.targetHost}:${f.targetPort}`} through ${f.host}`
     return `${this.local} to ${f.targetHost}:${f.targetPort} through ${f.instance} as AWS profile ${f.host}${f.region ? ` in ${f.region}` : ""}`
   }
 

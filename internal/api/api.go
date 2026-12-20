@@ -16,7 +16,10 @@ type Status struct {
 	// Namespace is the daemon's namespace (internal/ns): "ferrybox" for the
 	// installed one, "ferrybox-dev" for a development build. The dashboard
 	// marks anything else as not the installed ferrybox.
-	Namespace     string    `json:"namespace"`
+	Namespace string `json:"namespace"`
+	// SSHDir is the namespace's folder in ~/.ssh as the dashboard shows
+	// it: "~/.ssh/ferrybox", "~/.ssh/ferrybox-dev" (internal/ns).
+	SSHDir        string    `json:"ssh_dir,omitempty"`
 	PID           int       `json:"pid"`
 	StartedAt     time.Time `json:"started_at"`
 	UptimeSeconds int64     `json:"uptime_seconds"`

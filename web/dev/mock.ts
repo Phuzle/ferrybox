@@ -308,14 +308,16 @@ function activityItems(s: State): ActivityItem[] {
     const started = f.since ?? iso(s.startedAt)
     out.push({
       id: `forward:${f.id}`,
-      kind: "forward",
+      // A forward of another kind (a kubectl one, T-80's fixture) as a
+      // kind the dashboard may not know yet.
+      kind: !f.via || ssm ? "forward" : `${f.via}-forward`,
       ref: String(f.id),
-      title: ssm ? `Tunnel to ${target} via ${f.host}` : `Forward -${f.kind} ${f.bindPort}:${f.targetHost}:${f.targetPort} through ${f.host}`,
+      title: ssm ? `Tunnel to ${target} via ${f.host}` : `Forward -${f.kind} ${f.bindPort}${f.kind === "D" ? "" : `:${f.targetHost}:${f.targetPort}`} through ${f.host}`,
       detail,
       state,
       started,
       updated: f.lastErrorAt ?? started,
-      link: ssm ? `/aws/databases/${encodeURIComponent(target ?? "")}?profile=${encodeURIComponent(f.host)}` : `/ssh/hosts/${encodeURIComponent(f.host)}`,
+      link: ssm ? `/aws/databases/${encodeURIComponent(target ?? "")}?profile=${encodeURIComponent(f.host)}` : `/ssh/forwards/${f.id}`,
       actions: state === "up" || state === "running" || f.state === "waiting-for-you" ? ["stop"] : ["retry", "stop"],
     })
   }
@@ -357,7 +359,7 @@ function activityAct(s: State, id: string, action: ActivityAction): Response {
   } else if (it.kind === "sso-login") {
     if (action === "cancel") cancelLogin(s, it.ref)
     else startLogin(s, it.ref)
-  } else if (it.kind === "forward") {
+  } else if (it.kind === "forward" || it.kind.endsWith("-forward")) {
     const f = s.forwards.find((x) => String(x.id) === it.ref)!
     if (action === "stop") Object.assign(f, { enabled: false, state: "off", since: undefined })
     else {
@@ -491,7 +493,7 @@ const upFor = (f: Forward) => (f.state === "connected" && f.since ? Date.now() -
 function describe(f: Forward) {
   return f.via === "ssm"
     ? `localhost:${f.bindPort} to ${f.targetHost}:${f.targetPort} through ${f.instance} as AWS profile ${f.host}${f.region ? ` in ${f.region}` : ""}`
-    : `-${f.kind} ${f.bindPort}:${f.targetHost}:${f.targetPort} through ${f.host}`
+    : `-${f.kind} ${f.bindPort}${f.kind === "D" ? "" : `:${f.targetHost}:${f.targetPort}`} through ${f.host}`
 }
 
 // deniedMessage is what the daemon says of an SSM forward AWS refused
@@ -517,6 +519,7 @@ function startTunnel(s: State, f: Forward) {
     retries: 0,
     lastError: undefined,
     lastErrorAt: undefined,
+    nextTry: undefined,
     needsTool: undefined,
     install: undefined,
   })
@@ -569,8 +572,17 @@ function startTunnel(s: State, f: Forward) {
         link: `/aws/databases/${encodeURIComponent(f.targetHost?.split(".")[0] ?? "")}?profile=${encodeURIComponent(f.host)}`,
         key: `forward:${f.id}`,
       })
+    } else if (!f.via && s.hosts.hosts.find((h) => h.name === f.host && !h.shadowed)?.health.state === "down") {
+      // An ssh forward through a host that does not answer: ssh fails and
+      // the daemon tries again with backoff.
+      const h = s.hosts.hosts.find((x) => x.name === f.host && !x.shadowed)!
+      const reason = `exit status 255: ssh: connect to host ${h.hostname} port ${h.port || 22}: ${h.health.error?.split(": ").pop() ?? "Connection refused"}`
+      Object.assign(f, { state: "retrying", retries: 1, lastError: reason, lastErrorAt: iso(Date.now()), nextTry: iso(Date.now() + 30_000) })
+      logLine(s, f, "stderr", reason.replace(/^exit status 255: /, ""))
+      historyEntry(s, f, { event: "failed", reason }, `Could not connect: ${reason}. Trying again in 30s.`)
     } else {
       Object.assign(f, { state: "connected", since: iso(Date.now()) })
+      if (!f.via) logLine(s, f, "stderr", `Authenticated to ${f.host} using "publickey".`)
       if (f.via === "ssm") {
         const id = `me-${Date.now().toString(16)}`
         logLine(s, f, "stdout", `Starting session with SessionId: ${id}`)
@@ -1726,13 +1738,19 @@ const routes: Route[] = [
       }>()
       // As the daemon from the dashboard: loopback only, never -R or public.
       const loopback = "the dashboard opens forwards on loopback only"
+      const kind = (req.kind ?? "L").toUpperCase().replace(/^-/, "")
       if (req.public) return fail(400, `${loopback}: this one is public; use fbx forwards for that`)
-      if ((req.kind ?? "L").toUpperCase().replace(/^-/, "") === "R")
-        return fail(400, `${loopback}: a -R forward listens on the server; add it with fbx forwards add`)
-      const m = /^(?:(127\.0\.0\.1|localhost|\[::1\]):)?(\d+):([^:\s]+):(\d+)$/.exec(req.spec ?? "")
-      if (!m && /^[^:]+:\d+:[^:]+:\d+$/.test(req.spec ?? ""))
-        return fail(400, `${loopback} (127.0.0.1, localhost or ::1), not ${(req.spec ?? "").split(":")[0]}`)
-      if (!req.host || !m) return fail(400, "bad request: host and spec (port:host:port) are required")
+      if (kind === "R") return fail(400, `${loopback}: a -R forward listens on the server; add it with fbx forwards add`)
+      if (kind !== "L" && kind !== "D") return fail(400, `forward kind "${req.kind}": use L, R or D`)
+      if (req.via === "ssm" && kind !== "L") return fail(400, `SSM forwards are -L only (not -${kind})`)
+      // -D is [bind:]port, as the daemon's ParseForward; matched as an -L
+      // with no target below.
+      const spec = kind === "D" ? `${req.spec ?? ""}:-:1` : (req.spec ?? "")
+      const m = /^(?:(127\.0\.0\.1|localhost|\[::1\]):)?(\d+):([^:\s]+):(\d+)$/.exec(spec)
+      if (!m && /^[^:]+:\d+:[^:]+:\d+$/.test(spec))
+        return fail(400, `${loopback} (127.0.0.1, localhost or ::1), not ${spec.split(":")[0]}`)
+      if (!req.host || !m)
+        return fail(400, kind === "D" ? `forward "${req.spec ?? ""}": -D takes [bind_address:]port` : "bad request: host and spec (port:host:port) are required")
       if (req.via === "ssm" && !/^(i|mi)-[0-9a-f]{8,17}$/.test(req.instance ?? ""))
         return fail(400, `instance "${req.instance ?? ""}": want i-0123456789abcdef0`)
       const [, bindAddr, bindPort, targetHost, targetPort] = m
@@ -1743,11 +1761,11 @@ const routes: Route[] = [
       const f: Forward = {
         id: Math.max(0, ...c.s.forwards.map((x) => x.id)) + 1,
         host: req.host,
-        kind: req.kind ?? "L",
+        kind,
         bindAddr: bindAddr?.replace(/^\[|\]$/g, ""),
         bindPort: Number(bindPort),
-        targetHost,
-        targetPort: Number(targetPort),
+        targetHost: kind === "D" ? undefined : targetHost,
+        targetPort: kind === "D" ? undefined : Number(targetPort),
         via: req.via,
         instance: req.instance,
         region: req.region,
@@ -1820,7 +1838,7 @@ const routes: Route[] = [
       const f = c.s.forwards.find((x) => x.id === Number(c.p.id))
       if (!f) return fail(404, `forward ${c.p.id}: no such forward`)
       // The daemon binds the token to the forward's id and what it is.
-      const what = `-${f.kind} ${f.bindAddr ? `${f.bindAddr}:` : ""}${f.bindPort}:${f.targetHost}:${f.targetPort}`
+      const what = `-${f.kind} ${f.bindAddr ? `${f.bindAddr}:` : ""}${f.bindPort}${f.kind === "D" ? "" : `:${f.targetHost}:${f.targetPort}`}`
       const asked = confirmed(c, `forward:${f.id}:${f.host} ${what}`, (confirm, expires) =>
         json(409, {
           error: `this stops and deletes the forward ${what}${f.instance ? ` via SSM ${f.instance}` : ""} through ${f.host}. Send the request again with ?confirm=<token>.`,

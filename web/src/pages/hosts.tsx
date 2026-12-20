@@ -51,6 +51,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { useSSHFolder } from "@/hooks/use-ssh-folder"
 import { copyText, runAction } from "@/lib/actions"
 import { api, ApiError, type Confirm, type HostStatus, type HostsResponse } from "@/lib/api"
 import { plural, sentence } from "@/lib/format"
@@ -304,7 +305,7 @@ function WhereSelect({
       <SelectContent>
         <SelectGroup>
           <SelectItem value="store">{store.label}</SelectItem>
-          <SelectItem value="file">A file in ~/.ssh/ferrybox/keys</SelectItem>
+          <SelectItem value="file">A file in {store.files}</SelectItem>
         </SelectGroup>
       </SelectContent>
     </Select>
@@ -406,7 +407,8 @@ export function HostDialog({ open, onOpenChange, editing }: { open: boolean; onO
   const keysQuery = useQuery<KeyList>(keysKeys.list, { pollMs: 60_000 })
   const listed = React.useMemo(() => keysQuery.data?.keys ?? [], [keysQuery.data])
   const keysError = keysQuery.data ? undefined : keysQuery.error?.message
-  const store = storeWords(keysQuery.data?.secret_store)
+  const folder = useSSHFolder()
+  const store = storeWords(keysQuery.data?.secret_store, folder)
   const [name, setName] = React.useState(editing?.name ?? "")
   const [addr, setAddr] = React.useState(editing?.hostname ?? "")
   const [user, setUser] = React.useState(editing?.user ?? "")
@@ -520,8 +522,8 @@ export function HostDialog({ open, onOpenChange, editing }: { open: boolean; onO
               <DialogTitle>{editing ? `Edit ${editing.name}` : "Add host"}</DialogTitle>
               <DialogDescription>
                 {editing
-                  ? "Changes its address, user, port and key in ~/.ssh/ferrybox/config. Its other settings stay."
-                  : "Written to ~/.ssh/ferrybox/config, so ssh <name> connects to it."}
+                  ? `Changes its address, user, port and key in ${folder}/config. Its other settings stay.`
+                  : `Written to ${folder}/config, so ssh <name> connects to it.`}
               </DialogDescription>
             </DialogHeader>
             <FieldGroup>
@@ -732,6 +734,7 @@ const again = "It changed since you were asked, or the question ran out: confirm
 // useHostConfirms asks for and sends the confirm tokens of removing a host
 // and of adding the Include line; render its dialog once.
 export function useHostConfirms({ onRemoved }: { onRemoved?: (name: string) => void } = {}) {
+  const folder = useSSHFolder()
   const [pending, setPending] = React.useState<Pending>()
 
   const askRemove = (h: HostStatus, retry = false) => {
@@ -747,7 +750,7 @@ export function useHostConfirms({ onRemoved }: { onRemoved?: (name: string) => v
       const c: Confirm = r.value.confirm
       setPending({
         title: `Remove ${h.name}?`,
-        description: `${retry ? again : ""}This takes its Host block out of ~/.ssh/ferrybox/config, so ssh ${h.name} stops working. Its group and saved login go too. Your own ~/.ssh/config is not touched.`,
+        description: `${retry ? again : ""}This takes its Host block out of ${folder}/config, so ssh ${h.name} stops working. Its group and saved login go too. Your own ~/.ssh/config is not touched.`,
         action: "Remove",
         destructive: true,
         run: async () => {
@@ -781,7 +784,7 @@ export function useHostConfirms({ onRemoved }: { onRemoved?: (name: string) => v
       const c: Confirm = r.value.confirm
       setPending({
         title: "Add the Include line to ~/.ssh/config?",
-        description: `${retry ? again : ""}ferrybox puts “${c.line ?? "Include ~/.ssh/ferrybox/config"}” at the top of ${c.file ?? "~/.ssh/config"}, after copying the file to a backup in ~/.ssh/ferrybox/backups. Nothing else in it changes.`,
+        description: `${retry ? again : ""}ferrybox puts “${c.line ?? `Include ${folder}/config`}” at the top of ${c.file ?? "~/.ssh/config"}, after copying the file to a backup in ${folder}/backups. Nothing else in it changes.`,
         action: "Back up and add",
         run: async () => {
           const res = await runAction(() => api.confirmAddInclude(c.confirm), {
@@ -810,6 +813,7 @@ export function useHostConfirms({ onRemoved }: { onRemoved?: (name: string) => v
 // ---------- the list ----------
 
 function IncludeBanner({ data, onAsk }: { data: HostsResponse; onAsk: () => void }) {
+  const folder = useSSHFolder()
   const ours = data.hosts.filter((h) => h.source === "ferrybox").length
   if (data.link.problem) {
     return (
@@ -827,7 +831,7 @@ function IncludeBanner({ data, onAsk }: { data: HostsResponse; onAsk: () => void
       <AlertTitle>ssh does not read ferrybox's hosts yet</AlertTitle>
       <AlertDescription>
         {ours > 0 ? `Plain ssh does not know your ${plural(ours, "ferrybox host")} until ` : "Hosts you add here work with plain ssh once "}
-        ~/.ssh/config has one Include line for ~/.ssh/ferrybox/config.
+        ~/.ssh/config has one Include line for {folder}/config.
       </AlertDescription>
       <AlertAction>
         <Button size="sm" onClick={onAsk}>
@@ -873,6 +877,7 @@ function HealthCell({ h }: { h: HostStatus }) {
 // opens the host's page, convention 2). The search, the key and group
 // filters are in the address (convention 1).
 export function HostsPage() {
+  const folder = useSSHFolder()
   const hosts = useQuery<HostsResponse>(hostsKeys.list, { pollMs: 15_000 })
   const keysQuery = useQuery<KeyList>(keysKeys.list, { pollMs: 60_000 })
   const keys = React.useMemo(() => keysQuery.data?.keys ?? [], [keysQuery.data])
@@ -1106,7 +1111,7 @@ export function HostsPage() {
                             </Badge>
                           </TooltipTrigger>
                           <TooltipContent>
-                            {ours ? "In ~/.ssh/ferrybox/config: ferrybox can edit it" : "In your config: ferrybox only reads it"} ({fileName(h.file)}:{h.line})
+                            {ours ? `In ${folder}/config: ferrybox can edit it` : "In your config: ferrybox only reads it"} ({fileName(h.file)}:{h.line})
                           </TooltipContent>
                         </Tooltip>
                       </span>

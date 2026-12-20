@@ -6,6 +6,8 @@ export type Status = {
   commit: string
   /** "ferrybox" for the installed ferrybox, "ferrybox-dev" for a development build (lib/namespace). */
   namespace: string
+  /** The namespace's folder in ~/.ssh ("~/.ssh/ferrybox-dev"); absent from older daemons (lib/namespace sshFolder). */
+  ssh_dir?: string
   pid: number
   started_at: string
   uptime_seconds: number

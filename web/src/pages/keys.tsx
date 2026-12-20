@@ -61,6 +61,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { useSSHFolder } from "@/hooks/use-ssh-folder"
 import { runAction } from "@/lib/actions"
 import { ApiError, type HostsResponse } from "@/lib/api"
 import { plural, sentence, timeAgo } from "@/lib/format"
@@ -114,7 +115,7 @@ export const whereLabel: Record<Where, string> = {
 
 export const whereHelp: Record<Where, string> = {
   store: "The private key is in ferrybox's secret store, not in ~/.ssh.",
-  file: "The private key is a 0600 file in ~/.ssh/ferrybox/keys.",
+  file: "The private key is a 0600 file in the keys folder of ferrybox's folder in ~/.ssh.",
   "security-key": "The private key never leaves the security key; using it needs a touch.",
   "public-only": "Only the public half is known: ferrybox can install it but not log in with it.",
   "ssh-dir": "A key file in ~/.ssh that ferrybox has not imported. Drop it on Import, or run ferrybox keys import.",
@@ -122,26 +123,31 @@ export const whereHelp: Record<Where, string> = {
 
 // How the screen names the daemon's secret store (GET /v1/keys says which
 // it is): a badge, the place in a sentence, and the badge's tooltip.
-export type StoreWords = { label: string; place: string; help: string }
+// files is the folder key files (location "file") are kept in: the
+// namespace's ~/.ssh folder's keys (useSSHFolder).
+export type StoreWords = { label: string; place: string; help: string; files: string }
 
-export function storeWords(s: SecretStore | undefined): StoreWords {
+export function storeWords(s: SecretStore | undefined, sshFolder = "~/.ssh/ferrybox"): StoreWords {
+  const files = `${sshFolder}/keys`
   switch (s) {
     case "keychain":
-      return { label: "Keychain", place: "the Keychain", help: "The private key is in the macOS Keychain, not on disk." }
+      return { label: "Keychain", place: "the Keychain", help: "The private key is in the macOS Keychain, not on disk.", files }
     case "file":
       return {
         label: "Secret file",
         place: "ferrybox's secret files",
         help: "The private key is in a 0600 file in ferrybox's workspace, not encrypted (FERRYBOX_SECRET_STORE=file).",
+        files,
       }
     case "memory":
-      return { label: "Memory", place: "memory", help: "The private key is kept in memory only: it is gone when ferrybox stops." }
+      return { label: "Memory", place: "memory", help: "The private key is kept in memory only: it is gone when ferrybox stops.", files }
   }
-  return { label: whereLabel.store, place: "ferrybox's secret store", help: whereHelp.store }
+  return { label: whereLabel.store, place: "ferrybox's secret store", help: whereHelp.store, files }
 }
 
 export const whereText = (w: Where, store: StoreWords) => (w === "store" ? store.label : whereLabel[w])
-export const whereTip = (w: Where, store: StoreWords) => (w === "store" ? store.help : whereHelp[w])
+export const whereTip = (w: Where, store: StoreWords) =>
+  w === "store" ? store.help : w === "file" ? `The private key is a 0600 file in ${store.files}.` : whereHelp[w]
 
 // message is an API error for people: without the "bad request: " the
 // daemon puts in front.
@@ -347,7 +353,7 @@ function GenerateDialog({
             <Field orientation="horizontal">
               <Checkbox id="key-file" checked={file} onCheckedChange={(v) => setFile(v === true)} />
               <FieldLabel htmlFor="key-file" className="font-normal">
-                Keep the private key as a file in ~/.ssh/ferrybox/keys instead of {store.place}
+                Keep the private key as a file in {store.files} instead of {store.place}
               </FieldLabel>
             </Field>
             <p className="text-xs text-muted-foreground">Security keys (-sk) need a touch: make them with ferrybox keys new -type ed25519-sk.</p>
@@ -1037,7 +1043,7 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
   const hidden = hiddenCount(list.data)
   // Hidden keys are left out unless "Show hidden" is on (T-67).
   const all = React.useMemo(() => everything.filter((r) => showHidden || !r.hidden), [everything, showHidden])
-  const store = storeWords(list.data?.secret_store)
+  const store = storeWords(list.data?.secret_store, useSSHFolder())
   const hostNames = React.useMemo(
     () => (hosts.data?.hosts ?? []).filter((h) => !h.shadowed).map((h) => h.name).sort((a, b) => a.localeCompare(b)),
     [hosts.data]

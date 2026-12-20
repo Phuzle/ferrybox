@@ -66,3 +66,38 @@ func TestServeRejectsBadFlags(t *testing.T) {
 		t.Errorf("non-loopback: code %d, %q", code, errOut)
 	}
 }
+
+// When setup would only pass the binary check with --allow-group-writable,
+// the hint of a daemon that is not running says so (as doctor does); when
+// nothing gets past it, it says what to fix instead of a setup that fails.
+func TestStatusNotRunningSetupHint(t *testing.T) {
+	useSelf(t, "/x/bin/ferrybox")
+	for _, tc := range []struct {
+		name           string
+		refuse, always bool
+		want, dontWant []string
+	}{
+		{"fine", false, false, []string{"Start it with: " + prog + " setup --service-only (background service)"}, []string{"--allow-group-writable"}},
+		{"group writable", true, false, []string{"can be written by the group staff", "Start it with: " + prog + " setup --service-only --allow-group-writable"}, nil},
+		{"refused", true, true, []string{"belongs to sam", "Fix that, then run: " + prog + " setup --service-only"}, []string{"--allow-group-writable"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			useCheck(t, tc.refuse, tc.always)
+			dir := shortTempDir(t)
+			code, _, errOut := runCLI("status", "-workspace", dir)
+			if code != exitError {
+				t.Fatalf("code %d, stderr %q", code, errOut)
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(errOut, w) {
+					t.Errorf("stderr missing %q:\n%s", w, errOut)
+				}
+			}
+			for _, w := range tc.dontWant {
+				if strings.Contains(errOut, w) {
+					t.Errorf("stderr has %q:\n%s", w, errOut)
+				}
+			}
+		})
+	}
+}

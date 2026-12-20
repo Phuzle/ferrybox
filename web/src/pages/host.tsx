@@ -14,14 +14,14 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { copyText, errorMessage, runAction } from "@/lib/actions"
 import type { HostStatus, HostsResponse } from "@/lib/api"
-import { awsDBKeys, type Forward } from "@/lib/aws-databases"
 import { sentence, timeAgo } from "@/lib/format"
-import { address, findHost, forwardsOf, hostPath, hostsApi, hostsKeys, loginLabel, sshCommand, type HostKnownHosts, type LoginCheck } from "@/lib/hosts"
+import { address, findHost, hostPath, hostsApi, hostsKeys, loginLabel, sshCommand, type HostKnownHosts, type LoginCheck } from "@/lib/hosts"
 import { keyOf, keyPath, keysKeys, typeText } from "@/lib/keys"
 import type { KeyList } from "@/lib/keys-api"
 import { Link, navigate } from "@/lib/router"
 import { useQuery } from "@/lib/use-query"
 import { HostDialog, healthText, useHostConfirms } from "@/pages/hosts"
+import { HostForwards } from "@/pages/ssh-forwards"
 
 // HostPage is one host's own page (/ssh/hosts/:name, convention 2): how
 // ssh reaches it, the key it logs in with, its last checks, its
@@ -31,9 +31,6 @@ export function HostPage({ name }: { name: string }) {
   const keys = useQuery<KeyList>(keysKeys.list, { pollMs: 60_000 })
   const h = findHost(hosts.data, name)
   const known = useQuery<HostKnownHosts>(h ? hostsKeys.knownHosts(name) : null)
-  const forwards = useQuery<{ forwards: Forward[] }>(awsDBKeys.forwards, {
-    pollMs: 30_000,
-  })
   const [editing, setEditing] = React.useState({ open: false, n: 0 })
   const [checking, setChecking] = React.useState(false)
   // The check just run: shown until the list has it.
@@ -81,7 +78,6 @@ export function HostPage({ name }: { name: string }) {
   const ours = h.source === "ferrybox"
   const k = keyOf(h, keys.data?.keys ?? [])
   const login = newer(check, h.login_check)
-  const mine = forwardsOf(forwards.data?.forwards, h.name)
   const jump = h.proxy_jump
     ? findHost(
         hosts.data,
@@ -302,44 +298,7 @@ export function HostPage({ name }: { name: string }) {
         <KnownHosts h={h} known={known.data} error={known.error} />
       </Section>
 
-      <Section title="Port forwards" plain>
-        {forwards.error && !forwards.data ? (
-          <p className="text-sm text-muted-foreground">Forwards could not be read: {errorMessage(forwards.error)}</p>
-        ) : mine.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            No forwards through {h.name}. Add one with <code className="font-mono text-xs">ferrybox forwards add {h.name} -L 8080:localhost:80</code>.
-          </p>
-        ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Forward</TableHead>
-                <TableHead>State</TableHead>
-                <TableHead className="hidden sm:table-cell">Since</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {mine.map((f) => (
-                <TableRow key={f.id}>
-                  <TableCell className="font-mono text-xs">{forwardText(f)}</TableCell>
-                  <TableCell>
-                    <span className="flex items-center gap-2">
-                      <HealthDot
-                        state={
-                          f.state === "connected" ? "up" : f.state === "off" ? "unknown" : f.state === "starting" || f.state === "retrying" ? "slow" : "down"
-                        }
-                      />
-                      {f.state}
-                    </span>
-                    {f.lastError && <span className="block text-xs text-muted-foreground">{sentence(f.lastError)}</span>}
-                  </TableCell>
-                  <TableCell className="hidden text-muted-foreground sm:table-cell">{f.since ? timeAgo(f.since) : ""}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        )}
-      </Section>
+      <HostForwards host={h.name} />
 
       <HostDialog key={editing.n} open={editing.open} editing={h} onOpenChange={(open) => setEditing((e) => ({ ...e, open }))} />
       {confirmDialog}
@@ -353,11 +312,6 @@ function newer(a?: LoginCheck, b?: LoginCheck): LoginCheck | undefined {
   return Date.parse(a.checked_at) >= Date.parse(b.checked_at) ? a : b
 }
 
-export function forwardText(f: Forward) {
-  const bind = `${f.bindAddr ? `${f.bindAddr}:` : ""}${f.bindPort}`
-  const target = f.targetHost ? `${f.targetHost}:${f.targetPort}` : ""
-  return `-${f.kind} ${bind}${target ? ` → ${target}` : ""}`
-}
 
 function HealthLine({ h }: { h: HostStatus }) {
   const s = h.health
