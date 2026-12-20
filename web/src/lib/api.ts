@@ -341,3 +341,12 @@ export const api = {
 
 // The live stream of new and updated notifications (server-sent events).
 export const notificationStreamURL = "/v1/notifications/stream"
+
+// A "change" event on the same stream (notify.Change): something a screen
+// shows changed, so it asks again now instead of at its next poll. Not
+// kept, never a toast. "forward.log" and "forward.history" carry the
+// forward's id (T-66).
+export type DaemonChange = {
+  kind: "forward.log" | "forward.history" | (string & {})
+  id?: number
+}

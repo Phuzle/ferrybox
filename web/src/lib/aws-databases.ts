@@ -103,6 +103,60 @@ export type Forward = {
 // The body of POST /v1/forwards/{id}/profile.
 export type SetProfileRequest = { profile: string }
 
+// A forward's log (sshm.LogLine, sshm.LogResponse, T-66): ferrybox's own
+// lines and what ssh, aws and session-manager-plugin wrote, secrets
+// hidden by the daemon. Oldest first; next is the id to ask after.
+export type LogStream = "ferrybox" | "stdout" | "stderr"
+
+export type LogLine = {
+  id: number
+  at: string
+  stream: LogStream
+  text: string
+}
+
+export type TunnelLog = { lines: LogLine[]; next: number }
+
+// A forward's connection history (sshm.HistoryEntry), newest first.
+export type HistoryEvent =
+  | "starting"
+  | "connected"
+  | "failed"
+  | "dropped"
+  | "restarted"
+  | "not-allowed"
+  | "stopped"
+  | "profile-changed"
+
+export type HistoryEntry = {
+  id: number
+  at: string
+  event: HistoryEvent
+  localPort?: number
+  profile?: string
+  // durationMs: how long it had been connected (dropped, restarted, stopped).
+  durationMs?: number
+  reason?: string
+  // count > 1: the same failure in a row, the latest at lastAt.
+  count: number
+  lastAt?: string
+}
+
+export type TunnelHistory = { entries: HistoryEntry[] }
+
+// logKeep is how many lines the daemon keeps (sshm.LogKeep); the page
+// keeps as many.
+export const logKeep = 500
+
+// mergeLog adds the lines after old (an answer to ?since=old.next) and
+// keeps the newest keep.
+export function mergeLog(old: TunnelLog | undefined, more: TunnelLog, keep = logKeep): TunnelLog {
+  if (!old) return { lines: more.lines.slice(-keep), next: more.next }
+  const seen = old.lines.length ? old.lines[old.lines.length - 1].id : 0
+  const lines = [...old.lines, ...more.lines.filter((l) => l.id > seen)].slice(-keep)
+  return { lines, next: Math.max(old.next, more.next) }
+}
+
 // The answer to POST /v1/forwards.
 export type AddForwardResponse = { forward: Forward; warning?: string }
 
@@ -133,6 +187,8 @@ export const awsDBKeys = {
   lists: "/v1/aws/databases?",
   list: (profile: string) => `/v1/aws/databases?${q(profile, false)}`,
   forwards: "/v1/forwards",
+  log: (id: number) => `/v1/forwards/${id}/log`,
+  history: (id: number) => `/v1/forwards/${id}/history`,
 }
 
 export const awsDB = {
@@ -176,6 +232,11 @@ export const awsDB = {
     >,
   confirmRemoveForward: (id: number, token: string) =>
     request<unknown>("DELETE", `/v1/forwards/${id}?confirm=${enc(token)}`),
+  // log is a forward's log: the newest lines, or with since those after
+  // the line with that id.
+  log: (id: number, since?: number) =>
+    request<TunnelLog>("GET", since ? `${awsDBKeys.log(id)}?since=${since}` : awsDBKeys.log(id)),
+  history: (id: number) => request<TunnelHistory>("GET", awsDBKeys.history(id)),
   login: (session: string) =>
     request<{ started: boolean }>("POST", `/v1/aws/sso/${enc(session)}/login`),
   loginState: (session: string) =>
@@ -274,6 +335,18 @@ export function databasePath(profile: string, d: Pick<AWSDatabase, "id" | "kind"
 
 export function databasesPath(profile?: string) {
   return withSearch("/aws/databases", { profile })
+}
+
+// sessionPath is where an AWS profile's sign-in is shown: the AWS
+// Sessions page, with the profile in the query for when it filters by it.
+export function sessionPath(profile: string) {
+  return withSearch("/aws/sessions", { profile })
+}
+
+// tunnelLocal is the address clients of a tunnel connect to.
+export function tunnelLocal(f: Pick<Forward, "bindAddr" | "bindPort">) {
+  const a = f.bindAddr && f.bindAddr !== "127.0.0.1" ? f.bindAddr : "localhost"
+  return `${a.includes(":") ? `[${a}]` : a}:${f.bindPort}`
 }
 
 // The command box finds every database of every profile whose list the

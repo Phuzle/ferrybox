@@ -3,6 +3,7 @@ import * as React from "react"
 import {
   api,
   notificationStreamURL,
+  type DaemonChange,
   type Notification,
   type NotificationList,
 } from "@/lib/api"
@@ -23,20 +24,25 @@ const Ctx = React.createContext<Store | null>(null)
 
 // NotificationsProvider keeps the open notifications: loaded once, then kept
 // up to date from the daemon's stream (T-45). onEvent sees each new or
-// updated notification as it arrives (the toasts).
+// updated notification as it arrives (the toasts); onChange each change
+// event (what to ask the daemon again for).
 export function NotificationsProvider({
   onEvent,
+  onChange,
   children,
 }: {
   onEvent?: (n: Notification) => void
+  onChange?: (c: DaemonChange) => void
   children: React.ReactNode
 }) {
   const [list, setList] = React.useState<NotificationList>()
   const [error, setError] = React.useState<Error>()
   const [last, setLast] = React.useState<Notification>()
   const onEventRef = React.useRef(onEvent)
+  const onChangeRef = React.useRef(onChange)
   React.useEffect(() => {
     onEventRef.current = onEvent
+    onChangeRef.current = onChange
   })
 
   const load = React.useCallback(() => {
@@ -67,6 +73,15 @@ export function NotificationsProvider({
         setLast(n)
         // The unread count is the daemon's to know: ask again.
         load()
+      })
+      es.addEventListener("change", (ev) => {
+        try {
+          onChangeRef.current?.(
+            JSON.parse((ev as MessageEvent<string>).data) as DaemonChange
+          )
+        } catch {
+          // not a change we can read
+        }
       })
       es.onopen = () => load() // catch up on what came while away
       es.onerror = () => {

@@ -33,13 +33,6 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
-import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -119,6 +112,7 @@ import {
 import { plural, sentence } from "@/lib/format"
 import { queryCache } from "@/lib/query"
 import { Link, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
+import { tunnelWatch } from "@/lib/tunnel-watch"
 import { useQuery } from "@/lib/use-query"
 
 export function errorText(e: unknown) {
@@ -197,6 +191,65 @@ export const forwardHealth: Record<ForwardState, HealthState> = {
   "not-running": "unknown",
 }
 
+// TunnelBadge is a tunnel's state in plain sight (not in a tooltip).
+export function TunnelBadge({ f }: { f: Forward }) {
+  const health = forwardHealth[f.state] ?? "unknown"
+  return (
+    <Badge
+      variant={health === "down" ? "destructive" : "outline"}
+      className="gap-1.5"
+    >
+      <HealthDot state={health} />
+      {forwardLabel[f.state] ?? f.state}
+      {f.retries > 0 && (f.state === "retrying" || f.state === "port-in-use")
+        ? ` (${f.retries})`
+        : ""}
+    </Badge>
+  )
+}
+
+// tunnelReason is why a tunnel is not up, for a short visible line (the
+// full text is on the database's page): its last error, or its warning.
+// Nothing while it is connected or off.
+export function tunnelReason(f: Forward): string | undefined {
+  if (f.state === "connected" || f.state === "off" || !f.enabled)
+    return undefined
+  if (f.lastError) return sentence(shortReason(f.lastError))
+  if (f.state === "waiting-for-you")
+    return "ssh asked a question: answer it with fbx prompts"
+  return f.warning ? sentence(f.warning) : undefined
+}
+
+// shortReason keeps what says most in a short line: no "exit status N:",
+// and aws's "An error occurred (X) when calling the Y operation:" as "X:".
+export function shortReason(s: string) {
+  return s
+    .replace(/^(needs AWS sign-in: )?exit status \d+: /, "$1")
+    .replace(
+      /An error occurred \((\w+)\) when calling the \w+ operation: /,
+      "$1: "
+    )
+}
+
+// useTunnelToasts toasts how a tunnel the user just opened, switched on
+// or moved to another profile turned out, once the forwards list says.
+function useTunnelToasts(forwards?: Forward[]) {
+  React.useEffect(() => {
+    if (!forwards) return
+    for (const t of tunnelWatch.settle(forwards)) {
+      toast[t.kind](t.title, {
+        id: `tunnel-${t.id}`,
+        description: t.description,
+      })
+    }
+  }, [forwards])
+}
+
+// expectTunnel asks for that toast (and the forwards list at once).
+export function expectTunnel(f: Pick<Forward, "id" | "bindPort">) {
+  tunnelWatch.expect(f.id, `localhost:${f.bindPort}`)
+}
+
 // tunnelFor is the saved SSM forward that reaches d: it may run as
 // another profile than the one the databases are listed with. One run as
 // profile comes first, then one that is on.
@@ -207,6 +260,22 @@ export function tunnelFor(
 ) {
   const all = (forwards ?? []).filter(
     (f) => f.via === "ssm" && f.targetHost === d.host && f.targetPort === d.port
+  )
+  return (
+    all.find((f) => f.host === profile) ?? all.find((f) => f.enabled) ?? all[0]
+  )
+}
+
+// tunnelByName is the tunnel kept for database id when AWS cannot list it
+// (signed out, or gone): RDS endpoints start with the database's id
+// ("orders-db.abc123…", "analytics.cluster-abc123…").
+export function tunnelByName(
+  forwards: Forward[] | undefined,
+  profile: string,
+  id: string
+) {
+  const all = (forwards ?? []).filter(
+    (f) => f.via === "ssm" && !!f.targetHost?.startsWith(`${id}.`)
   )
   return (
     all.find((f) => f.host === profile) ?? all.find((f) => f.enabled) ?? all[0]
@@ -287,6 +356,7 @@ export function useAWSDatabases() {
     error: list.error,
     loading: list.loading || list.fetching,
   }
+  useTunnelToasts(forwards.data?.forwards)
   return { status, forwards, profiles, profileName, profile, dbs }
 }
 
@@ -302,10 +372,7 @@ export function askAWSAgain(profile: string) {
     {
       success: ([l]) => ({
         title: `Asked AWS about ${profile}`,
-        description: plural(
-          (l as AWSDatabases).databases.length,
-          "database"
-        ),
+        description: plural((l as AWSDatabases).databases.length, "database"),
       }),
       error: `Could not list the databases of ${profile}`,
     }
@@ -334,7 +401,8 @@ export function AWSDatabasesPage() {
   const afterSignIn = () => {
     setSignIn(undefined)
     queryCache.invalidate([awsDBKeys.status, awsDBKeys.forwards])
-    if (profileName) void queryCache.refresh(awsDBKeys.list(profileName)).catch(() => {})
+    if (profileName)
+      void queryCache.refresh(awsDBKeys.list(profileName)).catch(() => {})
   }
 
   // The browser never receives an IAM token: the CLI makes it and copies
@@ -448,7 +516,7 @@ export function AWSDatabasesPage() {
               </AlertDescription>
             </Alert>
           )}
-          <DatabasesCard
+          <DatabasesTable
             profile={profileName}
             load={dbs}
             forwards={forwards.data?.forwards}
@@ -577,7 +645,7 @@ export function SignedOut({
 
 type KindFilter = "all" | "instance" | "cluster"
 
-function DatabasesCard({
+function DatabasesTable({
   profile,
   load,
   forwards,
@@ -613,61 +681,58 @@ function DatabasesCard({
       .sort((a, b) => a.id.localeCompare(b.id))
   }, [all, search, kind])
 
+  // A table, no card around it (convention 7).
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>RDS databases</CardTitle>
-        <CardDescription>
-          {load.data
-            ? `${all.length} in ${profile}${load.data.region ? ` (${load.data.region})` : ""}`
-            : `Asking AWS about ${profile}…`}
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-4">
-        {/* In the content, not CardAction, so it wraps on a phone. */}
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative min-w-40 flex-1">
-            <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              className="pl-8"
-              placeholder="Search"
-              aria-label="Search databases"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </div>
-          <ToggleGroup
-            type="single"
-            variant="outline"
-            size="sm"
-            value={kind}
-            onValueChange={(v) => v && setKind(v as KindFilter)}
-          >
-            <ToggleGroupItem value="all">All</ToggleGroupItem>
-            <ToggleGroupItem value="instance">Instances</ToggleGroupItem>
-            <ToggleGroupItem value="cluster">Clusters</ToggleGroupItem>
-          </ToggleGroup>
+    <section className="flex flex-col gap-4" aria-label="RDS databases">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative min-w-40 flex-1">
+          <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            className="pl-8"
+            placeholder="Search"
+            aria-label="Search databases"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
         </div>
-        {!load.data ? (
-          <div className="flex flex-col gap-2">
-            <Skeleton className="h-8 w-full" />
-            <Skeleton className="h-8 w-full" />
-            <Skeleton className="h-8 w-full" />
-          </div>
-        ) : all.length === 0 ? (
-          <Empty>
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <DatabaseIcon />
-              </EmptyMedia>
-              <EmptyTitle>No databases in {profile}</EmptyTitle>
-              <EmptyDescription>
-                AWS lists no RDS instances or clusters for this profile in its
-                region.
-              </EmptyDescription>
-            </EmptyHeader>
-          </Empty>
-        ) : (
+        <ToggleGroup
+          type="single"
+          variant="outline"
+          size="sm"
+          value={kind}
+          onValueChange={(v) => v && setKind(v as KindFilter)}
+        >
+          <ToggleGroupItem value="all">All</ToggleGroupItem>
+          <ToggleGroupItem value="instance">Instances</ToggleGroupItem>
+          <ToggleGroupItem value="cluster">Clusters</ToggleGroupItem>
+        </ToggleGroup>
+        <p className="w-full text-sm text-muted-foreground sm:ml-auto sm:w-auto">
+          {load.data
+            ? `${plural(all.length, "database")} in ${profile}${load.data.region ? ` (${load.data.region})` : ""}`
+            : `Asking AWS about ${profile}…`}
+        </p>
+      </div>
+      {!load.data ? (
+        <div className="flex flex-col gap-2">
+          <Skeleton className="h-8 w-full" />
+          <Skeleton className="h-8 w-full" />
+          <Skeleton className="h-8 w-full" />
+        </div>
+      ) : all.length === 0 ? (
+        <Empty>
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <DatabaseIcon />
+            </EmptyMedia>
+            <EmptyTitle>No databases in {profile}</EmptyTitle>
+            <EmptyDescription>
+              AWS lists no RDS instances or clusters for this profile in its
+              region.
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      ) : (
+        <div className="rounded-lg border">
           <Table>
             <TableHeader>
               <TableRow>
@@ -709,9 +774,9 @@ function DatabasesCard({
               ))}
             </TableBody>
           </Table>
-        )}
-      </CardContent>
-    </Card>
+        </div>
+      )}
+    </section>
   )
 }
 
@@ -743,6 +808,7 @@ function DatabaseRow({
       {forward ? (
         <TunnelCell
           f={forward}
+          href={href}
           listing={profile}
           onSignIn={onSignIn}
           onRunAs={() => onRunAs(forward)}
@@ -909,17 +975,10 @@ function DatabaseRow({
   )
 }
 
-export function TunnelCell({
-  f,
-  listing,
-  onSignIn,
-  onRunAs,
-}: {
-  f: Forward
-  listing: string
-  onSignIn: () => void
-  onRunAs: () => void
-}) {
+// useTunnelControls switches a tunnel on and off and removes it (with the
+// daemon's confirm token), with toasts; dialog is the remove confirmation
+// to render.
+export function useTunnelControls(f: Forward, onRemoved?: () => void) {
   const [busy, setBusy] = React.useState(false)
   const [confirm, setConfirm] = React.useState<RemoveForwardConfirm>()
   const local = `localhost:${f.bindPort}`
@@ -935,33 +994,65 @@ export function TunnelCell({
     })
     setBusy(false)
     if (r.ok && "confirm" in r.value) setConfirm(r.value.confirm)
+    else if (r.ok) onRemoved?.()
   }
   const remove = async (token: string) => {
-    await runAction(() => awsDB.confirmRemoveForward(f.id, token), {
+    const r = await runAction(() => awsDB.confirmRemoveForward(f.id, token), {
       success: `Tunnel on ${local} removed`,
       error: "Could not remove the tunnel",
       invalidate: awsDBKeys.forwards,
     })
+    tunnelWatch.forget(f.id)
+    if (r.ok) onRemoved?.()
   }
   const flip = async (on: boolean) => {
     setBusy(true)
-    await runAction(() => awsDB.switchForward(f.id, on), {
-      success: on ? `Tunnel on ${local} switched on` : `Tunnel on ${local} switched off`,
+    const r = await runAction(() => awsDB.switchForward(f.id, on), {
+      success: on
+        ? {
+            title: `Switching the tunnel on ${local} on`,
+            description: "It says here when it is connected.",
+          }
+        : `Tunnel on ${local} switched off`,
       error: `Could not switch the tunnel ${on ? "on" : "off"}`,
-      invalidate: awsDBKeys.forwards,
+      invalidate: [awsDBKeys.forwards, awsDBKeys.history(f.id)],
     })
+    if (r.ok && on) expectTunnel(f)
+    if (!on) tunnelWatch.forget(f.id)
     setBusy(false)
   }
-  const detail = f.lastError
-    ? sentence(f.lastError)
-    : f.warning
-      ? sentence(f.warning)
-      : `Through ${f.instance}`
+  const dialog = (
+    <RemoveTunnelDialog
+      confirm={confirm}
+      local={local}
+      onRemove={remove}
+      onClose={() => setConfirm(undefined)}
+    />
+  )
+  return { busy, local, flip, askRemove, dialog }
+}
+
+export function TunnelCell({
+  f,
+  href,
+  listing,
+  onSignIn,
+  onRunAs,
+}: {
+  f: Forward
+  // href is the database's page, where the full reason and the log are.
+  href: string
+  listing: string
+  onSignIn: () => void
+  onRunAs: () => void
+}) {
+  const { busy, local, flip, askRemove, dialog } = useTunnelControls(f)
+  const reason = tunnelReason(f)
   return (
-    <div className="flex items-center gap-3">
+    <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
       <Tooltip>
         <TooltipTrigger asChild>
-          <span>
+          <span className="pt-0.5">
             <Switch
               checked={f.enabled}
               disabled={busy}
@@ -974,7 +1065,7 @@ export function TunnelCell({
           {f.enabled ? "Switch the tunnel off" : "Switch the tunnel on"}
         </TooltipContent>
       </Tooltip>
-      <div className="flex flex-col">
+      <div className="flex min-w-0 flex-col gap-1">
         <div className="flex items-center gap-1">
           <span className="font-mono text-xs">{local}</span>
           <CopyButton
@@ -983,17 +1074,20 @@ export function TunnelCell({
             what="the local address"
           />
         </div>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <HealthDot state={forwardHealth[f.state] ?? "unknown"} />
-              {forwardLabel[f.state] ?? f.state}
-              {f.retries > 0 && f.state === "retrying" ? ` (${f.retries})` : ""}
-              {f.host !== listing && ` · as ${f.host}`}
-            </span>
-          </TooltipTrigger>
-          <TooltipContent className="max-w-72">{detail}</TooltipContent>
-        </Tooltip>
+        <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+          <TunnelBadge f={f} />
+          {f.host !== listing && <span>as {f.host}</span>}
+        </div>
+        {reason && (
+          // The reason in plain sight, cut to one line; the database's
+          // page has all of it, with the tunnel's log.
+          <Link
+            href={href}
+            className={`block max-w-56 truncate text-xs underline-offset-4 hover:underline sm:max-w-44 2xl:max-w-72 ${f.lastError ? "text-destructive" : "text-muted-foreground"}`}
+          >
+            {reason}
+          </Link>
+        )}
       </div>
       {f.state === "needs-aws-sign-in" && (
         <Button size="xs" variant="outline" onClick={onSignIn}>
@@ -1029,12 +1123,7 @@ export function TunnelCell({
         </TooltipTrigger>
         <TooltipContent>Remove the tunnel</TooltipContent>
       </Tooltip>
-      <RemoveTunnelDialog
-        confirm={confirm}
-        local={local}
-        onRemove={remove}
-        onClose={() => setConfirm(undefined)}
-      />
+      {dialog}
     </div>
   )
 }
@@ -1102,7 +1191,7 @@ function freePort(port: number, taken: number[]) {
   return p
 }
 
-function OpenTunnelDialog({
+export function OpenTunnelDialog({
   profile,
   profiles,
   db,
@@ -1172,8 +1261,8 @@ function OpenTunnelDialog({
         ),
       {
         success: {
-          title: `Tunnel to ${db.id} saved`,
-          description: `localhost:${portNum} through ${picked}, as ${runAs}`,
+          title: `Tunnel to ${db.id} saved: starting`,
+          description: `localhost:${portNum} through ${picked}, as ${runAs}. It says here when it is connected.`,
         },
         error: `Could not open the tunnel to ${db.id}`,
         invalidate: awsDBKeys.forwards,
@@ -1182,6 +1271,7 @@ function OpenTunnelDialog({
     setSaving(false)
     if (r.ok) {
       rememberTunnelProfile(profile, db.id, runAs)
+      if (r.value.forward.enabled) expectTunnel(r.value.forward)
       if (r.value.warning) toast.warning(sentence(r.value.warning))
       onOpened()
       return
@@ -1448,7 +1538,7 @@ function TunnelProfileField({
 
 // TunnelProfileDialog runs an existing tunnel as another profile, e.g.
 // after AWS refused the one it had; the same profile means try again.
-function TunnelProfileDialog({
+export function TunnelProfileDialog({
   listing,
   profiles,
   db,
@@ -1491,10 +1581,11 @@ function TunnelProfileDialog({
           ? `Trying the tunnel on ${local} again`
           : `Tunnel on ${local} now runs as ${value}`,
         error: "Could not change the tunnel",
-        invalidate: awsDBKeys.forwards,
+        invalidate: [awsDBKeys.forwards, awsDBKeys.history(f.id)],
       }
     )
     setBusy(false)
+    if (r.ok && r.value.enabled) expectTunnel(r.value)
     if (r.ok) {
       rememberTunnelProfile(listing, db.id, value)
       onDone()
@@ -1566,7 +1657,11 @@ function CLIHint({
       {note && <p className="text-sm text-muted-foreground">{note}</p>}
       <div className="flex items-center gap-2 rounded-md border bg-muted/50 p-2">
         <code className="flex-1 font-mono text-xs break-all">{command}</code>
-        <CopyButton text={command} label="Copy the command" what="the command" />
+        <CopyButton
+          text={command}
+          label="Copy the command"
+          what="the command"
+        />
       </div>
     </div>
   )

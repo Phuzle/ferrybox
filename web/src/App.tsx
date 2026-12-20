@@ -43,7 +43,7 @@ import { routeFor } from "@/lib/nav"
 import { needsFrom } from "@/lib/needs"
 import { NotificationsProvider, useNotifications } from "@/lib/notifications"
 import { queryCache } from "@/lib/query"
-import { invalidationsFor } from "@/lib/query-events"
+import { changeInvalidations, invalidationsFor } from "@/lib/query-events"
 import { navigate, usePath, useSearch } from "@/lib/router"
 import { usePoll } from "@/lib/use-poll"
 import { useQuery } from "@/lib/use-query"
@@ -129,7 +129,7 @@ export function App() {
     )
   }
   return (
-    <NotificationsProvider onEvent={showToast}>
+    <NotificationsProvider onEvent={showToast} onChange={(c) => queryCache.invalidate(changeInvalidations(c))}>
       <Dashboard
         onSignOut={() => {
           api.logout().finally(() => {
