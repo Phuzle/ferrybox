@@ -358,8 +358,15 @@ func sanitizeName(s string) string {
 	return out
 }
 
-// List returns ferrybox's keys, sorted by name.
-func (m *Manager) List() ([]Key, error) { return m.Repo.List() }
+// List returns ferrybox's keys, sorted by name, hidden ones included (with
+// Hidden set).
+func (m *Manager) List() ([]Key, error) {
+	list, err := m.Repo.List()
+	if err != nil {
+		return nil, err
+	}
+	return list, m.markHidden(list)
+}
 
 // Resolve finds a key by name, ID, fingerprint ("SHA256:…" or without the
 // prefix) or a unique ID prefix of at least 4 characters.
@@ -368,7 +375,7 @@ func (m *Manager) Resolve(ref string) (Key, error) {
 	if ref == "" {
 		return Key{}, fmt.Errorf("%w: empty name", ErrNotFound)
 	}
-	keys, err := m.Repo.List()
+	keys, err := m.List()
 	if err != nil {
 		return Key{}, err
 	}
@@ -402,6 +409,7 @@ func (m *Manager) Resolve(ref string) (Key, error) {
 type FoundKey struct {
 	Found
 	Imported string `json:"imported,omitempty"` // the ferrybox key's name
+	Hidden   bool   `json:"hidden"`             // see HiddenKey
 }
 
 // Found lists the keys in SSHDir (not FileDir, which holds ferrybox's own
@@ -419,9 +427,13 @@ func (m *Manager) Found() ([]FoundKey, error) {
 	for _, k := range keys {
 		byID[k.ID] = k.Name
 	}
+	hidden, err := m.hiddenSet()
+	if err != nil {
+		return nil, err
+	}
 	out := make([]FoundKey, 0, len(found))
 	for _, f := range found {
-		out = append(out, FoundKey{Found: f, Imported: byID[f.ID]})
+		out = append(out, FoundKey{Found: f, Imported: byID[f.ID], Hidden: hidden[f.Fingerprint]})
 	}
 	return out, nil
 }

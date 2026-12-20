@@ -26,6 +26,16 @@ var migrations = []db.Migration{
 			host   TEXT NOT NULL,
 			PRIMARY KEY (key_id, host)
 		) STRICT`},
+	// keys_hidden: keys the user hid from lists (display only: a hidden key
+	// still signs and is still installed). By fingerprint, not keys.id, so
+	// keys ferrybox does not hold (a file in ~/.ssh, an org-managed agent
+	// key) can be hidden too; no foreign key, so a hide outlives a remove.
+	{Version: 2, Name: "hidden keys", SQL: `
+		CREATE TABLE keys_hidden (
+			fingerprint TEXT NOT NULL PRIMARY KEY,
+			label       TEXT NOT NULL DEFAULT '',
+			hidden_at   TEXT NOT NULL
+		) STRICT`},
 }
 
 func init() { db.Register(Domain, migrations...) }

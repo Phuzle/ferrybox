@@ -47,6 +47,7 @@ soon, a menu bar app. Nothing it writes locks you in: plain `ssh <host>` keeps w
 - Its own **ssh-agent**, so `ssh`, `git` and `scp` use those keys
 - Install a key on a server, or remove it again, in one command
 - Import existing keys; see which hosts use each key
+- Hide keys you don't want to see (an org-managed key): they still work
 
 </td>
 <td width="50%" valign="top">

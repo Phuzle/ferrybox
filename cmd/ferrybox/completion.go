@@ -122,6 +122,8 @@ var compArgs = map[string][]string{
 	"keys import":       {"file..."},
 	"keys install":      {"keys", "hosts"},
 	"keys uninstall":    {"keys", "hosts"},
+	"keys hide":         {"keys..."},
+	"keys unhide":       {"keys..."},
 	"hosts show":        {"hosts"},
 	"hosts edit":        {"hosts"},
 	"hosts rm":          {"hosts..."},

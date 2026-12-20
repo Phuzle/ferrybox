@@ -27,16 +27,51 @@ type Repo interface {
 	// changes nothing. ErrNotFound if there is no such key.
 	AddHost(id, host string) error
 	RemoveHost(id, host string) error
+	// Hide records h (again: a newer label and time replace the old).
+	Hide(h HiddenKey) error
+	// Unhide forgets the hide of fingerprint; ErrNotHidden if there is none.
+	Unhide(fingerprint string) error
+	// HiddenKeys returns every hide, sorted by fingerprint.
+	HiddenKeys() ([]HiddenKey, error)
 }
 
 // MemRepo is a Repo in memory, safe for concurrent use.
 type MemRepo struct {
-	mu   sync.Mutex
-	keys map[string]Key
+	mu     sync.Mutex
+	keys   map[string]Key
+	hidden map[string]HiddenKey
 }
 
 // NewMemRepo returns an empty MemRepo.
-func NewMemRepo() *MemRepo { return &MemRepo{keys: map[string]Key{}} }
+func NewMemRepo() *MemRepo { return &MemRepo{keys: map[string]Key{}, hidden: map[string]HiddenKey{}} }
+
+func (r *MemRepo) Hide(h HiddenKey) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.hidden[h.Fingerprint] = h
+	return nil
+}
+
+func (r *MemRepo) Unhide(fingerprint string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.hidden[fingerprint]; !ok {
+		return fmt.Errorf("%w: %s", ErrNotHidden, fingerprint)
+	}
+	delete(r.hidden, fingerprint)
+	return nil
+}
+
+func (r *MemRepo) HiddenKeys() ([]HiddenKey, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]HiddenKey, 0, len(r.hidden))
+	for _, h := range r.hidden {
+		out = append(out, h)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Fingerprint < out[j].Fingerprint })
+	return out, nil
+}
 
 func (r *MemRepo) Add(k Key) error {
 	r.mu.Lock()
@@ -130,6 +165,7 @@ func (r *MemRepo) Delete(id string) error {
 // clone copies k so callers cannot change the stored key; hosts come back
 // sorted, as SQLRepo returns them.
 func clone(k Key) Key {
+	k.Hidden = false // not stored
 	k.Hosts = slices.Clone(k.Hosts)
 	if k.Hosts == nil {
 		k.Hosts = []string{}
