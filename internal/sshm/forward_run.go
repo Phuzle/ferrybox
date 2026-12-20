@@ -505,6 +505,9 @@ type runner struct {
 	f      Forward
 	cancel context.CancelFunc
 	ctx    context.Context
+	// stopAsked: stop was called, maybe before loop set cancel (a forward
+	// switched off right after it was switched on).
+	stopAsked bool
 	kickc  chan struct{}
 	done   chan struct{} // closed when loop returns
 	prev   chan struct{} // the previous runner of this forward, if any
@@ -649,6 +652,7 @@ func (s *Forwards) retry(id int64, why string) {
 
 func (r *runner) stop() {
 	r.mu.Lock()
+	r.stopAsked = true
 	cancel := r.cancel
 	r.mu.Unlock()
 	if cancel != nil {
@@ -679,6 +683,9 @@ func (r *runner) loop(parent context.Context, s *Forwards) {
 	ctx, cancel := context.WithCancel(parent)
 	r.mu.Lock()
 	r.ctx, r.cancel = ctx, cancel
+	if r.stopAsked {
+		cancel()
+	}
 	r.mu.Unlock()
 	defer cancel()
 	defer close(r.done)

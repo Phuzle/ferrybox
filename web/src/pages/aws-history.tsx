@@ -68,7 +68,7 @@ export function AWSHistoryPage() {
               <TableRow>
                 <TableHead>When</TableHead>
                 <TableHead>Change</TableHead>
-                <TableHead className="hidden md:table-cell">Action</TableHead>
+                <TableHead className="hidden lg:table-cell">Action</TableHead>
                 <TableHead className="text-right">
                   <span className="sr-only">Revert</span>
                 </TableHead>
@@ -80,7 +80,7 @@ export function AWSHistoryPage() {
                   <TableCell className="whitespace-nowrap" title={new Date(e.time).toLocaleString()}>
                     {timeAgo(e.time)}
                   </TableCell>
-                  <TableCell className="max-w-md">
+                  <TableCell className="w-full max-w-0">
                     <span className="block whitespace-normal">{e.summary}</span>
                     {e.backup && (
                       <span className="block truncate text-xs text-muted-foreground" title={e.backup}>
@@ -88,7 +88,7 @@ export function AWSHistoryPage() {
                       </span>
                     )}
                   </TableCell>
-                  <TableCell className="hidden md:table-cell">
+                  <TableCell className="hidden lg:table-cell">
                     <Badge variant={e.action === "sso.delete" ? "destructive" : e.action === "revert" ? "secondary" : "outline"}>
                       {actionLabel(e.action)}
                     </Badge>

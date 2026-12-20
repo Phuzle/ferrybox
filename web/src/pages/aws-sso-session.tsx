@@ -7,10 +7,12 @@ import {
   LogOutIcon,
   RefreshCwIcon,
   ShieldCheckIcon,
+  Trash2Icon,
   UserPlusIcon,
 } from "lucide-react"
 
 import { Countdown, Field, OwnerBadge, ProfileState, Section, SignInText, useNow } from "@/components/aws-bits"
+import { DeleteSSODialog } from "@/components/aws-config-history"
 import { AWSSignInDialog, useFollowSignIns } from "@/components/aws-sign-in"
 import { PickRolesDialog, SignOutDialog } from "@/components/aws-sso-dialogs"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -49,7 +51,7 @@ import {
   ssoListPath,
 } from "@/lib/aws"
 import { plural, sentence } from "@/lib/format"
-import { Link, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
+import { Link, navigate, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
 import { useQuery } from "@/lib/use-query"
 import type { SSOList } from "@/pages/aws-sso"
 
@@ -65,6 +67,7 @@ export function AWSSSOSessionPage({ name }: { name: string }) {
   const [signOut, setSignOut] = React.useState(false)
   const [picking, setPicking] = React.useState(false)
   const [checking, setChecking] = React.useState(false)
+  const [deleting, setDeleting] = React.useState(false)
 
   // ?signin=1 opens the sign-in too; closing it takes it out of the
   // address.
@@ -169,6 +172,10 @@ export function AWSSSOSessionPage({ name }: { name: string }) {
           <Button variant="outline" onClick={() => setPicking(true)}>
             <UserPlusIcon data-icon="inline-start" />
             Add profiles
+          </Button>
+          <Button variant="destructive" onClick={() => setDeleting(true)}>
+            <Trash2Icon data-icon="inline-start" />
+            Delete
           </Button>
         </div>
       </header>
@@ -310,6 +317,13 @@ export function AWSSSOSessionPage({ name }: { name: string }) {
             setPicking(false)
             setSignIn(true)
           }}
+        />
+      )}
+      {deleting && (
+        <DeleteSSODialog
+          session={s.name}
+          onClose={() => setDeleting(false)}
+          onDeleted={() => navigate(ssoListPath)}
         />
       )}
     </div>

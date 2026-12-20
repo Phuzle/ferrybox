@@ -103,17 +103,22 @@ export function DeleteSSODialog({
   const [typed, setTyped] = React.useState("")
   const [busy, setBusy] = React.useState(false)
 
-  const load = React.useCallback(async () => {
-    try {
-      setPreview(await historyApi.deletePreview(session))
-      setLoadError(undefined)
-    } catch (e) {
-      setLoadError(errorText(e))
-    }
-  }, [session])
+  // version asks for the preview again (after Cancel sign-in).
+  const [version, setVersion] = React.useState(0)
   React.useEffect(() => {
-    void load()
-  }, [load])
+    let live = true
+    historyApi.deletePreview(session).then(
+      (p) => {
+        if (!live) return
+        setPreview(p)
+        setLoadError(undefined)
+      },
+      (e) => live && setLoadError(errorText(e))
+    )
+    return () => {
+      live = false
+    }
+  }, [session, version])
 
   const cancelSignIn = async () => {
     setBusy(true)
@@ -122,7 +127,7 @@ export function DeleteSSODialog({
       error: `Could not cancel the sign-in to ${session}`,
       invalidate: touched,
     })
-    await load()
+    setVersion((v) => v + 1)
     setBusy(false)
   }
 

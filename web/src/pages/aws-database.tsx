@@ -455,10 +455,15 @@ function TunnelActions({
           Sign in
         </Button>
       )}
+      {f.profileMissing && (
+        <span className="text-sm text-destructive">
+          Needs a profile: {f.host} is gone from ~/.aws/config.
+        </span>
+      )}
       <Button
         size="sm"
         variant={f.enabled ? "outline" : "default"}
-        disabled={busy}
+        disabled={busy || (f.profileMissing && !f.enabled)}
         onClick={() => flip(!f.enabled)}
       >
         {busy ? (

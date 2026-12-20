@@ -76,6 +76,7 @@ import { openUpdates } from "@/pages/settings-updates"
 import { AWSDatabasesPage } from "@/pages/aws-databases"
 import { AWSDatabasePage } from "@/pages/aws-database"
 import { AWSSSOPage } from "@/pages/aws-sso"
+import { AWSHistoryPage } from "@/pages/aws-history"
 import { AWSSSOSessionPage } from "@/pages/aws-sso-session"
 import { AWSProfilePage } from "@/pages/aws-profile"
 import { ActivityPage } from "@/pages/activity"
@@ -356,6 +357,8 @@ function Dashboard({
             <HostsPage />
           ) : page.path === "/keys" ? (
             <KeysPage hosts={hosts} prompts={prompts} />
+          ) : page.path === "/aws/history" ? (
+            <AWSHistoryPage />
           ) : page.path === "/aws/sso" ? (
             <AWSSSOPage />
           ) : page.path === "/aws/sessions" ? (

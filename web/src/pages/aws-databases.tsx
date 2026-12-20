@@ -1114,7 +1114,7 @@ export function TunnelCell({
           <span className="pt-0.5">
             <Switch
               checked={f.enabled}
-              disabled={busy}
+              disabled={busy || (f.profileMissing && !f.enabled)}
               onCheckedChange={flip}
               aria-label={`Tunnel to ${local} ${f.enabled ? "on" : "off"}`}
             />
@@ -1135,7 +1135,11 @@ export function TunnelCell({
         </div>
         <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
           <TunnelBadge f={f} />
-          {f.host !== listing && <span>as {f.host}</span>}
+          {f.profileMissing ? (
+            <span className="text-destructive">needs a profile ({f.host} is gone)</span>
+          ) : (
+            f.host !== listing && <span>as {f.host}</span>
+          )}
         </div>
         {reason && (
           // The reason in plain sight, cut to one line; the database's
@@ -1185,7 +1189,20 @@ export function TunnelCell({
           </TooltipContent>
         </Tooltip>
       )}
-      {f.state === "not-allowed" && (
+      {f.profileMissing && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button size="xs" variant="outline" onClick={onRunAs}>
+              <UserRoundCogIcon data-icon="inline-start" />
+              Pick a profile
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent className="max-w-72">
+            Profile {f.host} is gone from ~/.aws/config: pick another for the tunnel to run as
+          </TooltipContent>
+        </Tooltip>
+      )}
+      {f.state === "not-allowed" && !f.profileMissing && (
         <Tooltip>
           <TooltipTrigger asChild>
             <Button size="xs" variant="outline" onClick={onRunAs}>

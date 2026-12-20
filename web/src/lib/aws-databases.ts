@@ -124,6 +124,10 @@ export type Forward = {
   // that installs it.
   needsTool?: string
   install?: string
+  // profileMissing: an SSM tunnel whose AWS profile is gone from
+  // ~/.aws/config (its SSO session was deleted). It cannot be switched on
+  // until it is given another profile.
+  profileMissing?: boolean
 }
 
 // The body of POST /v1/forwards/{id}/profile.

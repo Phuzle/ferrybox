@@ -59,10 +59,21 @@ import type {
   TunnelLog,
 } from "../src/lib/aws-databases"
 import type { AWSLogout, AWSProfileConfig, AWSProfiles, AWSSetting } from "../src/lib/aws"
+import type {
+  AWSConflict,
+  AWSHistoryEntry,
+  AWSNotice,
+  AWSRevertPreview,
+  AWSRevertResult,
+  AWSSectionChange,
+  AWSTunnelRef,
+  SSODeletePreview,
+  SSODeleteResult,
+} from "../src/lib/aws-history"
 import type { HostKnownHosts } from "../src/lib/hosts"
 import type { KeyDetail, KeyJob, KeyList, KeyType } from "../src/lib/keys-api"
 import { noPluginMessage } from "./fixtures/tunnel-log"
-import { iso, type Fixture } from "./fixtures/types"
+import { iso, type Fixture, type MockHistory } from "./fixtures/types"
 
 const port = Number(Bun.env.MOCK_PORT ?? 7499)
 const strict = Bun.env.MOCK_STRICT === "1"
@@ -90,6 +101,7 @@ type State = Fixture & {
   updateJob?: UpdateJob
   clients: Set<Client>
   nextId: number
+  history: MockHistory[]
 }
 
 const brewLines = [
@@ -142,6 +154,7 @@ function load(name: string): State {
     dismissedActivity: new Map(),
     clients: states.get(name)?.clients ?? new Set(),
     nextId: Math.max(100, ...ids) + 1,
+    history: copy.awsHistory ?? [],
   }
 }
 
@@ -721,7 +734,281 @@ function awsDiff(file: string, lines: string[]): string {
   return `--- ${file}\n+++ ${file}\n@@ -1,0 +1,${lines.length} @@\n` + lines.map((l) => `+${l}`).join("\n") + "\n"
 }
 
+
+// ---- deleting an SSO session and the config history (sso_delete.go,
+// history_api.go)
+
+const awsConfigFile = "/Users/you/.aws/config"
+// hashOf is a short FNV-1a hash of v's JSON: the mock's confirm tokens.
+function hashOf(v: unknown): string {
+  let h = 0x811c9dc5
+  for (const ch of JSON.stringify(v) ?? "") {
+    h ^= ch.charCodeAt(0)
+    h = Math.imul(h, 0x01000193) >>> 0
+  }
+  return h.toString(16)
+}
+const historyId = (ms = Date.now()) => new Date(ms).toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z")
+
+function tunnelTitle(f: Forward) {
+  return `localhost:${f.bindPort} → ${f.targetHost?.split(".")[0] ?? f.instance ?? f.host}`
+}
+
+const profileExists = (s: State, name: string) => s.aws.status.profiles.some((p) => p.profile === name)
+
+function deletePreview(s: State, name: string): SSODeletePreview | undefined {
+  const ss = s.aws.sso.find((x) => x.name === name)
+  if (!ss) return undefined
+  const profiles = s.aws.status.profiles.filter((p) => p.sso_session === name).map((p) => p.profile)
+  const forwards: AWSTunnelRef[] = s.forwards
+    .filter((f) => f.via === "ssm" && profiles.includes(f.host))
+    .map((f) => ({ id: f.id, title: tunnelTitle(f), profile: f.host, state: f.state, enabled: f.enabled }))
+  const signedIn = !!ss.token.signed_in
+  const blocked: AWSNotice[] = []
+  if (s.logins.get(name)?.running)
+    blocked.push({ code: "sign_in_running", action: "cancel_sign_in", message: `A sign-in to ${name} is running. Cancel it (or let it finish) first.` })
+  const def = s.aws.status.settings.default_profile
+  if (def && profiles.includes(def))
+    blocked.push({
+      code: "default_profile",
+      message: "A default profile uses this session.",
+      items: [`${def} is ferrybox's default profile: pick another default on the AWS Sessions page (or fbx aws default -clear) first`],
+    })
+  const effects: AWSNotice[] = []
+  if (signedIn)
+    effects.push({ code: "sign_out", message: "You are signed in: you will be signed out on this machine (the cached token and role credentials are removed; nothing is revoked at AWS)." })
+  if (profiles.length)
+    effects.push({ code: "remove_profiles", items: profiles, message: `${profiles.length === 1 ? "1 profile is" : `${profiles.length} profiles are`} removed from ${awsConfigFile}: a profile whose SSO session is gone breaks aws.` })
+  const on = forwards.filter((f) => f.enabled).map((f) => `${f.title} (profile ${f.profile}, ${f.state})`)
+  const off = forwards.filter((f) => !f.enabled).map((f) => `${f.title} (profile ${f.profile}, ${f.state})`)
+  if (on.length)
+    effects.push({ code: "stop_tunnels", items: on, message: `${on.length === 1 ? "1 tunnel is" : `${on.length} tunnels are`} switched off. They are kept: pick another profile for them to use them again.` })
+  if (off.length)
+    effects.push({ code: "unlink_tunnels", items: off, message: `${off.length === 1 ? "1 switched-off tunnel needs" : `${off.length} switched-off tunnels need`} another profile before it can run again.` })
+  if (profiles.length) effects.push({ code: "drop_cache", message: "The databases and instances listed for these profiles are dropped from ferrybox's cache." })
+  if (ss.owner === "yours")
+    effects.push({ code: "not_ferrybox", message: `ferrybox did not create this SSO session: you (or another tool) wrote it in ${awsConfigFile}.` })
+  effects.push({ code: "backup", message: `A backup of ${awsConfigFile} is saved first, and the change can be reverted from the history.` })
+  const p = { session: name, owner: ss.owner, blocked, effects, profiles, forwards, signed_in: signedIn, confirm_name: signedIn || on.length > 0, confirm: "" }
+  p.confirm = hashOf({ blocked, profiles, f: forwards.map((f) => [f.id, f.profile, f.enabled]), signedIn })
+  return p
+}
+
+function invertChanges(changes: AWSSectionChange[] = []): AWSSectionChange[] {
+  return changes.map((c) => ({
+    ...c,
+    change: c.change === "added" ? "removed" : c.change === "removed" ? "added" : "changed",
+    fields: c.fields?.map((f) => ({ key: f.key, from: f.to, to: f.from })),
+  }))
+}
+
+function diffOf(changes: AWSSectionChange[]): string {
+  return changes
+    .flatMap((c) => {
+      const header = c.kind === "profile" ? `[profile ${c.name}]` : `[${c.kind} ${c.name}]`
+      if (c.change === "changed") return [`  ${header}`, ...(c.fields ?? []).flatMap((f) => [...(f.from ? [`- ${f.key} = ${f.from}`] : []), ...(f.to ? [`+ ${f.key} = ${f.to}`] : [])])]
+      const mark = c.change === "added" ? "+" : "-"
+      return [`${mark} ${header}`, ...(c.fields ?? []).map((f) => `${mark} ${f.key} = ${c.change === "added" ? f.to : f.from}`)]
+    })
+    .join("\n")
+}
+
+function revertPreview(s: State, id: string): AWSRevertPreview | undefined {
+  const i = s.history.findIndex((h) => h.entry.id === id)
+  if (i < 0) return undefined
+  const h = s.history[i]
+  const empty = { entry: h.entry, changes: [], diff: "", tunnels: [], cannot_undo: [], conflicts: [], confirm: "" }
+  if (h.unavailable) return { ...empty, unavailable: h.unavailable }
+  const changes = invertChanges(h.entry.changes)
+  const comesBack = new Set((h.undo?.profiles ?? []).map((p) => p.profile))
+  const tunnels = (h.entry.tunnels ?? []).map((t) => {
+    const f = s.forwards.find((x) => x.id === t.id)
+    const reason = !t.was_on
+      ? "it was already switched off"
+      : !f
+        ? "it was deleted since"
+        : f.host !== t.profile
+          ? `it uses profile ${f.host} now`
+          : f.enabled
+            ? "it is switched on already"
+            : !comesBack.has(t.profile) && !profileExists(s, t.profile)
+              ? `profile ${t.profile} does not come back with this revert`
+              : undefined
+    return { ...t, restore: !reason, reason }
+  })
+  const conflicts: AWSConflict[] = []
+  for (let j = i - 1; j >= 0; j--) {
+    const later = s.history[j]
+    conflicts.push({ kind: "entry", entry: later.entry, message: `“${later.entry.summary}” (${new Date(later.entry.time).toLocaleString()}) is undone too.` })
+  }
+  if (s.history.slice(0, i + 1).some((x) => x.outsideEdit))
+    conflicts.push({ kind: "outside", message: `${awsConfigFile} was edited outside ferrybox since; those edits are undone too.` })
+  const p: AWSRevertPreview = {
+    ...empty,
+    changes,
+    diff: h.diff ?? diffOf(changes),
+    tunnels,
+    cannot_undo: (h.entry.signed_out ?? []).map((x) => `You will need to sign in to ${x} again: a sign-out cannot be reverted.`),
+    conflicts,
+  }
+  p.confirm = hashOf({ id, n: s.history.length, t: tunnels.map((t) => [t.id, t.restore]), c: conflicts.length })
+  return p
+}
+
+function record(s: State, h: MockHistory) {
+  let id = historyId()
+  for (let n = 2; s.history.some((x) => x.entry.id === id); n++) id = `${historyId()}-${n}`
+  h.entry.id = id
+  s.history.unshift(h)
+  return h.entry
+}
+
+const historyRoutes: Route[] = [
+  {
+    method: "GET",
+    pattern: "/v1/aws/sso/{name}/delete",
+    handle: (c) => {
+      const p = deletePreview(c.s, c.p.name)
+      return p ? json(200, p) : fail(404, `no sso-session "${c.p.name}"`)
+    },
+  },
+  {
+    method: "DELETE",
+    pattern: "/v1/aws/sso/{name}",
+    handle: async (c) => {
+      const name = c.p.name
+      const p = deletePreview(c.s, name)
+      if (!p) return fail(404, `no sso-session "${name}"`)
+      const req = await c.body<{ confirm?: string }>()
+      if (p.blocked.length) return fail(409, `this SSO session cannot be deleted now: ${p.blocked[0].message}`, { preview: p })
+      if (req.confirm !== p.confirm) return fail(409, "something changed since the preview; look again", { preview: p })
+      const ss = c.s.aws.sso.find((x) => x.name === name)!
+      const removed = c.s.aws.status.profiles.filter((x) => x.sso_session === name)
+      c.s.aws.sso = c.s.aws.sso.filter((x) => x.name !== name)
+      c.s.aws.status.profiles = c.s.aws.status.profiles.filter((x) => x.sso_session !== name)
+      c.s.logins.delete(name)
+      const stopped: number[] = []
+      for (const f of c.s.forwards) {
+        if (f.via !== "ssm" || !p.profiles.includes(f.host)) continue
+        if (f.enabled) {
+          stopped.push(f.id)
+          historyEntry(c.s, f, { event: "stopped", reason: `switched off: its AWS profile went with the SSO session ${name}`, durationMs: upFor(f) || undefined }, `Stopped: its AWS profile went with the SSO session ${name}`)
+        }
+        Object.assign(f, { enabled: false, state: "off", since: undefined })
+      }
+      const extra = [
+        p.profiles.length ? `removed ${p.profiles.length === 1 ? "1 profile" : `${p.profiles.length} profiles`}` : "",
+        stopped.length ? `stopped ${stopped.length === 1 ? "1 tunnel" : `${stopped.length} tunnels`}` : "",
+        p.signed_in ? "signed out" : "",
+      ].filter(Boolean)
+      const backup = `/Users/you/.aws/ferrybox/backups/config-${historyId()}`
+      const changes: AWSSectionChange[] = [
+        ...removed.map((x) => ({ kind: "profile", name: x.profile, change: "removed" as const, fields: [{ key: "sso_session", from: name }] })),
+        { kind: "sso-session", name, change: "removed", owner: ss.owner, fields: [{ key: "sso_start_url", from: ss.start_url }, { key: "sso_region", from: ss.region }] },
+      ]
+      const entry: AWSHistoryEntry = record(c.s, {
+        entry: {
+          id: "",
+          time: iso(Date.now()),
+          file: awsConfigFile,
+          file_kind: "aws-config",
+          action: "sso.delete",
+          summary: `Deleted SSO session ${name}${extra.length ? ": " + extra.join(", ") : ""}`,
+          backup,
+          before: hashOf(Math.random()),
+          after: hashOf(Math.random()),
+          tunnels: p.forwards.map((f) => ({ id: f.id, title: f.title, profile: f.profile, was_on: f.enabled })),
+          removed_profiles: p.profiles,
+          signed_out: p.signed_in ? [name] : undefined,
+          changes,
+        },
+        undo: { sso: [{ ...ss, token: { session: name, signed_in: false }, login_running: false, login: undefined }], profiles: removed },
+      })
+      return json(200, {
+        deleted: true,
+        session: name,
+        backup,
+        history: entry.id,
+        stopped_forwards: stopped,
+        removed_profiles: p.profiles,
+        signed_out: p.signed_in,
+      } satisfies SSODeleteResult)
+    },
+  },
+  {
+    method: "GET",
+    pattern: "/v1/aws/config/history",
+    handle: (c) => json(200, { file: awsConfigFile, entries: c.s.history.map((h) => h.entry) }),
+  },
+  {
+    method: "GET",
+    pattern: "/v1/aws/config/history/{id}/revert",
+    handle: (c) => {
+      const p = revertPreview(c.s, c.p.id)
+      return p ? json(200, p) : fail(404, `${c.p.id}: no such change in the history`)
+    },
+  },
+  {
+    method: "POST",
+    pattern: "/v1/aws/config/history/{id}/revert",
+    handle: async (c) => {
+      const p = revertPreview(c.s, c.p.id)
+      if (!p) return fail(404, `${c.p.id}: no such change in the history`)
+      const req = await c.body<{ confirm?: string; restore_forwards?: boolean; acknowledge?: boolean }>()
+      if (p.unavailable) return fail(409, p.unavailable, { preview: p })
+      if (req.confirm !== p.confirm) return fail(409, "something changed since the preview; look again", { preview: p })
+      if (p.conflicts.length && !req.acknowledge) return fail(409, "later changes are lost too: acknowledge them to revert", { preview: p })
+      const h = c.s.history.find((x) => x.entry.id === c.p.id)!
+      const u = h.undo ?? {}
+      // What the revert takes out, so reverting the revert puts it back.
+      const takenSSO = c.s.aws.sso.filter((x) => (u.removeSSO ?? []).includes(x.name))
+      const takenProfiles = c.s.aws.status.profiles.filter((x) => (u.removeProfiles ?? []).includes(x.profile))
+      c.s.aws.sso = c.s.aws.sso.filter((x) => !(u.removeSSO ?? []).includes(x.name))
+      c.s.aws.status.profiles = c.s.aws.status.profiles.filter((x) => !(u.removeProfiles ?? []).includes(x.profile))
+      for (const ss of u.sso ?? []) if (!c.s.aws.sso.some((x) => x.name === ss.name)) c.s.aws.sso.push(structuredClone(ss))
+      for (const pr of u.profiles ?? []) if (!profileExists(c.s, pr.profile)) c.s.aws.status.profiles.push(structuredClone(pr))
+      const restored: number[] = []
+      if (req.restore_forwards) {
+        for (const t of p.tunnels) {
+          const f = c.s.forwards.find((x) => x.id === t.id)
+          if (!t.restore || !f) continue
+          f.enabled = true
+          historyEntry(c.s, f, { event: "restarted", reason: "switched on again: its AWS profile came back with a revert" }, "Starting again: its AWS profile came back with a revert")
+          if (c.s.aws.signedOut.includes(f.host) || !c.s.aws.status.profiles.find((x) => x.profile === f.host)?.healthy) Object.assign(f, { state: "needs-aws-sign-in" })
+          else startTunnel(c.s, f)
+          restored.push(f.id)
+        }
+      }
+      const backup = `/Users/you/.aws/ferrybox/backups/config-${historyId()}`
+      const summary = `Reverted: ${h.entry.summary}`
+      const entry = record(c.s, {
+        entry: {
+          id: "",
+          time: iso(Date.now()),
+          file: awsConfigFile,
+          file_kind: "aws-config",
+          action: "revert",
+          summary,
+          backup,
+          before: hashOf(Math.random()),
+          after: hashOf(Math.random()),
+          revert_of: h.entry.id,
+          changes: p.changes,
+        },
+        undo: {
+          sso: takenSSO,
+          profiles: takenProfiles,
+          removeSSO: (u.sso ?? []).map((x) => x.name),
+          removeProfiles: (u.profiles ?? []).map((x) => x.profile),
+        },
+      })
+      return json(200, { reverted: true, summary, backup, history: entry.id, restored_forwards: restored } satisfies AWSRevertResult)
+    },
+  },
+]
+
 const routes: Route[] = [
+  ...historyRoutes,
   // Dashboard sign-in: the mock is always signed in.
   { method: "GET", pattern: "/v1/auth/session", handle: (c) => json(200, c.s.session) },
   { method: "POST", pattern: "/v1/auth/login", handle: () => noContent() },
@@ -1392,7 +1679,14 @@ const routes: Route[] = [
     },
   },
   // Forwards and tunnels (T-16, T-41), on HTTP since T-58.
-  { method: "GET", pattern: "/v1/forwards", handle: (c) => json(200, { forwards: c.s.forwards }) },
+  {
+    method: "GET",
+    pattern: "/v1/forwards",
+    handle: (c) => {
+      for (const f of c.s.forwards) f.profileMissing = f.via === "ssm" && !profileExists(c.s, f.host) ? true : undefined
+      return json(200, { forwards: c.s.forwards })
+    },
+  },
   {
     method: "GET",
     pattern: "/v1/forwards/{id}/log",
@@ -1474,6 +1768,8 @@ const routes: Route[] = [
       handle: (c) => {
         const f = c.s.forwards.find((x) => x.id === Number(c.p.id))
         if (!f) return fail(404, `no forward ${c.p.id}`)
+        if (sw === "on" && f.via === "ssm" && !profileExists(c.s, f.host))
+          return fail(409, `AWS profile ${f.host} is no longer in the AWS config: pick another profile for this tunnel first`)
         if (sw === "on" && f.public) return fail(403, `the dashboard opens forwards on loopback only: -${f.kind} ${f.bindPort} is public; use fbx forwards for that`)
         if (sw === "off") {
           if (f.enabled) {
@@ -1509,6 +1805,7 @@ const routes: Route[] = [
         historyEntry(c.s, f, { event: "profile-changed", profile: req.profile, reason, durationMs: upFor(f) || undefined }, `Profile changed: ${reason}`)
       }
       f.host = req.profile!
+      f.profileMissing = !profileExists(c.s, f.host) || undefined
       if (f.enabled) {
         if (c.s.aws.signedOut.includes(f.host)) Object.assign(f, { state: "needs-aws-sign-in" })
         else startTunnel(c.s, f)

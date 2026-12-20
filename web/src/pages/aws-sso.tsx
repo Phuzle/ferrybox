@@ -1,7 +1,17 @@
 import * as React from "react"
-import { CircleXIcon, LogInIcon, LogOutIcon, PlusIcon, ShieldCheckIcon, UserPlusIcon } from "lucide-react"
+import {
+  CircleXIcon,
+  HistoryIcon,
+  LogInIcon,
+  LogOutIcon,
+  PlusIcon,
+  ShieldCheckIcon,
+  Trash2Icon,
+  UserPlusIcon,
+} from "lucide-react"
 
 import { ExpiryBanner, OwnerBadge, SignInText, useNow } from "@/components/aws-bits"
+import { DeleteSSODialog } from "@/components/aws-config-history"
 import { AWSSignInDialog, useFollowSignIns } from "@/components/aws-sign-in"
 import { AddSessionDialog, PickRolesDialog, SignOutDialog } from "@/components/aws-sso-dialogs"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -26,6 +36,7 @@ import {
 } from "@/components/ui/table"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type { AWSSSOSession, AWSStatus } from "@/lib/api"
+import { historyPath } from "@/lib/aws-history"
 import { awsKeys, lastSignInError, profilesOf, profilesPath, signingIn, signInState, ssoPath } from "@/lib/aws"
 import { plural, sentence } from "@/lib/format"
 import { Link, rowLink } from "@/lib/router"
@@ -44,6 +55,7 @@ export function AWSSSOPage() {
   const [signOut, setSignOut] = React.useState<string>()
   const [adding, setAdding] = React.useState(false)
   const [pickFor, setPickFor] = React.useState<string>()
+  const [deleting, setDeleting] = React.useState<string>()
 
   const warnMs = (status.data?.warn_minutes_effective ?? 15) * 60_000
   const sessions = sso.data?.sessions ?? []
@@ -60,10 +72,18 @@ export function AWSSSOPage() {
             CLI's cache.
           </p>
         </div>
-        <Button onClick={() => setAdding(true)}>
-          <PlusIcon data-icon="inline-start" />
-          Add SSO session
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" asChild>
+            <Link href={historyPath}>
+              <HistoryIcon data-icon="inline-start" />
+              History
+            </Link>
+          </Button>
+          <Button onClick={() => setAdding(true)}>
+            <PlusIcon data-icon="inline-start" />
+            Add SSO session
+          </Button>
+        </div>
       </div>
 
       {sso.error && (
@@ -199,6 +219,20 @@ export function AWSSSOPage() {
                           </TooltipTrigger>
                           <TooltipContent>Add profiles (accounts and roles)</TooltipContent>
                         </Tooltip>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Button
+                              size="icon-sm"
+                              variant="ghost"
+                              className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                              onClick={() => setDeleting(s.name)}
+                              aria-label={`Delete ${s.name}`}
+                            >
+                              <Trash2Icon />
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent>Delete the SSO session and its profiles</TooltipContent>
+                        </Tooltip>
                       </div>
                     </TableCell>
                   </TableRow>
@@ -216,6 +250,7 @@ export function AWSSSOPage() {
         <SignOutDialog session={signOut} profiles={profilesOf(profiles, signOut)} onClose={() => setSignOut(undefined)} />
       )}
       {adding && <AddSessionDialog onClose={() => setAdding(false)} />}
+      {deleting && <DeleteSSODialog session={deleting} onClose={() => setDeleting(undefined)} />}
       {pickFor && (
         <PickRolesDialog
           session={pickFor}
