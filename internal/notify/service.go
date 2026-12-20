@@ -111,7 +111,7 @@ type Service struct {
 	cancel    context.CancelFunc
 	closing   <-chan struct{}
 	wg        sync.WaitGroup
-	subs      map[chan Notification]struct{}
+	subs      map[chan streamItem]struct{}
 	lastAlert map[string]time.Time // by dedupe key
 	alerts    []time.Time          // alerts of the last minute
 }
@@ -156,7 +156,7 @@ func (s *Service) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 	s.mu.Lock()
 	s.db, s.log, s.closing = d.DB, log, closing
 	s.ctx, s.cancel = context.WithCancel(context.WithoutCancel(ctx))
-	s.subs = map[chan Notification]struct{}{}
+	s.subs = map[chan streamItem]struct{}{}
 	s.lastAlert = map[string]time.Time{}
 	if p, ok := s.Alerter.(Preparer); ok {
 		pctx := s.ctx
@@ -235,11 +235,44 @@ func (s *Service) Post(ctx context.Context, e Event) error {
 	}
 	for c := range s.subs {
 		select {
-		case c <- n:
+		case c <- streamItem{n: &n}:
 		default: // a stream that does not keep up misses toasts, not the list
 		}
 	}
 	return nil
+}
+
+// Change says that something the dashboard shows has changed, so it asks
+// again now instead of at its next poll: e.g. {"kind": "forward.log",
+// "id": 3} when tunnel 3 wrote to its log. It goes down the stream as a
+// "change" event and is not kept, never alerts and has no settings.
+type Change struct {
+	Kind string `json:"kind"`
+	ID   int64  `json:"id,omitempty"`
+}
+
+// Changer takes Changes; *Service is one.
+type Changer interface {
+	Changed(c Change)
+}
+
+// Changed sends c to every open stream. A stream that does not keep up
+// misses it (the dashboard still polls); before Start it goes nowhere.
+func (s *Service) Changed(c Change) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for sub := range s.subs {
+		select {
+		case sub <- streamItem{change: &c}:
+		default:
+		}
+	}
+}
+
+// streamItem is what a stream sends: a notification or a change.
+type streamItem struct {
+	n      *Notification
+	change *Change
 }
 
 // alert shows e as a desktop alert in the background if the limits allow,
@@ -567,9 +600,9 @@ var ErrTooManyStreams = errors.New("too many notification streams are open")
 // maxSubs caps open streams (a tab each).
 const maxSubs = 16
 
-// subscribe returns a channel of new notifications, closed when the service
-// stops, and a func to stop receiving.
-func (s *Service) subscribe() (<-chan Notification, func(), error) {
+// subscribe returns a channel of new notifications and changes, closed
+// when the service stops, and a func to stop receiving.
+func (s *Service) subscribe() (<-chan streamItem, func(), error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.db == nil {
@@ -578,7 +611,7 @@ func (s *Service) subscribe() (<-chan Notification, func(), error) {
 	if len(s.subs) >= maxSubs {
 		return nil, nil, ErrTooManyStreams
 	}
-	c := make(chan Notification, subBuffer)
+	c := make(chan streamItem, subBuffer)
 	s.subs[c] = struct{}{}
 	return c, func() {
 		s.mu.Lock()

@@ -485,6 +485,15 @@ func TestStream(t *testing.T) {
 	if err := json.Unmarshal([]byte(strings.TrimPrefix(data, "data: ")), &n); err != nil || n.Title != "vps is down" || !n.Alerted {
 		t.Errorf("streamed %s: %v", data, err)
 	}
+	// A change goes down as its own event, with no id and nothing kept.
+	e.s.Changed(Change{Kind: "forward.log", ID: 3})
+	waitLine(t, lines, "event: change")
+	if data := waitLine(t, lines, "data: "); data != `data: {"kind":"forward.log","id":3}` {
+		t.Errorf("change streamed as %s", data)
+	}
+	if list, _, _ := e.s.List(context.Background(), true, 100); len(list) != 1 {
+		t.Errorf("a change was kept: %+v", list)
+	}
 
 	// Every stream past maxSubs is refused.
 	var extra []*http.Response

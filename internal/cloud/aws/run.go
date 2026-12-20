@@ -164,10 +164,18 @@ func callName(args []string) string {
 
 // secretRE matches what may follow a secret's name in aws's output (a
 // debug line, a presigned URL, a JSON field): its value is hidden.
-var secretRE = regexp.MustCompile(`(?i)((?:access_?token|refresh_?token|client_?secret|session_?token|secret_?access_?key|aws_secret_access_key|X-Amz-Security-Token|X-Amz-Signature|X-Amz-Credential|Authorization)["']?\s*[:=]\s*["']?)[^\s"'&,;}]+`)
+// TokenValue is the Session Manager session's token (start-session's
+// answer, handed to session-manager-plugin).
+var secretRE = regexp.MustCompile(`(?i)((?:access_?token|refresh_?token|client_?secret|session_?token|token_?value|secret_?access_?key|aws_secret_access_key|X-Amz-Security-Token|X-Amz-Signature|X-Amz-Credential|Authorization)["']?\s*[:=]\s*["']?)[^\s"'&,;}]+`)
 
 // keyIDRE matches AWS access key ids.
 var keyIDRE = regexp.MustCompile(`\b(?:AKIA|ASIA)[A-Z0-9]{16}\b`)
+
+// Scrub hides anything in s that looks like a secret (a token, a secret
+// key, a signed URL's credential): what ferrybox keeps of aws's and
+// session-manager-plugin's output, such as a tunnel's log (T-66), goes
+// through it.
+func Scrub(s string) string { return scrub(s, nil) }
 
 // scrub hides the strings in hide and anything that looks like a secret.
 func scrub(s string, hide []string) string {

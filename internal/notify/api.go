@@ -35,7 +35,8 @@ var streamPing = 25 * time.Second
 //	GET  /v1/notifications                ?dismissed=1 includes dismissed ones; ?limit=N (default 100, max 1000)
 //	POST /v1/notifications/{id}/read      also /v1/notifications/read-all
 //	POST /v1/notifications/{id}/dismiss   also /v1/notifications/dismiss-all
-//	GET  /v1/notifications/stream         server-sent events, "notification" with a Notification, for toasts
+//	GET  /v1/notifications/stream         server-sent events, "notification" with a Notification, for toasts,
+//	                                      and "change" with a Change (what to ask again for)
 //	GET  /v1/notifications/prefs
 //	PUT  /v1/notifications/prefs          {"host.up": "off", ...}
 func (s *Service) Routes() []api.Route {
@@ -174,12 +175,21 @@ func (s *Service) serveStream(w http.ResponseWriter, r *http.Request) {
 			if !api.StillAuthorized(r.Context()) || !send(": ping\n\n") {
 				return
 			}
-		case n, ok := <-c:
+		case item, ok := <-c:
 			if !ok {
 				return
 			}
-			b, err := json.Marshal(n)
-			if err != nil || !send("event: notification\nid: %d\ndata: %s\n\n", n.ID, b) {
+			if item.change != nil {
+				// No id: a change is not kept, so there is nothing to
+				// catch up on after a reconnect.
+				b, err := json.Marshal(item.change)
+				if err != nil || !send("event: change\ndata: %s\n\n", b) {
+					return
+				}
+				continue
+			}
+			b, err := json.Marshal(item.n)
+			if err != nil || !send("event: notification\nid: %d\ndata: %s\n\n", item.n.ID, b) {
 				return
 			}
 		}
