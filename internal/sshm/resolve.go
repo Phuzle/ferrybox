@@ -150,6 +150,14 @@ func (r *Resolved) ProxyJump() string {
 	return ""
 }
 
+// ProxyCommand is ProxyCommand as written, or "" (also for "none").
+func (r *Resolved) ProxyCommand() string {
+	if v, ok := r.Get("proxycommand"); ok && !strings.EqualFold(v.String(), "none") {
+		return v.String()
+	}
+	return ""
+}
+
 func expandPercentH(s, host string) string {
 	if !strings.Contains(s, "%") {
 		return s

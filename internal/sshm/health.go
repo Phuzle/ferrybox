@@ -123,6 +123,9 @@ type HealthChecker struct {
 	// address checked before changes between down and up (or slow). The
 	// first result of an address is not news.
 	Notify notify.Poster
+	// Settings is `ssh -G host` for a host's known_hosts entries (default
+	// SSHSettings with SSH); tests replace it.
+	Settings func(ctx context.Context, host string) (map[string]string, error)
 
 	log     *slog.Logger
 	meta    *MetaStore
@@ -130,6 +133,10 @@ type HealthChecker struct {
 	mu      sync.Mutex
 	results map[string]Health // by address
 	plan    map[string]target // by host name
+	// logins are the last login checks (POST /v1/hosts/{name}/check), by
+	// host name, and checking the ones running now.
+	logins   map[string]LoginCheck
+	checking map[string]bool
 }
 
 // Name implements daemon.Service.
@@ -556,6 +563,8 @@ type HostStatus struct {
 	Group     string `json:"group,omitempty"`
 	Container string `json:"container,omitempty"`
 	Health    Health `json:"health"`
+	// LoginCheck is the last login check since the daemon started, if any.
+	LoginCheck *LoginCheck `json:"login_check,omitempty"`
 }
 
 // HostsResponse is the body of GET /v1/hosts.
@@ -574,7 +583,10 @@ func (hc *HealthChecker) Routes() []api.Route {
 	return []api.Route{
 		{Pattern: "GET /v1/hosts", Handler: http.HandlerFunc(hc.serveHosts)},
 		{Pattern: "GET /v1/hosts/{name}", Handler: http.HandlerFunc(hc.serveHost)},
-		{Pattern: "POST /v1/hosts/{name}/check", Handler: http.HandlerFunc(hc.serveHandshake), SocketOnly: true},
+		{Pattern: "GET /v1/hosts/{name}/known-hosts", Handler: http.HandlerFunc(hc.serveKnownHosts)},
+		// The dashboard's "Test connection" (T-68): ssh in BatchMode, so it
+		// never asks anything and changes nothing.
+		{Pattern: "POST /v1/hosts/{name}/check", Handler: http.HandlerFunc(hc.serveHandshake)},
 	}
 }
 
@@ -598,6 +610,7 @@ func (hc *HealthChecker) Hosts(ctx context.Context) (HostsResponse, error) {
 		s := HostStatus{Host: h, Group: meta[h.Name].Group, Container: meta[h.Name].Container, Health: Health{State: Unknown}}
 		if !h.Shadowed {
 			s.Health = hc.HealthOf(h.Name)
+			s.LoginCheck = hc.loginOf(h.Name)
 		}
 		resp.Hosts = append(resp.Hosts, s)
 	}
@@ -640,5 +653,10 @@ func (hc *HealthChecker) serveHandshake(w http.ResponseWriter, r *http.Request) 
 		api.WriteJSON(w, http.StatusNotFound, api.Error{Error: fmt.Sprintf("no host named %q", name)})
 		return
 	}
-	api.WriteJSON(w, http.StatusOK, Handshake(r.Context(), hc.SSH, name))
+	if !hc.startLogin(name) {
+		api.WriteJSON(w, http.StatusTooManyRequests, api.Error{Error: fmt.Sprintf("a check of %s is running already", name)})
+		return
+	}
+	res := Handshake(r.Context(), hc.SSH, name)
+	api.WriteJSON(w, http.StatusOK, hc.endLogin(name, res))
 }

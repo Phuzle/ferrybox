@@ -214,10 +214,18 @@ Host piped
 			t.Errorf("GET unknown host: %d", resp.StatusCode)
 		}
 	}
+	// The login check is on both sides since T-68 (the dashboard's "Test
+	// connection"), with a fake ssh: never the real one.
+	hc.SSH, _ = fakeSSH(t, "", 0)
 	resp, _ := http.Post(web.URL+"/v1/hosts/fresh/check", "", nil)
+	var lc LoginCheck
+	json.NewDecoder(resp.Body).Decode(&lc)
 	resp.Body.Close()
-	if resp.StatusCode == 200 {
-		t.Error("the handshake route is on the HTTP side")
+	if resp.StatusCode != 200 || lc.Result != "ok" || lc.CheckedAt.IsZero() {
+		t.Errorf("POST check over HTTP: %d %+v", resp.StatusCode, lc)
+	}
+	if got, _ := hc.Hosts(context.Background()); got.Hosts[0].LoginCheck == nil || got.Hosts[0].LoginCheck.Result != "ok" {
+		t.Errorf("the last login check is not in the list: %+v", got.Hosts[0])
 	}
 	resp, _ = http.Post(sock.URL+"/v1/hosts/nope/check", "", nil)
 	resp.Body.Close()
