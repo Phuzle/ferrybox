@@ -559,3 +559,125 @@ func TestForwardLink(t *testing.T) {
 		t.Errorf("notify.Page = %q", got)
 	}
 }
+
+// Without session-manager-plugin an SSM forward does not run aws at all:
+// it shows needs-tool with the command that installs the plugin, posts one
+// notification and is not retried (backoff, network, sign-in). Switching
+// it on again looks for the plugin again, so installing it needs no
+// daemon restart.
+func TestSSMForwardNeedsTool(t *testing.T) {
+	svc := fakeSSMSetup(t)
+	notes := &fakeNotifier{}
+	svc.Notify = notes
+	var plugin atomic.Value
+	plugin.Store("")
+	svc.SSMPluginPath = func() string { return plugin.Load().(string) }
+	var network atomic.Value
+	network.Store("wifi-1")
+	svc.Network, svc.NetInterval = func() string { return network.Load().(string) }, 20*time.Millisecond
+	c := forwardsDaemon(t, svc)
+	ctx := context.Background()
+	runs := func() int {
+		b, _ := os.ReadFile(os.Getenv("FB_FAKE_AWS_LOG"))
+		return strings.Count(string(b), "start-session")
+	}
+
+	var added AddForwardResponse
+	req := AddForwardRequest{Host: "acme-dev", Spec: fmt.Sprintf("%d:db.internal:5432", freePort(t)), Via: ViaSSM, Instance: "i-0123456789abcdef0"}
+	if err := c.Do(ctx, http.MethodPost, "/v1/forwards", req, &added); err != nil {
+		t.Fatal(err)
+	}
+	id := added.Forward.ID
+	st := waitFor(t, svc, id, "needs-tool", func(f ForwardStatus) bool { return f.State == StateNeedsTool })
+	want := "session-manager-plugin is not installed. Install it with: brew install --cask session-manager-plugin, then press Try again"
+	if st.LastError != want || st.NeedsTool != SSMPlugin || st.Install != SSMPluginInstall || st.NextTry != "" || st.Retries != 1 {
+		t.Errorf("status %+v", st)
+	}
+	time.Sleep(300 * time.Millisecond)
+	network.Store("wifi-2")
+	svc.AWSSignedIn([]string{"acme-dev"})
+	time.Sleep(300 * time.Millisecond)
+	if n := runs(); n != 0 {
+		t.Errorf("aws ran %d times without the plugin", n)
+	}
+	if st := waitFor(t, svc, id, "still needs-tool", func(ForwardStatus) bool { return true }); st.State != StateNeedsTool || st.Retries != 1 {
+		t.Errorf("after waiting: %+v", st)
+	}
+	notes.mu.Lock()
+	events := slices.Clone(notes.events)
+	notes.mu.Unlock()
+	if len(events) != 1 || events[0].Severity != notify.Error || events[0].Key != "tool:session-manager-plugin" ||
+		!strings.Contains(events[0].Body, SSMPluginInstall) || events[0].Link != "/aws/databases/db?profile=acme-dev" {
+		t.Errorf("notifications: %+v", events)
+	}
+	var hr HistoryResponse
+	if err := c.Do(ctx, http.MethodGet, fmt.Sprintf("/v1/forwards/%d/history", id), nil, &hr); err != nil || len(hr.Entries) == 0 ||
+		hr.Entries[0].Event != HistNeedsTool || hr.Entries[0].Reason != want {
+		t.Errorf("history: %+v %v", hr.Entries, err)
+	}
+	var lr LogResponse
+	if err := c.Do(ctx, http.MethodGet, fmt.Sprintf("/v1/forwards/%d/log", id), nil, &lr); err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	for _, l := range lr.Lines {
+		lines = append(lines, l.Text)
+	}
+	if all := strings.Join(lines, "\n"); !strings.Contains(all, "Cannot start: "+want) || strings.Contains(all, "Trying again") {
+		t.Errorf("log:\n%s", all)
+	}
+
+	// Switching it on again while the plugin is still missing: needs-tool again, no aws.
+	if err := c.Do(ctx, http.MethodPost, fmt.Sprintf("/v1/forwards/%d/on", id), nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, svc, id, "needs-tool again", func(f ForwardStatus) bool { return f.State == StateNeedsTool })
+	if n := runs(); n != 0 {
+		t.Errorf("aws ran %d times without the plugin", n)
+	}
+
+	// The plugin is installed: Try again (on) connects.
+	plugin.Store("/opt/homebrew/bin/session-manager-plugin")
+	if err := c.Do(ctx, http.MethodPost, fmt.Sprintf("/v1/forwards/%d/on", id), nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	st = waitFor(t, svc, id, "connected", func(f ForwardStatus) bool { return f.State == StateConnected })
+	if st.NeedsTool != "" || st.Install != "" || runs() != 1 {
+		t.Errorf("after installing: %+v, %d runs", st, runs())
+	}
+}
+
+// When aws itself says it cannot find session-manager-plugin (ferrybox did
+// not look, or looked elsewhere), the forward goes to needs-tool too: no
+// retry loop.
+func TestSSMForwardPluginNotFoundByAWS(t *testing.T) {
+	svc := fakeSSMSetup(t)
+	svc.AWSEnv = func() []string { return append(os.Environ(), "FB_FAKE_AWS=1", "PATH="+t.TempDir()) } // no plugin there
+	c := forwardsDaemon(t, svc)
+	ctx := context.Background()
+	var added AddForwardResponse
+	req := AddForwardRequest{Host: "acme-dev", Spec: fmt.Sprintf("%d:db.internal:5432", freePort(t)), Via: ViaSSM, Instance: "i-0123456789abcdef0"}
+	if err := c.Do(ctx, http.MethodPost, "/v1/forwards", req, &added); err != nil {
+		t.Fatal(err)
+	}
+	st := waitFor(t, svc, added.Forward.ID, "needs-tool", func(f ForwardStatus) bool { return f.State == StateNeedsTool })
+	if st.Install != SSMPluginInstall || st.Retries != 1 || st.NextTry != "" {
+		t.Errorf("status %+v", st)
+	}
+	time.Sleep(400 * time.Millisecond) // many backoffs
+	b, _ := os.ReadFile(os.Getenv("FB_FAKE_AWS_LOG"))
+	if n := strings.Count(string(b), "start-session"); n != 1 {
+		t.Errorf("aws ran %d times", n)
+	}
+}
+
+func TestSSMErrorPluginMissing(t *testing.T) {
+	f, _ := ParseSSMForward("acme-dev", "i-0123456789abcdef0", "15432:db.internal:5432")
+	out := "exit status 255: aws: [ERROR]: SessionManagerPlugin is not found. Please refer to SessionManager Documentation here: http://docs.aws.amazon.com/console/systems-manager/session-manager-plugin-not-found"
+	err := ssmError(f, errors.New(out))
+	var nt *NeedsToolError
+	if !errors.Is(err, ErrNeedsTool) || !errors.As(err, &nt) || nt.Tool != SSMPlugin || nt.Install != SSMPluginInstall ||
+		errors.Is(err, ErrNeedsAWSSignIn) || errors.Is(err, ErrAWSNotAllowed) {
+		t.Errorf("plugin missing: %v", err)
+	}
+}

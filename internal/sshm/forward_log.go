@@ -52,6 +52,7 @@ const (
 	HistDropped        = "dropped"         // it ended after it connected
 	HistRestarted      = "restarted"       // ferrybox started it again on purpose (the network changed, a sign-in)
 	HistNotAllowed     = "not-allowed"     // AWS refused the profile; not retried
+	HistNeedsTool      = "needs-tool"      // a program it needs (session-manager-plugin) is not installed; not retried
 	HistStopped        = "stopped"         // switched off, or the daemon stopped
 	HistProfileChanged = "profile-changed" // it runs as another AWS profile from now on
 )

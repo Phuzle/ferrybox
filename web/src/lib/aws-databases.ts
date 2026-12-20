@@ -75,7 +75,28 @@ export type ForwardState =
   // permission. Not retried until the profile changes or it is switched
   // on again; lastError says what is missing (sshm.NotAllowedError).
   | "not-allowed"
+  // A program the tunnel needs is not installed (session-manager-plugin):
+  // aws is not run and it is not retried until it is switched on again
+  // (Try again), which looks for it again. needsTool and install say
+  // which program and the command that installs it.
+  | "needs-tool"
   | "not-running"
+
+// The command that installs session-manager-plugin (a Homebrew cask), for
+// a daemon that does not send Forward.install.
+export const ssmPluginInstall = "brew install --cask session-manager-plugin"
+
+// toolInstall is what a needs-tool tunnel lacks and the command that
+// installs it, else undefined.
+export function toolInstall(
+  f: Forward
+): { tool: string; command: string } | undefined {
+  if (f.state !== "needs-tool") return undefined
+  return {
+    tool: f.needsTool || "session-manager-plugin",
+    command: f.install || ssmPluginInstall,
+  }
+}
 
 export type Forward = {
   id: number
@@ -98,6 +119,10 @@ export type Forward = {
   lastErrorAt?: string
   nextTry?: string
   warning?: string
+  // In "needs-tool": the program that is not installed, and the command
+  // that installs it.
+  needsTool?: string
+  install?: string
 }
 
 // The body of POST /v1/forwards/{id}/profile.
@@ -125,6 +150,7 @@ export type HistoryEvent =
   | "dropped"
   | "restarted"
   | "not-allowed"
+  | "needs-tool"
   | "stopped"
   | "profile-changed"
 

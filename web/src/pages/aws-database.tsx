@@ -66,6 +66,7 @@ import {
   CopyButton,
   dbHealth,
   errorText,
+  NeedsToolAlert,
   OpenTunnelDialog,
   SignedOut,
   tunnelByName,
@@ -350,6 +351,9 @@ export function AWSDatabasePage({ id }: { id: string }) {
         )}
       </Section>
 
+      {forward?.state === "needs-tool" && (
+        <TunnelNeedsTool key={`t${forward.id}`} f={forward} />
+      )}
       {forward && <HistorySection key={`h${forward.id}`} f={forward} />}
       {forward && <LogSection key={`l${forward.id}`} f={forward} />}
 
@@ -465,12 +469,12 @@ function TunnelActions({
           <PowerIcon data-icon="inline-start" />
         )}
         {f.enabled
-          ? f.state === "not-allowed"
+          ? f.state === "not-allowed" || f.state === "needs-tool"
             ? "Switch off"
             : "Close tunnel"
           : "Open tunnel"}
       </Button>
-      {f.state === "not-allowed" && (
+      {(f.state === "not-allowed" || f.state === "needs-tool") && (
         <Button
           size="sm"
           variant="outline"
@@ -500,6 +504,13 @@ function TunnelActions({
       {dialog}
     </div>
   )
+}
+
+// TunnelNeedsTool is the alert of a tunnel that cannot start because
+// session-manager-plugin is not installed, with Try again.
+function TunnelNeedsTool({ f }: { f: Forward }) {
+  const { busy, flip } = useTunnelControls(f)
+  return <NeedsToolAlert f={f} busy={busy} onRetry={() => flip(true)} />
 }
 
 function DBLink({ profile, d }: { profile: string; d: AWSDatabase }) {
@@ -549,7 +560,8 @@ function TunnelFacts({ f, listing }: { f: Forward; listing: string }) {
           )}
         </Field>
       )}
-      {f.lastError && (
+      {f.lastError && f.state !== "needs-tool" && (
+        // needs-tool: the alert below the section says it, with the command.
         <Field label={f.state === "connected" ? "Last error" : "Why"}>
           <span
             className={
@@ -612,6 +624,7 @@ const eventLabel: Record<HistoryEvent, string> = {
   dropped: "Dropped",
   restarted: "Restarted",
   "not-allowed": "Not allowed",
+  "needs-tool": "Plugin not installed",
   stopped: "Stopped",
   "profile-changed": "Profile changed",
 }
@@ -623,6 +636,7 @@ const eventHealth: Record<HistoryEvent, HealthState> = {
   dropped: "down",
   restarted: "slow",
   "not-allowed": "down",
+  "needs-tool": "down",
   stopped: "unknown",
   "profile-changed": "unknown",
 }

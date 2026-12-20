@@ -13,8 +13,13 @@ import (
 // Tool is one command-line tool the AWS features drive.
 type Tool struct {
 	Name string `json:"name"`
-	// Formula is what `brew install` takes for it.
+	// Formula is what `brew install` takes for it (with --cask when Cask).
 	Formula string `json:"formula"`
+	// Cask: Homebrew has it as a cask (session-manager-plugin), not a
+	// formula.
+	Cask bool `json:"cask,omitempty"`
+	// Install is the whole command that installs it.
+	Install string `json:"install"`
 	// NeededFor says which features use it.
 	NeededFor string `json:"needed_for"`
 	Path      string `json:"path,omitempty"`
@@ -27,8 +32,19 @@ type Tool struct {
 // Installed reports whether the tool was found.
 func (t Tool) Installed() bool { return t.Path != "" }
 
+// Brew is the brew command that does verb (install, upgrade) to the tool:
+// brew <verb> [--cask] <formula>.
+func (t Tool) Brew(verb string) []string {
+	cmd := []string{"brew", verb}
+	if t.Cask {
+		cmd = append(cmd, "--cask")
+	}
+	return append(cmd, t.Formula)
+}
+
 type toolSpec struct {
 	name, formula, neededFor string
+	cask                     bool
 	args                     []string
 	version                  func(out string) string
 }
@@ -40,16 +56,16 @@ var (
 )
 
 var toolSpecs = []toolSpec{
-	{"aws", "awscli", "everything AWS", []string{"--version"}, func(out string) string {
+	{"aws", "awscli", "everything AWS", false, []string{"--version"}, func(out string) string {
 		if m := awsVersionRE.FindStringSubmatch(out); m != nil {
 			return m[1]
 		}
 		return ""
 	}},
-	{"session-manager-plugin", "session-manager-plugin", "SSM sessions and tunnels", []string{"--version"}, func(out string) string {
+	{"session-manager-plugin", "session-manager-plugin", "SSM sessions and tunnels", true, []string{"--version"}, func(out string) string {
 		return dottedRE.FindString(out)
 	}},
-	{"kubectl", "kubectl", "EKS clusters", []string{"version", "--client", "--output=json"}, func(out string) string {
+	{"kubectl", "kubectl", "EKS clusters", false, []string{"version", "--client", "--output=json"}, func(out string) string {
 		var v struct {
 			ClientVersion struct {
 				GitVersion string `json:"gitVersion"`
@@ -69,15 +85,16 @@ var toolSpecs = []toolSpec{
 var toolTimeout = 5 * time.Second
 
 // DetectTools finds aws, session-manager-plugin and kubectl with lookPath
-// (nil: exec.LookPath, i.e. $PATH) and asks each for its version. It only
-// runs the version commands, never an install.
+// (nil: LookTool, i.e. $PATH and then toolDirs) and asks each for its
+// version. It only runs the version commands, never an install.
 func DetectTools(ctx context.Context, lookPath func(string) (string, error)) []Tool {
 	if lookPath == nil {
-		lookPath = exec.LookPath
+		lookPath = LookTool
 	}
 	out := make([]Tool, 0, len(toolSpecs))
 	for _, s := range toolSpecs {
-		t := Tool{Name: s.name, Formula: s.formula, NeededFor: s.neededFor}
+		t := Tool{Name: s.name, Formula: s.formula, Cask: s.cask, NeededFor: s.neededFor}
+		t.Install = strings.Join(t.Brew("install"), " ")
 		path, err := lookPath(s.name)
 		if err != nil {
 			t.Problem = "not installed"
@@ -103,17 +120,27 @@ func DetectTools(ctx context.Context, lookPath func(string) (string, error)) []T
 	return out
 }
 
-// InstallCommand is the brew command that installs the tools not found, or
-// nil when none is missing. ferrybox prints it and asks before running it.
-func InstallCommand(tools []Tool) []string {
-	var cmd []string
+// InstallCommands are the brew commands that install the tools not found:
+// one for the formulas (brew install awscli kubectl) and one for the casks
+// (brew install --cask session-manager-plugin), each only when needed; nil
+// when none is missing. ferrybox prints them and asks before running them.
+func InstallCommands(tools []Tool) [][]string {
+	var formulas, casks []string
 	for _, t := range tools {
-		if !t.Installed() {
-			cmd = append(cmd, t.Formula)
+		switch {
+		case t.Installed():
+		case t.Cask:
+			casks = append(casks, t.Formula)
+		default:
+			formulas = append(formulas, t.Formula)
 		}
 	}
-	if cmd == nil {
-		return nil
+	var cmds [][]string
+	if formulas != nil {
+		cmds = append(cmds, append([]string{"brew", "install"}, formulas...))
 	}
-	return append([]string{"brew", "install"}, cmd...)
+	if casks != nil {
+		cmds = append(cmds, append([]string{"brew", "install", "--cask"}, casks...))
+	}
+	return cmds
 }

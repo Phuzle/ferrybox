@@ -8,7 +8,7 @@
 //
 // No React here, so bun test drives it.
 
-import type { Forward } from "@/lib/aws-databases"
+import { toolInstall, type Forward } from "@/lib/aws-databases"
 import { sentence } from "@/lib/format"
 
 export type TunnelToast = {
@@ -87,6 +87,16 @@ function outcome(f: Forward, e: Expectation): TunnelToast | undefined {
         title: `AWS did not allow the tunnel on ${e.local}`,
         description: f.lastError && sentence(f.lastError),
       }
+    case "needs-tool": {
+      if (!after(f.lastErrorAt, e.at)) return undefined
+      const t = toolInstall(f)!
+      return {
+        id: f.id,
+        kind: "error",
+        title: `Tunnel on ${e.local} cannot start: ${t.tool} is not installed`,
+        description: `Install it with: ${t.command}, then press Try again.`,
+      }
+    }
     case "needs-aws-sign-in":
       return {
         id: f.id,
