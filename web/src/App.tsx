@@ -69,6 +69,9 @@ import { PlaceholderPage } from "@/pages/placeholder"
 import { SettingsPage } from "@/pages/settings"
 import { AWSDatabasesPage } from "@/pages/aws-databases"
 import { AWSDatabasePage } from "@/pages/aws-database"
+import { AWSSSOPage } from "@/pages/aws-sso"
+import { AWSSSOSessionPage } from "@/pages/aws-sso-session"
+import { AWSProfilePage } from "@/pages/aws-profile"
 
 // showToast puts a notification that just arrived on the stream on screen.
 // One toast per notification id: a folded repeat replaces it.
@@ -289,6 +292,10 @@ function Dashboard({
             <AWSDatabasePage key={route.params.id} id={route.params.id} />
           ) : route?.detail?.pattern === "/ssh/hosts/:name" ? (
             <HostPage key={route.params.name} name={route.params.name} />
+          ) : route?.detail?.pattern === "/aws/sso/:name" ? (
+            <AWSSSOSessionPage key={route.params.name} name={route.params.name} />
+          ) : route?.detail?.pattern === "/aws/sessions/:profile" ? (
+            <AWSProfilePage key={route.params.profile} profile={route.params.profile} />
           ) : route?.detail?.pattern === "/keys/:id" ? (
             <KeyPage key={route.params.id} id={route.params.id} hosts={hosts} prompts={prompts} />
           ) : !page || route?.detail ? (
@@ -312,6 +319,8 @@ function Dashboard({
             <HostsPage />
           ) : page.path === "/keys" ? (
             <KeysPage hosts={hosts} prompts={prompts} />
+          ) : page.path === "/aws/sso" ? (
+            <AWSSSOPage />
           ) : page.path === "/aws/sessions" ? (
             <AWSSessionsPage />
           ) : page.path === "/settings" ? (

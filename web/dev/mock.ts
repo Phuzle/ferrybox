@@ -55,6 +55,7 @@ import type {
   TunnelHistory,
   TunnelLog,
 } from "../src/lib/aws-databases"
+import type { AWSLogout, AWSProfileConfig, AWSProfiles, AWSSetting } from "../src/lib/aws"
 import type { HostKnownHosts } from "../src/lib/hosts"
 import type { KeyDetail, KeyJob, KeyList, KeyType } from "../src/lib/keys-api"
 import { iso, type Fixture } from "./fixtures/types"
@@ -897,15 +898,35 @@ const routes: Route[] = [
     pattern: "/v1/aws/profiles",
     handle: (c) =>
       json(200, {
-        profiles: c.s.aws.status.profiles.map((p, i) => ({
-          name: p.profile,
-          kind: p.kind,
-          sso_session: p.sso_session,
-          owner: "yours",
-          files: [`/Users/you/.aws/config:${i * 6 + 1}`],
-        })),
+        profiles: c.s.aws.status.profiles.map((p, i): AWSProfileConfig => {
+          const line = i * 6 + 1
+          const region = p.kind === "sso" ? "eu-west-1" : undefined
+          const settings: AWSSetting[] =
+            p.kind === "sso"
+              ? [
+                  { key: "sso_session", value: p.sso_session ?? "", line: line + 1 },
+                  { key: "sso_account_id", value: p.account ?? "", line: line + 2 },
+                  { key: "sso_role_name", value: p.role ?? "", line: line + 3 },
+                  { key: "region", value: region!, line: line + 4 },
+                ]
+              : [
+                  { key: "aws_access_key_id", value: "AKIA…EXAMPLE", line: 2 },
+                  { key: "aws_secret_access_key", value: "(hidden)", line: 3 },
+                ]
+          return {
+            name: p.profile,
+            kind: p.kind,
+            sso_session: p.sso_session,
+            account_id: p.kind === "sso" ? p.account : undefined,
+            role_name: p.kind === "sso" ? p.role : undefined,
+            region,
+            owner: p.kind === "sso" && p.profile !== "dev" ? "ferrybox" : "yours",
+            settings,
+            files: p.kind === "sso" ? [`/Users/you/.aws/config:${line}`] : [`/Users/you/.aws/credentials:1`],
+          }
+        }),
         warnings: [],
-      }),
+      } satisfies AWSProfiles),
   },
   { method: "GET", pattern: "/v1/aws/sso", handle: (c) => json(200, { sessions: c.s.aws.sso }) },
   {
@@ -957,6 +978,33 @@ const routes: Route[] = [
         for (const n of c.s.notifications) if (n.key === `aws:session:${ss.name}`) n.dismissed = true
       }, 3000)
       return json(202, { started: true })
+    },
+  },
+  {
+    method: "POST",
+    pattern: "/v1/aws/sso/{name}/logout",
+    handle: (c) => {
+      const ss = c.s.aws.sso.find((x) => x.name === c.p.name)
+      if (!ss) return fail(404, `no sso-session ${c.p.name}`)
+      if (ss.login_running) return fail(409, "a sign-in for this session is running; wait for it to end")
+      const removed = ss.token.expires_at ? 1 : 0
+      ss.token = { session: ss.name, signed_in: false }
+      for (const p of c.s.aws.status.profiles) {
+        if (p.sso_session !== ss.name) continue
+        Object.assign(p, {
+          healthy: false,
+          needs_sign_in: true,
+          error: "needs AWS sign-in: Error loading SSO Token: Token for " + ss.name + " does not exist",
+          sign_in_expires: undefined,
+          sign_in_expires_in: undefined,
+          role_expires: undefined,
+          role_expires_in: undefined,
+          checked_at: iso(Date.now()),
+        })
+        if (!c.s.aws.signedOut.includes(p.profile)) c.s.aws.signedOut.push(p.profile)
+        for (const f of c.s.forwards) if (f.host === p.profile && f.enabled) Object.assign(f, { state: "needs-aws-sign-in", since: iso(Date.now()) })
+      }
+      return json(200, { signed_out: true, removed } satisfies AWSLogout)
     },
   },
   {
