@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math/rand/v2"
 	"net"
@@ -99,6 +100,10 @@ type Forwards struct {
 	// goes down (not when it is restarted on purpose) and
 	// notify.ForwardBack when it connects again.
 	Notify notify.Poster
+	// Changes, when set, hears when a forward's log or history grows
+	// (notify.Change "forward.log" and "forward.history" with its id), so
+	// the dashboard asks again at once. A burst sends one per kind.
+	Changes notify.Changer
 	// Now is the clock for the dashboard's confirm tokens (default
 	// time.Now).
 	Now func() time.Time
@@ -112,6 +117,12 @@ type Forwards struct {
 	ctx     context.Context
 	runners map[int64]*runner
 	wg      sync.WaitGroup
+	// stopWhy is why the next Reload stops a forward's runner, for its
+	// history (set by the routes that switch it off or change it).
+	stopWhy map[int64]HistoryEntry
+
+	changeMu sync.Mutex
+	changes  map[notify.Change]bool // sent within changeEvery
 }
 
 var _ daemon.Service = (*Forwards)(nil)
@@ -166,7 +177,11 @@ func (s *Forwards) Start(ctx context.Context, h daemon.Host) (func(context.Conte
 	s.log = h.Logger().With("service", s.Name())
 	s.ctx = ctx
 	s.runners = map[int64]*runner{}
+	s.stopWhy = map[int64]HistoryEntry{}
 	s.mu.Unlock()
+	if err := s.store.PruneOld(ctx); err != nil {
+		s.log.Warn("could not drop old forward logs", "err", err)
+	}
 	s.reapOrphans(ctx)
 	if err := s.Reload(ctx); err != nil {
 		cancel()
@@ -178,6 +193,11 @@ func (s *Forwards) Start(ctx context.Context, h daemon.Host) (func(context.Conte
 		s.watchNetwork(ctx)
 	}()
 	return func(stopCtx context.Context) error {
+		s.mu.Lock()
+		for _, r := range s.runners {
+			r.setWhy(HistoryEntry{Event: HistStopped, Reason: "ferrybox stopped"})
+		}
+		s.mu.Unlock()
 		cancel()
 		done := make(chan struct{})
 		go func() { s.wg.Wait(); close(done) }()
@@ -219,11 +239,15 @@ func (s *Forwards) Reload(ctx context.Context) error {
 	stopped := map[int64]*runner{}
 	for id, r := range s.runners {
 		if f, ok := want[id]; !ok || !sameForward(f, r.f) {
+			if why, ok := s.stopWhy[id]; ok {
+				r.setWhy(why)
+			}
 			r.stop()
 			delete(s.runners, id)
 			stopped[id] = r
 		}
 	}
+	clear(s.stopWhy)
 	for id, f := range want {
 		if s.runners[id] == nil {
 			r := newRunner(f)
@@ -290,7 +314,7 @@ func (s *Forwards) watchNetwork(ctx context.Context) {
 		s.log.Info("network changed; restarting forwards")
 		s.mu.Lock()
 		for _, r := range s.runners {
-			r.kick()
+			r.kick("the network changed")
 		}
 		s.mu.Unlock()
 	}
@@ -460,6 +484,12 @@ type runner struct {
 	mu      sync.Mutex
 	st      ForwardStatus
 	dropped bool // a drop was posted and no "back" yet
+	kickWhy string
+	// why is why the runner was stopped, for the history; nil means a
+	// plain stop (the forward was deleted or changed).
+	why *HistoryEntry
+
+	lines lineBudget
 }
 
 func newRunner(f Forward) *runner {
@@ -492,6 +522,9 @@ func (r *runner) post(ctx context.Context, s *Forwards, log *slog.Logger, kind n
 		return
 	}
 	e := notify.Event{Kind: kind, Key: "forward:" + strconv.FormatInt(r.f.ID, 10), Link: "/ssh/forwards"}
+	if r.f.Via == ViaSSM {
+		e.Link = "/aws/databases" // the tunnel's row says why
+	}
 	if kind == notify.ForwardDropped {
 		e.Severity, e.Title = notify.Warning, "ferrybox: forward to "+r.f.Host+" dropped"
 		e.Body = r.f.String() + ": " + err.Error() + ". ferrybox keeps trying."
@@ -534,10 +567,11 @@ func (r *runner) refused(ctx context.Context, s *Forwards, log *slog.Logger, err
 // retry starts forward id again if AWS refused it (StateNotAllowed): it is
 // what switching such a forward on (it is still enabled) means. The next
 // Reload starts a new runner.
-func (s *Forwards) retry(id int64) {
+func (s *Forwards) retry(id int64, why string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if r := s.runners[id]; r != nil && r.status().State == StateNotAllowed {
+		r.setWhy(HistoryEntry{Event: HistRestarted, Reason: why})
 		r.stop()
 		delete(s.runners, id)
 	}
@@ -552,8 +586,19 @@ func (r *runner) stop() {
 	}
 }
 
-// kick ends the current ssh (or the wait) so the forward starts again now.
-func (r *runner) kick() {
+// setWhy says why the runner is being stopped, for its history.
+func (r *runner) setWhy(e HistoryEntry) {
+	r.mu.Lock()
+	r.why = &e
+	r.mu.Unlock()
+}
+
+// kick ends the current ssh (or the wait) so the forward starts again now;
+// why goes in its log and history.
+func (r *runner) kick(why string) {
+	r.mu.Lock()
+	r.kickWhy = why
+	r.mu.Unlock()
 	select {
 	case r.kickc <- struct{}{}:
 	default:
@@ -575,8 +620,14 @@ func (r *runner) loop(parent context.Context, s *Forwards) {
 		}
 	}
 	log := s.log.With("forward", r.f.ID, "host", r.f.Host, "spec", r.f.String())
+	start := HistoryEntry{Event: HistStarting, LocalPort: r.f.BindPort}
+	if r.f.Via == ViaSSM {
+		start.Profile = r.f.Host
+	}
+	s.note(r, start, "Starting "+r.describe())
+	defer func() { r.stopped(s) }()
 	backoff := s.MinBackoff
-	for ctx.Err() == nil {
+	for try := 1; ctx.Err() == nil; try++ {
 		var err error
 		state := StateRetrying
 		connectedFor := time.Duration(0)
@@ -585,15 +636,24 @@ func (r *runner) loop(parent context.Context, s *Forwards) {
 			err, state = perr, StatePortInUse
 		} else {
 			r.set(func(st *ForwardStatus) { st.State, st.NextTry, st.Since = StateStarting, "", "" })
+			if try > 1 {
+				s.logLine(r, LogFerrybox, fmt.Sprintf("Starting again (try %d)", try))
+			}
 			connectedFor, kicked, err = r.runOnce(ctx, s, log)
 			if errors.Is(err, ErrNeedsAWSSignIn) {
 				state = StateNeedsAWSSignIn
 			}
 		}
 		if ctx.Err() != nil {
+			r.mu.Lock()
+			if r.why != nil && connectedFor > 0 {
+				r.why.DurationMs = connectedFor.Milliseconds()
+			}
+			r.mu.Unlock()
 			return
 		}
 		if !kicked && errors.Is(err, ErrAWSNotAllowed) {
+			s.note(r, HistoryEntry{Event: HistNotAllowed, Reason: err.Error()}, "Not allowed by AWS: "+err.Error()+" Not retried until it is changed or switched on again.")
 			r.refused(ctx, s, log, err)
 			return
 		}
@@ -621,6 +681,17 @@ func (r *runner) loop(parent context.Context, s *Forwards) {
 			if connectedFor > 0 {
 				r.post(ctx, s, log, notify.ForwardDropped, err)
 			}
+		}
+		switch {
+		case kicked:
+			why := strings.TrimPrefix(err.Error(), "restarted: ")
+			s.note(r, HistoryEntry{Event: HistRestarted, Reason: why, DurationMs: connectedFor.Milliseconds()}, "Starting again: "+why)
+		case connectedFor > 0:
+			s.note(r, HistoryEntry{Event: HistDropped, Reason: err.Error(), DurationMs: connectedFor.Milliseconds()},
+				fmt.Sprintf("Dropped after %s: %s. Trying again in %s.", roundDuration(connectedFor), clause(err), roundDuration(wait)))
+		default:
+			s.note(r, HistoryEntry{Event: HistFailed, Reason: err.Error()},
+				fmt.Sprintf("Could not connect: %s. Trying again in %s.", clause(err), roundDuration(wait)))
 		}
 		select {
 		case <-ctx.Done():
@@ -681,29 +752,49 @@ func (s *Forwards) sshArgsFor(f Forward, fork bool) []string {
 	)
 }
 
-// stderrLines reads ssh's stderr as it is written: it notices the login
-// and keeps the last few lines that are not debug output, for the error.
+// stderrLines reads ssh's stderr (and, for an SSM forward, the plugin's
+// stdout) as it is written: it notices the login, hands every line to
+// onLine (the forward's log), and keeps the last few lines that are not
+// debug output, for the error.
 type stderrLines struct {
-	onAuth func()
-	ssm    bool // aws ssm and session-manager-plugin, not ssh
-	mu     sync.Mutex
-	part   []byte
-	tail   []string
-	login  LoginLines // evidence that the server refused the login
+	onAuth  func()
+	onLine  func(stream, line string) // nil: lines are not logged
+	ssm     bool                      // aws ssm and session-manager-plugin, not ssh
+	mu      sync.Mutex
+	part    []byte // stderr's unfinished line
+	outPart []byte // stdout's
+	tail    []string
+	login   LoginLines // evidence that the server refused the login
 }
 
-func (w *stderrLines) Write(p []byte) (int, error) {
+func (w *stderrLines) Write(p []byte) (int, error) { return w.write(&w.part, LogStderr, p) }
+
+// stdout is a writer for the program's stdout, split into lines apart
+// from stderr.
+func (w *stderrLines) stdout() io.Writer {
+	return writerFunc(func(p []byte) (int, error) { return w.write(&w.outPart, LogStdout, p) })
+}
+
+type writerFunc func(p []byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+func (w *stderrLines) write(part *[]byte, stream string, p []byte) (int, error) {
 	w.mu.Lock()
-	w.part = append(w.part, p...)
+	*part = append(*part, p...)
 	var auth bool
+	var logged []string
 	for {
-		i := slices.Index(w.part, '\n')
+		i := slices.Index(*part, '\n')
 		if i < 0 {
 			break
 		}
-		l := strings.TrimSpace(string(w.part[:i]))
-		w.part = w.part[i+1:]
+		l := strings.TrimSpace(string((*part)[:i]))
+		*part = (*part)[i+1:]
 		w.login.Line(l)
+		if l != "" && !strings.HasPrefix(l, "debug") {
+			logged = append(logged, l)
+		}
 		switch {
 		case !w.ssm && strings.HasPrefix(l, "Authenticated to "):
 			auth = true
@@ -719,6 +810,11 @@ func (w *stderrLines) Write(p []byte) (int, error) {
 		}
 	}
 	w.mu.Unlock()
+	if w.onLine != nil {
+		for _, l := range logged {
+			w.onLine(stream, l)
+		}
+	}
 	if auth {
 		w.onAuth()
 	}
@@ -733,14 +829,37 @@ func (w *stderrLines) loginRefused() bool {
 	return w.login.Refused()
 }
 
+// lines is the tail, with the unfinished lines last.
 func (w *stderrLines) lines() []string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	out := slices.Clone(w.tail)
-	if l := strings.TrimSpace(string(w.part)); l != "" && !strings.HasPrefix(l, "debug") {
-		out = append(out, l)
+	for _, p := range [][]byte{w.outPart, w.part} {
+		if l := strings.TrimSpace(string(p)); l != "" && !strings.HasPrefix(l, "debug") {
+			out = append(out, l)
+		}
 	}
 	return out
+}
+
+// flush logs the unfinished lines, once the program has ended.
+func (w *stderrLines) flush() {
+	w.mu.Lock()
+	var logged [][2]string
+	for _, p := range []struct {
+		b      *[]byte
+		stream string
+	}{{&w.outPart, LogStdout}, {&w.part, LogStderr}} {
+		if l := strings.TrimSpace(string(*p.b)); l != "" && !strings.HasPrefix(l, "debug") {
+			logged = append(logged, [2]string{p.stream, l})
+		}
+	}
+	w.mu.Unlock()
+	if w.onLine != nil {
+		for _, l := range logged {
+			w.onLine(l[0], l[1])
+		}
+	}
 }
 
 // runOnce runs ssh until it ends, ctx ends or the runner is kicked. It
@@ -768,7 +887,7 @@ func (r *runner) runOnce(ctx context.Context, s *Forwards, log *slog.Logger) (co
 	case <-ctx.Done():
 		return 0, false, ctx.Err()
 	case <-r.kickc:
-		return 0, true, errors.New("restarted: the network changed")
+		return 0, true, r.kickErr()
 	}
 	var once sync.Once
 	release := func() { once.Do(func() { <-s.starting }) }
@@ -788,13 +907,14 @@ func (r *runner) runOnce(ctx context.Context, s *Forwards, log *slog.Logger) (co
 			st.State, st.Since, st.NextTry = StateConnected, connectedAt.UTC().Format(time.RFC3339), ""
 		})
 		log.Info("forward connected")
+		s.note(r, HistoryEntry{Event: HistConnected, LocalPort: r.f.BindPort}, "Connected: listening on "+r.local())
 		r.post(ctx, s, log, notify.ForwardBack, nil)
 	}
-	out := &stderrLines{onAuth: markConnected, ssm: r.f.Via == ViaSSM}
+	out := &stderrLines{onAuth: markConnected, ssm: r.f.Via == ViaSSM, onLine: func(stream, l string) { s.logLine(r, stream, l) }}
 	cmd := s.command(r.f, fork)
 	cmd.Stderr = out
 	if r.f.Via == ViaSSM {
-		cmd.Stdout = out // session-manager-plugin reports on stdout
+		cmd.Stdout = out.stdout() // session-manager-plugin reports on stdout
 	}
 	// A ProxyCommand that outlives ssh keeps stderr open; do not wait on it.
 	cmd.WaitDelay = 2 * time.Second
@@ -826,6 +946,7 @@ func (r *runner) runOnce(ctx context.Context, s *Forwards, log *slog.Logger) (co
 		// a newline is not counted (ssh ends its lines).
 		ask.Done(out.loginRefused())
 		tail := out.lines()
+		out.flush()
 		if errors.Is(werr, exec.ErrWaitDelay) {
 			werr = nil
 		}
@@ -907,11 +1028,16 @@ func (r *runner) runOnce(ctx context.Context, s *Forwards, log *slog.Logger) (co
 			continue
 		case <-ctx.Done():
 			stop()
-			return 0, false, ctx.Err()
+			mu.Lock()
+			if !connectedAt.IsZero() {
+				connected = time.Since(connectedAt)
+			}
+			mu.Unlock()
+			return connected, false, ctx.Err()
 		case <-r.kickc:
 			stop()
 			kicked = true
-			err = errors.New("restarted: the network changed")
+			err = r.kickErr()
 		}
 		break
 	}

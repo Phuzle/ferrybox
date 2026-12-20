@@ -204,6 +204,28 @@ func TestForwardsOverHTTP(t *testing.T) {
 	if st.Enabled || st.State != StateOff {
 		t.Errorf("after off: %+v", st)
 	}
+
+	// Its log and history are on HTTP too: it started and was switched
+	// off from the dashboard.
+	var hr HistoryResponse
+	eventually(t, "the stopped entry", func() bool {
+		json.Unmarshal(fh.want(http.StatusOK, "GET", fmt.Sprintf("/v1/forwards/%d/history", ids[1]), nil), &hr)
+		return len(hr.Entries) > 0 && hr.Entries[0].Event == HistStopped
+	})
+	if hr.Entries[0].Reason != "switched off from the dashboard" {
+		t.Errorf("history over HTTP: %+v", hr.Entries)
+	}
+	var lr LogResponse
+	eventually(t, "the stopped line", func() bool {
+		json.Unmarshal(fh.want(http.StatusOK, "GET", fmt.Sprintf("/v1/forwards/%d/log", ids[1]), nil), &lr)
+		return len(lr.Lines) > 0 && strings.HasPrefix(lr.Lines[len(lr.Lines)-1].Text, "Stopped: switched off from the dashboard")
+	})
+	var moved2 HistoryResponse
+	json.Unmarshal(fh.want(http.StatusOK, "GET", fmt.Sprintf("/v1/forwards/%d/history", tunnel), nil), &moved2)
+	if len(moved2.Entries) != 1 || moved2.Entries[0].Event != HistProfileChanged || moved2.Entries[0].Reason != "from dev to dev-admin, from the dashboard" {
+		t.Errorf("a switched-off tunnel's profile change: %+v", moved2.Entries)
+	}
+	fh.want(http.StatusNotFound, "GET", "/v1/forwards/999/log", nil)
 }
 
 // A dashboard DELETE needs a token bound to that forward: one use, wrong

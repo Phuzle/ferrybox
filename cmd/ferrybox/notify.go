@@ -20,7 +20,7 @@ func withNotifications(services []daemon.Service) []daemon.Service {
 		case *sshm.HealthChecker:
 			s.Notify = n
 		case *sshm.Forwards:
-			s.Notify = n
+			s.Notify, s.Changes = n, n
 		case *keysapi.Service:
 			s.Notify = n
 		case *aws.Sessions:
