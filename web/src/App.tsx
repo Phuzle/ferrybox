@@ -212,6 +212,14 @@ function Dashboard({
   setBellOpen: (open: boolean) => void
   onSignOut: () => void
 }) {
+  // The header stays at the top; it gets a border once the page scrolls under it.
+  const [scrolled, setScrolled] = React.useState(false)
+  React.useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 0)
+    onScroll()
+    window.addEventListener("scroll", onScroll, { passive: true })
+    return () => window.removeEventListener("scroll", onScroll)
+  }, [])
   const path = usePath()
   const search = useSearch()
   const route = routeFor(path)
@@ -271,7 +279,10 @@ function Dashboard({
         onSignOut={onSignOut}
       />
       <SidebarInset className="min-w-0">
-        <header className="flex h-16 shrink-0 items-center gap-2 pr-4">
+        <header
+          data-scrolled={scrolled}
+          className="sticky top-0 z-20 flex h-16 shrink-0 items-center gap-2 border-b border-transparent bg-background/80 pr-4 backdrop-blur-md transition-[border-color] data-[scrolled=true]:border-border md:rounded-t-xl"
+        >
           <div className="flex min-w-0 flex-1 items-center gap-2 px-4">
             <SidebarTrigger className="-ml-1" />
             <Separator
