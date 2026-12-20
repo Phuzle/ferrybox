@@ -34,8 +34,8 @@ export function AWSHistoryPage() {
       <div>
         <h1 className="text-3xl font-semibold tracking-tight">Config history</h1>
         <p className="text-muted-foreground">
-          Every change ferrybox made to {history.data?.file ?? "~/.aws/config"}, with a backup of the file from before
-          it. Reverting one writes that backup back, and is itself a change you can revert.
+          Every change ferrybox made to {history.data?.file ?? "~/.aws/config"} and ~/.aws/credentials, with a backup of
+          the file from before it. Reverting one writes that backup back, and is itself a change you can revert.
         </p>
       </div>
 

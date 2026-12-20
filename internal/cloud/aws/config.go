@@ -214,7 +214,7 @@ func (c *Config) record(f *File, before []byte, backup string, now time.Time, ch
 		Action: ch.Action, Summary: ch.Summary,
 		Backup: backup, Before: hashOf(before), After: hashOf(f.Bytes()),
 		Tunnels: ch.Tunnels, RemovedProfiles: ch.RemovedProfiles, SignedOut: ch.SignedOut,
-		RevertOf: ch.RevertOf, Changes: changes,
+		RevertOf: ch.RevertOf, KeysProfile: ch.KeysProfile, Changes: changes,
 	}
 	if f.Kind == CredentialsKind {
 		e.FileKind = "aws-credentials"
@@ -393,6 +393,18 @@ func Secret(key string) bool { return secretKeys[strings.ToLower(key)] }
 // Hidden is what ferrybox shows in place of a secret value.
 const Hidden = "(hidden)"
 
+// shownValue is a setting's value as ferrybox shows it: a secret Hidden,
+// an access key id masked (AKIA…WXYZ).
+func shownValue(key, value string) string {
+	switch k := strings.ToLower(key); {
+	case Secret(k):
+		return Hidden
+	case k == "aws_access_key_id" && value != "":
+		return MaskKeyID(value)
+	}
+	return value
+}
+
 // Diff shows what saving edited over old changes, for the question before
 // Save: removed lines with "- ", added ones with "+ ", two lines of context
 // around each change ("  "), "..." between distant changes, secrets hidden.
@@ -404,8 +416,11 @@ func Diff(old, edited *File) string {
 		line := strings.TrimRight(op.line, "\r\n")
 		if t := strings.TrimSpace(line); strings.ContainsAny(t, "=:") {
 			// "key = value" or "key: value", as configparser reads either
-			if k := strings.TrimSpace(t[:strings.IndexAny(t, "=:")]); Secret(k) {
+			d := strings.IndexAny(t, "=:")
+			if k := strings.TrimSpace(t[:d]); Secret(k) {
 				line = k + " = " + Hidden
+			} else if strings.EqualFold(k, "aws_access_key_id") {
+				line = k + " = " + shownValue(k, strings.TrimSpace(t[d+1:]))
 			}
 		}
 		sb.WriteString(string(op.mark) + " " + line + "\n")

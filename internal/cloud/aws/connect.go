@@ -105,13 +105,13 @@ func Connect(d Database, port int, docker bool) (ConnectInfo, error) {
 			path = "/" + url.PathEscape(c.Database)
 		}
 		c.URL = "mysql://" + who + ":" + PasswordPlaceholder + "@" + addr + path + "?ssl-mode=REQUIRED"
-		cmd := []string{"mysql", "-h", host, "-P", strconv.Itoa(port), "-u", shellWord(user), "-p", "--ssl-mode=REQUIRED"}
+		cmd := []string{"mysql", "-h", host, "-P", strconv.Itoa(port), "-u", cmdWord(user), "-p", "--ssl-mode=REQUIRED"}
 		if d.IAMAuth {
 			// mysql sends an IAM token only with the cleartext plugin.
 			cmd = append(cmd, "--enable-cleartext-plugin")
 		}
 		if c.Database != "" {
-			cmd = append(cmd, shellWord(c.Database))
+			cmd = append(cmd, cmdWord(c.Database))
 		}
 		c.Command = strings.Join(cmd, " ")
 	case FamilyMongo:
@@ -130,8 +130,8 @@ func userPart(user string) string {
 	return url.User(user).String()
 }
 
-// shellWord quotes s for a shell when it needs it.
-func shellWord(s string) string {
+// cmdWord quotes s for a shell command line when it needs it.
+func cmdWord(s string) string {
 	if s != "" && strings.IndexFunc(s, func(r rune) bool {
 		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("_-.@", r))
 	}) < 0 {

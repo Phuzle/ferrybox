@@ -23,7 +23,8 @@ import (
 //
 // A revert writes the file from before the change (its backup) through
 // the same save as every edit: it has its own backup and entry, so it can
-// be reverted too.
+// be reverted too. Entries are for ~/.aws/config or ~/.aws/credentials
+// (a keys.move or keys.restore); a revert writes the entry's own file.
 
 // HistoryList is the answer to GET /v1/aws/config/history.
 type HistoryList struct {
@@ -74,6 +75,9 @@ type RevertPreview struct {
 	Tunnels []RevertTunnel `json:"tunnels"`
 	// CannotUndo are things the change did that a revert cannot undo.
 	CannotUndo []string `json:"cannot_undo"`
+	// Notes are other things to know before reverting (a keys.move's
+	// copy in the secret store stays).
+	Notes []string `json:"notes"`
 	// Conflicts are later changes that are lost too; reverting then needs
 	// acknowledge.
 	Conflicts []Conflict `json:"conflicts"`
@@ -88,6 +92,18 @@ type revertInput struct {
 	target  []byte
 	err     error // the target cannot be read
 	tunnels []Tunnel
+	// keysStored: for a keys.restore, whether the secret store still has
+	// the profile's keys (nil when it could not be asked).
+	keysStored *bool
+	storeName  string
+}
+
+// file is the file in.c that the entry changed.
+func (in revertInput) file() *File {
+	if in.entry.File == in.c.Credentials.Path {
+		return in.c.Credentials
+	}
+	return in.c.Config
 }
 
 func (w *Watcher) revertInput(ctx context.Context, id string) (revertInput, int, error) {
@@ -98,8 +114,8 @@ func (w *Watcher) revertInput(ctx context.Context, id string) (revertInput, int,
 	if err != nil {
 		return revertInput{}, http.StatusBadRequest, err
 	}
-	if e.File != w.Paths.ConfigPath() {
-		return revertInput{}, http.StatusConflict, fmt.Errorf("this change was made to %s, not %s", e.File, w.Paths.ConfigPath())
+	if e.File != w.Paths.ConfigPath() && e.File != w.Paths.CredentialsPath() {
+		return revertInput{}, http.StatusConflict, fmt.Errorf("this change was made to %s, not %s or %s", e.File, w.Paths.ConfigPath(), w.Paths.CredentialsPath())
 	}
 	c, err := Load(w.Paths)
 	if err != nil {
@@ -117,6 +133,14 @@ func (w *Watcher) revertInput(ctx context.Context, id string) (revertInput, int,
 		}
 	}
 	in.target, in.err = w.Paths.historyContent(e)
+	if e.Action == "keys.restore" && e.KeysProfile != "" {
+		if st, err := w.secrets(); err == nil {
+			in.storeName = storeName(st)
+			if has, err := HasKeys(st, e.KeysProfile); err == nil {
+				in.keysStored = &has
+			}
+		}
+	}
 	if w.Tunnels != nil && len(e.Tunnels) > 0 {
 		if in.tunnels, err = w.Tunnels.AWSTunnels(ctx); err != nil {
 			return revertInput{}, http.StatusServiceUnavailable, fmt.Errorf("tunnels: %w", err)
@@ -129,13 +153,23 @@ func (w *Watcher) revertInput(ctx context.Context, id string) (revertInput, int,
 func previewRevert(in revertInput) RevertPreview {
 	e := in.entry
 	out := RevertPreview{Entry: e, Changes: []SectionChange{}, Tunnels: []RevertTunnel{},
-		CannotUndo: []string{}, Conflicts: []Conflict{}}
+		CannotUndo: []string{}, Notes: []string{}, Conflicts: []Conflict{}}
 	if in.err != nil {
 		out.Unavailable = in.err.Error()
 		return out
 	}
-	cur := in.c.Config
-	target := Parse(cur.Path, ConfigKind, in.target)
+	switch {
+	case e.Action == "keys.restore" && in.keysStored == nil:
+		out.Unavailable = "ferrybox cannot tell whether its secret store still has the keys of " + e.KeysProfile +
+			", and without them reverting this would lose the keys"
+		return out
+	case e.Action == "keys.restore" && !*in.keysStored:
+		out.Unavailable = "the keys of " + e.KeysProfile + " are no longer in " + in.storeName +
+			", so reverting this would lose them; move them again with ferrybox aws keys move " + e.KeysProfile
+		return out
+	}
+	cur := in.file()
+	target := Parse(cur.Path, cur.Kind, in.target)
 	out.Changes = SemanticDiff(cur, target)
 	out.Diff = Diff(cur, target)
 
@@ -159,6 +193,9 @@ func previewRevert(in revertInput) RevertPreview {
 
 	profiles := map[string]bool{}
 	tc := &Config{Config: target, Credentials: in.c.Credentials}
+	if cur.Kind == CredentialsKind {
+		tc = &Config{Config: in.c.Config, Credentials: target}
+	}
 	for _, p := range tc.Profiles() {
 		profiles[p.Name] = true
 	}
@@ -186,6 +223,12 @@ func previewRevert(in revertInput) RevertPreview {
 	}
 	if e.Action == "sso.delete" && len(e.RemovedProfiles) > 0 {
 		out.CannotUndo = append(out.CannotUndo, "The databases cached for its profiles are listed again from AWS when you open them.")
+	}
+	switch e.Action {
+	case "keys.move":
+		out.Notes = append(out.Notes, "The keys of "+e.KeysProfile+" come back in plaintext from the backup. The copy in ferrybox's secret store stays; remove it with ferrybox aws keys forget "+e.KeysProfile+".")
+	case "keys.restore":
+		out.Notes = append(out.Notes, "Profile "+e.KeysProfile+" reads its keys from "+in.storeName+" again; the plaintext keys go from "+cur.Path+".")
 	}
 	out.Confirm = revertToken(out, cur.Bytes(), in.target)
 	return out
@@ -262,7 +305,8 @@ func (w *Watcher) handleRevert(rw http.ResponseWriter, r *http.Request) {
 	e := in.entry
 	res := RevertResult{Summary: "Reverted: " + e.Summary, RestoredForwards: []int64{}}
 	if p.Diff != "" {
-		f := Parse(in.c.Config.Path, ConfigKind, in.target)
+		cur := in.file()
+		f := Parse(cur.Path, cur.Kind, in.target)
 		saved, err := in.c.SaveChange(f, time.Now(), Change{Action: "revert", Summary: res.Summary, RevertOf: e.ID})
 		if errors.Is(err, ErrChanged) {
 			apiErr(rw, http.StatusConflict, err)

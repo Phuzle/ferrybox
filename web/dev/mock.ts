@@ -59,6 +59,7 @@ import type {
   TunnelLog,
 } from "../src/lib/aws-databases"
 import type { AWSLogout, AWSProfileConfig, AWSProfiles, AWSSetting } from "../src/lib/aws"
+import type { KeysAction, KeysPreview, KeysResult } from "../src/lib/aws-keys"
 import type {
   AWSConflict,
   AWSHistoryEntry,
@@ -102,6 +103,8 @@ type State = Fixture & {
   clients: Set<Client>
   nextId: number
   history: MockHistory[]
+  // Profiles whose static keys were moved into the Keychain (T-44).
+  movedKeys: Set<string>
 }
 
 const brewLines = [
@@ -155,6 +158,7 @@ function load(name: string): State {
     clients: states.get(name)?.clients ?? new Set(),
     nextId: Math.max(100, ...ids) + 1,
     history: copy.awsHistory ?? [],
+    movedKeys: new Set(),
   }
 }
 
@@ -751,6 +755,74 @@ function awsDiff(file: string, lines: string[]): string {
 // history_api.go)
 
 const awsConfigFile = "/Users/you/.aws/config"
+const awsCredentialsFile = "/Users/you/.aws/credentials"
+
+// ---- static keys in the Keychain (T-44)
+
+const credentialLine = (profile: string) => `"/opt/homebrew/opt/ferrybox/bin/ferrybox" aws credentials ${profile}`
+
+function keysPreview(s: State, profile: string, action: KeysAction): KeysPreview | undefined {
+  const p = s.aws.status.profiles.find((x) => x.profile === profile)
+  if (!p) return undefined
+  const moved = s.movedKeys.has(profile)
+  const base: KeysPreview = {
+    action,
+    profile,
+    file: awsCredentialsFile,
+    backup_dir: "/Users/you/.aws/ferrybox/backups",
+    store: "keychain",
+    store_encrypted: true,
+    diff: "",
+    changes: [],
+    warnings: [],
+  }
+  if (action === "move") {
+    if (moved) return { ...base, blocked: `The keys of ${profile} are in the Keychain already: its credential_process runs ferrybox.` }
+    if (p.kind !== "keys") return { ...base, blocked: `Profile ${profile} has no access keys in ${awsCredentialsFile} or ${awsConfigFile}.` }
+    const line = credentialLine(profile)
+    return {
+      ...base,
+      access_key_id: "AKIA…MPLE",
+      credential_process: line,
+      diff: `  [${profile}]\n- aws_access_key_id = AKIA…MPLE\n- aws_secret_access_key = (hidden)\n+ credential_process = ${line}\n`,
+      changes: [
+        {
+          kind: "profile",
+          name: profile,
+          change: "changed",
+          fields: [
+            { key: "aws_access_key_id", from: "AKIA…MPLE" },
+            { key: "aws_secret_access_key", from: "(hidden)" },
+            { key: "credential_process", to: line },
+          ],
+        },
+      ],
+      warnings: [
+        `Tools that read ${awsCredentialsFile} themselves, rather than through the AWS CLI or an AWS SDK, will no longer find these keys.`,
+        "The AWS CLI runs /opt/homebrew/opt/ferrybox/bin/ferrybox each time it needs the keys: keep ferrybox installed there.",
+        "The backup in /Users/you/.aws/ferrybox/backups keeps the keys in plaintext (readable only by you) until it is pruned; reverting the move needs it.",
+      ],
+      confirm: hashOf({ profile, action, n: s.history.length }),
+    }
+  }
+  if (!moved) return { ...base, blocked: `Profile ${profile} does not get its keys from ferrybox.` }
+  return {
+    ...base,
+    access_key_id: "AKIA…MPLE",
+    credential_process: credentialLine(profile),
+    diff: `  [${profile}]\n- credential_process = ${credentialLine(profile)}\n+ aws_access_key_id = AKIA…MPLE\n+ aws_secret_access_key = (hidden)\n`,
+    warnings: [`The keys go back into ${awsCredentialsFile} in plaintext.`, "Once they are written and read back, ferrybox deletes them from the Keychain."],
+    confirm: hashOf({ profile, action, n: s.history.length }),
+  }
+}
+
+// setKeysMoved moves profile's keys into the Keychain or back.
+function setKeysMoved(s: State, profile: string, moved: boolean) {
+  const p = s.aws.status.profiles.find((x) => x.profile === profile)
+  if (moved) s.movedKeys.add(profile)
+  else s.movedKeys.delete(profile)
+  if (p) p.kind = moved ? "process" : "keys"
+}
 // hashOf is a short FNV-1a hash of v's JSON: the mock's confirm tokens.
 function hashOf(v: unknown): string {
   let h = 0x811c9dc5
@@ -861,6 +933,12 @@ function revertPreview(s: State, id: string): AWSRevertPreview | undefined {
     diff: h.diff ?? diffOf(changes),
     tunnels,
     cannot_undo: (h.entry.signed_out ?? []).map((x) => `You will need to sign in to ${x} again: a sign-out cannot be reverted.`),
+    notes:
+      h.entry.action === "keys.move"
+        ? [`The keys of ${h.entry.keys_profile} come back in plaintext from the backup. The copy in ferrybox's secret store stays; remove it with ferrybox aws keys forget ${h.entry.keys_profile}.`]
+        : h.entry.action === "keys.restore"
+          ? [`Profile ${h.entry.keys_profile} reads its keys from the Keychain again; the plaintext keys go from ${awsCredentialsFile}.`]
+          : [],
     conflicts,
   }
   p.confirm = hashOf({ id, n: s.history.length, t: tunnels.map((t) => [t.id, t.restore]), c: conflicts.length })
@@ -876,6 +954,60 @@ function record(s: State, h: MockHistory) {
 }
 
 const historyRoutes: Route[] = [
+  ...(["move", "restore"] as const).flatMap((action): Route[] => [
+    {
+      method: "GET",
+      pattern: `/v1/aws/profiles/{name}/keys/${action}`,
+      handle: (c) => {
+        const p = keysPreview(c.s, c.p.name, action)
+        return p ? json(200, p) : fail(404, `no such AWS profile: "${c.p.name}"`)
+      },
+    },
+    {
+      method: "POST",
+      pattern: `/v1/aws/profiles/{name}/keys/${action}`,
+      handle: async (c) => {
+        const profile = c.p.name
+        const p = keysPreview(c.s, profile, action)
+        if (!p) return fail(404, `no such AWS profile: "${profile}"`)
+        const req = await c.body<{ confirm?: string }>()
+        if (p.blocked) return fail(409, `cannot be done now: ${p.blocked}`, { preview: p })
+        if (req.confirm !== p.confirm) return fail(409, "something changed since the preview; look again", { preview: p })
+        const moving = action === "move"
+        setKeysMoved(c.s, profile, moving)
+        const backup = `/Users/you/.aws/ferrybox/backups/credentials-${historyId()}`
+        const summary = moving ? `Moved the keys of profile ${profile} to the Keychain` : `Put the keys of profile ${profile} back in ${awsCredentialsFile}`
+        const entry = record(c.s, {
+          entry: {
+            id: "",
+            time: iso(Date.now()),
+            file: awsCredentialsFile,
+            file_kind: "aws-credentials",
+            action: moving ? "keys.move" : "keys.restore",
+            summary,
+            backup,
+            before: hashOf(Math.random()),
+            after: hashOf(Math.random()),
+            keys_profile: profile,
+            changes: p.changes,
+          },
+          diff: p.diff,
+          undoKeys: { profile, moved: !moving },
+        })
+        return json(200, {
+          done: true,
+          action,
+          profile,
+          file: awsCredentialsFile,
+          summary,
+          credential_process: moving ? p.credential_process : undefined,
+          backup,
+          history: entry.id,
+          warnings: moving ? [`The backup ${backup} still holds the keys in plaintext; delete it once the profile works, if you will not revert.`] : undefined,
+        } satisfies KeysResult)
+      },
+    },
+  ]),
   {
     method: "GET",
     pattern: "/v1/aws/sso/{name}/delete",
@@ -979,6 +1111,7 @@ const historyRoutes: Route[] = [
       c.s.aws.status.profiles = c.s.aws.status.profiles.filter((x) => !(u.removeProfiles ?? []).includes(x.profile))
       for (const ss of u.sso ?? []) if (!c.s.aws.sso.some((x) => x.name === ss.name)) c.s.aws.sso.push(structuredClone(ss))
       for (const pr of u.profiles ?? []) if (!profileExists(c.s, pr.profile)) c.s.aws.status.profiles.push(structuredClone(pr))
+      if (h.undoKeys) setKeysMoved(c.s, h.undoKeys.profile, h.undoKeys.moved)
       const restored: number[] = []
       if (req.restore_forwards) {
         for (const t of p.tunnels) {
@@ -991,14 +1124,15 @@ const historyRoutes: Route[] = [
           restored.push(f.id)
         }
       }
-      const backup = `/Users/you/.aws/ferrybox/backups/config-${historyId()}`
+      const credentials = h.entry.file === awsCredentialsFile
+      const backup = `/Users/you/.aws/ferrybox/backups/${credentials ? "credentials" : "config"}-${historyId()}`
       const summary = `Reverted: ${h.entry.summary}`
       const entry = record(c.s, {
         entry: {
           id: "",
           time: iso(Date.now()),
-          file: awsConfigFile,
-          file_kind: "aws-config",
+          file: h.entry.file,
+          file_kind: h.entry.file_kind,
           action: "revert",
           summary,
           backup,
@@ -1007,6 +1141,7 @@ const historyRoutes: Route[] = [
           revert_of: h.entry.id,
           changes: p.changes,
         },
+        undoKeys: h.undoKeys ? { profile: h.undoKeys.profile, moved: !h.undoKeys.moved } : undefined,
         undo: {
           sso: takenSSO,
           profiles: takenProfiles,
@@ -1499,10 +1634,13 @@ const routes: Route[] = [
                   { key: "sso_role_name", value: p.role ?? "", line: line + 3 },
                   { key: "region", value: region!, line: line + 4 },
                 ]
-              : [
-                  { key: "aws_access_key_id", value: "AKIA…EXAMPLE", line: 2 },
-                  { key: "aws_secret_access_key", value: "(hidden)", line: 3 },
-                ]
+              : c.s.movedKeys.has(p.profile)
+                ? [{ key: "credential_process", value: credentialLine(p.profile), line: 2 }]
+                : [
+                    { key: "aws_access_key_id", value: "AKIA…MPLE", line: 2 },
+                    { key: "aws_secret_access_key", value: "(hidden)", line: 3 },
+                  ]
+          const keys = p.kind === "keys" ? "plaintext" : c.s.movedKeys.has(p.profile) ? "ferrybox" : undefined
           return {
             name: p.profile,
             kind: p.kind,
@@ -1513,6 +1651,8 @@ const routes: Route[] = [
             owner: p.kind === "sso" && p.profile !== "dev" ? "ferrybox" : "yours",
             settings,
             files: p.kind === "sso" ? [`/Users/you/.aws/config:${line}`] : [`/Users/you/.aws/credentials:1`],
+            keys,
+            keys_file: keys ? awsCredentialsFile : undefined,
           }
         }),
         warnings: [],

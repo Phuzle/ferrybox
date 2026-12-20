@@ -64,7 +64,7 @@ func TestConnect(t *testing.T) {
 	if _, err := Connect(pg, 0, false); err == nil {
 		t.Error("port 0: no error")
 	}
-	if got := shellWord("it's"); got != `'it'\''s'` {
-		t.Errorf("shellWord: %s", got)
+	if got := cmdWord("it's"); got != `'it'\''s'` {
+		t.Errorf("cmdWord: %s", got)
 	}
 }

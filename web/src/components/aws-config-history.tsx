@@ -324,7 +324,7 @@ export function RevertDialog({ id, onClose }: { id: string; onClose: () => void 
     if (fresh) {
       setPreview(fresh)
       setAck(false)
-      setError("~/.aws/config changed since this opened: this is what reverting does now. Look again, then revert.")
+      setError(`${preview.entry.file} changed since this opened: this is what reverting does now. Look again, then revert.`)
     } else {
       setError(errorText(r.error))
     }
@@ -362,7 +362,7 @@ export function RevertDialog({ id, onClose }: { id: string; onClose: () => void 
         ) : (
           <div className="flex max-h-[60vh] flex-col gap-4 overflow-y-auto">
             {preview.changes.length === 0 ? (
-              <p className="text-sm">~/.aws/config is already as it was before this change.</p>
+              <p className="text-sm">{preview.entry.file} is already as it was before this change.</p>
             ) : (
               <>
                 <ChangeGroup title="These will be restored" changes={groups.restored} />
@@ -397,6 +397,16 @@ export function RevertDialog({ id, onClose }: { id: string; onClose: () => void 
                 <ul className="flex list-disc flex-col gap-1 pl-5 text-sm text-muted-foreground">
                   {preview.cannot_undo.map((c) => (
                     <li key={c}>{c}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {(preview.notes ?? []).length > 0 && (
+              <div className="flex flex-col gap-1.5">
+                <p className="text-sm font-medium">Good to know</p>
+                <ul className="flex list-disc flex-col gap-1 pl-5 text-sm text-muted-foreground">
+                  {(preview.notes ?? []).map((n) => (
+                    <li key={n}>{n}</li>
                   ))}
                 </ul>
               </div>
