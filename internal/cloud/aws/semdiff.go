@@ -50,7 +50,7 @@ func settingValue(st Setting) string {
 	if Secret(st.Key) {
 		return Hidden
 	}
-	return rawValue(st)
+	return shownValue(st.Key, rawValue(st))
 }
 
 // rawValue is a setting's value with its nested lines, as written.

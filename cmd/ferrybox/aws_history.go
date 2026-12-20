@@ -146,7 +146,7 @@ func awsHistory(args []string, stdout, stderr io.Writer) int {
 		return printJSON(stdout, stderr, aws.HistoryList{File: p.ConfigPath(), Entries: list})
 	}
 	if len(list) == 0 {
-		fmt.Fprintf(stdout, "ferrybox has not changed %s yet.\n", p.ConfigPath())
+		fmt.Fprintf(stdout, "ferrybox has not changed %s or %s yet.\n", p.ConfigPath(), p.CredentialsPath())
 		return exitOK
 	}
 	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
@@ -217,7 +217,7 @@ func awsRevert(args []string, stdout, stderr io.Writer) int {
 		return exitError
 	}
 	if len(p.Changes) == 0 {
-		fmt.Fprintln(stderr, "The config is already as it was before this change.")
+		fmt.Fprintln(stderr, "The file is already as it was before this change.")
 	} else {
 		fmt.Fprintln(stderr, "In "+p.Entry.File+":")
 		printSectionChanges(stderr, p.Changes)
@@ -232,6 +232,9 @@ func awsRevert(args []string, stdout, stderr io.Writer) int {
 	}
 	for _, s := range p.CannotUndo {
 		fmt.Fprintln(stderr, "Cannot be undone: "+s)
+	}
+	for _, s := range p.Notes {
+		fmt.Fprintln(stderr, "Note: "+s)
 	}
 	for _, cf := range p.Conflicts {
 		fmt.Fprintln(stderr, "Warning: "+cf.Message)
@@ -257,7 +260,7 @@ func awsRevert(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "Switched %d tunnel(s) back on.\n", n)
 	}
 	if res.Backup != "" {
-		fmt.Fprintf(stdout, "The config from before the revert is in %s.\n", res.Backup)
+		fmt.Fprintf(stdout, "The file from before the revert is in %s.\n", res.Backup)
 	}
 	if res.History != "" {
 		fmt.Fprintf(stdout, "Undo the revert with: %s aws revert %s\n", prog, res.History)
