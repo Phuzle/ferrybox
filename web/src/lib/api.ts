@@ -170,15 +170,26 @@ export type AWSSSOSession = {
   line?: number
   token: { session: string; signed_in: boolean; expires_at?: string }
   login_running: boolean
+  // The last sign-in the daemon ran for it: running, or how it ended
+  // (aws.LoginJSON). Absent when none ran since the daemon started.
+  login?: AWSLoginSummary
 }
 
-export type AWSLogin = {
+// A sign-in without its output (aws.LoginJSON): GET /v1/aws/sso/logins
+// lists them; each SSO session carries its own.
+export type AWSLoginSummary = {
+  session: string
   running: boolean
-  output: string
   error?: string
   started: string
+  ended?: string
+  // cancelled: stopped from the dashboard (POST …/login/cancel).
+  cancelled?: boolean
   token: { session: string; signed_in: boolean; expires_at?: string }
 }
+
+// A sign-in with aws's output (GET /v1/aws/sso/{name}/login).
+export type AWSLogin = AWSLoginSummary & { output: string }
 
 export type AWSAccount = {
   id: string

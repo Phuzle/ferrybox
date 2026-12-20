@@ -199,7 +199,7 @@ export function AddSessionDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className={step.step === "roles" || step.step === "confirm" ? "sm:max-w-2xl" : "sm:max-w-md"}>
+      <DialogContent className={step.step === "roles" || step.step === "confirm" ? "sm:max-w-2xl" : "sm:max-w-lg"}>
         {step.step === "form" && (
           <form onSubmit={next} className="flex flex-col gap-4">
             <DialogHeader>

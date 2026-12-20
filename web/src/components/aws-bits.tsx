@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type { AWSProfile, AWSSSOSession, HealthState } from "@/lib/api"
-import { signInState, signInWords, type SignInState } from "@/lib/aws"
+import { signingIn, signInState, signInWords, type SignInState } from "@/lib/aws"
 import { countdown } from "@/lib/format"
 
 // Small parts the AWS SSO and profile pages share.
@@ -38,7 +38,7 @@ export function SignInText({ session: s, now, warnMs }: { session: AWSSSOSession
   return (
     <span className="flex items-center gap-2">
       <HealthDot state={signInDot[state]} />
-      {s.login_running ? (
+      {signingIn(s) ? (
         "Signing in…"
       ) : state === "signed-in" || state === "expiring" ? (
         <span className={"tabular-nums " + (state === "expiring" ? "text-amber-600 dark:text-amber-400" : "")}>

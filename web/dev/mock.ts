@@ -34,6 +34,7 @@
 import type {
   AWSEdit,
   AWSLogin,
+  AWSLoginSummary,
   Confirm,
   HostRequest,
   HostStatus,
@@ -79,6 +80,7 @@ type State = Fixture & {
   confirms: Map<string, { target: string; expires: number }>
   refusedOnce: Set<string>
   logins: Map<string, AWSLogin>
+  loginTimers: Map<string, ReturnType<typeof setTimeout>>
   clients: Set<Client>
   nextId: number
 }
@@ -96,6 +98,7 @@ function load(name: string): State {
     confirms: new Map(),
     refusedOnce: new Set(),
     logins: new Map(),
+    loginTimers: new Map(),
     clients: states.get(name)?.clients ?? new Set(),
     nextId: Math.max(100, ...ids) + 1,
   }
@@ -122,6 +125,10 @@ function json(status: number, body: unknown, headers: Record<string, string> = {
 }
 
 const fail = (status: number, error: string, extra: Record<string, unknown> = {}) => json(status, { error, ...extra })
+
+// loginSummary is a sign-in without its output (aws.LoginJSON).
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+const loginSummary = ({ output, ...l }: AWSLogin): AWSLoginSummary => l
 
 const noContent = () => new Response(null, { status: 204 })
 
@@ -961,7 +968,39 @@ const routes: Route[] = [
         warnings: [],
       } satisfies AWSProfiles),
   },
-  { method: "GET", pattern: "/v1/aws/sso", handle: (c) => json(200, { sessions: c.s.aws.sso }) },
+  {
+    method: "GET",
+    pattern: "/v1/aws/sso",
+    handle: (c) =>
+      json(200, {
+        sessions: c.s.aws.sso.map((ss) => {
+          const l = c.s.logins.get(ss.name)
+          return l ? { ...ss, login_running: l.running, login: loginSummary(l) } : ss
+        }),
+      }),
+  },
+  {
+    method: "GET",
+    pattern: "/v1/aws/sso/logins",
+    handle: (c) =>
+      json(200, {
+        logins: [...c.s.logins.values()].map(loginSummary).sort((a, b) => b.started.localeCompare(a.started)),
+      }),
+  },
+  {
+    method: "POST",
+    pattern: "/v1/aws/sso/{name}/login/cancel",
+    handle: (c) => {
+      const l = c.s.logins.get(c.p.name)
+      if (!l) return fail(404, "no sign-in started")
+      if (!l.running) return fail(409, "the sign-in is not running", { login: loginSummary(l) })
+      clearTimeout(c.s.loginTimers.get(c.p.name))
+      Object.assign(l, { running: false, cancelled: true, error: "sign-in cancelled", ended: iso(Date.now()) })
+      const ss = c.s.aws.sso.find((x) => x.name === c.p.name)
+      if (ss) ss.login_running = false
+      return json(200, { cancelled: true, login: loginSummary(l) })
+    },
+  },
   {
     method: "POST",
     pattern: "/v1/aws/sso",
@@ -989,19 +1028,24 @@ const routes: Route[] = [
     handle: (c) => {
       const ss = c.s.aws.sso.find((x) => x.name === c.p.name)
       if (!ss) return fail(404, `no sso-session ${c.p.name}`)
+      if (c.s.logins.get(ss.name)?.running) return fail(409, "a sign-in for this session is already running")
+      // A start URL with "slow" in it waits a minute (time to Hide,
+      // reload and cancel).
+      const wait = ss.start_url.includes("slow") ? 60_000 : 3000
       const login: AWSLogin = {
+        session: ss.name,
         running: true,
-        output: "Attempting to automatically open the SSO authorization page in your default browser.\n(mock: signing in in 3 s)\n",
+        output: `Attempting to automatically open the SSO authorization page in your default browser.\nhttps://device.sso.eu-west-1.amazonaws.com/?user_code=MOCK-CODE\n(mock: signing in in ${wait / 1000} s)\n`,
         started: iso(Date.now()),
         token: ss.token,
       }
       c.s.logins.set(ss.name, login)
       ss.login_running = true
-      setTimeout(() => {
+      c.s.loginTimers.set(ss.name, setTimeout(() => {
         const exp = Date.now() + 8 * 3600_000
         ss.token = { session: ss.name, signed_in: true, expires_at: iso(exp) }
         ss.login_running = false
-        Object.assign(login, { running: false, token: ss.token, output: login.output + "Successfully signed in.\n" })
+        Object.assign(login, { running: false, token: ss.token, ended: iso(Date.now()), output: login.output + "Successfully signed in.\n" })
         for (const p of c.s.aws.status.profiles) {
           if (p.sso_session !== ss.name) continue
           Object.assign(p, { healthy: true, needs_sign_in: false, error: undefined, sign_in_expires: iso(exp), sign_in_expires_in: 8 * 3600, checked_at: iso(Date.now()) })
@@ -1009,7 +1053,7 @@ const routes: Route[] = [
           for (const f of c.s.forwards) if (f.host === p.profile && f.state === "needs-aws-sign-in") Object.assign(f, { state: "connected", since: iso(Date.now()) })
         }
         for (const n of c.s.notifications) if (n.key === `aws:session:${ss.name}`) n.dismissed = true
-      }, 3000)
+      }, wait))
       return json(202, { started: true })
     },
   },

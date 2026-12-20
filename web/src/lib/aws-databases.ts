@@ -12,6 +12,7 @@ import {
   ApiError,
   confirmFirst,
   request,
+  type AWSLogin,
   type AWSProfile,
   type Confirm,
 } from "@/lib/api"
@@ -189,13 +190,9 @@ export type AddForwardResponse = { forward: Forward; warning?: string }
 // The 409 body of a first DELETE /v1/forwards/{id}.
 export type RemoveForwardConfirm = Confirm & { forward: Forward }
 
-export type AWSLogin = {
-  running: boolean
-  output: string
-  error?: string
-  started: string
-  token: { session: string; signed_in: boolean; expires_at?: string }
-}
+// A sign-in's state (GET /v1/aws/sso/{name}/login); kept here too for
+// the pages that import it from this file.
+export type { AWSLogin }
 
 function q(profile: string, refresh: boolean) {
   const p = new URLSearchParams({ profile })

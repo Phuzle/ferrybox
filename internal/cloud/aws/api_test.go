@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -222,5 +223,173 @@ func TestLogout(t *testing.T) {
 	}
 	if code, _ = call("POST", "/v1/aws/sso/nope/logout", nil); code != http.StatusNotFound {
 		t.Errorf("unknown: %d", code)
+	}
+}
+
+// A session the API has just written is there for the next request: the
+// dashboard's add-SSO dialog signs in right after it saves.
+func TestLoginRightAfterAdd(t *testing.T) {
+	p := fakeHome(t)
+	a, _ := fakeAWS(t, p)
+	w := &Watcher{Paths: p, AWSPath: a.Path}
+	call := apiServer(t, w)
+	w.load(fakeHost{}.Logger())
+
+	sess := map[string]any{"name": "lyzr", "start_url": "https://fake.awsapps.com/start", "region": "eu-west-1"}
+	_, out := call("POST", "/v1/aws/sso", map[string]any{"session": sess})
+	if code, out := call("POST", "/v1/aws/sso", map[string]any{"session": sess, "apply": true, "diff": out["diff"]}); code != 200 || out["applied"] != true {
+		t.Fatalf("apply: %d %v", code, out)
+	}
+	if c, _ := w.Config(); c == nil {
+		t.Fatal("no config")
+	} else if _, ok := c.SSOSession("lyzr"); !ok {
+		t.Error("the copy in memory was not read again after the write")
+	}
+	if code, out := call("POST", "/v1/aws/sso/lyzr/login", nil); code != http.StatusAccepted {
+		t.Fatalf("login right after the add: %d %v", code, out)
+	}
+	waitLogin(t, call, "lyzr") // the fake knows only corp: it fails, which is fine here
+}
+
+// An edit made outside ferrybox a moment ago (before the next poll) is
+// seen by the routes that look a session up by name.
+func TestLoginAfterOutsideEdit(t *testing.T) {
+	p := fakeHome(t)
+	a, _ := fakeAWS(t, p)
+	w := &Watcher{Paths: p, AWSPath: a.Path}
+	call := apiServer(t, w)
+	w.load(fakeHost{}.Logger())
+
+	f, err := os.OpenFile(p.ConfigPath(), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString("\n[sso-session other]\nsso_start_url = https://other.awsapps.com/start\nsso_region = eu-west-1\n")
+	f.Close()
+
+	if code, out := call("POST", "/v1/aws/sso/other/logout", nil); code != 200 {
+		t.Errorf("logout after an outside edit: %d %v", code, out)
+	}
+	if code, out := call("POST", "/v1/aws/sso/other/login", nil); code != http.StatusAccepted {
+		t.Fatalf("login after an outside edit: %d %v", code, out)
+	}
+	waitLogin(t, call, "other")
+	code, out := call("GET", "/v1/aws/sso", nil)
+	names := []string{}
+	for _, s := range out["sessions"].([]any) {
+		names = append(names, s.(map[string]any)["name"].(string))
+	}
+	if code != 200 || !strings.Contains(strings.Join(names, " "), "other") {
+		t.Errorf("sessions after an outside edit: %d %v", code, names)
+	}
+}
+
+// waitLogin waits for session's sign-in to end and returns its state.
+func waitLogin(t *testing.T, call func(string, string, any) (int, map[string]any), session string) map[string]any {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		_, out := call("GET", "/v1/aws/sso/"+session+"/login", nil)
+		if out["running"] == false {
+			return out
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("sign-in of %s never ended: %v", session, out)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// A running sign-in is listed (in /logins and on its session), survives
+// as long as the daemon does, and can be cancelled: aws and its child are
+// killed, and the sign-in ends with "sign-in cancelled", which stays.
+func TestLoginListAndCancel(t *testing.T) {
+	p := fakeHome(t)
+	a, _ := fakeAWS(t, p)
+	pids := filepath.Join(t.TempDir(), "pids")
+	t.Setenv("FAKE_LOGIN_HANG", pids)
+	w := &Watcher{Paths: p, AWSPath: a.Path}
+	call := apiServer(t, w)
+	w.load(fakeHost{}.Logger())
+
+	if code, out := call("GET", "/v1/aws/sso/logins", nil); code != 200 || len(out["logins"].([]any)) != 0 {
+		t.Errorf("no logins yet: %d %v", code, out)
+	}
+	if code, _ := call("POST", "/v1/aws/sso/corp/login/cancel", nil); code != http.StatusNotFound {
+		t.Errorf("cancel before any sign-in: %d", code)
+	}
+	if code, _ := call("POST", "/v1/aws/sso/corp/login", nil); code != http.StatusAccepted {
+		t.Fatalf("login: %d", code)
+	}
+	// Wait for aws to be waiting (it wrote its pids and its code).
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		_, out := call("GET", "/v1/aws/sso/corp/login", nil)
+		if b, _ := os.ReadFile(pids); len(strings.Fields(string(b))) == 2 && strings.Contains(out["output"].(string), "WXYZ-WXYZ") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("aws never started: %v", out)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if code, _ := call("POST", "/v1/aws/sso/corp/login", nil); code != http.StatusConflict {
+		t.Errorf("a second sign-in: %d", code)
+	}
+	code, out := call("GET", "/v1/aws/sso/logins", nil)
+	logins, _ := out["logins"].([]any)
+	if code != 200 || len(logins) != 1 {
+		t.Fatalf("logins: %d %v", code, out)
+	}
+	if l := logins[0].(map[string]any); l["session"] != "corp" || l["running"] != true || l["output"] != nil {
+		t.Errorf("listed login: %v", l)
+	}
+	_, out = call("GET", "/v1/aws/sso", nil)
+	s := out["sessions"].([]any)[0].(map[string]any)
+	if s["login_running"] != true || s["login"].(map[string]any)["running"] != true {
+		t.Errorf("session while signing in: %v", s)
+	}
+
+	start := time.Now()
+	code, out = call("POST", "/v1/aws/sso/corp/login/cancel", nil)
+	if code != 200 || out["cancelled"] != true {
+		t.Fatalf("cancel: %d %v", code, out)
+	}
+	if l := out["login"].(map[string]any); l["running"] != false || l["cancelled"] != true || l["error"] != "sign-in cancelled" || l["ended"] == nil {
+		t.Errorf("cancelled login: %v", l)
+	}
+	if took := time.Since(start); took > 4*time.Second {
+		t.Errorf("cancel took %v", took)
+	}
+	data, _ := os.ReadFile(pids)
+	for _, f := range strings.Fields(string(data)) {
+		pid, _ := strconv.Atoi(f)
+		if !processGone(pid, 3*time.Second) {
+			t.Errorf("pid %d (of %s) still running after cancel", pid, data)
+		}
+	}
+
+	if code, out = call("POST", "/v1/aws/sso/corp/login/cancel", nil); code != http.StatusConflict {
+		t.Errorf("cancel again: %d %v", code, out)
+	}
+	_, out = call("GET", "/v1/aws/sso", nil)
+	s = out["sessions"].([]any)[0].(map[string]any)
+	if s["login_running"] != false || s["login"].(map[string]any)["error"] != "sign-in cancelled" {
+		t.Errorf("session after cancel: %v", s)
+	}
+	if _, out = call("GET", "/v1/aws/sso/corp/login", nil); out["error"] != "sign-in cancelled" {
+		t.Errorf("login state after cancel: %v", out)
+	}
+	if ls := w.Logins(); len(ls) != 1 || ls[0].Running || !ls[0].Cancelled {
+		t.Errorf("Logins(): %+v", ls)
+	}
+
+	// A new sign-in replaces the cancelled one.
+	os.Unsetenv("FAKE_LOGIN_HANG")
+	if code, _ := call("POST", "/v1/aws/sso/corp/login", nil); code != http.StatusAccepted {
+		t.Fatalf("login again: %d", code)
+	}
+	if out := waitLogin(t, call, "corp"); out["error"] != nil || out["cancelled"] != nil {
+		t.Errorf("second sign-in: %v", out)
 	}
 }

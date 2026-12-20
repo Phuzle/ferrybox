@@ -37,11 +37,14 @@ func (c *Config) JSON(p Profile, settings bool) ProfileJSON {
 	return v
 }
 
-// SessionJSON is an SSO session with its sign-in state.
+// SessionJSON is an SSO session with its sign-in state. Login is the
+// last sign-in the daemon ran for it (running, or how it ended), so the
+// dashboard finds it again after a reload.
 type SessionJSON struct {
 	SSOSession
 	Token        TokenStatus `json:"token"`
 	LoginRunning bool        `json:"login_running"`
+	Login        *LoginJSON  `json:"login,omitempty"`
 }
 
 // EditResult answers a request to change a file: the Diff, and once
@@ -53,13 +56,21 @@ type EditResult struct {
 	Backup  string `json:"backup,omitempty"`
 }
 
-// loginState is one `aws sso login` the daemon runs.
+// loginState is one `aws sso login` the daemon runs (logins.go has the
+// list and cancel). It stays in Watcher.logins after it ends, so its
+// error shows, until the next sign-in of that session replaces it.
 type loginState struct {
-	Running bool        `json:"running"`
-	Output  string      `json:"output"`
-	Error   string      `json:"error,omitempty"`
-	Started time.Time   `json:"started"`
-	Token   TokenStatus `json:"token"`
+	Session   string      `json:"session"`
+	Running   bool        `json:"running"`
+	Output    string      `json:"output"`
+	Error     string      `json:"error,omitempty"`
+	Started   time.Time   `json:"started"`
+	Ended     time.Time   `json:"ended,omitzero"`
+	Cancelled bool        `json:"cancelled,omitempty"`
+	Token     TokenStatus `json:"token"`
+
+	cancel context.CancelFunc // stops aws (its process group); nil once ended
+	done   chan struct{}      // closed when it ended
 }
 
 // maxLoginOutput caps what is kept of aws sso login's output.
@@ -93,6 +104,8 @@ func (w *Watcher) Routes() []api.Route {
 		{Pattern: "POST /v1/aws/sso", Handler: http.HandlerFunc(w.handleAddSession)},
 		{Pattern: "POST /v1/aws/sso/{name}/login", Handler: http.HandlerFunc(w.handleLogin)},
 		{Pattern: "GET /v1/aws/sso/{name}/login", Handler: http.HandlerFunc(w.handleLoginState)},
+		{Pattern: "POST /v1/aws/sso/{name}/login/cancel", Handler: http.HandlerFunc(w.handleCancelLogin)},
+		{Pattern: "GET /v1/aws/sso/logins", Handler: http.HandlerFunc(w.handleLogins)},
 		{Pattern: "POST /v1/aws/sso/{name}/logout", Handler: http.HandlerFunc(w.handleLogout)},
 		{Pattern: "GET /v1/aws/sso/{name}/accounts", Handler: http.HandlerFunc(w.handleAccounts)},
 		{Pattern: "POST /v1/aws/profiles", Handler: http.HandlerFunc(w.handleAddProfiles)},
@@ -111,9 +124,16 @@ func apiErr(rw http.ResponseWriter, code int, err error) {
 	api.WriteJSON(rw, code, map[string]string{"error": err.Error()})
 }
 
-// current is the config as last read, or a 503.
+// current is the config as last read, or a 503 before the first read. A
+// file changed since (two stats to know) is read again first, so an answer
+// never trails an edit by a poll interval.
 func (w *Watcher) current(rw http.ResponseWriter) (*Config, bool) {
 	c, err := w.Config()
+	if c != nil && c.Changed() {
+		if fresh, _ := w.reload(); fresh != nil {
+			c = fresh
+		}
+	}
 	if c == nil {
 		if err == nil {
 			err = errors.New("not read yet")
@@ -122,6 +142,25 @@ func (w *Watcher) current(rw http.ResponseWriter) (*Config, bool) {
 		return nil, false
 	}
 	return c, true
+}
+
+// session finds SSO session name, reading the files again when the copy
+// in memory lacks it (an edit made a moment ago), else a 404.
+func (w *Watcher) session(rw http.ResponseWriter, name string) (*Config, bool) {
+	c, ok := w.current(rw)
+	if !ok {
+		return nil, false
+	}
+	if _, ok := c.SSOSession(name); ok {
+		return c, true
+	}
+	if fresh, err := w.reload(); err == nil && fresh != nil {
+		if _, ok := fresh.SSOSession(name); ok {
+			return fresh, true
+		}
+	}
+	apiErr(rw, http.StatusNotFound, fmt.Errorf("no sso-session %q", name))
+	return nil, false
 }
 
 func (w *Watcher) handleProfiles(rw http.ResponseWriter, r *http.Request) {
@@ -149,10 +188,13 @@ func (w *Watcher) handleSessions(rw http.ResponseWriter, r *http.Request) {
 	for _, s := range c.SSOSessions() {
 		st, _ := w.Paths.Token(s.Name, now)
 		w.mu.Lock()
-		l := w.logins[s.Name]
-		running := l != nil && l.Running
+		var login *LoginJSON
+		if l := w.logins[s.Name]; l != nil {
+			v := l.summary()
+			login = &v
+		}
 		w.mu.Unlock()
-		out = append(out, SessionJSON{SSOSession: s, Token: st, LoginRunning: running})
+		out = append(out, SessionJSON{SSOSession: s, Token: st, LoginRunning: login != nil && login.Running, Login: login})
 	}
 	api.WriteJSON(rw, http.StatusOK, map[string]any{"sessions": out})
 }
@@ -201,6 +243,9 @@ func (w *Watcher) edit(rw http.ResponseWriter, req editRequest, change func(*Con
 		return
 	}
 	res.Applied, res.Backup = true, backup
+	// The next request (the dashboard signs in to the session it just
+	// added) must see the change, not the copy from before it.
+	w.reload()
 	api.WriteJSON(rw, http.StatusOK, res)
 }
 
@@ -268,12 +313,7 @@ func (w *Watcher) cli() *CLI {
 
 func (w *Watcher) handleLogin(rw http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	c, ok := w.current(rw)
-	if !ok {
-		return
-	}
-	if _, ok := c.SSOSession(name); !ok {
-		apiErr(rw, http.StatusNotFound, fmt.Errorf("no sso-session %q", name))
+	if _, ok := w.session(rw, name); !ok {
 		return
 	}
 	w.mu.Lock()
@@ -285,20 +325,26 @@ func (w *Watcher) handleLogin(rw http.ResponseWriter, r *http.Request) {
 	if w.logins == nil {
 		w.logins = map[string]*loginState{}
 	}
-	l := &loginState{Running: true, Started: time.Now()}
-	w.logins[name] = l
 	base := w.ctx
-	w.mu.Unlock()
 	if base == nil {
 		base = context.Background()
 	}
+	ctx, cancel := context.WithTimeout(base, loginTimeout)
+	l := &loginState{Session: name, Running: true, Started: time.Now(), cancel: cancel, done: make(chan struct{})}
+	w.logins[name] = l
+	w.mu.Unlock()
 	go func() {
-		ctx, cancel := context.WithTimeout(base, loginTimeout)
+		defer close(l.done)
 		defer cancel()
-		st, err := w.cli().Login(ctx, name, capWriter{&w.mu, l})
+		st, err := w.cli().login(ctx, name, capWriter{&w.mu, l}, true)
 		w.mu.Lock()
-		l.Running, l.Token = false, st
-		if err != nil {
+		l.Running, l.Token, l.Ended, l.cancel = false, st, time.Now(), nil
+		switch {
+		case l.Cancelled:
+			l.Error = "sign-in cancelled"
+		case err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded):
+			l.Error = fmt.Sprintf("the sign-in was not approved within %s", loginTimeout)
+		case err != nil:
 			l.Error = err.Error()
 		}
 		w.mu.Unlock()
@@ -314,12 +360,8 @@ func (w *Watcher) handleLogin(rw http.ResponseWriter, r *http.Request) {
 // is running is left to finish first (409).
 func (w *Watcher) handleLogout(rw http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	c, ok := w.current(rw)
+	c, ok := w.session(rw, name)
 	if !ok {
-		return
-	}
-	if _, ok := c.SSOSession(name); !ok {
-		apiErr(rw, http.StatusNotFound, fmt.Errorf("no sso-session %q", name))
 		return
 	}
 	w.mu.Lock()
