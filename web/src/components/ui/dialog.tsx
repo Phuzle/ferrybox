@@ -7,6 +7,12 @@ import { Dialog as DialogPrimitive } from "radix-ui"
 import { Button } from "@/components/ui/button"
 import { XIcon } from "lucide-react"
 
+// Dashboard convention 4 (dialogs, not sheets): create, edit and confirm
+// use this centred Dialog, `sm:max-w-lg` on DialogContent by default (wider
+// only when a table inside needs it); confirmations of something that
+// cannot be undone use AlertDialog. Detail views are pages
+// (/aws/databases/:id), never a Sheet; Sheet is left for the bell's
+// notification list and the phone's sidebar.
 function Dialog({
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Root>) {

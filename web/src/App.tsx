@@ -1,17 +1,22 @@
 import * as React from "react"
-import { RefreshCwIcon, UnplugIcon } from "lucide-react"
+import {
+  BellIcon,
+  LockIcon,
+  MoonIcon,
+  PanelLeftIcon,
+  RefreshCwIcon,
+  SunIcon,
+  UnplugIcon,
+} from "lucide-react"
 
 import { toast } from "sonner"
 
 import { AppSidebar } from "@/components/app-sidebar"
+import { CommandBox, useCommandShortcut } from "@/components/command-box"
+import { CommandHint, InFlight, refreshPage, RefreshButton } from "@/components/header-actions"
 import { NotificationBell, notificationTitle } from "@/components/notification-bell"
-import {
-  Breadcrumb,
-  BreadcrumbItem,
-  BreadcrumbList,
-  BreadcrumbPage,
-  BreadcrumbSeparator,
-} from "@/components/ui/breadcrumb"
+import { Breadcrumbs, crumbsFor } from "@/components/page-breadcrumbs"
+import { useTheme } from "@/components/theme-provider"
 import { Button } from "@/components/ui/button"
 import {
   Empty,
@@ -26,17 +31,22 @@ import {
   SidebarInset,
   SidebarProvider,
   SidebarTrigger,
+  useSidebar,
 } from "@/components/ui/sidebar"
 import { Toaster } from "@/components/ui/sonner"
 import { Spinner } from "@/components/ui/spinner"
-import { api, setSignedOutHandler, type Notification, type SessionInfo } from "@/lib/api"
+import { api, setSignedOutHandler, type AWSStatus, type Notification, type SessionInfo } from "@/lib/api"
+import type { CommandItem } from "@/lib/commands"
 import { keysApi } from "@/lib/keys-api"
 import { appTitle } from "@/lib/namespace"
-import { pageFor } from "@/lib/nav"
+import { routeFor } from "@/lib/nav"
 import { needsFrom } from "@/lib/needs"
 import { NotificationsProvider, useNotifications } from "@/lib/notifications"
-import { navigate, usePath } from "@/lib/router"
+import { queryCache } from "@/lib/query"
+import { invalidationsFor } from "@/lib/query-events"
+import { navigate, usePath, useSearch } from "@/lib/router"
 import { usePoll } from "@/lib/use-poll"
+import { useQuery } from "@/lib/use-query"
 import { HomePage, visible } from "@/pages/home"
 import { HostsPage } from "@/pages/hosts"
 import { KeysPage } from "@/pages/keys"
@@ -45,6 +55,7 @@ import { AWSSessionsPage } from "@/pages/aws-sessions"
 import { PlaceholderPage } from "@/pages/placeholder"
 import { SettingsPage } from "@/pages/settings"
 import { AWSDatabasesPage } from "@/pages/aws-databases"
+import { AWSDatabasePage } from "@/pages/aws-database"
 
 // showToast puts a notification that just arrived on the stream on screen.
 // One toast per notification id: a folded repeat replaces it.
@@ -121,23 +132,30 @@ export function App() {
     <NotificationsProvider onEvent={showToast}>
       <Dashboard
         onSignOut={() => {
-          api
-            .logout()
-            .finally(() =>
-              setSession({ authenticated: false, password_set: true })
-            )
+          api.logout().finally(() => {
+            queryCache.clear()
+            setSession({ authenticated: false, password_set: true })
+          })
         }}
       />
     </NotificationsProvider>
   )
 }
 
+// The sidebar's open state on a wide screen is kept in the stock shadcn
+// cookie (convention 5); the provider writes it, this reads it back.
+function sidebarOpenAtStart() {
+  return !document.cookie.split(";").some((c) => c.trim() === "sidebar_state=false")
+}
+
 function Dashboard({ onSignOut }: { onSignOut: () => void }) {
   const path = usePath()
-  const page = pageFor(path)
+  const search = useSearch()
+  const route = routeFor(path)
+  const page = route?.page
   const status = usePoll(api.status, 30_000)
   const hosts = usePoll(api.hosts, 15_000)
-  const aws = usePoll(api.awsStatus, 60_000)
+  const aws = useQuery<AWSStatus>("/v1/aws/status", { pollMs: 60_000 })
   const prompts = usePoll(keysApi.prompts, 10_000)
   // A sign-in's countdown moves on between polls.
   const [now, setNow] = React.useState(() => Date.now())
@@ -152,25 +170,34 @@ function Dashboard({ onSignOut }: { onSignOut: () => void }) {
   const [bellOpen, setBellOpen] = React.useState(false)
   // A host went down or came back, a sign-in runs out, ssh asks for a
   // password: show it now, not at the next poll.
+  // Data in the query cache is invalidated by the event's kind; pages
+  // still on usePoll are asked again by hand.
   const { last } = useNotifications()
   const refreshHosts = hosts.refresh
-  const refreshAWS = aws.refresh
   const refreshPrompts = prompts.refresh
   React.useEffect(() => {
-    if (last?.kind.startsWith("host.")) refreshHosts()
-    if (last?.kind.startsWith("aws.session.")) refreshAWS()
-    if (last?.kind === "prompt.waiting" || last?.kind.startsWith("key.")) refreshPrompts()
-  }, [last, refreshHosts, refreshAWS, refreshPrompts])
+    if (!last) return
+    queryCache.invalidate(invalidationsFor(last.kind))
+    if (last.kind.startsWith("host.")) refreshHosts()
+    if (last.kind === "prompt.waiting" || last.kind.startsWith("key.")) refreshPrompts()
+  }, [last, refreshHosts, refreshPrompts])
+  const [commandOpen, setCommandOpen] = React.useState(false)
+  useCommandShortcut(() => setCommandOpen((o) => !o))
 
   const badges: Record<string, React.ReactNode> = {}
   if (needs.length > 0) badges["/"] = needs.length
   if (hosts.data) badges["/ssh/hosts"] = visible(hosts.data).length
 
   const title = appTitle(status.data?.namespace)
+  const crumbs = crumbsFor(route, search)
+  const pageTitle = route?.detail
+    ? `${route.detail.title(route.params)} · ${route.page.title}`
+    : page && page.path !== "/"
+      ? page.title
+      : ""
   React.useEffect(() => {
-    document.title =
-      page && page.path !== "/" ? `${page.title} · ${title}` : title
-  }, [page, title])
+    document.title = pageTitle ? `${pageTitle} · ${title}` : title
+  }, [pageTitle, title])
 
   return (
     <>
@@ -182,7 +209,13 @@ function Dashboard({ onSignOut }: { onSignOut: () => void }) {
       position={bellOpen ? "bottom-left" : "bottom-right"}
       mobileOffset={bellOpen ? { bottom: 80 } : undefined}
     />
-    <SidebarProvider>
+    <SidebarProvider defaultOpen={sidebarOpenAtStart()}>
+      <ShellCommandBox
+        open={commandOpen}
+        onOpenChange={setCommandOpen}
+        onOpenNotifications={() => setBellOpen(true)}
+        onSignOut={onSignOut}
+      />
       <AppSidebar
         current={page?.path ?? ""}
         badges={badges}
@@ -191,32 +224,25 @@ function Dashboard({ onSignOut }: { onSignOut: () => void }) {
       />
       <SidebarInset className="min-w-0">
         <header className="flex h-16 shrink-0 items-center gap-2 pr-4">
-          <div className="flex flex-1 items-center gap-2 px-4">
+          <div className="flex min-w-0 flex-1 items-center gap-2 px-4">
             <SidebarTrigger className="-ml-1" />
             <Separator
               orientation="vertical"
               className="mr-2 data-[orientation=vertical]:h-4"
             />
-            <Breadcrumb>
-              <BreadcrumbList>
-                {page?.section && page.section !== page.title && (
-                  <>
-                    <BreadcrumbItem className="hidden md:block">
-                      {page.section}
-                    </BreadcrumbItem>
-                    <BreadcrumbSeparator className="hidden md:block" />
-                  </>
-                )}
-                <BreadcrumbItem>
-                  <BreadcrumbPage>{page?.title ?? "Not found"}</BreadcrumbPage>
-                </BreadcrumbItem>
-              </BreadcrumbList>
-            </Breadcrumb>
+            <Breadcrumbs crumbs={crumbs} />
           </div>
-          <NotificationBell open={bellOpen} onOpenChange={setBellOpen} />
+          <div className="flex items-center gap-1">
+            <CommandHint onOpen={() => setCommandOpen(true)} />
+            <InFlight />
+            <RefreshButton />
+            <NotificationBell open={bellOpen} onOpenChange={setBellOpen} />
+          </div>
         </header>
         <div className="flex flex-1 flex-col gap-4 p-4 pt-0 md:px-8">
-          {!page ? (
+          {route?.detail?.pattern === "/aws/databases/:id" ? (
+            <AWSDatabasePage key={route.params.id} id={route.params.id} />
+          ) : !page || route?.detail ? (
             <Empty className="flex-1">
               <EmptyHeader>
                 <EmptyTitle>Nothing here</EmptyTitle>
@@ -251,6 +277,44 @@ function Dashboard({ onSignOut }: { onSignOut: () => void }) {
     </SidebarProvider>
     </>
   )
+}
+
+// ShellCommandBox is the command box with the shell's own actions; inside
+// the sidebar's provider, which one of them toggles.
+function ShellCommandBox({
+  open,
+  onOpenChange,
+  onOpenNotifications,
+  onSignOut,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  onOpenNotifications: () => void
+  onSignOut: () => void
+}) {
+  const { toggleSidebar } = useSidebar()
+  const { theme, setTheme } = useTheme()
+  const dark =
+    theme === "dark" ||
+    (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches)
+  const actions = React.useMemo<CommandItem[]>(
+    () => [
+      { id: "act:refresh", group: "Actions", label: "Refresh this page", icon: RefreshCwIcon, keywords: ["reload"], run: () => void refreshPage() },
+      { id: "act:notifications", group: "Actions", label: "Open notifications", icon: BellIcon, keywords: ["bell", "alerts"], run: onOpenNotifications },
+      { id: "act:sidebar", group: "Actions", label: "Toggle the sidebar", icon: PanelLeftIcon, keywords: ["collapse", "expand"], run: toggleSidebar },
+      {
+        id: "act:theme",
+        group: "Actions",
+        label: dark ? "Light mode" : "Dark mode",
+        icon: dark ? SunIcon : MoonIcon,
+        keywords: ["theme", "appearance"],
+        run: () => setTheme(dark ? "light" : "dark"),
+      },
+      { id: "act:lock", group: "Actions", label: "Lock dashboard", icon: LockIcon, keywords: ["sign out", "log out"], run: onSignOut },
+    ],
+    [dark, onOpenNotifications, onSignOut, setTheme, toggleSidebar]
+  )
+  return <CommandBox open={open} onOpenChange={onOpenChange} actions={actions} />
 }
 
 export default App

@@ -1101,7 +1101,8 @@ async function handle(req: Request): Promise<Response> {
     res = otherMethod && !(strict && route?.socketOnly) ? new Response("Method Not Allowed\n", { status: 405 }) : notFound()
   } else {
     const failure = s.errors?.[`${req.method} ${url.pathname}`]
-    if (s.delayMs && route.pattern !== "/v1/notifications/stream") await sleep(s.delayMs)
+    const delay = s.routeDelayMs?.[`${route.method} ${route.pattern}`] ?? s.delayMs
+    if (delay && route.pattern !== "/v1/notifications/stream") await sleep(delay)
     if (failure) {
       res = fail(failure.status, failure.error)
     } else {

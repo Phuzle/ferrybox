@@ -52,6 +52,9 @@ export type Fixture = {
   errors?: Record<string, { status: number; error: string }>
   // Every answer waits this long (the "slow" scenario).
   delayMs?: number
+  // Routes that wait longer, by "METHOD pattern" as in mock.ts's routes
+  // ("GET /v1/aws/databases"): the ones that ask AWS.
+  routeDelayMs?: Record<string, number>
   // Confirm tokens are refused once ("unknown, used or expired: ask
   // again"), as when the target changed after the dialog opened.
   staleConfirm?: boolean

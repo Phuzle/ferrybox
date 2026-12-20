@@ -131,6 +131,10 @@ jobs:
         working-directory: web
         run: bun run lint
 
+      - name: tests
+        working-directory: web
+        run: bun run test
+
       - name: build
         working-directory: web
         run: bun run build

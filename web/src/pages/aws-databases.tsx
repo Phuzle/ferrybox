@@ -93,9 +93,17 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import { api, awsSignedOut, type AWSProfile, type HealthState } from "@/lib/api"
+import { copyText, runAction } from "@/lib/actions"
+import {
+  awsSignedOut,
+  type AWSProfile,
+  type AWSStatus,
+  type HealthState,
+} from "@/lib/api"
 import {
   awsDB,
+  awsDBKeys,
+  databasePath,
   readOnlyRole,
   rememberedTunnelProfile,
   rememberTunnelProfile,
@@ -108,12 +116,12 @@ import {
   type ForwardState,
   type RemoveForwardConfirm,
 } from "@/lib/aws-databases"
-import { sentence } from "@/lib/format"
-import { useNotifications } from "@/lib/notifications"
-import { Link } from "@/lib/router"
-import { usePoll } from "@/lib/use-poll"
+import { plural, sentence } from "@/lib/format"
+import { queryCache } from "@/lib/query"
+import { Link, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
+import { useQuery } from "@/lib/use-query"
 
-function errorText(e: unknown) {
+export function errorText(e: unknown) {
   return sentence(e instanceof Error ? e.message : String(e))
 }
 
@@ -124,7 +132,7 @@ const signedOutError = awsSignedOut
 // daemon would not open it (an error, or a daemon older than T-58 without
 // the forwards routes on HTTP), and IAM tokens always (a token never goes
 // to the browser).
-const cli = {
+export const cli = {
   tunnel: (
     profile: string,
     db: string,
@@ -146,7 +154,7 @@ const cli = {
     `fbx aws db token -copy ${profile} ${db}`,
 }
 
-function dbHealth(status: string): HealthState {
+export function dbHealth(status: string): HealthState {
   switch (status) {
     case "available":
       return "up"
@@ -165,7 +173,7 @@ function dbHealth(status: string): HealthState {
   }
 }
 
-const forwardLabel: Record<ForwardState, string> = {
+export const forwardLabel: Record<ForwardState, string> = {
   off: "Off",
   starting: "Starting",
   connected: "Connected",
@@ -177,7 +185,7 @@ const forwardLabel: Record<ForwardState, string> = {
   "not-running": "Daemon not running",
 }
 
-const forwardHealth: Record<ForwardState, HealthState> = {
+export const forwardHealth: Record<ForwardState, HealthState> = {
   off: "unknown",
   starting: "slow",
   connected: "up",
@@ -192,7 +200,7 @@ const forwardHealth: Record<ForwardState, HealthState> = {
 // tunnelFor is the saved SSM forward that reaches d: it may run as
 // another profile than the one the databases are listed with. One run as
 // profile comes first, then one that is on.
-function tunnelFor(
+export function tunnelFor(
   forwards: Forward[] | undefined,
   profile: string,
   d: AWSDatabase
@@ -205,25 +213,18 @@ function tunnelFor(
   )
 }
 
-function useCopy() {
-  const [copied, setCopied] = React.useState<string>()
-  const copy = (key: string, text: string) => {
-    navigator.clipboard.writeText(text).then(
-      () => {
-        setCopied(key)
-        window.setTimeout(
-          () => setCopied((c) => (c === key ? undefined : c)),
-          1500
-        )
-      },
-      () => toast.error("Could not copy to the clipboard")
-    )
-  }
-  return { copied, copy }
-}
-
-function CopyButton({ text, label }: { text: string; label: string }) {
-  const { copied, copy } = useCopy()
+// CopyButton copies with a toast (convention 8) and a tick.
+export function CopyButton({
+  text,
+  label,
+  what,
+}: {
+  text: string
+  label: string
+  // what is copied, for the toast ("the endpoint")
+  what: string
+}) {
+  const [copied, setCopied] = React.useState(false)
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -231,7 +232,12 @@ function CopyButton({ text, label }: { text: string; label: string }) {
           variant="ghost"
           size="icon-xs"
           aria-label={label}
-          onClick={() => copy(text, text)}
+          onClick={async () => {
+            const r = await copyText(text, what)
+            if (!r.ok) return
+            setCopied(true)
+            window.setTimeout(() => setCopied(false), 1500)
+          }}
         >
           {copied ? <CheckIcon /> : <CopyIcon />}
         </Button>
@@ -245,23 +251,71 @@ function pickDefault(profiles: AWSProfile[]) {
   return (profiles.find((p) => p.default) ?? profiles[0])?.profile
 }
 
-type Load = { data?: AWSDatabases; error?: unknown; loading: boolean }
+export type Load = { data?: AWSDatabases; error?: unknown; loading: boolean }
 
-export function AWSDatabasesPage() {
-  const status = usePoll(api.awsStatus, 15_000)
-  const forwards = usePoll(awsDB.forwards, 5_000)
+// useAWSDatabases is what the Databases list and a database's page read
+// from the query cache: the AWS profiles (shared with the shell), the
+// profile in the address (?profile=, else the default), its databases
+// and the saved forwards. Cached answers show at once; the daemon caches
+// the list for a minute, so it is asked again at that pace.
+export function useAWSDatabases() {
+  const status = useQuery<AWSStatus>(awsDBKeys.status, { pollMs: 15_000 })
+  const forwards = useQuery<{ forwards: Forward[] }>(awsDBKeys.forwards, {
+    pollMs: 5_000,
+  })
   const profiles = React.useMemo(
     () => status.data?.profiles ?? [],
     [status.data]
   )
-  const [chosen, setChosen] = React.useState<string>()
+  const chosen = useSearchParam("profile")
   const profileName =
     chosen && profiles.some((p) => p.profile === chosen)
       ? chosen
       : pickDefault(profiles)
   const profile = profiles.find((p) => p.profile === profileName)
+  const list = useQuery<AWSDatabases>(
+    profileName ? awsDBKeys.list(profileName) : null,
+    {
+      pollMs: 60_000,
+      fetcher: () => awsDB.list(profileName!),
+      // Refresh asks AWS, not the daemon's one-minute cache.
+      refresher: () => awsDB.list(profileName!, true),
+    }
+  )
+  const dbs: Load = {
+    data: list.data,
+    error: list.error,
+    loading: list.loading || list.fetching,
+  }
+  return { status, forwards, profiles, profileName, profile, dbs }
+}
 
-  const [tick, setTick] = React.useState({ n: 0, refresh: false })
+// askAWSAgain refreshes a profile's list (skipping the daemon's cache) and
+// the forwards, with a toast.
+export function askAWSAgain(profile: string) {
+  return runAction(
+    () =>
+      Promise.all([
+        queryCache.refresh(awsDBKeys.list(profile)),
+        queryCache.refresh(awsDBKeys.forwards),
+      ]),
+    {
+      success: ([l]) => ({
+        title: `Asked AWS about ${profile}`,
+        description: plural(
+          (l as AWSDatabases).databases.length,
+          "database"
+        ),
+      }),
+      error: `Could not list the databases of ${profile}`,
+    }
+  )
+}
+
+export function AWSDatabasesPage() {
+  const { status, forwards, profiles, profileName, profile, dbs } =
+    useAWSDatabases()
+
   const [signIn, setSignIn] = React.useState<string>()
   const [tunnel, setTunnel] = React.useState<AWSDatabase>()
   // runAs: change the profile an existing tunnel runs as (one AWS refused).
@@ -274,68 +328,13 @@ export function AWSDatabasesPage() {
     command: string
   }>()
 
-  // The last answer for a profile; a new question (key) is loading until
-  // its answer arrives, and an error keeps the profile's last list.
-  const key = `${profileName}#${tick.n}`
-  const [answer, setAnswer] = React.useState<{
-    key: string
-    profile: string
-    data?: AWSDatabases
-    error?: unknown
-  }>()
-  React.useEffect(() => {
-    if (!profileName) return
-    let stop = false
-    awsDB.list(profileName, tick.refresh).then(
-      (data) => !stop && setAnswer({ key, profile: profileName, data }),
-      (error: unknown) =>
-        !stop &&
-        setAnswer((a) => ({
-          key,
-          profile: profileName,
-          data: a?.profile === profileName ? a.data : undefined,
-          error,
-        }))
-    )
-    return () => {
-      stop = true
-    }
-  }, [key, profileName, tick.refresh])
-  const mine = answer?.profile === profileName ? answer : undefined
-  const dbs: Load = {
-    data: mine?.data,
-    error: mine?.error,
-    loading: answer?.key !== key,
-  }
-
-  // The daemon caches the list for a minute: ask again at that pace.
-  React.useEffect(() => {
-    const id = window.setInterval(() => {
-      if (document.visibilityState === "visible")
-        setTick((t) => ({ n: t.n + 1, refresh: false }))
-    }, 60_000)
-    return () => window.clearInterval(id)
-  }, [])
-
-  const reload = (refresh: boolean) => setTick((t) => ({ n: t.n + 1, refresh }))
-
-  // An AWS sign-in or a tunnel changing: show it now.
-  const { last } = useNotifications()
-  const refreshStatus = status.refresh
-  const refreshForwards = forwards.refresh
-  React.useEffect(() => {
-    if (last?.kind.startsWith("aws.")) refreshStatus()
-    if (last?.kind.startsWith("forward.")) refreshForwards()
-  }, [last, refreshStatus, refreshForwards])
-
   const forwardsMissing = routeMissing(forwards.error)
   const signedOut = !!profile?.needs_sign_in || signedOutError(dbs.error)
 
   const afterSignIn = () => {
     setSignIn(undefined)
-    status.refresh()
-    forwards.refresh()
-    reload(true)
+    queryCache.invalidate([awsDBKeys.status, awsDBKeys.forwards])
+    if (profileName) void queryCache.refresh(awsDBKeys.list(profileName)).catch(() => {})
   }
 
   // The browser never receives an IAM token: the CLI makes it and copies
@@ -348,7 +347,7 @@ export function AWSDatabasesPage() {
     })
   }
 
-  if (status.loading && !status.data) {
+  if (status.loading) {
     return <Skeleton className="h-64 w-full" />
   }
   if (status.error && !status.data) {
@@ -396,7 +395,8 @@ export function AWSDatabasesPage() {
           <ProfilePicker
             profiles={profiles}
             value={profileName}
-            onChange={setChosen}
+            // In the address, so a link (or Back) shows the same profile.
+            onChange={(p) => setSearchParams({ profile: p })}
           />
           <Tooltip>
             <TooltipTrigger asChild>
@@ -405,10 +405,7 @@ export function AWSDatabasesPage() {
                 size="icon"
                 aria-label="Ask AWS again"
                 disabled={dbs.loading}
-                onClick={() => {
-                  reload(true)
-                  forwards.refresh()
-                }}
+                onClick={() => askAWSAgain(profileName)}
               >
                 {dbs.loading ? <Spinner /> : <RefreshCwIcon />}
               </Button>
@@ -462,7 +459,6 @@ export function AWSDatabasesPage() {
             onSignIn={() =>
               profile?.sso_session && setSignIn(profile.sso_session)
             }
-            onForwardChanged={forwards.refresh}
           />
         </>
       )}
@@ -481,10 +477,7 @@ export function AWSDatabasesPage() {
           db={tunnel}
           taken={(forwards.data?.forwards ?? []).map((f) => f.bindPort)}
           onClose={() => setTunnel(undefined)}
-          onOpened={() => {
-            setTunnel(undefined)
-            forwards.refresh()
-          }}
+          onOpened={() => setTunnel(undefined)}
         />
       )}
       {runAs && (
@@ -494,10 +487,7 @@ export function AWSDatabasesPage() {
           db={runAs.db}
           f={runAs.f}
           onClose={() => setRunAs(undefined)}
-          onDone={() => {
-            setRunAs(undefined)
-            forwards.refresh()
-          }}
+          onDone={() => setRunAs(undefined)}
         />
       )}
       {cliHint && (
@@ -548,7 +538,7 @@ function ProfilePicker({
   )
 }
 
-function SignedOut({
+export function SignedOut({
   profile,
   session,
   detail,
@@ -596,7 +586,6 @@ function DatabasesCard({
   onRunAs,
   onCopyToken,
   onSignIn,
-  onForwardChanged,
 }: {
   profile: string
   load: Load
@@ -606,7 +595,6 @@ function DatabasesCard({
   onRunAs: (f: Forward, d: AWSDatabase) => void
   onCopyToken: (d: AWSDatabase) => void
   onSignIn: () => void
-  onForwardChanged: () => void
 }) {
   const [search, setSearch] = React.useState("")
   const [kind, setKind] = React.useState<KindFilter>("all")
@@ -717,7 +705,6 @@ function DatabasesCard({
                   onRunAs={(f) => onRunAs(f, d)}
                   onCopyToken={() => onCopyToken(d)}
                   onSignIn={onSignIn}
-                  onForwardChanged={onForwardChanged}
                 />
               ))}
             </TableBody>
@@ -737,7 +724,6 @@ function DatabaseRow({
   onRunAs,
   onCopyToken,
   onSignIn,
-  onForwardChanged,
 }: {
   profile: string
   d: AWSDatabase
@@ -747,8 +733,8 @@ function DatabaseRow({
   onRunAs: (f: Forward) => void
   onCopyToken: () => void
   onSignIn: () => void
-  onForwardChanged: () => void
 }) {
+  const href = databasePath(profile, d)
   const endpoint = d.host ? `${d.host}:${d.port}` : ""
   // The tunnel and token actions sit in their own columns, and below lg
   // (a phone, or a tablet with the sidebar open) under the database's name.
@@ -760,7 +746,6 @@ function DatabaseRow({
           listing={profile}
           onSignIn={onSignIn}
           onRunAs={() => onRunAs(forward)}
-          onChanged={onForwardChanged}
         />
       ) : (
         <Tooltip>
@@ -825,11 +810,18 @@ function DatabaseRow({
       </TooltipContent>
     </Tooltip>
   )
+  // The whole row opens the database's page (convention 2); the name is
+  // a real link for the keyboard and middle-click.
   return (
-    <TableRow>
+    <TableRow {...rowLink(href)}>
       <TableCell>
         <div className="flex items-center gap-2">
-          <span className="font-medium">{d.id}</span>
+          <Link
+            href={href}
+            className="font-medium underline-offset-4 hover:underline"
+          >
+            {d.id}
+          </Link>
           <Badge variant="outline">
             {d.kind === "cluster" ? "cluster" : "instance"}
           </Badge>
@@ -863,7 +855,11 @@ function DatabaseRow({
             >
               {endpoint}
             </span>
-            <CopyButton text={endpoint} label="Copy the endpoint" />
+            <CopyButton
+              text={endpoint}
+              label="Copy the endpoint"
+              what="the endpoint"
+            />
           </div>
         )}
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 lg:hidden">
@@ -883,7 +879,11 @@ function DatabaseRow({
             <span className="truncate font-mono text-xs" title={endpoint}>
               {endpoint}
             </span>
-            <CopyButton text={endpoint} label="Copy the endpoint" />
+            <CopyButton
+              text={endpoint}
+              label="Copy the endpoint"
+              what="the endpoint"
+            />
           </div>
         ) : (
           <span className="text-muted-foreground">none yet</span>
@@ -909,56 +909,48 @@ function DatabaseRow({
   )
 }
 
-function TunnelCell({
+export function TunnelCell({
   f,
   listing,
   onSignIn,
   onRunAs,
-  onChanged,
 }: {
   f: Forward
   listing: string
   onSignIn: () => void
   onRunAs: () => void
-  onChanged: () => void
 }) {
   const [busy, setBusy] = React.useState(false)
   const [confirm, setConfirm] = React.useState<RemoveForwardConfirm>()
   const local = `localhost:${f.bindPort}`
   // askRemove gets the daemon's confirm token; the dialog sends it back.
+  // (An older daemon removes it at once.)
   const askRemove = async () => {
     setBusy(true)
-    try {
-      const r = await awsDB.removeForward(f.id)
-      if ("done" in r) onChanged()
-      else setConfirm(r.confirm)
-    } catch (e) {
-      toast.error("Could not remove the tunnel", { description: errorText(e) })
-    } finally {
-      setBusy(false)
-    }
+    const r = await runAction(() => awsDB.removeForward(f.id), {
+      // Only an older daemon removes it at once; otherwise a confirm opens.
+      success: (r) => ("done" in r ? `Tunnel on ${local} removed` : undefined),
+      error: "Could not remove the tunnel",
+      invalidate: awsDBKeys.forwards,
+    })
+    setBusy(false)
+    if (r.ok && "confirm" in r.value) setConfirm(r.value.confirm)
   }
   const remove = async (token: string) => {
-    try {
-      await awsDB.confirmRemoveForward(f.id, token)
-      toast.success(`Tunnel on ${local} removed`)
-      onChanged()
-    } catch (e) {
-      toast.error("Could not remove the tunnel", { description: errorText(e) })
-    }
+    await runAction(() => awsDB.confirmRemoveForward(f.id, token), {
+      success: `Tunnel on ${local} removed`,
+      error: "Could not remove the tunnel",
+      invalidate: awsDBKeys.forwards,
+    })
   }
   const flip = async (on: boolean) => {
     setBusy(true)
-    try {
-      await awsDB.switchForward(f.id, on)
-      onChanged()
-    } catch (e) {
-      toast.error(`Could not switch the tunnel ${on ? "on" : "off"}`, {
-        description: errorText(e),
-      })
-    } finally {
-      setBusy(false)
-    }
+    await runAction(() => awsDB.switchForward(f.id, on), {
+      success: on ? `Tunnel on ${local} switched on` : `Tunnel on ${local} switched off`,
+      error: `Could not switch the tunnel ${on ? "on" : "off"}`,
+      invalidate: awsDBKeys.forwards,
+    })
+    setBusy(false)
   }
   const detail = f.lastError
     ? sentence(f.lastError)
@@ -985,7 +977,11 @@ function TunnelCell({
       <div className="flex flex-col">
         <div className="flex items-center gap-1">
           <span className="font-mono text-xs">{local}</span>
-          <CopyButton text={local} label="Copy the local address" />
+          <CopyButton
+            text={local}
+            label="Copy the local address"
+            what="the local address"
+          />
         </div>
         <Tooltip>
           <TooltipTrigger asChild>
@@ -1166,28 +1162,35 @@ function OpenTunnelDialog({
     setSaving(true)
     setError(undefined)
     setFallback(undefined)
-    try {
-      const r = await awsDB.openTunnel(
-        runAs,
-        picked,
-        `${portNum}:${db.host}:${db.port}`,
-        region
-      )
-      rememberTunnelProfile(profile, db.id, runAs)
-      toast.success(`Tunnel to ${db.id} saved`, {
-        description: `localhost:${portNum} through ${picked}, as ${runAs}`,
-      })
-      if (r.warning) toast.warning(sentence(r.warning))
-      onOpened()
-    } catch (e) {
-      const command = cli.tunnel(profile, db.id, picked, portNum, runAs)
-      if (routeMissing(e)) setCommand(command)
-      else {
-        setError(errorText(e))
-        setFallback(command)
+    const r = await runAction(
+      () =>
+        awsDB.openTunnel(
+          runAs,
+          picked,
+          `${portNum}:${db.host}:${db.port}`,
+          region
+        ),
+      {
+        success: {
+          title: `Tunnel to ${db.id} saved`,
+          description: `localhost:${portNum} through ${picked}, as ${runAs}`,
+        },
+        error: `Could not open the tunnel to ${db.id}`,
+        invalidate: awsDBKeys.forwards,
       }
-    } finally {
-      setSaving(false)
+    )
+    setSaving(false)
+    if (r.ok) {
+      rememberTunnelProfile(profile, db.id, runAs)
+      if (r.value.warning) toast.warning(sentence(r.value.warning))
+      onOpened()
+      return
+    }
+    const command = cli.tunnel(profile, db.id, picked, portNum, runAs)
+    if (routeMissing(r.error)) setCommand(command)
+    else {
+      setError(errorText(r.error))
+      setFallback(command)
     }
   }
 
@@ -1478,21 +1481,24 @@ function TunnelProfileDialog({
   const save = async () => {
     setBusy(true)
     setError(undefined)
-    try {
-      if (same) await awsDB.switchForward(f.id, true)
-      else await awsDB.setForwardProfile(f.id, value)
-      rememberTunnelProfile(listing, db.id, value)
-      toast.success(
+    const r = await runAction(
+      () =>
         same
+          ? awsDB.switchForward(f.id, true)
+          : awsDB.setForwardProfile(f.id, value),
+      {
+        success: same
           ? `Trying the tunnel on ${local} again`
-          : `Tunnel on ${local} now runs as ${value}`
-      )
+          : `Tunnel on ${local} now runs as ${value}`,
+        error: "Could not change the tunnel",
+        invalidate: awsDBKeys.forwards,
+      }
+    )
+    setBusy(false)
+    if (r.ok) {
+      rememberTunnelProfile(listing, db.id, value)
       onDone()
-    } catch (e) {
-      setError(errorText(e))
-    } finally {
-      setBusy(false)
-    }
+    } else setError(errorText(r.error))
   }
   return (
     <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
@@ -1560,7 +1566,7 @@ function CLIHint({
       {note && <p className="text-sm text-muted-foreground">{note}</p>}
       <div className="flex items-center gap-2 rounded-md border bg-muted/50 p-2">
         <code className="flex-1 font-mono text-xs break-all">{command}</code>
-        <CopyButton text={command} label="Copy the command" />
+        <CopyButton text={command} label="Copy the command" what="the command" />
       </div>
     </div>
   )
@@ -1577,7 +1583,7 @@ function CLIHintDialog({
 }) {
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>

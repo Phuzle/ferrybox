@@ -6,13 +6,18 @@
 // here: the browser never receives one; the screen shows
 // `fbx aws db token` instead.
 
+import { CloudIcon, DatabaseIcon } from "lucide-react"
+
 import {
   ApiError,
   confirmFirst,
   request,
   type AWSProfile,
+  type AWSStatus,
   type Confirm,
 } from "@/lib/api"
+import { registerCommandProvider } from "@/lib/commands"
+import { buildPath, withSearch } from "@/lib/paths"
 
 export type AWSDatabase = {
   id: string
@@ -120,9 +125,21 @@ function q(profile: string, refresh: boolean) {
 
 const enc = encodeURIComponent
 
+// The query cache's keys for these routes (lib/query: a key is the API
+// path a plain GET uses).
+export const awsDBKeys = {
+  status: "/v1/aws/status",
+  // every profile's list, for invalidation and the command box
+  lists: "/v1/aws/databases?",
+  list: (profile: string) => `/v1/aws/databases?${q(profile, false)}`,
+  forwards: "/v1/forwards",
+}
+
 export const awsDB = {
+  // list without refresh GETs awsDBKeys.list(profile); with it, the daemon
+  // asks AWS again instead of answering from its one-minute cache.
   list: (profile: string, refresh = false) =>
-    request<AWSDatabases>("GET", `/v1/aws/databases?${q(profile, refresh)}`),
+    request<AWSDatabases>("GET", refresh ? `/v1/aws/databases?${q(profile, true)}` : awsDBKeys.list(profile)),
   tunnels: (profile: string, id: string, refresh = false) =>
     request<AWSTunnels>(
       "GET",
@@ -242,3 +259,49 @@ export function rememberTunnelProfile(
     // storage off (private mode): the dialog starts from the default
   }
 }
+
+// databasePath is a database's own page (convention 2). The profile it is
+// listed with is in the query, as on the list (convention 1); kind only
+// for a cluster, whose id may also name an instance.
+export const databasePattern = "/aws/databases/:id"
+
+export function databasePath(profile: string, d: Pick<AWSDatabase, "id" | "kind">) {
+  return withSearch(buildPath(databasePattern, { id: d.id }), {
+    profile,
+    kind: d.kind === "cluster" ? "cluster" : undefined,
+  })
+}
+
+export function databasesPath(profile?: string) {
+  return withSearch("/aws/databases", { profile })
+}
+
+// The command box finds every database of every profile whose list the
+// dashboard has loaded, and each profile's databases.
+registerCommandProvider("aws-databases", (cache) =>
+  cache.data<AWSDatabases>(awsDBKeys.lists).flatMap(({ data }) =>
+    data.databases.map((d) => ({
+      id: `aws-db:${data.profile}/${d.kind}/${d.id}`,
+      group: "Databases",
+      label: d.id,
+      hint: `${d.engine} · ${data.profile}`,
+      keywords: [d.host, d.db_name, d.cluster, d.kind].filter((x): x is string => !!x),
+      icon: DatabaseIcon,
+      href: databasePath(data.profile, d),
+    }))
+  )
+)
+
+registerCommandProvider("aws-profiles", (cache) =>
+  cache.data<AWSStatus>(awsDBKeys.status).flatMap(({ data }) =>
+    data.profiles.map((p) => ({
+      id: `aws-profile:${p.profile}`,
+      group: "AWS profiles",
+      label: p.profile,
+      hint: `Databases${p.account ? ` · ${p.account}` : ""}`,
+      keywords: [p.role, p.sso_session, "databases"].filter((x): x is string => !!x),
+      icon: CloudIcon,
+      href: databasesPath(p.profile),
+    }))
+  )
+)

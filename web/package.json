@@ -11,6 +11,7 @@
     "lint": "eslint .",
     "format": "prettier --write \"**/*.{ts,tsx}\"",
     "typecheck": "tsc -b",
+    "test": "bun test ./test",
     "preview": "vite preview"
   },
   "dependencies": {
