@@ -14,7 +14,9 @@ import {
 } from "@/components/ui/dialog"
 import { Spinner } from "@/components/ui/spinner"
 import { ApiError } from "@/lib/api"
+import { errorMessage } from "@/lib/actions"
 import { awsDB, type AWSLogin } from "@/lib/aws-databases"
+import { queryCache } from "@/lib/query"
 
 // AWSSignInDialog runs `aws sso login` for an SSO session in the daemon (it
 // opens the browser) and follows it until it ends. The same flow as the
@@ -39,21 +41,29 @@ export function AWSSignInDialog({
   React.useEffect(() => {
     let stop = false
     let timer = 0
+    // fail shows the error in the dialog and as a toast (convention 8).
+    const fail = (e: unknown) => {
+      const msg = e instanceof Error ? e.message : String(e)
+      setError(msg)
+      toast.error(`Could not sign in to ${session}`, { description: errorMessage(msg) })
+    }
     const poll = async () => {
       try {
         const st = await awsDB.loginState(session)
         if (stop) return
         setState(st)
         if (!st.running) {
-          if (st.error) setError(st.error)
+          if (st.error) fail(st.error)
           else {
             toast.success(`Signed in to ${session}`)
+            // Everything AWS answers may differ now.
+            queryCache.invalidate("/v1/aws")
             done.current()
           }
           return
         }
       } catch (e) {
-        if (!stop) setError(e instanceof Error ? e.message : String(e))
+        if (!stop) fail(e)
         return
       }
       timer = window.setTimeout(poll, 1500)
@@ -66,7 +76,7 @@ export function AWSSignInDialog({
         } catch (e) {
           // 409: a sign-in is already running; follow it.
           if (!(e instanceof ApiError && e.status === 409)) {
-            setError(e instanceof Error ? e.message : String(e))
+            fail(e)
             return
           }
         }
@@ -84,7 +94,7 @@ export function AWSSignInDialog({
   const code = state?.output.match(/\b[A-Z0-9]{4}-[A-Z0-9]{4}\b/)?.[0]
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>Sign in to {session}</DialogTitle>
           <DialogDescription>
