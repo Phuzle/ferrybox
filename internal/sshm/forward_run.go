@@ -497,10 +497,16 @@ type runner struct {
 	why *HistoryEntry
 
 	lines lineBudget
+
+	// started is when the runner began, and last its log's newest line,
+	// for Activity.
+	started time.Time
+	last    string
 }
 
 func newRunner(f Forward) *runner {
-	return &runner{f: f, kickc: make(chan struct{}, 1), done: make(chan struct{}), st: ForwardStatus{Forward: f, State: StateStarting}}
+	return &runner{f: f, kickc: make(chan struct{}, 1), done: make(chan struct{}), st: ForwardStatus{Forward: f, State: StateStarting},
+		started: time.Now()}
 }
 
 func (r *runner) status() ForwardStatus {

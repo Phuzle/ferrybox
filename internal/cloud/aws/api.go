@@ -55,11 +55,17 @@ type EditResult struct {
 
 // loginState is one `aws sso login` the daemon runs.
 type loginState struct {
-	Running bool        `json:"running"`
-	Output  string      `json:"output"`
-	Error   string      `json:"error,omitempty"`
-	Started time.Time   `json:"started"`
-	Token   TokenStatus `json:"token"`
+	Running bool      `json:"running"`
+	Output  string    `json:"output"`
+	Error   string    `json:"error,omitempty"`
+	Started time.Time `json:"started"`
+	// Ended is when it finished (zero while running).
+	Ended time.Time   `json:"ended,omitzero"`
+	Token TokenStatus `json:"token"`
+
+	// cancel ends the aws process (CancelLogin); cancelled says it was.
+	cancel    context.CancelFunc
+	cancelled bool
 }
 
 // maxLoginOutput caps what is kept of aws sso login's output.
@@ -267,44 +273,76 @@ func (w *Watcher) cli() *CLI {
 }
 
 func (w *Watcher) handleLogin(rw http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("name")
-	c, ok := w.current(rw)
-	if !ok {
+	if code, err := w.startLogin(r.PathValue("name")); err != nil {
+		apiErr(rw, code, err)
 		return
 	}
+	api.WriteJSON(rw, http.StatusAccepted, map[string]bool{"started": true})
+}
+
+// ErrLoginCancelled is the error of a sign-in CancelLogin ended.
+var ErrLoginCancelled = errors.New("the sign-in was cancelled")
+
+// startLogin starts `aws sso login` for the SSO session name in the
+// background; on failure, the HTTP status says why (404, 409, 503).
+func (w *Watcher) startLogin(name string) (int, error) {
+	c, err := w.Config()
+	if c == nil {
+		if err == nil {
+			err = errors.New("not read yet")
+		}
+		return http.StatusServiceUnavailable, fmt.Errorf("aws config: %w", err)
+	}
 	if _, ok := c.SSOSession(name); !ok {
-		apiErr(rw, http.StatusNotFound, fmt.Errorf("no sso-session %q", name))
-		return
+		return http.StatusNotFound, fmt.Errorf("no sso-session %q", name)
 	}
 	w.mu.Lock()
 	if l := w.logins[name]; l != nil && l.Running {
 		w.mu.Unlock()
-		apiErr(rw, http.StatusConflict, errors.New("a sign-in for this session is already running"))
-		return
+		return http.StatusConflict, errors.New("a sign-in for this session is already running")
 	}
 	if w.logins == nil {
 		w.logins = map[string]*loginState{}
 	}
-	l := &loginState{Running: true, Started: time.Now()}
-	w.logins[name] = l
 	base := w.ctx
-	w.mu.Unlock()
 	if base == nil {
 		base = context.Background()
 	}
+	ctx, cancel := context.WithTimeout(base, loginTimeout)
+	l := &loginState{Running: true, Started: time.Now(), cancel: cancel}
+	w.logins[name] = l
+	w.mu.Unlock()
 	go func() {
-		ctx, cancel := context.WithTimeout(base, loginTimeout)
 		defer cancel()
 		st, err := w.cli().Login(ctx, name, capWriter{&w.mu, l})
 		w.mu.Lock()
-		l.Running, l.Token = false, st
-		if err != nil {
+		l.Running, l.Token, l.Ended = false, st, time.Now()
+		switch {
+		case l.cancelled:
+			l.Error = ErrLoginCancelled.Error()
+		case err != nil:
 			l.Error = err.Error()
 		}
 		w.mu.Unlock()
 		w.accounts.forget(name) // a new sign-in: ask aws again
 	}()
-	api.WriteJSON(rw, http.StatusAccepted, map[string]bool{"started": true})
+	return http.StatusAccepted, nil
+}
+
+// CancelLogin ends the sign-in running for the SSO session name (its aws
+// process is killed); its state then has ErrLoginCancelled's error.
+func (w *Watcher) CancelLogin(name string) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	l := w.logins[name]
+	if l == nil || !l.Running {
+		return fmt.Errorf("no sign-in to %s is running", name)
+	}
+	l.cancelled = true
+	if l.cancel != nil {
+		l.cancel()
+	}
+	return nil
 }
 
 // handleLogout signs out of one SSO session on this machine: it removes

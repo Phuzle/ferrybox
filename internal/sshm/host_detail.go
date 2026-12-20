@@ -20,25 +20,50 @@ type LoginCheck struct {
 // process for up to handshakeTimeout).
 const maxLoginChecks = 4
 
+// loginRun is a login check running now.
+type loginRun struct {
+	started   time.Time
+	cancel    context.CancelFunc // set by loginContext
+	cancelled bool
+}
+
+// checkCancelled is the message of a login check cancelled from Activity.
+const checkCancelled = "the check was cancelled"
+
 // startLogin marks a login check of name as running: false when one is
 // running for it, or maxLoginChecks are.
 func (hc *HealthChecker) startLogin(name string) bool {
 	hc.mu.Lock()
 	defer hc.mu.Unlock()
 	if hc.checking == nil {
-		hc.checking = map[string]bool{}
+		hc.checking = map[string]*loginRun{}
 	}
-	if hc.checking[name] || len(hc.checking) >= maxLoginChecks {
+	if hc.checking[name] != nil || len(hc.checking) >= maxLoginChecks {
 		return false
 	}
-	hc.checking[name] = true
+	hc.checking[name] = &loginRun{started: time.Now()}
 	return true
+}
+
+// loginContext is ctx, ended also when the running check of name is
+// cancelled (Act); call release when the check is over.
+func (hc *HealthChecker) loginContext(ctx context.Context, name string) (_ context.Context, release func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	hc.mu.Lock()
+	if c := hc.checking[name]; c != nil {
+		c.cancel = cancel
+	}
+	hc.mu.Unlock()
+	return ctx, cancel
 }
 
 // endLogin records res as name's last login check.
 func (hc *HealthChecker) endLogin(name string, res HandshakeResult) LoginCheck {
 	hc.mu.Lock()
 	defer hc.mu.Unlock()
+	if c := hc.checking[name]; c != nil && c.cancelled {
+		res = HandshakeResult{Result: "error", Message: checkCancelled, DurationMS: res.DurationMS}
+	}
 	delete(hc.checking, name)
 	if hc.logins == nil {
 		hc.logins = map[string]LoginCheck{}
