@@ -41,8 +41,14 @@ func TestPage(t *testing.T) {
 		{Event{Kind: HostDown, Link: "/ssh/hosts/"}, "/ssh/hosts"},
 		{Event{Kind: HostDown, Link: "/ssh/hosts/.."}, "/ssh/hosts"},
 		{Event{Kind: HostDown, Link: "/ssh/hosts/a/b"}, "/ssh/hosts"},
-		{Event{Kind: HostDown, Link: "/ssh/hosts/x?y=1"}, "/ssh/hosts"},
+		{Event{Kind: HostDown, Link: "/ssh/hosts/x?y=1"}, "/ssh/hosts/x?y=1"},
 		{Event{Kind: HostDown, Link: "/ssh/hosts/x#y"}, "/ssh/hosts"},
+		// Detail pages, with a query; not deeper paths.
+		{Event{Kind: KeyInstalled, Link: "/keys/k1"}, "/keys/k1"},
+		{Event{Kind: ForwardDropped, Link: "/aws/databases/orders?profile=dev"}, "/aws/databases/orders?profile=dev"},
+		{Event{Kind: KeyInstalled, Link: "/keys/"}, "/keys"},
+		{Event{Kind: KeyInstalled, Link: "/keys/a/b"}, "/keys"},
+		{Event{Kind: ForwardDropped, Link: "/aws/databases?profile=dev"}, "/aws/databases?profile=dev"},
 	} {
 		if got := Page(c.e); got != c.want {
 			t.Errorf("Page(%s, %q) = %q, want %q", c.e.Kind, c.e.Link, got, c.want)

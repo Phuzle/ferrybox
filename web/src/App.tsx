@@ -1,6 +1,7 @@
 import * as React from "react"
 import {
   BellIcon,
+  CheckCheckIcon,
   LockIcon,
   MoonIcon,
   PanelLeftIcon,
@@ -35,10 +36,20 @@ import {
 } from "@/components/ui/sidebar"
 import { Toaster } from "@/components/ui/sonner"
 import { Spinner } from "@/components/ui/spinner"
-import { api, setSignedOutHandler, type AWSStatus, type HostsResponse, type Notification, type SessionInfo } from "@/lib/api"
+import { runAction } from "@/lib/actions"
+import {
+  api,
+  setSignedOutHandler,
+  type AWSStatus,
+  type HostsResponse,
+  type Notification,
+  type SessionInfo,
+  type Status,
+} from "@/lib/api"
 import type { CommandItem } from "@/lib/commands"
 import { hostsKeys } from "@/lib/hosts"
-import { keysApi } from "@/lib/keys-api"
+import type { Prompt } from "@/lib/keys-api"
+import { notificationPage } from "@/lib/links"
 import { appTitle } from "@/lib/namespace"
 import { routeFor } from "@/lib/nav"
 import { needsFrom } from "@/lib/needs"
@@ -46,7 +57,6 @@ import { NotificationsProvider, useNotifications } from "@/lib/notifications"
 import { queryCache } from "@/lib/query"
 import { changeInvalidations, invalidationsFor } from "@/lib/query-events"
 import { navigate, usePath, useSearch } from "@/lib/router"
-import { usePoll } from "@/lib/use-poll"
 import { useQuery } from "@/lib/use-query"
 import { HomePage, visible } from "@/pages/home"
 import { HostPage } from "@/pages/host"
@@ -68,26 +78,67 @@ function showToast(n: Notification) {
   show(notificationTitle(n), {
     id: n.id,
     description: n.body,
-    action: n.link ? { label: "Open", onClick: () => navigate(n.link!) } : undefined,
+    action: { label: "Open", onClick: () => navigate(notificationPage(n)) },
   })
 }
 
 export function App() {
   const [session, setSession] = React.useState<SessionInfo>()
   const [error, setError] = React.useState<string>()
+  // The bell's panel is open: toasts move out of its way (see Toaster).
+  const [bellOpen, setBellOpen] = React.useState(false)
 
   const load = React.useCallback(() => {
-    api.session().then(
+    return api.session().then(
       (s) => {
         setSession(s)
         setError(undefined)
+        return s
       },
-      (e: Error) => setError(e.message)
+      (e: Error) => {
+        setError(e.message)
+        throw e
+      }
     )
   }, [])
 
+  // recheck is the "Try again" / "Check again" buttons: ask the daemon
+  // again, with a toast.
+  const recheck = React.useCallback(() => {
+    void runAction(load, {
+      success: (s) =>
+        !s.password_set
+          ? { title: "Still no dashboard password", description: "Set one with ferrybox password." }
+          : "The daemon answers",
+      error: "The daemon is not answering",
+    })
+  }, [load])
+
+  const signOut = React.useCallback(() => {
+    void runAction(api.logout, {
+      success: "Dashboard locked",
+      error: "Could not lock the dashboard on the daemon",
+    }).finally(() => {
+      queryCache.clear()
+      setBellOpen(false)
+      setSession({ authenticated: false, password_set: true })
+    })
+  }, [])
+
+  // One Toaster for every screen, so a toast outlives the screen that
+  // showed it (signing out, signing in). The bell's sheet opens on the
+  // right with its buttons at the bottom: while it is open, toasts go
+  // bottom left (on a phone, where they are full width, above the
+  // buttons).
+  const toaster = (
+    <Toaster
+      position={bellOpen ? "bottom-left" : "bottom-right"}
+      mobileOffset={bellOpen ? { bottom: 80 } : undefined}
+    />
+  )
+
   React.useEffect(() => {
-    load()
+    load().catch(() => {})
     setSignedOutHandler(() =>
       setSession((s) => (s ? { ...s, authenticated: false } : s))
     )
@@ -96,6 +147,7 @@ export function App() {
   if (!session) {
     return (
       <div className="flex min-h-svh items-center justify-center p-6">
+        {toaster}
         {error ? (
           <Empty>
             <EmptyHeader>
@@ -108,7 +160,7 @@ export function App() {
               </EmptyDescription>
             </EmptyHeader>
             <EmptyContent>
-              <Button variant="outline" onClick={load}>
+              <Button variant="outline" onClick={recheck}>
                 <RefreshCwIcon data-icon="inline-start" />
                 Try again
               </Button>
@@ -122,25 +174,22 @@ export function App() {
   }
   if (!session.authenticated) {
     return (
-      <LoginPage
-        passwordSet={session.password_set}
-        onSignedIn={() =>
-          setSession({ authenticated: true, password_set: true })
-        }
-        onRecheck={load}
-      />
+      <>
+        {toaster}
+        <LoginPage
+          passwordSet={session.password_set}
+          onSignedIn={() =>
+            setSession({ authenticated: true, password_set: true })
+          }
+          onRecheck={recheck}
+        />
+      </>
     )
   }
   return (
     <NotificationsProvider onEvent={showToast} onChange={(c) => queryCache.invalidate(changeInvalidations(c))}>
-      <Dashboard
-        onSignOut={() => {
-          api.logout().finally(() => {
-            queryCache.clear()
-            setSession({ authenticated: false, password_set: true })
-          })
-        }}
-      />
+      {toaster}
+      <Dashboard bellOpen={bellOpen} setBellOpen={setBellOpen} onSignOut={signOut} />
     </NotificationsProvider>
   )
 }
@@ -151,15 +200,23 @@ function sidebarOpenAtStart() {
   return !document.cookie.split(";").some((c) => c.trim() === "sidebar_state=false")
 }
 
-function Dashboard({ onSignOut }: { onSignOut: () => void }) {
+function Dashboard({
+  bellOpen,
+  setBellOpen,
+  onSignOut,
+}: {
+  bellOpen: boolean
+  setBellOpen: (open: boolean) => void
+  onSignOut: () => void
+}) {
   const path = usePath()
   const search = useSearch()
   const route = routeFor(path)
   const page = route?.page
-  const status = usePoll(api.status, 30_000)
+  const status = useQuery<Status>("/v1/status", { pollMs: 30_000 })
   const hosts = useQuery<HostsResponse>(hostsKeys.list, { pollMs: 15_000 })
   const aws = useQuery<AWSStatus>("/v1/aws/status", { pollMs: 60_000 })
-  const prompts = usePoll(keysApi.prompts, 10_000)
+  const prompts = useQuery<{ prompts: Prompt[] }>("/v1/prompts", { pollMs: 10_000 })
   // A sign-in's countdown moves on between polls.
   const [now, setNow] = React.useState(() => Date.now())
   React.useEffect(() => {
@@ -170,18 +227,14 @@ function Dashboard({ onSignOut }: { onSignOut: () => void }) {
     () => needsFrom({ hosts: hosts.data, aws: aws.data, prompts: prompts.data?.prompts, now }),
     [hosts.data, aws.data, prompts.data, now]
   )
-  const [bellOpen, setBellOpen] = React.useState(false)
   // A host went down or came back, a sign-in runs out, ssh asks for a
-  // password: show it now, not at the next poll.
-  // Data in the query cache is invalidated by the event's kind; pages
-  // still on usePoll are asked again by hand.
+  // password: show it now, not at the next poll. The event's kind says
+  // which of the cache's keys are stale.
   const { last } = useNotifications()
-  const refreshPrompts = prompts.refresh
   React.useEffect(() => {
     if (!last) return
     queryCache.invalidate(invalidationsFor(last.kind))
-    if (last.kind === "prompt.waiting" || last.kind.startsWith("key.")) refreshPrompts()
-  }, [last, refreshPrompts])
+  }, [last])
   const [commandOpen, setCommandOpen] = React.useState(false)
   useCommandShortcut(() => setCommandOpen((o) => !o))
 
@@ -201,15 +254,6 @@ function Dashboard({ onSignOut }: { onSignOut: () => void }) {
   }, [pageTitle, title])
 
   return (
-    <>
-    {/* The bell's sheet opens on the right with its buttons at the bottom:
-        while it is open, toasts go bottom left (on a phone, where they are
-        full width, above the buttons). Outside the sidebar's wrapper, so
-        they stay above the sheet's overlay. */}
-    <Toaster
-      position={bellOpen ? "bottom-left" : "bottom-right"}
-      mobileOffset={bellOpen ? { bottom: 80 } : undefined}
-    />
     <SidebarProvider defaultOpen={sidebarOpenAtStart()}>
       <ShellCommandBox
         open={commandOpen}
@@ -280,7 +324,6 @@ function Dashboard({ onSignOut }: { onSignOut: () => void }) {
         </div>
       </SidebarInset>
     </SidebarProvider>
-    </>
   )
 }
 
@@ -299,6 +342,8 @@ function ShellCommandBox({
 }) {
   const { toggleSidebar } = useSidebar()
   const { theme, setTheme } = useTheme()
+  const { list, readAll } = useNotifications()
+  const unread = list?.unread ?? 0
   const dark =
     theme === "dark" ||
     (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches)
@@ -306,6 +351,9 @@ function ShellCommandBox({
     () => [
       { id: "act:refresh", group: "Actions", label: "Refresh this page", icon: RefreshCwIcon, keywords: ["reload"], run: () => void refreshPage() },
       { id: "act:notifications", group: "Actions", label: "Open notifications", icon: BellIcon, keywords: ["bell", "alerts"], run: onOpenNotifications },
+      ...(unread > 0
+        ? [{ id: "act:read-all", group: "Actions", label: "Mark all notifications read", icon: CheckCheckIcon, keywords: ["bell", "alerts", "clear"], run: readAll }]
+        : []),
       { id: "act:sidebar", group: "Actions", label: "Toggle the sidebar", icon: PanelLeftIcon, keywords: ["collapse", "expand"], run: toggleSidebar },
       {
         id: "act:theme",
@@ -315,9 +363,9 @@ function ShellCommandBox({
         keywords: ["theme", "appearance"],
         run: () => setTheme(dark ? "light" : "dark"),
       },
-      { id: "act:lock", group: "Actions", label: "Lock dashboard", icon: LockIcon, keywords: ["sign out", "log out"], run: onSignOut },
+      { id: "act:lock", group: "Actions", label: "Lock dashboard", icon: LockIcon, keywords: ["sign out", "log out", "sign off"], run: onSignOut },
     ],
-    [dark, onOpenNotifications, onSignOut, setTheme, toggleSidebar]
+    [dark, onOpenNotifications, onSignOut, readAll, setTheme, toggleSidebar, unread]
   )
   return <CommandBox open={open} onOpenChange={onOpenChange} actions={actions} />
 }

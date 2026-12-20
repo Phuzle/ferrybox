@@ -5,6 +5,7 @@ import { describe, expect, test } from "bun:test"
 
 import { createRunAction, type Toaster } from "@/lib/actions"
 import { rankCommands, registerCommandProvider, providedCommands, scoreText, type CommandItem } from "@/lib/commands"
+import { detailHref, notificationPage, tunnelHref } from "@/lib/links"
 import { routeFor } from "@/lib/nav"
 import { QueryCache } from "@/lib/query"
 import { invalidationsFor } from "@/lib/query-events"
@@ -183,5 +184,37 @@ describe("event invalidation", () => {
     expect(invalidationsFor("aws.session.expired")).toEqual(["/v1/aws", "/v1/forwards"])
     expect(invalidationsFor("prompt.waiting")).toEqual(["/v1/prompts"])
     expect(invalidationsFor("something.else")).toEqual([])
+  })
+})
+
+describe("links", () => {
+  test("a notification opens its link when the dashboard has it, else its kind's page", () => {
+    // The same cases as TestPage in internal/notify/link_test.go.
+    expect(notificationPage({ kind: "host.down", link: "/ssh/hosts" })).toBe("/ssh/hosts")
+    expect(notificationPage({ kind: "host.up" })).toBe("/ssh/hosts")
+    expect(notificationPage({ kind: "forward.dropped", link: "/ssh/forwards" })).toBe("/aws/databases")
+    expect(notificationPage({ kind: "forward.back", link: "/ssh/forwards" })).toBe("/aws/databases")
+    expect(notificationPage({ kind: "aws.session.expired" })).toBe("/aws/sessions")
+    expect(notificationPage({ kind: "key.install_failed" })).toBe("/keys")
+    expect(notificationPage({ kind: "prompt.waiting" })).toBe("/")
+    expect(notificationPage({ kind: "host.down", link: "/settings" })).toBe("/settings")
+    expect(notificationPage({ kind: "key.installed", link: "/keys/k1" })).toBe("/keys/k1")
+    expect(notificationPage({ kind: "forward.dropped", link: "/aws/databases/orders?profile=dev" })).toBe(
+      "/aws/databases/orders?profile=dev"
+    )
+    expect(notificationPage({ kind: "prompt.waiting", link: "https://evil.example/" })).toBe("/")
+    expect(notificationPage({ kind: "prompt.waiting", link: "//evil.example" })).toBe("/")
+  })
+
+  test("a detail link falls back until the dashboard has that page", () => {
+    expect(detailHref("/keys/:id", { id: "k 1" }, "/keys")).toBe("/keys/k%201")
+    expect(detailHref("/nothing/:name", { name: "vps" }, "/ssh/hosts?q=vps")).toBe("/ssh/hosts?q=vps")
+  })
+
+  test("a tunnel opens its database's page", () => {
+    expect(tunnelHref({ host: "dev", targetHost: "orders.abc.eu-west-1.rds.amazonaws.com" })).toBe(
+      "/aws/databases/orders?profile=dev"
+    )
+    expect(tunnelHref({ host: "dev" })).toBe("/aws/databases?profile=dev")
   })
 })

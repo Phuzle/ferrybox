@@ -1,5 +1,8 @@
 import * as React from "react"
 
+import { runAction } from "@/lib/actions"
+import { queryCache } from "@/lib/query"
+import { useQuery } from "@/lib/use-query"
 import {
   api,
   notificationStreamURL,
@@ -14,7 +17,9 @@ type Store = {
   // what it is about.
   last?: Notification
   error?: Error
-  read: (id: number) => void
+  // read marks one read; say: with a toast (the Mark read button, not
+  // opening it).
+  read: (id: number, say?: boolean) => void
   dismiss: (id: number) => void
   readAll: () => void
   dismissAll: () => void
@@ -22,8 +27,12 @@ type Store = {
 
 const Ctx = React.createContext<Store | null>(null)
 
-// NotificationsProvider keeps the open notifications: loaded once, then kept
-// up to date from the daemon's stream (T-45). onEvent sees each new or
+// The query cache's key for the open notifications (a GET of it).
+export const notificationsKey = "/v1/notifications?limit=50"
+
+// NotificationsProvider keeps the open notifications in the query cache:
+// loaded once, then asked again whenever the daemon's stream (T-45) says
+// something happened. onEvent sees each new or
 // updated notification as it arrives (the toasts); onChange each change
 // event (what to ask the daemon again for).
 export function NotificationsProvider({
@@ -35,8 +44,7 @@ export function NotificationsProvider({
   onChange?: (c: DaemonChange) => void
   children: React.ReactNode
 }) {
-  const [list, setList] = React.useState<NotificationList>()
-  const [error, setError] = React.useState<Error>()
+  const { data: list, error } = useQuery<NotificationList>(notificationsKey)
   const [last, setLast] = React.useState<Notification>()
   const onEventRef = React.useRef(onEvent)
   const onChangeRef = React.useRef(onChange)
@@ -45,18 +53,9 @@ export function NotificationsProvider({
     onChangeRef.current = onChange
   })
 
-  const load = React.useCallback(() => {
-    api.notifications().then(
-      (l) => {
-        setList(l)
-        setError(undefined)
-      },
-      (e: Error) => setError(e)
-    )
-  }, [])
+  const load = React.useCallback(() => queryCache.invalidate(notificationsKey), [])
 
   React.useEffect(() => {
-    load()
     let es: EventSource | undefined
     let retry: number | undefined
     let stopped = false
@@ -97,18 +96,20 @@ export function NotificationsProvider({
     }
   }, [load])
 
+  // act changes the list here at once, then on the daemon (runAction:
+  // the toast, or the daemon's message), then reads it back.
   const act = React.useCallback(
     (
       call: () => Promise<void>,
-      local: (l: NotificationList) => NotificationList
+      local: (l: NotificationList) => NotificationList,
+      success: string | undefined,
+      error: string
     ) => {
-      setList((l) => (l ? local(l) : l))
-      call().then(load, (e: Error) => {
-        setError(e)
-        load()
-      })
+      if (queryCache.state<NotificationList>(notificationsKey).data)
+        queryCache.set<NotificationList>(notificationsKey, (l) => local(l!))
+      void runAction(call, { success, error, invalidate: notificationsKey })
     },
-    [load]
+    []
   )
 
   const store = React.useMemo<Store>(
@@ -116,7 +117,7 @@ export function NotificationsProvider({
       list,
       last,
       error,
-      read: (id) =>
+      read: (id, say) =>
         act(
           () => api.readNotification(id),
           (l) => ({
@@ -128,7 +129,9 @@ export function NotificationsProvider({
               l.unread -
                 (l.notifications.some((n) => n.id === id && !n.read) ? 1 : 0)
             ),
-          })
+          }),
+          say ? "Marked read" : undefined,
+          "Could not mark the notification read"
         ),
       dismiss: (id) =>
         act(
@@ -140,18 +143,27 @@ export function NotificationsProvider({
               l.unread -
                 (l.notifications.some((n) => n.id === id && !n.read) ? 1 : 0)
             ),
-          })
+          }),
+          "Dismissed the notification",
+          "Could not dismiss the notification"
         ),
       readAll: () =>
-        act(api.readAllNotifications, (l) => ({
-          notifications: l.notifications.map((n) => ({ ...n, read: true })),
-          unread: 0,
-        })),
+        act(
+          api.readAllNotifications,
+          (l) => ({
+            notifications: l.notifications.map((n) => ({ ...n, read: true })),
+            unread: 0,
+          }),
+          "Marked every notification read",
+          "Could not mark the notifications read"
+        ),
       dismissAll: () =>
-        act(api.dismissAllNotifications, () => ({
-          notifications: [],
-          unread: 0,
-        })),
+        act(
+          api.dismissAllNotifications,
+          () => ({ notifications: [], unread: 0 }),
+          "Dismissed every notification",
+          "Could not dismiss the notifications"
+        ),
     }),
     [list, last, error, act]
   )

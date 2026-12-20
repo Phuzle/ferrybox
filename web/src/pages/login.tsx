@@ -8,8 +8,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
-import { api, ApiError } from "@/lib/api"
-import { sentence } from "@/lib/format"
+import { errorMessage, runAction } from "@/lib/actions"
+import { api } from "@/lib/api"
 
 export function LoginPage({
   passwordSet,
@@ -28,14 +28,18 @@ export function LoginPage({
     e.preventDefault()
     setPending(true)
     setError(undefined)
-    try {
-      await api.login(password)
+    // quiet: the form says what went wrong, under the field.
+    const r = await runAction(() => api.login(password), {
+      success: "Signed in",
+      error: "Could not sign in",
+      quiet: true,
+    })
+    setPending(false)
+    if (r.ok) {
       onSignedIn()
-    } catch (err) {
-      setError(sentence(err instanceof ApiError ? err.message : String(err)))
+    } else {
+      setError(errorMessage(r.error))
       setPassword("")
-    } finally {
-      setPending(false)
     }
   }
 
