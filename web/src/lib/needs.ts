@@ -1,4 +1,5 @@
 import type { AWSProfile, AWSStatus, HostsResponse } from "@/lib/api"
+import { profilePath, ssoPath } from "@/lib/aws"
 import { countdown, sentence } from "@/lib/format"
 import type { Prompt } from "@/lib/keys-api"
 
@@ -98,6 +99,9 @@ function awsNeeds(aws: AWSStatus, now: number): Need[] {
   }
   const out: Need[] = []
   for (const [key, g] of bySignIn) {
+    // An SSO session's page has its sign-in; any other profile's own page
+    // says what to renew.
+    const href = g.profiles[0]?.sso_session ? ssoPath(key) : profilePath(key)
     out.push(
       g.ended
         ? {
@@ -105,14 +109,14 @@ function awsNeeds(aws: AWSStatus, now: number): Need[] {
             level: "error",
             title: `AWS sign-in ${key} has ended`,
             description: `Sign in again to use ${names(g.profiles)}.`,
-            href: "/aws/sessions",
+            href,
           }
         : {
             key: `aws-ending-${key}`,
             level: "warning",
             title: `AWS sign-in ${key} ends in ${countdown(((g.at ?? now) - now) / 1000)}`,
             description: `Sign in again to keep using ${names(g.profiles)}.`,
-            href: "/aws/sessions",
+            href,
           }
     )
   }

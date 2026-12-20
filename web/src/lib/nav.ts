@@ -3,6 +3,7 @@ import {
   DatabaseIcon,
   KeyRoundIcon,
   LayoutDashboardIcon,
+  ShieldCheckIcon,
   SlidersHorizontalIcon,
   TerminalIcon,
   type LucideIcon,
@@ -65,6 +66,13 @@ export const sections: { label: string; pages: Page[] }[] = [
     label: "AWS",
     pages: [
       {
+        title: "SSO",
+        path: "/aws/sso",
+        icon: ShieldCheckIcon,
+        section: "AWS",
+        cli: "ferrybox aws sso",
+      },
+      {
         title: "Sessions",
         path: "/aws/sessions",
         icon: CloudIcon,
@@ -101,8 +109,7 @@ export function pageFor(path: string): Page | undefined {
 // Detail pages (convention 2): one object's own page under a list page,
 // e.g. /aws/databases/:id under Databases. The sidebar marks the list page;
 // the breadcrumbs go Section > list page > title(params). Add one here and
-// render it in App by its pattern; later: /ssh/hosts/:name,
-// /aws/sso/:name, /aws/sessions/:profile.
+// render it in App by its pattern; later: /ssh/hosts/:name.
 export type DetailRoute = {
   pattern: string
   parent: string // the list page's path
@@ -112,6 +119,8 @@ export type DetailRoute = {
 export const detailRoutes: DetailRoute[] = [
   { pattern: "/aws/databases/:id", parent: "/aws/databases", title: (p) => p.id },
   { pattern: "/keys/:id", parent: "/keys", title: (p) => keyTitle(p.id) },
+  { pattern: "/aws/sso/:name", parent: "/aws/sso", title: (p) => p.name },
+  { pattern: "/aws/sessions/:profile", parent: "/aws/sessions", title: (p) => p.profile },
 ]
 
 export type Route = {

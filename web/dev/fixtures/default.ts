@@ -303,6 +303,16 @@ const fixture: FixtureFn = (now) => {
             sign_in_expires: iso(now + 6 * hour),
             sign_in_expires_in: 6 * 60 * 60,
           },
+          // A second SSO session nobody has signed in to yet: its page
+          // shows "Not signed in" and its profile waits (no alert).
+          {
+            profile: "sandbox-admin",
+            kind: "sso",
+            sso_session: "sandbox",
+            healthy: false,
+            account: "999900001111",
+            role: "AdministratorAccess",
+          },
           {
             profile: "legacy",
             kind: "keys",
@@ -326,6 +336,16 @@ const fixture: FixtureFn = (now) => {
           token: { session: "work", signed_in: true, expires_at: iso(now + 6 * hour) },
           login_running: false,
         },
+        {
+          name: "sandbox",
+          start_url: "https://sandbox-example.awsapps.com/start",
+          region: "us-east-1",
+          scopes: ["sso:account:access"],
+          owner: "ferrybox",
+          line: 30,
+          token: { session: "sandbox", signed_in: false },
+          login_running: false,
+        },
       ],
       accounts: {
         work: {
@@ -334,6 +354,13 @@ const fixture: FixtureFn = (now) => {
             { id: "444455556666", name: "prod", email: "aws-prod@example.com", roles: ["ReadOnly", "AdministratorAccess"] },
           ],
           profiles: { "111122223333/DeveloperAccess": "dev", "444455556666/ReadOnly": "prod-readonly" },
+          stale: [],
+        },
+        sandbox: {
+          accounts: [
+            { id: "999900001111", name: "sandbox", email: "aws-sandbox@example.com", roles: ["AdministratorAccess", "ReadOnly"] },
+          ],
+          profiles: { "999900001111/AdministratorAccess": "sandbox-admin" },
           stale: [],
         },
       },
@@ -432,7 +459,7 @@ const fixture: FixtureFn = (now) => {
         { id: "i-0ba5710000000001", name: "bastion", vpc: "vpc-0mock1", subnet: "subnet-0a", private_ip: "10.0.1.5", platform: "Linux", same_vpc: true },
         { id: "i-0f0e4e0000000002", name: "worker", vpc: "vpc-0mock9", subnet: "subnet-0z", private_ip: "10.9.2.8", platform: "Linux", same_vpc: false },
       ],
-      signedOut: [],
+      signedOut: ["sandbox-admin"],
       // prod-readonly's role (ReadOnly) may not start SSM sessions.
       notAllowed: ["prod-readonly"],
     },

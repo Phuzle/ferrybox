@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -91,6 +93,7 @@ func (w *Watcher) Routes() []api.Route {
 		{Pattern: "POST /v1/aws/sso", Handler: http.HandlerFunc(w.handleAddSession)},
 		{Pattern: "POST /v1/aws/sso/{name}/login", Handler: http.HandlerFunc(w.handleLogin)},
 		{Pattern: "GET /v1/aws/sso/{name}/login", Handler: http.HandlerFunc(w.handleLoginState)},
+		{Pattern: "POST /v1/aws/sso/{name}/logout", Handler: http.HandlerFunc(w.handleLogout)},
 		{Pattern: "GET /v1/aws/sso/{name}/accounts", Handler: http.HandlerFunc(w.handleAccounts)},
 		{Pattern: "POST /v1/aws/profiles", Handler: http.HandlerFunc(w.handleAddProfiles)},
 	}
@@ -302,6 +305,52 @@ func (w *Watcher) handleLogin(rw http.ResponseWriter, r *http.Request) {
 		w.accounts.forget(name) // a new sign-in: ask aws again
 	}()
 	api.WriteJSON(rw, http.StatusAccepted, map[string]bool{"started": true})
+}
+
+// handleLogout signs out of one SSO session on this machine: it removes
+// the session's token from the AWS CLI's cache and the cached role
+// credentials of its profiles, as `aws sso logout` does for every session.
+// Neither file is read (the token is not revoked at AWS); a sign-in that
+// is running is left to finish first (409).
+func (w *Watcher) handleLogout(rw http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	c, ok := w.current(rw)
+	if !ok {
+		return
+	}
+	if _, ok := c.SSOSession(name); !ok {
+		apiErr(rw, http.StatusNotFound, fmt.Errorf("no sso-session %q", name))
+		return
+	}
+	w.mu.Lock()
+	l := w.logins[name]
+	running := l != nil && l.Running
+	w.mu.Unlock()
+	if running {
+		apiErr(rw, http.StatusConflict, errors.New("a sign-in for this session is running; wait for it to end"))
+		return
+	}
+	files := []string{w.Paths.TokenPath(name)}
+	for _, p := range c.Profiles() {
+		if p.SSOSession != name {
+			continue
+		}
+		if path := w.Paths.RoleCachePath(p); path != "" {
+			files = append(files, path)
+		}
+	}
+	removed := 0
+	for _, path := range files {
+		switch err := os.Remove(path); {
+		case err == nil:
+			removed++
+		case !errors.Is(err, fs.ErrNotExist):
+			apiErr(rw, http.StatusInternalServerError, fmt.Errorf("sign out of %s: %w", name, err))
+			return
+		}
+	}
+	w.accounts.forget(name)
+	api.WriteJSON(rw, http.StatusOK, map[string]any{"signed_out": true, "removed": removed})
 }
 
 func (w *Watcher) handleLoginState(rw http.ResponseWriter, r *http.Request) {
