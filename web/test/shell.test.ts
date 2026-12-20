@@ -4,7 +4,10 @@
 import { describe, expect, test } from "bun:test"
 
 import { createRunAction, type Toaster } from "@/lib/actions"
+import type { NotificationKind } from "@/lib/api"
 import { rankCommands, registerCommandProvider, providedCommands, scoreText, type CommandItem } from "@/lib/commands"
+import { detailHref, detailPrefixes, hostHref, linkPages, notificationPage, profileHref, ssoHref, tunnelHref } from "@/lib/links"
+import pagesTable from "../../internal/notify/testdata/pages.json"
 import { routeFor } from "@/lib/nav"
 import { QueryCache } from "@/lib/query"
 import { invalidationsFor } from "@/lib/query-events"
@@ -183,5 +186,38 @@ describe("event invalidation", () => {
     expect(invalidationsFor("aws.session.expired")).toEqual(["/v1/aws", "/v1/forwards"])
     expect(invalidationsFor("prompt.waiting")).toEqual(["/v1/prompts"])
     expect(invalidationsFor("something.else")).toEqual([])
+  })
+})
+
+describe("links", () => {
+  test("a notification opens its link when the dashboard has it, else its kind's page", () => {
+    // The table TestPage in internal/notify/link_test.go runs too.
+    expect([...linkPages].sort()).toEqual(pagesTable.pages)
+    expect([...detailPrefixes].sort()).toEqual(pagesTable.details)
+    for (const c of pagesTable.cases) {
+      expect({ ...c, got: notificationPage({ kind: c.kind as NotificationKind, link: c.link || undefined }) }).toEqual({ ...c, got: c.want })
+    }
+  })
+
+  test("objects link to their own pages", () => {
+    expect(hostHref("web prod")).toBe("/ssh/hosts/web%20prod")
+    expect(profileHref("dev")).toBe("/aws/sessions/dev")
+    expect(ssoHref("corp")).toBe("/aws/sso/corp")
+    // The links the daemon's alerts carry open the same pages.
+    for (const link of [hostHref("web prod"), profileHref("dev"), ssoHref("corp")]) {
+      expect(notificationPage({ kind: "something.new" as NotificationKind, link })).toBe(link)
+    }
+  })
+
+  test("a detail link falls back until the dashboard has that page", () => {
+    expect(detailHref("/keys/:id", { id: "k 1" }, "/keys")).toBe("/keys/k%201")
+    expect(detailHref("/nothing/:name", { name: "vps" }, "/ssh/hosts?q=vps")).toBe("/ssh/hosts?q=vps")
+  })
+
+  test("a tunnel opens its database's page", () => {
+    expect(tunnelHref({ host: "dev", targetHost: "orders.abc.eu-west-1.rds.amazonaws.com" })).toBe(
+      "/aws/databases/orders?profile=dev"
+    )
+    expect(tunnelHref({ host: "dev" })).toBe("/aws/databases?profile=dev")
   })
 })

@@ -1,6 +1,7 @@
 import type { AWSProfile, AWSStatus, HostsResponse } from "@/lib/api"
 import { countdown, sentence } from "@/lib/format"
 import type { Prompt } from "@/lib/keys-api"
+import { hostHref, profileHref, ssoHref } from "@/lib/links"
 
 export type Need = {
   key: string
@@ -40,7 +41,7 @@ function hostNeeds(hosts: HostsResponse): Need[] {
         level: "error",
         title: `${h.name} is down`,
         description: h.health.error ? sentence(h.health.error) : "It does not answer on its SSH port.",
-        href: "/ssh/hosts",
+        href: hostHref(h.name),
       })
     }
   }
@@ -83,14 +84,14 @@ function names(ps: AWSProfile[]): string {
 // per SSO session (its profiles share the sign-in), as the daemon's alerts.
 function awsNeeds(aws: AWSStatus, now: number): Need[] {
   const warn = aws.warn_minutes_effective * 60_000
-  const bySignIn = new Map<string, { at?: number; ended: boolean; profiles: AWSProfile[] }>()
+  const bySignIn = new Map<string, { at?: number; ended: boolean; profiles: AWSProfile[]; href: string }>()
   for (const p of aws.profiles) {
     const iso = p.sign_in_expires ?? p.role_expires
     const at = iso ? new Date(iso).getTime() : undefined
     const ended = !!p.needs_sign_in || (at !== undefined && at <= now)
     if (!ended && (at === undefined || at - now >= warn)) continue
     const key = p.sso_session ?? p.profile
-    const g = bySignIn.get(key) ?? { ended: false, profiles: [] }
+    const g = bySignIn.get(key) ?? { ended: false, profiles: [], href: p.sso_session ? ssoHref(p.sso_session) : profileHref(p.profile) }
     g.ended ||= ended
     if (at !== undefined && (g.at === undefined || at < g.at)) g.at = at
     g.profiles.push(p)
@@ -105,14 +106,14 @@ function awsNeeds(aws: AWSStatus, now: number): Need[] {
             level: "error",
             title: `AWS sign-in ${key} has ended`,
             description: `Sign in again to use ${names(g.profiles)}.`,
-            href: "/aws/sessions",
+            href: g.href,
           }
         : {
             key: `aws-ending-${key}`,
             level: "warning",
             title: `AWS sign-in ${key} ends in ${countdown(((g.at ?? now) - now) / 1000)}`,
             description: `Sign in again to keep using ${names(g.profiles)}.`,
-            href: "/aws/sessions",
+            href: g.href,
           }
     )
   }

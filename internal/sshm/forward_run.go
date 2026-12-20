@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"slices"
@@ -120,6 +121,10 @@ type Forwards struct {
 	// stopWhy is why the next Reload stops a forward's runner, for its
 	// history (set by the routes that switch it off or change it).
 	stopWhy map[int64]HistoryEntry
+	// restart are the forwards the next Reload stops and starts again even
+	// though they have not changed (switched on again after AWS refused
+	// them).
+	restart map[int64]bool
 
 	changeMu sync.Mutex
 	changes  map[notify.Change]bool // sent within changeEvery
@@ -178,6 +183,7 @@ func (s *Forwards) Start(ctx context.Context, h daemon.Host) (func(context.Conte
 	s.ctx = ctx
 	s.runners = map[int64]*runner{}
 	s.stopWhy = map[int64]HistoryEntry{}
+	s.restart = map[int64]bool{}
 	s.mu.Unlock()
 	if err := s.store.PruneOld(ctx); err != nil {
 		s.log.Warn("could not drop old forward logs", "err", err)
@@ -238,7 +244,7 @@ func (s *Forwards) Reload(ctx context.Context) error {
 	}
 	stopped := map[int64]*runner{}
 	for id, r := range s.runners {
-		if f, ok := want[id]; !ok || !sameForward(f, r.f) {
+		if f, ok := want[id]; !ok || !sameForward(f, r.f) || s.restart[id] {
 			if why, ok := s.stopWhy[id]; ok {
 				r.setWhy(why)
 			}
@@ -248,6 +254,7 @@ func (s *Forwards) Reload(ctx context.Context) error {
 		}
 	}
 	clear(s.stopWhy)
+	clear(s.restart)
 	for id, f := range want {
 		if s.runners[id] == nil {
 			r := newRunner(f)
@@ -521,10 +528,7 @@ func (r *runner) post(ctx context.Context, s *Forwards, log *slog.Logger, kind n
 	if !send {
 		return
 	}
-	e := notify.Event{Kind: kind, Key: "forward:" + strconv.FormatInt(r.f.ID, 10), Link: "/ssh/forwards"}
-	if r.f.Via == ViaSSM {
-		e.Link = "/aws/databases" // the tunnel's row says why
-	}
+	e := notify.Event{Kind: kind, Key: "forward:" + strconv.FormatInt(r.f.ID, 10), Link: forwardLink(r.f)}
 	if kind == notify.ForwardDropped {
 		e.Severity, e.Title = notify.Warning, "ferrybox: forward to "+r.f.Host+" dropped"
 		e.Body = r.f.String() + ": " + err.Error() + ". ferrybox keeps trying."
@@ -535,6 +539,23 @@ func (r *runner) post(ctx context.Context, s *Forwards, log *slog.Logger, kind n
 	if err := s.Notify.Post(context.WithoutCancel(ctx), e); err != nil {
 		log.Warn("notification failed", "err", err)
 	}
+}
+
+// forwardLink is the dashboard page of f's alerts. An SSM tunnel's is the
+// page of the database it goes to (the first label of its target, the
+// database's endpoint), with its profile, as tunnelHref in
+// web/src/lib/links.ts; an ssh forward's is /ssh/forwards, which the
+// dashboard does not have yet (notify.Page sends it to the databases page).
+func forwardLink(f Forward) string {
+	if f.Via != ViaSSM {
+		return "/ssh/forwards"
+	}
+	q := url.Values{"profile": {f.Host}}.Encode()
+	id, _, _ := strings.Cut(f.TargetHost, ".")
+	if id == "" {
+		return "/aws/databases?" + q
+	}
+	return "/aws/databases/" + url.PathEscape(id) + "?" + q
 }
 
 // refused records that AWS refused the forward (StateNotAllowed), posts
@@ -550,11 +571,7 @@ func (r *runner) refused(ctx context.Context, s *Forwards, log *slog.Logger, err
 	})
 	log.Warn("AWS did not allow the forward; not retrying it until it is changed or switched on again", "err", err)
 	if s.Notify != nil {
-		link := "/ssh/forwards"
-		if r.f.Via == ViaSSM {
-			link = "/aws/databases"
-		}
-		e := notify.Event{Kind: notify.ForwardDropped, Severity: notify.Error, Key: "forward:" + strconv.FormatInt(r.f.ID, 10), Link: link,
+		e := notify.Event{Kind: notify.ForwardDropped, Severity: notify.Error, Key: "forward:" + strconv.FormatInt(r.f.ID, 10), Link: forwardLink(r.f),
 			Title: "ferrybox: AWS did not allow the tunnel through " + r.f.Host,
 			Body:  err.Error() + " ferrybox does not retry it until you change its profile or switch it on again."}
 		if perr := s.Notify.Post(context.WithoutCancel(ctx), e); perr != nil {
@@ -566,14 +583,15 @@ func (r *runner) refused(ctx context.Context, s *Forwards, log *slog.Logger, err
 
 // retry starts forward id again if AWS refused it (StateNotAllowed): it is
 // what switching such a forward on (it is still enabled) means. The next
-// Reload starts a new runner.
+// Reload stops the old runner and starts a new one after it, as for a
+// changed forward, so the old runner's "restarted" entry comes before the
+// new one's "starting" (and its port is free first).
 func (s *Forwards) retry(id int64, why string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if r := s.runners[id]; r != nil && r.status().State == StateNotAllowed {
-		r.setWhy(HistoryEntry{Event: HistRestarted, Reason: why})
-		r.stop()
-		delete(s.runners, id)
+		s.stopWhy[id] = HistoryEntry{Event: HistRestarted, Reason: why}
+		s.restart[id] = true
 	}
 }
 

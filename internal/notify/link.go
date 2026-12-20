@@ -3,6 +3,7 @@ package notify
 import (
 	"context"
 	"log/slog"
+	"regexp"
 	"runtime"
 	"strings"
 
@@ -26,15 +27,42 @@ type Preparer interface {
 
 // pages are the dashboard's pages (web/src/lib/nav.ts).
 var pages = map[string]bool{
-	"/": true, "/keys": true, "/ssh/hosts": true, "/aws/sessions": true, "/aws/databases": true, "/settings": true,
+	"/": true, "/keys": true, "/ssh/hosts": true, "/aws/sso": true, "/aws/sessions": true, "/aws/databases": true,
+	"/settings": true,
+}
+
+// details are the dashboard's detail pages (detailRoutes in
+// web/src/lib/nav.ts) by the path they sit under: "/keys/<id>" is a key's
+// own page, "/ssh/hosts/<name>" a host's, "/aws/sso/<name>" an SSO
+// session's and "/aws/sessions/<profile>" a profile's.
+var details = []string{"/keys/", "/ssh/hosts/", "/aws/sso/", "/aws/sessions/", "/aws/databases/"}
+
+// detailSegment matches one escaped path segment (url.PathEscape's output).
+var detailSegment = regexp.MustCompile(`^[A-Za-z0-9._~%@+-]+$`)
+
+// known says whether the dashboard has link's page: a page, or a detail
+// page (one plain segment under a details path: no "/", "..", or
+// fragment), with any query.
+func known(link string) bool {
+	path, _, _ := strings.Cut(link, "?")
+	if pages[path] {
+		return true
+	}
+	for _, d := range details {
+		if rest, ok := strings.CutPrefix(path, d); ok && rest != ".." && rest != "." && detailSegment.MatchString(rest) {
+			return true
+		}
+	}
+	return false
 }
 
 // Page is the dashboard path a click on e's desktop alert opens: e.Link when
-// the dashboard has that page, else the page for e's kind, else home. The
-// one place to update as the dashboard gets detail pages (e.g. a host's or
-// a tunnel's own page).
+// the dashboard has that page (or that object's page), else the page for
+// e's kind, else home. The dashboard's notificationPage
+// (web/src/lib/links.ts) is the same mapping for the bell and the toasts:
+// keep the two in step.
 func Page(e Event) string {
-	if pages[e.Link] {
+	if known(e.Link) {
 		return e.Link
 	}
 	switch e.Kind {

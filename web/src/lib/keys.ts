@@ -24,10 +24,10 @@ export const keysKeys = {
 // has one too, by the same kind of ID (from its public key).
 export const keyPath = (id: string) => buildPath("/keys/:id", { id })
 
-// The Hosts list filtered to the hosts that log in with a key, or to one
-// host by name (there is no host page yet).
+// The Hosts list filtered to the hosts that log in with a key; one host's
+// own page is hostPath (lib/hosts).
 export const hostsWithKeyPath = (id: string) => withSearch("/ssh/hosts", { key: id })
-export const hostPath = (name: string) => withSearch("/ssh/hosts", { q: name })
+export { hostPath } from "@/lib/hosts"
 
 export const typeLabel: Record<KeyType, string> = {
   ed25519: "Ed25519",

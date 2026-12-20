@@ -17,6 +17,7 @@ import type {
   Status,
 } from "../../src/lib/api"
 import type { AWSDatabase, AWSInstance, Forward, HistoryEntry, LogLine } from "../../src/lib/aws-databases"
+import type { KnownHost } from "../../src/lib/hosts"
 import type { FoundKey, KeyDetail, KeyJob, Prompt, SecretStore } from "../../src/lib/keys-api"
 
 export type Fixture = {
@@ -45,6 +46,11 @@ export type Fixture = {
     notAllowed?: string[]
   }
   forwards: Forward[]
+  // known_hosts entries by host name (GET /v1/hosts/{name}/known-hosts).
+  knownHosts?: Record<string, KnownHost[]>
+  // Hosts whose server refuses every key: a login check answers
+  // auth_failed (POST /v1/hosts/{name}/check).
+  loginRefused?: string[]
   // Each forward's log (oldest line first) and connection history (newest
   // entry first), by forward id (T-66; built with dev/fixtures/tunnel-log).
   forwardLogs: Record<number, LogLine[]>

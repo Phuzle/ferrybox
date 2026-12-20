@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"sync"
@@ -578,7 +579,7 @@ func (s *Service) notifyJob(action string, k keys.Key, host string, res keys.Ins
 	if s.Notify == nil || action != "install" || s.ctx.Err() != nil {
 		return
 	}
-	e := notify.Event{Key: "key-install:" + k.ID + "@" + host, Link: "/keys"}
+	e := notify.Event{Key: "key-install:" + k.ID + "@" + host, Link: "/keys/" + url.PathEscape(k.ID)}
 	if err != nil {
 		e.Kind, e.Severity, e.Title = notify.KeyInstallFailed, notify.Error, "ferrybox: installing "+k.Name+" on "+host+" failed"
 		e.Body = err.Error()

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -168,5 +169,58 @@ func TestAPI(t *testing.T) {
 	}
 	if code, _ = call("POST", "/v1/aws/profiles", map[string]any{"profiles": []any{}}); code != 400 {
 		t.Errorf("no profiles: %d", code)
+	}
+}
+
+// Sign-out removes the session's token and its profiles' cached role
+// credentials, and nothing else.
+func TestLogout(t *testing.T) {
+	p := fakeHome(t)
+	w := &Watcher{Paths: p}
+	call := apiServer(t, w)
+	w.load(fakeHost{}.Logger())
+
+	writeToken(t, p, "corp", fakeToken(), time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
+	c, _ := Load(p)
+	dev, ok := c.Profile("dev")
+	if !ok || p.RoleCachePath(dev) == "" {
+		t.Fatalf("dev: %+v", dev)
+	}
+	role := p.RoleCachePath(dev)
+	os.MkdirAll(filepath.Dir(role), 0o700)
+	os.WriteFile(role, []byte(`{"Credentials":{}}`), 0o600)
+	other := filepath.Join(filepath.Dir(role), "other.json")
+	os.WriteFile(other, []byte(`{}`), 0o600)
+
+	w.mu.Lock()
+	w.logins = map[string]*loginState{"corp": {Running: true}}
+	w.mu.Unlock()
+	if code, _ := call("POST", "/v1/aws/sso/corp/logout", nil); code != http.StatusConflict {
+		t.Errorf("while signing in: %d", code)
+	}
+	w.mu.Lock()
+	w.logins["corp"].Running = false
+	w.mu.Unlock()
+
+	code, out := call("POST", "/v1/aws/sso/corp/logout", nil)
+	if code != 200 || out["signed_out"] != true || out["removed"] != float64(2) {
+		t.Fatalf("logout: %d %v", code, out)
+	}
+	for _, f := range []string{p.TokenPath("corp"), role} {
+		if _, err := os.Stat(f); !os.IsNotExist(err) {
+			t.Errorf("%s still there: %v", f, err)
+		}
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Errorf("another cache file went: %v", err)
+	}
+	if st, _ := p.Token("corp", time.Now()); st.SignedIn {
+		t.Error("still signed in")
+	}
+	if code, out = call("POST", "/v1/aws/sso/corp/logout", nil); code != 200 || out["removed"] != float64(0) {
+		t.Errorf("again: %d %v", code, out)
+	}
+	if code, _ = call("POST", "/v1/aws/sso/nope/logout", nil); code != http.StatusNotFound {
+		t.Errorf("unknown: %d", code)
 	}
 }

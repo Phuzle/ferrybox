@@ -21,10 +21,10 @@
 //	curl -X POST 127.0.0.1:7499/__mock/event -d '{"forward":1,"line":"Connection accepted for session [me-1]","stream":"stdout"}'
 //	curl -X POST 127.0.0.1:7499/__mock/event -d '{"forward":1,"event":"dropped","line":"exit status 1: connection reset by peer"}'
 //
-// Routes the real daemon keeps off HTTP (SocketOnly: the host check) are
-// served too, so screens that will need them can be looked at;
-// MOCK_STRICT=1 answers them 404 as the daemon's HTTP listener does. The
-// forwards routes are on HTTP since T-58 (loopback forwards only; DELETE
+// Routes the real daemon keeps off HTTP (SocketOnly) are served too, so
+// screens that will need them can be looked at; MOCK_STRICT=1 answers them
+// 404 as the daemon's HTTP listener does. The host check (login test) is
+// on HTTP since T-68. The forwards routes are on HTTP since T-58 (loopback forwards only; DELETE
 // asks for a confirm token first). The IAM token route is not mocked: the
 // browser never gets a token.
 //
@@ -38,6 +38,7 @@ import type {
   HostRequest,
   HostStatus,
   IncludeResponse,
+  LoginCheck,
   Notification,
   NotificationKind,
   NotifyMode,
@@ -54,6 +55,8 @@ import type {
   TunnelHistory,
   TunnelLog,
 } from "../src/lib/aws-databases"
+import type { AWSLogout, AWSProfileConfig, AWSProfiles, AWSSetting } from "../src/lib/aws"
+import type { HostKnownHosts } from "../src/lib/hosts"
 import type { KeyDetail, KeyJob, KeyList, KeyType } from "../src/lib/keys-api"
 import { iso, type Fixture } from "./fixtures/types"
 
@@ -291,7 +294,7 @@ function startTunnel(s: State, f: Forward) {
         severity: "error",
         title: `ferrybox: AWS did not allow the tunnel through ${f.host}`,
         body: `${f.lastError} ferrybox does not retry it until you change its profile or switch it on again.`,
-        link: "/aws/databases",
+        link: `/aws/databases/${encodeURIComponent(f.targetHost?.split(".")[0] ?? "")}?profile=${encodeURIComponent(f.host)}`,
         key: `forward:${f.id}`,
       })
     } else {
@@ -437,8 +440,8 @@ function finishJob(s: State, job: KeyJob, ok: boolean, error?: string) {
     notify(
       s,
       ok
-        ? { kind: "key.installed", severity: "success", title: `${job.key} is on ${job.host}`, link: "/keys" }
-        : { kind: "key.install_failed", severity: "error", title: `${job.key} was not installed on ${job.host}`, body: error, link: "/keys" }
+        ? { kind: "key.installed", severity: "success", title: `${job.key} is on ${job.host}`, link: `/keys/${job.key_id}` }
+        : { kind: "key.install_failed", severity: "error", title: `${job.key} was not installed on ${job.host}`, body: error, link: `/keys/${job.key_id}` }
     )
   }
 }
@@ -537,14 +540,39 @@ const routes: Route[] = [
     },
   },
   {
+    // A real ssh login in BatchMode (T-68: on HTTP for "Test connection").
+    // A host that is down cannot be reached; one with no key the server
+    // knows is refused (the fixture's loginRefused).
     method: "POST",
     pattern: "/v1/hosts/{name}/check",
-    socketOnly: true,
+    handle: async (c) => {
+      const h = hostByName(c.s, c.p.name)
+      if (!h) return fail(404, `no host named ${c.p.name}`)
+      await sleep(900)
+      const at = iso(Date.now())
+      const check: LoginCheck =
+        h.health.state === "down"
+          ? { result: "unreachable", message: `ssh: connect to host ${h.hostname} port ${h.port}: Connection refused`, duration_ms: 40, checked_at: at }
+          : c.s.loginRefused?.includes(h.name)
+            ? { result: "auth_failed", message: `${h.user}@${h.hostname}: Permission denied (publickey).`, duration_ms: 610, checked_at: at }
+            : { result: "ok", duration_ms: 420 + Math.round(Math.random() * 300), checked_at: at }
+      h.login_check = check
+      return json(200, check)
+    },
+  },
+  {
+    method: "GET",
+    pattern: "/v1/hosts/{name}/known-hosts",
     handle: (c) => {
       const h = hostByName(c.s, c.p.name)
       if (!h) return fail(404, `no host named ${c.p.name}`)
-      h.health = { state: "up", latency_ms: 40 + Math.round(Math.random() * 60), checked_at: iso(Date.now()) }
-      return json(200, h.health)
+      return json(200, {
+        name: h.hostname || h.name,
+        port: h.port || 22,
+        proxied: !!h.proxy_jump || !!h.proxy_command,
+        files: ["/Users/you/.ssh/known_hosts", "/Users/you/.ssh/known_hosts2"],
+        entries: c.s.knownHosts?.[h.name] ?? [],
+      } satisfies HostKnownHosts)
     },
   },
 
@@ -870,15 +898,35 @@ const routes: Route[] = [
     pattern: "/v1/aws/profiles",
     handle: (c) =>
       json(200, {
-        profiles: c.s.aws.status.profiles.map((p, i) => ({
-          name: p.profile,
-          kind: p.kind,
-          sso_session: p.sso_session,
-          owner: "yours",
-          files: [`/Users/you/.aws/config:${i * 6 + 1}`],
-        })),
+        profiles: c.s.aws.status.profiles.map((p, i): AWSProfileConfig => {
+          const line = i * 6 + 1
+          const region = p.kind === "sso" ? "eu-west-1" : undefined
+          const settings: AWSSetting[] =
+            p.kind === "sso"
+              ? [
+                  { key: "sso_session", value: p.sso_session ?? "", line: line + 1 },
+                  { key: "sso_account_id", value: p.account ?? "", line: line + 2 },
+                  { key: "sso_role_name", value: p.role ?? "", line: line + 3 },
+                  { key: "region", value: region!, line: line + 4 },
+                ]
+              : [
+                  { key: "aws_access_key_id", value: "AKIA…EXAMPLE", line: 2 },
+                  { key: "aws_secret_access_key", value: "(hidden)", line: 3 },
+                ]
+          return {
+            name: p.profile,
+            kind: p.kind,
+            sso_session: p.sso_session,
+            account_id: p.kind === "sso" ? p.account : undefined,
+            role_name: p.kind === "sso" ? p.role : undefined,
+            region,
+            owner: p.kind === "sso" && p.profile !== "dev" ? "ferrybox" : "yours",
+            settings,
+            files: p.kind === "sso" ? [`/Users/you/.aws/config:${line}`] : [`/Users/you/.aws/credentials:1`],
+          }
+        }),
         warnings: [],
-      }),
+      } satisfies AWSProfiles),
   },
   { method: "GET", pattern: "/v1/aws/sso", handle: (c) => json(200, { sessions: c.s.aws.sso }) },
   {
@@ -930,6 +978,33 @@ const routes: Route[] = [
         for (const n of c.s.notifications) if (n.key === `aws:session:${ss.name}`) n.dismissed = true
       }, 3000)
       return json(202, { started: true })
+    },
+  },
+  {
+    method: "POST",
+    pattern: "/v1/aws/sso/{name}/logout",
+    handle: (c) => {
+      const ss = c.s.aws.sso.find((x) => x.name === c.p.name)
+      if (!ss) return fail(404, `no sso-session ${c.p.name}`)
+      if (ss.login_running) return fail(409, "a sign-in for this session is running; wait for it to end")
+      const removed = ss.token.expires_at ? 1 : 0
+      ss.token = { session: ss.name, signed_in: false }
+      for (const p of c.s.aws.status.profiles) {
+        if (p.sso_session !== ss.name) continue
+        Object.assign(p, {
+          healthy: false,
+          needs_sign_in: true,
+          error: "needs AWS sign-in: Error loading SSO Token: Token for " + ss.name + " does not exist",
+          sign_in_expires: undefined,
+          sign_in_expires_in: undefined,
+          role_expires: undefined,
+          role_expires_in: undefined,
+          checked_at: iso(Date.now()),
+        })
+        if (!c.s.aws.signedOut.includes(p.profile)) c.s.aws.signedOut.push(p.profile)
+        for (const f of c.s.forwards) if (f.host === p.profile && f.enabled) Object.assign(f, { state: "needs-aws-sign-in", since: iso(Date.now()) })
+      }
+      return json(200, { signed_out: true, removed } satisfies AWSLogout)
     },
   },
   {

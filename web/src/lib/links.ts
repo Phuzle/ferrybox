@@ -1,0 +1,100 @@
+// Links between objects (dashboard convention 1): where a host, a key, an
+// AWS profile, a tunnel or a notification opens. Pages that only name an
+// object (Home, the bell) link through these, so a detail page that lands
+// later (a host's own page) is picked up in one place.
+
+import type { Notification } from "@/lib/api"
+import { profilePath, ssoPath } from "@/lib/aws"
+import { hostPath } from "@/lib/hosts"
+import { keyPath } from "@/lib/keys"
+import { allPages, detailRoutes } from "@/lib/nav"
+import { buildPath, withSearch } from "@/lib/paths"
+
+// detailHref is pattern's page for params when the dashboard has that
+// detail page (lib/nav detailRoutes), else fallback.
+export function detailHref(pattern: string, params: Record<string, string>, fallback: string): string {
+  return detailRoutes.some((d) => d.pattern === pattern) ? buildPath(pattern, params) : fallback
+}
+
+// hostHref is a host's own page.
+export function hostHref(name: string): string {
+  return hostPath(name)
+}
+
+// hostsHref is the Hosts list showing only hosts in state ("down", "slow",
+// "unknown").
+export function hostsHref(status?: string): string {
+  return withSearch("/ssh/hosts", { status })
+}
+
+export function keyHref(id: string): string {
+  return keyPath(id)
+}
+
+// profileHref is an AWS profile's own page.
+export function profileHref(profile: string): string {
+  return profilePath(profile)
+}
+
+// ssoHref is an SSO session's own page (with its sign-in).
+export function ssoHref(name: string): string {
+  return ssoPath(name)
+}
+
+// tunnelHref is the page of the database an SSM tunnel goes to: its
+// target is the database's endpoint, whose first label is the database's
+// id. A tunnel with no such target opens the Databases list.
+export function tunnelHref(f: { host: string; targetHost?: string }): string {
+  const id = f.targetHost?.split(".")[0]
+  if (!id) return withSearch("/aws/databases", { profile: f.host })
+  return withSearch(buildPath("/aws/databases/:id", { id }), { profile: f.host })
+}
+
+// kindPages is the page for each kind of notification, as Page in
+// internal/notify/link.go (the desktop alerts): keep the two in step
+// (internal/notify/testdata/pages.json runs the same cases on both).
+const kindPages: Record<string, string> = {
+  "host.down": "/ssh/hosts",
+  "host.up": "/ssh/hosts",
+  // Saved forwards and SSM tunnels are listed on the databases page.
+  "forward.dropped": "/aws/databases",
+  "forward.back": "/aws/databases",
+  "aws.session.expiring": "/aws/sessions",
+  "aws.session.expired": "/aws/sessions",
+  "key.installed": "/keys",
+  "key.install_failed": "/keys",
+  // prompt.waiting: Home lists waiting prompts.
+}
+
+// linkPages are the dashboard's pages, and detailPrefixes the paths its
+// detail pages sit under ("/ssh/hosts/" for /ssh/hosts/:name): the pages
+// and details of notify.Page.
+export const linkPages = allPages.map((p) => p.path)
+export const detailPrefixes = detailRoutes.map((d) => d.pattern.replace(/[^/]*$/, ""))
+
+// detailSegment is one escaped path segment, as notify.Page's.
+const detailSegment = /^[A-Za-z0-9._~%@+-]+$/
+
+// knownLink says whether the dashboard has link's page: a page, or one
+// plain segment (no "/", "..", or fragment) under a detail page's path,
+// with any query. Exactly notify.Page's known.
+function knownLink(link: string): boolean {
+  const q = link.indexOf("?")
+  const path = q < 0 ? link : link.slice(0, q)
+  if (linkPages.includes(path)) return true
+  return detailPrefixes.some((d) => {
+    if (!path.startsWith(d)) return false
+    const rest = path.slice(d.length)
+    return rest !== "." && rest !== ".." && detailSegment.test(rest)
+  })
+}
+
+// notificationPage is where a notification opens: its link when the
+// dashboard has that page (a list or a detail page: a host's, an SSO
+// session's, a profile's, a key's, a database's), else its kind's page,
+// else Home. The bell, Home's Alerts card and the toasts all use it.
+export function notificationPage(n: Pick<Notification, "kind" | "link">): string {
+  const link = n.link ?? ""
+  if (knownLink(link)) return link
+  return kindPages[n.kind] ?? "/"
+}

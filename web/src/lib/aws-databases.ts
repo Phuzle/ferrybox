@@ -6,16 +6,16 @@
 // here: the browser never receives one; the screen shows
 // `fbx aws db token` instead.
 
-import { CloudIcon, DatabaseIcon } from "lucide-react"
+import { DatabaseIcon } from "lucide-react"
 
 import {
   ApiError,
   confirmFirst,
   request,
   type AWSProfile,
-  type AWSStatus,
   type Confirm,
 } from "@/lib/api"
+import { profilePath } from "@/lib/aws"
 import { registerCommandProvider } from "@/lib/commands"
 import { buildPath, withSearch } from "@/lib/paths"
 
@@ -337,10 +337,10 @@ export function databasesPath(profile?: string) {
   return withSearch("/aws/databases", { profile })
 }
 
-// sessionPath is where an AWS profile's sign-in is shown: the AWS
-// Sessions page, with the profile in the query for when it filters by it.
+// sessionPath is an AWS profile's own page (its sign-in, identity and
+// links), /aws/sessions/:profile.
 export function sessionPath(profile: string) {
-  return withSearch("/aws/sessions", { profile })
+  return profilePath(profile)
 }
 
 // tunnelLocal is the address clients of a tunnel connect to.
@@ -350,7 +350,7 @@ export function tunnelLocal(f: Pick<Forward, "bindAddr" | "bindPort">) {
 }
 
 // The command box finds every database of every profile whose list the
-// dashboard has loaded, and each profile's databases.
+// dashboard has loaded (profiles themselves: lib/aws.ts).
 registerCommandProvider("aws-databases", (cache) =>
   cache.data<AWSDatabases>(awsDBKeys.lists).flatMap(({ data }) =>
     data.databases.map((d) => ({
@@ -361,20 +361,6 @@ registerCommandProvider("aws-databases", (cache) =>
       keywords: [d.host, d.db_name, d.cluster, d.kind].filter((x): x is string => !!x),
       icon: DatabaseIcon,
       href: databasePath(data.profile, d),
-    }))
-  )
-)
-
-registerCommandProvider("aws-profiles", (cache) =>
-  cache.data<AWSStatus>(awsDBKeys.status).flatMap(({ data }) =>
-    data.profiles.map((p) => ({
-      id: `aws-profile:${p.profile}`,
-      group: "AWS profiles",
-      label: p.profile,
-      hint: `Databases${p.account ? ` · ${p.account}` : ""}`,
-      keywords: [p.role, p.sso_session, "databases"].filter((x): x is string => !!x),
-      icon: CloudIcon,
-      href: databasesPath(p.profile),
     }))
   )
 )

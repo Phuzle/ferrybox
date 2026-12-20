@@ -36,7 +36,7 @@ const fixture: FixtureFn = (now) => {
     severity: "warning",
     title: "ferrybox: forward to dev dropped",
     body: `-L 15432:${dev.targetHost}:5432 via SSM i-0ba5710000000001: exit status 1: Cannot perform start session: connection reset by peer. ferrybox keeps trying.`,
-    link: "/aws/databases",
+    link: `/aws/databases/${dev.targetHost?.split(".")[0]}?profile=dev`,
     key: "forward:1",
     count: 1,
     createdAt: iso(now - 4 * min),

@@ -3,12 +3,15 @@ import {
   ArrowDownIcon,
   ArrowUpDownIcon,
   ArrowUpIcon,
+  CheckIcon,
   CopyIcon,
   EllipsisIcon,
+  KeyRoundIcon,
   LinkIcon,
   PencilIcon,
   PlusIcon,
   SearchIcon,
+  ServerIcon,
   TerminalIcon,
   Trash2Icon,
   TriangleAlertIcon,
@@ -16,6 +19,7 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 
+import { HealthDot, healthLabel } from "@/components/health-dot"
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
   AlertDialog,
@@ -29,7 +33,7 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -39,34 +43,26 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { api, ApiError, type Confirm, type HostStatus, type HostsResponse, type Key } from "@/lib/api"
+import { copyText, runAction } from "@/lib/actions"
+import { api, ApiError, type Confirm, type HostStatus, type HostsResponse } from "@/lib/api"
 import { plural, sentence } from "@/lib/format"
-import { findAnyKey, hostsUsing, keyIDOf, keyOf, keyPath, keysKeys } from "@/lib/keys"
-import type { KeyList } from "@/lib/keys-api"
-import { Link, setSearchParams, useSearchParam } from "@/lib/router"
-import { type Poll } from "@/lib/use-poll"
+import { address, addressProblem, copySSH, fileName, hostPath, hostsKeys, invalidateHostsSoon, nameProblem, suggestKeyName, userProblem } from "@/lib/hosts"
+import { findAnyKey, hostsUsing, keyIDOf, keyOf, keyPath, keysKeys, typeLabel } from "@/lib/keys"
+import { keysApi, type KeyDetail, type KeyJob, type KeyList, type KeyType } from "@/lib/keys-api"
+import { queryCache } from "@/lib/query"
+import { Link, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
 import { useQuery } from "@/lib/use-query"
+import { JobStatus, message, storeWords, useKeyJob, type StoreWords } from "@/pages/keys"
 
-
-function fileName(path: string) {
-  return path.split("/").pop() ?? path
-}
-
-function address(h: HostStatus) {
-  const host = h.hostname || h.name
-  return h.port && h.port !== 22 ? `${host}:${h.port}` : host
-}
-
-type SortKey = "name" | "address" | "user"
+type SortKey = "name" | "address" | "user" | "group"
 type Source = "all" | "config" | "ferrybox"
 
 function SortHead({
@@ -84,10 +80,7 @@ function SortHead({
 }) {
   const Icon = sort.key !== k ? ArrowUpDownIcon : sort.desc ? ArrowDownIcon : ArrowUpIcon
   return (
-    <TableHead
-      className={className}
-      aria-sort={sort.key !== k ? undefined : sort.desc ? "descending" : "ascending"}
-    >
+    <TableHead className={className} aria-sort={sort.key !== k ? undefined : sort.desc ? "descending" : "ascending"}>
       <Button variant="ghost" size="sm" className="-ml-2.5" onClick={() => onSort(k)}>
         {children}
         <Icon data-icon="inline-end" />
@@ -96,100 +89,344 @@ function SortHead({
   )
 }
 
-// copyText uses the Clipboard API, or a hidden textarea where the browser
-// refuses it (an http page, an embedded browser).
-async function copyText(text: string) {
-  try {
-    await navigator.clipboard.writeText(text)
-    return true
-  } catch {
-    const ta = document.createElement("textarea")
-    ta.value = text
-    ta.setAttribute("readonly", "")
-    ta.style.position = "fixed"
-    ta.style.opacity = "0"
-    document.body.appendChild(ta)
-    ta.select()
-    const ok = document.execCommand("copy")
-    ta.remove()
-    return ok
-  }
+// ---------- the inline "Create a new key" (T-68) ----------
+
+const bitsFor: Partial<Record<KeyType, number[]>> = {
+  rsa: [3072, 4096],
+  ecdsa: [256, 384, 521],
 }
 
-async function copySSH(name: string) {
-  if (await copyText(`ssh ${name}`)) toast.success(`Copied ssh ${name}`)
-  else toast.error("The browser did not allow copying.", { description: `The command is: ssh ${name}` })
-}
-
-// The daemon's checks (internal/sshm: plainWord, validAddr), so the form can
-// say what is wrong before it sends. The daemon checks again either way.
-// ssh puts the name, address and user into shell-run lines of the user's own
-// config, so these stay plain: none may start with - or ".".
-function plainWord(s: string, extra: string, max: number) {
-  if (s === "" || s.length > max || s[0] === "-" || s[0] === ".") return false
-  for (const c of s) {
-    if (!/[A-Za-z0-9]/.test(c) && !extra.includes(c)) return false
-  }
-  return true
-}
-
-function nameProblem(s: string) {
-  if (s === "") return undefined
-  return plainWord(s, "._-", 253)
-    ? undefined
-    : "Use letters, digits and . _ - only, not starting with - or a dot."
-}
-
-function addressProblem(s: string) {
-  if (s === "") return undefined
-  // An IPv6 address; the daemon parses it properly.
-  if (s.includes(":") && /^[0-9A-Fa-f:.]+$/.test(s)) return undefined
-  return plainWord(s, "._-", 253)
-    ? undefined
-    : "Use an IP address or a host name (letters, digits and . _ -), not starting with - or a dot."
-}
-
-function userProblem(s: string) {
-  if (s === "") return undefined
-  return plainWord(s, "._-@+", 255)
-    ? undefined
-    : "Use letters, digits and . _ - @ + only, not starting with - or a dot."
-}
-
-// message is an API error for people: without the "bad request: " the
-// daemon puts in front.
-function message(e: Error) {
-  return sentence(e.message.replace(/^bad request: /i, ""))
-}
-
-// HostSheet adds a host to ferrybox's file, or changes one of its hosts.
-function HostSheet({
-  open,
-  onOpenChange,
-  editing,
-  keys,
-  keysError,
-  onSaved,
+// NewKeySection makes a key without leaving the host dialog: a compact part
+// of the same form (not a form of its own: forms must not nest), so Enter
+// in it makes the key rather than saving the host. The passphrase is never
+// shown and is forgotten on Cancel, after the key is made, and when the
+// section closes (it unmounts).
+function NewKeySection({
+  defaultName,
+  store,
+  onCreated,
+  onCancel,
 }: {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  editing?: HostStatus
-  keys: Omit<Key, "hosts">[]
-  // keysError: the key list did not load, so "no keys" is not known.
-  keysError?: string
-  onSaved: (name: string, linked: boolean) => void
+  defaultName: string
+  store: StoreWords
+  onCreated: (k: KeyDetail) => void
+  onCancel: () => void
 }) {
+  const [name, setName] = React.useState(defaultName)
+  const [type, setType] = React.useState<KeyType>("ed25519")
+  const [bits, setBits] = React.useState<number>()
+  const [where, setWhere] = React.useState<"store" | "file">("store")
+  const [pass, setPass] = React.useState("")
+  const [pass2, setPass2] = React.useState("")
+  const [busy, setBusy] = React.useState(false)
+  const [error, setError] = React.useState<string>()
+  const sizes = bitsFor[type]
+  const mismatch = pass !== pass2
+  const showMismatch = mismatch && pass2 !== ""
+  const can = !busy && !mismatch && !!name.trim()
+
+  const create = async () => {
+    if (!can) return
+    setBusy(true)
+    setError(undefined)
+    const r = await runAction(
+      () =>
+        keysApi.create({
+          name: name.trim(),
+          type,
+          bits: sizes ? (bits ?? sizes[0]) : undefined,
+          passphrase: pass || undefined,
+          file: where === "file",
+        }),
+      {
+        success: (k) => ({
+          title: `Created ${k.name}`,
+          description: "Picked for this host. The key stays in Keys even if you cancel the host.",
+        }),
+        error: "The key was not created",
+        invalidate: keysKeys.list,
+        // The section shows the daemon's message itself.
+        quiet: true,
+      }
+    )
+    setPass("")
+    setPass2("")
+    setBusy(false)
+    if (r.ok) onCreated(r.value)
+    else setError(message(r.error as Error))
+  }
+
+  // Enter in a field makes the key, not the host.
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Enter" && (e.target as HTMLElement).tagName === "INPUT") {
+      e.preventDefault()
+      void create()
+    }
+  }
+
+  return (
+    <FieldSet className="gap-4 rounded-lg border p-3" onKeyDown={onKeyDown} aria-busy={busy || undefined}>
+      <FieldLegend variant="label" className="mb-0">
+        Create a new key
+      </FieldLegend>
+      <Field>
+        <FieldLabel htmlFor="new-key-name">Key name</FieldLabel>
+        <Input id="new-key-name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" spellCheck={false} autoFocus disabled={busy} />
+      </Field>
+      <div className="grid grid-cols-2 gap-3">
+        <Field>
+          <FieldLabel htmlFor="new-key-type">Type</FieldLabel>
+          <Select
+            value={type}
+            onValueChange={(v) => {
+              setType(v as KeyType)
+              setBits(undefined)
+            }}
+            disabled={busy}
+          >
+            <SelectTrigger id="new-key-type" className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value="ed25519">Ed25519</SelectItem>
+                <SelectItem value="rsa">RSA</SelectItem>
+                <SelectItem value="ecdsa">ECDSA</SelectItem>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </Field>
+        {sizes ? (
+          <Field>
+            <FieldLabel htmlFor="new-key-bits">Size</FieldLabel>
+            <Select value={String(bits ?? sizes[0])} onValueChange={(v) => setBits(Number(v))} disabled={busy}>
+              <SelectTrigger id="new-key-bits" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  {sizes.map((b) => (
+                    <SelectItem key={b} value={String(b)}>
+                      {b} bits
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </Field>
+        ) : (
+          <Field>
+            <FieldLabel htmlFor="new-key-where">Private key in</FieldLabel>
+            <WhereSelect where={where} setWhere={setWhere} store={store} disabled={busy} />
+          </Field>
+        )}
+      </div>
+      {sizes && (
+        <Field>
+          <FieldLabel htmlFor="new-key-where">Private key in</FieldLabel>
+          <WhereSelect where={where} setWhere={setWhere} store={store} disabled={busy} />
+        </Field>
+      )}
+      <div className="grid grid-cols-2 gap-3">
+        <Field>
+          <FieldLabel htmlFor="new-key-pass">Passphrase</FieldLabel>
+          <Input
+            id="new-key-pass"
+            type="password"
+            value={pass}
+            onChange={(e) => setPass(e.target.value)}
+            autoComplete="new-password"
+            placeholder="optional"
+            disabled={busy}
+          />
+        </Field>
+        <Field data-invalid={showMismatch || undefined}>
+          <FieldLabel htmlFor="new-key-pass2">Again</FieldLabel>
+          <Input
+            id="new-key-pass2"
+            type="password"
+            value={pass2}
+            onChange={(e) => setPass2(e.target.value)}
+            autoComplete="new-password"
+            aria-invalid={showMismatch || undefined}
+            aria-describedby={showMismatch ? "new-key-mismatch" : undefined}
+            disabled={busy}
+          />
+        </Field>
+      </div>
+      {showMismatch && <FieldError id="new-key-mismatch">The passphrases differ.</FieldError>}
+      {error && (
+        <Alert variant="destructive">
+          <TriangleAlertIcon />
+          <AlertTitle>Not created</AlertTitle>
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      )}
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={busy}
+          onClick={() => {
+            setPass("")
+            setPass2("")
+            onCancel()
+          }}
+        >
+          Cancel
+        </Button>
+        <Button type="button" size="sm" disabled={!can} onClick={() => void create()}>
+          {busy ? <Spinner data-icon="inline-start" /> : <KeyRoundIcon data-icon="inline-start" />}
+          Create key
+        </Button>
+      </div>
+    </FieldSet>
+  )
+}
+
+function WhereSelect({
+  where,
+  setWhere,
+  store,
+  disabled,
+}: {
+  where: "store" | "file"
+  setWhere: (w: "store" | "file") => void
+  store: StoreWords
+  disabled?: boolean
+}) {
+  return (
+    <Select value={where} onValueChange={(v) => setWhere(v as "store" | "file")} disabled={disabled}>
+      <SelectTrigger id="new-key-where" className="w-full">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectGroup>
+          <SelectItem value="store">{store.label}</SelectItem>
+          <SelectItem value="file">A file in ~/.ssh/ferrybox/keys</SelectItem>
+        </SelectGroup>
+      </SelectContent>
+    </Select>
+  )
+}
+
+// ---------- after saving: put the new key on the server ----------
+
+// InstallStep is the host dialog once a host was saved with a key made in
+// it: install the key over ssh (the existing install route) while the
+// server still lets you in another way, or copy the public key.
+function InstallStep({ host, k }: { host: HostStatus; k: KeyDetail }) {
+  const [copied, setCopied] = React.useState(false)
+  const { job, prompts, busy, error, live, now, start, clearPrompts } = useKeyJob((j: KeyJob) => {
+    // The key now lists the host it is on.
+    queryCache.invalidate(keysKeys.list)
+    if (j.state === "done") toast.success(j.result === "present" ? `${j.key} was already on ${j.host}` : `Installed ${j.key} on ${j.host}`)
+    else
+      toast.error(`${j.key} was not installed on ${j.host}`, {
+        description: j.error ? sentence(j.error) : undefined,
+      })
+  })
+  // A host that does not answer cannot be installed on now.
+  const reachable = host.health.state !== "down"
+  return (
+    <div className="flex flex-col gap-4">
+      {reachable ? (
+        <div className="flex flex-col gap-3 rounded-lg border p-3">
+          <p className="text-sm">
+            ferrybox logs in to <span className="font-medium">{host.name}</span> once more and adds the key to ~/.ssh/authorized_keys there. ssh offers {k.name}{" "}
+            first, which the server does not have yet, so it needs another way in for this login: a password (asked here) or another key in your SSH config.
+          </p>
+          {job && <JobStatus job={job} prompts={prompts} now={now} onAnswered={clearPrompts} />}
+          {error && (
+            <Alert variant="destructive">
+              <TriangleAlertIcon />
+              <AlertTitle>Not started</AlertTitle>
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          )}
+          {(!job || job.state === "failed") && (
+            <Button type="button" className="self-start" disabled={busy || live} onClick={() => start(k.id, host.name)}>
+              {busy ? <Spinner data-icon="inline-start" /> : <ServerIcon data-icon="inline-start" />}
+              {job ? "Try again" : `Install on ${host.name}`}
+            </Button>
+          )}
+        </div>
+      ) : (
+        <Alert>
+          <TriangleAlertIcon />
+          <AlertTitle>{host.name} does not answer now</AlertTitle>
+          <AlertDescription>
+            So ferrybox cannot install the key over ssh. Add the line below yourself, or install it later from{" "}
+            <Link href={keyPath(k.id)} className="underline underline-offset-4">
+              {k.name}'s page
+            </Link>
+            .
+          </AlertDescription>
+        </Alert>
+      )}
+      {job?.state !== "done" && (
+        <Field>
+          <FieldLabel htmlFor="new-key-public">{reachable ? "Or add it yourself" : "The public key"}</FieldLabel>
+          <div className="flex items-start gap-1">
+            <code id="new-key-public" className="min-w-0 flex-1 rounded-md bg-muted px-2 py-1 font-mono text-xs break-all">
+              {k.public_key}
+            </code>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Copy the public key"
+              onClick={async () => {
+                const r = await copyText(k.public_key, "the public key")
+                if (!r.ok) return
+                setCopied(true)
+                window.setTimeout(() => setCopied(false), 1500)
+              }}
+            >
+              {copied ? <CheckIcon /> : <CopyIcon />}
+            </Button>
+          </div>
+          <FieldDescription>
+            One line for ~/.ssh/authorized_keys on the server
+            {host.user ? ` (user ${host.user})` : ""}. The private key stays in ferrybox.
+          </FieldDescription>
+        </Field>
+      )}
+    </div>
+  )
+}
+
+// ---------- the host dialog ----------
+
+// HostDialog adds a host to ferrybox's file, or changes one of its hosts
+// (convention 4: a Dialog). Its key can be made right here; once saved
+// with such a key, it stays open to put the key on the server.
+export function HostDialog({ open, onOpenChange, editing }: { open: boolean; onOpenChange: (open: boolean) => void; editing?: HostStatus }) {
+  const keysQuery = useQuery<KeyList>(keysKeys.list, { pollMs: 60_000 })
+  const listed = React.useMemo(() => keysQuery.data?.keys ?? [], [keysQuery.data])
+  const keysError = keysQuery.data ? undefined : keysQuery.error?.message
+  const store = storeWords(keysQuery.data?.secret_store)
   const [name, setName] = React.useState(editing?.name ?? "")
   const [addr, setAddr] = React.useState(editing?.hostname ?? "")
   const [user, setUser] = React.useState(editing?.user ?? "")
   const [port, setPort] = React.useState(editing?.port && editing.port !== 22 ? String(editing.port) : "")
   // The key the host has now: an edit sends it back unless changed, as a
   // PUT without a key removes the host's IdentityFile lines.
-  const current = editing && (keyOf(editing, keys)?.id ?? keyIDOf(editing))
+  const current = editing && (keyOf(editing, listed)?.id ?? keyIDOf(editing))
   const [key, setKey] = React.useState(current ?? "none")
+  // Keys made in this dialog, until the list has them.
+  const [made, setMade] = React.useState<KeyDetail[]>([])
+  const [making, setMaking] = React.useState(false)
+  const [saved, setSaved] = React.useState<{
+    host: HostStatus
+    key: KeyDetail
+  }>()
   const [error, setError] = React.useState<string>()
   const [busy, setBusy] = React.useState(false)
+  const keyTrigger = React.useRef<HTMLButtonElement>(null)
 
+  const keys = React.useMemo(() => [...listed, ...made.filter((m) => !listed.some((k) => k.id === m.id))], [listed, made])
   const usable = keys.filter((k) => k.location !== "public-only")
   // The host's own IdentityFile lines that are not a ferrybox key (from
   // `ferrybox hosts add -i FILE` or an edit by hand).
@@ -201,164 +438,264 @@ function HostSheet({
   const userBad = userProblem(user.trim())
   const invalid = portBad || !!nameBad || !!addrBad || !!userBad
 
-  const submit = (e: React.FormEvent) => {
+  // close: Cancel, Escape, the X. What was saved stays; a key made here
+  // stays too, and the toast says so.
+  const close = () => {
+    if (busy) return
+    setMaking(false)
+    if (!saved && made.length > 0) {
+      toast.info(`Kept ${made.map((k) => k.name).join(", ")}`, {
+        description: `The ${made.length === 1 ? "key you made stays" : "keys you made stay"} in Keys; the host was not ${editing ? "changed" : "added"}.`,
+      })
+    }
+    onOpenChange(false)
+  }
+
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (invalid) return
+    if (invalid || making) return
     setBusy(true)
     setError(undefined)
-    const body = { address: addr.trim(), user: user.trim() || undefined, port: portNum, key: key === "none" ? undefined : key }
-    const call = editing ? api.editHost(editing.name, body) : api.addHost({ name: name.trim(), ...body })
-    call.then(
-      (r) => {
-        onOpenChange(false)
-        onSaved(r.host.name, r.link.linked)
-      },
-      (err: Error) => {
-        setBusy(false)
-        setError(message(err))
-      }
-    )
+    const hostName = editing ? editing.name : name.trim()
+    const body = {
+      address: addr.trim(),
+      user: user.trim() || undefined,
+      port: portNum,
+      key: key === "none" ? undefined : key,
+    }
+    const r = await runAction(() => (editing ? api.editHost(editing.name, body) : api.addHost({ name: hostName, ...body })), {
+      success: (res) => ({
+        title: editing ? `Saved ${res.host.name}` : `Added ${res.host.name}`,
+        description: res.link.linked ? `ssh ${res.host.name} connects to it.` : "Plain ssh sees it once the Include line is added.",
+      }),
+      error: editing ? `${hostName} was not saved` : `${hostName} was not added`,
+      quiet: true,
+    })
+    setBusy(false)
+    if (!r.ok) {
+      setError(message(r.error as Error))
+      return
+    }
+    invalidateHostsSoon()
+    const fresh = made.find((k) => k.id === key)
+    if (fresh)
+      setSaved({
+        host: {
+          ...r.value.host,
+          health: editing?.health ?? { state: "unknown" },
+        },
+        key: fresh,
+      })
+    else onOpenChange(false)
   }
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="flex flex-col gap-0">
-        <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
-          <SheetHeader>
-            <SheetTitle>{editing ? `Edit ${editing.name}` : "Add host"}</SheetTitle>
-            <SheetDescription>
-              {editing
-                ? "Changes its address, user, port and key in ~/.ssh/ferrybox/config. Its other settings stay."
-                : "Written to ~/.ssh/ferrybox/config, so ssh <name> connects to it."}
-            </SheetDescription>
-          </SheetHeader>
-          <FieldGroup className="flex-1 overflow-y-auto px-4">
-            <Field data-disabled={editing ? true : undefined} data-invalid={!!nameBad || undefined}>
-              <FieldLabel htmlFor="host-name">Name</FieldLabel>
-              <Input
-                id="host-name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="vps"
-                required
-                disabled={!!editing}
-                autoComplete="off"
-                spellCheck={false}
-                aria-invalid={!!nameBad || undefined}
-                aria-describedby={nameBad ? "host-name-error" : undefined}
-              />
-              {nameBad ? (
-                <FieldError id="host-name-error">{nameBad}</FieldError>
-              ) : (
-                <FieldDescription>What you type after ssh. Letters, digits, dots, dashes and underscores.</FieldDescription>
-              )}
-            </Field>
-            <Field data-invalid={!!addrBad || undefined}>
-              <FieldLabel htmlFor="host-address">Address</FieldLabel>
-              <Input
-                id="host-address"
-                value={addr}
-                onChange={(e) => setAddr(e.target.value)}
-                placeholder="203.0.113.7 or vps.example.com"
-                required
-                autoComplete="off"
-                spellCheck={false}
-                aria-invalid={!!addrBad || undefined}
-                aria-describedby={addrBad ? "host-address-error" : undefined}
-              />
-              {addrBad && <FieldError id="host-address-error">{addrBad}</FieldError>}
-            </Field>
-            <div className="grid grid-cols-[1fr_7rem] gap-4">
-              <Field data-invalid={!!userBad || undefined}>
-                <FieldLabel htmlFor="host-user">User</FieldLabel>
+    <Dialog open={open} onOpenChange={(o) => (o ? onOpenChange(true) : close())}>
+      <DialogContent className="max-h-[calc(100svh-2rem)] overflow-y-auto sm:max-w-lg">
+        {saved ? (
+          <div className="flex flex-col gap-6">
+            <DialogHeader>
+              <DialogTitle>
+                Put {saved.key.name} on {saved.host.name}
+              </DialogTitle>
+              <DialogDescription>
+                {saved.host.name} is saved and logs in with {saved.key.name}, which the server does not know yet.
+              </DialogDescription>
+            </DialogHeader>
+            <InstallStep host={saved.host} k={saved.key} />
+            <DialogFooter>
+              <Button variant="outline" asChild>
+                <Link href={hostPath(saved.host.name)} onClick={() => onOpenChange(false)}>
+                  Open {saved.host.name}
+                </Link>
+              </Button>
+              <Button type="button" onClick={() => onOpenChange(false)}>
+                Done
+              </Button>
+            </DialogFooter>
+          </div>
+        ) : (
+          <form onSubmit={submit} className="flex flex-col gap-6">
+            <DialogHeader>
+              <DialogTitle>{editing ? `Edit ${editing.name}` : "Add host"}</DialogTitle>
+              <DialogDescription>
+                {editing
+                  ? "Changes its address, user, port and key in ~/.ssh/ferrybox/config. Its other settings stay."
+                  : "Written to ~/.ssh/ferrybox/config, so ssh <name> connects to it."}
+              </DialogDescription>
+            </DialogHeader>
+            <FieldGroup>
+              <Field data-disabled={editing ? true : undefined} data-invalid={!!nameBad || undefined}>
+                <FieldLabel htmlFor="host-name">Name</FieldLabel>
                 <Input
-                  id="host-user"
-                  value={user}
-                  onChange={(e) => setUser(e.target.value)}
-                  placeholder="your login name"
+                  id="host-name"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="vps"
+                  required
+                  disabled={!!editing}
                   autoComplete="off"
                   spellCheck={false}
-                  aria-invalid={!!userBad || undefined}
-                  aria-describedby={userBad ? "host-user-error" : undefined}
+                  aria-invalid={!!nameBad || undefined}
+                  aria-describedby={nameBad ? "host-name-error" : undefined}
                 />
+                {nameBad ? (
+                  <FieldError id="host-name-error">{nameBad}</FieldError>
+                ) : (
+                  <FieldDescription>What you type after ssh. Letters, digits, dots, dashes and underscores.</FieldDescription>
+                )}
               </Field>
-              <Field data-invalid={portBad || undefined}>
-                <FieldLabel htmlFor="host-port">Port</FieldLabel>
+              <Field data-invalid={!!addrBad || undefined}>
+                <FieldLabel htmlFor="host-address">Address</FieldLabel>
                 <Input
-                  id="host-port"
-                  value={port}
-                  onChange={(e) => setPort(e.target.value)}
-                  placeholder="22"
-                  inputMode="numeric"
-                  aria-invalid={portBad || undefined}
-                  aria-describedby={portBad ? "host-port-error" : undefined}
+                  id="host-address"
+                  value={addr}
+                  onChange={(e) => setAddr(e.target.value)}
+                  placeholder="203.0.113.7 or vps.example.com"
+                  required
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-invalid={!!addrBad || undefined}
+                  aria-describedby={addrBad ? "host-address-error" : undefined}
                 />
+                {addrBad && <FieldError id="host-address-error">{addrBad}</FieldError>}
               </Field>
-            </div>
-            {userBad && <FieldError id="host-user-error">{userBad}</FieldError>}
-            {portBad && <FieldError id="host-port-error">Use a port from 1 to 65535.</FieldError>}
-            <Field>
-              <FieldLabel htmlFor="host-key">Key</FieldLabel>
-              <Select value={key} onValueChange={setKey}>
-                <SelectTrigger id="host-key" className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    <SelectItem value="none">No ferrybox key: ssh's own choice</SelectItem>
-                    {current && !usable.some((k) => k.id === current) && (
-                      <SelectItem value={current}>
-                        Key {current} <span className="text-muted-foreground">(this host's)</span>
-                      </SelectItem>
-                    )}
-                    {usable.map((k) => (
-                      <SelectItem key={k.id} value={k.id}>
-                        {k.name} <span className="text-muted-foreground">{k.type}</span>
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-              <FieldDescription>
-                {otherIdentity && key === "none"
-                  ? `Saving with no ferrybox key removes this host's IdentityFile line (${editing.identity_files!.join(", ")}), if it is in ferrybox's file. `
-                  : ""}
-                {keysError
-                  ? `Your keys could not be read (${keysError}), so none are listed here.`
-                  : usable.length === 0
-                  ? "No ferrybox keys yet: make one with ferrybox keys new."
-                  : "With a key, ssh offers only that key, through the ferrybox agent."}
-              </FieldDescription>
-            </Field>
-            {error && (
-              <Alert variant="destructive">
-                <TriangleAlertIcon />
-                <AlertTitle>{editing ? "Not saved" : "Not added"}</AlertTitle>
-                <AlertDescription>{error}</AlertDescription>
-              </Alert>
-            )}
-          </FieldGroup>
-          <SheetFooter>
-            <Button type="submit" disabled={busy || invalid}>
-              {busy && <Spinner data-icon="inline-start" />}
-              {editing ? "Save" : "Add host"}
-            </Button>
-          </SheetFooter>
-        </form>
-      </SheetContent>
-    </Sheet>
+              <div className="grid grid-cols-[1fr_7rem] gap-4">
+                <Field data-invalid={!!userBad || undefined}>
+                  <FieldLabel htmlFor="host-user">User</FieldLabel>
+                  <Input
+                    id="host-user"
+                    value={user}
+                    onChange={(e) => setUser(e.target.value)}
+                    placeholder="your login name"
+                    autoComplete="off"
+                    spellCheck={false}
+                    aria-invalid={!!userBad || undefined}
+                    aria-describedby={userBad ? "host-user-error" : undefined}
+                  />
+                </Field>
+                <Field data-invalid={portBad || undefined}>
+                  <FieldLabel htmlFor="host-port">Port</FieldLabel>
+                  <Input
+                    id="host-port"
+                    value={port}
+                    onChange={(e) => setPort(e.target.value)}
+                    placeholder="22"
+                    inputMode="numeric"
+                    aria-invalid={portBad || undefined}
+                    aria-describedby={portBad ? "host-port-error" : undefined}
+                  />
+                </Field>
+              </div>
+              {userBad && <FieldError id="host-user-error">{userBad}</FieldError>}
+              {portBad && <FieldError id="host-port-error">Use a port from 1 to 65535.</FieldError>}
+              <Field>
+                <div className="flex items-center justify-between gap-2">
+                  <FieldLabel htmlFor="host-key">Key</FieldLabel>
+                  {!making && (
+                    <Button type="button" variant="link" size="sm" className="h-auto p-0" onClick={() => setMaking(true)}>
+                      <PlusIcon data-icon="inline-start" />
+                      Create a new key
+                    </Button>
+                  )}
+                </div>
+                <Select value={key} onValueChange={setKey} disabled={making}>
+                  <SelectTrigger id="host-key" ref={keyTrigger} className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem value="none">No ferrybox key: ssh's own choice</SelectItem>
+                      {current && !usable.some((k) => k.id === current) && (
+                        <SelectItem value={current}>
+                          Key {current} <span className="text-muted-foreground">(this host's)</span>
+                        </SelectItem>
+                      )}
+                      {usable.map((k) => (
+                        <SelectItem key={k.id} value={k.id}>
+                          {k.name}{" "}
+                          <span className="text-muted-foreground">
+                            {typeLabel[k.type] ?? k.type}
+                            {made.some((m) => m.id === k.id) ? " · new" : ""}
+                          </span>
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+                {!making && (
+                  <FieldDescription>
+                    {otherIdentity && key === "none"
+                      ? `Saving with no ferrybox key removes this host's IdentityFile line (${editing.identity_files!.join(", ")}), if it is in ferrybox's file. `
+                      : ""}
+                    {made.some((m) => m.id === key)
+                      ? "A new key: once the host is saved, you can put it on the server."
+                      : keysError
+                        ? `Your keys could not be read (${keysError}), so none are listed here.`
+                        : usable.length === 0
+                          ? "No ferrybox keys yet: create one here."
+                          : "With a key, ssh offers only that key, through the ferrybox agent."}
+                  </FieldDescription>
+                )}
+              </Field>
+              {making && (
+                <NewKeySection
+                  defaultName={suggestKeyName(
+                    editing?.name ?? name,
+                    keys.map((k) => k.name)
+                  )}
+                  store={store}
+                  onCreated={(k) => {
+                    setMade((m) => [...m, k])
+                    setKey(k.id)
+                    setMaking(false)
+                    window.setTimeout(() => keyTrigger.current?.focus(), 0)
+                  }}
+                  onCancel={() => {
+                    setMaking(false)
+                    window.setTimeout(() => keyTrigger.current?.focus(), 0)
+                  }}
+                />
+              )}
+              {error && (
+                <Alert variant="destructive">
+                  <TriangleAlertIcon />
+                  <AlertTitle>{editing ? "Not saved" : "Not added"}</AlertTitle>
+                  <AlertDescription>{error}</AlertDescription>
+                </Alert>
+              )}
+            </FieldGroup>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={close} disabled={busy}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={busy || invalid || making}>
+                {busy && <Spinner data-icon="inline-start" />}
+                {editing ? "Save" : "Add host"}
+              </Button>
+            </DialogFooter>
+          </form>
+        )}
+      </DialogContent>
+    </Dialog>
   )
 }
 
-// ConfirmDialog shows what a confirm-token route would do and sends the
-// token on yes.
-type Pending = { title: string; description: string; action: string; destructive?: boolean; run: () => Promise<void> }
+// ---------- confirm-token routes: remove, the Include line ----------
+
+type Pending = {
+  title: string
+  description: string
+  action: string
+  destructive?: boolean
+  run: () => Promise<void>
+}
 
 function ConfirmDialog({ pending, onClose }: { pending?: Pending; onClose: () => void }) {
   const [busy, setBusy] = React.useState(false)
   return (
     <AlertDialog open={!!pending} onOpenChange={(o) => !o && !busy && onClose()}>
-      <AlertDialogContent>
+      <AlertDialogContent className="data-[size=default]:sm:max-w-lg">
         <AlertDialogHeader>
           <AlertDialogTitle>{pending?.title}</AlertDialogTitle>
           <AlertDialogDescription>{pending?.description}</AlertDialogDescription>
@@ -386,6 +723,91 @@ function ConfirmDialog({ pending, onClose }: { pending?: Pending; onClose: () =>
     </AlertDialog>
   )
 }
+
+// stale: a 409 for a confirmation, i.e. the target changed or the question
+// ran out; the screen then asks once more.
+const stale = (e: unknown) => e instanceof ApiError && e.status === 409 && !("confirm" in ((e.body as object | undefined) ?? {}))
+const again = "It changed since you were asked, or the question ran out: confirm once more. "
+
+// useHostConfirms asks for and sends the confirm tokens of removing a host
+// and of adding the Include line; render its dialog once.
+export function useHostConfirms({ onRemoved }: { onRemoved?: (name: string) => void } = {}) {
+  const [pending, setPending] = React.useState<Pending>()
+
+  const askRemove = (h: HostStatus, retry = false) => {
+    void runAction(() => api.removeHost(h.name), {
+      error: `${h.name} was not removed`,
+    }).then((r) => {
+      if (!r.ok) return
+      if ("done" in r.value) {
+        invalidateHostsSoon()
+        onRemoved?.(h.name)
+        return
+      }
+      const c: Confirm = r.value.confirm
+      setPending({
+        title: `Remove ${h.name}?`,
+        description: `${retry ? again : ""}This takes its Host block out of ~/.ssh/ferrybox/config, so ssh ${h.name} stops working. Its group and saved login go too. Your own ~/.ssh/config is not touched.`,
+        action: "Remove",
+        destructive: true,
+        run: async () => {
+          const res = await runAction(() => api.confirmRemoveHost(h.name, c.confirm), {
+            success: `Removed ${h.name}`,
+            error: `${h.name} was not removed`,
+            quiet: true,
+          })
+          if (res.ok) {
+            invalidateHostsSoon()
+            onRemoved?.(h.name)
+          } else if (stale(res.error)) askRemove(h, true)
+          else
+            toast.error(`${h.name} was not removed`, {
+              description: message(res.error as Error),
+            })
+        },
+      })
+    })
+  }
+
+  const askInclude = (retry = false) => {
+    void runAction(() => api.addInclude(), {
+      error: "The Include line was not added",
+    }).then((r) => {
+      if (!r.ok) return
+      if ("done" in r.value) {
+        invalidateHostsSoon()
+        return
+      }
+      const c: Confirm = r.value.confirm
+      setPending({
+        title: "Add the Include line to ~/.ssh/config?",
+        description: `${retry ? again : ""}ferrybox puts “${c.line ?? "Include ~/.ssh/ferrybox/config"}” at the top of ${c.file ?? "~/.ssh/config"}, after copying the file to a backup in ~/.ssh/ferrybox/backups. Nothing else in it changes.`,
+        action: "Back up and add",
+        run: async () => {
+          const res = await runAction(() => api.confirmAddInclude(c.confirm), {
+            success: (v) => ({
+              title: "ssh now reads ferrybox's hosts",
+              description: v.backup ? `Backup: ${v.backup}` : "There was no ~/.ssh/config before, so no backup.",
+            }),
+            error: "The Include line was not added",
+            quiet: true,
+          })
+          if (res.ok) invalidateHostsSoon()
+          else if (stale(res.error)) askInclude(true)
+          else
+            toast.error("The Include line was not added", {
+              description: message(res.error as Error),
+            })
+        },
+      })
+    })
+  }
+
+  const dialog = <ConfirmDialog pending={pending} onClose={() => setPending(undefined)} />
+  return { askRemove, askInclude, dialog }
+}
+
+// ---------- the list ----------
 
 function IncludeBanner({ data, onAsk }: { data: HostsResponse; onAsk: () => void }) {
   const ours = data.hosts.filter((h) => h.source === "ferrybox").length
@@ -416,104 +838,95 @@ function IncludeBanner({ data, onAsk }: { data: HostsResponse; onAsk: () => void
   )
 }
 
-export function HostsPage({ hosts }: { hosts: Poll<HostsResponse> }) {
-  const keysPoll = useQuery<KeyList>(keysKeys.list, { pollMs: 60_000 })
-  const keys = React.useMemo(() => keysPoll.data?.keys ?? [], [keysPoll.data])
-  // The search and the key filter are in the address (convention 1): a
-  // key's page links to the hosts that use it, ?key=<id>.
+// HealthCell is a host's last port check: a dot and a word, the details in
+// a tooltip.
+export function healthText(h: HostStatus) {
+  const s = h.health
+  if (s.via && s.jump) return `Through ${s.via}: ${healthLabel[s.jump.state].toLowerCase()}`
+  return healthLabel[s.state]
+}
+
+function healthTip(h: HostStatus) {
+  const s = h.health
+  if (s.error) return sentence(s.error)
+  if (s.via) return `ferrybox checks ${s.via}, the host it is reached through.`
+  if (s.latency_ms !== undefined) return `The SSH port answered in ${s.latency_ms} ms.`
+  return "ferrybox has not checked it yet."
+}
+
+function HealthCell({ h }: { h: HostStatus }) {
+  const state = h.health.via && h.health.jump ? h.health.jump.state : h.health.state
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span className="flex cursor-default items-center gap-2 text-muted-foreground" data-row-ignore>
+          <HealthDot state={state} />
+          {healthText(h)}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-xs">{healthTip(h)}</TooltipContent>
+    </Tooltip>
+  )
+}
+
+// HostsPage lists every host ssh knows (convention 7: a table; every row
+// opens the host's page, convention 2). The search, the key and group
+// filters are in the address (convention 1).
+export function HostsPage() {
+  const hosts = useQuery<HostsResponse>(hostsKeys.list, { pollMs: 15_000 })
+  const keysQuery = useQuery<KeyList>(keysKeys.list, { pollMs: 60_000 })
+  const keys = React.useMemo(() => keysQuery.data?.keys ?? [], [keysQuery.data])
   const query = useSearchParam("q") ?? ""
   const setQuery = (q: string) => setSearchParams({ q: q || undefined }, { replace: true })
   const keyFilter = useSearchParam("key")
-  const filterKey = keyFilter ? findAnyKey(keysPoll.data, keyFilter) : undefined
-  const filterKeyName = filterKey ? (filterKey.kind === "key" ? filterKey.key.name : filterKey.found.Path.split("/").pop()) : keyFilter
+  const groupFilter = useSearchParam("group")
+  const filterKey = keyFilter ? findAnyKey(keysQuery.data, keyFilter) : undefined
+  const filterKeyName = filterKey ? (filterKey.kind === "key" ? filterKey.key.name : fileName(filterKey.found.Path)) : keyFilter
   const [source, setSource] = React.useState<Source>("all")
-  const [sort, setSort] = React.useState<{ key: SortKey; desc: boolean }>({ key: "name", desc: false })
-  const [sheet, setSheet] = React.useState<{ open: boolean; editing?: HostStatus; n: number }>({ open: false, n: 0 })
-  const [pending, setPending] = React.useState<Pending>()
+  const [sort, setSort] = React.useState<{ key: SortKey; desc: boolean }>({
+    key: "name",
+    desc: false,
+  })
+  const [dialog, setDialog] = React.useState<{
+    open: boolean
+    editing?: HostStatus
+    n: number
+  }>({ open: false, n: 0 })
+  const { askRemove, askInclude, dialog: confirmDialog } = useHostConfirms()
+
+  // ?new=1 opens the Add host dialog (the command box's action), as on
+  // the Keys page.
+  const asked = useSearchParam("new")
+  const [seen, setSeen] = React.useState<string>()
+  if (asked !== seen) {
+    setSeen(asked)
+    if (asked) setDialog((d) => ({ open: true, n: d.n + 1 }))
+  }
+  React.useEffect(() => {
+    if (asked) setSearchParams({ new: undefined }, { replace: true })
+  }, [asked])
 
   const all = React.useMemo(() => (hosts.data?.hosts ?? []).filter((h) => !h.shadowed), [hosts.data])
   const rows = React.useMemo(() => {
     const q = query.trim().toLowerCase()
-    const value = (h: HostStatus) => (sort.key === "name" ? h.name : sort.key === "address" ? address(h) : h.user)
+    const value = (h: HostStatus) => (sort.key === "name" ? h.name : sort.key === "address" ? address(h) : sort.key === "user" ? h.user : (h.group ?? "\uffff"))
     const usingKey = filterKey ? new Set(hostsUsing(filterKey, all).map((h) => h.name)) : undefined
     return all
       .filter((h) => source === "all" || h.source === source)
       .filter((h) => !keyFilter || (usingKey ? usingKey.has(h.name) : keyIDOf(h) === keyFilter))
-      .filter(
-        (h) =>
-          !q ||
-          [h.name, h.hostname, h.user, keyOf(h, keys)?.name ?? ""].some((v) => v.toLowerCase().includes(q))
-      )
+      .filter((h) => !groupFilter || h.group === groupFilter)
+      .filter((h) => !q || [h.name, h.hostname, h.user, h.group ?? "", keyOf(h, keys)?.name ?? ""].some((v) => v.toLowerCase().includes(q)))
       .sort((a, b) => value(a).localeCompare(value(b)) * (sort.desc ? -1 : 1))
-  }, [all, query, source, sort, keys, keyFilter, filterKey])
-  const counts = { all: all.length, config: all.filter((h) => h.source === "config").length, ferrybox: all.filter((h) => h.source === "ferrybox").length }
-
-  // The daemon notices a config change on its next file poll (every 2 s), so
-  // after a change reload now and once that has passed.
-  const reload = () => {
-    hosts.refresh()
-    window.setTimeout(hosts.refresh, 2500)
+  }, [all, query, source, sort, keys, keyFilter, filterKey, groupFilter])
+  const counts = {
+    all: all.length,
+    config: all.filter((h) => h.source === "config").length,
+    ferrybox: all.filter((h) => h.source === "ferrybox").length,
   }
+  const filtered = !!keyFilter || !!groupFilter || !!query.trim() || source !== "all"
 
   const onSort = (k: SortKey) => setSort((s) => ({ key: k, desc: s.key === k ? !s.desc : false }))
-
-  const fail = (what: string) => (e: Error) => {
-    toast.error(what, { description: message(e) })
-  }
-
-  // stale: a 409 for a confirmation, i.e. the target changed or the
-  // question ran out; the screen then asks once more.
-  const stale = (e: Error) => e instanceof ApiError && e.status === 409 && !("confirm" in ((e.body as object | undefined) ?? {}))
-  const again = "It changed since you were asked, or the question ran out: confirm once more. "
-
-  const askRemove = (h: HostStatus, retry = false) => {
-    api.removeHost(h.name).then((r) => {
-      if ("done" in r) {
-        reload()
-        return
-      }
-      const c: Confirm = r.confirm
-      setPending({
-        title: `Remove ${h.name}?`,
-        description: `${retry ? again : ""}This takes its Host block out of ~/.ssh/ferrybox/config, so ssh ${h.name} stops working. Its group and saved login go too. Your own ~/.ssh/config is not touched.`,
-        action: "Remove",
-        destructive: true,
-        run: () =>
-          api.confirmRemoveHost(h.name, c.confirm).then(
-            () => {
-              toast.success(`Removed ${h.name}`)
-              reload()
-            },
-            (e: Error) => (stale(e) ? askRemove(h, true) : fail(`${h.name} was not removed`)(e))
-          ),
-      })
-    }, fail(`${h.name} was not removed`))
-  }
-
-  const askInclude = (retry = false) => {
-    api.addInclude().then((r) => {
-      if ("done" in r) {
-        reload()
-        return
-      }
-      const c: Confirm = r.confirm
-      setPending({
-        title: "Add the Include line to ~/.ssh/config?",
-        description: `${retry ? again : ""}ferrybox puts “${c.line ?? "Include ~/.ssh/ferrybox/config"}” at the top of ${c.file ?? "~/.ssh/config"}, after copying the file to a backup in ~/.ssh/ferrybox/backups. Nothing else in it changes.`,
-        action: "Back up and add",
-        run: () =>
-          api.confirmAddInclude(c.confirm).then(
-            (res) => {
-              toast.success("ssh now reads ferrybox's hosts", {
-                description: res.backup ? `Backup: ${res.backup}` : "There was no ~/.ssh/config before, so no backup.",
-              })
-              reload()
-            },
-            (e: Error) => (stale(e) ? askInclude(true) : fail("The Include line was not added")(e))
-          ),
-      })
-    }, fail("The Include line was not added"))
-  }
+  const openAdd = () => setDialog((d) => ({ open: true, n: d.n + 1 }))
 
   return (
     <div className="flex flex-col gap-6">
@@ -522,7 +935,7 @@ export function HostsPage({ hosts }: { hosts: Poll<HostsResponse> }) {
           <h1 className="text-3xl font-semibold tracking-tight">Hosts</h1>
           <p className="text-muted-foreground">Everything ssh knows: your ~/.ssh/config, and the hosts ferrybox adds.</p>
         </div>
-        <Button onClick={() => setSheet((s) => ({ open: true, n: s.n + 1 }))}>
+        <Button onClick={openAdd}>
           <PlusIcon data-icon="inline-start" />
           Add host
         </Button>
@@ -544,230 +957,263 @@ export function HostsPage({ hosts }: { hosts: Poll<HostsResponse> }) {
         </Alert>
       )}
 
-      <Card>
-        <CardContent className="flex flex-col gap-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative min-w-48 flex-1">
-              <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search name, address, user or key"
-                className="pl-8"
-                aria-label="Search hosts"
-              />
-            </div>
-            <ToggleGroup
-              type="single"
-              variant="outline"
-              size="sm"
-              value={source}
-              onValueChange={(v) => v && setSource(v as Source)}
-              aria-label="Which hosts"
-            >
-              <ToggleGroupItem value="all">All {counts.all}</ToggleGroupItem>
-              <ToggleGroupItem value="config">Yours {counts.config}</ToggleGroupItem>
-              <ToggleGroupItem value="ferrybox">ferrybox {counts.ferrybox}</ToggleGroupItem>
-            </ToggleGroup>
-            {keyFilter && (
-              <Button variant="secondary" size="sm" onClick={() => setSearchParams({ key: undefined })} aria-label={`Stop showing only hosts that use ${filterKeyName}`}>
-                Key: {filterKeyName}
-                <XIcon data-icon="inline-end" />
-              </Button>
-            )}
+      <div className="flex flex-col gap-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative min-w-48 flex-1">
+            <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search name, address, user, group or key"
+              className="pl-8"
+              aria-label="Search hosts"
+            />
           </div>
+          <ToggleGroup type="single" variant="outline" size="sm" value={source} onValueChange={(v) => v && setSource(v as Source)} aria-label="Which hosts">
+            <ToggleGroupItem value="all">All {counts.all}</ToggleGroupItem>
+            <ToggleGroupItem value="config">Yours {counts.config}</ToggleGroupItem>
+            <ToggleGroupItem value="ferrybox">ferrybox {counts.ferrybox}</ToggleGroupItem>
+          </ToggleGroup>
+          {keyFilter && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setSearchParams({ key: undefined })}
+              aria-label={`Stop showing only hosts that use ${filterKeyName}`}
+            >
+              Key: {filterKeyName}
+              <XIcon data-icon="inline-end" />
+            </Button>
+          )}
+          {groupFilter && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setSearchParams({ group: undefined })}
+              aria-label={`Stop showing only the group ${groupFilter}`}
+            >
+              Group: {groupFilter}
+              <XIcon data-icon="inline-end" />
+            </Button>
+          )}
+        </div>
 
-          {!hosts.data ? (
-            hosts.error ? (
-              <Alert variant="destructive">
-                <TriangleAlertIcon />
-                <AlertTitle>Could not read your hosts</AlertTitle>
-                <AlertDescription>{sentence(hosts.error.message)}</AlertDescription>
-              </Alert>
-            ) : (
-              <div className="flex flex-col gap-2">
-                <Skeleton className="h-9 w-full" />
-                <Skeleton className="h-9 w-full" />
-                <Skeleton className="h-9 w-full" />
-              </div>
-            )
-          ) : all.length === 0 ? (
-            <Empty>
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <TerminalIcon />
-                </EmptyMedia>
-                <EmptyTitle>No hosts yet</EmptyTitle>
-                <EmptyDescription>Add one, and ssh connects to it by name.</EmptyDescription>
-              </EmptyHeader>
-              <EmptyContent>
-                <Button onClick={() => setSheet((s) => ({ open: true, n: s.n + 1 }))}>
-                  <PlusIcon data-icon="inline-start" />
-                  Add host
-                </Button>
-              </EmptyContent>
-            </Empty>
-          ) : rows.length === 0 ? (
-            <Empty>
-              <EmptyHeader>
-                <EmptyTitle>No hosts match</EmptyTitle>
-                <EmptyDescription>
-                  {keyFilter && !query.trim()
-                    ? `No host logs in with ${filterKeyName}${source === "all" ? "" : source === "config" ? " in your config" : " in ferrybox's file"}.`
-                    : query.trim()
+        {!hosts.data ? (
+          hosts.error ? (
+            <Alert variant="destructive">
+              <TriangleAlertIcon />
+              <AlertTitle>Could not read your hosts</AlertTitle>
+              <AlertDescription>{sentence(hosts.error.message)}</AlertDescription>
+            </Alert>
+          ) : (
+            <div className="flex flex-col gap-2">
+              <Skeleton className="h-9 w-full" />
+              <Skeleton className="h-9 w-full" />
+              <Skeleton className="h-9 w-full" />
+            </div>
+          )
+        ) : all.length === 0 ? (
+          <Empty>
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <TerminalIcon />
+              </EmptyMedia>
+              <EmptyTitle>No hosts yet</EmptyTitle>
+              <EmptyDescription>Add one, and ssh connects to it by name.</EmptyDescription>
+            </EmptyHeader>
+            <EmptyContent>
+              <Button onClick={openAdd}>
+                <PlusIcon data-icon="inline-start" />
+                Add host
+              </Button>
+            </EmptyContent>
+          </Empty>
+        ) : rows.length === 0 ? (
+          <Empty>
+            <EmptyHeader>
+              <EmptyTitle>No hosts match</EmptyTitle>
+              <EmptyDescription>
+                {keyFilter && !query.trim()
+                  ? `No host logs in with ${filterKeyName}${source === "all" ? "" : source === "config" ? " in your config" : " in ferrybox's file"}.`
+                  : query.trim()
                     ? `Nothing matches “${query.trim()}” in ${source === "all" ? "any host" : source === "config" ? "your hosts" : "ferrybox's hosts"}.`
-                    : source === "config"
-                      ? "Your ~/.ssh/config has no hosts."
-                      : "ferrybox has no hosts yet. Add one, and ssh connects to it by name."}
-                </EmptyDescription>
-              </EmptyHeader>
+                    : groupFilter
+                      ? `No host is in the group ${groupFilter}.`
+                      : source === "config"
+                        ? "Your ~/.ssh/config has no hosts."
+                        : "ferrybox has no hosts yet. Add one, and ssh connects to it by name."}
+              </EmptyDescription>
+            </EmptyHeader>
+            {filtered && (
               <EmptyContent>
                 <Button
                   variant="outline"
                   onClick={() => {
-                    setSearchParams({ q: undefined, key: undefined })
+                    setSearchParams({
+                      q: undefined,
+                      key: undefined,
+                      group: undefined,
+                    })
                     setSource("all")
                   }}
                 >
-                  {query.trim() && !keyFilter ? "Clear search" : "Show all hosts"}
+                  {query.trim() && !keyFilter && !groupFilter ? "Clear search" : "Show all hosts"}
                 </Button>
               </EmptyContent>
-            </Empty>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <SortHead k="name" sort={sort} onSort={onSort}>
-                    Host
-                  </SortHead>
-                  <SortHead k="address" sort={sort} onSort={onSort} className="hidden lg:table-cell">
-                    Address
-                  </SortHead>
-                  <SortHead k="user" sort={sort} onSort={onSort} className="hidden lg:table-cell">
-                    User
-                  </SortHead>
-                  <TableHead className="hidden lg:table-cell">Key</TableHead>
-                  <TableHead className="w-0">
-                    <span className="sr-only">Actions</span>
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {rows.map((h) => {
-                  const k = keyOf(h, keys)
-                  const ours = h.source === "ferrybox"
-                  return (
-                    <TableRow key={h.name}>
-                      <TableCell className="font-medium">
-                        <span className="flex items-center gap-2">
+            )}
+          </Empty>
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <SortHead k="name" sort={sort} onSort={onSort}>
+                  Host
+                </SortHead>
+                <TableHead className="hidden md:table-cell">Status</TableHead>
+                <SortHead k="address" sort={sort} onSort={onSort} className="hidden lg:table-cell">
+                  Address
+                </SortHead>
+                <SortHead k="user" sort={sort} onSort={onSort} className="hidden xl:table-cell">
+                  User
+                </SortHead>
+                <TableHead className="hidden lg:table-cell">Key</TableHead>
+                <SortHead k="group" sort={sort} onSort={onSort} className="hidden 2xl:table-cell">
+                  Group
+                </SortHead>
+                <TableHead className="w-0">
+                  <span className="sr-only">Actions</span>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map((h) => {
+                const k = keyOf(h, keys)
+                const ours = h.source === "ferrybox"
+                const href = hostPath(h.name)
+                const link = rowLink(href)
+                return (
+                  <TableRow key={h.name} {...link}>
+                    <TableCell className="font-medium">
+                      <span className="flex items-center gap-2">
+                        <HealthDot state={h.health.via && h.health.jump ? h.health.jump.state : h.health.state} className="md:hidden" />
+                        <Link href={href} className="max-w-[45vw] truncate underline-offset-4 hover:underline lg:max-w-none">
                           {h.name}
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Badge variant={ours ? "default" : "secondary"}>{ours ? "ferrybox" : "yours"}</Badge>
-                            </TooltipTrigger>
-                            <TooltipContent>
-                              {ours ? "In ~/.ssh/ferrybox/config: ferrybox can edit it" : "In your config: ferrybox only reads it"} (
-                              {fileName(h.file)}:{h.line})
-                            </TooltipContent>
-                          </Tooltip>
-                        </span>
-                        <span className="block max-w-[55vw] truncate font-mono text-xs font-normal text-muted-foreground lg:hidden">{address(h)}</span>
-                      </TableCell>
-                      <TableCell className="hidden font-mono text-xs lg:table-cell">{address(h)}</TableCell>
-                      <TableCell className="hidden text-muted-foreground lg:table-cell">{h.user}</TableCell>
-                      <TableCell className="hidden lg:table-cell">
-                        {k ? (
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Link href={keyPath(k.id)} className="underline-offset-4 hover:underline">
-                                {k.name}
-                              </Link>
-                            </TooltipTrigger>
-                            <TooltipContent>
-                              {k.type} · {k.fingerprint}
-                            </TooltipContent>
-                          </Tooltip>
-                        ) : h.identity_files?.length ? (
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <span className="cursor-default font-mono text-xs text-muted-foreground">
-                                {fileName(h.identity_files[0])}
-                                {h.identity_files.length > 1 && ` +${h.identity_files.length - 1}`}
-                              </span>
-                            </TooltipTrigger>
-                            <TooltipContent>{h.identity_files.join(", ")}</TooltipContent>
-                          </Tooltip>
-                        ) : (
-                          <span className="text-muted-foreground">ssh's default</span>
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex items-center justify-end gap-1">
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button variant="ghost" size="icon-sm" className="hidden sm:inline-flex" aria-label={`Copy ssh ${h.name}`} onClick={() => copySSH(h.name)}>
+                        </Link>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Badge variant={ours ? "default" : "secondary"} data-row-ignore>
+                              {ours ? "ferrybox" : "yours"}
+                            </Badge>
+                          </TooltipTrigger>
+                          <TooltipContent>
+                            {ours ? "In ~/.ssh/ferrybox/config: ferrybox can edit it" : "In your config: ferrybox only reads it"} ({fileName(h.file)}:{h.line})
+                          </TooltipContent>
+                        </Tooltip>
+                      </span>
+                      <span className="block max-w-[55vw] truncate font-mono text-xs font-normal text-muted-foreground lg:hidden">{address(h)}</span>
+                    </TableCell>
+                    <TableCell className="hidden md:table-cell">
+                      <HealthCell h={h} />
+                    </TableCell>
+                    <TableCell className="hidden font-mono text-xs lg:table-cell">{address(h)}</TableCell>
+                    <TableCell className="hidden text-muted-foreground xl:table-cell">{h.user}</TableCell>
+                    <TableCell className="hidden lg:table-cell">
+                      {k ? (
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Link href={keyPath(k.id)} className="underline-offset-4 hover:underline">
+                              {k.name}
+                            </Link>
+                          </TooltipTrigger>
+                          <TooltipContent>
+                            {k.type} · {k.fingerprint}
+                          </TooltipContent>
+                        </Tooltip>
+                      ) : h.identity_files?.length ? (
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <span className="cursor-default font-mono text-xs text-muted-foreground" data-row-ignore>
+                              {fileName(h.identity_files[0])}
+                              {h.identity_files.length > 1 && ` +${h.identity_files.length - 1}`}
+                            </span>
+                          </TooltipTrigger>
+                          <TooltipContent>{h.identity_files.join(", ")}</TooltipContent>
+                        </Tooltip>
+                      ) : (
+                        <span className="text-muted-foreground">ssh's default</span>
+                      )}
+                    </TableCell>
+                    <TableCell className="hidden 2xl:table-cell">
+                      {h.group ? (
+                        <Link href={`/ssh/hosts?group=${encodeURIComponent(h.group)}`} className="text-muted-foreground underline-offset-4 hover:underline">
+                          {h.group}
+                        </Link>
+                      ) : null}
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex items-center justify-end gap-1">
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              className="hidden sm:inline-flex"
+                              aria-label={`Copy ssh ${h.name}`}
+                              onClick={() => void copySSH(h.name)}
+                            >
+                              <CopyIcon />
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent>Copy ssh {h.name}</TooltipContent>
+                        </Tooltip>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button variant="ghost" size="icon-sm" aria-label={`More for ${h.name}`}>
+                              <EllipsisIcon />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end" className="w-auto max-w-64 min-w-44">
+                            <DropdownMenuGroup>
+                              <DropdownMenuItem onSelect={() => void copySSH(h.name)}>
                                 <CopyIcon />
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent>Copy ssh {h.name}</TooltipContent>
-                          </Tooltip>
-                          <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                              <Button variant="ghost" size="icon-sm" aria-label={`More for ${h.name}`}>
-                                <EllipsisIcon />
-                              </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end" className="w-auto min-w-44 max-w-64">
-                              <DropdownMenuGroup>
-                                <DropdownMenuItem onSelect={() => copySSH(h.name)}>
-                                  <CopyIcon />
-                                  Copy ssh {h.name}
-                                </DropdownMenuItem>
-                              </DropdownMenuGroup>
-                              <DropdownMenuSeparator />
-                              <DropdownMenuGroup>
-                                <DropdownMenuItem disabled={!ours} onSelect={() => setSheet((s) => ({ open: true, editing: h, n: s.n + 1 }))}>
-                                  <PencilIcon />
-                                  Edit
-                                </DropdownMenuItem>
-                                <DropdownMenuItem variant="destructive" disabled={!ours} onSelect={() => askRemove(h)}>
-                                  <Trash2Icon />
-                                  Remove
-                                </DropdownMenuItem>
-                              </DropdownMenuGroup>
-                              {!ours && (
-                                <p className="px-2 py-1.5 text-xs text-muted-foreground">
-                                  In your own config: edit it there.
-                                </p>
-                              )}
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  )
-                })}
-              </TableBody>
-            </Table>
-          )}
-        </CardContent>
-      </Card>
+                                Copy ssh {h.name}
+                              </DropdownMenuItem>
+                            </DropdownMenuGroup>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuGroup>
+                              <DropdownMenuItem
+                                disabled={!ours}
+                                onSelect={() =>
+                                  setDialog((d) => ({
+                                    open: true,
+                                    editing: h,
+                                    n: d.n + 1,
+                                  }))
+                                }
+                              >
+                                <PencilIcon />
+                                Edit
+                              </DropdownMenuItem>
+                              <DropdownMenuItem variant="destructive" disabled={!ours} onSelect={() => askRemove(h)}>
+                                <Trash2Icon />
+                                Remove
+                              </DropdownMenuItem>
+                            </DropdownMenuGroup>
+                            {!ours && <p className="px-2 py-1.5 text-xs text-muted-foreground">In your own config: edit it there.</p>}
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                )
+              })}
+            </TableBody>
+          </Table>
+        )}
+      </div>
 
-      <HostSheet
-        key={sheet.n}
-        open={sheet.open}
-        editing={sheet.editing}
-        keys={keys}
-        keysError={keysPoll.data ? undefined : keysPoll.error?.message}
-        onOpenChange={(open) => setSheet((s) => ({ ...s, open }))}
-        onSaved={(name, linked) => {
-          toast.success(sheet.editing ? `Saved ${name}` : `Added ${name}`, {
-            description: linked ? `ssh ${name} connects to it.` : "Plain ssh sees it once the Include line is added.",
-          })
-          reload()
-        }}
-      />
-      <ConfirmDialog pending={pending} onClose={() => setPending(undefined)} />
+      <HostDialog key={dialog.n} open={dialog.open} editing={dialog.editing} onOpenChange={(open) => setDialog((d) => ({ ...d, open }))} />
+      {confirmDialog}
     </div>
   )
 }

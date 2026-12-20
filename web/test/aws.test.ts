@@ -1,0 +1,93 @@
+// The AWS SSO and profile pages' pure parts: paths, routes, sign-in state
+// and the command box's providers.
+
+import { describe, expect, test } from "bun:test"
+
+import type { AWSSSOSession, AWSStatus } from "@/lib/api"
+import { awsKeys, profileCommands, profilePath, profilesOf, profilesPath, signInState, ssoCommands, ssoPath } from "@/lib/aws"
+import { databasesPath, sessionPath } from "@/lib/aws-databases"
+import { routeFor } from "@/lib/nav"
+import { QueryCache } from "@/lib/query"
+
+const session = (name: string, token: AWSSSOSession["token"]): AWSSSOSession => ({
+  name,
+  start_url: `https://${name}.awsapps.com/start`,
+  region: "eu-west-1",
+  owner: "yours",
+  token,
+  login_running: false,
+})
+
+describe("aws paths", () => {
+  test("pages, filters and links", () => {
+    expect(ssoPath("work")).toBe("/aws/sso/work")
+    expect(ssoPath("a b", { signIn: true })).toBe("/aws/sso/a%20b?signin=1")
+    expect(profilePath("dev")).toBe("/aws/sessions/dev")
+    expect(profilesPath("work")).toBe("/aws/sessions?sso=work")
+    expect(profilesPath()).toBe("/aws/sessions")
+    expect(databasesPath("dev")).toBe("/aws/databases?profile=dev")
+    expect(sessionPath("dev")).toBe("/aws/sessions/dev")
+  })
+
+  test("routes: the SSO list and both detail pages", () => {
+    expect(routeFor("/aws/sso")?.page.title).toBe("SSO")
+    const sso = routeFor("/aws/sso/work")
+    expect(sso?.detail?.pattern).toBe("/aws/sso/:name")
+    expect(sso?.page.path).toBe("/aws/sso")
+    expect(sso?.detail?.title(sso.params)).toBe("work")
+    const prof = routeFor("/aws/sessions/prod%2Dro")
+    expect(prof?.detail?.pattern).toBe("/aws/sessions/:profile")
+    expect(prof?.page.path).toBe("/aws/sessions")
+    expect(prof?.params.profile).toBe("prod-ro")
+  })
+})
+
+describe("signInState", () => {
+  const now = Date.parse("2026-12-20T12:00:00Z")
+  const warn = 15 * 60_000
+  test("from the token and the clock", () => {
+    expect(signInState(session("a", { session: "a", signed_in: false }), now, warn)).toBe("signed-out")
+    expect(signInState(session("a", { session: "a", signed_in: true, expires_at: "2026-12-20T18:00:00Z" }), now, warn)).toBe("signed-in")
+    expect(signInState(session("a", { session: "a", signed_in: true, expires_at: "2026-12-20T12:10:00Z" }), now, warn)).toBe("expiring")
+    expect(signInState(session("a", { session: "a", signed_in: false, expires_at: "2026-12-20T11:00:00Z" }), now, warn)).toBe("expired")
+    // It expired since the answer came.
+    expect(signInState(session("a", { session: "a", signed_in: true, expires_at: "2026-12-20T11:59:00Z" }), now, warn)).toBe("expired")
+  })
+})
+
+describe("aws command providers", () => {
+  test("SSO sessions, their sign-in actions, and profiles", async () => {
+    const status: AWSStatus = {
+      profiles: [
+        { profile: "dev", kind: "sso", sso_session: "work", healthy: true, account: "111122223333", role: "Dev" },
+        { profile: "ci", kind: "keys", healthy: true },
+      ],
+      settings: {},
+      warn_minutes_effective: 15,
+    }
+    const cache = new QueryCache({
+      fetch: async (key) =>
+        key === awsKeys.sso
+          ? { sessions: [session("work", { session: "work", signed_in: false })] }
+          : key === awsKeys.accounts("work")
+            ? { accounts: [] }
+            : status,
+    })
+    expect(ssoCommands(cache)).toEqual([])
+    await cache.fetch(awsKeys.sso)
+    await cache.fetch(awsKeys.status)
+    // A session's accounts sit under the list's key; they are not sessions.
+    await cache.fetch(awsKeys.accounts("work"))
+    const sso = ssoCommands(cache)
+    expect(sso.map((i) => [i.group, i.label, i.href])).toEqual([
+      ["SSO sessions", "work", "/aws/sso/work"],
+      ["Actions", "Sign in to work", "/aws/sso/work?signin=1"],
+    ])
+    const prof = profileCommands(cache)
+    expect(prof.map((i) => [i.label, i.href, i.hint])).toEqual([
+      ["dev", "/aws/sessions/dev", "111122223333 · work"],
+      ["ci", "/aws/sessions/ci", "keys"],
+    ])
+    expect(profilesOf(status.profiles, "work").map((p) => p.profile)).toEqual(["dev"])
+  })
+})

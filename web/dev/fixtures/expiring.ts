@@ -56,7 +56,7 @@ const fixture: FixtureFn = (now) => {
       severity: "warning",
       title: "AWS sign-in expires soon: work",
       body: "In 8 minutes; sign in again to keep using dev and prod-readonly.",
-      link: "/aws/sessions",
+      link: "/aws/sso/work",
       key: "aws:session:expiring:work",
       count: 1,
       createdAt: iso(now - 7 * min),

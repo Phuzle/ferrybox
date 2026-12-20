@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -383,6 +384,7 @@ func (s *Sessions) Check(ctx context.Context) {
 			byKey[k] = g
 		}
 		g.names = append(g.names, p.Name)
+		g.session = p.SSOSession != ""
 		// aws renews the token only for a profile it can get role
 		// credentials for (not one kept only for `aws sso login`).
 		if g.renew == "" && p.AccountID != "" && p.RoleName != "" {
@@ -405,8 +407,23 @@ func (s *Sessions) Check(ctx context.Context) {
 // tokenProfiles are the profiles that use one SSO token, and the one aws
 // can renew it through ("" if none).
 type tokenProfiles struct {
-	names []string
-	renew string
+	names   []string
+	renew   string
+	session bool // the key is an sso-session's name (not a legacy start URL)
+}
+
+// signInLink is the dashboard page of a sign-in's alerts: the SSO
+// session's page, else (a legacy start URL) its one profile's page, else
+// the Sessions list. notify.Page and the dashboard's notificationPage
+// (web/src/lib/links.ts) open it.
+func signInLink(key string, g *tokenProfiles) string {
+	switch {
+	case g.session:
+		return "/aws/sso/" + url.PathEscape(key)
+	case len(g.names) == 1:
+		return "/aws/sessions/" + url.PathEscape(g.names[0])
+	}
+	return "/aws/sessions"
 }
 
 // oldExpiry: a sign-in that had already expired this long before ferrybox
@@ -482,14 +499,14 @@ func (s *Sessions) checkToken(ctx context.Context, key string, g *tokenProfiles,
 		s.post(ctx, notify.Event{Kind: notify.AWSSessionExpired, Severity: notify.Error,
 			Title: "AWS sign-in expired: " + key,
 			Body:  "Sign in again to use " + joinNames(profiles) + ".",
-			Link:  "/aws/sessions", Key: ExpiredKey(key)})
+			Link:  signInLink(key, g), Key: ExpiredKey(key)})
 		return
 	}
 	mins := int(st.ExpiresAt.Sub(now).Round(time.Minute) / time.Minute)
 	s.post(ctx, notify.Event{Kind: notify.AWSSessionExpiring, Severity: notify.Warning,
 		Title: "AWS sign-in expires soon: " + key,
 		Body:  "In " + plural(mins, "minute") + "; sign in again to keep using " + joinNames(profiles) + ".",
-		Link:  "/aws/sessions", Key: ExpiringKey(key)})
+		Link:  signInLink(key, g), Key: ExpiringKey(key)})
 }
 
 // ExpiringKey and ExpiredKey are the notification keys of a sign-in's two

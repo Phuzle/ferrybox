@@ -33,6 +33,8 @@ type Host struct {
 	Port          int      `json:"port"`
 	IdentityFiles []string `json:"identity_files,omitempty"`
 	ProxyJump     string   `json:"proxy_jump,omitempty"`
+	// ProxyCommand is the host's ProxyCommand as written (not "none").
+	ProxyCommand string `json:"proxy_command,omitempty"`
 	// Uncertain is set when Match lines ferrybox cannot evaluate apply.
 	Uncertain []string `json:"uncertain,omitempty"`
 }
@@ -80,6 +82,7 @@ func (c *Config) Hosts(localUser string) []Host {
 		r := c.resolveListed(out[i].Name, localUser)
 		out[i].HostName, out[i].User, out[i].Port = r.HostName(), r.User(), r.Port()
 		out[i].IdentityFiles, out[i].ProxyJump, out[i].Uncertain = r.IdentityFiles(), r.ProxyJump(), r.Uncertain
+		out[i].ProxyCommand = r.ProxyCommand()
 	}
 	return out
 }

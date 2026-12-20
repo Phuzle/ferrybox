@@ -20,7 +20,7 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTi
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { copyText } from "@/lib/actions"
+import { copyText, runAction } from "@/lib/actions"
 import type { HostsResponse } from "@/lib/api"
 import { sentence, timeAgo } from "@/lib/format"
 import {
@@ -42,7 +42,6 @@ import { useQuery } from "@/lib/use-query"
 import {
   hiddenNote,
   InstallDialog,
-  message,
   RemoveDialog,
   storeWords,
   WaitingPrompts,
@@ -105,9 +104,9 @@ export function KeyPage({ id, hosts, prompts }: { id: string; hosts: Poll<HostsR
   }
 
   const askRemove = (target: KeyDetail, again = false) => {
-    keysApi.askRemove(target.id).then(
-      (c) => setRemoval({ keys: [target], tokens: { [target.id]: c.confirm }, again }),
-      (e: Error) => toast.error(`${target.name} was not removed`, { description: message(e) })
+    // Only a failure toasts: the confirm dialog opens.
+    runAction(() => keysApi.askRemove(target.id), { error: `${target.name} was not removed` }).then(
+      (r) => r.ok && setRemoval({ keys: [target], tokens: { [target.id]: r.value.confirm }, again })
     )
   }
 
@@ -242,7 +241,7 @@ export function KeyPage({ id, hosts, prompts }: { id: string; hosts: Poll<HostsR
             </span>
           ) : (
             <span className="flex flex-col gap-1">
-              <HostLinks names={using.map((h) => h.name)} />
+              <HostLinks names={using.map((h) => h.name)} known={hostNames} />
               <Link href={hostsWithKeyPath(v.id)} className="w-fit text-muted-foreground underline underline-offset-4">
                 See them in Hosts
               </Link>
@@ -254,7 +253,7 @@ export function KeyPage({ id, hosts, prompts }: { id: string; hosts: Poll<HostsR
             {installed.length === 0 ? (
               <span className="text-muted-foreground">Not installed on a server by ferrybox yet.</span>
             ) : (
-              <HostLinks names={installed} />
+              <HostLinks names={installed} known={hostNames} />
             )}
           </Field>
         )}
@@ -325,14 +324,22 @@ function view(k: AnyKey, store: StoreWords) {
   }
 }
 
-function HostLinks({ names }: { names: string[] }) {
+// HostLinks names hosts, each a link to its page; a name ssh's config does
+// not have (an install to user@address, or a host removed since) is text.
+function HostLinks({ names, known }: { names: string[]; known: string[] }) {
   return (
     <span className="flex flex-wrap gap-x-3 gap-y-1">
-      {names.map((n) => (
-        <Link key={n} href={hostPath(n)} className="font-medium underline-offset-4 hover:underline">
-          {n}
-        </Link>
-      ))}
+      {names.map((n) =>
+        known.includes(n) ? (
+          <Link key={n} href={hostPath(n)} className="font-medium underline-offset-4 hover:underline">
+            {n}
+          </Link>
+        ) : (
+          <span key={n} className="font-medium">
+            {n}
+          </span>
+        )
+      )}
     </span>
   )
 }

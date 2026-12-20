@@ -334,3 +334,25 @@ func TestHostStaleDownRowsDismissed(t *testing.T) {
 	writeAtomicT(t, p.UserConfig(), "Host vps\n  HostName 127.0.0.1\n  Port "+port+"\n")
 	eventually(t, "the removed host's row dismissed", func() bool { return len(e.open()) == 0 })
 }
+
+// A host's row opens its own page; a row for an address several hosts
+// share opens the list (T-68).
+func TestHostRowsLinkToTheHostPage(t *testing.T) {
+	e := newNotifyEnv(t)
+	shared := hostChange{addr: "192.0.2.9:22", names: []string{"x", "y"}, h: Health{State: Down}}
+	e.round([]hostChange{ch("web", Down), shared})
+	l, _, err := e.s.List(context.Background(), false, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	links := map[string]string{}
+	for _, n := range l {
+		links[strings.TrimPrefix(n.Title, "ferrybox: ")] = n.Link
+	}
+	if links["web is down"] != "/ssh/hosts/web" || links["x, y is down"] != "/ssh/hosts" {
+		t.Errorf("links %v", links)
+	}
+	if got := hostsLink([]string{"a b"}); got != "/ssh/hosts/a%20b" {
+		t.Errorf("hostsLink escapes: %q", got)
+	}
+}
