@@ -222,6 +222,7 @@ func TestReadRequest(t *testing.T) {
 		"file url":   `{"title":"t","url":"file:///etc/passwd"}`,
 		"js url":     `{"title":"t","url":"javascript:alert(1)"}`,
 		"no host":    `{"title":"t","url":"http:///x"}`,
+		"other site": `{"title":"t","url":"https://example.com"}`,
 		"too big":    `{"title":"` + strings.Repeat("x", maxRequest) + `"}`,
 		"empty body": "",
 	} {
@@ -230,7 +231,33 @@ func TestReadRequest(t *testing.T) {
 		}
 	}
 	var stderr bytes.Buffer
+	if code := Main([]string{Arg, "post"}, strings.NewReader(`{"title":"t","url":"https://example.com"}`), &stderr); code != ExitUsage || !strings.Contains(stderr.String(), "not the dashboard") {
+		t.Errorf("Main post with another site: %d, %q", code, stderr.String())
+	}
+	stderr.Reset()
 	if code := Main([]string{Arg, "post"}, strings.NewReader("{}"), &stderr); code != ExitUsage || !strings.Contains(stderr.String(), "no title") {
 		t.Errorf("Main post with a bad request: %d, %q", code, stderr.String())
+	}
+}
+
+func TestDashboardURL(t *testing.T) {
+	for _, u := range []string{
+		"http://127.0.0.1:7319/", "http://127.0.0.1:7419/aws/databases", "http://localhost:7319/ssh/hosts",
+		"http://[::1]:7319/keys",
+	} {
+		if !DashboardURL(u) {
+			t.Errorf("DashboardURL(%q) = false", u)
+		}
+	}
+	for _, u := range []string{
+		"https://example.com", "https://127.0.0.1:7319/", "http://evil.localhost.example", "http://evil.localhost.example:7319/",
+		"javascript:alert(1)", "file:///etc/passwd", "http://127.0.0.1.evil.com", "http://127.0.0.1.evil.com:7319/",
+		"http://127.0.0.1/", "http://localhost/", "http://[::1]/", "http://127.0.0.1:0/", "http://127.0.0.1:99999/",
+		"http://127.0.0.1:7319@evil.com/", "http://user@127.0.0.1:7319/", "http://ferrybox.localhost:7319/",
+		"http://0.0.0.0:7319/", "http://127.0.0.2:7319/", "http://LOCALHOST:7319/", "//127.0.0.1:7319/", "/ssh/hosts", "",
+	} {
+		if DashboardURL(u) {
+			t.Errorf("DashboardURL(%q) = true", u)
+		}
 	}
 }

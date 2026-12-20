@@ -46,14 +46,22 @@ static void fbAfter(double seconds, dispatch_block_t b) {
 	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), b);
 }
 
-// fbOpen opens an http or https URL in the default browser.
+// fbOpen opens s in the default browser only if it is the local dashboard:
+// http, host exactly 127.0.0.1, localhost or ::1, a port, no user info (as
+// DashboardURL in app.go). Anything else opens nothing.
 static void fbOpen(id s) {
 	if (![s isKindOfClass:[NSString class]]) return;
 	NSURL *u = [NSURL URLWithString:s];
+	if (!u) return;
 	NSString *scheme = [[u scheme] lowercaseString];
-	if (u && ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"])) {
-		[[NSWorkspace sharedWorkspace] openURL:u];
+	NSString *host = [u host];
+	NSNumber *port = [u port];
+	BOOL local = [host isEqualToString:@"127.0.0.1"] || [host isEqualToString:@"localhost"] || [host isEqualToString:@"::1"];
+	if (![scheme isEqualToString:@"http"] || !local || port == nil || [port intValue] <= 0 || [port intValue] > 65535 ||
+		[u user] != nil || [u password] != nil) {
+		return;
 	}
+	[[NSWorkspace sharedWorkspace] openURL:u];
 }
 
 static void fbAdd(void) {

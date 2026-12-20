@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"strconv"
 )
 
 // Request is one notification, as the daemon sends it on stdin to
@@ -12,7 +13,8 @@ import (
 type Request struct {
 	Title string `json:"title"`
 	Body  string `json:"body,omitempty"`
-	// URL is opened when the notification is clicked: http or https only.
+	// URL is opened when the notification is clicked: only the dashboard,
+	// http on 127.0.0.1, localhost or [::1] with a port (DashboardURL).
 	URL string `json:"url,omitempty"`
 	// ID replaces an earlier notification with the same ID (the event's
 	// dedupe key); "" makes a new one.
@@ -71,14 +73,26 @@ func ReadRequest(r io.Reader) (Request, error) {
 	if req.Title == "" {
 		return req, fmt.Errorf("bad request: no title")
 	}
-	if req.URL != "" && !webURL(req.URL) {
-		return req, fmt.Errorf("bad request: url %q is not http or https", req.URL)
+	if req.URL != "" && !DashboardURL(req.URL) {
+		return req, fmt.Errorf("bad request: url %q is not the dashboard (http on 127.0.0.1, localhost or [::1] with a port)", req.URL)
 	}
 	return req, nil
 }
 
-// webURL reports whether s is an absolute http or https URL.
-func webURL(s string) bool {
+// DashboardURL reports whether s may be opened by a click: the local
+// dashboard, http with host exactly 127.0.0.1, localhost or [::1], a port,
+// and no user info. The click handler (app_darwin.go, fbOpen) checks the
+// same again before opening anything.
+func DashboardURL(s string) bool {
 	u, err := url.Parse(s)
-	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+	if err != nil || u.Scheme != "http" || u.User != nil || u.Opaque != "" {
+		return false
+	}
+	switch u.Hostname() {
+	case "127.0.0.1", "localhost", "::1":
+	default:
+		return false
+	}
+	port, err := strconv.Atoi(u.Port())
+	return err == nil && port > 0 && port <= 65535
 }
