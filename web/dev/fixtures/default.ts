@@ -467,6 +467,35 @@ const fixture: FixtureFn = (now) => {
         retries: 0,
       },
     ],
+    knownHosts: {
+      "web-prod": [
+        {
+          file: "/Users/you/.ssh/known_hosts",
+          line: 4,
+          hosts: ["203.0.113.10"],
+          type: "ssh-ed25519",
+          fingerprint: "SHA256:Wm0ckW3bPr0dH0stK3yF1ng3rpr1nt00000000000",
+        },
+        {
+          file: "/Users/you/.ssh/known_hosts",
+          line: 9,
+          hosts: ["|1|mockhash"],
+          hashed: true,
+          type: "ecdsa-sha2-nistp256",
+          fingerprint: "SHA256:Ec0ckW3bPr0dH0stK3yF1ng3rpr1nt00000000000",
+        },
+      ],
+      "github.com": [
+        {
+          file: "/Users/you/.ssh/known_hosts",
+          line: 1,
+          hosts: ["github.com"],
+          type: "ssh-ed25519",
+          fingerprint: "SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU",
+        },
+      ],
+    },
+    loginRefused: ["pi"],
     installAsks: true,
     forwardLogs: {},
     forwardHistory: {},
