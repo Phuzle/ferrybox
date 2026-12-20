@@ -145,4 +145,19 @@
   html {
     @apply font-sans;
     }
+  /* Tailwind v4 gives buttons the default cursor; clickable controls get
+     the pointer, disabled ones keep the default. */
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  [role="tab"]:not([aria-disabled="true"]),
+  [role="menuitem"]:not([data-disabled]),
+  [role="option"]:not([data-disabled]),
+  [role="checkbox"]:not(:disabled),
+  [role="switch"]:not(:disabled),
+  [role="radio"]:not(:disabled),
+  summary,
+  label[for],
+  select:not(:disabled) {
+    cursor: pointer;
+  }
 }
