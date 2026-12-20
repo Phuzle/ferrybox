@@ -1,0 +1,105 @@
+package notify
+
+import (
+	"context"
+	"log/slog"
+	"runtime"
+	"strings"
+
+	"github.com/Phuzle/ferrybox/internal/notify/notifier"
+	"github.com/Phuzle/ferrybox/internal/ns"
+	"github.com/Phuzle/ferrybox/internal/setup"
+)
+
+// LinkAlerter is an Alerter whose alerts open url when clicked. id is the
+// event's dedupe key: an alert with the id of one still shown replaces it.
+type LinkAlerter interface {
+	Alerter
+	AlertLink(ctx context.Context, title, body, url, id string) error
+}
+
+// Preparer is an Alerter with work to do in the background when the service
+// starts (the macOS notifier writes its app and asks for permission).
+type Preparer interface {
+	Prepare(ctx context.Context)
+}
+
+// pages are the dashboard's pages (web/src/lib/nav.ts).
+var pages = map[string]bool{
+	"/": true, "/keys": true, "/ssh/hosts": true, "/aws/sessions": true, "/aws/databases": true, "/settings": true,
+}
+
+// Page is the dashboard path a click on e's desktop alert opens: e.Link when
+// the dashboard has that page, else the page for e's kind, else home. The
+// one place to update as the dashboard gets detail pages (e.g. a host's or
+// a tunnel's own page).
+func Page(e Event) string {
+	if pages[e.Link] {
+		return e.Link
+	}
+	switch e.Kind {
+	case HostDown, HostUp:
+		return "/ssh/hosts"
+	case ForwardDropped, ForwardBack:
+		// Saved forwards and SSM tunnels are listed on the databases page.
+		return "/aws/databases"
+	case AWSSessionExpiring, AWSSessionExpired:
+		return "/aws/sessions"
+	case KeyInstalled, KeyInstallFailed:
+		return "/keys"
+	}
+	return "/" // PromptWaiting: home lists waiting prompts
+}
+
+// PageURL is the address of e's page on the dashboard at base, e.g.
+// "http://127.0.0.1:7319/ssh/hosts"; "" when base is "".
+func PageURL(base string, e Event) string {
+	if base == "" {
+		return ""
+	}
+	return strings.TrimSuffix(base, "/") + Page(e)
+}
+
+// AppTitle is title as the macOS notifier shows it: the app's name
+// (ferrybox, ferrybox (dev)) already heads the notification, so a leading
+// "ferrybox: " goes.
+func AppTitle(title string) string {
+	if rest, ok := strings.CutPrefix(title, ns.Release+": "); ok && rest != "" {
+		title = rest
+	}
+	return clean(title, 120)
+}
+
+// appAlerter posts through the macOS notifier app.
+type appAlerter struct{ n *notifier.Alerter }
+
+func (a appAlerter) Alert(ctx context.Context, title, body string) error {
+	return a.AlertLink(ctx, title, body, "", "")
+}
+
+func (a appAlerter) AlertLink(ctx context.Context, title, body, url, id string) error {
+	return a.n.Post(ctx, notifier.Request{Title: AppTitle(title), Body: clean(body, 400), URL: url, ID: id})
+}
+
+func (a appAlerter) Prepare(ctx context.Context) { a.n.Prepare(ctx) }
+
+// serviceAlerter is the Alerter the daemon's service uses when none is set:
+// on macOS the notifier app in the workspace (falling back to Desktop),
+// elsewhere Desktop. A variable for tests.
+var serviceAlerter = func(workspace, version, homeURL string, log *slog.Logger) Alerter {
+	if runtime.GOOS != "darwin" {
+		return Desktop()
+	}
+	return NewAppAlerter(workspace, version, homeURL, log)
+}
+
+// NewAppAlerter is the macOS notifier app of this namespace in workspace,
+// falling back to Desktop.
+func NewAppAlerter(workspace, version, homeURL string, log *slog.Logger) Alerter {
+	return appAlerter{&notifier.Alerter{
+		Bundle:   notifier.For(workspace, ns.Name(), version, homeURL),
+		Binary:   setup.Self,
+		Fallback: Desktop().Alert,
+		Log:      log,
+	}}
+}

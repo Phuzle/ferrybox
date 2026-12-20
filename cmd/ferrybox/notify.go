@@ -12,7 +12,7 @@ import (
 // starts before (and stops after) the services that post to it, and hands
 // it to each of them. A new service that posts gets a case here.
 func withNotifications(services []daemon.Service) []daemon.Service {
-	n := &notify.Service{}
+	n := &notify.Service{Version: version}
 	for _, s := range services {
 		switch s := s.(type) {
 		case *sshm.Askpass:

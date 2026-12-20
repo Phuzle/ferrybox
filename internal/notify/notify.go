@@ -1,8 +1,9 @@
 // Package notify is ferrybox's one notification service. Every event is kept
 // in the metadata database (the dashboard's bell, list and toasts, with read
 // and dismissed), and, per the user's settings for its kind, also shown as a
-// desktop alert: osascript's display notification on macOS, notify-send on
-// Linux. Events with the same dedupe key are folded together and alerts are
+// desktop alert: on macOS through the notifier app in the workspace (package
+// notifier: ferrybox's name and icon, a click opens the alert's dashboard
+// page), else osascript's display notification; notify-send on Linux. Events with the same dedupe key are folded together and alerts are
 // rate limited, so a flapping host does not flood the user.
 package notify
 

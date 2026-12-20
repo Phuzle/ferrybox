@@ -1,0 +1,205 @@
+//go:build darwin && cgo
+
+package notifier
+
+/*
+#cgo CFLAGS: -x objective-c -fobjc-arc
+#cgo LDFLAGS: -framework Foundation -framework AppKit -framework UserNotifications
+
+#import <AppKit/AppKit.h>
+#import <UserNotifications/UserNotifications.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+enum { FBPost = 1, FBAuthorize = 2, FBLaunched = 3 };
+
+static int fbMode;
+static int fbResult = 1;
+static BOOL fbStopped;
+static BOOL fbClicked;
+static char fbErr[512];
+static NSString *fbTitle, *fbBody, *fbURL, *fbID;
+
+static NSString *fbStr(const char *s) {
+	NSString *v = s ? [NSString stringWithUTF8String:s] : nil;
+	return v ? v : @"";
+}
+
+static void fbSetErr(NSError *e) {
+	snprintf(fbErr, sizeof fbErr, "%s", e ? [[e localizedDescription] UTF8String] : "unknown error");
+}
+
+// fbStop ends [NSApp run] with code (the first call wins).
+static void fbStop(int code) {
+	dispatch_async(dispatch_get_main_queue(), ^{
+		if (fbStopped) return;
+		fbStopped = YES;
+		fbResult = code;
+		[NSApp stop:nil];
+		NSEvent *ev = [NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint
+			modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0];
+		[NSApp postEvent:ev atStart:YES];
+	});
+}
+
+static void fbAfter(double seconds, dispatch_block_t b) {
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), b);
+}
+
+// fbOpen opens an http or https URL in the default browser.
+static void fbOpen(id s) {
+	if (![s isKindOfClass:[NSString class]]) return;
+	NSURL *u = [NSURL URLWithString:s];
+	NSString *scheme = [[u scheme] lowercaseString];
+	if (u && ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"])) {
+		[[NSWorkspace sharedWorkspace] openURL:u];
+	}
+}
+
+static void fbAdd(void) {
+	UNMutableNotificationContent *c = [UNMutableNotificationContent new];
+	c.title = fbTitle;
+	if (fbBody.length) c.body = fbBody;
+	if (fbURL.length) c.userInfo = @{@"url": fbURL};
+	NSString *ident = fbID.length ? fbID : [[NSUUID UUID] UUIDString];
+	UNNotificationRequest *req = [UNNotificationRequest requestWithIdentifier:ident content:c trigger:nil];
+	[[UNUserNotificationCenter currentNotificationCenter] addNotificationRequest:req withCompletionHandler:^(NSError *e) {
+		if (e) { fbSetErr(e); fbStop(1); } else { fbStop(0); }
+	}];
+}
+
+// fbPost posts only when allowed: it never asks (authorize does).
+static void fbPost(void) {
+	[[UNUserNotificationCenter currentNotificationCenter] getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings *s) {
+		switch (s.authorizationStatus) {
+		case UNAuthorizationStatusDenied: fbStop(3); break;
+		case UNAuthorizationStatusNotDetermined: fbStop(4); break;
+		default: fbAdd();
+		}
+	}];
+	fbAfter(20, ^{ snprintf(fbErr, sizeof fbErr, "timed out"); fbStop(1); });
+}
+
+static void fbAuthorize(void) {
+	[[UNUserNotificationCenter currentNotificationCenter]
+		requestAuthorizationWithOptions:(UNAuthorizationOptionAlert | UNAuthorizationOptionSound)
+		completionHandler:^(BOOL granted, NSError *e) {
+			// Once the user said no, or the prompt went away unanswered,
+			// macOS does not ask again: the request fails as not allowed.
+			if (e && [e.domain isEqualToString:UNErrorDomain] && e.code == UNErrorCodeNotificationsNotAllowed) { fbStop(3); return; }
+			if (e) { fbSetErr(e); fbStop(1); return; }
+			fbStop(granted ? 0 : 3);
+		}];
+}
+
+@interface FBDelegate : NSObject <NSApplicationDelegate, UNUserNotificationCenterDelegate>
+@end
+
+@implementation FBDelegate
+// The delegate must be set before launching finishes, or a click that
+// started the app is not delivered.
+- (void)applicationWillFinishLaunching:(NSNotification *)n {
+	[UNUserNotificationCenter currentNotificationCenter].delegate = self;
+}
+
+- (void)applicationDidFinishLaunching:(NSNotification *)n {
+	switch (fbMode) {
+	case FBPost: fbPost(); break;
+	case FBAuthorize: fbAuthorize(); break;
+	default: {
+		// Started by macOS for a click (delivered right after launch), or by
+		// hand from Spotlight or Finder: then open the dashboard.
+		NSNumber *isDefault = n.userInfo[NSApplicationLaunchIsDefaultLaunchKey];
+		BOOL byHand = isDefault != nil && [isDefault boolValue];
+		fbAfter(1.5, ^{
+			if (fbClicked) return;
+			if (byHand) {
+				fbOpen([[NSBundle mainBundle] objectForInfoDictionaryKey:@"FerryboxDashboardURL"]);
+				fbStop(0);
+			}
+		});
+		fbAfter(10, ^{ fbStop(0); });
+	}
+	}
+}
+
+- (void)userNotificationCenter:(UNUserNotificationCenter *)c didReceiveNotificationResponse:(UNNotificationResponse *)r
+		withCompletionHandler:(void (^)(void))done {
+	fbClicked = YES;
+	if ([r.actionIdentifier isEqualToString:UNNotificationDefaultActionIdentifier]) {
+		fbOpen(r.notification.request.content.userInfo[@"url"]);
+	}
+	done();
+	if (fbMode == FBLaunched) fbAfter(0.5, ^{ fbStop(0); });
+}
+
+- (void)userNotificationCenter:(UNUserNotificationCenter *)c willPresentNotification:(UNNotification *)n
+		withCompletionHandler:(void (^)(UNNotificationPresentationOptions))done {
+	done(UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionList);
+}
+@end
+
+static FBDelegate *fbDelegate;
+
+static int fbRun(int mode, const char *title, const char *body, const char *url, const char *ident) {
+	@autoreleasepool {
+		fbMode = mode;
+		fbTitle = fbStr(title);
+		fbBody = fbStr(body);
+		fbURL = fbStr(url);
+		fbID = fbStr(ident);
+		[NSApplication sharedApplication];
+		fbDelegate = [FBDelegate new];
+		[NSApp setDelegate:fbDelegate];
+		[NSApp run];
+		return fbResult;
+	}
+}
+
+static const char *fbError(void) { return fbErr; }
+*/
+import "C"
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"runtime"
+	"strings"
+	"unsafe"
+)
+
+// AppKit must run on the main thread: in the bundle's process, keep main
+// (and so Main) on it.
+func init() {
+	if exe, err := os.Executable(); err == nil && InBundle(exe) {
+		runtime.LockOSThread()
+	}
+}
+
+func post(req Request, stderr io.Writer) int {
+	return runApp(C.FBPost, req, stderr)
+}
+
+func authorize(stderr io.Writer) int { return runApp(C.FBAuthorize, Request{}, stderr) }
+
+func launched(stderr io.Writer) int { return runApp(C.FBLaunched, Request{}, stderr) }
+
+func runApp(mode C.int, req Request, stderr io.Writer) int {
+	cs := make([]*C.char, 0, 4)
+	str := func(s string) *C.char {
+		c := C.CString(strings.ReplaceAll(s, "\x00", " "))
+		cs = append(cs, c)
+		return c
+	}
+	defer func() {
+		for _, c := range cs {
+			C.free(unsafe.Pointer(c))
+		}
+	}()
+	code := int(C.fbRun(mode, str(req.Title), str(req.Body), str(req.URL), str(req.ID)))
+	if code == ExitError {
+		fmt.Fprintln(stderr, "notifier:", C.GoString(C.fbError()))
+	}
+	return code
+}

@@ -89,8 +89,15 @@ type Notification struct {
 // Service is the daemon service that keeps notifications, shows alerts and
 // serves /v1/notifications. Start it before the services that post to it.
 type Service struct {
-	// Alerter shows desktop alerts; nil means Desktop().
+	// Alerter shows desktop alerts; nil means the macOS notifier app in
+	// the workspace (falling back to Desktop()), or Desktop() elsewhere.
+	// An Alerter that is a LinkAlerter gets each alert's dashboard page.
 	Alerter Alerter
+	// BaseURL is the dashboard that alerts link to, e.g.
+	// "http://127.0.0.1:7319"; "" means the daemon's HTTP address.
+	BaseURL string
+	// Version is ferrybox's version, for the notifier app's Info.plist.
+	Version string
 	// Now is the clock (tests); nil means time.Now.
 	Now func() time.Time
 	// AlertEvery and AlertsPerMinute limit alerts; 0 means the defaults.
@@ -124,8 +131,14 @@ func (s *Service) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 	if d == nil {
 		return nil, errors.New("no database")
 	}
+	if s.BaseURL == "" {
+		if a, ok := h.(interface{ HTTPAddr() string }); ok {
+			s.BaseURL = "http://" + a.HTTPAddr()
+		}
+	}
+	log := h.Logger().With("service", s.Name())
 	if s.Alerter == nil {
-		s.Alerter = Desktop()
+		s.Alerter = serviceAlerter(h.Workspace().Dir, s.Version, s.BaseURL, log)
 	}
 	if s.Now == nil {
 		s.Now = time.Now
@@ -141,10 +154,14 @@ func (s *Service) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 		closing = c.Closing()
 	}
 	s.mu.Lock()
-	s.db, s.log, s.closing = d.DB, h.Logger().With("service", s.Name()), closing
+	s.db, s.log, s.closing = d.DB, log, closing
 	s.ctx, s.cancel = context.WithCancel(context.WithoutCancel(ctx))
 	s.subs = map[chan Notification]struct{}{}
 	s.lastAlert = map[string]time.Time{}
+	if p, ok := s.Alerter.(Preparer); ok {
+		pctx := s.ctx
+		s.wg.Go(func() { p.Prepare(pctx) })
+	}
 	s.mu.Unlock()
 	return s.stop, nil
 }
@@ -231,9 +248,15 @@ func (s *Service) alert(e Event, now time.Time) bool {
 	if !s.allowAlert(e.Kind, e.Key, now) {
 		return false
 	}
-	alerter, actx, log := s.Alerter, s.ctx, s.log
+	alerter, actx, log, url := s.Alerter, s.ctx, s.log, PageURL(s.BaseURL, e)
 	s.wg.Go(func() {
-		if err := alerter.Alert(actx, e.Title, e.Body); err != nil && actx.Err() == nil {
+		var err error
+		if la, ok := alerter.(LinkAlerter); ok {
+			err = la.AlertLink(actx, e.Title, e.Body, url, e.Key)
+		} else {
+			err = alerter.Alert(actx, e.Title, e.Body)
+		}
+		if err != nil && actx.Err() == nil {
 			log.Warn("desktop alert failed", "kind", e.Kind, "err", err)
 		}
 	})
