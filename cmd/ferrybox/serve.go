@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/Phuzle/ferrybox/internal/activity"
 	"github.com/Phuzle/ferrybox/internal/cloud/aws"
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	keysagent "github.com/Phuzle/ferrybox/internal/keys/agent"
@@ -39,12 +40,17 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	forwards := &sshm.Forwards{Askpass: askpass, AWS: aws.AWSPath, AWSEnv: aws.ToolEnv,
 		SSMPluginPath: func() string { return aws.ToolPath(sshm.SSMPlugin) }}
 	awsSessions := &aws.Sessions{OnSignIn: forwards.AWSSignedIn}
+	awsConfig := &aws.Watcher{}
+	health := &sshm.HealthChecker{Watcher: sshConfig}
 	opts := daemon.Options{Workspace: ws, HTTPAddr: *httpAddr, Version: version, Commit: commit,
-		Services: []daemon.Service{&keysagent.Service{}, &syncapi.Service{}, sshConfig, &sshm.HealthChecker{Watcher: sshConfig},
-			askpass, forwards, &aws.Watcher{}, awsSessions, &aws.Databases{}},
+		Services: []daemon.Service{&keysagent.Service{}, &syncapi.Service{}, sshConfig, health,
+			askpass, forwards, awsConfig, awsSessions, &aws.Databases{}},
 		Dashboard: ui.App()}
 	opts.Services = append(opts.Services, &keysapi.Service{Askpass: askpass})
 	opts.Services = append(opts.Services, &sshm.HostEditor{})
+	// What runs in the background (GET /v1/activity), each part from its
+	// own state.
+	opts.Services = append(opts.Services, &activity.Registry{Sources: []activity.Source{awsConfig, forwards, health, awsSessions}})
 	opts.Services = withNotifications(opts.Services)
 	if !*quiet {
 		opts.Stderr = stderr

@@ -306,7 +306,15 @@ func (s *Forwards) logLine(r *runner, stream, text string) {
 			return
 		}
 	}
+	r.setLast(text)
 	s.addLog(r.f.ID, stream, text)
+}
+
+// setLast keeps text as r's newest log line, for Activity.
+func (r *runner) setLast(text string) {
+	r.mu.Lock()
+	r.last = text
+	r.mu.Unlock()
 }
 
 func (s *Forwards) addLog(id int64, stream, text string) {
@@ -321,7 +329,12 @@ func (s *Forwards) addLog(id int64, stream, text string) {
 }
 
 // note adds e to forward id's history and line, if any, to its log.
-func (s *Forwards) note(r *runner, e HistoryEntry, line string) { s.noteID(r.f.ID, e, line) }
+func (s *Forwards) note(r *runner, e HistoryEntry, line string) {
+	if line != "" {
+		r.setLast(line)
+	}
+	s.noteID(r.f.ID, e, line)
+}
 
 func (s *Forwards) noteID(id int64, e HistoryEntry, line string) {
 	ctx, cancel := storeCtx()

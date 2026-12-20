@@ -195,6 +195,7 @@ func compGroups() map[string][]command {
 		"knownhosts": knownHostsCommands,
 		"forwards":   forwardsCommands,
 		"prompts":    promptsCommands,
+		"activity":   activityCommands,
 		"tenants":    tenantsCommands,
 		"snapshots":  snapshotsCommands,
 		"aws":        awsCommands,

@@ -1,6 +1,6 @@
 {
   "comment": "Where a notification opens: notify.Page (internal/notify/link.go) and notificationPage (web/src/lib/links.ts) both run these cases, so the desktop alerts and the dashboard's bell agree. pages are the dashboard's pages (web/src/lib/nav.ts) and details the paths its detail pages sit under (detailRoutes); both sides check they match.",
-  "pages": ["/", "/aws/databases", "/aws/sessions", "/aws/sso", "/keys", "/settings", "/ssh/hosts"],
+  "pages": ["/", "/activity", "/aws/databases", "/aws/sessions", "/aws/sso", "/keys", "/settings", "/ssh/hosts"],
   "details": ["/aws/databases/", "/aws/sessions/", "/aws/sso/", "/keys/", "/ssh/hosts/"],
   "cases": [
     { "kind": "host.down", "link": "/ssh/hosts", "want": "/ssh/hosts" },

@@ -316,11 +316,40 @@ func (w *Watcher) handleLogin(rw http.ResponseWriter, r *http.Request) {
 	if _, ok := w.session(rw, name); !ok {
 		return
 	}
+	if code, err := w.startLogin(name); err != nil {
+		apiErr(rw, code, err)
+		return
+	}
+	api.WriteJSON(rw, http.StatusAccepted, map[string]bool{"started": true})
+}
+
+// ErrLoginCancelled is the error of a sign-in CancelLogin ended.
+var ErrLoginCancelled = errors.New("sign-in cancelled")
+
+// startLogin starts `aws sso login` for the SSO session name in the
+// background; on failure, the HTTP status says why (404, 409, 503). The
+// files are read again when the copy in memory lacks name.
+func (w *Watcher) startLogin(name string) (int, error) {
+	c, err := w.Config()
+	if c == nil {
+		if err == nil {
+			err = errors.New("not read yet")
+		}
+		return http.StatusServiceUnavailable, fmt.Errorf("aws config: %w", err)
+	}
+	if _, ok := c.SSOSession(name); !ok {
+		fresh, _ := w.reload()
+		if fresh == nil {
+			return http.StatusNotFound, fmt.Errorf("no sso-session %q", name)
+		}
+		if _, ok := fresh.SSOSession(name); !ok {
+			return http.StatusNotFound, fmt.Errorf("no sso-session %q", name)
+		}
+	}
 	w.mu.Lock()
 	if l := w.logins[name]; l != nil && l.Running {
 		w.mu.Unlock()
-		apiErr(rw, http.StatusConflict, errors.New("a sign-in for this session is already running"))
-		return
+		return http.StatusConflict, errors.New("a sign-in for this session is already running")
 	}
 	if w.logins == nil {
 		w.logins = map[string]*loginState{}
@@ -341,7 +370,7 @@ func (w *Watcher) handleLogin(rw http.ResponseWriter, r *http.Request) {
 		l.Running, l.Token, l.Ended, l.cancel = false, st, time.Now(), nil
 		switch {
 		case l.Cancelled:
-			l.Error = "sign-in cancelled"
+			l.Error = ErrLoginCancelled.Error()
 		case err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded):
 			l.Error = fmt.Sprintf("the sign-in was not approved within %s", loginTimeout)
 		case err != nil:
@@ -350,7 +379,7 @@ func (w *Watcher) handleLogin(rw http.ResponseWriter, r *http.Request) {
 		w.mu.Unlock()
 		w.accounts.forget(name) // a new sign-in: ask aws again
 	}()
-	api.WriteJSON(rw, http.StatusAccepted, map[string]bool{"started": true})
+	return http.StatusAccepted, nil
 }
 
 // handleLogout signs out of one SSO session on this machine: it removes

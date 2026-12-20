@@ -1,4 +1,5 @@
 import {
+  ActivityIcon,
   CloudIcon,
   DatabaseIcon,
   KeyRoundIcon,
@@ -95,10 +96,20 @@ export const settingsPage: Page = {
   icon: SlidersHorizontalIcon,
 }
 
+// activityPage is what the daemon runs in the background; the header's
+// Activity button opens it ("Open all"), not the sidebar.
+export const activityPage: Page = {
+  title: "Activity",
+  path: "/activity",
+  icon: ActivityIcon,
+  cli: "ferrybox activity",
+}
+
 export const allPages: Page[] = [
   homePage,
   ...sections.flatMap((s) => s.pages),
   settingsPage,
+  activityPage,
 ]
 
 export function pageFor(path: string): Page | undefined {

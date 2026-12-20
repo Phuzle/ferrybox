@@ -1,5 +1,6 @@
 import * as React from "react"
 import {
+  ActivityIcon,
   BellIcon,
   CheckCheckIcon,
   LockIcon,
@@ -12,6 +13,7 @@ import {
 
 import { toast } from "sonner"
 
+import { ActivityButton } from "@/components/activity"
 import { AppSidebar } from "@/components/app-sidebar"
 import { CommandBox, useCommandShortcut } from "@/components/command-box"
 import { CommandHint, InFlight, refreshPage, RefreshButton } from "@/components/header-actions"
@@ -72,6 +74,7 @@ import { AWSDatabasePage } from "@/pages/aws-database"
 import { AWSSSOPage } from "@/pages/aws-sso"
 import { AWSSSOSessionPage } from "@/pages/aws-sso-session"
 import { AWSProfilePage } from "@/pages/aws-profile"
+import { ActivityPage } from "@/pages/activity"
 
 // showToast puts a notification that just arrived on the stream on screen.
 // One toast per notification id: a folded repeat replaces it.
@@ -247,6 +250,7 @@ function Dashboard({
     queryCache.invalidate(invalidationsFor(last.kind))
   }, [last])
   const [commandOpen, setCommandOpen] = React.useState(false)
+  const [activityOpen, setActivityOpen] = React.useState(false)
   useCommandShortcut(() => setCommandOpen((o) => !o))
 
   const badges: Record<string, React.ReactNode> = {}
@@ -270,6 +274,7 @@ function Dashboard({
         open={commandOpen}
         onOpenChange={setCommandOpen}
         onOpenNotifications={() => setBellOpen(true)}
+        onOpenActivity={() => setActivityOpen(true)}
         onSignOut={onSignOut}
       />
       <AppSidebar
@@ -295,6 +300,7 @@ function Dashboard({
             <CommandHint onOpen={() => setCommandOpen(true)} />
             <InFlight />
             <RefreshButton />
+            <ActivityButton open={activityOpen} onOpenChange={setActivityOpen} />
             <NotificationBell open={bellOpen} onOpenChange={setBellOpen} />
           </div>
         </header>
@@ -338,6 +344,8 @@ function Dashboard({
             <SettingsPage status={status} />
           ) : page.path === "/aws/databases" ? (
             <AWSDatabasesPage />
+          ) : page.path === "/activity" ? (
+            <ActivityPage />
           ) : (
             <PlaceholderPage page={page} />
           )}
@@ -353,11 +361,13 @@ function ShellCommandBox({
   open,
   onOpenChange,
   onOpenNotifications,
+  onOpenActivity,
   onSignOut,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   onOpenNotifications: () => void
+  onOpenActivity: () => void
   onSignOut: () => void
 }) {
   const { toggleSidebar } = useSidebar()
@@ -371,6 +381,14 @@ function ShellCommandBox({
     () => [
       { id: "act:refresh", group: "Actions", label: "Refresh this page", icon: RefreshCwIcon, keywords: ["reload"], run: () => void refreshPage() },
       { id: "act:notifications", group: "Actions", label: "Open notifications", icon: BellIcon, keywords: ["bell", "alerts"], run: onOpenNotifications },
+      {
+        id: "act:activity",
+        group: "Actions",
+        label: "Show background activity",
+        icon: ActivityIcon,
+        keywords: ["activity", "running", "jobs", "tasks", "sign-in", "tunnels", "ps"],
+        run: onOpenActivity,
+      },
       ...(unread > 0
         ? [{ id: "act:read-all", group: "Actions", label: "Mark all notifications read", icon: CheckCheckIcon, keywords: ["bell", "alerts", "clear"], run: readAll }]
         : []),
@@ -385,7 +403,7 @@ function ShellCommandBox({
       },
       { id: "act:lock", group: "Actions", label: "Lock dashboard", icon: LockIcon, keywords: ["sign out", "log out", "sign off"], run: onSignOut },
     ],
-    [dark, onOpenNotifications, onSignOut, readAll, setTheme, toggleSidebar, unread]
+    [dark, onOpenActivity, onOpenNotifications, onSignOut, readAll, setTheme, toggleSidebar, unread]
   )
   return <CommandBox open={open} onOpenChange={onOpenChange} actions={actions} />
 }

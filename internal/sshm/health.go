@@ -137,7 +137,7 @@ type HealthChecker struct {
 	// logins are the last login checks (POST /v1/hosts/{name}/check), by
 	// host name, and checking the ones running now.
 	logins   map[string]LoginCheck
-	checking map[string]bool
+	checking map[string]*loginRun
 }
 
 // Name implements daemon.Service.
@@ -667,6 +667,8 @@ func (hc *HealthChecker) serveHandshake(w http.ResponseWriter, r *http.Request) 
 		api.WriteJSON(w, http.StatusTooManyRequests, api.Error{Error: fmt.Sprintf("a check of %s is running already", name)})
 		return
 	}
-	res := Handshake(r.Context(), hc.SSH, name)
+	ctx, release := hc.loginContext(r.Context(), name)
+	res := Handshake(ctx, hc.SSH, name)
+	release()
 	api.WriteJSON(w, http.StatusOK, hc.endLogin(name, res))
 }
