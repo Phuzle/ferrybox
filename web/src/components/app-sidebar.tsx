@@ -13,6 +13,7 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
+  SidebarRail,
 } from "@/components/ui/sidebar"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type { Status } from "@/lib/api"
@@ -35,11 +36,14 @@ export function AppSidebar({
 }) {
   const suffix = namespaceSuffix(status.data?.namespace)
   return (
-    <Sidebar variant="inset" {...props}>
+    // Collapses to icons on a wide screen (convention 5), never away; on a
+    // phone it is the off-canvas sheet. The menu buttons' tooltips show
+    // while it is collapsed.
+    <Sidebar variant="inset" collapsible="icon" {...props}>
       <SidebarHeader>
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton size="lg" asChild>
+            <SidebarMenuButton size="lg" asChild tooltip="ferrybox: Home">
               <Link href="/">
                 {/* A wrapper, so the menu button's svg size rule leaves the mark alone. */}
                 <span className="flex aspect-square size-8 items-center justify-center">
@@ -75,6 +79,7 @@ export function AppSidebar({
       <SidebarFooter>
         <DaemonStatus status={status} onSignOut={onSignOut} />
       </SidebarFooter>
+      <SidebarRail />
     </Sidebar>
   )
 }

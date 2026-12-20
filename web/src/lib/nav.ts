@@ -8,6 +8,8 @@ import {
   type LucideIcon,
 } from "lucide-react"
 
+import { matchPath } from "@/lib/paths"
+
 export type Page = {
   title: string
   path: string
@@ -85,4 +87,39 @@ export const allPages: Page[] = [
 export function pageFor(path: string): Page | undefined {
   const p = path.length > 1 ? path.replace(/\/+$/, "") : path
   return allPages.find((page) => page.path === p)
+}
+
+// Detail pages (convention 2): one object's own page under a list page,
+// e.g. /aws/databases/:id under Databases. The sidebar marks the list page;
+// the breadcrumbs go Section > list page > title(params). Add one here and
+// render it in App by its pattern; later: /keys/:id, /ssh/hosts/:name,
+// /aws/sso/:name, /aws/sessions/:profile.
+export type DetailRoute = {
+  pattern: string
+  parent: string // the list page's path
+  title: (params: Record<string, string>) => string
+}
+
+export const detailRoutes: DetailRoute[] = [
+  { pattern: "/aws/databases/:id", parent: "/aws/databases", title: (p) => p.id },
+]
+
+export type Route = {
+  // page is the page itself, or for a detail page its list page.
+  page: Page
+  detail?: DetailRoute
+  params: Record<string, string>
+}
+
+// routeFor is what path shows: a page, a detail page, or undefined (not
+// found).
+export function routeFor(path: string): Route | undefined {
+  const page = pageFor(path)
+  if (page) return { page, params: {} }
+  for (const detail of detailRoutes) {
+    const params = matchPath(detail.pattern, path)
+    const parent = allPages.find((p) => p.path === detail.parent)
+    if (params && parent) return { page: parent, detail, params }
+  }
+  return undefined
 }
