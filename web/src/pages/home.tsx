@@ -50,12 +50,21 @@ import {
   type HostStatus,
   type HostsResponse,
 } from "@/lib/api"
+import type { Forward, ForwardState } from "@/lib/aws-databases"
 import { countdown, greeting, plural, sentence, timeAgo } from "@/lib/format"
-import { hiddenCount, keysKeys } from "@/lib/keys"
+import { hiddenCount, hostsWithKeyPath, keysKeys } from "@/lib/keys"
 import type { KeyList, Prompt } from "@/lib/keys-api"
+import {
+  hostHref,
+  hostsHref,
+  keyHref,
+  notificationPage,
+  profileHref,
+  tunnelHref,
+} from "@/lib/links"
 import type { Need } from "@/lib/needs"
 import { useNotifications } from "@/lib/notifications"
-import { Link } from "@/lib/router"
+import { Link, rowLink } from "@/lib/router"
 import { type Poll } from "@/lib/use-poll"
 import { useQuery } from "@/lib/use-query"
 import { cn } from "@/lib/utils"
@@ -97,6 +106,17 @@ function healthText(h: HostStatus) {
 function address(h: HostStatus) {
   const host = h.hostname || h.name
   return `${h.user ? h.user + "@" : ""}${host}${h.port && h.port !== 22 ? ":" + h.port : ""}`
+}
+
+// TextLink is a link inside a card's text: a count or a name that opens
+// the list or the object it names (convention 1).
+function TextLink({ className, ...props }: React.ComponentProps<typeof Link>) {
+  return (
+    <Link
+      className={cn("underline-offset-4 hover:underline", className)}
+      {...props}
+    />
+  )
 }
 
 function AreaCard({
@@ -156,21 +176,32 @@ function SSHCard({ hosts }: { hosts: Poll<HostsResponse> }) {
   return (
     <AreaCard icon={TerminalIcon} title="SSH" href="/ssh/hosts">
       <div>
-        <div className="text-2xl font-semibold tracking-tight">
+        <TextLink href="/ssh/hosts" className="block text-2xl font-semibold tracking-tight">
           {list.length === 0
             ? "No hosts yet"
             : `${n.up + n.slow} of ${plural(list.length, "host")} up`}
-        </div>
+        </TextLink>
         <p className="text-sm text-muted-foreground">
-          {list.length === 0
-            ? "Add one with ferrybox hosts add."
-            : [
-                n.slow && `${n.slow} slow`,
-                n.down && `${n.down} down`,
-                n.unknown && `${n.unknown} not checked`,
-              ]
-                .filter(Boolean)
-                .join(" · ") || "Every host answers."}
+          {list.length === 0 ? (
+            "Add one with ferrybox hosts add."
+          ) : n.slow + n.down + n.unknown === 0 ? (
+            "Every host answers."
+          ) : (
+            (
+              [
+                ["slow", n.slow, `${n.slow} slow`],
+                ["down", n.down, `${n.down} down`],
+                ["unknown", n.unknown, `${n.unknown} not checked`],
+              ] as const
+            )
+              .filter(([, count]) => count > 0)
+              .map(([state, , text], i) => (
+                <React.Fragment key={state}>
+                  {i > 0 && " · "}
+                  <TextLink href={hostsHref(state)}>{text}</TextLink>
+                </React.Fragment>
+              ))
+          )}
         </p>
       </div>
       {lines.length > 0 && (
@@ -178,9 +209,9 @@ function SSHCard({ hosts }: { hosts: Poll<HostsResponse> }) {
           {lines.map((h) => (
             <li key={h.name} className="flex items-center gap-2">
               <HealthDot state={h.health.state} />
-              <span className="truncate">
+              <TextLink href={hostHref(h.name)} className="truncate">
                 {h.name}: {healthText(h).toLowerCase()}
-              </span>
+              </TextLink>
             </li>
           ))}
         </ul>
@@ -212,14 +243,18 @@ function KeysCard({ keys }: { keys: Poll<KeyList> }) {
   }
   const list = keys.data.keys.filter((k) => !k.hidden)
   const used = list.filter((k) => (k.hosts ?? []).length > 0).length
+  // The keys on the most hosts, each a link to its page.
+  const top = [...list]
+    .sort((a, b) => (b.hosts ?? []).length - (a.hosts ?? []).length || a.name.localeCompare(b.name))
+    .slice(0, 3)
   const found = (keys.data.ssh_dir ?? []).filter((f) => !f.imported && !f.hidden).length
   const hidden = hiddenCount(keys.data)
   return (
     <AreaCard icon={KeyRoundIcon} title="Keys" href="/keys">
       <div>
-        <div className="text-2xl font-semibold tracking-tight">
+        <TextLink href="/keys" className="block text-2xl font-semibold tracking-tight">
           {list.length === 0 ? "No keys yet" : plural(list.length, "key")}
-        </div>
+        </TextLink>
         <p className="text-sm text-muted-foreground">
           {list.length === 0
             ? "Make one with ferrybox keys new."
@@ -228,10 +263,34 @@ function KeysCard({ keys }: { keys: Poll<KeyList> }) {
               : `${used} installed on servers.`}
         </p>
       </div>
+      {top.length > 0 && (
+        <ul className="flex flex-col gap-1.5 text-sm">
+          {top.map((k) => {
+            const on = (k.hosts ?? []).length
+            return (
+              <li key={k.id} className="flex items-center gap-2">
+                <KeyRoundIcon className="size-4 shrink-0 text-muted-foreground" />
+                <TextLink href={keyHref(k.id)} className="truncate">
+                  {k.name}
+                </TextLink>
+                <span className="ml-auto shrink-0 text-muted-foreground">
+                  {on === 0 ? (
+                    "not installed"
+                  ) : (
+                    <TextLink href={hostsWithKeyPath(k.id)}>{plural(on, "host")}</TextLink>
+                  )}
+                </span>
+              </li>
+            )
+          })}
+        </ul>
+      )}
       {found > 0 && (
         <p className="text-sm text-muted-foreground">
-          {plural(found, "key")} in ~/.ssh {found === 1 ? "is" : "are"} not in
-          ferrybox yet.
+          <TextLink href="/keys">
+            {plural(found, "key")} in ~/.ssh {found === 1 ? "is" : "are"} not in
+            ferrybox yet.
+          </TextLink>
         </p>
       )}
       {hidden > 0 && (
@@ -256,8 +315,19 @@ function expiresAt(p: AWSProfile): number | undefined {
   return at ? new Date(at).getTime() : undefined
 }
 
+// tunnelHealth is a tunnel's state as a dot: up, on its way, or not.
+function tunnelHealth(state: ForwardState): HealthState {
+  if (state === "connected") return "up"
+  if (state === "starting" || state === "retrying") return "slow"
+  return "down"
+}
+
 function AWSCard({ aws }: { aws: Poll<AWSStatus> }) {
   const now = useNow()
+  // A daemon without the forwards route on HTTP answers an error: the
+  // card then just has no tunnels.
+  const forwards = useQuery<{ forwards: Forward[] }>("/v1/forwards", { pollMs: 30_000 })
+  const tunnels = (forwards.data?.forwards ?? []).filter((f) => f.via === "ssm" && f.enabled)
   if (!aws.data) {
     return (
       <AreaCard icon={CloudIcon} title="AWS" href="/aws/sessions">
@@ -276,11 +346,11 @@ function AWSCard({ aws }: { aws: Poll<AWSStatus> }) {
   return (
     <AreaCard icon={CloudIcon} title="AWS" href="/aws/sessions">
       <div>
-        <div className="text-2xl font-semibold tracking-tight">
+        <TextLink href="/aws/sessions" className="block text-2xl font-semibold tracking-tight">
           {list.length === 0
             ? "No profiles yet"
             : `${signedIn} of ${plural(list.length, "profile")} signed in`}
-        </div>
+        </TextLink>
         <p className="text-sm text-muted-foreground">
           {list.length === 0
             ? "Add one with ferrybox aws profiles add."
@@ -300,7 +370,9 @@ function AWSCard({ aws }: { aws: Poll<AWSStatus> }) {
             return (
               <li key={p.profile} className="flex items-center gap-2">
                 <HealthDot state={state} />
-                <span className="truncate">{p.profile}</span>
+                <TextLink href={profileHref(p.profile)} className="truncate">
+                  {p.profile}
+                </TextLink>
                 <span className="ml-auto text-muted-foreground tabular-nums">
                   {left <= 0 ? "expired" : countdown(left)}
                 </span>
@@ -308,6 +380,24 @@ function AWSCard({ aws }: { aws: Poll<AWSStatus> }) {
             )
           })}
         </ul>
+      )}
+      {tunnels.length > 0 && (
+        <div className="flex flex-col gap-1.5 text-sm">
+          <TextLink href="/aws/databases" className="text-muted-foreground">
+            {plural(tunnels.length, "tunnel")} on
+          </TextLink>
+          <ul className="flex flex-col gap-1.5">
+            {tunnels.slice(0, 3).map((f) => (
+              <li key={f.id} className="flex items-center gap-2">
+                <HealthDot state={tunnelHealth(f.state)} />
+                <TextLink href={tunnelHref(f)} className="truncate">
+                  {f.targetHost?.split(".")[0] ?? `tunnel ${f.id}`}
+                </TextLink>
+                <span className="ml-auto shrink-0 text-muted-foreground">{f.host}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </AreaCard>
   )
@@ -346,9 +436,13 @@ function AlertsCard({ onOpen }: { onOpen: () => void }) {
         ) : (
           <>
             <div>
-              <div className="text-2xl font-semibold tracking-tight">
+              <button
+                type="button"
+                onClick={onOpen}
+                className="block text-left text-2xl font-semibold tracking-tight underline-offset-4 hover:underline"
+              >
                 {list.unread === 0 ? "All read" : `${list.unread} unread`}
-              </div>
+              </button>
               <p className="text-sm text-muted-foreground">
                 {list.notifications.length === 0
                   ? "Nothing has happened yet."
@@ -363,7 +457,9 @@ function AlertsCard({ onOpen }: { onOpen: () => void }) {
                   return (
                     <li key={n.id} className="flex items-center gap-2">
                       <Icon className={cn("size-4 shrink-0", className)} />
-                      <span className="truncate">{notificationTitle(n)}</span>
+                      <TextLink href={notificationPage(n)} className="truncate">
+                        {notificationTitle(n)}
+                      </TextLink>
                       <span className="ml-auto shrink-0 text-muted-foreground">
                         {timeAgo(n.updatedAt)}
                       </span>
@@ -507,10 +603,12 @@ function HostsCard({ hosts }: { hosts: Poll<HostsResponse> }) {
             </TableHeader>
             <TableBody>
               {list.map((h) => (
-                <TableRow key={h.name}>
+                <TableRow key={h.name} {...rowLink(hostHref(h.name))}>
                   <TableCell className="font-medium">
                     <span className="flex items-center gap-2">
-                      {h.name}
+                      <Link href={hostHref(h.name)} className="hover:underline">
+                        {h.name}
+                      </Link>
                       {h.source === "ferrybox" && (
                         <Badge variant="secondary">ferrybox</Badge>
                       )}

@@ -46,8 +46,9 @@ import {
 } from "@/components/ui/tooltip"
 import type { Notification, Severity } from "@/lib/api"
 import { sentence, timeAgo } from "@/lib/format"
+import { notificationPage } from "@/lib/links"
 import { useNotifications } from "@/lib/notifications"
-import { navigate } from "@/lib/router"
+import { Link, navigate, plainClick } from "@/lib/router"
 import { cn } from "@/lib/utils"
 
 export const severityIcon: Record<
@@ -67,30 +68,44 @@ export function notificationTitle(n: Notification) {
   return n.title.replace(/^ferrybox:\s*/, "")
 }
 
+// Row is one notification; the whole row opens its page (notificationPage,
+// the same as the desktop alert's), the title is a real link for a new tab.
 function Row({ n, onOpen }: { n: Notification; onOpen: () => void }) {
   const { read, dismiss } = useNotifications()
   const { icon: Icon, className } =
     severityIcon[n.severity] ?? severityIcon.info
-  const open = () => {
+  const href = notificationPage(n)
+  const opened = () => {
     if (!n.read) read(n.id)
-    if (n.link) {
-      navigate(n.link)
-      onOpen()
-    }
   }
   return (
     <Item
       variant={n.read ? "default" : "muted"}
       size="sm"
-      className={cn(n.link && "cursor-pointer")}
-      onClick={open}
+      className="cursor-pointer"
+      onClick={(e) => {
+        if (!plainClick(e)) return
+        opened()
+        navigate(href)
+        onOpen()
+      }}
     >
       <ItemMedia variant="icon">
         <Icon className={className} />
       </ItemMedia>
       <ItemContent>
         <ItemTitle className={cn(!n.read && "font-semibold")}>
-          {notificationTitle(n)}
+          <Link
+            href={href}
+            className="hover:underline"
+            onClick={(e) => {
+              e.stopPropagation()
+              opened()
+              if (plainClick(e)) onOpen()
+            }}
+          >
+            {notificationTitle(n)}
+          </Link>
           {n.count > 1 && <Badge variant="secondary">{n.count}×</Badge>}
         </ItemTitle>
         {n.body && <ItemDescription>{n.body}</ItemDescription>}
@@ -106,7 +121,7 @@ function Row({ n, onOpen }: { n: Notification; onOpen: () => void }) {
                 variant="ghost"
                 size="icon-sm"
                 aria-label="Mark read"
-                onClick={() => read(n.id)}
+                onClick={() => read(n.id, true)}
               >
                 <CheckIcon />
               </Button>
@@ -166,7 +181,11 @@ export function NotificationBell({
           <SheetTitle>Notifications</SheetTitle>
           <SheetDescription>
             {unread === 0 ? "Nothing unread." : `${unread} unread.`} Which kinds
-            also show as desktop alerts is in Settings.
+            also show as desktop alerts is in{" "}
+            <Link href="/settings" className="underline underline-offset-4" onClick={(e) => plainClick(e) && onOpenChange(false)}>
+              Settings
+            </Link>
+            .
           </SheetDescription>
         </SheetHeader>
         <ScrollArea className="min-h-0 flex-1 px-4">

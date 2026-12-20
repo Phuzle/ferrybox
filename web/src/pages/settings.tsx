@@ -28,8 +28,10 @@ import {
   type NotifyPref,
   type Status,
 } from "@/lib/api"
+import { runAction } from "@/lib/actions"
 import { sentence } from "@/lib/format"
-import type { Poll } from "@/lib/use-poll"
+import { queryCache } from "@/lib/query"
+import { useQuery, type Query } from "@/lib/use-query"
 
 // What each kind is, in the order the daemon lists them.
 const kindText: Record<
@@ -89,30 +91,29 @@ const terminalText: Record<string, string> = {
   print: "Print the command",
 }
 
+// The query cache's key for the notification settings (a GET of it).
+const prefsKey = "/v1/notifications/prefs"
+
 function NotificationsCard() {
-  const [prefs, setPrefs] = React.useState<NotifyPref[]>()
-  const [error, setError] = React.useState<string>()
+  const q = useQuery<{ prefs: NotifyPref[] }>(prefsKey)
+  const prefs = q.data?.prefs
+  const error = q.error?.message
 
-  React.useEffect(() => {
-    api.notifyPrefs().then(
-      (r) => setPrefs(r.prefs),
-      (e: Error) => setError(e.message)
-    )
-  }, [])
-
+  // set shows the change at once; the toast says it was saved, or the
+  // daemon's message, and the old setting comes back.
   const set = (kind: NotificationKind, mode: NotifyMode) => {
-    const before = prefs
-    setPrefs((p) => p?.map((x) => (x.kind === kind ? { ...x, mode } : x)))
-    api.setNotifyPrefs({ [kind]: mode }).then(
-      (r) => {
-        setPrefs(r.prefs)
-        setError(undefined)
-      },
-      (e: Error) => {
-        setPrefs(before)
-        setError(e.message)
-      }
-    )
+    const title = kindText[kind]?.title ?? kind
+    const before = q.data
+    queryCache.set<{ prefs: NotifyPref[] }>(prefsKey, (old) => ({
+      prefs: (old?.prefs ?? []).map((x) => (x.kind === kind ? { ...x, mode } : x)),
+    }))
+    void runAction(() => api.setNotifyPrefs({ [kind]: mode }), {
+      success: `${title}: ${modeText[mode].toLowerCase()}`,
+      error: `Could not change ${title.toLowerCase()}`,
+    }).then((r) => {
+      if (r.ok) queryCache.set(prefsKey, r.value)
+      else if (before) queryCache.set(prefsKey, before)
+    })
   }
 
   return (
@@ -129,7 +130,7 @@ function NotificationsCard() {
         {error && (
           <Alert variant="destructive">
             <CircleXIcon />
-            <AlertTitle>{prefs ? "Settings not saved" : "Could not read the settings"}</AlertTitle>
+            <AlertTitle>{prefs ? "Settings may be out of date" : "Could not read the settings"}</AlertTitle>
             <AlertDescription>{sentence(error)}</AlertDescription>
           </Alert>
         )}
@@ -224,7 +225,7 @@ function CLIRow({
   )
 }
 
-export function SettingsPage({ status }: { status: Poll<Status> }) {
+export function SettingsPage({ status }: { status: Query<Status> }) {
   const st = status.data
   return (
     <div className="flex max-w-4xl flex-col gap-6">
