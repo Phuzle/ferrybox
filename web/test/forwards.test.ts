@@ -10,6 +10,7 @@ import { activityInvalidations, kindInfo } from "@/lib/activity"
 import type { Forward } from "@/lib/aws-databases"
 import {
   addrProblem,
+  allTunnels,
   dashboardRefusal,
   draftCommand,
   draftComplete,
@@ -30,6 +31,7 @@ import {
   kubectlTarget,
   portProblem,
   sshForwards,
+  ssmDatabase,
   suggestPort,
   switchOnRefusal,
   type ForwardDraft,
@@ -202,24 +204,42 @@ describe("the New forward dialog", () => {
   })
 })
 
+describe("the Tunnels page lists every kind", () => {
+  test("ssh, SSM and kubectl, by host", () => {
+    const ssm = fwd({ id: 7, via: "ssm", host: "dev", targetHost: "orders.abc.rds.amazonaws.com", targetPort: 5432, bindPort: 5432 })
+    const kube = fwd({ id: 8, via: "kubectl", host: "arn:ctx", kubeCluster: "eks", resource: "svc/web", targetPort: 80, bindPort: 18080 })
+    expect(allTunnels([fwd({}), ssm, kube]).map((f) => f.id)).toEqual([7, 8, 3])
+    expect(sshForwards([fwd({}), ssm, kube]).map((f) => f.id)).toEqual([8, 3])
+  })
+
+  test("an SSM tunnel in words, its kind and its switch", () => {
+    const ssm = fwd({ id: 7, via: "ssm", host: "dev", targetHost: "orders.abc.rds.amazonaws.com", targetPort: 5432, bindPort: 5432 })
+    expect(forwardInWords(ssm)).toBe("this Mac's 5432 → orders through SSM (dev)")
+    expect(kindLabel(ssm)).toBe("Database")
+    expect(ssmDatabase(ssm)).toBe("orders")
+    expect(switchOnRefusal({ ...ssm, profileMissing: true })).toContain("AWS profile is gone")
+    expect(switchOnRefusal(ssm)).toBeUndefined()
+  })
+})
+
 describe("pages, links and the command box", () => {
-  test("a forward's page is a detail page under Forwards", () => {
-    expect(forwardPath(3)).toBe("/ssh/forwards/3")
-    const r = routeFor("/ssh/forwards/3")
-    expect(r?.page.path).toBe("/ssh/forwards")
-    expect(r?.detail?.pattern).toBe("/ssh/forwards/:id")
-    expect(pageTitle(r)).toBe("Forward 3 · Forwards")
+  test("a forward's page is a detail page under Tunnels", () => {
+    expect(forwardPath(3)).toBe("/tunnels/3")
+    const r = routeFor("/tunnels/3")
+    expect(r?.page.path).toBe("/tunnels")
+    expect(r?.detail?.pattern).toBe("/tunnels/:id")
+    expect(pageTitle(r)).toBe("Forward 3 · Tunnels")
     queryCache.set("/v1/forwards", { forwards: [fwd({})] })
-    expect(pageTitle(r)).toBe("web-prod -L 5432 · Forwards")
-    expect(routeFor("/ssh/forwards")?.page.section).toBe("SSH")
+    expect(pageTitle(r)).toBe("web-prod -L 5432 · Tunnels")
+    expect(routeFor("/tunnels")?.page.section).toBe("Tunnels")
   })
 
   test("an SSM tunnel links its database, any other forward its own page", () => {
-    expect(forwardHref(fwd({}))).toBe("/ssh/forwards/3")
-    expect(forwardHref(fwd({ via: "kubectl" }))).toBe("/ssh/forwards/3")
+    expect(forwardHref(fwd({}))).toBe("/tunnels/3")
+    expect(forwardHref(fwd({ via: "kubectl" }))).toBe("/tunnels/3")
     expect(forwardHref(fwd({ via: "ssm", host: "dev", targetHost: "orders.abc.rds.amazonaws.com" }))).toBe("/aws/databases/orders?profile=dev")
-    expect(notificationPage({ kind: "forward.dropped", link: "/ssh/forwards/4" })).toBe("/ssh/forwards/4")
-    expect(notificationPage({ kind: "forward.back", link: "/ssh/forwards" })).toBe("/ssh/forwards")
+    expect(notificationPage({ kind: "forward.dropped", link: "/tunnels/4" })).toBe("/tunnels/4")
+    expect(notificationPage({ kind: "forward.back", link: "/tunnels" })).toBe("/tunnels")
   })
 
   test("New forward, and every listed forward the cache knows", () => {
@@ -228,8 +248,8 @@ describe("pages, links and the command box", () => {
     cache.set("/v1/forwards", { forwards: [fwd({}), fwd({ id: 1, via: "ssm" })] })
     const items = forwardCommands(cache)
     expect(items.map((i) => i.id)).toEqual(["act:new-forward", "forward:3"])
-    expect([items[1].group, items[1].href, items[1].label]).toEqual(["Forwards", "/ssh/forwards/3", "this Mac's 5432 → db:5432 on web-prod"])
-    expect(items[0].href).toBe("/ssh/forwards?new=1")
+    expect([items[1].group, items[1].href, items[1].label]).toEqual(["Forwards", "/tunnels/3", "this Mac's 5432 → db:5432 on web-prod"])
+    expect(items[0].href).toBe("/tunnels?new=1")
   })
 
   test("the toasts after switching a forward on name it as a forward", () => {

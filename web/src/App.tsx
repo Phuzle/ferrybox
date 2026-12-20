@@ -336,7 +336,7 @@ function Dashboard({
             <AWSClusterPage key={route.params.name} name={route.params.name} />
           ) : route?.detail?.pattern === "/ssh/hosts/:name" ? (
             <HostPage key={route.params.name} name={route.params.name} />
-          ) : route?.detail?.pattern === "/ssh/forwards/:id" ? (
+          ) : route?.detail?.pattern === "/tunnels/:id" ? (
             <SSHForwardPage key={route.params.id} id={route.params.id} />
           ) : route?.detail?.pattern === "/aws/sso/:name" ? (
             <AWSSSOSessionPage key={route.params.name} name={route.params.name} />
@@ -363,7 +363,7 @@ function Dashboard({
             />
           ) : page.path === "/ssh/hosts" ? (
             <HostsPage />
-          ) : page.path === "/ssh/forwards" ? (
+          ) : page.path === "/tunnels" ? (
             <SSHForwardsPage />
           ) : page.path === "/keys" ? (
             <KeysPage hosts={hosts} prompts={prompts} />

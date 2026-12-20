@@ -109,6 +109,7 @@ import {
   forwardInWords,
   forwardLocal,
   forwardPath,
+  allTunnels,
   forwardsApi,
   forwardsPath,
   forwardsKeys,
@@ -116,6 +117,7 @@ import {
   forwardTitle,
   isKubectl,
   isSSHForward,
+  isSSM,
   kindLabel,
   sshForwards,
   switchOnRefusal,
@@ -123,7 +125,7 @@ import {
   type ForwardKind,
 } from "@/lib/forwards"
 import { hostPath, hostsKeys } from "@/lib/hosts"
-import { tunnelHref } from "@/lib/links"
+import { forwardHref, tunnelHref } from "@/lib/links"
 import { Link, navigate, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
 import { tunnelWatch } from "@/lib/tunnel-watch"
 import { useQuery } from "@/lib/use-query"
@@ -194,6 +196,13 @@ export function HostCell({ f }: { f: Forward }) {
       </Link>
     )
   }
+  if (isSSM(f)) {
+    return (
+      <Link href={tunnelHref(f)} className="underline-offset-4 hover:underline" title={`AWS profile ${f.host}`}>
+        {f.host}
+      </Link>
+    )
+  }
   if (!isSSHForward(f)) return <span>{f.host}</span>
   return (
     <Link href={hostPath(f.host)} className="underline-offset-4 hover:underline">
@@ -211,8 +220,8 @@ export function useForwardControls(f: Forward, onRemoved?: () => void) {
   const title = forwardTitle(f)
   // A kubectl port-forward says so, and its toasts name its local port as
   // the cluster page's do.
-  const noun = isKubectl(f) ? "port-forward" : "forward"
-  const Noun = isKubectl(f) ? "Port-forward" : "Forward"
+  const noun = isKubectl(f) ? "port-forward" : isSSM(f) ? "tunnel" : "forward"
+  const Noun = isKubectl(f) ? "Port-forward" : isSSM(f) ? "Tunnel" : "Forward"
   const askRemove = async () => {
     setBusy(true)
     const r = await runAction(() => awsDB.removeForward(f.id), {
@@ -325,16 +334,24 @@ export function ForwardSwitch({ f, busy, flip }: { f: Forward; busy: boolean; fl
   )
 }
 
-// ---- the list (/ssh/forwards)
+// ---- the list (/tunnels)
 
-type KindFilter = "all" | "L" | "R" | "D" | "kubectl" | "other"
+type KindFilter = "all" | "L" | "R" | "D" | "ssm" | "kubectl" | "other"
 
 const kindOf = (f: Forward): KindFilter =>
-  isKubectl(f) ? "kubectl" : isSSHForward(f) && (f.kind === "L" || f.kind === "R" || f.kind === "D") ? f.kind : "other"
+  isSSM(f)
+    ? "ssm"
+    : isKubectl(f)
+      ? "kubectl"
+      : isSSHForward(f) && (f.kind === "L" || f.kind === "R" || f.kind === "D")
+        ? f.kind
+        : "other"
 
-// SSHForwardsPage is every saved forward that is not an SSM tunnel (those
-// are on AWS > Databases): ssh's -L, -R and -D, kubectl port-forwards
-// (T-54), and kinds this dashboard does not know yet, each with its state, switch and menu (T-80).
+// SSHForwardsPage is the Tunnels page (/tunnels): every saved forward in
+// one list, ssh's -L, -R and -D (T-80), SSM tunnels to AWS databases
+// (their rows open the database's page), kubectl port-forwards (T-54),
+// and kinds this dashboard does not know yet, each with its state, switch
+// and menu.
 export function SSHForwardsPage() {
   const forwards = useForwards()
   const [query, setQuery] = React.useState("")
@@ -354,7 +371,7 @@ export function SSHForwardsPage() {
     if (asked) setSearchParams({ new: undefined, host: undefined }, { replace: true })
   }, [asked])
 
-  const all = React.useMemo(() => sshForwards(forwards.data?.forwards), [forwards.data])
+  const all = React.useMemo(() => allTunnels(forwards.data?.forwards), [forwards.data])
   const rows = React.useMemo(() => {
     const q = query.trim().toLowerCase()
     return all
@@ -374,12 +391,16 @@ export function SSHForwardsPage() {
     <div className="flex flex-col gap-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex flex-col gap-1">
-          <h1 className="text-3xl font-semibold tracking-tight">Forwards</h1>
+          <h1 className="text-3xl font-semibold tracking-tight">Tunnels</h1>
           <p className="text-muted-foreground">
-            Port forwards through ssh (and kubectl port-forwards) that ferrybox keeps up, reconnecting when they drop. Tunnels to AWS databases are
-            on{" "}
+            Every tunnel ferrybox keeps up, reconnecting when it drops: ssh forwards, tunnels to AWS databases through SSM, and kubectl
+            port-forwards. Open a database tunnel from its{" "}
             <Link href="/aws/databases" className="underline underline-offset-4">
-              Databases
+              database
+            </Link>
+            , a port-forward from its{" "}
+            <Link href="/aws/clusters" className="underline underline-offset-4">
+              cluster
             </Link>
             .
           </p>
@@ -402,7 +423,7 @@ export function SSHForwardsPage() {
         forwards.error ? (
           <Alert variant="destructive">
             <AlertTriangleIcon />
-            <AlertTitle>Could not read the forwards</AlertTitle>
+            <AlertTitle>Could not read the tunnels</AlertTitle>
             <AlertDescription>
               {sentence(errorMessage(forwards.error))} fbx forwards ls lists them in a terminal.
             </AlertDescription>
@@ -416,10 +437,11 @@ export function SSHForwardsPage() {
             <EmptyMedia variant="icon">
               <CableIcon />
             </EmptyMedia>
-            <EmptyTitle>No forwards yet</EmptyTitle>
+            <EmptyTitle>No tunnels yet</EmptyTitle>
             <EmptyDescription>
-              A forward makes a port on this Mac reach one on a server (or the other way round, or a SOCKS proxy), and
-              ferrybox keeps it up. From a terminal: fbx forwards add web -L 8080:localhost:80.
+              A tunnel makes a port on this Mac reach one on a server, an AWS database or a Kubernetes service, and ferrybox
+              keeps it up. Add an ssh forward here (or fbx forwards add web -L 8080:localhost:80), a database tunnel from
+              its database&apos;s page, a port-forward from its cluster&apos;s.
             </EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
@@ -439,7 +461,7 @@ export function SSHForwardsPage() {
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search host, port, address or state"
                 className="pl-8"
-                aria-label="Search forwards"
+                aria-label="Search tunnels"
               />
             </div>
             <ToggleGroup
@@ -454,18 +476,19 @@ export function SSHForwardsPage() {
               <ToggleGroupItem value="L">Local {count("L")}</ToggleGroupItem>
               <ToggleGroupItem value="R">Remote {count("R")}</ToggleGroupItem>
               <ToggleGroupItem value="D">SOCKS {count("D")}</ToggleGroupItem>
+              {count("ssm") > 0 && <ToggleGroupItem value="ssm">Database {count("ssm")}</ToggleGroupItem>}
               {count("kubectl") > 0 && <ToggleGroupItem value="kubectl">kubectl {count("kubectl")}</ToggleGroupItem>}
               {count("other") > 0 && <ToggleGroupItem value="other">Other {count("other")}</ToggleGroupItem>}
             </ToggleGroup>
           </div>
           {rows.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No forward matches.</p>
+            <p className="text-sm text-muted-foreground">No tunnel matches.</p>
           ) : (
             <div className="rounded-lg border">
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Forward</TableHead>
+                    <TableHead>Tunnel</TableHead>
                     <TableHead className="hidden xl:table-cell">Host</TableHead>
                     <TableHead className="hidden sm:table-cell">Kind</TableHead>
                     <TableHead>State</TableHead>
@@ -500,7 +523,8 @@ export function SSHForwardsPage() {
 
 function ForwardRow({ f }: { f: Forward }) {
   const { busy, flip, askRemove, dialog } = useForwardControls(f)
-  const href = forwardPath(f.id)
+  // An SSM tunnel's page is its database's (with its log and history).
+  const href = forwardHref(f)
   const reason = forwardReason(f)
   const local = forwardLocal(f)
   return (

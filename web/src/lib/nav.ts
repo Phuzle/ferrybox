@@ -85,13 +85,18 @@ export const sections: { label: string; pages: Page[] }[] = [
         section: "SSH",
         cli: "ferrybox hosts ls",
       },
+    ],
+  },
+  {
+    label: "Tunnels",
+    pages: [
       {
-        title: "Forwards",
-        path: "/ssh/forwards",
+        title: "Tunnels",
+        path: "/tunnels",
         icon: CableIcon,
-        section: "SSH",
+        section: "Tunnels",
         cli: "ferrybox forwards ls",
-        keywords: ["port forward", "tunnel", "socks", "ssh -L", "ssh -R", "ssh -D"],
+        keywords: ["forwards", "port forward", "socks", "ssh -L", "ssh -R", "ssh -D", "ssm", "database tunnel", "kubectl port-forward"],
       },
     ],
   },
@@ -280,7 +285,7 @@ export const detailRoutes: DetailRoute[] = [
   { pattern: "/aws/clusters/:name", parent: "/aws/clusters", title: (p) => p.name },
   { pattern: "/keys/:id", parent: "/keys", title: (p) => keyTitle(p.id) },
   { pattern: "/ssh/hosts/:name", parent: "/ssh/hosts", title: (p) => p.name },
-  { pattern: "/ssh/forwards/:id", parent: "/ssh/forwards", title: (p) => forwardPageTitle(p.id) },
+  { pattern: "/tunnels/:id", parent: "/tunnels", title: (p) => forwardPageTitle(p.id) },
   { pattern: "/aws/sso/:name", parent: "/aws/sso", title: (p) => p.name },
   { pattern: "/aws/sessions/:profile", parent: "/aws/sessions", title: (p) => p.profile },
 ]

@@ -549,7 +549,7 @@ func TestForwardLink(t *testing.T) {
 	for f, want := range map[Forward]string{
 		{Via: ViaSSM, Host: "dev", TargetHost: "orders.abc.eu-west-1.rds.amazonaws.com"}: "/aws/databases/orders?profile=dev",
 		{Via: ViaSSM, Host: "my dev", TargetHost: ""}:                                    "/aws/databases?profile=my+dev",
-		{ID: 7, Host: "vps", TargetHost: "localhost"}:                                    "/ssh/forwards/7",
+		{ID: 7, Host: "vps", TargetHost: "localhost"}:                                    "/tunnels/7",
 	} {
 		if got := forwardLink(f); got != want {
 			t.Errorf("forwardLink(%+v) = %q, want %q", f, got, want)

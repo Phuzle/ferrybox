@@ -110,7 +110,7 @@ const fixture: FixtureFn = (now) => {
     severity: "warning",
     title: "ferrybox: forward to web-prod dropped",
     body: `-D 1080: ${refused}. ferrybox keeps trying.`,
-    link: "/ssh/forwards/4",
+    link: "/tunnels/4",
     key: "forward:4",
     count: 1,
     createdAt: iso(now - 5 * min),

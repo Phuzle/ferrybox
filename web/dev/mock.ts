@@ -339,7 +339,7 @@ function activityItems(s: State): ActivityItem[] {
         ? kubectlLink(f)
         : ssm
           ? `/aws/databases/${encodeURIComponent(target ?? "")}?profile=${encodeURIComponent(f.host)}`
-          : `/ssh/forwards/${f.id}`,
+          : `/tunnels/${f.id}`,
       actions: state === "up" || state === "running" || f.state === "waiting-for-you" ? ["stop"] : ["retry", "stop"],
     })
   }

@@ -1,6 +1,6 @@
 // The sections of a forward's own page, shared by an SSM tunnel's (the
 // database's page, /aws/databases/:id) and an ssh forward's
-// (/ssh/forwards/:id): a titled section of fields, the connection history
+// (/tunnels/:id): a titled section of fields, the connection history
 // and the live log (T-66, followed through the daemon's change events).
 // Moved here unchanged from pages/aws-database.tsx (T-80).
 

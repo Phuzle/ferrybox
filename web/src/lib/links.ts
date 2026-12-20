@@ -64,7 +64,7 @@ export function tunnelHref(f: {
 }
 
 // forwardHref is a saved forward's page: an SSM tunnel's database, any
-// other forward's own page (/ssh/forwards/:id), as the daemon's
+// other forward's own page (/tunnels/:id), as the daemon's
 // forwardLink.
 export function forwardHref(f: { id: number; host: string; via?: string; targetHost?: string }): string {
   return listedHere(f) ? forwardPath(f.id) : tunnelHref(f)

@@ -4,8 +4,9 @@
 // the command box's forwards.
 //
 // The forwards themselves are sshm.ForwardStatus (Forward in
-// lib/aws-databases, GET /v1/forwards). SSM tunnels (via "ssm") are on the
-// AWS Databases screens; every other forward is here: ssh's -L, -R and -D,
+// lib/aws-databases, GET /v1/forwards). The Tunnels page lists them all;
+// an SSM tunnel (via "ssm") has its page on AWS Databases, every other
+// forward its own here: ssh's -L, -R and -D,
 // kubectl port-forwards (T-54: also on their cluster's page, named by
 // their resource and cluster), and kinds this dashboard does not know yet
 // (another via), which are shown with what they say, not hidden.
@@ -19,8 +20,8 @@ import { registerCommandProvider, type CommandItem } from "@/lib/commands"
 import { buildPath } from "@/lib/paths"
 import type { QueryCache } from "@/lib/query"
 
-export const forwardsPath = "/ssh/forwards"
-export const forwardPattern = "/ssh/forwards/:id"
+export const forwardsPath = "/tunnels"
+export const forwardPattern = "/tunnels/:id"
 
 // forwardPath is a forward's own page (convention 2).
 export const forwardPath = (id: number | string) => buildPath(forwardPattern, { id: String(id) })
@@ -28,15 +29,32 @@ export const forwardPath = (id: number | string) => buildPath(forwardPattern, { 
 // The query cache's key: the same list the Databases screens read.
 export const forwardsKeys = { list: awsDBKeys.forwards }
 
-// isSSHForward: a forward through ssh (no via). sshForwards are the ones
-// this screen lists: everything that is not an SSM tunnel.
+// isSSHForward: a forward through ssh (no via). isSSM: a tunnel to an AWS
+// database through SSM, whose page is its database's. listedHere: a
+// forward with its own page here (/tunnels/:id): everything but SSM.
 export const isSSHForward = (f: Pick<Forward, "via">) => !f.via
 export const isKubectl = (f: Pick<Forward, "via">) => f.via === "kubectl"
-export const listedHere = (f: Pick<Forward, "via">) => f.via !== "ssm"
+export const isSSM = (f: Pick<Forward, "via">) => f.via === "ssm"
+export const listedHere = (f: Pick<Forward, "via">) => !isSSM(f)
 
-// By host (a kubectl port-forward's by its cluster, not its context's ARN).
+const byHost = (a: Forward, b: Forward) => forwardHost(a).localeCompare(forwardHost(b)) || a.id - b.id
+
+// sshForwards are the forwards with their own page (not SSM), by host (a
+// kubectl port-forward's by its cluster, not its context's ARN).
 export function sshForwards(list: Forward[] | undefined): Forward[] {
-  return (list ?? []).filter(listedHere).sort((a, b) => forwardHost(a).localeCompare(forwardHost(b)) || a.id - b.id)
+  return (list ?? []).filter(listedHere).sort(byHost)
+}
+
+// allTunnels is every saved forward, for the Tunnels page: ssh forwards,
+// SSM database tunnels and kubectl port-forwards, by host.
+export function allTunnels(list: Forward[] | undefined): Forward[] {
+  return [...(list ?? [])].sort(byHost)
+}
+
+// ssmDatabase is the database an SSM tunnel reaches: its endpoint's first
+// label, the RDS instance id (as tunnelHref).
+export function ssmDatabase(f: Pick<Forward, "targetHost">): string | undefined {
+  return f.targetHost?.split(".")[0] || undefined
 }
 
 // forwardHost is where a forward goes through, for people: the ssh host,
@@ -58,7 +76,8 @@ export function findForward(list: Forward[] | undefined, id: string): Forward | 
 // kindLabel is a forward's kind in a word: Local (-L), Remote (-R), SOCKS
 // (-D); another kind as it comes.
 export function kindLabel(f: Pick<Forward, "kind" | "via">): string {
-  if (f.via && f.via !== "ssm") return f.via === "kubectl" ? "kubectl" : f.via
+  if (f.via === "ssm") return "Database"
+  if (f.via) return f.via === "kubectl" ? "kubectl" : f.via
   switch (f.kind) {
     case "L":
       return "Local"
@@ -107,6 +126,7 @@ function target(f: Pick<Forward, "targetHost" | "targetPort">): string {
 //	-R  web-prod's 9000 → localhost:3000 on this Mac
 //	-D  SOCKS proxy on this Mac's 1080, out through jump
 //	kubectl  this Mac's 18080 → svc/web:80 in shop on orders-eks (kubectl)
+//	ssm  this Mac's 5432 → orders-db through SSM (prod)
 //
 // A via this dashboard does not know is "this Mac's 8080 → svc/api:80
 // through cluster (via)".
@@ -117,6 +137,7 @@ export function forwardInWords(
 ): string {
   const at = listen(f.bindAddr, f.bindPort, f.kind)
   if (isKubectl(f) && f.resource) return `${here}'s ${at} → ${kubectlTarget(f)} on ${forwardHost(f)} (kubectl)`
+  if (isSSM(f)) return `${here}'s ${at} → ${ssmDatabase(f) ?? target(f)} through SSM (${f.host})`
   if (f.via && f.via !== "ssm") {
     return `${here}'s ${at}${f.targetHost ? ` → ${target(f)}` : ""} through ${f.host} (${f.via})`
   }
@@ -167,7 +188,10 @@ export function forwardLocal(f: Pick<Forward, "kind" | "bindAddr" | "bindPort">)
 // answers 403, sshm dashboardForward): -R listens on the server, and a
 // public bind address is the CLI's to open. Switching off is always
 // allowed.
-export function switchOnRefusal(f: Pick<Forward, "id" | "kind" | "bindAddr" | "public">): string | undefined {
+export function switchOnRefusal(
+  f: Pick<Forward, "id" | "kind" | "bindAddr" | "public"> & Partial<Pick<Forward, "profileMissing">>
+): string | undefined {
+  if (f.profileMissing) return "Its AWS profile is gone: pick another on its database's page."
   if (f.kind === "R") return `A -R forward listens on the server: switch it on with fbx forwards on ${f.id}.`
   if (f.public || !isLoopback(f.bindAddr)) return `It listens where other machines can connect: switch it on with fbx forwards on ${f.id}.`
   return undefined

@@ -49,7 +49,7 @@ import { Link, navigate } from "@/lib/router"
 import { CopyButton } from "@/pages/aws-databases"
 import { ForwardStateBadge, HostCell, useForwardControls, useForwards } from "@/pages/ssh-forwards"
 
-// SSHForwardPage is one forward's own page (/ssh/forwards/:id, T-80): what
+// SSHForwardPage is one forward's own page (/tunnels/:id, T-80): what
 // it does, its state with the reason in plain sight, its controls, and its
 // connection history and live log (the parts a database's tunnel page
 // shows, components/forward-sections).

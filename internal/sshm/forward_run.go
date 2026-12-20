@@ -595,10 +595,10 @@ func (r *runner) post(ctx context.Context, s *Forwards, log *slog.Logger, kind n
 // page of the database it goes to (the first label of its target, the
 // database's endpoint), with its profile, as tunnelHref in
 // web/src/lib/links.ts; any other forward's is its own page,
-// /ssh/forwards/<id> (forwardHref there).
+// /tunnels/<id> (forwardHref there).
 func forwardLink(f Forward) string {
 	if f.Via != ViaSSM && f.Via != ViaKubectl {
-		return "/ssh/forwards/" + strconv.FormatInt(f.ID, 10)
+		return "/tunnels/" + strconv.FormatInt(f.ID, 10)
 	}
 	if f.Via == ViaKubectl {
 		return "/aws/clusters" // runner.link knows the cluster
