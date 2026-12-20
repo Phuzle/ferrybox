@@ -1,5 +1,6 @@
 import type { AWSProfile, AWSStatus, HostsResponse } from "@/lib/api"
 import { countdown, sentence } from "@/lib/format"
+import { hostPath } from "@/lib/hosts"
 import type { Prompt } from "@/lib/keys-api"
 
 export type Need = {
@@ -40,7 +41,7 @@ function hostNeeds(hosts: HostsResponse): Need[] {
         level: "error",
         title: `${h.name} is down`,
         description: h.health.error ? sentence(h.health.error) : "It does not answer on its SSH port.",
-        href: "/ssh/hosts",
+        href: hostPath(h.name),
       })
     }
   }

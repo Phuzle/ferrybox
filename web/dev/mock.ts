@@ -21,10 +21,10 @@
 //	curl -X POST 127.0.0.1:7499/__mock/event -d '{"forward":1,"line":"Connection accepted for session [me-1]","stream":"stdout"}'
 //	curl -X POST 127.0.0.1:7499/__mock/event -d '{"forward":1,"event":"dropped","line":"exit status 1: connection reset by peer"}'
 //
-// Routes the real daemon keeps off HTTP (SocketOnly: the host check) are
-// served too, so screens that will need them can be looked at;
-// MOCK_STRICT=1 answers them 404 as the daemon's HTTP listener does. The
-// forwards routes are on HTTP since T-58 (loopback forwards only; DELETE
+// Routes the real daemon keeps off HTTP (SocketOnly) are served too, so
+// screens that will need them can be looked at; MOCK_STRICT=1 answers them
+// 404 as the daemon's HTTP listener does. The host check (login test) is
+// on HTTP since T-68. The forwards routes are on HTTP since T-58 (loopback forwards only; DELETE
 // asks for a confirm token first). The IAM token route is not mocked: the
 // browser never gets a token.
 //
@@ -38,6 +38,7 @@ import type {
   HostRequest,
   HostStatus,
   IncludeResponse,
+  LoginCheck,
   Notification,
   NotificationKind,
   NotifyMode,
@@ -54,6 +55,7 @@ import type {
   TunnelHistory,
   TunnelLog,
 } from "../src/lib/aws-databases"
+import type { HostKnownHosts } from "../src/lib/hosts"
 import type { KeyDetail, KeyJob, KeyList, KeyType } from "../src/lib/keys-api"
 import { iso, type Fixture } from "./fixtures/types"
 
@@ -537,14 +539,39 @@ const routes: Route[] = [
     },
   },
   {
+    // A real ssh login in BatchMode (T-68: on HTTP for "Test connection").
+    // A host that is down cannot be reached; one with no key the server
+    // knows is refused (the fixture's loginRefused).
     method: "POST",
     pattern: "/v1/hosts/{name}/check",
-    socketOnly: true,
+    handle: async (c) => {
+      const h = hostByName(c.s, c.p.name)
+      if (!h) return fail(404, `no host named ${c.p.name}`)
+      await sleep(900)
+      const at = iso(Date.now())
+      const check: LoginCheck =
+        h.health.state === "down"
+          ? { result: "unreachable", message: `ssh: connect to host ${h.hostname} port ${h.port}: Connection refused`, duration_ms: 40, checked_at: at }
+          : c.s.loginRefused?.includes(h.name)
+            ? { result: "auth_failed", message: `${h.user}@${h.hostname}: Permission denied (publickey).`, duration_ms: 610, checked_at: at }
+            : { result: "ok", duration_ms: 420 + Math.round(Math.random() * 300), checked_at: at }
+      h.login_check = check
+      return json(200, check)
+    },
+  },
+  {
+    method: "GET",
+    pattern: "/v1/hosts/{name}/known-hosts",
     handle: (c) => {
       const h = hostByName(c.s, c.p.name)
       if (!h) return fail(404, `no host named ${c.p.name}`)
-      h.health = { state: "up", latency_ms: 40 + Math.round(Math.random() * 60), checked_at: iso(Date.now()) }
-      return json(200, h.health)
+      return json(200, {
+        name: h.hostname || h.name,
+        port: h.port || 22,
+        proxied: !!h.proxy_jump || !!h.proxy_command,
+        files: ["/Users/you/.ssh/known_hosts", "/Users/you/.ssh/known_hosts2"],
+        entries: c.s.knownHosts?.[h.name] ?? [],
+      } satisfies HostKnownHosts)
     },
   },
 

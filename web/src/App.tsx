@@ -35,8 +35,9 @@ import {
 } from "@/components/ui/sidebar"
 import { Toaster } from "@/components/ui/sonner"
 import { Spinner } from "@/components/ui/spinner"
-import { api, setSignedOutHandler, type AWSStatus, type Notification, type SessionInfo } from "@/lib/api"
+import { api, setSignedOutHandler, type AWSStatus, type HostsResponse, type Notification, type SessionInfo } from "@/lib/api"
 import type { CommandItem } from "@/lib/commands"
+import { hostsKeys } from "@/lib/hosts"
 import { keysApi } from "@/lib/keys-api"
 import { appTitle } from "@/lib/namespace"
 import { routeFor } from "@/lib/nav"
@@ -48,6 +49,7 @@ import { navigate, usePath, useSearch } from "@/lib/router"
 import { usePoll } from "@/lib/use-poll"
 import { useQuery } from "@/lib/use-query"
 import { HomePage, visible } from "@/pages/home"
+import { HostPage } from "@/pages/host"
 import { HostsPage } from "@/pages/hosts"
 import { KeysPage } from "@/pages/keys"
 import { KeyPage } from "@/pages/key"
@@ -155,7 +157,7 @@ function Dashboard({ onSignOut }: { onSignOut: () => void }) {
   const route = routeFor(path)
   const page = route?.page
   const status = usePoll(api.status, 30_000)
-  const hosts = usePoll(api.hosts, 15_000)
+  const hosts = useQuery<HostsResponse>(hostsKeys.list, { pollMs: 15_000 })
   const aws = useQuery<AWSStatus>("/v1/aws/status", { pollMs: 60_000 })
   const prompts = usePoll(keysApi.prompts, 10_000)
   // A sign-in's countdown moves on between polls.
@@ -174,14 +176,12 @@ function Dashboard({ onSignOut }: { onSignOut: () => void }) {
   // Data in the query cache is invalidated by the event's kind; pages
   // still on usePoll are asked again by hand.
   const { last } = useNotifications()
-  const refreshHosts = hosts.refresh
   const refreshPrompts = prompts.refresh
   React.useEffect(() => {
     if (!last) return
     queryCache.invalidate(invalidationsFor(last.kind))
-    if (last.kind.startsWith("host.")) refreshHosts()
     if (last.kind === "prompt.waiting" || last.kind.startsWith("key.")) refreshPrompts()
-  }, [last, refreshHosts, refreshPrompts])
+  }, [last, refreshPrompts])
   const [commandOpen, setCommandOpen] = React.useState(false)
   useCommandShortcut(() => setCommandOpen((o) => !o))
 
@@ -243,6 +243,8 @@ function Dashboard({ onSignOut }: { onSignOut: () => void }) {
         <div className="flex flex-1 flex-col gap-4 p-4 pt-0 md:px-8">
           {route?.detail?.pattern === "/aws/databases/:id" ? (
             <AWSDatabasePage key={route.params.id} id={route.params.id} />
+          ) : route?.detail?.pattern === "/ssh/hosts/:name" ? (
+            <HostPage key={route.params.name} name={route.params.name} />
           ) : route?.detail?.pattern === "/keys/:id" ? (
             <KeyPage key={route.params.id} id={route.params.id} hosts={hosts} prompts={prompts} />
           ) : !page || route?.detail ? (
@@ -263,7 +265,7 @@ function Dashboard({ onSignOut }: { onSignOut: () => void }) {
               onOpenNotifications={() => setBellOpen(true)}
             />
           ) : page.path === "/ssh/hosts" ? (
-            <HostsPage hosts={hosts} />
+            <HostsPage />
           ) : page.path === "/keys" ? (
             <KeysPage hosts={hosts} prompts={prompts} />
           ) : page.path === "/aws/sessions" ? (

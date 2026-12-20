@@ -101,8 +101,8 @@ export function pageFor(path: string): Page | undefined {
 // Detail pages (convention 2): one object's own page under a list page,
 // e.g. /aws/databases/:id under Databases. The sidebar marks the list page;
 // the breadcrumbs go Section > list page > title(params). Add one here and
-// render it in App by its pattern; later: /ssh/hosts/:name,
-// /aws/sso/:name, /aws/sessions/:profile.
+// render it in App by its pattern; later: /aws/sso/:name,
+// /aws/sessions/:profile.
 export type DetailRoute = {
   pattern: string
   parent: string // the list page's path
@@ -112,6 +112,7 @@ export type DetailRoute = {
 export const detailRoutes: DetailRoute[] = [
   { pattern: "/aws/databases/:id", parent: "/aws/databases", title: (p) => p.id },
   { pattern: "/keys/:id", parent: "/keys", title: (p) => keyTitle(p.id) },
+  { pattern: "/ssh/hosts/:name", parent: "/ssh/hosts", title: (p) => p.name },
 ]
 
 export type Route = {

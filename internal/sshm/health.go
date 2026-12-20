@@ -11,6 +11,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -123,6 +124,9 @@ type HealthChecker struct {
 	// address checked before changes between down and up (or slow). The
 	// first result of an address is not news.
 	Notify notify.Poster
+	// Settings is `ssh -G host` for a host's known_hosts entries (default
+	// SSHSettings with SSH); tests replace it.
+	Settings func(ctx context.Context, host string) (map[string]string, error)
 
 	log     *slog.Logger
 	meta    *MetaStore
@@ -130,6 +134,10 @@ type HealthChecker struct {
 	mu      sync.Mutex
 	results map[string]Health // by address
 	plan    map[string]target // by host name
+	// logins are the last login checks (POST /v1/hosts/{name}/check), by
+	// host name, and checking the ones running now.
+	logins   map[string]LoginCheck
+	checking map[string]bool
 }
 
 // Name implements daemon.Service.
@@ -347,7 +355,7 @@ func (hc *HealthChecker) notifyChanges(ctx context.Context, changes, stillDown [
 	switch {
 	case len(up) == 1:
 		post(notify.Event{Kind: notify.HostUp, Severity: notify.Success, Title: "ferrybox: " + names(up) + " is back up",
-			Body: up[0].addr + " answers again.", Key: "up:" + up[0].addr, Link: "/ssh/hosts"})
+			Body: up[0].addr + " answers again.", Key: "up:" + up[0].addr, Link: hostsLink(up[0].names)})
 	case len(up) > 1:
 		post(notify.Event{Kind: notify.HostUp, Severity: notify.Success, Title: fmt.Sprintf("ferrybox: %d hosts back up", len(up)),
 			Body: names(up) + " answer again.", Key: "up:" + strings.Join(back, ","), Link: "/ssh/hosts"})
@@ -369,7 +377,7 @@ func (hc *HealthChecker) notifyChanges(ctx context.Context, changes, stillDown [
 		// One host: its row is the alert (rate limited per host, so a
 		// flapping host does not flood). Several: the summary alerts.
 		post(notify.Event{Kind: notify.HostDown, Severity: notify.Error, Title: "ferrybox: " + strings.Join(c.names, ", ") + " is down",
-			Body: body, Key: "host:" + c.addr, Link: "/ssh/hosts", NoAlert: len(down) > 1})
+			Body: body, Key: "host:" + c.addr, Link: hostsLink(c.names), NoAlert: len(down) > 1})
 	}
 	if len(down) > 1 {
 		// Keyed by the round's addresses: the same group flapping waits
@@ -377,6 +385,15 @@ func (hc *HealthChecker) notifyChanges(ctx context.Context, changes, stillDown [
 		post(notify.Event{Kind: notify.HostDown, Severity: notify.Error, Title: fmt.Sprintf("ferrybox: %d hosts down", len(down)),
 			Body: names(down) + " did not answer." + still, Key: "hosts:" + strings.Join(addrsOf(down), ","), Link: "/ssh/hosts", NoRow: true})
 	}
+}
+
+// hostsLink is the dashboard page for a change at an address: the host's
+// own page when one host is there, else the Hosts list.
+func hostsLink(names []string) string {
+	if len(names) == 1 {
+		return "/ssh/hosts/" + url.PathEscape(names[0])
+	}
+	return "/ssh/hosts"
 }
 
 // dismissDown dismisses the down rows ("host:<addr>") of addrs.
@@ -556,6 +573,8 @@ type HostStatus struct {
 	Group     string `json:"group,omitempty"`
 	Container string `json:"container,omitempty"`
 	Health    Health `json:"health"`
+	// LoginCheck is the last login check since the daemon started, if any.
+	LoginCheck *LoginCheck `json:"login_check,omitempty"`
 }
 
 // HostsResponse is the body of GET /v1/hosts.
@@ -574,7 +593,10 @@ func (hc *HealthChecker) Routes() []api.Route {
 	return []api.Route{
 		{Pattern: "GET /v1/hosts", Handler: http.HandlerFunc(hc.serveHosts)},
 		{Pattern: "GET /v1/hosts/{name}", Handler: http.HandlerFunc(hc.serveHost)},
-		{Pattern: "POST /v1/hosts/{name}/check", Handler: http.HandlerFunc(hc.serveHandshake), SocketOnly: true},
+		{Pattern: "GET /v1/hosts/{name}/known-hosts", Handler: http.HandlerFunc(hc.serveKnownHosts)},
+		// The dashboard's "Test connection" (T-68): ssh in BatchMode, so it
+		// never asks anything and changes nothing.
+		{Pattern: "POST /v1/hosts/{name}/check", Handler: http.HandlerFunc(hc.serveHandshake)},
 	}
 }
 
@@ -598,6 +620,7 @@ func (hc *HealthChecker) Hosts(ctx context.Context) (HostsResponse, error) {
 		s := HostStatus{Host: h, Group: meta[h.Name].Group, Container: meta[h.Name].Container, Health: Health{State: Unknown}}
 		if !h.Shadowed {
 			s.Health = hc.HealthOf(h.Name)
+			s.LoginCheck = hc.loginOf(h.Name)
 		}
 		resp.Hosts = append(resp.Hosts, s)
 	}
@@ -640,5 +663,10 @@ func (hc *HealthChecker) serveHandshake(w http.ResponseWriter, r *http.Request) 
 		api.WriteJSON(w, http.StatusNotFound, api.Error{Error: fmt.Sprintf("no host named %q", name)})
 		return
 	}
-	api.WriteJSON(w, http.StatusOK, Handshake(r.Context(), hc.SSH, name))
+	if !hc.startLogin(name) {
+		api.WriteJSON(w, http.StatusTooManyRequests, api.Error{Error: fmt.Sprintf("a check of %s is running already", name)})
+		return
+	}
+	res := Handshake(r.Context(), hc.SSH, name)
+	api.WriteJSON(w, http.StatusOK, hc.endLogin(name, res))
 }
