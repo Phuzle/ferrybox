@@ -48,6 +48,31 @@ var forwardMigrations = []db.Migration{
 	// region: the AWS region an SSM forward runs in ('' = the profile's).
 	{Version: 4, Name: "ssm forward region", SQL: `
 		ALTER TABLE ssh_forwards ADD COLUMN region TEXT NOT NULL DEFAULT ''`},
+	// A forward's log and connection history (T-66, forward_log.go),
+	// deleted with it. AUTOINCREMENT: a log id is never used twice, so
+	// ?since= cannot skip lines.
+	{Version: 5, Name: "forward log and history", SQL: `
+		CREATE TABLE ssh_forward_log (
+			id         INTEGER PRIMARY KEY AUTOINCREMENT,
+			forward_id INTEGER NOT NULL REFERENCES ssh_forwards (id) ON DELETE CASCADE,
+			at         TEXT NOT NULL,
+			stream     TEXT NOT NULL CHECK (stream IN ('ferrybox', 'stdout', 'stderr')),
+			text       TEXT NOT NULL
+		) STRICT;
+		CREATE INDEX ssh_forward_log_forward ON ssh_forward_log (forward_id, id);
+		CREATE TABLE ssh_forward_history (
+			id          INTEGER PRIMARY KEY AUTOINCREMENT,
+			forward_id  INTEGER NOT NULL REFERENCES ssh_forwards (id) ON DELETE CASCADE,
+			at          TEXT NOT NULL,
+			event       TEXT NOT NULL,
+			local_port  INTEGER NOT NULL DEFAULT 0,
+			profile     TEXT NOT NULL DEFAULT '',
+			duration_ms INTEGER NOT NULL DEFAULT 0,
+			reason      TEXT NOT NULL DEFAULT '',
+			count       INTEGER NOT NULL DEFAULT 1,
+			last_at     TEXT NOT NULL DEFAULT ''
+		) STRICT;
+		CREATE INDEX ssh_forward_history_forward ON ssh_forward_history (forward_id, id)`},
 }
 
 func init() { db.Register(ForwardsDomain, forwardMigrations...) }
@@ -168,7 +193,7 @@ func (s *ForwardStore) Add(ctx context.Context, f Forward) (Forward, error) {
 	return f, tx.Commit()
 }
 
-// Remove deletes a saved forward.
+// Remove deletes a saved forward, with its log and history.
 func (s *ForwardStore) Remove(ctx context.Context, id int64) error {
 	res, err := s.DB.ExecContext(ctx, `DELETE FROM ssh_forwards WHERE id = ?`, id)
 	if err != nil {

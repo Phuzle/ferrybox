@@ -322,7 +322,7 @@ func (s *Forwards) AWSSignedIn(profiles []string) {
 			continue
 		}
 		if r.status().State == StateNeedsAWSSignIn {
-			r.kick()
+			r.kick("the AWS sign-in came back")
 		}
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Phuzle/ferrybox/internal/api"
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	"github.com/Phuzle/ferrybox/internal/sshm"
 )
@@ -51,6 +52,13 @@ func TestForwardsOffline(t *testing.T) {
 	}
 	if code, out, _ := cli("off", "1"); code != exitOK || !strings.Contains(out, "is off") {
 		t.Errorf("off: %d %q", code, out)
+	}
+	// The log is read from the database; nothing has run yet.
+	if code, out, errOut := cli("log", "1", "-f"); code != exitOK || !strings.Contains(out, "nothing in its log yet") || !strings.Contains(errOut, "not running") {
+		t.Errorf("offline log: %d %q %q", code, out, errOut)
+	}
+	if code, _, errOut := cli("log", "7"); code != exitError || !strings.Contains(errOut, "no such forward") {
+		t.Errorf("offline log 7: %d %q", code, errOut)
 	}
 	if code, out, _ := cli("rm", "2"); code != exitOK || !strings.Contains(out, "Deleted forward 2") {
 		t.Errorf("rm: %d %q", code, out)
@@ -111,6 +119,38 @@ func TestForwardsOnline(t *testing.T) {
 	}
 	if code, _, errOut := cli("on", "9"); code != exitError || !strings.Contains(errOut, "no such forward") {
 		t.Errorf("on 9: %d %q", code, errOut)
+	}
+	// Its log: ferrybox's lines and ssh's failures, oldest first.
+	code, out, errOut = cli("log", "1")
+	if code != exitOK || !strings.Contains(out, "ferrybox  Starting -D 127.0.0.1:18181 through web") ||
+		!strings.Contains(out, "ferrybox  Could not connect: exit status 1") || !strings.Contains(out, "Stopped: switched off from the CLI") {
+		t.Errorf("log: %d %q %q", code, out, errOut)
+	}
+	if code, out, _ := cli("log", "-n", "1", "-json", "1"); code != exitOK || strings.Count(out, "\n") != 1 || !strings.Contains(out, `"stream":"ferrybox"`) {
+		t.Errorf("log -n 1 -json: %d %q", code, out)
+	}
+	// -f prints what comes after: here, the forward switched on again.
+	oldPoll, oldCtx := logPoll, logFollowContext
+	logPoll = 20 * time.Millisecond
+	logFollowContext = func() (context.Context, context.CancelFunc) {
+		return context.WithTimeout(context.Background(), time.Second)
+	}
+	defer func() { logPoll, logFollowContext = oldPoll, oldCtx }()
+	go func() {
+		time.Sleep(200 * time.Millisecond)
+		api.NewSocketClient(daemon.Workspace{Dir: ws}.SocketPath()).Do(context.Background(), "POST", "/v1/forwards/1/on", nil, nil)
+	}()
+	code, out, errOut = cli("log", "1", "-f", "-n", "1")
+	if code != exitOK || !strings.Contains(out, "Stopped: switched off") || !strings.Contains(out, "Starting -D 127.0.0.1:18181") {
+		t.Errorf("log -f: %d %q %q", code, out, errOut)
+	}
+	for _, args := range [][]string{{"log"}, {"log", "x"}, {"log", "1", "2"}, {"log", "-n", "0", "1"}, {"log", "1", "-n", "9999"}} {
+		if code, _, _ := cli(args...); code != exitUsage {
+			t.Errorf("%v: exit %d, want %d", args, code, exitUsage)
+		}
+	}
+	if code, _, errOut := cli("log", "9"); code != exitError || !strings.Contains(errOut, "no such forward") {
+		t.Errorf("log 9: %d %q", code, errOut)
 	}
 	if code, out, _ := cli("rm", "1"); code != exitOK || !strings.Contains(out, "Deleted") {
 		t.Errorf("rm: %d %q", code, out)

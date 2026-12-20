@@ -156,14 +156,19 @@ func TestScrub(t *testing.T) {
 		`{"accessToken": "abc123", "refreshToken":"def456", "clientSecret": "ghi"}`,
 		"host:5432/?Action=connect&X-Amz-Credential=" + key + "%2F20261219&X-Amz-Security-Token=IQoJb3&X-Amz-Signature=0123abcd",
 		"aws_secret_access_key = wJalrXUtnFEMI",
+		`{"SessionId": "me-0abc", "TokenValue": "AAEAAfake", "StreamUrl": "wss://ssmmessages"}`,
 	}, "\n")
 	out := scrub(in, []string{tok})
-	for _, bad := range []string{tok, "abc123", "def456", "ghi\"", "IQoJb3", "0123abcd", key, "wJalrXUtnFEMI"} {
+	for _, bad := range []string{tok, "abc123", "def456", "ghi\"", "IQoJb3", "0123abcd", key, "wJalrXUtnFEMI", "AAEAAfake"} {
 		if strings.Contains(out, bad) {
 			t.Errorf("%q left in:\n%s", bad, out)
 		}
 	}
-	if !strings.Contains(out, "Action=connect") || !strings.Contains(out, "leaked") {
+	if !strings.Contains(out, "Action=connect") || !strings.Contains(out, "leaked") || !strings.Contains(out, "me-0abc") {
 		t.Errorf("too much hidden:\n%s", out)
+	}
+	// Scrub is scrub without names to hide: patterns only.
+	if got := Scrub("x-amz-security-token=IQoJb3 " + key); strings.Contains(got, "IQoJb3") || strings.Contains(got, key) {
+		t.Errorf("Scrub left a secret: %s", got)
 	}
 }

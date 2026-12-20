@@ -1,0 +1,113 @@
+// Toasts for tunnel state changes the user caused (T-66): after Open
+// tunnel, switching one on, or running it as another profile, the daemon
+// answers at once with "starting"; how it turns out (connected, refused
+// by AWS, needs a sign-in, failing) shows up a moment later in the
+// forwards list. tunnelWatch.expect remembers the action; settle, run on
+// each new forwards list, gives the outcome's toast once. Changes nobody asked
+// for (a drop, the network) come as the daemon's own notifications.
+//
+// No React here, so bun test drives it.
+
+import type { Forward } from "@/lib/aws-databases"
+import { sentence } from "@/lib/format"
+
+export type TunnelToast = {
+  id: number
+  kind: "success" | "error" | "warning"
+  title: string
+  description?: string
+}
+
+type Expectation = { local: string; at: number }
+
+// expectFor is how long an action waits for its outcome; after that the
+// list (and the daemon's notifications) say how it went.
+export const expectFor = 60_000
+
+// slack allows for the daemon's whole-second times.
+const slack = 2_000
+
+export class TunnelWatch {
+  private pending = new Map<number, Expectation>()
+  private now: () => number
+  constructor(now: () => number = Date.now) {
+    this.now = now
+  }
+
+  expect(id: number, local: string) {
+    this.pending.set(id, { local, at: this.now() })
+  }
+
+  forget(id: number) {
+    this.pending.delete(id)
+  }
+
+  // settle returns the toasts for the expected forwards that have settled
+  // in forwards, and forgets them (and those waited on too long).
+  settle(forwards: Forward[]): TunnelToast[] {
+    const out: TunnelToast[] = []
+    const now = this.now()
+    for (const [id, e] of this.pending) {
+      const f = forwards.find((x) => x.id === id)
+      if (!f || !f.enabled || now - e.at > expectFor) {
+        this.pending.delete(id)
+        continue
+      }
+      const t = outcome(f, e)
+      if (t) {
+        out.push(t)
+        this.pending.delete(id)
+      }
+    }
+    return out
+  }
+}
+
+const after = (iso: string | undefined, at: number) =>
+  !!iso && new Date(iso).getTime() >= at - slack
+
+// outcome is the toast for f's state, if it is one the action led to
+// (newer than the action), else undefined (still starting).
+function outcome(f: Forward, e: Expectation): TunnelToast | undefined {
+  const as = f.via === "ssm" ? ` as ${f.host}` : ""
+  switch (f.state) {
+    case "connected":
+      if (!after(f.since, e.at)) return undefined
+      return {
+        id: f.id,
+        kind: "success",
+        title: `Tunnel on ${e.local} connected`,
+        description: `${f.targetHost}:${f.targetPort}${f.instance ? ` through ${f.instance}` : ""}${as}`,
+      }
+    case "not-allowed":
+      if (!after(f.lastErrorAt, e.at)) return undefined
+      return {
+        id: f.id,
+        kind: "error",
+        title: `AWS did not allow the tunnel on ${e.local}`,
+        description: f.lastError && sentence(f.lastError),
+      }
+    case "needs-aws-sign-in":
+      return {
+        id: f.id,
+        kind: "warning",
+        title: `Tunnel on ${e.local} needs an AWS sign-in`,
+        description: `Sign in to ${f.host} again; the tunnel starts by itself then.`,
+      }
+    case "retrying":
+    case "port-in-use":
+      if (!after(f.lastErrorAt, e.at)) return undefined
+      return {
+        id: f.id,
+        kind: "error",
+        title: `Tunnel on ${e.local} could not connect`,
+        description: f.lastError
+          ? `${sentence(f.lastError)}. ferrybox keeps trying.`
+          : "ferrybox keeps trying.",
+      }
+  }
+  return undefined
+}
+
+// The dashboard's one watch.
+export const tunnelWatch = new TunnelWatch()

@@ -85,6 +85,14 @@ type ForwardsResponse struct {
 //	POST   /v1/forwards/{id}/off  switch one off
 //	POST   /v1/forwards/{id}/profile  run an SSM forward as another AWS
 //	                              profile ({"profile": "name"})
+//	GET    /v1/forwards/{id}/log  its log, oldest first (LogResponse):
+//	                              ?since=<line id> for the lines after it,
+//	                              ?limit=N (default and most LogKeep)
+//	GET    /v1/forwards/{id}/history  its connection history, newest
+//	                              first (HistoryResponse); ?limit=N
+//
+// The log and history only read the database. Each line and entry also
+// sends a "change" down the notification stream (Forwards.Changes).
 func (s *Forwards) Routes() []api.Route {
 	route := func(pattern string, h http.HandlerFunc) api.Route {
 		return api.Route{Pattern: pattern, Handler: h}
@@ -96,6 +104,8 @@ func (s *Forwards) Routes() []api.Route {
 		route("POST /v1/forwards/{id}/on", func(w http.ResponseWriter, r *http.Request) { s.handleSwitch(w, r, true) }),
 		route("POST /v1/forwards/{id}/off", func(w http.ResponseWriter, r *http.Request) { s.handleSwitch(w, r, false) }),
 		route("POST /v1/forwards/{id}/profile", s.handleProfile),
+		route("GET /v1/forwards/{id}/log", s.handleLog),
+		route("GET /v1/forwards/{id}/history", s.handleHistory),
 	}
 }
 
@@ -326,7 +336,9 @@ func (s *Forwards) handleSwitch(w http.ResponseWriter, r *http.Request, on bool)
 		}
 	}
 	if on {
-		s.retry(id) // AWS refused it: switching it on tries again
+		s.retry(id, "switched on again "+by(r.Context())) // AWS refused it: switching it on tries again
+	} else {
+		s.stopFor(id, HistoryEntry{Event: HistStopped, Reason: "switched off " + by(r.Context())}, false)
 	}
 	if _, err := st.SetEnabled(r.Context(), id, on); err != nil {
 		code := http.StatusInternalServerError
@@ -379,6 +391,10 @@ func (s *Forwards) handleProfile(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		_, err = st.SetProfile(r.Context(), id, req.Profile)
 	}
+	if err == nil && f.Host != req.Profile {
+		s.stopFor(id, HistoryEntry{Event: HistProfileChanged, Profile: req.Profile,
+			Reason: fmt.Sprintf("from %s to %s, %s", f.Host, req.Profile, by(r.Context()))}, true)
+	}
 	if err != nil {
 		code := http.StatusBadRequest
 		if errors.Is(err, ErrForwardUnknown) {
@@ -397,4 +413,88 @@ func (s *Forwards) handleProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeAPI(w, http.StatusOK, out)
+}
+
+// queryInt reads a non-negative integer query parameter; "" is def.
+func queryInt(r *http.Request, name string, def, max int64) (int64, error) {
+	v := r.URL.Query().Get(name)
+	if v == "" {
+		return def, nil
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || n < 0 || (max > 0 && n > max) {
+		if max > 0 {
+			return 0, fmt.Errorf("%s must be a number from 0 to %d", name, max)
+		}
+		return 0, fmt.Errorf("%s must be a number, 0 or more", name)
+	}
+	return n, nil
+}
+
+// forwardFor answers 404 (or 500) unless forward id is saved.
+func forwardFor(w http.ResponseWriter, r *http.Request, st *ForwardStore, id int64) bool {
+	if _, err := st.Get(r.Context(), id); err != nil {
+		code := http.StatusInternalServerError
+		if errors.Is(err, ErrForwardUnknown) {
+			code = http.StatusNotFound
+		}
+		apiError(w, code, err)
+		return false
+	}
+	return true
+}
+
+func (s *Forwards) handleLog(w http.ResponseWriter, r *http.Request) {
+	st, ok := s.storeOr503(w)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	since, err := queryInt(r, "since", 0, 0)
+	if err != nil {
+		apiError(w, http.StatusBadRequest, err)
+		return
+	}
+	limit, err := queryInt(r, "limit", LogKeep, LogKeep)
+	if err != nil {
+		apiError(w, http.StatusBadRequest, err)
+		return
+	}
+	if !forwardFor(w, r, st, id) {
+		return
+	}
+	out, err := st.Log(r.Context(), id, since, int(limit))
+	if err != nil {
+		apiError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeAPI(w, http.StatusOK, out)
+}
+
+func (s *Forwards) handleHistory(w http.ResponseWriter, r *http.Request) {
+	st, ok := s.storeOr503(w)
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	limit, err := queryInt(r, "limit", HistoryKeep, HistoryKeep)
+	if err != nil {
+		apiError(w, http.StatusBadRequest, err)
+		return
+	}
+	if !forwardFor(w, r, st, id) {
+		return
+	}
+	list, err := st.History(r.Context(), id, int(limit))
+	if err != nil {
+		apiError(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeAPI(w, http.StatusOK, HistoryResponse{Entries: list})
 }

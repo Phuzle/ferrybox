@@ -79,6 +79,11 @@ func fakeAWS(args []string) int {
 	cmd := exec.Command(plugin, params["localPortNumber"][0], params["portNumber"][0])
 	cmd.Env = append(os.Environ(), "FB_FAKE_PLUGIN=1")
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if os.Getenv("FB_FAKE_AWS_LEAK") != "" {
+		// What a debug line with the session's answer would show: the log
+		// must not keep the token.
+		fmt.Fprintln(os.Stderr, `trace: {"SessionId": "fake-0123456789", "TokenValue": "AAEAAfakeToken0123"}`)
+	}
 	fmt.Println("\nStarting session with SessionId: fake-0123456789")
 	if err := cmd.Run(); err != nil {
 		return 1

@@ -25,6 +25,8 @@ const fixture: FixtureFn = (now) =>
       signedOut: [],
     },
     forwards: [],
+    forwardLogs: {},
+    forwardHistory: {},
     installAsks: false,
   }) satisfies Fixture
 

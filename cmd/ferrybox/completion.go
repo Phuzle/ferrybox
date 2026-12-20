@@ -139,6 +139,7 @@ var compArgs = map[string][]string{
 	"forwards on":       {"forwards"},
 	"forwards off":      {"forwards"},
 	"forwards profile":  {"forwards", "profiles"},
+	"forwards log":      {"forwards"},
 	"tenants token":     {"tenants"},
 	"tenants disable":   {"tenants"},
 	"tenants enable":    {"tenants"},

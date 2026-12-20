@@ -187,6 +187,7 @@ ferrybox hosts add vps -hostname 203.0.113.10 -user deploy -key deploy   # then 
 ferrybox hosts ls                  # every host, with its health
 ferrybox ssh prod                  # or plain: ssh prod
 ferrybox forwards add prod -L 5432:localhost:5432   # runs in the background from now on
+ferrybox forwards log 1 -f          # what a forward or tunnel is doing: its log, live
 
 # AWS (drives the aws CLI; asks before changing ~/.aws/config)
 ferrybox aws sso add -name work -start-url https://work.awsapps.com/start -region eu-west-1
