@@ -6,6 +6,11 @@
 import type { Forward, HistoryEntry, LogLine, LogStream } from "../../src/lib/aws-databases"
 import { iso } from "./types"
 
+// noPluginMessage is the daemon's error for an SSM tunnel without
+// session-manager-plugin (sshm.NeedsToolError).
+export const noPluginMessage =
+  "session-manager-plugin is not installed. Install it with: brew install --cask session-manager-plugin, then press Try again"
+
 // The daemon's times: UTC with milliseconds (sshm tsLayout).
 const at = (ms: number) => iso(ms)
 
@@ -104,6 +109,12 @@ export class TunnelStory {
     this.line(ms - 10, "stderr", `aws: [ERROR]: ${awsSaid}`)
     this.entry(ms, { event: "not-allowed", reason })
     this.line(ms, "ferrybox", `Not allowed by AWS: ${reason} Not retried until it is changed or switched on again.`)
+    return this
+  }
+
+  needsTool(ms: number, reason: string) {
+    this.entry(ms, { event: "needs-tool", reason })
+    this.line(ms, "ferrybox", `Cannot start: ${reason}. Not retried until it is switched on again.`)
     return this
   }
 

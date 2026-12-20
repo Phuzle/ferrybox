@@ -7,6 +7,7 @@ import empty from "./empty"
 import error from "./error"
 import expired from "./expired"
 import expiring from "./expiring"
+import noplugin from "./noplugin"
 import slow from "./slow"
 import type { FixtureFn } from "./types"
 
@@ -21,4 +22,5 @@ export const fixtures: Record<string, FixtureFn> = {
   slow,
   denied,
   dropped,
+  noplugin,
 }

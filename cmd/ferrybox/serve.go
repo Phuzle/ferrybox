@@ -36,7 +36,8 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	}
 	sshConfig := &sshm.Watcher{}
 	askpass := &sshm.Askpass{}
-	forwards := &sshm.Forwards{Askpass: askpass, AWS: aws.AWSPath, AWSEnv: aws.ToolEnv}
+	forwards := &sshm.Forwards{Askpass: askpass, AWS: aws.AWSPath, AWSEnv: aws.ToolEnv,
+		SSMPluginPath: func() string { return aws.ToolPath(sshm.SSMPlugin) }}
 	awsSessions := &aws.Sessions{OnSignIn: forwards.AWSSignedIn}
 	opts := daemon.Options{Workspace: ws, HTTPAddr: *httpAddr, Version: version, Commit: commit,
 		Services: []daemon.Service{&keysagent.Service{}, &syncapi.Service{}, sshConfig, &sshm.HealthChecker{Watcher: sshConfig},

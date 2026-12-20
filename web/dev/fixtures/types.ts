@@ -44,6 +44,9 @@ export type Fixture = {
     // Profiles whose role AWS refuses Session Manager (no
     // ssm:StartSession): their tunnels end up "not-allowed".
     notAllowed?: string[]
+    // session-manager-plugin is not installed: SSM tunnels end up
+    // "needs-tool" without running aws, Try again included.
+    noPlugin?: boolean
   }
   forwards: Forward[]
   // known_hosts entries by host name (GET /v1/hosts/{name}/known-hosts).

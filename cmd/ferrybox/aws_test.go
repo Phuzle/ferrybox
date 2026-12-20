@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/Phuzle/ferrybox/internal/cloud/aws"
+	"github.com/Phuzle/ferrybox/internal/sshm"
 )
 
 // No test reads the real ~/.aws or runs a real aws, kubectl or brew: every
@@ -152,12 +153,14 @@ func TestAWSTools(t *testing.T) {
 
 	code, out, _ := runCLI("aws", "tools")
 	if code != exitOK || !strings.Contains(out, "ok    aws 2.22.1") || !strings.Contains(out, "kubectl: not installed") ||
-		!strings.Contains(out, "To install: brew install session-manager-plugin kubectl") {
+		!strings.Contains(out, "To install: brew install kubectl && brew install --cask session-manager-plugin") {
 		t.Errorf("tools: %d\n%s", code, out)
 	}
 	code, out, _ = runCLI("aws", "tools", "-json")
 	var tools []aws.Tool
-	if json.Unmarshal([]byte(out), &tools); code != exitOK || len(tools) != 3 || tools[0].Version != "2.22.1" {
+	if json.Unmarshal([]byte(out), &tools); code != exitOK || len(tools) != 3 || tools[0].Version != "2.22.1" ||
+		tools[1].Formula != "session-manager-plugin" || !tools[1].Cask || tools[1].Install != "brew install --cask session-manager-plugin" ||
+		tools[2].Install != "brew install kubectl" {
 		t.Errorf("tools -json: %s", out)
 	}
 
@@ -170,12 +173,17 @@ func TestAWSTools(t *testing.T) {
 	t.Cleanup(func() { keysStdin = oldIn })
 	setStdin("n\n")
 	code, _, errOut := runCLI("aws", "tools", "-install")
-	if code != exitOK || len(ran) != 0 || !strings.Contains(errOut, "This runs: brew install session-manager-plugin kubectl") || !strings.Contains(errOut, "Nothing installed") {
+	if code != exitOK || len(ran) != 0 || !strings.Contains(errOut, "This runs: brew install kubectl && brew install --cask session-manager-plugin") || !strings.Contains(errOut, "Nothing installed") {
 		t.Errorf("install, no: %d %q %v", code, errOut, ran)
 	}
 	setStdin("y\n")
-	if code, _, _ := runCLI("aws", "tools", "-install"); code != exitOK || len(ran) != 1 || !slices.Equal(ran[0], []string{"brew", "install", "session-manager-plugin", "kubectl"}) {
+	if code, _, _ := runCLI("aws", "tools", "-install"); code != exitOK || len(ran) != 2 ||
+		!slices.Equal(ran[0], []string{"brew", "install", "kubectl"}) || !slices.Equal(ran[1], []string{"brew", "install", "--cask", "session-manager-plugin"}) {
 		t.Errorf("install, yes: %d %v", code, ran)
+	}
+	// The forwards' hint installs the plugin the same way.
+	if tools[1].Install != sshm.SSMPluginInstall || tools[1].Name != sshm.SSMPlugin {
+		t.Errorf("sshm says %q, aws tools %q", sshm.SSMPluginInstall, tools[1].Install)
 	}
 }
 
@@ -186,6 +194,7 @@ func TestAWSDoctor(t *testing.T) {
 	for _, want := range []string{
 		"warn  aws 1.18.69: AWS CLI v1",
 		"ok    session-manager-plugin not installed (needed only for SSM sessions and tunnels)",
+		"brew install --cask session-manager-plugin when you want it",
 		"ok    kubectl 1.31.2",
 		"ok    aws config: 3 profiles (1 written by ferrybox)",
 	} {

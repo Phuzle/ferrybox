@@ -58,6 +58,7 @@ import type {
 import type { AWSLogout, AWSProfileConfig, AWSProfiles, AWSSetting } from "../src/lib/aws"
 import type { HostKnownHosts } from "../src/lib/hosts"
 import type { KeyDetail, KeyJob, KeyList, KeyType } from "../src/lib/keys-api"
+import { noPluginMessage } from "./fixtures/tunnel-log"
 import { iso, type Fixture } from "./fixtures/types"
 
 const port = Number(Bun.env.MOCK_PORT ?? 7499)
@@ -271,11 +272,43 @@ function deniedMessage(s: State, f: Forward): string {
 // another profile: connected after a moment, or, for a profile AWS refuses,
 // not-allowed with one notification and no retries.
 function startTunnel(s: State, f: Forward) {
-  Object.assign(f, { state: "starting", since: undefined, retries: 0, lastError: undefined, lastErrorAt: undefined })
+  Object.assign(f, {
+    state: "starting",
+    since: undefined,
+    retries: 0,
+    lastError: undefined,
+    lastErrorAt: undefined,
+    needsTool: undefined,
+    install: undefined,
+  })
   historyEntry(s, f, { event: "starting", localPort: f.bindPort, profile: f.via === "ssm" ? f.host : undefined }, `Starting ${describe(f)}`)
   setTimeout(() => {
     if (!f.enabled || f.state !== "starting") return
-    if (f.via === "ssm" && s.aws.notAllowed?.includes(f.host)) {
+    if (f.via === "ssm" && s.aws.noPlugin) {
+      // As the daemon: no session-manager-plugin, so aws is not run.
+      Object.assign(f, {
+        state: "needs-tool",
+        retries: 1,
+        lastError: noPluginMessage,
+        lastErrorAt: iso(Date.now()),
+        needsTool: "session-manager-plugin",
+        install: "brew install --cask session-manager-plugin",
+      })
+      historyEntry(
+        s,
+        f,
+        { event: "needs-tool", reason: f.lastError },
+        `Cannot start: ${f.lastError}. Not retried until it is switched on again.`
+      )
+      notify(s, {
+        kind: "forward.dropped",
+        severity: "error",
+        title: "ferrybox: session-manager-plugin is not installed",
+        body: "Tunnels through AWS Session Manager need it. Install it with: brew install --cask session-manager-plugin, then press Try again on the tunnel.",
+        link: `/aws/databases/${encodeURIComponent(f.targetHost?.split(".")[0] ?? "")}?profile=${encodeURIComponent(f.host)}`,
+        key: "tool:session-manager-plugin",
+      })
+    } else if (f.via === "ssm" && s.aws.notAllowed?.includes(f.host)) {
       Object.assign(f, { state: "not-allowed", retries: 1, lastError: deniedMessage(s, f), lastErrorAt: iso(Date.now()) })
       logLine(
         s,
@@ -1173,8 +1206,9 @@ const routes: Route[] = [
           }
           Object.assign(f, { enabled: false, state: "off", since: undefined })
         } else if (c.s.aws.signedOut.includes(f.host)) Object.assign(f, { enabled: true, state: "needs-aws-sign-in" })
-        else if (!f.enabled || f.state === "not-allowed") {
-          // As the daemon: switching on a refused tunnel tries once more.
+        else if (!f.enabled || f.state === "not-allowed" || f.state === "needs-tool") {
+          // As the daemon: switching on a refused tunnel (or one waiting
+          // for session-manager-plugin) tries once more.
           if (f.enabled) historyEntry(c.s, f, { event: "restarted", reason: "switched on again from the dashboard" }, "Starting again: switched on again from the dashboard")
           f.enabled = true
           startTunnel(c.s, f)

@@ -36,8 +36,22 @@ func TestDetectTools(t *testing.T) {
 	if len(tools) != 3 || tools[0].Problem != "not installed" || tools[0].Installed() {
 		t.Fatalf("none installed: %+v", tools)
 	}
-	if got := InstallCommand(tools); !slices.Equal(got, []string{"brew", "install", "awscli", "session-manager-plugin", "kubectl"}) {
+	if got := InstallCommands(tools); len(got) != 2 || !slices.Equal(got[0], []string{"brew", "install", "awscli", "kubectl"}) ||
+		!slices.Equal(got[1], []string{"brew", "install", "--cask", "session-manager-plugin"}) {
 		t.Errorf("install: %q", got)
+	}
+	if !tools[1].Cask || tools[1].Install != "brew install --cask session-manager-plugin" || tools[0].Cask || tools[0].Install != "brew install awscli" {
+		t.Errorf("tools: %+v", tools)
+	}
+	if got := tools[1].Brew("upgrade"); !slices.Equal(got, []string{"brew", "upgrade", "--cask", "session-manager-plugin"}) {
+		t.Errorf("upgrade: %q", got)
+	}
+	// Only formulas, or only the cask, missing: one command.
+	if got := InstallCommands([]Tool{tools[0], {Name: "x", Path: "/bin/x"}}); len(got) != 1 || !slices.Equal(got[0], []string{"brew", "install", "awscli"}) {
+		t.Errorf("formula only: %q", got)
+	}
+	if got := InstallCommands(tools[1:2]); len(got) != 1 || !slices.Equal(got[0], []string{"brew", "install", "--cask", "session-manager-plugin"}) {
+		t.Errorf("cask only: %q", got)
 	}
 
 	fakeBin(t, dir, "aws", `echo "aws-cli/2.22.1 Python/3.12.6 Darwin/24.1.0 exe/arm64"`)
@@ -52,7 +66,7 @@ echo '{"clientVersion": {"gitVersion": "v1.31.2"}, "kustomizeVersion": "v5.4.2"}
 	if want := []string{"aws 2.22.1 ", "session-manager-plugin 1.2.677.0 ", "kubectl 1.31.2 "}; !slices.Equal(got, want) {
 		t.Errorf("versions:\n%q\nwant\n%q", got, want)
 	}
-	if InstallCommand(tools) != nil {
+	if InstallCommands(tools) != nil {
 		t.Error("install offered with everything there")
 	}
 
