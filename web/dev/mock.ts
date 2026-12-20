@@ -14,6 +14,13 @@
 //
 //	curl -X POST 127.0.0.1:7499/__mock/event -d '{"title":"web-prod is down","kind":"host.down","severity":"error"}'
 //
+// With "forward" it writes to that tunnel's log instead (and, with
+// "event", its history), and sends the change event a database's page
+// follows live (T-66):
+//
+//	curl -X POST 127.0.0.1:7499/__mock/event -d '{"forward":1,"line":"Connection accepted for session [me-1]","stream":"stdout"}'
+//	curl -X POST 127.0.0.1:7499/__mock/event -d '{"forward":1,"event":"dropped","line":"exit status 1: connection reset by peer"}'
+//
 // Routes the real daemon keeps off HTTP (SocketOnly: the host check) are
 // served too, so screens that will need them can be looked at;
 // MOCK_STRICT=1 answers them 404 as the daemon's HTTP listener does. The
@@ -37,7 +44,16 @@ import type {
   Severity,
 } from "../src/lib/api"
 import { fixtures } from "./fixtures"
-import type { AddForwardResponse, Forward, RemoveForwardConfirm, SetProfileRequest } from "../src/lib/aws-databases"
+import type {
+  AddForwardResponse,
+  Forward,
+  HistoryEntry,
+  LogStream,
+  RemoveForwardConfirm,
+  SetProfileRequest,
+  TunnelHistory,
+  TunnelLog,
+} from "../src/lib/aws-databases"
 import type { KeyDetail, KeyJob, KeyList, KeyType } from "../src/lib/keys-api"
 import { iso, type Fixture } from "./fixtures/types"
 
@@ -192,6 +208,49 @@ function notify(
   return out
 }
 
+// ---- tunnel logs and history (T-66), as sshm.Forwards writes them
+
+const stamp = (ms = Date.now()) => new Date(ms).toISOString()
+
+// change sends a "change" event down the stream, as notify.Service.Changed.
+function change(s: State, kind: "forward.log" | "forward.history", id: number) {
+  const data = `event: change\ndata: ${JSON.stringify({ kind, id })}\n\n`
+  for (const cl of s.clients) if (!cl.send(data)) s.clients.delete(cl)
+}
+
+const lastId = (xs: { id: number }[]) => Math.max(0, ...xs.map((x) => x.id))
+
+function logLine(s: State, f: Forward, stream: LogStream, text: string) {
+  const all = Object.values(s.forwardLogs).flat()
+  const lines = (s.forwardLogs[f.id] ??= [])
+  lines.push({ id: lastId(all) + 1, at: stamp(), stream, text })
+  if (lines.length > 500) lines.splice(0, lines.length - 500)
+  change(s, "forward.log", f.id)
+}
+
+function historyEntry(s: State, f: Forward, e: Omit<HistoryEntry, "id" | "at" | "count">, line?: string) {
+  const all = Object.values(s.forwardHistory).flat()
+  const list = (s.forwardHistory[f.id] ??= [])
+  const last = list[0]
+  if (e.event === "failed" && last?.event === "failed" && last.reason === e.reason) {
+    last.count++
+    last.lastAt = stamp()
+  } else {
+    list.unshift({ ...e, id: lastId(all) + 1, at: stamp(), count: 1 })
+    if (list.length > 200) list.length = 200
+  }
+  change(s, "forward.history", f.id)
+  if (line) logLine(s, f, "ferrybox", line)
+}
+
+const upFor = (f: Forward) => (f.state === "connected" && f.since ? Date.now() - new Date(f.since).getTime() : 0)
+
+function describe(f: Forward) {
+  return f.via === "ssm"
+    ? `localhost:${f.bindPort} to ${f.targetHost}:${f.targetPort} through ${f.instance} as AWS profile ${f.host}${f.region ? ` in ${f.region}` : ""}`
+    : `-${f.kind} ${f.bindPort}:${f.targetHost}:${f.targetPort} through ${f.host}`
+}
+
 // deniedMessage is what the daemon says of an SSM forward AWS refused
 // (sshm.NotAllowedError), from aws's AccessDeniedException.
 function deniedMessage(s: State, f: Forward): string {
@@ -210,10 +269,23 @@ function deniedMessage(s: State, f: Forward): string {
 // not-allowed with one notification and no retries.
 function startTunnel(s: State, f: Forward) {
   Object.assign(f, { state: "starting", since: undefined, retries: 0, lastError: undefined, lastErrorAt: undefined })
+  historyEntry(s, f, { event: "starting", localPort: f.bindPort, profile: f.via === "ssm" ? f.host : undefined }, `Starting ${describe(f)}`)
   setTimeout(() => {
     if (!f.enabled || f.state !== "starting") return
     if (f.via === "ssm" && s.aws.notAllowed?.includes(f.host)) {
       Object.assign(f, { state: "not-allowed", retries: 1, lastError: deniedMessage(s, f), lastErrorAt: iso(Date.now()) })
+      logLine(
+        s,
+        f,
+        "stderr",
+        `aws: [ERROR]: An error occurred (AccessDeniedException) when calling the StartSession operation: User: arn:aws:sts::444455556666:assumed-role/AWSReservedSSO_ReadOnly_0123456789abcdef/you@example.com is not authorized to perform: ssm:StartSession on resource: arn:aws:ec2:eu-west-1:444455556666:instance/${f.instance}`
+      )
+      historyEntry(
+        s,
+        f,
+        { event: "not-allowed", reason: f.lastError },
+        `Not allowed by AWS: ${f.lastError} Not retried until it is changed or switched on again.`
+      )
       notify(s, {
         kind: "forward.dropped",
         severity: "error",
@@ -222,7 +294,16 @@ function startTunnel(s: State, f: Forward) {
         link: "/aws/databases",
         key: `forward:${f.id}`,
       })
-    } else Object.assign(f, { state: "connected", since: iso(Date.now()) })
+    } else {
+      Object.assign(f, { state: "connected", since: iso(Date.now()) })
+      if (f.via === "ssm") {
+        const id = `me-${Date.now().toString(16)}`
+        logLine(s, f, "stdout", `Starting session with SessionId: ${id}`)
+        logLine(s, f, "stdout", `Port ${f.bindPort} opened for sessionId ${id}.`)
+        logLine(s, f, "stdout", "Waiting for connections...")
+      }
+      historyEntry(s, f, { event: "connected", localPort: f.bindPort }, `Connected: listening on localhost:${f.bindPort}`)
+    }
   }, 1500)
 }
 
@@ -904,6 +985,30 @@ const routes: Route[] = [
   // Forwards and tunnels (T-16, T-41), on HTTP since T-58.
   { method: "GET", pattern: "/v1/forwards", handle: (c) => json(200, { forwards: c.s.forwards }) },
   {
+    method: "GET",
+    pattern: "/v1/forwards/{id}/log",
+    handle: (c) => {
+      const f = c.s.forwards.find((x) => x.id === Number(c.p.id))
+      if (!f) return fail(404, `forward ${c.p.id}: no such forward`)
+      const since = Number(c.url.searchParams.get("since") ?? 0)
+      const limit = Number(c.url.searchParams.get("limit") ?? 500)
+      if (!Number.isInteger(since) || since < 0) return fail(400, "since must be a number, 0 or more")
+      if (!Number.isInteger(limit) || limit < 0 || limit > 500) return fail(400, "limit must be a number from 0 to 500")
+      const all = c.s.forwardLogs[f.id] ?? []
+      const lines = since > 0 ? all.filter((l) => l.id > since).slice(0, limit || 500) : all.slice(-(limit || 500))
+      return json(200, { lines, next: lines.length ? lines[lines.length - 1].id : since } satisfies TunnelLog)
+    },
+  },
+  {
+    method: "GET",
+    pattern: "/v1/forwards/{id}/history",
+    handle: (c) => {
+      const f = c.s.forwards.find((x) => x.id === Number(c.p.id))
+      if (!f) return fail(404, `forward ${c.p.id}: no such forward`)
+      return json(200, { entries: c.s.forwardHistory[f.id] ?? [] } satisfies TunnelHistory)
+    },
+  },
+  {
     method: "POST",
     pattern: "/v1/forwards",
     handle: async (c) => {
@@ -961,10 +1066,17 @@ const routes: Route[] = [
         const f = c.s.forwards.find((x) => x.id === Number(c.p.id))
         if (!f) return fail(404, `no forward ${c.p.id}`)
         if (sw === "on" && f.public) return fail(403, `the dashboard opens forwards on loopback only: -${f.kind} ${f.bindPort} is public; use fbx forwards for that`)
-        if (sw === "off") Object.assign(f, { enabled: false, state: "off", since: undefined })
-        else if (c.s.aws.signedOut.includes(f.host)) Object.assign(f, { enabled: true, state: "needs-aws-sign-in" })
+        if (sw === "off") {
+          if (f.enabled) {
+            const up = upFor(f)
+            const reason = "switched off from the dashboard"
+            historyEntry(c.s, f, { event: "stopped", reason, durationMs: up || undefined }, `Stopped: ${reason}`)
+          }
+          Object.assign(f, { enabled: false, state: "off", since: undefined })
+        } else if (c.s.aws.signedOut.includes(f.host)) Object.assign(f, { enabled: true, state: "needs-aws-sign-in" })
         else if (!f.enabled || f.state === "not-allowed") {
           // As the daemon: switching on a refused tunnel tries once more.
+          if (f.enabled) historyEntry(c.s, f, { event: "restarted", reason: "switched on again from the dashboard" }, "Starting again: switched on again from the dashboard")
           f.enabled = true
           startTunnel(c.s, f)
         }
@@ -982,6 +1094,10 @@ const routes: Route[] = [
       if (!/^[A-Za-z0-9][A-Za-z0-9_.@+-]*$/.test(req.profile ?? ""))
         return fail(400, `AWS profile "${req.profile ?? ""}": use letters, digits and - _ . @ +`)
       if (f.via !== "ssm") return fail(400, `forward ${f.id}: not an SSM forward: only those have an AWS profile`)
+      if (f.host !== req.profile) {
+        const reason = `from ${f.host} to ${req.profile}, from the dashboard`
+        historyEntry(c.s, f, { event: "profile-changed", profile: req.profile, reason, durationMs: upFor(f) || undefined }, `Profile changed: ${reason}`)
+      }
       f.host = req.profile!
       if (f.enabled) {
         if (c.s.aws.signedOut.includes(f.host)) Object.assign(f, { state: "needs-aws-sign-in" })
@@ -1008,6 +1124,8 @@ const routes: Route[] = [
       )
       if (asked) return asked
       c.s.forwards = c.s.forwards.filter((x) => x !== f)
+      delete c.s.forwardLogs[f.id]
+      delete c.s.forwardHistory[f.id]
       return json(200, {})
     },
   },
@@ -1034,11 +1152,35 @@ async function control(req: Request, url: URL, name: string): Promise<Response> 
       return json(200, { reset: all ? [...states.keys()] : [pick] })
     }
     case "POST /__mock/event": {
-      let ev: { kind?: NotificationKind; severity?: Severity; title?: string; body?: string; link?: string; key?: string } = {}
+      let ev: {
+        kind?: NotificationKind
+        severity?: Severity
+        title?: string
+        body?: string
+        link?: string
+        key?: string
+        // A tunnel's log line (and history event) instead of a notification.
+        forward?: number
+        line?: string
+        stream?: LogStream
+        event?: HistoryEntry["event"]
+      } = {}
       try {
         ev = (await req.json()) as typeof ev
       } catch {
         // an empty body is a sample event
+      }
+      if (ev.forward !== undefined) {
+        const s = state(pick)
+        const f = s.forwards.find((x) => x.id === ev.forward)
+        if (!f) return fail(404, `no forward ${ev.forward}`)
+        if (ev.event) {
+          historyEntry(s, f, { event: ev.event, reason: ev.line, durationMs: ev.event === "dropped" ? upFor(f) || undefined : undefined })
+          if (ev.event === "dropped") Object.assign(f, { state: "retrying", since: undefined, retries: f.retries + 1, lastError: ev.line, lastErrorAt: stamp() })
+          if (ev.event === "connected") Object.assign(f, { state: "connected", since: stamp(), lastError: undefined })
+        }
+        if (ev.line) logLine(s, f, ev.event ? "ferrybox" : (ev.stream ?? "stdout"), ev.line)
+        return json(200, { fixture: pick, forward: f.id, lines: s.forwardLogs[f.id]?.length ?? 0, listeners: s.clients.size })
       }
       const n = notify(state(pick), {
         kind: ev.kind ?? "host.down",

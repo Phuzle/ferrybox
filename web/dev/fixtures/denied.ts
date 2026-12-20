@@ -4,7 +4,8 @@
 // account, may tunnel. Open tunnel and Change profile show the profile
 // picker; a tunnel opened as prod-readonly or dev-readonly is refused too.
 
-import base from "./default"
+import base, { tunnelStories, withTunnelLogs } from "./default"
+import { TunnelStory } from "./tunnel-log"
 import { iso, min, type Fixture, type FixtureFn } from "./types"
 
 const fixture: FixtureFn = (now) => {
@@ -57,7 +58,17 @@ const fixture: FixtureFn = (now) => {
       "AWS did not allow profile prod-readonly (role ReadOnly in account 444455556666) to start this tunnel: it may not use ssm:StartSession on instance i-0ba5710000000001. A tunnel needs ssm:StartSession on instance i-0ba5710000000001 and on the document AWS-StartPortForwardingSessionToRemoteHost. Pick a profile whose role allows that.",
     lastErrorAt: iso(now - 9 * min),
   } satisfies Fixture["forwards"][number])
-  return f
+  // Its log has aws's AccessDeniedException; its history the refusal.
+  const stories = tunnelStories(now, f)
+  const billingTunnel = f.forwards.find((x) => x.id === 3)!
+  stories[3] = new TunnelStory(billingTunnel)
+    .starting(now - 10 * min)
+    .notAllowed(
+      now - 9 * min,
+      "An error occurred (AccessDeniedException) when calling the StartSession operation: User: arn:aws:sts::444455556666:assumed-role/AWSReservedSSO_ReadOnly_0123456789abcdef/you@example.com is not authorized to perform: ssm:StartSession on resource: arn:aws:ec2:eu-west-1:444455556666:instance/i-0ba5710000000001 because no identity-based policy allows the ssm:StartSession action",
+      billingTunnel.lastError!
+    )
+  return withTunnelLogs(f, stories)
 }
 
 export default fixture

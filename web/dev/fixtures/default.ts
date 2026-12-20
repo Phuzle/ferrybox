@@ -4,6 +4,7 @@
 
 import type { HostStatus, Notification } from "../../src/lib/api"
 import type { KeyDetail } from "../../src/lib/keys-api"
+import { awsLines, collect, TunnelStory } from "./tunnel-log"
 import { day, hour, iso, min, prefs, signedIn, status, type Fixture, type FixtureFn } from "./types"
 
 const pub = (type: string, tail: string) => `ssh-${type} AAAAC3NzaC1lZDI1NTE5AAAAIMockMockMockMockMockMockMock${tail} you@mac`
@@ -183,8 +184,42 @@ export const notificationList = (now: number): Notification[] => [
   },
 ]
 
-const fixture: FixtureFn = (now) =>
-  ({
+// tunnelStories are the default forwards' pasts: the dev tunnel was opened
+// a day ago, dropped once this morning and came back after a few tries;
+// the ssh forward ran for a day and was switched off. Other fixtures add
+// to them before collect.
+export function tunnelStories(now: number, f: Pick<Fixture, "forwards">): Record<number, TunnelStory> {
+  const byId = (id: number) => f.forwards.find((x) => x.id === id)!
+  const notConnected = "exit status 254: An error occurred (TargetNotConnected) when calling the StartSession operation: i-0ba5710000000001 is not connected."
+  const dev = new TunnelStory(byId(1))
+    .starting(now - day)
+    .connected(now - day + 3_000)
+    .client(now - day + 60_000)
+    .client(now - 20 * hour)
+    .dropped(
+      now - 6 * hour,
+      awsLines.websocketDrop,
+      "exit status 1: Cannot perform start session: read tcp 10.0.0.2:50612->52.95.120.8:443: read: connection reset by peer",
+      1
+    )
+  for (let i = 0; i < 3; i++) dev.failed(now - 6 * hour + (i + 1) * 15 * min, awsLines.notConnected("i-0ba5710000000001"), notConnected, 30, i + 2)
+  dev.connected(now - 5 * hour).client(now - 4 * hour).client(now - 40 * min)
+  const web = new TunnelStory(byId(2))
+    .starting(now - 3 * day)
+    .connected(now - 3 * day + 2_000)
+    .stopped(now - 2 * day, "switched off from the CLI")
+  return { 1: dev, 2: web }
+}
+
+export function withTunnelLogs(f: Fixture, stories: Record<number, TunnelStory>): Fixture {
+  const { logs, history } = collect(stories)
+  f.forwardLogs = logs
+  f.forwardHistory = history
+  return f
+}
+
+const fixture: FixtureFn = (now) => {
+  const f = {
     session: signedIn,
     status: status(now),
     hosts: {
@@ -416,6 +451,10 @@ const fixture: FixtureFn = (now) =>
       },
     ],
     installAsks: true,
-  }) satisfies Fixture
+    forwardLogs: {},
+    forwardHistory: {},
+  } satisfies Fixture
+  return withTunnelLogs(f, tunnelStories(now, f))
+}
 
 export default fixture

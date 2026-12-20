@@ -16,7 +16,7 @@ import type {
   SessionInfo,
   Status,
 } from "../../src/lib/api"
-import type { AWSDatabase, AWSInstance, Forward } from "../../src/lib/aws-databases"
+import type { AWSDatabase, AWSInstance, Forward, HistoryEntry, LogLine } from "../../src/lib/aws-databases"
 import type { FoundKey, KeyDetail, KeyJob, Prompt, SecretStore } from "../../src/lib/keys-api"
 
 export type Fixture = {
@@ -45,6 +45,10 @@ export type Fixture = {
     notAllowed?: string[]
   }
   forwards: Forward[]
+  // Each forward's log (oldest line first) and connection history (newest
+  // entry first), by forward id (T-66; built with dev/fixtures/tunnel-log).
+  forwardLogs: Record<number, LogLine[]>
+  forwardHistory: Record<number, HistoryEntry[]>
   // A key install asks for the server's password (a held prompt) before it
   // finishes.
   installAsks: boolean

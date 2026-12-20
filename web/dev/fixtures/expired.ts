@@ -2,7 +2,8 @@
 // until a sign-in), the SSM tunnel waits for it, and a held password
 // prompt is past the dashboard's 2 minutes (answering it is 410 Gone).
 
-import base from "./default"
+import base, { tunnelStories, withTunnelLogs } from "./default"
+import { awsLines } from "./tunnel-log"
 import { iso, min, type Fixture, type FixtureFn } from "./types"
 
 const fixture: FixtureFn = (now) => {
@@ -19,12 +20,22 @@ const fixture: FixtureFn = (now) => {
     f.aws.signedOut.push(p.profile)
   }
   for (const s of f.aws.sso) s.token = { session: s.name, signed_in: false, expires_at: iso(now - 20 * min) }
+  const signIn = "needs AWS sign-in: exit status 255: Error when retrieving token from sso: Token has expired and refresh failed"
   for (const fw of f.forwards) {
     if (fw.via !== "ssm") continue
     fw.state = "needs-aws-sign-in"
-    fw.lastError = "the AWS sign-in for dev has expired"
-    fw.lastErrorAt = iso(now - 20 * min)
+    fw.since = undefined
+    fw.retries = 6
+    fw.lastError = signIn
+    fw.lastErrorAt = iso(now - min)
+    fw.nextTry = iso(now + min)
   }
+  // The tunnel dropped when the sign-in ran out and has failed since,
+  // folded into one history entry.
+  const stories = tunnelStories(now, f)
+  stories[1].dropped(now - 20 * min, awsLines.expired, signIn, 1)
+  for (let i = 0; i < 6; i++) stories[1].failed(now - 18 * min + i * 3 * min, awsLines.expired, signIn, 120, i + 2)
+  withTunnelLogs(f, stories)
   f.jobs.unshift({
     id: "j_2",
     action: "install",
