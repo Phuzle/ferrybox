@@ -35,6 +35,14 @@ func TestPage(t *testing.T) {
 		// An unknown one does not.
 		{Event{Kind: "something.new", Link: "https://evil.example/"}, "/"},
 		{Event{Kind: "something.new", Link: "//evil.example"}, "/"},
+		// A host's own page (T-68), and nothing that only looks like one.
+		{Event{Kind: HostDown, Link: "/ssh/hosts/web-prod"}, "/ssh/hosts/web-prod"},
+		{Event{Kind: HostDown, Link: "/ssh/hosts/a%20b"}, "/ssh/hosts/a%20b"},
+		{Event{Kind: HostDown, Link: "/ssh/hosts/"}, "/ssh/hosts"},
+		{Event{Kind: HostDown, Link: "/ssh/hosts/.."}, "/ssh/hosts"},
+		{Event{Kind: HostDown, Link: "/ssh/hosts/a/b"}, "/ssh/hosts"},
+		{Event{Kind: HostDown, Link: "/ssh/hosts/x?y=1"}, "/ssh/hosts"},
+		{Event{Kind: HostDown, Link: "/ssh/hosts/x#y"}, "/ssh/hosts"},
 	} {
 		if got := Page(c.e); got != c.want {
 			t.Errorf("Page(%s, %q) = %q, want %q", c.e.Kind, c.e.Link, got, c.want)

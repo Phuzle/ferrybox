@@ -11,6 +11,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -354,7 +355,7 @@ func (hc *HealthChecker) notifyChanges(ctx context.Context, changes, stillDown [
 	switch {
 	case len(up) == 1:
 		post(notify.Event{Kind: notify.HostUp, Severity: notify.Success, Title: "ferrybox: " + names(up) + " is back up",
-			Body: up[0].addr + " answers again.", Key: "up:" + up[0].addr, Link: "/ssh/hosts"})
+			Body: up[0].addr + " answers again.", Key: "up:" + up[0].addr, Link: hostsLink(up[0].names)})
 	case len(up) > 1:
 		post(notify.Event{Kind: notify.HostUp, Severity: notify.Success, Title: fmt.Sprintf("ferrybox: %d hosts back up", len(up)),
 			Body: names(up) + " answer again.", Key: "up:" + strings.Join(back, ","), Link: "/ssh/hosts"})
@@ -376,7 +377,7 @@ func (hc *HealthChecker) notifyChanges(ctx context.Context, changes, stillDown [
 		// One host: its row is the alert (rate limited per host, so a
 		// flapping host does not flood). Several: the summary alerts.
 		post(notify.Event{Kind: notify.HostDown, Severity: notify.Error, Title: "ferrybox: " + strings.Join(c.names, ", ") + " is down",
-			Body: body, Key: "host:" + c.addr, Link: "/ssh/hosts", NoAlert: len(down) > 1})
+			Body: body, Key: "host:" + c.addr, Link: hostsLink(c.names), NoAlert: len(down) > 1})
 	}
 	if len(down) > 1 {
 		// Keyed by the round's addresses: the same group flapping waits
@@ -384,6 +385,15 @@ func (hc *HealthChecker) notifyChanges(ctx context.Context, changes, stillDown [
 		post(notify.Event{Kind: notify.HostDown, Severity: notify.Error, Title: fmt.Sprintf("ferrybox: %d hosts down", len(down)),
 			Body: names(down) + " did not answer." + still, Key: "hosts:" + strings.Join(addrsOf(down), ","), Link: "/ssh/hosts", NoRow: true})
 	}
+}
+
+// hostsLink is the dashboard page for a change at an address: the host's
+// own page when one host is there, else the Hosts list.
+func hostsLink(names []string) string {
+	if len(names) == 1 {
+		return "/ssh/hosts/" + url.PathEscape(names[0])
+	}
+	return "/ssh/hosts"
 }
 
 // dismissDown dismisses the down rows ("host:<addr>") of addrs.
