@@ -294,7 +294,7 @@ function startTunnel(s: State, f: Forward) {
         severity: "error",
         title: `ferrybox: AWS did not allow the tunnel through ${f.host}`,
         body: `${f.lastError} ferrybox does not retry it until you change its profile or switch it on again.`,
-        link: "/aws/databases",
+        link: `/aws/databases/${encodeURIComponent(f.targetHost?.split(".")[0] ?? "")}?profile=${encodeURIComponent(f.host)}`,
         key: `forward:${f.id}`,
       })
     } else {
@@ -440,8 +440,8 @@ function finishJob(s: State, job: KeyJob, ok: boolean, error?: string) {
     notify(
       s,
       ok
-        ? { kind: "key.installed", severity: "success", title: `${job.key} is on ${job.host}`, link: "/keys" }
-        : { kind: "key.install_failed", severity: "error", title: `${job.key} was not installed on ${job.host}`, body: error, link: "/keys" }
+        ? { kind: "key.installed", severity: "success", title: `${job.key} is on ${job.host}`, link: `/keys/${job.key_id}` }
+        : { kind: "key.install_failed", severity: "error", title: `${job.key} was not installed on ${job.host}`, body: error, link: `/keys/${job.key_id}` }
     )
   }
 }

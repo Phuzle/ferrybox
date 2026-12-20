@@ -62,7 +62,7 @@ const fixture: FixtureFn = (now) => {
     severity: "error",
     title: "AWS sign-in expired: work",
     body: "Sign in again to use dev and prod-readonly.",
-    link: "/aws/sessions",
+    link: "/aws/sso/work",
     key: "aws:session:expired:work",
     count: 1,
     createdAt: iso(now - 20 * min),

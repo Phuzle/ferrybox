@@ -67,11 +67,17 @@ describe("aws command providers", () => {
     }
     const cache = new QueryCache({
       fetch: async (key) =>
-        key === awsKeys.sso ? { sessions: [session("work", { session: "work", signed_in: false })] } : status,
+        key === awsKeys.sso
+          ? { sessions: [session("work", { session: "work", signed_in: false })] }
+          : key === awsKeys.accounts("work")
+            ? { accounts: [] }
+            : status,
     })
     expect(ssoCommands(cache)).toEqual([])
     await cache.fetch(awsKeys.sso)
     await cache.fetch(awsKeys.status)
+    // A session's accounts sit under the list's key; they are not sessions.
+    await cache.fetch(awsKeys.accounts("work"))
     const sso = ssoCommands(cache)
     expect(sso.map((i) => [i.group, i.label, i.href])).toEqual([
       ["SSO sessions", "work", "/aws/sso/work"],

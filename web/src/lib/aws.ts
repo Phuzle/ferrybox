@@ -108,9 +108,10 @@ export function profilesOf(profiles: AWSProfile[] | undefined, name: string): AW
 // ---- command box
 
 // ssoCommands: each SSO session the cache knows, and an action to sign in
-// to it.
+// to it. The key is matched exactly: a session's accounts are cached under
+// it too (/v1/aws/sso/<name>/accounts), and have no sessions.
 export function ssoCommands(cache: QueryCache) {
-  return cache.data<{ sessions: AWSSSOSession[] }>(awsKeys.sso).flatMap(({ data }) =>
+  return cache.data<{ sessions: AWSSSOSession[] }>((k) => k === awsKeys.sso).flatMap(({ data }) =>
     data.sessions.flatMap((s) => [
       {
         id: `aws-sso:${s.name}`,
@@ -135,7 +136,7 @@ export function ssoCommands(cache: QueryCache) {
 
 // profileCommands: each AWS profile the cache knows, to its own page.
 export function profileCommands(cache: QueryCache) {
-  return cache.data<AWSStatus>(awsKeys.status).flatMap(({ data }) =>
+  return cache.data<AWSStatus>((k) => k === awsKeys.status).flatMap(({ data }) =>
     data.profiles.map((p) => ({
       id: `aws-profile:${p.profile}`,
       group: "AWS profiles",
