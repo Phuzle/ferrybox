@@ -120,6 +120,10 @@ type Forwards struct {
 	// stopWhy is why the next Reload stops a forward's runner, for its
 	// history (set by the routes that switch it off or change it).
 	stopWhy map[int64]HistoryEntry
+	// restart are the forwards the next Reload stops and starts again even
+	// though they have not changed (switched on again after AWS refused
+	// them).
+	restart map[int64]bool
 
 	changeMu sync.Mutex
 	changes  map[notify.Change]bool // sent within changeEvery
@@ -178,6 +182,7 @@ func (s *Forwards) Start(ctx context.Context, h daemon.Host) (func(context.Conte
 	s.ctx = ctx
 	s.runners = map[int64]*runner{}
 	s.stopWhy = map[int64]HistoryEntry{}
+	s.restart = map[int64]bool{}
 	s.mu.Unlock()
 	if err := s.store.PruneOld(ctx); err != nil {
 		s.log.Warn("could not drop old forward logs", "err", err)
@@ -238,7 +243,7 @@ func (s *Forwards) Reload(ctx context.Context) error {
 	}
 	stopped := map[int64]*runner{}
 	for id, r := range s.runners {
-		if f, ok := want[id]; !ok || !sameForward(f, r.f) {
+		if f, ok := want[id]; !ok || !sameForward(f, r.f) || s.restart[id] {
 			if why, ok := s.stopWhy[id]; ok {
 				r.setWhy(why)
 			}
@@ -248,6 +253,7 @@ func (s *Forwards) Reload(ctx context.Context) error {
 		}
 	}
 	clear(s.stopWhy)
+	clear(s.restart)
 	for id, f := range want {
 		if s.runners[id] == nil {
 			r := newRunner(f)
@@ -566,14 +572,15 @@ func (r *runner) refused(ctx context.Context, s *Forwards, log *slog.Logger, err
 
 // retry starts forward id again if AWS refused it (StateNotAllowed): it is
 // what switching such a forward on (it is still enabled) means. The next
-// Reload starts a new runner.
+// Reload stops the old runner and starts a new one after it, as for a
+// changed forward, so the old runner's "restarted" entry comes before the
+// new one's "starting" (and its port is free first).
 func (s *Forwards) retry(id int64, why string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if r := s.runners[id]; r != nil && r.status().State == StateNotAllowed {
-		r.setWhy(HistoryEntry{Event: HistRestarted, Reason: why})
-		r.stop()
-		delete(s.runners, id)
+		s.stopWhy[id] = HistoryEntry{Event: HistRestarted, Reason: why}
+		s.restart[id] = true
 	}
 }
 
