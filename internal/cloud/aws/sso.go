@@ -249,8 +249,8 @@ func (p Paths) TokenPath(session string) string {
 }
 
 // cachedToken is the part of the CLI's cache file ferrybox reads. The token
-// stays in this value: it is handed to the aws CLI on stdin and nowhere
-// else.
+// stays in this value: it is handed to the aws CLI in a private input file
+// that is removed as soon as aws exits (inputFile), and nowhere else.
 type cachedToken struct {
 	AccessToken secret `json:"accessToken"`
 	ExpiresAt   string `json:"expiresAt"`

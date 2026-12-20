@@ -9,11 +9,13 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
-	"runtime"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Phuzle/ferrybox/internal/fsperm"
 )
 
 // Account is an AWS account an SSO session can reach, with its roles.
@@ -47,6 +49,10 @@ type CLI struct {
 	// Log gets aws's failures (stderr's end, secrets hidden); nil
 	// discards them.
 	Log *slog.Logger
+	// TempDir holds the short-lived private folders that hand aws its
+	// --cli-input-json (an SSO token): the daemon's is in its workspace.
+	// Empty means the system's temp folder.
+	TempDir string
 }
 
 func (a *CLI) command(ctx context.Context, args ...string) (*exec.Cmd, error) {
@@ -99,12 +105,9 @@ const accountsWorkers = 4
 
 // Accounts lists the accounts and roles session can reach
 // (sso list-accounts, sso list-account-roles). The token is read from the
-// CLI's cache and passed to aws on stdin, never in arguments, files or
-// errors.
+// CLI's cache and handed to aws in a private input file (see inputFile),
+// never in arguments, the environment, logs or errors.
 func (a *CLI) Accounts(ctx context.Context, session string) ([]Account, error) {
-	if runtime.GOOS == "windows" {
-		return nil, errors.New("listing SSO accounts is not supported on Windows yet")
-	}
 	c, err := Load(a.Paths)
 	if err != nil {
 		return nil, err
@@ -185,9 +188,80 @@ func (a *CLI) Accounts(ctx context.Context, session string) ([]Account, error) {
 	return accounts, nil
 }
 
-// sso runs `aws sso op --region r --cli-input-json file:///dev/stdin` with
-// the token (and input) as JSON on stdin, and decodes its JSON output into
-// v. The CLI pages through results itself.
+// ssoTimeout is how long one aws sso call may take (a seam for tests).
+var ssoTimeout = time.Minute
+
+// inputPrefix starts the name of each folder inputFile makes.
+const inputPrefix = "aws-input-"
+
+// inputFile writes body to a new private file for aws's --cli-input-json
+// and returns its path and the func that removes it. The file is created
+// with O_EXCL and mode 0600 in a fresh folder of its own (0700) made in
+// dir, or the system's temp folder when dir is "". aws cannot read
+// file:///dev/stdin everywhere (aws-cli 2.43 on macOS answers
+// "ParamValidation: Invalid JSON received" for any input), so the token
+// goes in a file only this user can open, for the few seconds aws runs.
+// remove overwrites the file before deleting the folder; call it as soon
+// as aws exits, whatever happened.
+func inputFile(dir string, body []byte) (path string, remove func(), err error) {
+	if dir != "" {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return "", nil, err
+		}
+		if _, err := fsperm.PrivateDir(dir); err != nil {
+			return "", nil, err
+		}
+	}
+	d, err := os.MkdirTemp(dir, inputPrefix)
+	if err != nil {
+		return "", nil, err
+	}
+	remove = func() {
+		if f, err := os.OpenFile(path, os.O_WRONLY, 0); err == nil {
+			f.Write(make([]byte, len(body)))
+			f.Close()
+		}
+		os.RemoveAll(d)
+	}
+	path = filepath.Join(d, "input.json")
+	fail := func(err error) (string, func(), error) {
+		os.RemoveAll(d)
+		return "", nil, err
+	}
+	if err := os.Chmod(d, 0o700); err != nil {
+		return fail(err)
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fail(err)
+	}
+	if _, err := f.Write(body); err != nil {
+		f.Close()
+		return fail(err)
+	}
+	if err := f.Close(); err != nil {
+		return fail(err)
+	}
+	return path, remove, nil
+}
+
+// CleanInputs removes input folders (see inputFile) left in dir by a
+// process that did not finish, e.g. a daemon that crashed while aws ran.
+func CleanInputs(dir string) {
+	if dir == "" {
+		return
+	}
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if e.IsDir() && strings.HasPrefix(e.Name(), inputPrefix) {
+			os.RemoveAll(filepath.Join(dir, e.Name()))
+		}
+	}
+}
+
+// sso runs `aws sso op --region r --cli-input-json file://<private file>`
+// with the token (and input) as JSON in that file (see inputFile), and
+// decodes aws's JSON output into v. The CLI pages through results itself.
 func (a *CLI) sso(ctx context.Context, token secret, region, op string, input map[string]string, v any) error {
 	in := map[string]string{"accessToken": string(token)}
 	for k, val := range input {
@@ -197,10 +271,16 @@ func (a *CLI) sso(ctx context.Context, token secret, region, op string, input ma
 	if err != nil {
 		return err
 	}
-	// The token is handed over, so aws renews nothing: no session lock.
-	stdout, stderr, runErr := a.runAWS(ctx, call{timeout: time.Minute, stdin: body, hide: []string{string(token)},
-		args: []string{"sso", op, "--region", region, "--cli-input-json", "file:///dev/stdin", "--output", "json", "--no-cli-pager"}})
+	path, remove, err := inputFile(a.TempDir, body)
 	clear(body)
+	if err != nil {
+		return fmt.Errorf("aws sso %s: the input file for aws: %w", op, err)
+	}
+	defer remove()
+	// The token is handed over, so aws renews nothing: no session lock.
+	stdout, stderr, runErr := a.runAWS(ctx, call{timeout: ssoTimeout, hide: []string{string(token)},
+		args: []string{"sso", op, "--region", region, "--cli-input-json", "file://" + path, "--output", "json", "--no-cli-pager"}})
+	remove()
 	if runErr != nil {
 		if ctx.Err() != nil || errNoAnswer(runErr) {
 			return fmt.Errorf("aws sso %s: %w", op, runErr)
