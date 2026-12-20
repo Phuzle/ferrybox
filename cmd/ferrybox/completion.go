@@ -103,6 +103,11 @@ var compSubs = map[string][]command{
 		{"add", "add an SSO session", nil},
 		{"delete", "delete an SSO session and its profiles", nil},
 	},
+	"aws keys": {
+		{"move", "move a profile's access keys into the Keychain", nil},
+		{"restore", "put them back into the file", nil},
+		{"forget", "delete a profile's keys from the Keychain", nil},
+	},
 	"aws db": {
 		{"ls", "list a profile's RDS and Aurora databases", nil},
 		{"tunnels", "list a database's tunnels", nil},
@@ -155,6 +160,10 @@ var compArgs = map[string][]string{
 	"aws status":        {"profiles"},
 	"aws default":       {"profiles"},
 	"aws db ls":         {"profiles"},
+	"aws keys move":     {"profiles"},
+	"aws keys restore":  {"profiles"},
+	"aws keys forget":   {"profiles"},
+	"aws credentials":   {"profiles"},
 	"aws db tunnels":    {"profiles"},
 	"aws db tunnel":     {"profiles"},
 	"aws db token":      {"profiles"},

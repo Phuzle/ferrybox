@@ -17,7 +17,8 @@ import (
 	"github.com/Phuzle/ferrybox/internal/fsperm"
 )
 
-// The change history: every write ferrybox makes to ~/.aws/config (Save)
+// The change history: every write ferrybox makes to ~/.aws/config or
+// ~/.aws/credentials (Save)
 // leaves an entry in ~/.aws/ferrybox/history, one JSON file each, next to
 // the backup it made. An entry says what changed, which backup holds the
 // file from before, the hashes of the file before and after, and what else
@@ -48,7 +49,7 @@ type HistoryEntry struct {
 	File     string    `json:"file"`
 	FileKind string    `json:"file_kind"`
 	// Action is what was done: sso.add, sso.edit, sso.delete,
-	// profiles.add, revert, edit...
+	// profiles.add, keys.move, keys.restore, revert, edit...
 	Action  string `json:"action"`
 	Summary string `json:"summary"`
 	// Backup is the copy of the file from before the change ("" when there
@@ -62,6 +63,9 @@ type HistoryEntry struct {
 	SignedOut       []string        `json:"signed_out,omitempty"`
 	// RevertOf is the entry a revert undid.
 	RevertOf string `json:"revert_of,omitempty"`
+	// KeysProfile is the profile whose keys a keys.move or keys.restore
+	// moved between the file and ferrybox's secret store.
+	KeysProfile string `json:"keys_profile,omitempty"`
 	// Changes are the sections the change added, removed or changed.
 	Changes []SectionChange `json:"changes,omitempty"`
 }
@@ -75,6 +79,7 @@ type Change struct {
 	RemovedProfiles []string
 	SignedOut       []string
 	RevertOf        string
+	KeysProfile     string
 }
 
 // Retention: the newest historyKeep entries, none older than historyMaxAge.

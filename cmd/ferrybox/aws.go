@@ -24,9 +24,12 @@ var awsCommands = []command{
 	{"status", "who each profile is, and when its sign-in expires", awsStatus},
 	{"env", "print the line that sets AWS_PROFILE in new shells", awsEnv},
 	{"default", "show or set the default profile and the sign-in alert time", awsDefault},
-	{"history", "list the changes ferrybox made to ~/.aws/config", awsHistory},
+	{"keys", "move a profile's access keys from ~/.aws/credentials into the Keychain, or back", awsKeys},
+	{"credentials", "print a profile's keys from the Keychain (the credential_process keys move writes)", awsCredentials},
+	{"history", "list the changes ferrybox made to ~/.aws/config and ~/.aws/credentials", awsHistory},
 	{"revert", "undo one of those changes (its backup is written back)", awsRevert},
 	{"tools", "check aws, session-manager-plugin and kubectl; offer to install the missing ones", awsTools},
+	{"doctor", "check the AWS tools and files (doctor's AWS lines)", awsDoctorCmd},
 }
 
 // Seams for tests: how tools are found, and how brew runs.
@@ -46,8 +49,8 @@ func runAWS(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(w, "Commands:")
 		writeCommands(w, awsCommands)
 		fmt.Fprintln(w)
-		fmt.Fprintln(w, "ferrybox drives the AWS CLI. It changes ~/.aws/config only after asking, with a")
-		fmt.Fprintln(w, "backup in ~/.aws/"+ns.Name()+"/backups.")
+		fmt.Fprintln(w, "ferrybox drives the AWS CLI. It changes ~/.aws/config and ~/.aws/credentials only after")
+		fmt.Fprintln(w, "asking, with a backup in ~/.aws/"+ns.Name()+"/backups.")
 	}
 	if len(args) == 0 {
 		help(stderr)
@@ -155,11 +158,17 @@ func profileDetails(p aws.Profile) string {
 		return strings.Join(parts, " / ")
 	case aws.KindRole:
 		return p.RoleARN
-	case aws.KindKeys:
+	}
+	switch p.Keys {
+	case aws.KeysPlaintext:
 		if p.Credentials != nil {
-			return "keys in the credentials file"
+			if _, ok := p.Credentials.Get("aws_access_key_id"); ok {
+				return "keys in the credentials file (plaintext)"
+			}
 		}
-		return "keys in the config file"
+		return "keys in the config file (plaintext)"
+	case aws.KeysFerrybox:
+		return "keys in the Keychain (via ferrybox)"
 	}
 	return ""
 }
@@ -290,6 +299,12 @@ func awsDoctor(ctx context.Context, add func(level, what, fix string)) {
 			}
 		}
 		add("ok", fmt.Sprintf("aws config: %d profiles (%d written by ferrybox)", len(profiles), mine), "")
+	}
+	for _, p := range c.Profiles() {
+		if p.Keys == aws.KeysPlaintext {
+			add("warn", fmt.Sprintf("aws profile %s keeps its access keys in plaintext in %s", p.Name, p.KeysFile),
+				prog+" aws keys move "+p.Name+" (moves them into the Keychain)")
+		}
 	}
 }
 

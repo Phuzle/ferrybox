@@ -1,7 +1,18 @@
 import * as React from "react"
-import { ArrowLeftIcon, CircleXIcon, CloudIcon, DatabaseIcon, LogInIcon, RefreshCwIcon, StarIcon } from "lucide-react"
+import {
+  ArrowLeftIcon,
+  CircleXIcon,
+  CloudIcon,
+  DatabaseIcon,
+  KeyRoundIcon,
+  LogInIcon,
+  RefreshCwIcon,
+  StarIcon,
+  UndoIcon,
+} from "lucide-react"
 
 import { Countdown, Field, OwnerBadge, ProfileState, Section, SignInText, useNow } from "@/components/aws-bits"
+import { KeysDialog } from "@/components/aws-keys-dialog"
 import { AWSSignInDialog } from "@/components/aws-sign-in"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -19,6 +30,7 @@ import { Spinner } from "@/components/ui/spinner"
 import type { AWSStatus } from "@/lib/api"
 import { databasesPath } from "@/lib/aws-databases"
 import { awsKeys, profilesPath, ssoPath, type AWSProfiles } from "@/lib/aws"
+import { keysLabel, keysState, type KeysAction } from "@/lib/aws-keys"
 import { sentence, timeAgo } from "@/lib/format"
 import { Link } from "@/lib/router"
 import { useQuery } from "@/lib/use-query"
@@ -35,6 +47,7 @@ export function AWSProfilePage({ profile }: { profile: string }) {
   const now = useNow()
   const [busy, setBusy] = React.useState<"check" | "default" | null>(null)
   const [signIn, setSignIn] = React.useState<string>()
+  const [keysDialog, setKeysDialog] = React.useState<KeysAction>()
 
   const p = status.data?.profiles.find((x) => x.profile === profile)
   const conf = config.data?.profiles.find((x) => x.name === profile)
@@ -172,9 +185,26 @@ export function AWSProfilePage({ profile }: { profile: string }) {
           )}
         </Field>
         <Field label="Keys">
-          <span className="text-muted-foreground">
-            Stay with the AWS CLI; ferrybox shows only their state.
-          </span>
+          {keysState(conf) ? (
+            <span className="flex flex-wrap items-center gap-2">
+              <span className={keysState(conf) === "plaintext" ? "text-amber-600 dark:text-amber-500" : undefined}>
+                {keysLabel(conf)}
+              </span>
+              {keysState(conf) === "plaintext" ? (
+                <Button size="sm" variant="outline" onClick={() => setKeysDialog("move")}>
+                  <KeyRoundIcon data-icon="inline-start" />
+                  Move to Keychain
+                </Button>
+              ) : (
+                <Button size="sm" variant="ghost" onClick={() => setKeysDialog("restore")}>
+                  <UndoIcon data-icon="inline-start" />
+                  Put back in the file
+                </Button>
+              )}
+            </span>
+          ) : (
+            <span className="text-muted-foreground">Stay with the AWS CLI; ferrybox shows only their state.</span>
+          )}
         </Field>
       </Section>
 
@@ -234,6 +264,7 @@ export function AWSProfilePage({ profile }: { profile: string }) {
         )}
       </Section>
 
+      {keysDialog && <KeysDialog profile={p.profile} action={keysDialog} onClose={() => setKeysDialog(undefined)} />}
       {signIn && (
         <AWSSignInDialog session={signIn} onClose={() => setSignIn(undefined)} onDone={() => setSignIn(undefined)} />
       )}
