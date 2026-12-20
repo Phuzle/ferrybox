@@ -26,6 +26,7 @@ var forwardsCommands = []command{
 	{"on", "switch a forward on", func(a []string, o, e io.Writer) int { return forwardsSwitch("on", a, o, e) }},
 	{"off", "switch a forward off", func(a []string, o, e io.Writer) int { return forwardsSwitch("off", a, o, e) }},
 	{"profile", "run an SSM forward as another AWS profile: profile <id> <aws-profile>", forwardsProfile},
+	{"log", "show a forward's log: log <id> [-f]", forwardsLog},
 }
 
 // forwardsWorkspace is the -workspace flag of `ferrybox forwards`.
