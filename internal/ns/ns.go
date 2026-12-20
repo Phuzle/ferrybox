@@ -11,6 +11,7 @@
 //	aws folder        ~/.aws/ferrybox           ~/.aws/ferrybox-dev
 //	Keychain service  dev.phuzle.ferrybox       dev.phuzle.ferrybox-dev
 //	launchd label     dev.phuzle.ferrybox       dev.phuzle.ferrybox-dev
+//	notifier app      dev.phuzle.ferrybox.notifier  dev.phuzle.ferrybox-dev.notifier
 //	systemd unit      ferrybox.service          ferrybox-dev.service
 //	ports             7319, 7320                7419, 7420
 //	session cookie    ferrybox_session          ferrybox-dev_session

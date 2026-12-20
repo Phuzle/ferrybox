@@ -15,6 +15,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/Phuzle/ferrybox/internal/notify/notifier"
 	"github.com/Phuzle/ferrybox/internal/ns"
 	"github.com/Phuzle/ferrybox/internal/setup"
 )
@@ -79,6 +80,11 @@ func progName(arg0 string) string {
 }
 
 func main() {
+	if exe, err := os.Executable(); err == nil && notifier.InBundle(exe) {
+		// The copy of ferrybox in the macOS notifier app: the daemon posts
+		// through it, and macOS starts it, without arguments, for a click.
+		os.Exit(notifier.Main(os.Args[1:], os.Stdin, os.Stderr))
+	}
 	prog = progName(os.Args[0])
 	if err := ns.Check(); err != nil {
 		fmt.Fprintln(os.Stderr, prog+": "+err.Error())
