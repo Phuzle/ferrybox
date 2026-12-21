@@ -238,7 +238,7 @@ func TestServeAndShutdown(t *testing.T) {
 		t.Fatal(err)
 	}
 	if st.Version != "test" || st.Commit != "abc" || st.PID != os.Getpid() || st.Workspace != dir || st.HTTPAddr != d.HTTPAddr() || st.Schema["core"] < 1 ||
-		st.Terminal != "terminal" || st.HoldFor != "12h" {
+		st.Terminal != "terminal" || st.HoldFor != "12h" || st.SSHDir != "~/.ssh/"+ns.Name() {
 		t.Errorf("socket status = %+v", st)
 	}
 

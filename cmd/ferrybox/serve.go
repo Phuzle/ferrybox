@@ -10,12 +10,14 @@ import (
 	"runtime"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	"github.com/Phuzle/ferrybox/internal/activity"
 	"github.com/Phuzle/ferrybox/internal/cloud/aws"
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	keysagent "github.com/Phuzle/ferrybox/internal/keys/agent"
 	"github.com/Phuzle/ferrybox/internal/keys/keysapi"
+	"github.com/Phuzle/ferrybox/internal/kube"
 	"github.com/Phuzle/ferrybox/internal/ns"
 	"github.com/Phuzle/ferrybox/internal/selfupdate"
 	"github.com/Phuzle/ferrybox/internal/sshm"
@@ -47,7 +49,19 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	awsSessions := &aws.Sessions{OnSignIn: forwards.AWSSignedIn}
 	syncSvc := &syncapi.Service{}
 	health := &sshm.HealthChecker{Watcher: sshConfig}
-	awsDatabases := &aws.Databases{}
+	// The kubeconfig's contexts (T-43): kubectl runs with aws on its PATH,
+	// for EKS contexts. kubectl forwards ask it which AWS profile a
+	// context needs, and the EKS clusters list which context is theirs.
+	kubectlPath := func() string { return aws.ToolPath(sshm.Kubectl) }
+	kubeSvc := &kube.Service{KubectlPath: kubectlPath, Env: aws.ToolEnv}
+	forwards.Kubectl, forwards.KubeEnv = kubectlPath, aws.ToolEnv
+	forwards.KubeContext = func(name string) (sshm.KubeInfo, bool) {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		c, ok := kubeSvc.Lookup(ctx, name)
+		return sshm.KubeInfo{Profile: c.Profile, Cluster: c.EKSCluster, Region: c.Region}, ok
+	}
+	awsDatabases := &aws.Databases{Kube: kubeSvc}
 	// Deleting an SSO session switches off its tunnels, and the database
 	// cache forgets its profiles; a revert switches the tunnels back on.
 	awsConfig := &aws.Watcher{Tunnels: forwards, OnProfilesRemoved: awsDatabases.Forget}
@@ -82,7 +96,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 
 	opts := daemon.Options{Workspace: ws, HTTPAddr: *httpAddr, Version: version, Commit: commit,
 		Services: []daemon.Service{&keysagent.Service{}, syncSvc, sshConfig, health,
-			askpass, forwards, awsConfig, awsSessions, awsDatabases},
+			askpass, kubeSvc, forwards, awsConfig, awsSessions, awsDatabases},
 		Dashboard: ui.App(), Update: updater.Status}
 	opts.Services = append(opts.Services, keysSvc)
 	opts.Services = append(opts.Services, &sshm.HostEditor{})

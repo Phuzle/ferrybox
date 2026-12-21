@@ -50,6 +50,7 @@ import {
   type HostStatus,
   type HostsResponse,
 } from "@/lib/api"
+import { contextShortName } from "@/lib/aws-clusters"
 import type { Forward, ForwardState } from "@/lib/aws-databases"
 import { countdown, greeting, plural, sentence, timeAgo } from "@/lib/format"
 import { hiddenCount, hostsWithKeyPath, keysKeys } from "@/lib/keys"
@@ -327,7 +328,8 @@ function AWSCard({ aws }: { aws: Poll<AWSStatus> }) {
   // A daemon without the forwards route on HTTP answers an error: the
   // card then just has no tunnels.
   const forwards = useQuery<{ forwards: Forward[] }>("/v1/forwards", { pollMs: 30_000 })
-  const tunnels = (forwards.data?.forwards ?? []).filter((f) => f.via === "ssm" && f.enabled)
+  // SSM tunnels and kubectl port-forwards (plain ssh forwards are a host's).
+  const tunnels = (forwards.data?.forwards ?? []).filter((f) => (f.via === "ssm" || f.via === "kubectl") && f.enabled)
   if (!aws.data) {
     return (
       <AreaCard icon={CloudIcon} title="AWS" href="/aws/sessions">
@@ -391,9 +393,11 @@ function AWSCard({ aws }: { aws: Poll<AWSStatus> }) {
               <li key={f.id} className="flex items-center gap-2">
                 <HealthDot state={tunnelHealth(f.state)} />
                 <TextLink href={tunnelHref(f)} className="truncate">
-                  {f.targetHost?.split(".")[0] ?? `tunnel ${f.id}`}
+                  {f.via === "kubectl" ? (f.resource ?? `port-forward ${f.id}`) : (f.targetHost?.split(".")[0] ?? `tunnel ${f.id}`)}
                 </TextLink>
-                <span className="ml-auto shrink-0 text-muted-foreground">{f.host}</span>
+                <span className="ml-auto shrink-0 text-muted-foreground">
+                  {f.via === "kubectl" ? (f.kubeCluster ?? contextShortName(f.host)) : f.host}
+                </span>
               </li>
             ))}
           </ul>

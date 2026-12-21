@@ -45,7 +45,9 @@ export class TunnelStory {
 
   private describe() {
     const f = this.f
-    if (f.via !== "ssm") return `-${f.kind} ${f.bindPort}:${f.targetHost}:${f.targetPort} through ${f.host}`
+    if (f.via === "kubectl")
+      return `${this.local} to ${f.resource}:${f.targetPort}${f.namespace ? ` in ${f.namespace}` : ""} with kubectl, context ${f.host}`
+    if (f.via !== "ssm") return `-${f.kind} ${f.bindPort}${f.kind === "D" ? "" : `:${f.targetHost}:${f.targetPort}`} through ${f.host}`
     return `${this.local} to ${f.targetHost}:${f.targetPort} through ${f.instance} as AWS profile ${f.host}${f.region ? ` in ${f.region}` : ""}`
   }
 
@@ -66,16 +68,21 @@ export class TunnelStory {
 
   connected(ms: number) {
     if (this.f.via === "ssm") this.session(ms - 1100)
-    else this.line(ms - 50, "stderr", `Authenticated to ${this.f.host} ([203.0.113.10]:22) using "publickey".`)
+    else if (this.f.via === "kubectl") {
+      this.line(ms - 60, "stdout", `Forwarding from 127.0.0.1:${this.f.bindPort} -> ${this.f.targetPort}`)
+      this.line(ms - 55, "stdout", `Forwarding from [::1]:${this.f.bindPort} -> ${this.f.targetPort}`)
+    } else this.line(ms - 50, "stderr", `Authenticated to ${this.f.host} ([203.0.113.10]:22) using "publickey".`)
     this.entry(ms, { event: "connected", localPort: this.f.bindPort })
     this.line(ms, "ferrybox", `Connected: listening on ${this.local}`)
     this.connectedAt = ms
     return this
   }
 
-  // client is a connection through the tunnel, as the plugin reports it.
+  // client is a connection through the tunnel, as the plugin (or kubectl)
+  // reports it.
   client(ms: number) {
-    this.line(ms, "stdout", `Connection accepted for session [me-${Math.floor(ms / 1000).toString(16)}]`)
+    if (this.f.via === "kubectl") this.line(ms, "stdout", `Handling connection for ${this.f.bindPort}`)
+    else this.line(ms, "stdout", `Connection accepted for session [me-${Math.floor(ms / 1000).toString(16)}]`)
     return this
   }
 
@@ -169,5 +176,8 @@ export const awsLines = {
     `An error occurred (TargetNotConnected) when calling the StartSession operation: ${instance} is not connected.`,
   ],
   expired: ["", "Error when retrieving token from sso: Token has expired and refresh failed"],
+  // kubectl port-forward losing its pod, and failing to find it.
+  podGone: (pod: string) => [`E1220 10:00:00.000000   4242 portforward.go:413] an error occurred forwarding 18080 -> 80: error forwarding port 80 to pod ${pod}, uid : container not running`],
+  noEndpoints: (svc: string) => [`error: unable to forward port because pod is not running. Current status=Pending (service ${svc})`],
   websocketDrop: ["Exiting session with sessionId: me-dropped.", "Cannot perform start session: read tcp 10.0.0.2:50612->52.95.120.8:443: read: connection reset by peer"],
 }

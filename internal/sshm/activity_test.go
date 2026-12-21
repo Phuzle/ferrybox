@@ -50,7 +50,7 @@ func TestForwardsActivity(t *testing.T) {
 	}
 	id := added.Forward.ID
 	it := forwardItem(t, svc, id, "retrying", func(it activity.Item) bool { return it.State == activity.Retrying })
-	if it.Kind != activity.KindForward || it.Ref != strconv.FormatInt(id, 10) || it.Link != "/ssh/hosts/web" ||
+	if it.Kind != activity.KindForward || it.Ref != strconv.FormatInt(id, 10) || it.Link != "/tunnels/"+strconv.FormatInt(id, 10) ||
 		!strings.Contains(it.Title, "-R 9000:localhost:80") || !strings.Contains(it.Detail, "Host key verification failed") ||
 		!slices.Equal(it.Actions, []string{activity.Retry, activity.Stop}) || it.Started.IsZero() || it.Updated.Before(it.Started) {
 		t.Errorf("retrying item: %+v", it)

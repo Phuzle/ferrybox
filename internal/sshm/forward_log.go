@@ -73,9 +73,14 @@ type LogLine struct {
 
 // LogResponse is the answer to GET /v1/forwards/{id}/log: lines oldest
 // first. Next is the id to send as ?since= for the lines after these.
+// Enabled says whether the forward is switched on, so a reader following
+// the log (fbx forwards log -f, the dashboard) stops once it is switched
+// off (T-78); the route sets it, Log leaves it nil, and a daemon older
+// than it does not send it.
 type LogResponse struct {
-	Lines []LogLine `json:"lines"`
-	Next  int64     `json:"next"`
+	Lines   []LogLine `json:"lines"`
+	Next    int64     `json:"next"`
+	Enabled *bool     `json:"enabled,omitempty"`
 }
 
 // A HistoryEntry is one thing that happened to a forward's connection.
@@ -442,6 +447,17 @@ func (r *runner) local() string {
 // describe is the forward in words, for the log's first line.
 func (r *runner) describe() string {
 	f := r.f
+	if f.Via == ViaKubectl {
+		ns := f.Namespace
+		if ns == "" {
+			ns = "its default namespace"
+		}
+		s := fmt.Sprintf("%s to %s port %d in %s, kubeconfig context %s", r.local(), f.Resource, f.TargetPort, ns, f.Host)
+		if p := r.status().AWSProfile; p != "" {
+			s += " (AWS profile " + p + ")"
+		}
+		return s
+	}
 	if f.Via == ViaSSM {
 		s := fmt.Sprintf("%s to %s through %s as AWS profile %s", r.local(), net.JoinHostPort(f.TargetHost, strconv.Itoa(f.TargetPort)), f.Instance, f.Host)
 		if f.Region != "" {

@@ -36,6 +36,9 @@ var forwardActivity = map[string]activity.State{
 
 // forwardTitle names f for the activity list.
 func forwardTitle(f Forward) string {
+	if f.Via == ViaKubectl {
+		return fmt.Sprintf("Port-forward to %s on %s", f.Resource, shortContext(f.Host))
+	}
 	if f.Via == ViaSSM {
 		target, _, _ := strings.Cut(f.TargetHost, ".")
 		if target == "" {
@@ -44,15 +47,6 @@ func forwardTitle(f Forward) string {
 		return fmt.Sprintf("Tunnel to %s via %s", target, f.Host)
 	}
 	return fmt.Sprintf("Forward %s through %s", f.String(), f.Host)
-}
-
-// forwardActivityLink is f's dashboard page: an SSM tunnel's database, an
-// ssh forward's host.
-func forwardActivityLink(f Forward) string {
-	if f.Via == ViaSSM {
-		return forwardLink(f)
-	}
-	return "/ssh/hosts/" + url.PathEscape(f.Host)
 }
 
 func parseTime(s string) time.Time {
@@ -73,7 +67,7 @@ func (s *Forwards) Activity() []activity.Item {
 		f := r.f
 		it := activity.Item{
 			ID: forwardPrefix + strconv.FormatInt(id, 10), Kind: activity.KindForward, Ref: strconv.FormatInt(id, 10),
-			Title: forwardTitle(f), Started: started, Updated: started, Link: forwardActivityLink(f),
+			Title: forwardTitle(f), Started: started, Updated: started, Link: r.link(),
 		}
 		state, ok := forwardActivity[st.State]
 		if !ok {
@@ -92,7 +86,14 @@ func (s *Forwards) Activity() []activity.Item {
 		case StateWaiting:
 			it.Detail = "ssh asked a question: answer it on Home or with fbx prompts"
 		case StateNeedsAWSSignIn:
-			it.Detail = "Needs an AWS sign-in for profile " + f.Host
+			profile := f.Host
+			if f.Via == ViaKubectl {
+				profile = st.AWSProfile
+			}
+			it.Detail = "Needs an AWS sign-in for profile " + profile
+			if profile == "" {
+				it.Detail = "Needs an AWS sign-in for the profile its kubeconfig context uses"
+			}
 		case StateStarting:
 			it.Detail = last
 			if it.Detail == "" {

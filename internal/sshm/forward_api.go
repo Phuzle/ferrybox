@@ -31,12 +31,20 @@ type AddForwardRequest struct {
 	Instance string `json:"instance,omitempty"`
 	// Region is the AWS region an SSM forward runs in ("" = the profile's).
 	Region string `json:"region,omitempty"`
+	// Via "kubectl" runs it as kubectl port-forward: Host is the
+	// kubeconfig context, Resource svc/<name> or pod/<name> in Namespace
+	// ("" = the context's), Spec LOCAL:REMOTE.
+	Namespace string `json:"namespace,omitempty"`
+	Resource  string `json:"resource,omitempty"`
 }
 
 // Parse turns the request into a Forward (not yet saved).
 func (req AddForwardRequest) Parse() (Forward, error) {
 	var f Forward
 	var err error
+	if req.Via != ViaKubectl && (req.Namespace != "" || req.Resource != "") {
+		return f, errors.New("a namespace and a resource are only for kubectl forwards (via kubectl)")
+	}
 	switch req.Via {
 	case "":
 		if req.Instance != "" || req.Region != "" {
@@ -52,8 +60,16 @@ func (req AddForwardRequest) Parse() (Forward, error) {
 			f.Region = req.Region
 			err = f.validate()
 		}
+	case ViaKubectl:
+		if k := strings.ToUpper(strings.TrimPrefix(req.Kind, "-")); k != "" && k != "L" {
+			return f, fmt.Errorf("kubectl forwards are -L only (not -%s)", k)
+		}
+		if req.Instance != "" || req.Region != "" {
+			return f, errors.New("an instance and a region are only for SSM forwards (via ssm)")
+		}
+		f, err = ParseKubectlForward(req.Host, req.Namespace, req.Resource, req.Spec)
 	default:
-		return f, fmt.Errorf("forward via %q: ssh or ssm", req.Via)
+		return f, fmt.Errorf("forward via %q: ssh, ssm or kubectl", req.Via)
 	}
 	f.Enabled, f.Public = !req.Off, req.Public
 	return f, err
@@ -87,7 +103,8 @@ type ForwardsResponse struct {
 //	                              profile ({"profile": "name"})
 //	GET    /v1/forwards/{id}/log  its log, oldest first (LogResponse):
 //	                              ?since=<line id> for the lines after it,
-//	                              ?limit=N (default and most LogKeep)
+//	                              ?limit=N (default and most LogKeep);
+//	                              enabled says whether it is switched on
 //	GET    /v1/forwards/{id}/history  its connection history, newest
 //	                              first (HistoryResponse); ?limit=N
 //
@@ -438,16 +455,17 @@ func queryInt(r *http.Request, name string, def, max int64) (int64, error) {
 }
 
 // forwardFor answers 404 (or 500) unless forward id is saved.
-func forwardFor(w http.ResponseWriter, r *http.Request, st *ForwardStore, id int64) bool {
-	if _, err := st.Get(r.Context(), id); err != nil {
+func forwardFor(w http.ResponseWriter, r *http.Request, st *ForwardStore, id int64) (Forward, bool) {
+	f, err := st.Get(r.Context(), id)
+	if err != nil {
 		code := http.StatusInternalServerError
 		if errors.Is(err, ErrForwardUnknown) {
 			code = http.StatusNotFound
 		}
 		apiError(w, code, err)
-		return false
+		return f, false
 	}
-	return true
+	return f, true
 }
 
 func (s *Forwards) handleLog(w http.ResponseWriter, r *http.Request) {
@@ -469,7 +487,8 @@ func (s *Forwards) handleLog(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadRequest, err)
 		return
 	}
-	if !forwardFor(w, r, st, id) {
+	f, ok := forwardFor(w, r, st, id)
+	if !ok {
 		return
 	}
 	out, err := st.Log(r.Context(), id, since, int(limit))
@@ -477,6 +496,7 @@ func (s *Forwards) handleLog(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusInternalServerError, err)
 		return
 	}
+	out.Enabled = &f.Enabled
 	writeAPI(w, http.StatusOK, out)
 }
 
@@ -494,7 +514,7 @@ func (s *Forwards) handleHistory(w http.ResponseWriter, r *http.Request) {
 		apiError(w, http.StatusBadRequest, err)
 		return
 	}
-	if !forwardFor(w, r, st, id) {
+	if _, ok := forwardFor(w, r, st, id); !ok {
 		return
 	}
 	list, err := st.History(r.Context(), id, int(limit))

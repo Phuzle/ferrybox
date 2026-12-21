@@ -14,6 +14,7 @@ import (
 
 	"github.com/Phuzle/ferrybox/internal/api"
 	"github.com/Phuzle/ferrybox/internal/daemon"
+	"github.com/Phuzle/ferrybox/internal/kube"
 )
 
 // Defaults of Databases.
@@ -25,7 +26,9 @@ const (
 // Databases is the daemon service behind the dashboard's databases screen:
 // it lists a profile's RDS databases and the instances to tunnel through
 // (answers cached for ListTTL, one aws call per question at a time), and
-// makes IAM tokens for the socket only. It keeps no token.
+// makes IAM tokens for the socket only. It keeps no token. It also lists
+// a profile's EKS clusters, cached the same way, and adds one to the
+// kubeconfig (eks.go).
 type Databases struct {
 	// Paths default to DefaultPaths().
 	Paths Paths
@@ -35,6 +38,11 @@ type Databases struct {
 	Now      func() time.Time
 	ListTTL  time.Duration // DefaultListTTL
 	MinAgain time.Duration // a refresh asks aws again at most this often; DefaultListMinAgain
+	// Kube, when set, says which kubeconfig context points at each EKS
+	// cluster, and which file "add to kubeconfig" writes (eks.go).
+	Kube *kube.Service
+
+	kubeConfirms confirms // POST /v1/aws/clusters/{name}/kubeconfig from the dashboard
 
 	once    sync.Once
 	mu      sync.Mutex
@@ -48,6 +56,7 @@ type answer struct {
 	at   time.Time
 	dbs  []Database
 	ins  []Instance
+	cls  []Cluster
 	err  error
 }
 
@@ -266,6 +275,8 @@ func (s *Databases) Routes() []api.Route {
 		{Pattern: "GET /v1/aws/databases", Handler: http.HandlerFunc(s.handleList)},
 		{Pattern: "GET /v1/aws/databases/{id}/tunnels", Handler: http.HandlerFunc(s.handleTunnels)},
 		{Pattern: "POST /v1/aws/databases/{id}/token", Handler: http.HandlerFunc(s.handleToken), SocketOnly: true},
+		{Pattern: "GET /v1/aws/clusters", Handler: http.HandlerFunc(s.handleClusters)},
+		{Pattern: "POST /v1/aws/clusters/{name}/kubeconfig", Handler: http.HandlerFunc(s.handleKubeconfig)},
 	}
 }
 
@@ -307,7 +318,10 @@ type TokenResponse struct {
 
 func (s *Databases) status(err error) int {
 	var no errNoDB
+	var noCluster errNoCluster
 	switch {
+	case errors.As(err, &noCluster):
+		return http.StatusNotFound
 	case errors.Is(err, ErrSignedOut):
 		return http.StatusConflict // apiErr adds code aws_signed_out
 	case errors.As(err, &no):

@@ -1,7 +1,7 @@
 import * as React from "react"
 import { ActivityIcon, CircleXIcon } from "lucide-react"
 
-import { ActivityActions, ActivityStateBadge, useActivityList } from "@/components/activity"
+import { ActivityActions, ActivityStateBadge, KindIcon, useActivityList } from "@/components/activity"
 import { AWSSignInDialog } from "@/components/aws-sign-in"
 import { useNow } from "@/components/aws-bits"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -44,13 +44,16 @@ function ActivityTable({
             {items.map((i) => (
               <TableRow key={i.id} {...(i.link ? rowLink(i.link) : {})}>
                 <TableCell className="max-w-64 min-w-40 font-medium whitespace-normal">
-                  {i.link ? (
-                    <Link href={i.link} className="hover:underline">
-                      {i.title}
-                    </Link>
-                  ) : (
-                    i.title
-                  )}
+                  <span className="flex items-start gap-2">
+                    <KindIcon kind={i.kind} className="mt-0.5" />
+                    {i.link ? (
+                      <Link href={i.link} className="hover:underline">
+                        {i.title}
+                      </Link>
+                    ) : (
+                      i.title
+                    )}
+                  </span>
                   {i.detail && (
                     <span className="block truncate text-xs font-normal text-muted-foreground md:hidden">
                       {sentence(i.detail)}

@@ -5,7 +5,7 @@
 import type { HostStatus, Notification } from "../../src/lib/api"
 import type { KeyDetail } from "../../src/lib/keys-api"
 import { awsLines, collect, TunnelStory } from "./tunnel-log"
-import { day, hour, iso, min, prefs, signedIn, status, type Fixture, type FixtureFn } from "./types"
+import { day, hour, iso, min, prefs, signedIn, status, type Fixture, type FixtureFn, type MockKube } from "./types"
 
 const pub = (type: string, tail: string) => `ssh-${type} AAAAC3NzaC1lZDI1NTE5AAAAIMockMockMockMockMockMockMock${tail} you@mac`
 
@@ -214,6 +214,180 @@ export const notificationList = (now: number): Notification[] => [
   },
 ]
 
+// EKS clusters and the kubeconfig (T-43): orders-eks is in the kubeconfig
+// (its context is the current one, healthy), search-eks is not yet,
+// analytics-eks is still being created (no endpoint); prod-readonly's
+// payments-eks has a context that does not answer; sandbox-admin's sign-in
+// is gone, so its context needs one. Two local contexts are still being
+// checked when the mock starts and settle after a couple of polls.
+export const eksArn = (account: string, name: string, region = "eu-west-1") =>
+  `arn:aws:eks:${region}:${account}:cluster/${name}`
+
+export const ordersCtx = eksArn("111122223333", "orders-eks")
+export const paymentsCtx = eksArn("444455556666", "payments-eks")
+export const sandboxCtx = eksArn("999900001111", "sandbox-eks")
+
+export function clusterList(now: number): NonNullable<Fixture["aws"]["clusters"]> {
+  return {
+    dev: [
+      {
+        name: "orders-eks",
+        arn: ordersCtx,
+        version: "1.31",
+        platform_version: "eks.12",
+        status: "ACTIVE",
+        endpoint: "https://A1B2C3D4E5F6.gr7.eu-west-1.eks.amazonaws.com",
+        region: "eu-west-1",
+        created: iso(now - 400 * day),
+        context: ordersCtx,
+      },
+      {
+        name: "search-eks",
+        arn: eksArn("111122223333", "search-eks"),
+        version: "1.30",
+        platform_version: "eks.20",
+        status: "ACTIVE",
+        endpoint: "https://F6E5D4C3B2A1.gr7.eu-west-1.eks.amazonaws.com",
+        region: "eu-west-1",
+        created: iso(now - 90 * day),
+      },
+      {
+        name: "analytics-eks",
+        arn: eksArn("111122223333", "analytics-eks"),
+        version: "1.31",
+        status: "CREATING",
+        region: "eu-west-1",
+        created: iso(now - 6 * min),
+      },
+    ],
+    "prod-readonly": [
+      {
+        name: "payments-eks",
+        arn: paymentsCtx,
+        version: "1.29",
+        platform_version: "eks.33",
+        status: "ACTIVE",
+        endpoint: "https://0P9O8I7U6Y5T.yl4.eu-west-1.eks.amazonaws.com",
+        region: "eu-west-1",
+        created: iso(now - 700 * day),
+        context: paymentsCtx,
+      },
+    ],
+    legacy: [],
+  }
+}
+
+export function kubeconfig(now: number): MockKube {
+  const eks = (arn: string, profile: string, cluster: string, extra: Partial<MockKube["contexts"][number]>) => ({
+    name: arn,
+    cluster: arn,
+    user: arn,
+    server: `https://${cluster.toUpperCase().replace(/-/g, "")}.gr7.eu-west-1.eks.amazonaws.com`,
+    current: false,
+    profile,
+    eks_cluster: cluster,
+    region: "eu-west-1",
+    health: { state: "unknown" as const },
+    ...extra,
+  })
+  return {
+    file: "/Users/you/.kube/config",
+    kubectl: true,
+    contexts: [
+      eks(ordersCtx, "dev", "orders-eks", {
+        namespace: "shop",
+        current: true,
+        health: { state: "ok", checked: iso(now - 20_000) },
+      }),
+      eks(paymentsCtx, "prod-readonly", "payments-eks", {
+        health: {
+          state: "failing",
+          error: "Unable to connect to the server: dial tcp 10.20.0.15:443: i/o timeout",
+          checked: iso(now - 25_000),
+        },
+      }),
+      eks(sandboxCtx, "sandbox-admin", "sandbox-eks", {
+        health: {
+          state: "aws-signed-out",
+          error: "Error when retrieving token from sso: Token has expired and refresh failed",
+          checked: iso(now - 30_000),
+        },
+      }),
+      {
+        name: "minikube",
+        cluster: "minikube",
+        user: "minikube",
+        namespace: "default",
+        server: "https://127.0.0.1:52011",
+        current: false,
+        health: { state: "checking" },
+      },
+      {
+        name: "kind-dev",
+        cluster: "kind-dev",
+        user: "kind-dev",
+        server: "https://127.0.0.1:6443",
+        current: false,
+        health: { state: "checking" },
+      },
+      {
+        name: "docker-desktop",
+        cluster: "docker-desktop",
+        user: "docker-desktop",
+        server: "https://kubernetes.docker.internal:6443",
+        current: false,
+        health: { state: "unknown" },
+      },
+    ],
+    settle: {
+      minikube: { state: "failing", error: "Get \"https://127.0.0.1:52011/readyz\": dial tcp 127.0.0.1:52011: connect: connection refused" },
+      "kind-dev": { state: "ok" },
+    },
+  }
+}
+
+// kubeForwards are the default kubectl port-forwards to orders-eks: the
+// shop's web service (on) and a worker pod (switched off).
+export function kubeForwards(now: number): Fixture["forwards"] {
+  return [
+    {
+      id: 20,
+      host: ordersCtx,
+      kind: "L",
+      bindAddr: "127.0.0.1",
+      bindPort: 18080,
+      targetPort: 80,
+      via: "kubectl",
+      namespace: "shop",
+      resource: "svc/web",
+      awsProfile: "dev",
+      kubeCluster: "orders-eks",
+      enabled: true,
+      created: iso(now - 2 * day),
+      state: "connected",
+      since: iso(now - 3 * hour),
+      retries: 0,
+    },
+    {
+      id: 21,
+      host: ordersCtx,
+      kind: "L",
+      bindAddr: "127.0.0.1",
+      bindPort: 19090,
+      targetPort: 9090,
+      via: "kubectl",
+      namespace: "shop",
+      resource: "pod/orders-worker-7c9d5b8f6-x2k4p",
+      awsProfile: "dev",
+      kubeCluster: "orders-eks",
+      enabled: false,
+      created: iso(now - 5 * day),
+      state: "off",
+      retries: 0,
+    },
+  ]
+}
+
 // tunnelStories are the default forwards' pasts: the dev tunnel was opened
 // a day ago, dropped once this morning and came back after a few tries;
 // the ssh forward ran for a day and was switched off. Other fixtures add
@@ -238,7 +412,26 @@ export function tunnelStories(now: number, f: Pick<Fixture, "forwards">): Record
     .starting(now - 3 * day)
     .connected(now - 3 * day + 2_000)
     .stopped(now - 2 * day, "switched off from the CLI")
-  return { 1: dev, 2: web }
+  const out: Record<number, TunnelStory> = { 1: dev, 2: web }
+  const kweb = f.forwards.find((x) => x.id === 20)
+  if (kweb) {
+    out[20] = new TunnelStory(kweb)
+      .starting(now - 2 * day)
+      .connected(now - 2 * day + 1_500)
+      .client(now - 2 * day + 60_000)
+      .dropped(now - 3 * hour - 40_000, awsLines.podGone("web-6d4cf56db6-abcde"), "exit status 1: lost connection to pod", 2)
+      .connected(now - 3 * hour)
+      .client(now - 2 * hour)
+      .client(now - 10 * min)
+  }
+  const kworker = f.forwards.find((x) => x.id === 21)
+  if (kworker) {
+    out[21] = new TunnelStory(kworker)
+      .starting(now - 5 * day)
+      .connected(now - 5 * day + 1_200)
+      .stopped(now - 4 * day, "switched off from the dashboard")
+  }
+  return out
 }
 
 export function withTunnelLogs(f: Fixture, stories: Record<number, TunnelStory>): Fixture {
@@ -463,7 +656,9 @@ const fixture: FixtureFn = (now) => {
       signedOut: ["sandbox-admin"],
       // prod-readonly's role (ReadOnly) may not start SSM sessions.
       notAllowed: ["prod-readonly"],
+      clusters: clusterList(now),
     },
+    kube: kubeconfig(now),
     forwards: [
       {
         id: 1,
@@ -494,6 +689,7 @@ const fixture: FixtureFn = (now) => {
         state: "off",
         retries: 0,
       },
+      ...kubeForwards(now),
     ],
     knownHosts: {
       "web-prod": [

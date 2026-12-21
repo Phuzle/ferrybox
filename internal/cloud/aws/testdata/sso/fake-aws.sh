@@ -20,6 +20,7 @@
 # calls running at its end. $FAKE_STS "hang" starts a child, writes both
 # pids to $FAKE_STATE/pids, says something on stderr and never answers.
 echo "$*" >> "$FAKE_LOG"
+op=$2
 
 profile_of() {
 	while [ $# -gt 0 ]; do
@@ -146,6 +147,46 @@ case "$1 $2" in
 		case "$3 $4" in "--filters Name=instance-id,Values=i-"*) ;; *) echo "bad filters: $*" >&2; exit 2 ;; esac
 	fi
 	cat "$FAKE_DIR/../rds/$2.json"
+	;;
+"eks list-clusters" | "eks describe-cluster" | "eks update-kubeconfig")
+	# T-43: answers from testdata/eks; $FAKE_EKS (a file) says "expired"
+	# to answer as aws does with no sign-in. update-kubeconfig writes a
+	# JSON kubeconfig (kubectl reads JSON too) with the one context into
+	# --kubeconfig, and says so as aws does.
+	mode=ok
+	[ -n "$FAKE_EKS" ] && [ -f "$FAKE_EKS" ] && mode=$(cat "$FAKE_EKS")
+	case " $* " in *" --profile "*) ;; *) echo "no --profile: $*" >&2; exit 2 ;; esac
+	if [ "$mode" = expired ]; then
+		echo "Error when retrieving token from sso: Token has expired and refresh failed" >&2
+		exit 255
+	fi
+	name= file= alias= region= profile=$(profile_of "$@")
+	shift 2
+	while [ $# -gt 0 ]; do
+		case "$1" in
+		--name) name=$2; shift ;;
+		--kubeconfig) file=$2; shift ;;
+		--alias) alias=$2; shift ;;
+		--region) region=$2; shift ;;
+		esac
+		shift
+	done
+	case "$op" in
+	list-clusters) cat "$FAKE_DIR/../eks/list-clusters.json" ;;
+	describe-cluster)
+		[ -f "$FAKE_DIR/../eks/cluster-$name.json" ] || { echo "An error occurred (ResourceNotFoundException) when calling the DescribeCluster operation: No cluster found for name: $name." >&2; exit 254; }
+		cat "$FAKE_DIR/../eks/cluster-$name.json"
+		;;
+	update-kubeconfig)
+		[ -n "$file" ] && [ -n "$region" ] || { echo "update-kubeconfig needs --kubeconfig and --region: $*" >&2; exit 2; }
+		arn="arn:aws:eks:$region:111111111111:cluster/$name"
+		ctx=${alias:-$arn}
+		mkdir -p "$(dirname "$file")"
+		printf '{"kind":"Config","apiVersion":"v1","clusters":[{"name":"%s","cluster":{"server":"https://%s.example.eks.amazonaws.com"}}],"users":[{"name":"%s","user":{"exec":{"command":"aws","args":["--region","%s","eks","get-token","--cluster-name","%s","--output","json","--profile","%s"]}}}],"contexts":[{"name":"%s","context":{"cluster":"%s","user":"%s"}}],"current-context":"%s"}\n' \
+			"$arn" "$name" "$arn" "$region" "$name" "$profile" "$ctx" "$arn" "$arn" "$ctx" > "$file"
+		echo "Added new context $ctx to $file"
+		;;
+	esac
 	;;
 "rds generate-db-auth-token")
 	shift 2

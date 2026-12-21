@@ -37,6 +37,11 @@ export type AWSProfileConfig = {
   settings?: AWSSetting[]
   // "<file>:<line>" of its sections.
   files: string[]
+  // Where its static keys are (T-44): "plaintext" in keys_file, or
+  // "ferrybox" (the Keychain, read through its credential_process in
+  // keys_file). Absent when it has none.
+  keys?: "plaintext" | "ferrybox"
+  keys_file?: string
 }
 
 export type AWSProfiles = { profiles: AWSProfileConfig[]; warnings: string[] }

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/daemon"
+	"github.com/Phuzle/ferrybox/internal/keys/store"
 )
 
 // DefaultPollInterval is how often the Watcher looks for edits.
@@ -34,6 +35,12 @@ type Watcher struct {
 	// OnProfilesRemoved, if set, hears which profiles a delete removed
 	// (the database cache forgets them).
 	OnProfilesRemoved func(profiles []string)
+	// Secrets opens the secret store that static keys move into (T-44);
+	// nil means keys.OpenStore on the daemon's workspace.
+	Secrets func() (store.Store, error)
+	// Self is the ferrybox a credential_process line runs; nil means
+	// StableSelf.
+	Self func() (string, error)
 
 	mu      sync.Mutex
 	cfg     *Config
@@ -44,6 +51,7 @@ type Watcher struct {
 	log      *slog.Logger    // aws's failures; set by Start
 	ctx      context.Context // ends when the service stops
 	tempDir  string          // CLI.TempDir: <workspace>/tmp; set by Start
+	wsDir    string          // the daemon's workspace; set by Start
 
 	editMu sync.Mutex // one API edit at a time
 	loadMu sync.Mutex // one read of the files at a time, stored in order
@@ -82,6 +90,7 @@ func (w *Watcher) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 	w.mu.Lock()
 	w.log = log
 	w.tempDir = tmp
+	w.wsDir = h.Workspace().Dir
 	w.mu.Unlock()
 	w.load(log)
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))

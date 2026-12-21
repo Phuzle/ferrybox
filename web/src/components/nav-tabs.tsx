@@ -61,7 +61,8 @@ export function NavTabs({
         className="inline-flex h-9 w-fit min-w-max items-center justify-center rounded-lg bg-muted p-[3px] text-muted-foreground"
       >
         {tabs.map((t) => {
-          const active = isActivePath(t.href, path)
+          // A tab's href may keep a filter (?profile=): its path decides.
+          const active = isActivePath(t.href.split("?")[0], path)
           const Icon = t.icon
           return (
             <Link

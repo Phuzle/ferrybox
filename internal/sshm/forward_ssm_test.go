@@ -502,7 +502,7 @@ func TestSSMBindAndLines(t *testing.T) {
 		}
 	}
 	var auth int
-	ssm := &stderrLines{onAuth: func() { auth++ }, ssm: true}
+	ssm := &stderrLines{onAuth: func() { auth++ }, via: ViaSSM}
 	ssm.Write([]byte("Starting session with SessionId: x-1\nPort 15432 opened for sessionId x-1.\nWaiting for connections...\nConnection accepted for session [x-1]\nPort 15432 is in use\n"))
 	if auth != 1 || !slices.Equal(ssm.lines(), []string{"Port 15432 is in use"}) {
 		t.Errorf("ssm lines: auth %d, tail %q", auth, ssm.lines())
@@ -549,7 +549,7 @@ func TestForwardLink(t *testing.T) {
 	for f, want := range map[Forward]string{
 		{Via: ViaSSM, Host: "dev", TargetHost: "orders.abc.eu-west-1.rds.amazonaws.com"}: "/aws/databases/orders?profile=dev",
 		{Via: ViaSSM, Host: "my dev", TargetHost: ""}:                                    "/aws/databases?profile=my+dev",
-		{Host: "vps", TargetHost: "localhost"}:                                           "/ssh/forwards",
+		{ID: 7, Host: "vps", TargetHost: "localhost"}:                                    "/tunnels/7",
 	} {
 		if got := forwardLink(f); got != want {
 			t.Errorf("forwardLink(%+v) = %q, want %q", f, got, want)

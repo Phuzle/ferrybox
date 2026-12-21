@@ -7,6 +7,7 @@ import {
   CopyIcon,
   DatabaseIcon,
   KeyRoundIcon,
+  LinkIcon,
   LogInIcon,
   RefreshCwIcon,
   SearchIcon,
@@ -97,6 +98,7 @@ import {
   awsDB,
   awsDBKeys,
   databasePath,
+  forwardNoun,
   readOnlyRole,
   rememberedTunnelProfile,
   rememberTunnelProfile,
@@ -110,6 +112,7 @@ import {
   type ForwardState,
   type RemoveForwardConfirm,
 } from "@/lib/aws-databases"
+import { connectInfo, tokenCommand } from "@/lib/db-connect"
 import { plural, sentence } from "@/lib/format"
 import { queryCache } from "@/lib/query"
 import { Link, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
@@ -145,8 +148,7 @@ export const cli = {
     ]
       .filter(Boolean)
       .join(" "),
-  token: (profile: string, db: string) =>
-    `fbx aws db token -copy ${profile} ${db}`,
+  token: tokenCommand,
 }
 
 export function dbHealth(status: string): HealthState {
@@ -194,6 +196,14 @@ export const forwardHealth: Record<ForwardState, HealthState> = {
   "not-running": "unknown",
 }
 
+// forwardStateLabel is a forward's state in words: a kubectl
+// port-forward's missing program is kubectl, not the plugin.
+export function forwardStateLabel(f: Pick<Forward, "state" | "via" | "needsTool">): string {
+  if (f.state === "needs-tool" && f.via === "kubectl")
+    return `${f.needsTool || "kubectl"} not installed`
+  return forwardLabel[f.state] ?? f.state
+}
+
 // TunnelBadge is a tunnel's state in plain sight (not in a tooltip).
 export function TunnelBadge({ f }: { f: Forward }) {
   const health = forwardHealth[f.state] ?? "unknown"
@@ -203,7 +213,7 @@ export function TunnelBadge({ f }: { f: Forward }) {
       className="gap-1.5"
     >
       <HealthDot state={health} />
-      {forwardLabel[f.state] ?? f.state}
+      {forwardStateLabel(f)}
       {f.retries > 0 && (f.state === "retrying" || f.state === "port-in-use")
         ? ` (${f.retries})`
         : ""}
@@ -292,11 +302,14 @@ export function CopyButton({
   text,
   label,
   what,
+  icon,
 }: {
   text: string
   label: string
   // what is copied, for the toast ("the endpoint")
   what: string
+  // icon instead of the copy icon (until copied)
+  icon?: React.ReactNode
 }) {
   const [copied, setCopied] = React.useState(false)
   return (
@@ -313,7 +326,7 @@ export function CopyButton({
             window.setTimeout(() => setCopied(false), 1500)
           }}
         >
-          {copied ? <CheckIcon /> : <CopyIcon />}
+          {copied ? <CheckIcon /> : (icon ?? <CopyIcon />)}
         </Button>
       </TooltipTrigger>
       <TooltipContent>{label}</TooltipContent>
@@ -342,8 +355,9 @@ export function NeedsToolAlert({
       <AlertTitle>{t.tool} is not installed</AlertTitle>
       <AlertDescription>
         <p>
-          Tunnels through AWS Session Manager need it. ferrybox does not run aws
-          or retry until it is there. Install it, then press Try again:
+          {f.via === "kubectl"
+            ? "Port-forwards run kubectl. ferrybox does not start this one or retry until it is there. Install it, then press Try again:"
+            : "Tunnels through AWS Session Manager need it. ferrybox does not run aws or retry until it is there. Install it, then press Try again:"}
         </p>
         <div className="mt-1 flex items-center gap-1">
           <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
@@ -386,20 +400,7 @@ export type Load = { data?: AWSDatabases; error?: unknown; loading: boolean }
 // and the saved forwards. Cached answers show at once; the daemon caches
 // the list for a minute, so it is asked again at that pace.
 export function useAWSDatabases() {
-  const status = useQuery<AWSStatus>(awsDBKeys.status, { pollMs: 15_000 })
-  const forwards = useQuery<{ forwards: Forward[] }>(awsDBKeys.forwards, {
-    pollMs: 5_000,
-  })
-  const profiles = React.useMemo(
-    () => status.data?.profiles ?? [],
-    [status.data]
-  )
-  const chosen = useSearchParam("profile")
-  const profileName =
-    chosen && profiles.some((p) => p.profile === chosen)
-      ? chosen
-      : pickDefault(profiles)
-  const profile = profiles.find((p) => p.profile === profileName)
+  const { status, forwards, profiles, profileName, profile } = useAWSProfile()
   const list = useQuery<AWSDatabases>(
     profileName ? awsDBKeys.list(profileName) : null,
     {
@@ -414,8 +415,29 @@ export function useAWSDatabases() {
     error: list.error,
     loading: list.loading || list.fetching,
   }
-  useTunnelToasts(forwards.data?.forwards)
   return { status, forwards, profiles, profileName, profile, dbs }
+}
+
+// useAWSProfile is the part of useAWSDatabases the Clusters screens share:
+// the AWS profiles, the one in the address (?profile=, else the default),
+// and the saved forwards, with the toasts of tunnels the user started.
+export function useAWSProfile() {
+  const status = useQuery<AWSStatus>(awsDBKeys.status, { pollMs: 15_000 })
+  const forwards = useQuery<{ forwards: Forward[] }>(awsDBKeys.forwards, {
+    pollMs: 5_000,
+  })
+  const profiles = React.useMemo(
+    () => status.data?.profiles ?? [],
+    [status.data]
+  )
+  const chosen = useSearchParam("profile")
+  const profileName =
+    chosen && profiles.some((p) => p.profile === chosen)
+      ? chosen
+      : pickDefault(profiles)
+  const profile = profiles.find((p) => p.profile === profileName)
+  useTunnelToasts(forwards.data?.forwards)
+  return { status, forwards, profiles, profileName, profile }
 }
 
 // askAWSAgain refreshes a profile's list (skipping the daemon's cache) and
@@ -623,7 +645,7 @@ export function AWSDatabasesPage() {
   )
 }
 
-function ProfilePicker({
+export function ProfilePicker({
   profiles,
   value,
   onChange,
@@ -668,11 +690,14 @@ export function SignedOut({
   profile,
   session,
   detail,
+  what = "databases",
   onSignIn,
 }: {
   profile: string
   session?: string
   detail?: string
+  // what the profile lists ("databases", "clusters")
+  what?: string
   onSignIn: (session: string) => void
 }) {
   return (
@@ -684,7 +709,7 @@ export function SignedOut({
         <EmptyTitle>The AWS sign-in for {profile} has ended</EmptyTitle>
         <EmptyDescription>
           {session
-            ? `Sign in to ${session} again to list its databases and to start its tunnels.`
+            ? `Sign in to ${session} again to list its ${what} and to start its ${what === "databases" ? "tunnels" : "port-forwards"}.`
             : "This profile is not an SSO profile: renew its credentials, then ask AWS again."}
           {detail && <span className="mt-1 block text-xs">{detail}</span>}
         </EmptyDescription>
@@ -868,6 +893,7 @@ function DatabaseRow({
           f={forward}
           href={href}
           listing={profile}
+          connectURL={connectInfo(d, forward.bindPort)?.url}
           onSignIn={onSignIn}
           onRunAs={() => onRunAs(forward)}
         />
@@ -1040,14 +1066,17 @@ export function useTunnelControls(f: Forward, onRemoved?: () => void) {
   const [busy, setBusy] = React.useState(false)
   const [confirm, setConfirm] = React.useState<RemoveForwardConfirm>()
   const local = `localhost:${f.bindPort}`
+  // "Tunnel on localhost:15432", "Port-forward on localhost:8080"
+  const noun = forwardNoun(f)
+  const Noun = noun[0].toUpperCase() + noun.slice(1)
   // askRemove gets the daemon's confirm token; the dialog sends it back.
   // (An older daemon removes it at once.)
   const askRemove = async () => {
     setBusy(true)
     const r = await runAction(() => awsDB.removeForward(f.id), {
       // Only an older daemon removes it at once; otherwise a confirm opens.
-      success: (r) => ("done" in r ? `Tunnel on ${local} removed` : undefined),
-      error: "Could not remove the tunnel",
+      success: (r) => ("done" in r ? `${Noun} on ${local} removed` : undefined),
+      error: `Could not remove the ${noun}`,
       invalidate: awsDBKeys.forwards,
     })
     setBusy(false)
@@ -1056,8 +1085,8 @@ export function useTunnelControls(f: Forward, onRemoved?: () => void) {
   }
   const remove = async (token: string) => {
     const r = await runAction(() => awsDB.confirmRemoveForward(f.id, token), {
-      success: `Tunnel on ${local} removed`,
-      error: "Could not remove the tunnel",
+      success: `${Noun} on ${local} removed`,
+      error: `Could not remove the ${noun}`,
       invalidate: awsDBKeys.forwards,
     })
     tunnelWatch.forget(f.id)
@@ -1068,11 +1097,11 @@ export function useTunnelControls(f: Forward, onRemoved?: () => void) {
     const r = await runAction(() => awsDB.switchForward(f.id, on), {
       success: on
         ? {
-            title: `Switching the tunnel on ${local} on`,
+            title: `Switching the ${noun} on ${local} on`,
             description: "It says here when it is connected.",
           }
-        : `Tunnel on ${local} switched off`,
-      error: `Could not switch the tunnel ${on ? "on" : "off"}`,
+        : `${Noun} on ${local} switched off`,
+      error: `Could not switch the ${noun} ${on ? "on" : "off"}`,
       invalidate: [awsDBKeys.forwards, awsDBKeys.history(f.id)],
     })
     if (r.ok && on) expectTunnel(f)
@@ -1094,6 +1123,7 @@ export function TunnelCell({
   f,
   href,
   listing,
+  connectURL,
   onSignIn,
   onRunAs,
 }: {
@@ -1101,6 +1131,9 @@ export function TunnelCell({
   // href is the database's page, where the full reason and the log are.
   href: string
   listing: string
+  // connectURL is the database's connection URL through this tunnel
+  // (T-79), copied from here; the page has the rest (Docker, commands).
+  connectURL?: string
   onSignIn: () => void
   onRunAs: () => void
 }) {
@@ -1132,6 +1165,14 @@ export function TunnelCell({
             label="Copy the local address"
             what="the local address"
           />
+          {connectURL && (
+            <CopyButton
+              text={connectURL}
+              label="Copy the connection URL"
+              what="the connection URL"
+              icon={<LinkIcon />}
+            />
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
           <TunnelBadge f={f} />
@@ -1250,6 +1291,7 @@ function RemoveTunnelDialog({
 }) {
   const [busy, setBusy] = React.useState(false)
   const f = confirm?.forward
+  const kubectl = f?.via === "kubectl"
   return (
     <AlertDialog
       open={!!confirm}
@@ -1257,13 +1299,27 @@ function RemoveTunnelDialog({
     >
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Remove the tunnel on {local}?</AlertDialogTitle>
+          <AlertDialogTitle>
+            Remove the {kubectl ? "port-forward" : "tunnel"} on {local}?
+          </AlertDialogTitle>
           <AlertDialogDescription>
-            ferrybox stops it and forgets it: clients of {local} lose their
-            connection to {f?.targetHost ?? "the database"}
-            {f?.targetPort ? `:${f.targetPort}` : ""}
-            {f?.instance ? ` through ${f.instance}` : ""}. You can open a new
-            one from this row.
+            {kubectl ? (
+              <>
+                ferrybox stops it and forgets it: clients of {local} lose their
+                connection to {f.resource ?? "the cluster"}
+                {f.targetPort ? `:${f.targetPort}` : ""}
+                {f.namespace ? ` in ${f.namespace}` : ""}. You can open a new
+                one from the cluster's page.
+              </>
+            ) : (
+              <>
+                ferrybox stops it and forgets it: clients of {local} lose their
+                connection to {f?.targetHost ?? "the database"}
+                {f?.targetPort ? `:${f.targetPort}` : ""}
+                {f?.instance ? ` through ${f.instance}` : ""}. You can open a new
+                one from this row.
+              </>
+            )}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

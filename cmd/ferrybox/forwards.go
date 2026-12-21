@@ -197,7 +197,11 @@ func forwardsList(args []string, stdout, stderr io.Writer) int {
 				fmt.Fprintf(stdout, "\nwarning: forward %d: %s\n", f.ID, f.Warning)
 			}
 			if f.State == sshm.StateNeedsAWSSignIn {
-				fmt.Fprintf(stdout, "\nForward %d needs an AWS sign-in for profile %s (aws sso login --profile %s).\n", f.ID, f.Host, f.Host)
+				profile := f.Host
+				if f.Via == sshm.ViaKubectl {
+					profile = f.AWSProfile
+				}
+				fmt.Fprintf(stdout, "\nForward %d needs an AWS sign-in for profile %s (aws sso login --profile %s).\n", f.ID, dash(profile), dash(profile))
 			}
 			if f.State == sshm.StateNotAllowed {
 				fmt.Fprintf(stdout, "\nForward %d is not allowed by AWS. %s\n", f.ID, f.LastError)
@@ -237,10 +241,32 @@ func forwardsAdd(args []string, stdout, stderr io.Writer) int {
 	off := fs.Bool("off", false, "save it switched off")
 	public := fs.Bool("public", false, "allow a bind address other machines can reach (0.0.0.0, *, a LAN address)")
 	ssm := fs.String("ssm", "", "run it through AWS Session Manager via this `instance` (i-…); <host> is then the AWS profile, -L only")
+	kubeCtx := fs.String("kube", "", "run it as kubectl port-forward in this kubeconfig `context`: add -kube <context> [-n ns] svc/<name>|pod/<name> LOCAL:REMOTE")
+	namespace := fs.String("n", "", "the `namespace` of a -kube forward (default: the context's)")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: "+prog+" forwards add <host> -L|-R|-D <spec> [-off] [-public]")
 		fmt.Fprintln(stderr, "       "+prog+" forwards add <aws-profile> -ssm i-… -L <spec> [-off]")
+		fmt.Fprintln(stderr, "       "+prog+" forwards add -kube <context> [-n namespace] svc/<name>|pod/<name> LOCAL:REMOTE [-off]")
 		fs.PrintDefaults()
+	}
+	if kubeArg(args) {
+		pos, code, ok := parseAnyOrder(fs, args)
+		if !ok {
+			return code
+		}
+		if len(pos) != 2 || *kubeCtx == "" || *l != "" || *r != "" || *d != "" || *ssm != "" || *public {
+			fs.Usage()
+			return exitUsage
+		}
+		req := sshm.AddForwardRequest{Via: sshm.ViaKubectl, Host: *kubeCtx, Kind: "L", Namespace: *namespace, Resource: pos[0], Spec: pos[1], Off: *off}
+		if _, err := req.Parse(); err != nil {
+			fmt.Fprintf(stderr, prog+" forwards add: %v\n", err)
+			return exitUsage
+		}
+		return withForwards(stderr, "add", func(ctx context.Context, fc *forwardsClient) error {
+			_, err := saveForward(ctx, fc, req, stdout, stderr)
+			return err
+		})
 	}
 	// The host may come before or after the flags.
 	var host string
@@ -252,7 +278,7 @@ func forwardsAdd(args []string, stdout, stderr io.Writer) int {
 	}
 	if host == "" && fs.NArg() == 1 {
 		host = fs.Arg(0)
-	} else if fs.NArg() > 0 {
+	} else if fs.NArg() > 0 || *namespace != "" {
 		fs.Usage()
 		return exitUsage
 	}
@@ -276,6 +302,20 @@ func forwardsAdd(args []string, stdout, stderr io.Writer) int {
 		_, err := saveForward(ctx, fc, req, stdout, stderr)
 		return err
 	})
+}
+
+// kubeArg reports whether args ask for a kubectl forward (-kube).
+func kubeArg(args []string) bool {
+	for _, a := range args {
+		if a == "--" {
+			return false
+		}
+		a = strings.TrimPrefix(a, "-")
+		if a == "-kube" || a == "kube" || strings.HasPrefix(a, "kube=") || strings.HasPrefix(a, "-kube=") {
+			return true
+		}
+	}
+	return false
 }
 
 // saveForward saves req through the daemon (or, when it is not running,

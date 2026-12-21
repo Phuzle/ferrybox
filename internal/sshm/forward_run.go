@@ -60,6 +60,11 @@ type ForwardStatus struct {
 	// AWS config (its SSO session was deleted). It cannot be switched on
 	// until it is given another profile.
 	ProfileMissing bool `json:"profileMissing,omitempty"`
+	// AWSProfile and KubeCluster are, for a kubectl forward, the AWS
+	// profile its context gets credentials from and the EKS cluster it
+	// reaches, when the context says (KubeContext).
+	AWSProfile  string `json:"awsProfile,omitempty"`
+	KubeCluster string `json:"kubeCluster,omitempty"`
 }
 
 // Forwards is the daemon service that runs every enabled saved forward as a
@@ -109,6 +114,15 @@ type Forwards struct {
 	// AWSProfileExists, if set, says whether an AWS profile is in the AWS
 	// config (ForwardStatus.ProfileMissing).
 	AWSProfileExists func(profile string) bool
+	// Kubectl returns kubectl's path for kubectl forwards, looked up at
+	// each start; "" means it is not installed (StateNeedsTool). nil means
+	// "kubectl" on PATH. KubeEnv, if set, is its environment (aws must be
+	// on its PATH for EKS contexts).
+	Kubectl func() string
+	KubeEnv func() []string
+	// KubeContext, if set, says what a kubeconfig context gets from AWS
+	// (ForwardStatus.AWSProfile, needs-aws-sign-in, the alert's page).
+	KubeContext func(name string) (KubeInfo, bool)
 	// Askpass, when set, sends ssh's questions (a password, a new host key)
 	// to the user instead of failing them: ssh runs without BatchMode and
 	// with Askpass.Env.
@@ -316,6 +330,12 @@ func (s *Forwards) Status(ctx context.Context) ([]ForwardStatus, error) {
 	if s.AWSProfileExists != nil {
 		for i := range out {
 			out[i].ProfileMissing = out[i].Via == ViaSSM && !s.AWSProfileExists(out[i].Host)
+		}
+	}
+	for i := range out {
+		if out[i].Via == ViaKubectl {
+			info := s.kubeInfo(out[i].Forward)
+			out[i].AWSProfile, out[i].KubeCluster = info.Profile, info.Cluster
 		}
 	}
 	return out, nil
@@ -558,7 +578,7 @@ func (r *runner) post(ctx context.Context, s *Forwards, log *slog.Logger, kind n
 	if !send {
 		return
 	}
-	e := notify.Event{Kind: kind, Key: "forward:" + strconv.FormatInt(r.f.ID, 10), Link: forwardLink(r.f)}
+	e := notify.Event{Kind: kind, Key: "forward:" + strconv.FormatInt(r.f.ID, 10), Link: r.link()}
 	if kind == notify.ForwardDropped {
 		e.Severity, e.Title = notify.Warning, "ferrybox: forward to "+r.f.Host+" dropped"
 		e.Body = r.f.String() + ": " + err.Error() + ". ferrybox keeps trying."
@@ -574,11 +594,14 @@ func (r *runner) post(ctx context.Context, s *Forwards, log *slog.Logger, kind n
 // forwardLink is the dashboard page of f's alerts. An SSM tunnel's is the
 // page of the database it goes to (the first label of its target, the
 // database's endpoint), with its profile, as tunnelHref in
-// web/src/lib/links.ts; an ssh forward's is /ssh/forwards, which the
-// dashboard does not have yet (notify.Page sends it to the databases page).
+// web/src/lib/links.ts; any other forward's is its own page,
+// /tunnels/<id> (forwardHref there).
 func forwardLink(f Forward) string {
-	if f.Via != ViaSSM {
-		return "/ssh/forwards"
+	if f.Via != ViaSSM && f.Via != ViaKubectl {
+		return "/tunnels/" + strconv.FormatInt(f.ID, 10)
+	}
+	if f.Via == ViaKubectl {
+		return "/aws/clusters" // runner.link knows the cluster
 	}
 	q := url.Values{"profile": {f.Host}}.Encode()
 	id, _, _ := strings.Cut(f.TargetHost, ".")
@@ -586,6 +609,16 @@ func forwardLink(f Forward) string {
 		return "/aws/databases?" + q
 	}
 	return "/aws/databases/" + url.PathEscape(id) + "?" + q
+}
+
+// link is the dashboard page of r's alerts: forwardLink, or for a kubectl
+// forward its EKS cluster's page as its context said at the last start.
+func (r *runner) link() string {
+	if r.f.Via == ViaKubectl {
+		st := r.status()
+		return kubeLink(KubeInfo{Profile: st.AWSProfile, Cluster: st.KubeCluster})
+	}
+	return forwardLink(r.f)
 }
 
 // refused records that AWS refused the forward (StateNotAllowed), posts
@@ -608,9 +641,13 @@ func (r *runner) needsTool(ctx context.Context, s *Forwards, log *slog.Logger, e
 	errors.As(err, &nt)
 	r.set(func(st *ForwardStatus) { st.NeedsTool, st.Install = nt.Tool, nt.Install })
 	log.Warn("a program the forward needs is not installed; not retrying it until it is switched on again", "tool", nt.Tool)
+	what := "Tunnels through AWS Session Manager need it."
+	if r.f.Via == ViaKubectl {
+		what = "kubectl port-forwards need it."
+	}
 	r.halt(ctx, s, log, StateNeedsTool, err, notify.Event{Key: "tool:" + nt.Tool,
 		Title: "ferrybox: " + nt.Tool + " is not installed",
-		Body:  "Tunnels through AWS Session Manager need it. Install it with: " + nt.Install + ", then press Try again on the tunnel."})
+		Body:  what + " Install it with: " + nt.Install + ", then press Try again on the tunnel."})
 }
 
 // halt puts the forward in state (not retried), posts e as an error
@@ -623,7 +660,7 @@ func (r *runner) halt(ctx context.Context, s *Forwards, log *slog.Logger, state 
 		st.LastError, st.LastErrorAt = err.Error(), now.UTC().Format(time.RFC3339)
 	})
 	if s.Notify != nil {
-		e.Kind, e.Severity, e.Link = notify.ForwardDropped, notify.Error, forwardLink(r.f)
+		e.Kind, e.Severity, e.Link = notify.ForwardDropped, notify.Error, r.link()
 		if perr := s.Notify.Post(context.WithoutCancel(ctx), e); perr != nil {
 			log.Warn("notification failed", "err", perr)
 		}
@@ -700,6 +737,11 @@ func (r *runner) loop(parent context.Context, s *Forwards) {
 	start := HistoryEntry{Event: HistStarting, LocalPort: r.f.BindPort}
 	if r.f.Via == ViaSSM {
 		start.Profile = r.f.Host
+	}
+	if r.f.Via == ViaKubectl {
+		info := s.kubeInfo(r.f)
+		start.Profile = info.Profile
+		r.set(func(st *ForwardStatus) { st.AWSProfile, st.KubeCluster = info.Profile, info.Cluster })
 	}
 	s.note(r, start, "Starting "+r.describe())
 	defer func() { r.stopped(s) }()
@@ -845,7 +887,7 @@ func (s *Forwards) sshArgsFor(f Forward, fork bool) []string {
 type stderrLines struct {
 	onAuth  func()
 	onLine  func(stream, line string) // nil: lines are not logged
-	ssm     bool                      // aws ssm and session-manager-plugin, not ssh
+	via     string                    // Forward.Via: ssh (""), aws ssm and session-manager-plugin, or kubectl
 	mu      sync.Mutex
 	part    []byte // stderr's unfinished line
 	outPart []byte // stdout's
@@ -882,11 +924,14 @@ func (w *stderrLines) write(part *[]byte, stream string, p []byte) (int, error) 
 			logged = append(logged, l)
 		}
 		switch {
-		case !w.ssm && strings.HasPrefix(l, "Authenticated to "):
+		case w.via == "" && strings.HasPrefix(l, "Authenticated to "):
 			auth = true
-		case w.ssm && strings.HasPrefix(l, "Waiting for connections"):
+		case w.via == ViaSSM && strings.HasPrefix(l, "Waiting for connections"):
 			auth = true // session-manager-plugin has the port open
-		case w.ssm && ssmChatter(l):
+		case w.via == ViaSSM && ssmChatter(l):
+		case w.via == ViaKubectl && strings.HasPrefix(l, "Forwarding from "):
+			auth = true // kubectl has the port open
+		case w.via == ViaKubectl && kubectlChatter(l):
 		case l == "" || strings.HasPrefix(l, "debug") || strings.HasPrefix(l, "Authenticated using"):
 		default:
 			w.tail = append(w.tail, l)
@@ -996,11 +1041,11 @@ func (r *runner) runOnce(ctx context.Context, s *Forwards, log *slog.Logger) (co
 		s.note(r, HistoryEntry{Event: HistConnected, LocalPort: r.f.BindPort}, "Connected: listening on "+r.local())
 		r.post(ctx, s, log, notify.ForwardBack, nil)
 	}
-	out := &stderrLines{onAuth: markConnected, ssm: r.f.Via == ViaSSM, onLine: func(stream, l string) { s.logLine(r, stream, l) }}
+	out := &stderrLines{onAuth: markConnected, via: r.f.Via, onLine: func(stream, l string) { s.logLine(r, stream, l) }}
 	cmd := s.command(r.f, fork)
 	cmd.Stderr = out
-	if r.f.Via == ViaSSM {
-		cmd.Stdout = out.stdout() // session-manager-plugin reports on stdout
+	if r.f.Via != "" {
+		cmd.Stdout = out.stdout() // session-manager-plugin and kubectl report on stdout
 	}
 	// A ProxyCommand that outlives ssh keeps stderr open; do not wait on it.
 	cmd.WaitDelay = 2 * time.Second
@@ -1040,8 +1085,11 @@ func (r *runner) runOnce(ctx context.Context, s *Forwards, log *slog.Logger) (co
 			werr = fmt.Errorf("%w: %s", werr, strings.Join(tail, "; "))
 		} else if werr == nil {
 			what := "ssh exited"
-			if r.f.Via == ViaSSM {
+			switch r.f.Via {
+			case ViaSSM:
 				what = "aws ssm exited"
+			case ViaKubectl:
+				what = "kubectl port-forward exited"
 			}
 			werr = errors.New(what)
 			if len(tail) > 0 {
@@ -1132,8 +1180,11 @@ func (r *runner) runOnce(ctx context.Context, s *Forwards, log *slog.Logger) (co
 		connected = time.Since(connectedAt)
 	}
 	mu.Unlock()
-	if r.f.Via == ViaSSM {
+	switch r.f.Via {
+	case ViaSSM:
 		err = ssmError(r.f, err)
+	case ViaKubectl:
+		err = kubectlError(err)
 	}
 	return connected, kicked, err
 }

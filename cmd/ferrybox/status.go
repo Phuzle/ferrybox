@@ -42,7 +42,7 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 		if svc != nil && svc.Loaded {
 			fmt.Fprintf(stderr, "Its %s service %s is %s; see %s and run: "+prog+" doctor\n", svc.Manager, svc.Name, svc.Summary(), ws.LogPath())
 		} else {
-			fmt.Fprintln(stderr, "Start it with: "+prog+" setup --service-only (background service) or "+prog+" serve (this terminal)")
+			fmt.Fprint(stderr, startHint())
 		}
 		return exitError
 	}
@@ -81,4 +81,20 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "  update     %s\n", line)
 	}
 	return exitOK
+}
+
+// startHint says how to start a daemon that is not running: the setup
+// command that would work for this binary (with --allow-group-writable
+// when only that gets past the binary check, as doctor suggests), or what
+// to fix first when no setup would.
+func startHint() string {
+	setupCmd, check := serviceSetupAdvice()
+	serve := prog + " serve (this terminal)"
+	switch {
+	case check != nil && check.level == "fail":
+		return check.what + "\nFix that, then run: " + prog + " setup --service-only (background service); or start it now with: " + serve + "\n"
+	case check != nil:
+		return check.what + "\nStart it with: " + setupCmd + " (background service, accepting that) or " + serve + "\n"
+	}
+	return "Start it with: " + setupCmd + " (background service) or " + serve + "\n"
 }

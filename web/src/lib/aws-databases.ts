@@ -87,21 +87,33 @@ export type ForwardState =
 // a daemon that does not send Forward.install.
 export const ssmPluginInstall = "brew install --cask session-manager-plugin"
 
+// The command that installs kubectl, for a daemon that does not send it.
+export const kubectlInstall = "brew install kubectl"
+
 // toolInstall is what a needs-tool tunnel lacks and the command that
 // installs it, else undefined.
 export function toolInstall(
   f: Forward
 ): { tool: string; command: string } | undefined {
   if (f.state !== "needs-tool") return undefined
+  const kubectl = f.via === "kubectl"
   return {
-    tool: f.needsTool || "session-manager-plugin",
-    command: f.install || ssmPluginInstall,
+    tool: f.needsTool || (kubectl ? "kubectl" : "session-manager-plugin"),
+    command: f.install || (kubectl ? kubectlInstall : ssmPluginInstall),
   }
+}
+
+// forwardNoun is what the dashboard calls a forward in its toasts and
+// dialogs: a kubectl port-forward, or a tunnel (SSM, ssh).
+export function forwardNoun(f: Pick<Forward, "via">): string {
+  return f.via === "kubectl" ? "port-forward" : "tunnel"
 }
 
 export type Forward = {
   id: number
-  host: string // the AWS profile, for an SSM forward
+  // The AWS profile, for an SSM forward; the kubeconfig context, for a
+  // kubectl port-forward (via "kubectl").
+  host: string
   kind: string
   bindAddr?: string
   bindPort: number
@@ -128,6 +140,15 @@ export type Forward = {
   // ~/.aws/config (its SSO session was deleted). It cannot be switched on
   // until it is given another profile.
   profileMissing?: boolean
+  // A kubectl port-forward (via "kubectl", T-54): the namespace (absent:
+  // the context's default) and "svc/<name>" or "pod/<name>"; bindPort and
+  // targetPort are LOCAL:REMOTE, there is no targetHost.
+  namespace?: string
+  resource?: string
+  // The context's AWS profile and EKS cluster name, when its credentials
+  // come from aws eks get-token (status only: links, sign-in).
+  awsProfile?: string
+  kubeCluster?: string
 }
 
 // The body of POST /v1/forwards/{id}/profile.
@@ -145,7 +166,9 @@ export type LogLine = {
   text: string
 }
 
-export type TunnelLog = { lines: LogLine[]; next: number }
+// enabled: whether the forward is switched on (daemons since T-78); the
+// page goes by the forwards list.
+export type TunnelLog = { lines: LogLine[]; next: number; enabled?: boolean }
 
 // A forward's connection history (sshm.HistoryEntry), newest first.
 export type HistoryEvent =
@@ -186,6 +209,28 @@ export function mergeLog(old: TunnelLog | undefined, more: TunnelLog, keep = log
   const seen = old.lines.length ? old.lines[old.lines.length - 1].id : 0
   const lines = [...old.lines, ...more.lines.filter((l) => l.id > seen)].slice(-keep)
   return { lines, next: Math.max(old.next, more.next) }
+}
+
+// livePollMs is how often a tunnel's log and history are asked for
+// besides the daemon's change events: only while it is switched on. A
+// switched-off tunnel's log stops (T-78): no poll, and nothing to show
+// until it is on again.
+export const livePollMs = 15_000
+export const tunnelPollMs = (enabled: boolean) => (enabled ? livePollMs : undefined)
+
+// logStoppedAt is when a switched-off tunnel's log stopped: its last log
+// line, or its newest "stopped" history entry if that is later; nothing
+// while it is on, or with no log.
+export function logStoppedAt(
+  enabled: boolean,
+  lines: LogLine[],
+  history?: HistoryEntry[]
+): string | undefined {
+  if (enabled || lines.length === 0) return undefined
+  const last = lines[lines.length - 1].at
+  const stopped = history?.find((e) => e.event === "stopped")?.at
+  // An older stop (lines came after it) is not this one.
+  return stopped && new Date(stopped).getTime() > new Date(last).getTime() ? stopped : last
 }
 
 // The answer to POST /v1/forwards.

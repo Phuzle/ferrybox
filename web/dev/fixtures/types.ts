@@ -20,6 +20,7 @@ import type {
   SessionInfo,
   Status,
 } from "../../src/lib/api"
+import type { AWSCluster, KubeContext, KubeHealth } from "../../src/lib/aws-clusters"
 import type { AWSDatabase, AWSInstance, Forward, HistoryEntry, LogLine } from "../../src/lib/aws-databases"
 import type { KnownHost } from "../../src/lib/hosts"
 import type { FoundKey, KeyDetail, KeyJob, Prompt, SecretStore } from "../../src/lib/keys-api"
@@ -31,6 +32,9 @@ import type { FoundKey, KeyDetail, KeyJob, Prompt, SecretStore } from "../../src
 export type MockHistory = {
   entry: AWSHistoryEntry
   undo?: { sso?: AWSSSOSession[]; profiles?: AWSProfile[]; removeSSO?: string[]; removeProfiles?: string[] }
+  // A keys.move or keys.restore: reverting it puts the profile's keys
+  // back where they were (moved: in the Keychain).
+  undoKeys?: { profile: string; moved: boolean }
   diff?: string
   outsideEdit?: boolean
   unavailable?: string
@@ -63,7 +67,12 @@ export type Fixture = {
     // session-manager-plugin is not installed: SSM tunnels end up
     // "needs-tool" without running aws, Try again included.
     noPlugin?: boolean
+    // EKS clusters by profile (GET /v1/aws/clusters; T-43).
+    clusters?: Record<string, AWSCluster[]>
   }
+  // The kubeconfig (GET /v1/kube/contexts; T-43). Absent: kubectl is
+  // installed and the kubeconfig has no contexts.
+  kube?: MockKube
   forwards: Forward[]
   // The changes ferrybox made to ~/.aws/config, newest first (GET
   // /v1/aws/config/history).
@@ -97,6 +106,18 @@ export type Fixture = {
   // Confirm tokens are refused once ("unknown, used or expired: ask
   // again"), as when the target changed after the dialog opened.
   staleConfirm?: boolean
+}
+
+// The mock's kubeconfig. A context whose health is "checking" settles to
+// settle[name] after a couple of GETs, as the daemon's background check;
+// kubectl false: kubectl is not installed (contexts are not listed and
+// kubectl port-forwards end up "needs-tool").
+export type MockKube = {
+  file: string
+  kubectl: boolean
+  install?: string
+  contexts: KubeContext[]
+  settle?: Record<string, KubeHealth>
 }
 
 export type FixtureFn = (now: number) => Fixture
@@ -141,6 +162,7 @@ export function status(now: number): Status {
     version: "0.1.0-mock",
     commit: "mock",
     namespace: "ferrybox",
+    ssh_dir: "~/.ssh/ferrybox",
     pid: 4242,
     started_at: iso(now - 3 * hour),
     uptime_seconds: 3 * 60 * 60,

@@ -1,0 +1,7 @@
+{
+    "clusters": [
+        "search-eks",
+        "orders-eks",
+        "analytics-eks"
+    ]
+}

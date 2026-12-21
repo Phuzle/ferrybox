@@ -1,0 +1,9 @@
+{
+    "cluster": {
+        "name": "analytics-eks",
+        "arn": "arn:aws:eks:eu-west-1:111111111111:cluster/analytics-eks",
+        "createdAt": "2026-12-20T09:00:00+00:00",
+        "version": "1.32",
+        "status": "CREATING"
+    }
+}

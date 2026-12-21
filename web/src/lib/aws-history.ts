@@ -70,6 +70,8 @@ export type AWSHistoryEntry = {
   removed_profiles?: string[]
   signed_out?: string[]
   revert_of?: string
+  // The profile whose keys a keys.move or keys.restore moved.
+  keys_profile?: string
   changes?: AWSSectionChange[]
 }
 
@@ -89,6 +91,8 @@ export type AWSRevertPreview = {
   diff: string
   tunnels: AWSRevertTunnel[]
   cannot_undo: string[]
+  // Other things to know first (a moved key pair's Keychain copy stays).
+  notes?: string[]
   conflicts: AWSConflict[]
   confirm: string
 }
@@ -190,6 +194,8 @@ const actionLabels: Record<string, string> = {
   "sso.edit": "Edited SSO session",
   "sso.delete": "Deleted SSO session",
   "profiles.add": "Added profiles",
+  "keys.move": "Moved keys to the Keychain",
+  "keys.restore": "Put keys back in the file",
   revert: "Revert",
   edit: "Edit",
 }

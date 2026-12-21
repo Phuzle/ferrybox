@@ -73,6 +73,18 @@ var forwardMigrations = []db.Migration{
 			last_at     TEXT NOT NULL DEFAULT ''
 		) STRICT;
 		CREATE INDEX ssh_forward_history_forward ON ssh_forward_history (forward_id, id)`},
+	// kubectl forwards (T-43): via 'kubectl', host the kubeconfig context,
+	// resource svc/<name> or pod/<name> in namespace. via's CHECK cannot
+	// be changed in place, and rebuilding the table would cascade-delete
+	// the logs (foreign keys are on), so via is swapped for a new column
+	// with the wider CHECK, keeping its values and its place last.
+	{Version: 6, Name: "kubectl forwards", SQL: `
+		ALTER TABLE ssh_forwards ADD COLUMN namespace TEXT NOT NULL DEFAULT '';
+		ALTER TABLE ssh_forwards ADD COLUMN resource TEXT NOT NULL DEFAULT '';
+		ALTER TABLE ssh_forwards ADD COLUMN via_new TEXT NOT NULL DEFAULT '' CHECK (via_new IN ('', 'ssm', 'kubectl'));
+		UPDATE ssh_forwards SET via_new = via;
+		ALTER TABLE ssh_forwards DROP COLUMN via;
+		ALTER TABLE ssh_forwards RENAME COLUMN via_new TO via`},
 }
 
 func init() { db.Register(ForwardsDomain, forwardMigrations...) }
@@ -97,11 +109,11 @@ type ForwardStore struct {
 // migrations applied.
 func NewForwardStore(d *sql.DB) *ForwardStore { return &ForwardStore{DB: d, Now: time.Now} }
 
-const forwardCols = `id, host, kind, bind_addr, bind_port, target_host, target_port, public, enabled, created_at, via, instance, region`
+const forwardCols = `id, host, kind, bind_addr, bind_port, target_host, target_port, public, enabled, created_at, via, instance, region, namespace, resource`
 
 func scanForward(sc interface{ Scan(...any) error }) (Forward, error) {
 	var f Forward
-	err := sc.Scan(&f.ID, &f.Host, &f.Kind, &f.BindAddr, &f.BindPort, &f.TargetHost, &f.TargetPort, &f.Public, &f.Enabled, &f.Created, &f.Via, &f.Instance, &f.Region)
+	err := sc.Scan(&f.ID, &f.Host, &f.Kind, &f.BindAddr, &f.BindPort, &f.TargetHost, &f.TargetPort, &f.Public, &f.Enabled, &f.Created, &f.Via, &f.Instance, &f.Region, &f.Namespace, &f.Resource)
 	// Public is whether it is exposed: Add refuses an exposed forward the
 	// user did not mark -public. Migration v2 set the column for forwards
 	// saved before with SQL, which does not judge every address as
@@ -182,8 +194,8 @@ func (s *ForwardStore) Add(ctx context.Context, f Forward) (Forward, error) {
 	} else if o != nil {
 		return f, fmt.Errorf("%s: %w (%d: %s %s)", f, ErrForwardConflict, o.ID, o.Host, o)
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO ssh_forwards (host, kind, bind_addr, bind_port, target_host, target_port, public, enabled, created_at, via, instance, region)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, f.Host, f.Kind, f.BindAddr, f.BindPort, f.TargetHost, f.TargetPort, f.Public, f.Enabled, f.Created, f.Via, f.Instance, f.Region)
+	res, err := tx.ExecContext(ctx, `INSERT INTO ssh_forwards (host, kind, bind_addr, bind_port, target_host, target_port, public, enabled, created_at, via, instance, region, namespace, resource)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, f.Host, f.Kind, f.BindAddr, f.BindPort, f.TargetHost, f.TargetPort, f.Public, f.Enabled, f.Created, f.Via, f.Instance, f.Region, f.Namespace, f.Resource)
 	if err != nil {
 		return f, err
 	}

@@ -160,7 +160,7 @@ func TestForwardLogStore(t *testing.T) {
 func TestStderrLinesLog(t *testing.T) {
 	var mu sync.Mutex
 	var got []string
-	w := &stderrLines{ssm: true, onAuth: func() {}, onLine: func(stream, l string) {
+	w := &stderrLines{via: ViaSSM, onAuth: func() {}, onLine: func(stream, l string) {
 		mu.Lock()
 		got = append(got, stream+": "+l)
 		mu.Unlock()

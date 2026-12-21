@@ -66,6 +66,8 @@ import { useQuery } from "@/lib/use-query"
 import { HomePage, visible } from "@/pages/home"
 import { HostPage } from "@/pages/host"
 import { HostsPage } from "@/pages/hosts"
+import { SSHForwardPage } from "@/pages/ssh-forward"
+import { SSHForwardsPage } from "@/pages/ssh-forwards"
 import { KeysPage } from "@/pages/keys"
 import { KeyPage } from "@/pages/key"
 import { LoginPage } from "@/pages/login"
@@ -75,6 +77,8 @@ import { SettingsPage } from "@/pages/settings"
 import { openUpdates } from "@/pages/settings-updates"
 import { AWSDatabasesPage } from "@/pages/aws-databases"
 import { AWSDatabasePage } from "@/pages/aws-database"
+import { ClustersPage } from "@/pages/aws-clusters"
+import { AWSClusterPage } from "@/pages/aws-cluster"
 import { AWSSSOPage } from "@/pages/aws-sso"
 import { AWSHistoryPage } from "@/pages/aws-history"
 import { AWSSSOSessionPage } from "@/pages/aws-sso-session"
@@ -328,8 +332,12 @@ function Dashboard({
         <div className="flex flex-1 flex-col gap-4 p-4 pt-0 md:px-8">
           {route?.detail?.pattern === "/aws/databases/:id" ? (
             <AWSDatabasePage key={route.params.id} id={route.params.id} />
+          ) : route?.detail?.pattern === "/aws/clusters/:name" ? (
+            <AWSClusterPage key={route.params.name} name={route.params.name} />
           ) : route?.detail?.pattern === "/ssh/hosts/:name" ? (
             <HostPage key={route.params.name} name={route.params.name} />
+          ) : route?.detail?.pattern === "/tunnels/:id" ? (
+            <SSHForwardPage key={route.params.id} id={route.params.id} />
           ) : route?.detail?.pattern === "/aws/sso/:name" ? (
             <AWSSSOSessionPage key={route.params.name} name={route.params.name} />
           ) : route?.detail?.pattern === "/aws/sessions/:profile" ? (
@@ -355,6 +363,8 @@ function Dashboard({
             />
           ) : page.path === "/ssh/hosts" ? (
             <HostsPage />
+          ) : page.path === "/tunnels" ? (
+            <SSHForwardsPage />
           ) : page.path === "/keys" ? (
             <KeysPage hosts={hosts} prompts={prompts} />
           ) : page.path === "/aws/history" ? (
@@ -367,6 +377,8 @@ function Dashboard({
             <SettingsPage status={status} path={page.path} />
           ) : page.path === "/aws/databases" ? (
             <AWSDatabasesPage />
+          ) : page.path === "/aws/clusters" || page.parent === "/aws/clusters" ? (
+            <ClustersPage path={page.path} />
           ) : page.path === "/activity" ? (
             <ActivityPage />
           ) : page.path === "/about" ? (

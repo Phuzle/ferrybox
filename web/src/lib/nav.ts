@@ -1,8 +1,10 @@
 import {
   ActivityIcon,
   BellIcon,
+  CableIcon,
   CircleArrowUpIcon,
   CloudIcon,
+  ContainerIcon,
   DatabaseIcon,
   HistoryIcon,
   KeyRoundIcon,
@@ -10,11 +12,14 @@ import {
   LifeBuoyIcon,
   Settings2Icon,
   ShieldCheckIcon,
+  ShipWheelIcon,
   SlidersHorizontalIcon,
   TerminalIcon,
   type LucideIcon,
 } from "lucide-react"
 
+import type { Forward } from "@/lib/aws-databases"
+import { findForward, forwardsKeys, forwardTitle } from "@/lib/forwards"
 import { baseName, findAnyKey, keysKeys } from "@/lib/keys"
 import type { KeyList } from "@/lib/keys-api"
 import { matchPath } from "@/lib/paths"
@@ -24,6 +29,13 @@ import { queryCache } from "@/lib/query"
 function keyTitle(id: string) {
   const k = findAnyKey(queryCache.state<KeyList>(keysKeys.list).data, id)
   return !k ? id : k.kind === "key" ? k.key.name : baseName(k.found.Path)
+}
+
+// forwardPageTitle names a forward's page from the cached list ("web-prod
+// -L 5432"; "Forward <id>" until loaded).
+function forwardPageTitle(id: string) {
+  const f = findForward(queryCache.state<{ forwards: Forward[] }>(forwardsKeys.list).data?.forwards, id)
+  return f ? forwardTitle(f) : `Forward ${id}`
 }
 
 export type Page = {
@@ -49,7 +61,7 @@ export const homePage: Page = {
   icon: LayoutDashboardIcon,
 }
 
-// The v0.1 areas (plan 12a). Clusters (EKS) stays out until it ships.
+// The dashboard's areas (plan 12a).
 export const sections: { label: string; pages: Page[] }[] = [
   {
     label: "Keys",
@@ -76,6 +88,19 @@ export const sections: { label: string; pages: Page[] }[] = [
     ],
   },
   {
+    label: "Tunnels",
+    pages: [
+      {
+        title: "Tunnels",
+        path: "/tunnels",
+        icon: CableIcon,
+        section: "Tunnels",
+        cli: "ferrybox forwards ls",
+        keywords: ["forwards", "port forward", "socks", "ssh -L", "ssh -R", "ssh -D", "ssm", "database tunnel", "kubectl port-forward"],
+      },
+    ],
+  },
+  {
     label: "AWS",
     pages: [
       {
@@ -98,9 +123,28 @@ export const sections: { label: string; pages: Page[] }[] = [
         icon: DatabaseIcon,
         section: "AWS",
       },
+      {
+        title: "Clusters",
+        path: "/aws/clusters",
+        icon: ShipWheelIcon,
+        section: "AWS",
+        keywords: ["eks", "kubernetes", "k8s", "kubectl", "kubeconfig", "port-forward"],
+      },
     ],
   },
 ]
+
+// contextsPage is the Clusters page's second tab, the kubeconfig's
+// contexts: its sidebar item is Clusters (parent), and it is its own path
+// (not /aws/clusters/contexts, which would be a cluster's page).
+export const contextsPage: Page = {
+  title: "Contexts",
+  path: "/aws/contexts",
+  icon: ContainerIcon,
+  section: "AWS",
+  parent: "/aws/clusters",
+  keywords: ["kubeconfig", "kubectl", "kubernetes", "k8s", "use-context", "current context"],
+}
 
 // settingsPage is the sidebar's Settings item; its path redirects to the
 // first of its tabs (redirects below).
@@ -174,6 +218,7 @@ export const allPages: Page[] = [
   activityPage,
   aboutPage,
   awsHistoryPage,
+  contextsPage,
   // Last: the command box shows the first few pages with an empty query.
   ...settingsTabs,
 ]
@@ -237,8 +282,10 @@ export type DetailRoute = {
 
 export const detailRoutes: DetailRoute[] = [
   { pattern: "/aws/databases/:id", parent: "/aws/databases", title: (p) => p.id },
+  { pattern: "/aws/clusters/:name", parent: "/aws/clusters", title: (p) => p.name },
   { pattern: "/keys/:id", parent: "/keys", title: (p) => keyTitle(p.id) },
   { pattern: "/ssh/hosts/:name", parent: "/ssh/hosts", title: (p) => p.name },
+  { pattern: "/tunnels/:id", parent: "/tunnels", title: (p) => forwardPageTitle(p.id) },
   { pattern: "/aws/sso/:name", parent: "/aws/sso", title: (p) => p.name },
   { pattern: "/aws/sessions/:profile", parent: "/aws/sessions", title: (p) => p.profile },
 ]

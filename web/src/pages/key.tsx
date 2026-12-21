@@ -20,6 +20,7 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTi
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { useSSHFolder } from "@/hooks/use-ssh-folder"
 import { copyText, runAction } from "@/lib/actions"
 import type { HostsResponse } from "@/lib/api"
 import { sentence, timeAgo } from "@/lib/format"
@@ -60,7 +61,7 @@ export function KeyPage({ id, hosts, prompts }: { id: string; hosts: Poll<HostsR
   const [installing, setInstalling] = React.useState<{ key?: KeyDetail; n: number }>({ n: 0 })
   const [removal, setRemoval] = React.useState<Removal>()
   const k = findAnyKey(list.data, id)
-  const store = storeWords(list.data?.secret_store)
+  const store = storeWords(list.data?.secret_store, useSSHFolder())
   const allHosts = React.useMemo(() => hosts.data?.hosts ?? [], [hosts.data])
   const hostNames = React.useMemo(
     () => allHosts.filter((h) => !h.shadowed).map((h) => h.name).sort((a, b) => a.localeCompare(b)),

@@ -1,7 +1,8 @@
 import * as React from "react"
-import { CircleXIcon, CloudIcon, DatabaseIcon, RefreshCwIcon, StarIcon, XIcon } from "lucide-react"
+import { CircleXIcon, CloudIcon, DatabaseIcon, KeyRoundIcon, RefreshCwIcon, StarIcon, XIcon } from "lucide-react"
 
 import { Countdown, ProfileState, useNow } from "@/components/aws-bits"
+import { KeysDialog } from "@/components/aws-keys-dialog"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -27,7 +28,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { runAction } from "@/lib/actions"
 import { api, type AWSProfile, type AWSStatus } from "@/lib/api"
 import { databasesPath } from "@/lib/aws-databases"
-import { awsApi, awsKeys, profilePath, ssoListPath, ssoPath } from "@/lib/aws"
+import { awsApi, awsKeys, profilePath, ssoListPath, ssoPath, type AWSProfiles } from "@/lib/aws"
+import { keysLabel, keysShort, keysState } from "@/lib/aws-keys"
 import { plural, sentence } from "@/lib/format"
 import { Link, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
 import { useQuery } from "@/lib/use-query"
@@ -59,9 +61,11 @@ export function checkProfile(profile: string) {
 // themselves are on their own page (/aws/sso).
 export function AWSSessionsPage() {
   const status = useQuery<AWSStatus>(awsKeys.status, { pollMs: 15_000 })
+  const config = useQuery<AWSProfiles>(awsKeys.profiles)
   const sso = useSearchParam("sso")
   const now = useNow()
   const [busy, setBusy] = React.useState<string | null>(null)
+  const [moveKeys, setMoveKeys] = React.useState<string>()
 
   const warnMs = (status.data?.warn_minutes_effective ?? 15) * 60_000
   const all = status.data?.profiles ?? []
@@ -169,6 +173,8 @@ export function AWSSessionsPage() {
       ) : (
         <ProfilesTable
           profiles={shown}
+          config={config.data}
+          onMoveKeys={setMoveKeys}
           now={now}
           warnMs={warnMs}
           busy={busy}
@@ -176,12 +182,15 @@ export function AWSSessionsPage() {
           onCheck={(p) => run("check:" + p, () => checkProfile(p))}
         />
       )}
+      {moveKeys && <KeysDialog profile={moveKeys} action="move" onClose={() => setMoveKeys(undefined)} />}
     </div>
   )
 }
 
 function ProfilesTable({
   profiles,
+  config,
+  onMoveKeys,
   now,
   warnMs,
   busy,
@@ -189,6 +198,8 @@ function ProfilesTable({
   onCheck,
 }: {
   profiles: AWSProfile[]
+  config?: AWSProfiles
+  onMoveKeys: (profile: string) => void
   now: number
   warnMs: number
   busy: string | null
@@ -213,93 +224,123 @@ function ProfilesTable({
           </TableRow>
         </TableHeader>
         <TableBody>
-          {profiles.map((p) => (
-            <TableRow key={p.profile} {...rowLink(profilePath(p.profile))}>
-              <TableCell className="font-medium">
-                <span className="flex items-center gap-2">
-                  <Link href={profilePath(p.profile)} className="hover:underline">
-                    {p.profile}
-                  </Link>
-                  {p.default && <Badge>default</Badge>}
-                </span>
-                <span className="text-xs text-muted-foreground">{p.kind}</span>
-                {(p.account || p.role) && (
-                  <span className="block text-xs text-muted-foreground xl:hidden">
-                    {[p.account, p.role].filter(Boolean).join(" · ")}
+          {profiles.map((p) => {
+            const conf = config?.profiles.find((c) => c.name === p.profile)
+            const keys = keysState(conf)
+            return (
+              <TableRow key={p.profile} {...rowLink(profilePath(p.profile))}>
+                <TableCell className="font-medium">
+                  <span className="flex items-center gap-2">
+                    <Link href={profilePath(p.profile)} className="hover:underline">
+                      {p.profile}
+                    </Link>
+                    {p.default && <Badge>default</Badge>}
                   </span>
-                )}
-                <span className="block text-xs lg:hidden">
+                  <span className="text-xs text-muted-foreground">{p.kind}</span>
+                  {keys && (
+                    <span
+                      title={keysLabel(conf)}
+                      className={
+                        "text-xs " + (keys === "plaintext" ? "text-amber-600 dark:text-amber-500" : "text-muted-foreground")
+                      }
+                    >
+                      {" · "}
+                      {keysShort(conf)}
+                    </span>
+                  )}
+                  {(p.account || p.role) && (
+                    <span className="block text-xs text-muted-foreground xl:hidden">
+                      {[p.account, p.role].filter(Boolean).join(" · ")}
+                    </span>
+                  )}
+                  <span className="block text-xs lg:hidden">
+                    <ProfileState p={p} />
+                  </span>
+                </TableCell>
+                <TableCell className="hidden lg:table-cell">
                   <ProfileState p={p} />
-                </span>
-              </TableCell>
-              <TableCell className="hidden lg:table-cell">
-                <ProfileState p={p} />
-              </TableCell>
-              <TableCell className="hidden md:table-cell">
-                {p.sso_session ? (
-                  <Link href={ssoPath(p.sso_session)} className="underline underline-offset-4">
-                    {p.sso_session}
-                  </Link>
-                ) : (
-                  <span className="text-muted-foreground">-</span>
-                )}
-              </TableCell>
-              <TableCell className="hidden tabular-nums xl:table-cell">{p.account ?? "-"}</TableCell>
-              <TableCell className="hidden xl:table-cell">{p.role ?? "-"}</TableCell>
-              <TableCell className="hidden lg:table-cell">
-                <Countdown iso={p.sign_in_expires} now={now} warnMs={warnMs} />
-              </TableCell>
-              <TableCell className="hidden lg:table-cell">
-                <Countdown iso={p.role_expires} now={now} warnMs={warnMs} />
-              </TableCell>
-              <TableCell>
-                <div className="flex justify-end gap-1">
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button size="icon-sm" variant="ghost" asChild>
-                        <Link href={databasesPath(p.profile)} aria-label={`Databases of ${p.profile}`}>
-                          <DatabaseIcon />
-                        </Link>
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>Databases</TooltipContent>
-                  </Tooltip>
-                  {!p.default && p.kind !== "other" && (
+                </TableCell>
+                <TableCell className="hidden md:table-cell">
+                  {p.sso_session ? (
+                    <Link href={ssoPath(p.sso_session)} className="underline underline-offset-4">
+                      {p.sso_session}
+                    </Link>
+                  ) : (
+                    <span className="text-muted-foreground">-</span>
+                  )}
+                </TableCell>
+                <TableCell className="hidden tabular-nums xl:table-cell">{p.account ?? "-"}</TableCell>
+                <TableCell className="hidden xl:table-cell">{p.role ?? "-"}</TableCell>
+                <TableCell className="hidden lg:table-cell">
+                  <Countdown iso={p.sign_in_expires} now={now} warnMs={warnMs} />
+                </TableCell>
+                <TableCell className="hidden lg:table-cell">
+                  <Countdown iso={p.role_expires} now={now} warnMs={warnMs} />
+                </TableCell>
+                <TableCell>
+                  <div className="flex justify-end gap-1">
                     <Tooltip>
                       <TooltipTrigger asChild>
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          disabled={busy !== null}
-                          onClick={() => onDefault(p.profile)}
-                          aria-label={`Make ${p.profile} the default`}
-                        >
-                          {busy === "default:" + p.profile ? <Spinner /> : <StarIcon />}
+                        <Button size="icon-sm" variant="ghost" asChild>
+                          <Link href={databasesPath(p.profile)} aria-label={`Databases of ${p.profile}`}>
+                            <DatabaseIcon />
+                          </Link>
                         </Button>
                       </TooltipTrigger>
-                      <TooltipContent>Default for new shells</TooltipContent>
+                      <TooltipContent>Databases</TooltipContent>
                     </Tooltip>
-                  )}
-                  {p.kind !== "other" && (
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button
-                          size="icon-sm"
-                          variant="ghost"
-                          disabled={busy !== null}
-                          onClick={() => onCheck(p.profile)}
-                          aria-label={`Check ${p.profile} now`}
-                        >
-                          {busy === "check:" + p.profile ? <Spinner /> : <RefreshCwIcon />}
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent>Check now (aws sts get-caller-identity)</TooltipContent>
-                    </Tooltip>
-                  )}
-                </div>
-              </TableCell>
-            </TableRow>
-          ))}
+                    {!p.default && p.kind !== "other" && (
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            size="icon-sm"
+                            variant="ghost"
+                            disabled={busy !== null}
+                            onClick={() => onDefault(p.profile)}
+                            aria-label={`Make ${p.profile} the default`}
+                          >
+                            {busy === "default:" + p.profile ? <Spinner /> : <StarIcon />}
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>Default for new shells</TooltipContent>
+                      </Tooltip>
+                    )}
+                    {keys === "plaintext" && (
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            size="icon-sm"
+                            variant="ghost"
+                            onClick={() => onMoveKeys(p.profile)}
+                            aria-label={`Move the keys of ${p.profile} to the Keychain`}
+                          >
+                            <KeyRoundIcon />
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>Move to Keychain</TooltipContent>
+                      </Tooltip>
+                    )}
+                    {p.kind !== "other" && (
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            size="icon-sm"
+                            variant="ghost"
+                            disabled={busy !== null}
+                            onClick={() => onCheck(p.profile)}
+                            aria-label={`Check ${p.profile} now`}
+                          >
+                            {busy === "check:" + p.profile ? <Spinner /> : <RefreshCwIcon />}
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>Check now (aws sts get-caller-identity)</TooltipContent>
+                      </Tooltip>
+                    )}
+                  </div>
+                </TableCell>
+              </TableRow>
+            )
+          })}
         </TableBody>
       </Table>
     </div>

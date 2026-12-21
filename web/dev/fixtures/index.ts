@@ -1,13 +1,17 @@
 import activity from "./activity"
 import confirm409 from "./confirm409"
+import connect from "./connect"
 import defaults from "./default"
 import denied from "./denied"
 import dev from "./dev"
 import dropped from "./dropped"
+import eks from "./eks"
 import empty from "./empty"
 import error from "./error"
 import expired from "./expired"
 import expiring from "./expiring"
+import forwards from "./forwards"
+import nokubectl from "./nokubectl"
 import noplugin from "./noplugin"
 import slow from "./slow"
 import ssodelete from "./ssodelete"
@@ -29,4 +33,8 @@ export const fixtures: Record<string, FixtureFn> = {
   activity,
   update,
   ssodelete,
+  forwards,
+  connect,
+  eks,
+  nokubectl,
 }

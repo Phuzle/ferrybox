@@ -56,6 +56,7 @@ var commands = []command{
 	{"hosts", "list and edit SSH hosts", runHosts},
 	{"knownhosts", "list, check and remove known_hosts entries", runKnownHosts},
 	{"aws", "AWS profiles and tools: ~/.aws/config, aws, session-manager-plugin, kubectl", runAWS},
+	{"kube", "kubeconfig contexts: list them with health, switch the current one", runKube},
 	{"drop", "copy files to a host's drop folder", runDrop},
 	{"prompts", "answer the password and host key questions held by the daemon", runPrompts},
 	{"activity", "list and manage what the daemon is doing in the background", runActivity},

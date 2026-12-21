@@ -1,13 +1,10 @@
 import * as React from "react"
 import {
   AlertTriangleIcon,
-  ArrowDownToLineIcon,
   ArrowLeftIcon,
   CableIcon,
-  CopyIcon,
   DatabaseIcon,
   LogInIcon,
-  PauseIcon,
   PowerIcon,
   PowerOffIcon,
   RefreshCwIcon,
@@ -16,6 +13,13 @@ import {
 } from "lucide-react"
 
 import { AWSSignInDialog } from "@/components/aws-sign-in"
+import {
+  Field,
+  HistorySection,
+  LogSection,
+  nextTry,
+  Section,
+} from "@/components/forward-sections"
 import { HealthDot } from "@/components/health-dot"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -28,39 +32,24 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
-import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
-import { copyText } from "@/lib/actions"
-import type { HealthState } from "@/lib/api"
-import {
-  awsDB,
   awsDBKeys,
   databasePath,
   databasesPath,
-  mergeLog,
-  routeMissing,
   sessionPath,
   type AWSDatabase,
   type Forward,
-  type HistoryEntry,
-  type HistoryEvent,
-  type LogLine,
-  type TunnelHistory,
-  type TunnelLog,
 } from "@/lib/aws-databases"
-import { countdown, plural, sentence, timeAgo } from "@/lib/format"
+import {
+  connection,
+  signIn as signInMethod,
+  urlCommand,
+} from "@/lib/db-connect"
+import { sentence, timeAgo } from "@/lib/format"
 import { queryCache } from "@/lib/query"
 import { Link, useSearchParam } from "@/lib/router"
-import { useQuery } from "@/lib/use-query"
 import {
   askAWSAgain,
   CopyButton,
@@ -304,13 +293,6 @@ export function AWSDatabasePage({ id }: { id: string }) {
         </Field>
         {d.db_name && <Field label="Database name">{d.db_name}</Field>}
         {d.master_user && <Field label="Master user">{d.master_user}</Field>}
-        <Field label="Sign-in">
-          {!d.iam_token
-            ? `Password only: ${d.engine} has no IAM tokens`
-            : d.iam_auth
-              ? "IAM token (fbx aws db token) or password"
-              : "Password: IAM database authentication is off"}
-        </Field>
         <Field label="AWS profile">
           <ProfileLink profile={profileName} />
           {profile?.sso_session && (
@@ -365,6 +347,7 @@ export function AWSDatabasePage({ id }: { id: string }) {
       {forward?.state === "needs-tool" && (
         <TunnelNeedsTool key={`t${forward.id}`} f={forward} />
       )}
+      <ConnectSection d={d} forward={forward} profile={profileName} />
       {forward && <HistorySection key={`h${forward.id}`} f={forward} />}
       {forward && <LogSection key={`l${forward.id}`} f={forward} />}
 
@@ -601,338 +584,146 @@ function TunnelFacts({ f, listing }: { f: Forward; listing: string }) {
   )
 }
 
-function Section({
-  title,
-  actions,
-  plain,
-  children,
+// ConnectSection says how to connect a client to the database through its
+// tunnel (T-79): how it signs in (from iam_auth), and URLs and a command
+// line built from the tunnel's local port, from this Mac and from a Docker
+// container. The password is a placeholder: ferrybox never keeps or asks
+// for it, and never fetches an IAM token over HTTP (the token route is
+// socket-only), so the page gives the fbx command that copies one.
+function ConnectSection({
+  d,
+  forward,
+  profile,
 }: {
-  title: string
-  actions?: React.ReactNode
-  // plain: children as they are (a table, the log), not a definition list
-  plain?: boolean
-  children: React.ReactNode
+  d: AWSDatabase
+  forward?: Forward
+  profile: string
 }) {
+  const how = signInMethod(d, profile)
+  const c = connection(d, forward)
+  const mysql = c.state === "ready" && c.local.family === "mysql"
   return (
-    <section className="flex flex-col gap-3" aria-label={title}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
-        {actions}
-      </div>
-      <Separator />
-      {plain ? (
-        children
-      ) : (
-        <dl className="grid grid-cols-1 gap-x-8 gap-y-3 text-sm sm:grid-cols-[10rem_minmax(0,1fr)]">
-          {children}
-        </dl>
-      )}
-    </section>
-  )
-}
-
-// ---- connection history and log (T-66)
-
-const eventLabel: Record<HistoryEvent, string> = {
-  starting: "Starting",
-  connected: "Connected",
-  failed: "Failed",
-  dropped: "Dropped",
-  restarted: "Restarted",
-  "not-allowed": "Not allowed",
-  "needs-tool": "Plugin not installed",
-  stopped: "Stopped",
-  "profile-changed": "Profile changed",
-}
-
-const eventHealth: Record<HistoryEvent, HealthState> = {
-  starting: "slow",
-  connected: "up",
-  failed: "down",
-  dropped: "down",
-  restarted: "slow",
-  "not-allowed": "down",
-  "needs-tool": "down",
-  stopped: "unknown",
-  "profile-changed": "unknown",
-}
-
-// when is a log or history time: the time today, else the day and time.
-function when(iso: string, seconds = false) {
-  const d = new Date(iso)
-  const today = new Date().toDateString() === d.toDateString()
-  const time = d.toLocaleTimeString(undefined, {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: seconds ? "2-digit" : undefined,
-  })
-  return today
-    ? time
-    : `${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })} ${time}`
-}
-
-// nextTry is when a retrying tunnel starts again: "next try in 40 s".
-function nextTry(iso: string) {
-  const s = (new Date(iso).getTime() - Date.now()) / 1000
-  return s > 1 ? `next try in ${countdown(s)}` : "trying again now"
-}
-
-function duration(ms?: number) {
-  if (!ms) return undefined
-  return ms < 1000 ? "under 1 s" : countdown(ms / 1000)
-}
-
-// detail is what an entry says beside its event: where, as whom, how often.
-function detail(e: HistoryEntry) {
-  const parts: string[] = []
-  if (e.localPort && (e.event === "connected" || e.event === "starting"))
-    parts.push(`localhost:${e.localPort}`)
-  if (e.profile && e.event === "starting") parts.push(`as ${e.profile}`)
-  if (e.count > 1)
-    parts.push(
-      `${e.count} times${e.lastAt ? `, last ${timeAgo(e.lastAt)}` : ""}`
-    )
-  return parts.join(" · ")
-}
-
-function DaemonTooOld({ what }: { what: string }) {
-  return (
-    <p className="text-sm text-muted-foreground">
-      This daemon keeps no {what} yet: update ferrybox to see it here (fbx
-      forwards ls shows the last error).
-    </p>
-  )
-}
-
-// HistorySection is the tunnel's connection history, newest first.
-function HistorySection({ f }: { f: Forward }) {
-  const q = useQuery<TunnelHistory>(awsDBKeys.history(f.id), { pollMs: 15_000 })
-  const entries = q.data?.entries ?? []
-  return (
-    <Section title="Connection history" plain>
-      {routeMissing(q.error) ? (
-        <DaemonTooOld what="connection history" />
-      ) : q.error && !q.data ? (
-        <p className="text-sm text-destructive">{errorText(q.error)}</p>
-      ) : q.loading ? (
-        <Skeleton className="h-32 w-full" />
-      ) : entries.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          Nothing yet: entries come as the tunnel starts, connects or drops.
-        </p>
-      ) : (
-        <div className="max-h-96 overflow-y-auto rounded-lg border">
-          <Table>
-            <TableHeader className="sticky top-0 bg-background">
-              <TableRow>
-                <TableHead className="w-28">Time</TableHead>
-                <TableHead>Event</TableHead>
-                <TableHead className="hidden sm:table-cell">Duration</TableHead>
-                <TableHead>Reason</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {entries.map((e) => (
-                <TableRow key={e.id}>
-                  <TableCell
-                    className="align-top text-xs whitespace-nowrap text-muted-foreground"
-                    title={e.at}
-                  >
-                    {when(e.at)}
-                  </TableCell>
-                  <TableCell className="align-top">
-                    <span className="flex items-center gap-1.5 whitespace-nowrap">
-                      <HealthDot state={eventHealth[e.event] ?? "unknown"} />
-                      {eventLabel[e.event] ?? e.event}
-                    </span>
-                    {detail(e) && (
-                      <span className="block text-xs text-muted-foreground">
-                        {detail(e)}
-                      </span>
-                    )}
-                    {duration(e.durationMs) && (
-                      <span className="block text-xs text-muted-foreground sm:hidden">
-                        up {duration(e.durationMs)}
-                      </span>
-                    )}
-                  </TableCell>
-                  <TableCell className="hidden align-top text-xs whitespace-nowrap sm:table-cell">
-                    {duration(e.durationMs) ?? (
-                      <span className="text-muted-foreground">-</span>
-                    )}
-                  </TableCell>
-                  <TableCell className="min-w-48 align-top text-xs break-words whitespace-normal">
-                    {e.reason ? (
-                      sentence(e.reason)
-                    ) : (
-                      <span className="text-muted-foreground">-</span>
-                    )}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      )}
-    </Section>
-  )
-}
-
-const streamClass: Record<string, string> = {
-  ferrybox: "text-primary",
-  stderr: "text-status-slow",
-  stdout: "text-muted-foreground",
-}
-
-// useTunnelLog reads a tunnel's log from the query cache: the newest
-// lines first, then only the lines after the last one it has, each time a
-// change event (or the slow poll) says there are more.
-function useTunnelLog(id: number) {
-  const key = awsDBKeys.log(id)
-  return useQuery<TunnelLog>(key, {
-    fetcher: async () => {
-      const old = queryCache.state<TunnelLog>(key).data
-      if (!old || old.next === 0) return awsDB.log(id)
-      return mergeLog(old, await awsDB.log(id, old.next))
-    },
-    refresher: () => awsDB.log(id),
-    pollMs: 15_000,
-  })
-}
-
-// LogSection is the tunnel's log, newest at the bottom. It follows new
-// lines until the reader scrolls up (or pauses), and again once they
-// scroll back to the bottom.
-function LogSection({ f }: { f: Forward }) {
-  const q = useTunnelLog(f.id)
-  const lines = React.useMemo(() => q.data?.lines ?? [], [q.data])
-  const [follow, setFollow] = React.useState(true)
-  const [pausedAt, setPausedAt] = React.useState(0)
-  const box = React.useRef<HTMLDivElement>(null)
-  const last = lines.length ? lines[lines.length - 1].id : 0
-
-  React.useLayoutEffect(() => {
-    const el = box.current
-    if (follow && el) el.scrollTop = el.scrollHeight
-  }, [last, follow])
-
-  const pause = () => {
-    setFollow(false)
-    setPausedAt(last)
-  }
-  const resume = () => setFollow(true)
-  const onScroll = () => {
-    const el = box.current
-    if (!el) return
-    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 24
-    if (atBottom && !follow) resume()
-    else if (!atBottom && follow) pause()
-  }
-  const unseen = follow ? 0 : lines.filter((l) => l.id > pausedAt).length
-  const copy = () =>
-    copyText(
-      lines.map((l) => `${l.at} ${l.stream.padEnd(8)} ${l.text}`).join("\n"),
-      "the log"
-    )
-
-  return (
-    <Section
-      title="Tunnel log"
-      plain
-      actions={
-        lines.length > 0 && (
-          <div className="flex items-center gap-2">
-            <Badge variant="outline" className="gap-1.5">
-              <HealthDot state={follow ? "up" : "unknown"} />
-              {follow ? "Live" : "Paused"}
-            </Badge>
-            {follow ? (
-              <Button size="sm" variant="outline" onClick={pause}>
-                <PauseIcon data-icon="inline-start" />
-                Pause
-              </Button>
-            ) : (
-              <Button size="sm" variant="outline" onClick={resume}>
-                <ArrowDownToLineIcon data-icon="inline-start" />
-                {unseen > 0 ? `${plural(unseen, "new line")}` : "Follow"}
-              </Button>
-            )}
-            <Button size="sm" variant="outline" onClick={copy}>
-              <CopyIcon data-icon="inline-start" />
-              Copy log
-            </Button>
-          </div>
-        )
-      }
-    >
-      {routeMissing(q.error) ? (
-        <DaemonTooOld what="tunnel log" />
-      ) : q.error && !q.data ? (
-        <p className="text-sm text-destructive">{errorText(q.error)}</p>
-      ) : q.loading ? (
-        <Skeleton className="h-48 w-full" />
-      ) : lines.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          Nothing in the log yet: ferrybox writes here when the tunnel starts,
-          with what aws and the Session Manager plugin say.
-        </p>
+    <Section title="Connect">
+      <Field label="Sign-in">
+        <span className="flex flex-col gap-1">
+          <span>{how.text}</span>
+          {how.kind === "iam" ? (
+            <>
+              <CommandLine text={how.command} what="the token command" />
+              <span className="text-xs text-muted-foreground">
+                The command copies a 15-minute token for{" "}
+                {d.master_user ?? "the master user"}; ferrybox never keeps
+                it. Give it as the password.
+              </span>
+            </>
+          ) : (
+            how.why === "iam-off" && (
+              <span className="text-xs text-muted-foreground">
+                Sign in with the database&apos;s own password.
+              </span>
+            )
+          )}
+        </span>
+      </Field>
+      {c.state === "no-tunnel" ? (
+        <Field label="URL">
+          <span className="text-muted-foreground">
+            {d.host
+              ? "Open a tunnel first: the URL names its local port."
+              : "None yet: a tunnel can be opened once AWS gives the database an endpoint."}
+          </span>
+        </Field>
+      ) : c.state === "unsupported" ? (
+        <Field label="URL">
+          <span className="text-muted-foreground">
+            No URL form for {d.engine} here: point its client at{" "}
+            <code className="font-mono text-xs">localhost:{c.port}</code>.
+          </span>
+        </Field>
       ) : (
         <>
-          <div
-            ref={box}
-            onScroll={onScroll}
-            role="log"
-            aria-label={`Log of the tunnel on localhost:${f.bindPort}`}
-            tabIndex={0}
-            className="max-h-[28rem] min-h-32 overflow-y-auto rounded-lg border bg-muted/40 p-3 font-mono text-xs leading-relaxed"
-          >
-            {lines.map((l) => (
-              <LogRow key={l.id} l={l} />
-            ))}
-          </div>
-          <p className="text-xs text-muted-foreground">
-            {plural(lines.length, "line")}, secrets hidden. ferrybox keeps the
-            newest 500 of the last 30 days;{" "}
-            <code className="font-mono">fbx forwards log {f.id} -f</code>{" "}
-            follows it in a terminal.
-          </p>
+          {c.off && (
+            <Field label="Tunnel">
+              <span className="text-status-slow">
+                Off: these work once it is switched on again.
+              </span>
+            </Field>
+          )}
+          <Field label="URL">
+            <CommandLine text={c.local.url} what="the connection URL" />
+          </Field>
+          <Field label="From Docker">
+            <span className="flex flex-col gap-1">
+              <CommandLine
+                text={c.docker.url}
+                what="the connection URL for Docker"
+              />
+              <span className="text-xs text-muted-foreground">
+                For a client in a container on this Mac (a Drizzle Gateway,
+                say): {c.docker.host} is this Mac as Docker Desktop, Colima
+                and OrbStack containers see it. On Linux, run the container
+                with --add-host=host.docker.internal:host-gateway.
+              </span>
+            </span>
+          </Field>
+          <Field label="Command line">
+            <CommandLine text={c.local.command} what="the command" />
+          </Field>
+          <Field label="Notes">
+            <ul className="flex list-disc flex-col gap-1 pl-4 text-xs text-muted-foreground">
+              <li>
+                Replace{" "}
+                <code className="font-mono">&lt;password&gt;</code> with{" "}
+                {how.kind === "iam"
+                  ? "the database password or an IAM token. A token has characters a URL must encode: put it in the client's password field (or PGPASSWORD, MYSQL_PWD) rather than in the URL."
+                  : "the database password."}
+              </li>
+              <li>
+                {c.local.family === "postgres"
+                  ? "sslmode=require"
+                  : c.local.family === "mysql"
+                    ? "ssl-mode=REQUIRED"
+                    : "tlsAllowInvalidCertificates=true"}{" "}
+                keeps TLS on without checking the certificate: it names the
+                AWS endpoint, not localhost, so a full check would fail. The
+                tunnel itself is encrypted too.
+              </li>
+              {mysql && (
+                <li>
+                  127.0.0.1, not localhost: mysql takes localhost for its
+                  local socket. Some clients spell the TLS option their own
+                  way (mysql2 and Drizzle: ssl={'{"rejectUnauthorized":false}'};
+                  Go: tls=skip-verify; MariaDB&apos;s client: --ssl).
+                </li>
+              )}
+              <li>
+                In a terminal:{" "}
+                <code className="font-mono">
+                  {urlCommand(profile, d.id)}
+                </code>{" "}
+                prints the URL (-docker for a container).
+              </li>
+            </ul>
+          </Field>
         </>
       )}
     </Section>
   )
 }
 
-function LogRow({ l }: { l: LogLine }) {
+// CommandLine is a URL or command in monospace, wrapping, with a copy
+// button.
+function CommandLine({ text, what }: { text: string; what: string }) {
   return (
-    <div className="flex gap-2">
-      <span className="shrink-0 text-muted-foreground" title={l.at}>
-        {when(l.at, true)}
-      </span>
-      <span
-        className={`hidden w-16 shrink-0 sm:inline ${streamClass[l.stream] ?? ""}`}
-      >
-        {l.stream}
-      </span>
-      <span
-        className={`min-w-0 break-words whitespace-pre-wrap ${l.stream === "ferrybox" ? "font-medium" : ""}`}
-      >
-        {l.text}
-      </span>
-    </div>
+    <span className="flex min-w-0 items-start gap-1">
+      <code className="min-w-0 rounded bg-muted px-1.5 py-0.5 font-mono text-xs break-all">
+        {text}
+      </code>
+      <CopyButton text={text} label={`Copy ${what}`} what={what} />
+    </span>
   )
 }
 
-function Field({
-  label,
-  children,
-}: {
-  label: string
-  children: React.ReactNode
-}) {
-  return (
-    <>
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="min-w-0">{children}</dd>
-    </>
-  )
-}
+// The history, log and section parts moved to components/forward-sections
+// (T-80); kept importable from here too.
+export { Field, HistorySection, LogSection, Section }
