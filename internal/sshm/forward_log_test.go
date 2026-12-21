@@ -311,6 +311,9 @@ func TestSSMForwardLogAndHistory(t *testing.T) {
 	if eventList(h) != "starting connected" || h[0].Profile != "acme-dev" || h[0].LocalPort != port || h[1].LocalPort != port {
 		t.Errorf("history %+v", h)
 	}
+	// noteID adds the history entry before the log line: wait for the line.
+	connected := fmt.Sprintf("ferrybox: Connected: listening on localhost:%d", port)
+	slowly(t, "the connected log line", func() bool { return strings.Contains(logText(t, svc, id), connected) })
 	log := logText(t, svc, id)
 	for _, want := range []string{
 		fmt.Sprintf("ferrybox: Starting localhost:%d to db.internal:5432 through i-0123456789abcdef0 as AWS profile acme-dev", port),
@@ -388,6 +391,9 @@ func TestSSMForwardLogAndHistory(t *testing.T) {
 	if !strings.HasSuffix(eventList(h), "stopped profile-changed starting not-allowed") || !strings.Contains(h[len(h)-1].Reason, "AWS did not allow profile readonly") {
 		t.Errorf("history %s: %+v", eventList(h), h[len(h)-1])
 	}
+	slowly(t, "the not-allowed log line", func() bool {
+		return strings.Contains(logText(t, svc, id), "ferrybox: Not allowed by AWS: AWS did not allow profile readonly")
+	})
 	if log := logText(t, svc, id); !strings.Contains(log, "ferrybox: Not allowed by AWS: AWS did not allow profile readonly") ||
 		!strings.Contains(log, "stderr: aws: [ERROR]: An error occurred (AccessDeniedException)") {
 		t.Errorf("log after the refusal:\n%s", log)
