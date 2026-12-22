@@ -36,6 +36,7 @@ var keysCommands = []command{
 	{"rm", "remove keys from ferrybox (asks first)", keysRemove},
 	{"install", "add a key to a server's authorized_keys over ssh", keysInstall},
 	{"uninstall", "remove a key from a server's authorized_keys over ssh", keysUninstall},
+	{"rotate", "replace a key by a new one on every server that uses it", keysRotate},
 	{"hide", "hide keys from lists (they still work)", keysHide},
 	{"unhide", "show hidden keys in lists again", keysUnhide},
 }

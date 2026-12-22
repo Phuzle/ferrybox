@@ -660,6 +660,6 @@ func (r *run) undo(sv *Server) error {
 	r.mu.Lock()
 	sv.Added = false
 	r.mu.Unlock()
-	r.settle(sv, Undone, "back on the old key")
+	r.settle(sv, Undone, "back on the old key; resume rotates it again, skip leaves it so")
 	return nil
 }

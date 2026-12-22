@@ -129,6 +129,16 @@ put() {
 end_watch() {
 	if [ -n "$w" ]; then kill "$w" 2>/dev/null; wait "$w" 2>/dev/null; fi
 }
+# watch starts the watcher, before the line goes.
+watch() {
+	(
+		trap 'kill $! 2>/dev/null; wait; exit 0' TERM
+		i=0
+		while [ $i -lt @SECS@ ]; do sleep 1 & wait $!; i=$((i + 1)); done
+		kill -TERM $$ 2>/dev/null || put
+	) </dev/null >/dev/null 2>&1 &
+	w=$!
+}
 trap 'put; end_watch; echo ferrybox:restored; exit 8' HUP TERM INT PIPE
 
 mode=$(ls -ld "$f" | awk '{ s = substr($1, 2, 9); v = 0; for (i = 1; i <= 9; i++) { v = v * 2; if (substr(s, i, 1) ~ /[rwxst]/) v++ } printf "%o", v }')
@@ -148,20 +158,15 @@ while :; do
 	if [ "$(owner "$r")" != "$own" ] || ! chmod "$mode" "$r"; then rm -f "$r"; echo ferrybox:owner; exit 9; fi
 	if [ "$(cksum < "$f")" != "$was" ]; then rm -f "$r"; continue; fi
 	mine=$lost
+	watch
 	mv -f "$r" "$f" && break
 	put
+	end_watch
 	say "cannot replace $f; nothing was removed"
 	exit 1
 done
 r=
 if command -v restorecon >/dev/null 2>&1; then restorecon -F "$f" >/dev/null 2>&1; fi
-(
-	trap 'kill $! 2>/dev/null; wait; exit 0' TERM
-	i=0
-	while [ $i -lt @SECS@ ]; do sleep 1 & wait $!; i=$((i + 1)); done
-	kill -TERM $$ 2>/dev/null || put
-) </dev/null >/dev/null 2>&1 &
-w=$!
 echo ferrybox:removed
 a=
 IFS= read -r a

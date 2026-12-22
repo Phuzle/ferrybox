@@ -297,6 +297,12 @@ func (s *Service) GetPreview(id string) (Preview, error) {
 	if p == nil {
 		return Preview{}, fmt.Errorf("%w: that preview is gone; make a new one", ErrNotFound)
 	}
+	if p.State == "done" && len(p.Servers) > 0 && !s.Now().Before(*p.Expires) {
+		// Still the plan the user reads; starting it checks that nothing
+		// changed.
+		token, expires := s.tokens.Issue(s.Now(), startTarget(p))
+		p.Confirm, p.Expires = token, &expires
+	}
 	return *p, nil
 }
 
