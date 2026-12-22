@@ -358,8 +358,7 @@ func (s *session) verdict(served bool, exit int, said *stderrLines) error {
 	switch {
 	case strings.Contains(low, "no such container"), strings.Contains(low, "is not running"):
 		return failure(CodeNoContainer, "container %s is not running on %s", s.app.Target, s.where())
-	case s.app.Runtime == RuntimeDocker && strings.Contains(low, "executable file not found"),
-		s.app.Runtime == RuntimeDocker && strings.Contains(low, "no such file or directory"):
+	case s.app.Runtime == RuntimeDocker && (exit == 126 || exit == 127): // docker exec could not run it
 		if s.app.Node != "" {
 			return failure(CodeNoRuntime, "container %s has no %s", s.app.Target, s.app.Node)
 		}

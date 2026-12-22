@@ -329,12 +329,14 @@ async function drain(ferry: Ferry, report: PullReport, log: (msg: string) => voi
 }
 
 async function backup(ferry: Ferry, cfg: PullConfig, sources: Source[], report: PullReport, tmp: () => string, signal: AbortSignal, log: (msg: string) => void): Promise<void> {
+  // A source that is not there is a failed backup, not an empty one.
+  for (const s of await Promise.all(sources.map(look))) if (!s.ok) throw new Error(`source ${s.name}: ${s.detail}`);
   const created = new Date();
   const sink = new DirectSink(ferry, (await ferry.http.capabilities()).limits?.uploadConcurrency ?? 6, tmp);
   const index = await FileIndex.load(FileIndex.pathFor(defaultStateDir(), cfg.tenant, cfg.job));
   const built = await buildSnapshot(sources, { outbox: sink, index, missing: (d) => ferry.http.missing(d), log, signal });
 
-  // A source that cannot be read is a failed backup, not an empty one.
+  // Nor may one have become unreadable since.
   for (const w of built.warnings) {
     const s = sources.find((s) => w.path === s.name || (s.kind === "file" && w.path.startsWith(`${s.name}/`)));
     if (s) throw new Error(`source ${s.name}: ${w.message}`);

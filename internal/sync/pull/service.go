@@ -6,7 +6,7 @@ package pull
 
 import (
 	"context"
-	"encoding/json"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -271,15 +271,22 @@ func (p *Puller) work(ctx context.Context, st *pullStore, a *active, app App, j 
 	}
 	say(fmt.Sprintf("starting on %s (%s)", where, strings.TrimSpace(app.Runtime+" "+app.Target)), true)
 
+	var trusted []ed25519.PublicKey
+	for _, k := range keys {
+		if pub, err := protocol.ParseKeyID(k); err == nil {
+			trusted = append(trusted, pub)
+		}
+	}
 	pull := &syncapi.Pull{
 		Tenant: run.Tenant, Job: run.Job, MaxBytes: j.MaxBytes, MinFree: p.MinFree,
 		Free: func() (int64, error) { return p.Free(p.dir) },
 		OnCommit: func(job, tag string, receipt []byte, own bool) {
-			var r protocol.Receipt
-			json.Unmarshal(receipt, &r)
 			p.progress(a, func() {
 				if own {
-					a.run.Tag, a.run.Files, a.run.Bytes = tag, r.Files, r.Bytes
+					a.run.Tag = tag
+					if r, err := protocol.VerifyReceipt(receipt, protocol.Expect{Tenant: run.Tenant, Job: job, Tag: tag}, trusted...); err == nil {
+						a.run.Files, a.run.Bytes = r.Files, r.Bytes
+					}
 				} else {
 					a.run.Drained++
 				}
