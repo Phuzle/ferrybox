@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -16,6 +15,7 @@ import (
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	"github.com/Phuzle/ferrybox/internal/keys"
 	secrets "github.com/Phuzle/ferrybox/internal/keys/store"
+	"github.com/Phuzle/ferrybox/internal/notify"
 	"github.com/Phuzle/ferrybox/internal/sync/store"
 )
 
@@ -41,6 +41,12 @@ type Service struct {
 	NoMaintenance bool
 	// ScrubRate caps a scrub's read rate (store.ScrubOptions.Rate).
 	ScrubRate int64
+
+	// Changes, when set, hears when something the Sync screens show
+	// changes (the Change* kinds), so an open dashboard asks again.
+	Changes notify.Changer
+
+	manager
 
 	mu    sync.Mutex
 	addr  string
@@ -74,14 +80,19 @@ func (s *Service) countPushes(h http.Handler) http.Handler {
 	})
 }
 
-// Busy says a backup is being pushed (selfupdate.Busy).
+// Busy says a backup is being pushed or downloaded (selfupdate.Busy);
+// restores and verifies are in Activity.
 func (s *Service) Busy() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var out []string
 	if s.pushes > 0 || (!s.lastPush.IsZero() && time.Since(s.lastPush) < pushQuiet) {
-		return []string{"a backup upload"}
+		out = append(out, "a backup upload")
 	}
-	return nil
+	if len(s.downloads) > 0 {
+		out = append(out, "a backup download")
+	}
+	return out
 }
 
 // Scrubbing says a scrub runs; it can take long, so a restart waits for it
@@ -135,7 +146,7 @@ func (s *Service) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 	if err != nil {
 		return nil, fmt.Errorf("sync: secret store: %w", err)
 	}
-	st, err := store.Open(store.Options{Dir: filepath.Join(ws.Dir, "sync"), DB: h.DB(), Secrets: sec, Log: log})
+	st, err := store.Open(store.Options{Dir: filepath.Join(ws.Dir, "sync"), DB: h.DB(), Secrets: sec, Log: log, Changed: s.storeChanged})
 	if err != nil {
 		return nil, err
 	}
@@ -159,6 +170,7 @@ func (s *Service) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 	mctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	s.mu.Lock()
 	s.addr, s.store, s.log, s.bg, s.wg = ln.Addr().String(), st, log, mctx, &wg
+	s.manager.start(ws.Dir)
 	s.mu.Unlock()
 	log.Info("sync push API listening", "addr", ln.Addr().String())
 
@@ -173,7 +185,7 @@ func (s *Service) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			maintain(mctx, st, log, store.ScrubOptions{Rate: s.ScrubRate})
+			s.maintain(mctx, st, log)
 		}()
 	}
 	return func(ctx context.Context) error {
@@ -191,7 +203,7 @@ func (s *Service) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 
 // maintain prunes and sweeps every MaintenanceEvery until ctx ends, and
 // scrubs when one is due (store.ScrubEvery).
-func maintain(ctx context.Context, st *store.Store, log *slog.Logger, scrub store.ScrubOptions) {
+func (s *Service) maintain(ctx context.Context, st *store.Store, log *slog.Logger) {
 	t := time.NewTimer(MaintenanceDelay)
 	defer t.Stop()
 	for {
@@ -225,7 +237,7 @@ func maintain(ctx context.Context, st *store.Store, log *slog.Logger, scrub stor
 		} else if due {
 			// Errors and damage are logged by Scrub; ErrScrubRunning means
 			// "Verify now" got there first.
-			st.Scrub(ctx, scrub)
+			s.scrub(ctx, st, nil)
 		}
 		t.Reset(MaintenanceEvery)
 	}
@@ -242,46 +254,33 @@ type ScrubStatus struct {
 	Damaged []store.DamagedSnapshot `json:"damaged"`
 }
 
-// Routes implements daemon.Router: the scrub's status, and "Verify now".
-//
-//	GET  /v1/sync/scrub  ScrubStatus
-//	POST /v1/sync/scrub  start a scrub now (socket only); 202 with ScrubStatus
-func (s *Service) Routes() []api.Route {
-	return []api.Route{
-		// Socket-only until the dashboard has a login (T-27): the status
-		// names tenants' damaged snapshots.
-		{Pattern: "GET /v1/sync/scrub", Handler: http.HandlerFunc(s.handleScrubStatus), SocketOnly: true},
-		{Pattern: "POST /v1/sync/scrub", Handler: http.HandlerFunc(s.handleScrubNow), SocketOnly: true},
-	}
-}
-
 func (s *Service) handleScrubStatus(w http.ResponseWriter, r *http.Request) {
 	st, err := s.ScrubStatus(r.Context())
 	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, err)
+		s.fail(w, err)
 		return
 	}
-	writeAPIJSON(w, http.StatusOK, st)
+	api.WriteJSON(w, http.StatusOK, st)
 }
 
 func (s *Service) handleScrubNow(w http.ResponseWriter, r *http.Request) {
 	if err := s.ScrubNow(); err != nil && !errors.Is(err, store.ErrScrubRunning) {
-		writeAPIError(w, http.StatusServiceUnavailable, err)
+		s.fail(w, refuse(http.StatusServiceUnavailable, "unavailable", "%v", err))
 		return
 	}
 	st, err := s.ScrubStatus(r.Context())
 	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, err)
+		s.fail(w, err)
 		return
 	}
-	writeAPIJSON(w, http.StatusAccepted, st)
+	api.WriteJSON(w, http.StatusAccepted, st)
 }
 
 // ScrubStatus returns the running and last scrub and what they found.
 func (s *Service) ScrubStatus(ctx context.Context) (*ScrubStatus, error) {
 	st := s.Store()
 	if st == nil {
-		return nil, errors.New("sync is not running")
+		return nil, errNotRunning
 	}
 	return StatusOf(ctx, st)
 }
@@ -306,6 +305,24 @@ func StatusOf(ctx context.Context, st *store.Store) (*ScrubStatus, error) {
 	return out, nil
 }
 
+// scrub runs a scrub, and tells the dashboard when it starts and ends.
+func (s *Service) scrub(ctx context.Context, st *store.Store, onStart func()) error {
+	rep, err := st.Scrub(ctx, store.ScrubOptions{Rate: s.ScrubRate, OnStart: func() {
+		s.emit(ChangeScrub)
+		if onStart != nil {
+			onStart()
+		}
+	}})
+	if errors.Is(err, store.ErrScrubRunning) {
+		return err
+	}
+	s.emit(ChangeScrub)
+	if rep.Bad > 0 {
+		s.emit(ChangeSnapshots)
+	}
+	return err
+}
+
 // ScrubNow starts a scrub in the background ("Verify now"). It returns
 // store.ErrScrubRunning if one is running already.
 func (s *Service) ScrubNow() error {
@@ -322,7 +339,7 @@ func (s *Service) ScrubNow() error {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		_, err := st.Scrub(bg, store.ScrubOptions{Rate: s.ScrubRate, OnStart: func() { started <- nil }})
+		err := s.scrub(bg, st, func() { started <- nil })
 		if err != nil && !errors.Is(err, store.ErrScrubRunning) {
 			log.Error("sync: scrub failed", "err", err)
 		}
@@ -332,15 +349,4 @@ func (s *Service) ScrubNow() error {
 		}
 	}()
 	return <-started
-}
-
-func writeAPIJSON(w http.ResponseWriter, code int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(code)
-	json.NewEncoder(w).Encode(v)
-}
-
-func writeAPIError(w http.ResponseWriter, code int, err error) {
-	writeAPIJSON(w, code, api.Error{Error: err.Error()})
 }

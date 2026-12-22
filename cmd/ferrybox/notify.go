@@ -7,6 +7,7 @@ import (
 	"github.com/Phuzle/ferrybox/internal/notify"
 	"github.com/Phuzle/ferrybox/internal/selfupdate"
 	"github.com/Phuzle/ferrybox/internal/sshm"
+	syncapi "github.com/Phuzle/ferrybox/internal/sync/api"
 )
 
 // withNotifications puts the notification service first in services, so it
@@ -26,6 +27,8 @@ func withNotifications(services []daemon.Service) []daemon.Service {
 			s.Notify = n
 		case *aws.Sessions:
 			s.Notify = n
+		case *syncapi.Service:
+			s.Changes = n
 		case *selfupdate.Updater:
 			s.Notify = n
 		}

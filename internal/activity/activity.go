@@ -56,6 +56,10 @@ const (
 	KindHostCheck = "host-check"
 	KindAWSCheck  = "aws-check"
 	KindUpgrade   = "upgrade" // a brew upgrade, or a restart into a new version (internal/selfupdate)
+	// A snapshot restored to a folder, or read and checked
+	// (internal/sync/api).
+	KindSyncRestore = "sync-restore"
+	KindSyncVerify  = "sync-verify"
 )
 
 // Item is one background job.

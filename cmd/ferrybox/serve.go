@@ -86,11 +86,11 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	})
 	// What runs in the background (GET /v1/activity), each part from its
 	// own state.
-	activitySources := []activity.Source{awsConfig, forwards, health, awsSessions, updater}
+	activitySources := []activity.Source{awsConfig, forwards, health, awsSessions, updater, syncSvc}
 	// What a restart into a new version waits for (selfupdate.Busy): the
-	// finite jobs in Activity (sign-ins, login and profile checks; not
-	// forwards and tunnels, which the new daemon starts again), key jobs
-	// and backup uploads. Held prompts and a scrub only for so long.
+	// finite jobs in Activity (sign-ins, login and profile checks, backup
+	// restores and verifies; not forwards and tunnels, which the new daemon starts again), key jobs
+	// and backup uploads and downloads. Held prompts and a scrub only for so long.
 	updater.Busy = []selfupdate.Busy{selfupdate.ActivityBusy(activitySources...), keysSvc, syncSvc}
 	updater.Soft = []selfupdate.Busy{askpass, selfupdate.BusyFunc(syncSvc.Scrubbing)}
 

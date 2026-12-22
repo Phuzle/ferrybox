@@ -57,7 +57,22 @@ type Options struct {
 	Log *slog.Logger
 	// Now is the clock; nil means time.Now. Tests move it.
 	Now func() time.Time
+	// Changed, if set, hears after the store changed something a list
+	// shows. It must return promptly.
+	Changed func(Changed)
 }
+
+// Changed says what a change was about.
+type Changed string
+
+const (
+	// ChangedTenants: a tenant was added, removed or switched, or got a
+	// new token.
+	ChangedTenants Changed = "tenants"
+	// ChangedSnapshots: snapshots came or went, their jobs' retention
+	// changed, or one was found damaged.
+	ChangedSnapshots Changed = "snapshots"
+)
 
 // Store is an open sync store. It is safe for concurrent use within one
 // process; the daemon's lock keeps it to one process.
@@ -67,6 +82,7 @@ type Store struct {
 	secrets secrets.Store
 	log     *slog.Logger
 	now     func() time.Time
+	changed func(Changed)
 
 	mu      sync.Mutex
 	tenants map[string]*sync.RWMutex // per tenant: sweeps exclude everything else
@@ -94,7 +110,7 @@ func Open(opts Options) (*Store, error) {
 		return nil, fmt.Errorf("sync store: %w", err)
 	}
 	s := &Store{
-		dir: opts.Dir, db: opts.DB, secrets: opts.Secrets, log: opts.Log, now: opts.Now,
+		dir: opts.Dir, db: opts.DB, secrets: opts.Secrets, log: opts.Log, now: opts.Now, changed: opts.Changed,
 		tenants: map[string]*sync.RWMutex{}, jobs: map[string]*sync.Mutex{}, blobs: map[string]*digestLock{},
 	}
 	if s.log == nil {
@@ -102,6 +118,9 @@ func Open(opts Options) (*Store, error) {
 	}
 	if s.now == nil {
 		s.now = time.Now
+	}
+	if s.changed == nil {
+		s.changed = func(Changed) {}
 	}
 	return s, nil
 }
