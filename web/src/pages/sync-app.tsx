@@ -1,0 +1,171 @@
+import * as React from "react"
+import { BoxesIcon, KeyRoundIcon, PauseIcon, PlayIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
+
+import { Field, Section } from "@/components/forward-sections"
+import { LoadError, NotHere, PageTitle, SyncHealthBadge, useConfirm, When } from "@/components/sync-bits"
+import { ClientSnippet, RetentionDialog, RotateTokenDialog } from "@/components/sync-dialogs"
+import { SyncJobsTable } from "@/components/sync-jobs"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Skeleton } from "@/components/ui/skeleton"
+import { Spinner } from "@/components/ui/spinner"
+import { runAction } from "@/lib/actions"
+import { plural } from "@/lib/format"
+import { Link, navigate } from "@/lib/router"
+import {
+  appsPath,
+  errorCode,
+  forgetApp,
+  formatBytes,
+  integrityPath,
+  syncApi,
+  syncData,
+  syncKeys,
+  type RemoveAppAsk,
+  type SyncAppDetail,
+  type SyncJob,
+} from "@/lib/sync"
+import { useQuery } from "@/lib/use-query"
+
+// SyncAppPage is one app's page (/sync/apps/:app): its jobs with their
+// retention, its token, and how to send backups.
+export function SyncAppPage({ app }: { app: string }) {
+  const q = useQuery<SyncAppDetail>(syncKeys.app(app), { pollMs: 30_000 })
+  const [rotating, setRotating] = React.useState(false)
+  const [retention, setRetention] = React.useState<SyncJob>()
+  const [switching, setSwitching] = React.useState(false)
+  const remove = useConfirm<RemoveAppAsk>({
+    ask: () => syncApi.askRemoveApp(app),
+    run: (token) => syncApi.removeApp(app, token),
+    title: `Remove ${app}?`,
+    body: ({ tenant: t }) => (
+      <>
+        <p>
+          {t.snapshots === 0
+            ? "It has no snapshots. Its token stops working."
+            : `Its ${plural(t.jobs, "job")} and ${plural(t.snapshots, "snapshot")} (${formatBytes(t.storedBytes)} on disk) are deleted, and its token stops working.`}
+        </p>
+        <p>There is no undo. To only stop its backups, disable it instead.</p>
+      </>
+    ),
+    action: "Remove app and backups",
+    success: `Removed ${app}`,
+    error: `${app} was not removed`,
+    invalidate: syncData,
+    onDone: () => {
+      navigate(appsPath)
+      forgetApp(app)
+    },
+  })
+
+  if (errorCode(q.error) === "tenant_unknown" || errorCode(q.error) === "name_invalid")
+    return (
+      <NotHere icon={BoxesIcon} title={`No app ${app}`} back="All apps" href={appsPath}>
+        ferrybox has no app with that name. It may have been removed.
+      </NotHere>
+    )
+  if (!q.data)
+    return q.error ? (
+      <LoadError title={`Could not read ${app}`} error={q.error} />
+    ) : (
+      <div className="flex flex-col gap-4">
+        <Skeleton className="h-10 w-64" />
+        <Skeleton className="h-48 w-full" />
+      </div>
+    )
+
+  const { tenant: t, jobs, push } = q.data
+  const setDisabled = async (disabled: boolean) => {
+    setSwitching(true)
+    await runAction(() => syncApi.setDisabled(app, disabled), {
+      success: disabled ? { title: `Disabled ${app}`, description: "Its backups are refused; its snapshots stay." } : `Enabled ${app}`,
+      error: `${app} was not ${disabled ? "disabled" : "enabled"}`,
+      invalidate: syncData,
+    })
+    setSwitching(false)
+  }
+
+  return (
+    <div className="flex max-w-5xl flex-col gap-8">
+      <PageTitle
+        title={t.name}
+        badges={
+          <>
+            <SyncHealthBadge health={t.health} damaged={t.damagedSnapshots} />
+            {t.disabled && <Badge variant="secondary">disabled</Badge>}
+          </>
+        }
+        summary={
+          t.lastBackup ? (
+            <>
+              Last backup <When at={t.lastBackup} /> · {formatBytes(t.storedBytes)} on disk
+            </>
+          ) : (
+            "No backup yet"
+          )
+        }
+        actions={
+          <>
+            <Button variant="outline" onClick={() => setRotating(true)}>
+              <KeyRoundIcon data-icon="inline-start" />
+              Rotate token
+            </Button>
+            <Button variant="outline" onClick={() => void setDisabled(!t.disabled)} disabled={switching}>
+              {switching ? <Spinner data-icon="inline-start" /> : t.disabled ? <PlayIcon data-icon="inline-start" /> : <PauseIcon data-icon="inline-start" />}
+              {t.disabled ? "Enable" : "Disable"}
+            </Button>
+            <Button variant="outline" className="text-destructive" onClick={remove.open} disabled={remove.busy}>
+              <Trash2Icon data-icon="inline-start" />
+              Remove
+            </Button>
+          </>
+        }
+      />
+      {q.error && <LoadError title="This may be out of date" error={q.error} />}
+      {t.disabled && (
+        <Alert>
+          <PauseIcon />
+          <AlertTitle>Disabled</AlertTitle>
+          <AlertDescription>ferrybox refuses this app's backups and reads. Its snapshots stay, and you can still restore them here.</AlertDescription>
+        </Alert>
+      )}
+      {t.damagedSnapshots > 0 && (
+        <Alert variant="destructive">
+          <TriangleAlertIcon />
+          <AlertTitle>{plural(t.damagedSnapshots, "snapshot is", "snapshots are")} damaged</AlertTitle>
+          <AlertDescription>
+            Some stored data does not match its digest. The next backup sends that data again if the app still has it. <Link href={integrityPath}>See what is damaged</Link>
+          </AlertDescription>
+        </Alert>
+      )}
+
+      <Section title="Jobs" plain>
+        {jobs.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No jobs yet. A job appears with its first backup.</p>
+        ) : (
+          <SyncJobsTable jobs={jobs} onRetention={setRetention} />
+        )}
+      </Section>
+
+      <Section title="About">
+        <Field label="Added">
+          <When at={t.created} />
+        </Field>
+        <Field label="Token made">{t.tokenCreated ? <When at={t.tokenCreated} /> : "Unknown"}</Field>
+        <Field label="New jobs">{t.createJobs ? "Its token may start new jobs" : "Its token may not start new jobs"}</Field>
+        <Field label="Stored">
+          {formatBytes(t.storedBytes)} in {plural(t.blobs, "blob")}, deduplicated and compressed
+        </Field>
+      </Section>
+
+      <Section title="Send backups" plain>
+        <ClientSnippet app={t.name} push={push} />
+      </Section>
+
+      {rotating && <RotateTokenDialog app={app} onClose={() => setRotating(false)} />}
+      {retention && <RetentionDialog job={retention} onClose={() => setRetention(undefined)} />}
+      {remove.dialog}
+    </div>
+  )
+}

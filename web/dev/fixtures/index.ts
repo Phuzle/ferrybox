@@ -15,6 +15,7 @@ import nokubectl from "./nokubectl"
 import noplugin from "./noplugin"
 import slow from "./slow"
 import ssodelete from "./ssodelete"
+import sync from "./sync"
 import update from "./update"
 import type { FixtureFn } from "./types"
 
@@ -37,4 +38,5 @@ export const fixtures: Record<string, FixtureFn> = {
   connect,
   eks,
   nokubectl,
+  sync,
 }

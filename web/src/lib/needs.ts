@@ -1,7 +1,8 @@
 import type { AWSProfile, AWSStatus, HostsResponse } from "@/lib/api"
-import { countdown, sentence } from "@/lib/format"
+import { countdown, plural, sentence } from "@/lib/format"
 import type { Prompt } from "@/lib/keys-api"
 import { hostHref, profileHref, ssoHref } from "@/lib/links"
+import { appPath, type SyncApp } from "@/lib/sync"
 
 export type Need = {
   key: string
@@ -20,6 +21,7 @@ export type NeedSources = {
   hosts?: HostsResponse
   aws?: AWSStatus
   prompts?: Prompt[]
+  apps?: SyncApp[]
   now?: number
 }
 
@@ -134,12 +136,26 @@ function promptNeeds(prompts: Prompt[]): Need[] {
   }))
 }
 
+// backupNeeds: apps with damaged snapshots.
+function backupNeeds(apps: SyncApp[]): Need[] {
+  return apps
+    .filter((a) => a.damagedSnapshots > 0)
+    .map((a) => ({
+      key: `backup-damaged-${a.name}`,
+      level: "error",
+      title: `Backups of ${a.name} are damaged`,
+      description: `${plural(a.damagedSnapshots, "snapshot has", "snapshots have")} data that does not match its digest.`,
+      href: appPath(a.name),
+    }))
+}
+
 // needsFrom lists what the user should look at, worst first.
-export function needsFrom({ hosts, aws, prompts, now = Date.now() }: NeedSources): Need[] {
+export function needsFrom({ hosts, aws, prompts, apps, now = Date.now() }: NeedSources): Need[] {
   const all = [
     ...(prompts ? promptNeeds(prompts) : []),
     ...(hosts ? hostNeeds(hosts) : []),
     ...(aws ? awsNeeds(aws, now) : []),
+    ...(apps ? backupNeeds(apps) : []),
   ]
   // Errors first; the order within a level is kept.
   return [...all.filter((n) => n.level === "error"), ...all.filter((n) => n.level === "warning")]

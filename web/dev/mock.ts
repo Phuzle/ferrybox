@@ -77,7 +77,9 @@ import type {
 import type { HostKnownHosts } from "../src/lib/hosts"
 import type { KeyDetail, KeyJob, KeyList, KeyType } from "../src/lib/keys-api"
 import { noPluginMessage } from "./fixtures/tunnel-log"
+import { noSync } from "./fixtures/sync-data"
 import { iso, type Fixture, type MockHistory, type MockKube } from "./fixtures/types"
+import { cancelSync, syncActivity, syncRoutes } from "./sync"
 import type { KubeconfigConfirm, KubeconfigResult, KubeContext, KubeContexts } from "../src/lib/aws-clusters"
 
 const port = Number(Bun.env.MOCK_PORT ?? 7499)
@@ -275,6 +277,9 @@ const forwardActivity: Record<string, ActivityState> = {
   "needs-tool": "failed",
 }
 
+// syncOf is the scenario's backups (none when the fixture has none).
+const syncOf = (s: State) => (s.sync ??= noSync(s.startedAt))
+
 function activityItems(s: State): ActivityItem[] {
   const out: ActivityItem[] = []
   for (const [name, l] of s.logins) {
@@ -343,7 +348,7 @@ function activityItems(s: State): ActivityItem[] {
       actions: state === "up" || state === "running" || f.state === "waiting-for-you" ? ["stop"] : ["retry", "stop"],
     })
   }
-  out.push(...(s.activity ?? []))
+  out.push(...(s.activity ?? []), ...syncActivity(syncOf(s)))
   return out
 }
 
@@ -390,6 +395,9 @@ function activityAct(s: State, id: string, action: ActivityAction): Response {
         if (f.enabled && f.state === "starting") Object.assign(f, { state: "connected", since: iso(Date.now()), retries: 0 })
       }, 1500)
     }
+  } else if (it.kind.startsWith("sync-")) {
+    cancelSync(syncOf(s), it.ref)
+    syncChange(s, "sync.tasks")
   } else {
     const extra = s.activity?.find((x) => x.id === id)
     if (extra && action === "cancel") Object.assign(extra, { state: "stopped", detail: "Cancelled", updated: now, actions: [] })
@@ -435,7 +443,12 @@ function match(pattern: string, path: string): Record<string, string> | undefine
 // confirmed is the daemon's confirm-token check (T-47, T-46): with no
 // ?confirm= it answers 409 with a new token from ask; with a token for
 // target it answers nothing (undefined) and the change goes ahead.
-function confirmed(c: Ctx, target: string, ask: (confirm: string, expires: string) => Response): Response | undefined {
+function confirmed(
+  c: Ctx,
+  target: string,
+  ask: (confirm: string, expires: string) => Response,
+  extra: Record<string, unknown> = {}
+): Response | undefined {
   const now = Date.now()
   for (const [t, v] of c.s.confirms) if (v.expires < now) c.s.confirms.delete(t)
   const sent = c.url.searchParams.get("confirm")
@@ -447,10 +460,10 @@ function confirmed(c: Ctx, target: string, ask: (confirm: string, expires: strin
   const v = c.s.confirms.get(sent)
   c.s.confirms.delete(sent)
   const stale = "that confirmation is unknown, used, expired or for something else: ask again"
-  if (!v || v.target !== target) return fail(409, stale)
+  if (!v || v.target !== target) return fail(409, stale, extra)
   if (c.s.staleConfirm && !c.s.refusedOnce.has(target)) {
     c.s.refusedOnce.add(target)
-    return fail(409, stale)
+    return fail(409, stale, extra)
   }
   return undefined
 }
@@ -482,6 +495,12 @@ const stamp = (ms = Date.now()) => new Date(ms).toISOString()
 // change sends a "change" event down the stream, as notify.Service.Changed.
 function change(s: State, kind: "forward.log" | "forward.history", id: number) {
   const data = `event: change\ndata: ${JSON.stringify({ kind, id })}\n\n`
+  for (const cl of s.clients) if (!cl.send(data)) s.clients.delete(cl)
+}
+
+// syncChange is a Sync change event: no id (T-81).
+function syncChange(s: State, kind: string) {
+  const data = `event: change\ndata: ${JSON.stringify({ kind })}\n\n`
   for (const cl of s.clients) if (!cl.send(data)) s.clients.delete(cl)
 }
 
@@ -2197,6 +2216,21 @@ const routes: Route[] = [
     },
   },
 ]
+
+// The Sync routes (dev/sync.ts), on the scenario's backups.
+for (const r of syncRoutes)
+  routes.push({
+    method: r.method,
+    pattern: r.pattern,
+    handle: (c) =>
+      r.handle({
+        ...c,
+        sync: syncOf(c.s),
+        changed: (kind) => syncChange(c.s, kind),
+        confirm: (target, error, extra) =>
+          confirmed(c, target, (confirm, expires) => json(409, { error, code: "confirm_needed", confirm, expires, ...extra }), { code: "confirm_stale" }),
+      }),
+  })
 
 // addKubectlForward is POST /v1/forwards with via "kubectl" (T-54): host
 // is a context of the kubeconfig, resource svc/<name> or pod/<name>, spec

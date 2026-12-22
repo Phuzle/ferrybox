@@ -24,13 +24,24 @@ export function invalidationsFor(kind: NotificationKind | string): string[] {
 // changeInvalidations is what a change event (DaemonChange) makes stale: a
 // forward's log, or its history, the forwards list (its state) and the
 // activity list. Only that forward's keys, so a chatty tunnel does not
-// refetch everything.
+// refetch everything. Sync's kinds carry no id.
 export function changeInvalidations(c: DaemonChange): KeyMatch {
   if (c.kind === "forward.log" && c.id) return [`/v1/forwards/${c.id}/log`]
   if (c.kind === "forward.history" && c.id) {
     const history = `/v1/forwards/${c.id}/history`
     return (key: string) =>
       key === "/v1/forwards" || key === "/v1/activity" || key === history || key.startsWith(history + "?")
+  }
+  switch (c.kind) {
+    case "sync.tenants":
+    case "sync.snapshots":
+      return ["/v1/sync/tenants", "/v1/sync/jobs"]
+    case "sync.tasks":
+      return ["/v1/sync/tasks", "/v1/activity"]
+    case "sync.scrub":
+      // Sent when a scrub starts and when it ends: what it found changes
+      // the apps' and jobs' health.
+      return ["/v1/sync/scrub", "/v1/sync/tenants", "/v1/sync/jobs"]
   }
   return []
 }
