@@ -26,6 +26,22 @@ Sources (each NAME is how the source appears in the snapshot):
   --file NAME=PATH        one file
   --sqlite NAME=PATH      a live SQLite database, copied with its backup API
   --stdin NAME[=FILE]     standard input, stored as NAME/FILE (default NAME/stdin)
+  --postgres NAME=DB      a PostgreSQL database, through pg_dump
+  --mysql NAME=DB         a MySQL or MariaDB database, through its dump tool
+  --mongodb NAME[=DB]     a MongoDB database, or all of them, through mongodump
+  --redis NAME            a Redis server, through redis-cli --rdb
+  --command NAME[=FILE]   what a command prints, stored as NAME/FILE (default
+                          NAME/stdout). The command follows --, last on the line:
+                          --command etc=etc.tar -- tar -c /etc
+
+For database sources and --command:
+  --container NAME        run the dump tool or command inside this container
+  --db-host, --db-port, --db-user
+                          the server, as seen from where the dump tool runs
+  --password-env VAR      the environment variable that holds the password, where
+                          the dump tool runs (default: the database's usual ones)
+  --uri-env VAR           MongoDB: the variable that holds a mongodb:// URI
+  --oplog                 MongoDB: one point in time, for a replica set
 
 Connection (flags override the environment):
   --url URL               FERRYBOX_URL: the daemon's push URL
@@ -86,6 +102,18 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         file: { type: "string", multiple: true },
         sqlite: { type: "string", multiple: true },
         stdin: { type: "string" },
+        postgres: { type: "string", multiple: true },
+        mysql: { type: "string", multiple: true },
+        mongodb: { type: "string", multiple: true },
+        redis: { type: "string", multiple: true },
+        command: { type: "string" },
+        container: { type: "string" },
+        "db-host": { type: "string" },
+        "db-port": { type: "string" },
+        "db-user": { type: "string" },
+        "password-env": { type: "string" },
+        "uri-env": { type: "string" },
+        oplog: { type: "boolean" },
         to: { type: "string" },
         source: { type: "string", multiple: true },
         "keep-setid": { type: "boolean" },
@@ -185,7 +213,33 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           const [name, filename] = pair(v.stdin, "--stdin", true);
           sources.push({ kind: "stdin", name, ...(filename ? { filename } : {}) });
         }
-        if (sources.length === 0) throw new UsageError("backup needs at least one source: --folder, --file, --sqlite or --stdin");
+        const db = {
+          ...(v.container !== undefined ? { container: v.container } : {}),
+          ...(v["db-host"] !== undefined ? { host: v["db-host"] } : {}),
+          ...(v["db-port"] !== undefined ? { port: Number(v["db-port"]) } : {}),
+          ...(v["db-user"] !== undefined ? { user: v["db-user"] } : {}),
+          ...(v["password-env"] !== undefined ? { passwordEnv: v["password-env"] } : {}),
+        };
+        for (const kind of ["postgres", "mysql"] as const) {
+          for (const s of v[kind] ?? []) {
+            const [name, database] = pair(s, `--${kind}`, true);
+            if (!database) throw new UsageError(`--${kind} ${name}: want NAME=DATABASE`);
+            sources.push({ kind, name, database, ...db });
+          }
+        }
+        for (const s of v.mongodb ?? []) {
+          const [name, database] = pair(s, "--mongodb", true);
+          sources.push({ kind: "mongodb", name, ...db, ...(database ? { database } : {}), ...(v["uri-env"] !== undefined ? { uriEnv: v["uri-env"] } : {}), ...(v.oplog ? { oplog: true } : {}) });
+        }
+        for (const name of v.redis ?? []) sources.push({ kind: "redis", name, ...db });
+        if (v.command !== undefined) {
+          const [name, filename] = pair(v.command, "--command", true);
+          if (args.length === 0) throw new UsageError("--command needs a command after --");
+          sources.push({ kind: "command", name, argv: args, ...(filename ? { filename } : {}), ...(v.container !== undefined ? { container: v.container } : {}) });
+        } else if (args.length > 0) {
+          throw new UsageError("backup takes its sources as flags; only --command is followed by a command, after --");
+        }
+        if (sources.length === 0) throw new UsageError("backup needs at least one source, such as --folder, --sqlite or --postgres (see --help)");
         const labels: Record<string, string> = {};
         for (const l of v.label ?? []) {
           const [k, val] = pair(l, "--label");
@@ -213,7 +267,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         const r = await ferry.restore({ job, tag, to: v.to, keepSetID: v["keep-setid"] ?? false, ...(v.source ? { sources: v.source } : {}) });
         out(
           `${job}@${r.receipt.tag}: restored ${r.files} files, ${r.dirs} folders, ${r.symlinks} symlinks, ${r.bytes} bytes into ${v.to}` +
-            (r.skipped.length ? `\n${r.skipped.length} skipped:\n${r.skipped.map((s) => `  ${s.path}: ${s.reason}`).join("\n")}` : ""),
+            (r.skipped.length ? `\n${r.skipped.length} skipped:\n${r.skipped.map((s) => `  ${s.path}: ${s.reason}`).join("\n")}` : "") +
+            r.dumps.map((d) => `\n${d.path} is a ${d.kind} dump. To load it: ${d.load}`).join(""),
           r,
         );
         return r.skipped.length ? 1 : 0;
