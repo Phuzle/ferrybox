@@ -240,7 +240,7 @@ func syncAppsAdd(args []string, stdout, stderr io.Writer) int {
 	pm2 := fs.String("pm2", "", "it is this pm2 `process`")
 	systemd := fs.String("systemd", "", "it is this systemd `unit`")
 	host := fs.Bool("host", false, "just files on the server")
-	node := fs.String("node", "", "full `path` of the Node or bun to use there (default: found by itself)")
+	node := fs.String("node", "", "full `path` of the Node or bun to use there (default: found by itself). It runs as the user of the login,\nso it must not be a file others can write")
 	pos, code, ok := syncArgs(fs, args, "<app> -on <connection> (-docker <container> | -pm2 <process> | -systemd <unit> | -host) [-node <path>]", 1, 1, stderr)
 	if !ok {
 		return code

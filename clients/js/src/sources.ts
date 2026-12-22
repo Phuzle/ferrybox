@@ -32,8 +32,8 @@ export interface SqliteSource {
   kind: "sqlite";
   name: string;
   path: string;
-  /** Where the app's node_modules are, to find better-sqlite3; default the current folder. */
-  appDir?: string;
+  /** Where the app's node_modules are, to find better-sqlite3; default the current folder, null to not use it. */
+  appDir?: string | null;
 }
 
 /** A byte stream (default: process.stdin), stored as <name>/<filename> (default "stdin"). */

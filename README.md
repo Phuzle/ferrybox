@@ -239,6 +239,7 @@ ferrybox snapshots ls myapp
 ferrybox restore myapp/db -to ./restored
 ferrybox sync connections add vps my-ssh-host        # or let ferrybox fetch them over ssh
 ferrybox sync apps add shop -on vps -docker shop-web # needs Node 20+ or bun there; installs nothing
+                                                     # -node <path> runs as the login's user: never a file others can write
 ferrybox sync jobs add shop/data -folder uploads=/app/uploads -sqlite db=/app/app.db
 ferrybox sync run shop/data
 ```

@@ -63,27 +63,40 @@ func hashToken(token string) []byte {
 // tenant of that name left are never taken over: they are deleted if it was
 // being removed, else moved aside (orphanPrefix).
 func (s *Store) AddTenant(ctx context.Context, name string) (token string, err error) {
+	token = NewToken()
+	if err := s.addTenant(ctx, name, hashToken(token)); err != nil {
+		return "", err
+	}
+	return token, nil
+}
+
+// addTenant is the one way a tenant is made, with files of an earlier one
+// out of the way first. A nil tokenHash means that it has no token.
+func (s *Store) addTenant(ctx context.Context, name string, tokenHash []byte) error {
 	if !protocol.ValidName(name) {
-		return "", fmt.Errorf("%q is not a valid tenant name: 1 to 63 of a-z, 0-9 and -, starting with a letter or digit", name)
+		return fmt.Errorf("%q is not a valid tenant name: 1 to 63 of a-z, 0-9 and -, starting with a letter or digit", name)
 	}
 	gone, err := s.clearTenantDir(ctx, name)
 	if gone != "" {
 		defer s.deleteRemoved(gone)
 	}
 	if err != nil {
-		return "", err
+		return err
 	}
-	token = NewToken()
 	now := nowText(s.now())
+	var hash, tokenCreated any
+	if tokenHash != nil {
+		hash, tokenCreated = tokenHash, now
+	}
 	_, err = s.db.ExecContext(ctx, `INSERT INTO sync_tenants (name, created_at, token_hash, token_created_at) VALUES (?, ?, ?, ?)`,
-		name, now, hashToken(token), now)
+		name, now, hash, tokenCreated)
 	if err != nil && strings.Contains(err.Error(), "UNIQUE") {
-		return "", fmt.Errorf("%s: %w", name, ErrTenantExists)
+		return fmt.Errorf("%s: %w", name, ErrTenantExists)
 	}
 	if err == nil {
 		s.changed(ChangedTenants)
 	}
-	return token, err
+	return err
 }
 
 // ResetToken gives tenant a new token, replacing the old one at once.

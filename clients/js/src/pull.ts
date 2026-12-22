@@ -200,24 +200,62 @@ function sweepTmp(): void {
   }
 }
 
+/** Whether process pid runs as this user in every way. */
+function sameUser(pid: string): boolean {
+  // Not the owner of /proc/<pid>: a process can make root own that.
+  const ids = /^Uid:\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)$/m.exec(readFileSync(`/proc/${pid}/status`, "utf8"));
+  const me = String(process.getuid?.());
+  return ids !== null && ids.slice(1).every((id) => id === me);
+}
+
 /**
- * For an app under pm2 or systemd, its process says where its outbox and its
- * node_modules (better-sqlite3) are. In a container that is this process's own
- * environment and folder. Unreadable (another user's process): the defaults.
+ * The app's process says where its outbox and its node_modules
+ * (better-sqlite3) are: takes its settings and folder over. Returns false
+ * when the app runs as another user than this client, which may have more
+ * rights: then nothing the app could have written may be loaded or obeyed.
  */
-function likeApp(): void {
+function appProcess(): boolean {
+  // A container's HOME may be the app user's, while this is root.
+  if (process.getuid?.() === 0 && statSync(homedir(), { throwIfNoEntry: false })?.uid !== 0) process.env.HOME = "/root";
   const pid = process.env.FERRYBOX_PULL_PID;
-  if (!pid || !/^[0-9]+$/.test(pid)) return;
+  delete process.env.FERRYBOX_PULL_PID;
+  if (!pid || !/^[0-9]+$/.test(pid)) return true; // files on the host
+  const own = () => {
+    if (!sameUser(pid)) return false;
+    // In a container the app may be any process: root's PID 1 may have
+    // started it as another user.
+    if (pid !== "1") return true;
+    return readdirSync("/proc").every((p) => {
+      if (!/^[0-9]+$/.test(p)) return true;
+      try {
+        return sameUser(p);
+      } catch {
+        return !existsSync(`/proc/${p}`); // it has just ended
+      }
+    });
+  };
   try {
-    for (const kv of readFileSync(`/proc/${pid}/environ`, "utf8").split("\0")) {
-      const eq = kv.indexOf("=");
-      if (["FERRYBOX_OUTBOX", "FERRYBOX_STATE", "FERRYBOX_NAMESPACE", "XDG_STATE_HOME"].includes(kv.slice(0, eq))) process.env[kv.slice(0, eq)] = kv.slice(eq + 1);
-    }
-    process.chdir(`/proc/${pid}/cwd`);
+    if (!own()) return false;
   } catch {
-    // not ours to read
+    return false;
+  }
+  const dir = process.cwd();
+  try {
+    const env = readFileSync(`/proc/${pid}/environ`, "utf8").split("\0");
+    process.chdir(`/proc/${pid}/cwd`);
+    if (!own()) throw new Error("it changed");
+    for (const kv of env) {
+      const eq = kv.indexOf("=");
+      if (APP_ENV.includes(kv.slice(0, eq))) process.env[kv.slice(0, eq)] = kv.slice(eq + 1);
+    }
+    return true;
+  } catch {
+    process.chdir(dir);
+    return false;
   }
 }
+
+const APP_ENV = ["FERRYBOX_OUTBOX", "FERRYBOX_STATE", "FERRYBOX_NAMESPACE", "XDG_STATE_HOME"];
 
 function expandHome(p: string): string {
   return p === "~" ? homedir() : p.startsWith("~/") ? join(homedir(), p.slice(2)) : p;
@@ -229,8 +267,13 @@ export async function run(cfg: PullConfig, input: Readable, output: Writable): P
   process.removeAllListeners("warning");
   // Files made here are for this user only (the copy of a SQLite database).
   process.umask(0o077);
-  likeApp();
+  const own = appProcess();
   const log = (msg: string) => process.stderr.write(`${msg}\n`);
+  if (!own) {
+    // In a container these are the app's too.
+    for (const k of APP_ENV) delete process.env[k];
+    log("the app does not run as the user of this login, or its process cannot be read, so its own Node, modules, settings and outbox are not used");
+  }
 
   let tmp: string | undefined;
   const stop = new AbortController();
@@ -280,12 +323,15 @@ export async function run(cfg: PullConfig, input: Readable, output: Writable): P
   const runtime = process.versions.bun ? `bun ${process.versions.bun}` : `node ${process.versions.node}`;
   let report: PullReport = { runtime };
   try {
-    const sources = cfg.sources.map((s) => ("path" in s ? { ...s, path: expandHome(s.path) } : s));
+    const sources = cfg.sources.map((s) => {
+      if (!("path" in s)) return s;
+      return { ...s, path: expandHome(s.path), ...(s.kind === "sqlite" && !own ? { appDir: null } : {}) };
+    });
     if (cfg.check) {
       report.sources = await Promise.all(sources.map(look));
     } else {
       sweepTmp();
-      await drain(ferry, report, log);
+      if (own) await drain(ferry, report, log);
       phase = "backup";
       await backup(ferry, cfg, sources, report, () => (tmp ??= mkdtempSync(join(tmpdir(), TMP_PREFIX))), stop.signal, log);
     }

@@ -157,6 +157,9 @@ func TestPullDrainsTheOutbox(t *testing.T) {
 	r.app("", App{Tenant: "shop", Runtime: RuntimeHost, Node: node}, "data", Source{"folder", "f", filepath.Join(h, "data")})
 	run := r.pull("shop", "data", TriggerManual)
 	r.wantState(run, StateDone, "")
+	if log := r.logOf(run.ID); !strings.Contains(log, "outbox saved") {
+		t.Errorf("the saved snapshot is not mentioned:\n%s", log)
+	}
 	if run.Drained != 1 || r.snapshots("shop") != 2 {
 		t.Errorf("drained %d, %d snapshots\n%s", run.Drained, r.snapshots("shop"), r.logOf(run.ID))
 	}
@@ -168,8 +171,14 @@ func TestPullDrainsTheOutbox(t *testing.T) {
 	}
 	// It is still there for its own app.
 	r.app("", App{Tenant: "other", Runtime: RuntimeHost, Node: node}, "data", Source{"folder", "f", filepath.Join(h, "data")})
-	if run := r.pull("other", "data", TriggerManual); run.Drained != 1 {
+	r.MaxLog = 2 // the first line, and the one that says no more are kept
+	run = r.pull("other", "data", TriggerManual)
+	if run.Drained != 1 {
 		t.Errorf("the other app's own pull drained %d", run.Drained)
+	}
+	// Saved snapshots count against the limit: the server decides how many.
+	if log := r.logOf(run.ID); strings.Contains(log, "outbox saved") || !strings.Contains(log, "more lines are not kept") {
+		t.Errorf("the log went over its limit:\n%s", log)
 	}
 }
 

@@ -60,6 +60,8 @@ type Puller struct {
 	SSHArgs []string
 	// Client is the pull client's code; nil means the one in this binary.
 	Client []byte
+	// MaxLog is the most lines kept of what a run said (MaxLogLines).
+	MaxLog int
 	// MinFree is how much disk space a run must leave (DefaultMinFree).
 	MinFree int64
 	// Free says how much of dir's disk is free; nil asks the system.
@@ -112,6 +114,9 @@ func (p *Puller) Start(ctx context.Context, h daemon.Host) (func(context.Context
 	}
 	if p.Client == nil {
 		p.Client = clientjs.PullClient()
+	}
+	if p.MaxLog == 0 {
+		p.MaxLog = MaxLogLines
 	}
 	if p.MinFree == 0 {
 		p.MinFree = DefaultMinFree
@@ -261,10 +266,10 @@ func (p *Puller) work(ctx context.Context, st *pullStore, a *active, app App, j 
 		a.lines++
 		n := a.lines
 		a.mu.Unlock()
-		if n == MaxLogLines && !always {
+		if n == p.MaxLog && !always {
 			text = "(more lines are not kept)"
 		}
-		if n <= MaxLogLines || always {
+		if n <= p.MaxLog || always {
 			if err := st.addLog(bg, run.ID, text); err != nil {
 				p.log.Error("sync: run log", "run", run.ID, "err", err)
 			}
@@ -298,7 +303,7 @@ func (p *Puller) work(ctx context.Context, st *pullStore, a *active, app App, j 
 				}
 			})
 			if !own {
-				say(fmt.Sprintf("snapshot %s/%s@%s from the app's outbox saved", run.Tenant, job, tag), true)
+				say(fmt.Sprintf("snapshot %s/%s@%s from the app's outbox saved", run.Tenant, job, tag), false)
 			}
 		},
 		OnReport:  func(r syncapi.PullReport) { a.mu.Lock(); a.report = &r; a.mu.Unlock() },

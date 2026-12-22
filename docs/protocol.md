@@ -683,7 +683,7 @@ snapshots from the tenant's outbox, of any job; `backup` for the run's own, whic
 
 The client:
 
-- first drains the outbox (section 11), if the server has one, as the pull's tenant only: records of another tenant are
+- first drains the outbox (section 11), if the app has one and runs as this user (see below), as the pull's tenant only: records of another tenant are
   left alone and logged. An outbox in use by the app is left to it; the backup goes on;
 - then backs up **without** the outbox: it uploads each missing blob as it is cut, then the manifest, commits, verifies
   the receipt, and saves its file index. A run that is cut off leaves no snapshot, and blobs the next run finds stored;
@@ -694,6 +694,14 @@ The client:
   daemon for `idleSeconds` (60). The daemon pings a quiet connection every 15 s;
 - writes nothing on the server but the file index and, during a SQLite backup, a copy of the database in a folder of its
   own (0700, the file 0600), deleted when it exits.
+
+**The app's user.** The remote command and the client run as the user the login is, often root, while the app may run
+as another. They use the app's own Node, folder, modules (`better-sqlite3`), settings and outbox only when all four
+ids on the `Uid:` line of the app's `/proc/<pid>/status` are that user's; in a container, those of PID 1 and of every
+other process too. Otherwise Node is looked for in the usual places, the outbox is left alone, and the run's log says
+so: a broken-into app must not become root at the next backup. For the same reason `docker exec` starts in `/`. A Node
+path the user gives (`-node`) is run as the login's user whatever the app runs as, so it must not be a file, or in a
+folder, that another user can write.
 
 With `"check": true` it only looks at the sources and reports `"sources": [{"name", "ok", "detail"}]`.
 

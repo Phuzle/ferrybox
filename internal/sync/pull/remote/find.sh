@@ -1,5 +1,9 @@
 # Finds a Node (20 or newer) or bun and runs $LOADER with it. $NODE is the
 # one the user chose, $PID the app's process, if any.
+#
+# The app's own program is used only if the app runs as the user this login
+# is. Else a broken-into app of a user with fewer rights, say www, would get
+# this login's, say root's, at the next backup.
 unset NODE_OPTIONS BUN_OPTIONS NODE_PATH NODE_REPL_EXTERNAL_MODULE
 old=
 try() {
@@ -10,11 +14,24 @@ try() {
 	FBXV*) old=${v#FBXV} ;;
 	esac
 }
+# own: process $1 has this user as its real, effective, saved and file system
+# user. Who owns /proc/$1 says nothing: a process can make root own it.
+own() {
+	[ -r "/proc/$1/status" ] || return 1
+	while read -r k a b c d _; do
+		[ "$k" = Uid: ] || continue
+		[ "$a $b $c $d" = "$ME $ME $ME $ME" ]
+		return
+	done <"/proc/$1/status"
+	return 1
+}
+ME=$(id -u 2>/dev/null)
+# A container's HOME may be the app user's, while this is root.
+if [ "$ME" = 0 ] && ! [ -O "$HOME" ]; then export HOME=/root; fi
 if [ -n "$NODE" ]; then
 	try "$NODE"
 else
-	if [ -n "$PID" ]; then
-		e=$(readlink "/proc/$PID/exe" 2>/dev/null)
+	if [ -n "$PID" ] && own "$PID" && e=$(readlink "/proc/$PID/exe" 2>/dev/null) && own "$PID"; then
 		case ${e##*/} in node | nodejs | bun) try "$e" ;; esac
 	fi
 	try "$(command -v node 2>/dev/null)"

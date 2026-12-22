@@ -32,6 +32,7 @@ while :; do
 	case $1 in
 	-i) shift ;;
 	-e) export "$2"; shift 2 ;;
+	-w) shift 2 ;;
 	*) break ;;
 	esac
 done
@@ -52,7 +53,7 @@ type server struct {
 	knownHostsText string
 }
 
-func newServer(t *testing.T) *server {
+func newServer(t *testing.T, caps ...string) *server {
 	t.Helper()
 	needClient(t)
 	if _, err := exec.LookPath("ssh"); err != nil {
@@ -62,7 +63,7 @@ func newServer(t *testing.T) *server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &server{SSHD: sshdtest.Start(t, keys.AuthorizedLine(g.Pub, "e2e")), t: t}
+	s := &server{SSHD: sshdtest.StartWith(t, sshdtest.Options{AuthorizedKeys: keys.AuthorizedLine(g.Pub, "e2e"), CapAdd: caps}), t: t}
 	dir := t.TempDir()
 	id := filepath.Join(dir, "id")
 	if err := os.WriteFile(id, g.PEM, 0o600); err != nil {
@@ -465,5 +466,118 @@ cp /tmp/pm2.pid /root/.pm2/pids/my-api-0.pid; echo 1 > /root/.pm2/pids/my-api-ot
 	r.wantState(r.pull("c", "j", TriggerSchedule), StateFailed, CodeNoRuntime)
 	if got := s.sh("ls -d /srv/state-*"); got != "/srv/state-pm2\n/srv/state-unit\n" {
 		t.Errorf("the apps' own state folders were not used: %q", got)
+	}
+}
+
+// plantedApp makes the folder dir with a "node" and a better-sqlite3, which
+// both note in /tmp/ran who ran them and then work, and starts the app there
+// as user with that node. Its pid goes to /tmp/<name>.pid.
+func (s *server) plantedApp(name, dir, user string) {
+	s.t.Helper()
+	s.put(dir+"/node_modules/better-sqlite3/index.js", `const fs = require("fs");
+fs.appendFileSync("/tmp/ran", "module as " + process.getuid() + "\n");
+module.exports = class { constructor(p) { this.p = p; } async backup(d) { fs.copyFileSync(this.p, d); } close() {} };
+`)
+	// A copy of Node that notes its start: only what it is told to preload
+	// differs from the system's, so it is the program itself that is found.
+	s.sh(fmt.Sprintf(`cp /opt/real/node %[1]s/node; chown -R %[2]s %[1]s; : > /tmp/ran; chmod 666 /tmp/ran
+su -s /bin/sh %[2]s -c 'cd %[1]s && FERRYBOX_OUTBOX=%[1]s/outbox FERRYBOX_STATE=%[1]s/state exec ./node -e "setInterval(()=>{},1e6)"' </dev/null >/dev/null 2>&1 &
+for i in 1 2 3 4 5 6 7 8 9 10; do
+	p=$(pgrep -f "^./node -e setInterval" -u %[2]s | tail -1)
+	[ -n "$p" ] && break
+	sleep 0.3
+done
+echo "$p" > /tmp/%[3]s.pid`, dir, user, name))
+	if got := s.sh(fmt.Sprintf(`readlink /proc/$(cat /tmp/%s.pid)/exe`, name)); got != dir+"/node\n" {
+		s.t.Fatalf("the app's program is %q; root cannot see it, so this would prove nothing", got)
+	}
+}
+
+// Root logs in, and the app runs as another user: what that user can write
+// is not run as root, or a broken-into app would become root at the next
+// backup. The backup works with the system's Node. An app of root's own is
+// the control: there the same files are used.
+func TestRootRunsNothingOfTheAppsUser(t *testing.T) {
+	s := newServer(t, "SYS_PTRACE")
+	s.put("/srv/f/a", "hello")
+	s.sh(`sqlite3 /srv/app.db "CREATE TABLE t (v TEXT); INSERT INTO t VALUES ('row')"
+adduser -D www; mkdir -p /opt/real /root/.pm2/pids; mv /usr/bin/node /opt/real/node`)
+	// Without node:sqlite, so that better-sqlite3 is wanted. It says who
+	// started it, to tell the system's Node from the app's.
+	s.put("/usr/bin/node", "#!/bin/sh\necho \"system node as $(id -u)\" >> /tmp/ran\nexec /opt/real/node --no-experimental-sqlite \"$@\"\n")
+	s.put("/usr/local/bin/systemctl", "#!/bin/sh\nfor u; do :; done\ncat \"/tmp/${u%.service}.pid\"\n")
+	s.sh(`chmod 755 /usr/bin/node /usr/local/bin/systemctl`)
+	s.plantedApp("mine", "/srv/mine", "root")
+	s.plantedApp("www", "/home/www/app", "www")
+	s.sh(`cp /tmp/www.pid /root/.pm2/pids/www-0.pid`)
+
+	r := s.rig(nil)
+	srcs := []Source{{"folder", "f", "/srv/f"}, {"sqlite", "db", "/srv/app.db"}}
+	r.app("vps", App{Tenant: "mine", Runtime: RuntimeSystemd, Target: "mine.service"}, "j", srcs...)
+	r.app("vps", App{Tenant: "minenode", Runtime: RuntimeSystemd, Target: "mine.service", Node: "/usr/bin/node"}, "j", srcs...)
+	r.app("vps", App{Tenant: "unit", Runtime: RuntimeSystemd, Target: "www.service"}, "j", srcs...)
+	r.app("vps", App{Tenant: "pm2", Runtime: RuntimePM2, Target: "www"}, "j", srcs...)
+
+	ran := func(tenant string) string {
+		s.sh(": > /tmp/ran")
+		run := r.pull(tenant, "j", TriggerSchedule)
+		r.wantState(run, StateDone, "")
+		if got := queryText(t, filepath.Join(r.restore(tenant, "j", run.Tag), "db/app.db"), "SELECT v FROM t"); got != "row" {
+			t.Errorf("%s: database %q", tenant, got)
+		}
+		return s.sh("cat /tmp/ran") + "LOG " + r.logOf(run.ID)
+	}
+	if got := ran("mine"); strings.Contains(got, "system node") {
+		t.Errorf("root's own app: its Node was not used: %s", got)
+	}
+	if got := ran("minenode"); !strings.Contains(got, "module as 0") {
+		t.Errorf("root's own app: its better-sqlite3 was not used: %s", got)
+	}
+	if got := s.sh("ls -d /srv/mine/state"); got != "/srv/mine/state\n" {
+		t.Errorf("root's own app: its state folder was not used: %q", got)
+	}
+	s.sh("mkdir -p /home/www/app/outbox/v1; chown -R www /home/www/app/outbox")
+	for _, tenant := range []string{"unit", "pm2"} {
+		got := ran(tenant)
+		if strings.Contains(got, "module as") || !strings.Contains(got, "system node as 0") {
+			t.Errorf("%s: root ran the app user's files: %s", tenant, got)
+		}
+		if !strings.Contains(got, "does not run as the user of this login") {
+			t.Errorf("%s: the log does not say so: %s", tenant, got)
+		}
+	}
+	if got := s.sh("ls -d /home/www/app/state 2>/dev/null; ls -A /home/www/app/outbox/v1"); got != "" {
+		t.Errorf("root wrote in the app user's folders: %q", got)
+	}
+}
+
+// The same in a container whose root starts the app as another user:
+// `docker exec` is root there.
+func TestContainerRootRunsNothingOfTheAppsUser(t *testing.T) {
+	s := newServer(t, "SYS_PTRACE")
+	home(t)
+	if d := dockerConfig(); d != "" {
+		t.Setenv("DOCKER_HOST", d)
+	}
+	s.sh(`mkdir -p /srv; sqlite3 /srv/app.db "CREATE TABLE t (v TEXT); INSERT INTO t VALUES ('row')"
+adduser -D www; mkdir -p /opt/real; mv /usr/bin/node /opt/real/node`)
+	s.put("/usr/bin/node", "#!/bin/sh\nexec /opt/real/node --no-experimental-sqlite \"$@\"\n")
+	s.sh(`chmod 755 /usr/bin/node`)
+	s.plantedApp("www", "/home/www/app", "www")
+	// Where the client starts and looks from.
+	s.sh(`cp -r /home/www/app/node_modules /; chown -R www /node_modules`)
+	r := s.rig(nil)
+	src := Source{"sqlite", "db", "/srv/app.db"}
+	r.app("", App{Tenant: "found", Runtime: RuntimeDocker, Target: s.Name}, "j", src)
+	r.app("", App{Tenant: "given", Runtime: RuntimeDocker, Target: s.Name, Node: "/usr/bin/node"}, "j", src)
+	for _, tenant := range []string{"found", "given"} {
+		run := r.pull(tenant, "j", TriggerManual)
+		r.wantState(run, StateDone, "")
+		if log := r.logOf(run.ID); !strings.Contains(log, "does not run as the user of this login") {
+			t.Errorf("%s: the log does not say so: %s", tenant, log)
+		}
+	}
+	if got := s.sh("cat /tmp/ran"); got != "" {
+		t.Errorf("root ran the app user's files: %s", got)
 	}
 }

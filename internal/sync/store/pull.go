@@ -5,26 +5,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-
-	"github.com/Phuzle/ferrybox/internal/sync/protocol"
 )
 
 // AddPulledTenant creates a tenant without a token: the daemon fetches its
 // backups itself, so nothing can push as it until ResetToken makes one.
+// Files of an earlier tenant are treated as AddTenant treats them.
 func (s *Store) AddPulledTenant(ctx context.Context, name string) error {
-	if !protocol.ValidName(name) {
-		return fmt.Errorf("%q is not a valid tenant name: 1 to 63 of a-z, 0-9 and -, starting with a letter or digit", name)
-	}
-	res, err := s.db.ExecContext(ctx, `INSERT INTO sync_tenants (name, created_at) VALUES (?, ?) ON CONFLICT (name) DO NOTHING`,
-		name, nowText(s.now()))
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return fmt.Errorf("%s: %w", name, ErrTenantExists)
-	}
-	s.changed(ChangedTenants)
-	return nil
+	return s.addTenant(ctx, name, nil)
 }
 
 // TenantDisabled reports whether a tenant's access is off.
