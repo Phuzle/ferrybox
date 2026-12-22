@@ -126,10 +126,7 @@ func (s *Store) RemoveTenant(ctx context.Context, name, created string) error {
 	s.log.Info("sync: tenant removed", "tenant", name)
 	s.changed(ChangedTenants)
 	if gone != "" {
-		if err := os.RemoveAll(gone); err != nil {
-			// The next sweep tries again.
-			s.log.Warn("sync: could not delete all of a removed tenant's files", "path", gone, "err", err)
-		}
+		s.deleteRemoved(gone)
 	}
 	return nil
 }
@@ -157,28 +154,77 @@ func (s *Store) dropTenant(ctx context.Context, name, created string) (string, e
 	if err != nil {
 		return "", err
 	}
-	dir := s.tenantDir(name)
-	gone, err := os.MkdirTemp(filepath.Dir(dir), removedPrefix+name+"-")
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil // no tenant ever pushed anything
-	}
-	if err == nil {
-		err = os.Rename(dir, filepath.Join(gone, name))
-	}
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	gone, err := s.moveAway(name)
+	if err != nil {
+		// The next sweep, or a new tenant with this name, tries again.
 		s.log.Warn("sync: could not move a removed tenant's files away", "tenant", name, "err", err)
 	}
 	return gone, nil
 }
 
-// finishRemovals deletes the folders of removed tenants that a crash left.
-func (s *Store) finishRemovals() {
+// moveAway renames the tenant's folder out of the way and returns where it
+// is now, "" when it has none. The tenant has no row, and its lock is held.
+func (s *Store) moveAway(name string) (string, error) {
+	dir := s.tenantDir(name)
+	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	} else if err != nil {
+		return "", err
+	}
+	gone, err := os.MkdirTemp(filepath.Dir(dir), removedPrefix+name+"-")
+	if err != nil {
+		return "", err
+	}
+	if err := os.Rename(dir, filepath.Join(gone, name)); err != nil {
+		os.Remove(gone)
+		return "", err
+	}
+	return gone, nil
+}
+
+// clearTenantDir moves away a folder called name that belongs to no tenant:
+// a crash, or a rename that failed, left it when its tenant was removed.
+func (s *Store) clearTenantDir(ctx context.Context, name string) (gone string, err error) {
+	tl := s.tenantLock(name)
+	tl.Lock()
+	defer tl.Unlock()
+	if ok, err := s.tenantExists(ctx, name); ok || err != nil {
+		return "", err
+	}
+	if gone, err = s.moveAway(name); err != nil {
+		return "", fmt.Errorf("the files of a removed tenant called %s are in the way: %w", name, err)
+	}
+	if gone != "" {
+		s.log.Info("sync: found the files of a removed tenant", "tenant", name)
+	}
+	return gone, nil
+}
+
+// deleteRemoved deletes what moveAway moved.
+func (s *Store) deleteRemoved(gone string) {
+	if err := os.RemoveAll(gone); err != nil {
+		// The next sweep tries again.
+		s.log.Warn("sync: could not delete all of a removed tenant's files", "path", gone, "err", err)
+	}
+}
+
+// finishRemovals deletes what is left of removed tenants: folders already
+// moved away, and folders named like a tenant that have no row.
+func (s *Store) finishRemovals(ctx context.Context) {
 	dir := filepath.Join(s.dir, "tenants")
 	ents, _ := os.ReadDir(dir)
 	for _, e := range ents {
-		if e.IsDir() && strings.HasPrefix(e.Name(), removedPrefix) {
-			if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
-				s.log.Warn("sync: could not delete a removed tenant's files", "path", e.Name(), "err", err)
+		switch {
+		case !e.IsDir():
+		case strings.HasPrefix(e.Name(), removedPrefix):
+			s.deleteRemoved(filepath.Join(dir, e.Name()))
+		case protocol.ValidName(e.Name()):
+			gone, err := s.clearTenantDir(ctx, e.Name())
+			if err != nil {
+				s.log.Warn("sync: could not clear a removed tenant's files", "tenant", e.Name(), "err", err)
+			}
+			if gone != "" {
+				s.deleteRemoved(gone)
 			}
 		}
 	}
