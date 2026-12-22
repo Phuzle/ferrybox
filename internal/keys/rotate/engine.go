@@ -78,6 +78,7 @@ type run struct {
 	servers []*Server
 	asks    map[*sshm.AskpassRun]bool
 	halted  bool
+	removed []*Server // the old line went in this run
 }
 
 // step saves that sv is about to do state, so a stop is understood later.
@@ -196,6 +197,7 @@ var plainOptions = []string{"-o", "ClearAllForwardings=yes", "-o", "RemoteComman
 // work goes through the servers: first every server gets the new key, proved
 // and in use; then the old lines go, where nothing needs them any more.
 func (r *run) work() {
+	defer r.tryOld()
 	var wg sync.WaitGroup
 	for _, sv := range r.servers {
 		if closed(sv.State) || sv.State == Elsewhere {
@@ -329,21 +331,28 @@ func (r *run) prepare(sv *Server) error {
 
 // add puts the new key's line on sv.
 func (r *run) add(sv *Server, pr *proofRun) (keys.RotateFacts, error) {
-	mine := func() (keys.InstallResult, keys.RotateFacts, error) {
-		remote, done := r.remote(sv.Dest, plainOptions...)
+	type way func() (keys.InstallResult, keys.RotateFacts, error)
+	add := func(remote keys.Remote, done func()) (keys.InstallResult, keys.RotateFacts, error) {
 		defer done()
 		return remote.RotateAdd(r.ctx, r.old, r.new, sv.Dest)
 	}
-	withNew := func() (keys.InstallResult, keys.RotateFacts, error) {
-		remote, done := pr.remote()
-		defer done()
-		return remote.RotateAdd(r.ctx, r.old, r.new, sv.Dest)
+	mine := func() (keys.InstallResult, keys.RotateFacts, error) { return add(r.remote(sv.Dest, plainOptions...)) }
+	withNew := func() (keys.InstallResult, keys.RotateFacts, error) { return add(pr.remote()) }
+	// The host may point at the new key already while the server has lost
+	// that key's line.
+	withOld := func() (keys.InstallResult, keys.RotateFacts, error) {
+		old, err := r.proof(r.ctx, r.old, sv.Dest)
+		if err != nil {
+			return "", keys.RotateFacts{}, err
+		}
+		defer old.close()
+		return add(old.remote())
 	}
 	// Where the new key may be already, it goes first: the old one may be
 	// gone. Elsewhere it would only be a refused login.
-	first, second := mine, withNew
+	ways := []way{mine}
 	if sv.touched {
-		first, second = withNew, mine
+		ways = []way{withNew, mine, withOld}
 	}
 	wasTouched := sv.touched
 	r.mu.Lock()
@@ -353,9 +362,20 @@ func (r *run) add(sv *Server, pr *proofRun) (keys.RotateFacts, error) {
 	if err != nil {
 		return keys.RotateFacts{}, err
 	}
-	res, facts, err := first()
-	if err != nil && sshm.Classify(err.Error()) == "auth_failed" && r.ctx.Err() == nil {
-		res, facts, err = second()
+	var res keys.InstallResult
+	var facts keys.RotateFacts
+	for i, w := range ways {
+		var e error
+		if res, facts, e = w(); e == nil {
+			err = nil
+			break
+		}
+		if i < 2 { // the user's own way in says it best
+			err = e
+		}
+		if sshm.Classify(e.Error()) != "auth_failed" || r.ctx.Err() != nil {
+			break
+		}
 	}
 	if err != nil {
 		return facts, err
@@ -529,21 +549,33 @@ func (r *run) remove(sv *Server) error {
 		if errors.Is(err, keys.ErrUnknownEnd) && r.hard.Err() == nil {
 			return fmt.Errorf("the server puts the old key's line back within a minute unless it got ferrybox's last word; resume to look again: %w", err)
 		}
+		if errors.Is(err, keys.ErrPutBack) && r.hard.Err() == nil {
+			return errors.Join(err, r.backIfRefused(pr, sv))
+		}
 		return err
 	}
 	if err := r.at("after " + Removing); err != nil {
 		return err
 	}
 	r.dropHosts(sv)
-	warning := ""
-	if r.oldStillWorks(sv) {
-		warning = "the old key still gets in here: the server also reads it from somewhere other than ~/.ssh/authorized_keys"
-	}
-	r.mu.Lock()
-	sv.Warning = warning
-	r.mu.Unlock()
 	r.settle(sv, Done, "")
+	r.mu.Lock()
+	r.removed = append(r.removed, sv)
+	r.mu.Unlock()
 	return nil
+}
+
+// backIfRefused gives sv's hosts their old settings back when the server does
+// not take the new key any more, so ssh works for the user meanwhile.
+func (r *run) backIfRefused(pr *proofRun, sv *Server) error {
+	if err := pr.login(r.hard); err == nil || sshm.Classify(err.Error()) != "auth_failed" {
+		return nil
+	}
+	var errs []error
+	for name := range sv.saved {
+		errs = append(errs, r.unpoint(sv, name))
+	}
+	return errors.Join(errs...)
 }
 
 // guarded removes gone's line from dest, in a login proved to use stays.
@@ -587,16 +619,43 @@ func (r *run) dropHosts(sv *Server) {
 	}
 }
 
-// oldStillWorks tries the old key alone, where ferrybox can use it.
-func (r *run) oldStillWorks(sv *Server) bool {
-	pr, err := r.proof(r.hard, r.old, sv.Dest)
-	if err != nil {
-		return false
+// tryOld tries the old key alone on the servers it was removed from. A
+// refused login counts against this computer there (fail2ban, and sshd's own
+// PerSourcePenalties since OpenSSH 9.8), so this comes after everything else,
+// once per server.
+func (r *run) tryOld() {
+	for _, sv := range r.removed {
+		if r.ctx.Err() != nil {
+			return
+		}
+		pr, err := r.proof(r.ctx, r.old, sv.Dest)
+		if err != nil {
+			continue // not a key ferrybox can use
+		}
+		leave, err := r.s.gate.enter(r.ctx, machine(sv.Address))
+		if err != nil {
+			pr.close()
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.ctx, 30*time.Second)
+		err = pr.login(ctx)
+		cancel()
+		leave()
+		pr.close()
+		warning := ""
+		switch {
+		case err == nil:
+			warning = "the old key still gets in here: the server also reads it from somewhere other than ~/.ssh/authorized_keys"
+		case sshm.Classify(err.Error()) != "auth_failed":
+			warning = "the old key's line is gone, but ferrybox could not check that the server refuses it now"
+		}
+		if warning != "" {
+			r.mu.Lock()
+			sv.Warning = warning
+			r.mu.Unlock()
+			r.settle(sv, Done, "")
+		}
 	}
-	defer pr.close()
-	ctx, cancel := context.WithTimeout(r.hard, 30*time.Second)
-	defer cancel()
-	return pr.login(ctx) == nil
 }
 
 // oldLineThere is for an old key ferrybox cannot log in with: the hosts must

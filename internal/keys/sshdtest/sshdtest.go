@@ -64,6 +64,10 @@ type Options struct {
 	// AllowForwarding lets clients forward TCP through the server (a
 	// ProxyJump host); Alpine's sshd_config turns it off.
 	AllowForwarding bool
+	// NoPenalties turns off sshd's PerSourcePenalties, for tests that make
+	// refused logins on purpose: after three, sshd drops every connection
+	// from here for a while.
+	NoPenalties bool
 }
 
 // runTag names this test binary's containers and networks: the pid and a
@@ -157,6 +161,9 @@ func start(t *testing.T, o Options) (*SSHD, error) {
 	fwd := "" // sshd_config decides (tests may edit it)
 	if o.AllowForwarding {
 		fwd = "-o AllowTcpForwarding=yes"
+	}
+	if o.NoPenalties {
+		fwd += " -o PerSourcePenalties=no"
 	}
 	pwAuth := "no"
 	if o.User != "" {
