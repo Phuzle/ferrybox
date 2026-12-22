@@ -62,6 +62,7 @@ import { queryCache } from "@/lib/query"
 import { changeInvalidations, invalidationsFor } from "@/lib/query-events"
 import { navigate, usePath, useSearch } from "@/lib/router"
 import { statusUpdate, v, type UpdateInfo } from "@/lib/update"
+import { syncKeys, type SyncApps } from "@/lib/sync"
 import { useQuery } from "@/lib/use-query"
 import { HomePage, visible } from "@/pages/home"
 import { HostPage } from "@/pages/host"
@@ -83,6 +84,12 @@ import { AWSSSOPage } from "@/pages/aws-sso"
 import { AWSHistoryPage } from "@/pages/aws-history"
 import { AWSSSOSessionPage } from "@/pages/aws-sso-session"
 import { AWSProfilePage } from "@/pages/aws-profile"
+import { SyncAppPage } from "@/pages/sync-app"
+import { SyncAppsPage } from "@/pages/sync-apps"
+import { SyncIntegrityPage } from "@/pages/sync-integrity"
+import { SyncSnapshotPage } from "@/pages/sync-snapshot"
+import { SyncSnapshotsPage } from "@/pages/sync-snapshots"
+import { SyncTaskPage, SyncTasksPage } from "@/pages/sync-tasks"
 import { ActivityPage } from "@/pages/activity"
 import { AboutPage } from "@/pages/about"
 
@@ -256,6 +263,8 @@ function Dashboard({
   const hosts = useQuery<HostsResponse>(hostsKeys.list, { pollMs: 15_000 })
   const aws = useQuery<AWSStatus>("/v1/aws/status", { pollMs: 60_000 })
   const prompts = useQuery<{ prompts: Prompt[] }>("/v1/prompts", { pollMs: 10_000 })
+  // For Home, what needs you, and the command box's apps.
+  const backups = useQuery<SyncApps>(syncKeys.apps, { pollMs: 60_000 })
   // A sign-in's countdown moves on between polls.
   const [now, setNow] = React.useState(() => Date.now())
   React.useEffect(() => {
@@ -263,8 +272,8 @@ function Dashboard({
     return () => window.clearInterval(id)
   }, [])
   const needs = React.useMemo(
-    () => needsFrom({ hosts: hosts.data, aws: aws.data, prompts: prompts.data?.prompts, now }),
-    [hosts.data, aws.data, prompts.data, now]
+    () => needsFrom({ hosts: hosts.data, aws: aws.data, prompts: prompts.data?.prompts, apps: backups.data?.tenants, now }),
+    [hosts.data, aws.data, prompts.data, backups.data, now]
   )
   // A host went down or came back, a sign-in runs out, ssh asks for a
   // password: show it now, not at the next poll. The event's kind says
@@ -344,6 +353,12 @@ function Dashboard({
             <AWSProfilePage key={route.params.profile} profile={route.params.profile} />
           ) : route?.detail?.pattern === "/keys/:id" ? (
             <KeyPage key={route.params.id} id={route.params.id} hosts={hosts} prompts={prompts} />
+          ) : route?.detail?.pattern === "/sync/apps/:app" ? (
+            <SyncAppPage key={route.params.app} app={route.params.app} />
+          ) : route?.detail?.pattern === "/sync/snapshots/:tag" ? (
+            <SyncSnapshotPage tag={route.params.tag} />
+          ) : route?.detail?.pattern === "/sync/tasks/:id" ? (
+            <SyncTaskPage key={route.params.id} id={route.params.id} />
           ) : !page || route?.detail ? (
             <Empty className="flex-1">
               <EmptyHeader>
@@ -358,6 +373,7 @@ function Dashboard({
               hosts={hosts}
               aws={aws}
               prompts={prompts}
+              backups={backups}
               needs={needs}
               onOpenNotifications={() => setBellOpen(true)}
             />
@@ -379,6 +395,14 @@ function Dashboard({
             <AWSDatabasesPage />
           ) : page.path === "/aws/clusters" || page.parent === "/aws/clusters" ? (
             <ClustersPage path={page.path} />
+          ) : page.path === "/sync/apps" ? (
+            <SyncAppsPage />
+          ) : page.path === "/sync/snapshots" ? (
+            <SyncSnapshotsPage />
+          ) : page.path === "/sync/tasks" ? (
+            <SyncTasksPage />
+          ) : page.path === "/sync/integrity" ? (
+            <SyncIntegrityPage />
           ) : page.path === "/activity" ? (
             <ActivityPage />
           ) : page.path === "/about" ? (

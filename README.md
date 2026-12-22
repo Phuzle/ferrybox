@@ -283,6 +283,7 @@ flowchart LR
 ## Documentation
 
 - [`docs/protocol.md`](docs/protocol.md): the Sync wire format, manifests, receipts and the client outbox
+- [`docs/databases.md`](docs/databases.md): backing up Postgres, MySQL, MariaDB, MongoDB and Redis, and loading the dumps back
 - [`clients/js`](clients/js): the TypeScript client and its `ferrybox-client` CLI
 - `ferrybox <command> -h`: every command and flag
 - [`docs/release.md`](docs/release.md): how releases are built, signed and published

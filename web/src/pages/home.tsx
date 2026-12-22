@@ -1,5 +1,6 @@
 import * as React from "react"
 import {
+  ArchiveIcon,
   BellIcon,
   ChevronRightIcon,
   CircleCheckIcon,
@@ -66,6 +67,7 @@ import {
 import type { Need } from "@/lib/needs"
 import { useNotifications } from "@/lib/notifications"
 import { Link, rowLink } from "@/lib/router"
+import { appCounts, appPath, appsPath, type SyncApps } from "@/lib/sync"
 import { type Poll } from "@/lib/use-poll"
 import { useQuery } from "@/lib/use-query"
 import { cn } from "@/lib/utils"
@@ -407,6 +409,57 @@ function AWSCard({ aws }: { aws: Poll<AWSStatus> }) {
   )
 }
 
+// BackupsCard is Sync's line: how many apps' backups are healthy, damaged,
+// or not there yet, and the ones to look at.
+function BackupsCard({ backups }: { backups: Poll<SyncApps> }) {
+  if (!backups.data) {
+    return (
+      <AreaCard icon={ArchiveIcon} title="Backups" href={appsPath}>
+        <CardLoading poll={backups} />
+      </AreaCard>
+    )
+  }
+  const apps = backups.data.tenants
+  const n = appCounts(apps)
+  const rest = [
+    n.damaged && `${n.damaged} damaged`,
+    n.empty && `${n.empty} with no backup yet`,
+    n.disabled && `${n.disabled} disabled`,
+    n.other && `${n.other} to look at`,
+  ].filter(Boolean)
+  // Damaged first, then the newest backups.
+  const top = [...apps]
+    .sort((a, b) => b.damagedSnapshots - a.damagedSnapshots || (b.lastBackup ?? "").localeCompare(a.lastBackup ?? ""))
+    .slice(0, 3)
+  return (
+    <AreaCard icon={ArchiveIcon} title="Backups" href={appsPath}>
+      <div>
+        <TextLink href={appsPath} className="block text-2xl font-semibold tracking-tight">
+          {apps.length === 0 ? "No apps yet" : `${n.healthy} of ${plural(apps.length, "app")} healthy`}
+        </TextLink>
+        <p className="text-sm text-muted-foreground">
+          {apps.length === 0 ? "Add one to back it up to this Mac." : rest.length === 0 ? "Every app has a good backup." : `${rest.join(" · ")}.`}
+        </p>
+      </div>
+      {top.length > 0 && (
+        <ul className="flex flex-col gap-1.5 text-sm">
+          {top.map((a) => (
+            <li key={a.name} className="flex items-center gap-2">
+              <HealthDot state={a.health === "damaged" ? "down" : a.health === "ok" && !a.disabled ? "up" : "unknown"} />
+              <TextLink href={appPath(a.name)} className="truncate">
+                {a.name}
+              </TextLink>
+              <span className="ml-auto shrink-0 text-muted-foreground">
+                {a.health === "damaged" ? "damaged" : a.disabled ? "disabled" : a.lastBackup ? timeAgo(a.lastBackup) : "no backup yet"}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </AreaCard>
+  )
+}
+
 function AlertsCard({ onOpen }: { onOpen: () => void }) {
   const { list, error } = useNotifications()
   const latest = (list?.notifications ?? []).filter((n) => !n.read).slice(0, 3)
@@ -518,7 +571,7 @@ function NeedsCard({
               <ItemTitle>Nothing needs you</ItemTitle>
               <ItemDescription>
                 {missing ||
-                  "No host is down, the SSH config reads cleanly, no AWS sign-in runs out soon and no ssh waits for a password."}
+                  "No host is down, the SSH config reads cleanly, no AWS sign-in runs out soon, no ssh waits for a password and no backup is damaged."}
               </ItemDescription>
             </ItemContent>
           </Item>
@@ -647,12 +700,14 @@ export function HomePage({
   hosts,
   aws,
   prompts,
+  backups,
   needs,
   onOpenNotifications,
 }: {
   hosts: Poll<HostsResponse>
   aws: Poll<AWSStatus>
   prompts: Poll<{ prompts: Prompt[] }>
+  backups: Poll<SyncApps>
   needs: Need[]
   onOpenNotifications: () => void
 }) {
@@ -667,7 +722,7 @@ export function HomePage({
       <header className="flex flex-col gap-1">
         <h1 className="text-3xl font-semibold tracking-tight">{headline}</h1>
         <p className="text-muted-foreground">
-          Keys, hosts and AWS sessions on this machine.
+          Keys, hosts, AWS sessions and backups on this machine.
         </p>
       </header>
       {hosts.error && hosts.data && (
@@ -677,10 +732,11 @@ export function HomePage({
           <AlertDescription>{sentence(hosts.error.message)}</AlertDescription>
         </Alert>
       )}
-      <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+      <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-5">
         <KeysCard keys={keys} />
         <SSHCard hosts={hosts} />
         <AWSCard aws={aws} />
+        <BackupsCard backups={backups} />
         <AlertsCard onOpen={onOpenNotifications} />
       </section>
       <NeedsCard
@@ -689,7 +745,8 @@ export function HomePage({
         unread={unreadParts(
           [hosts, "hosts"],
           [aws, "AWS sign-ins"],
-          [prompts, "waiting password prompts"]
+          [prompts, "waiting password prompts"],
+          [backups, "backups"]
         )}
       />
       <HostsCard hosts={hosts} />

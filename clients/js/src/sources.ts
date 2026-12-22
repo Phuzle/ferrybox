@@ -3,6 +3,8 @@
 import { createReadStream, promises as fs } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { chunkStream } from "./chunker.js";
+import { commandOutput, type Command } from "./command.js";
+import { databaseDump, databaseFilename, isDatabaseKind, type DatabaseSource } from "./databases.js";
 import { FileIndex, sameStamp, stampOf, type IndexEntry } from "./fileindex.js";
 import { PATH_MAX_BYTES, SEGMENT_MAX_BYTES, type BlobRef, type Entry } from "./manifest.js";
 import type { BlobSink as Outbox } from "./outbox.js";
@@ -42,7 +44,17 @@ export interface StreamSource {
   filename?: string;
 }
 
-export type Source = FolderSource | FileSource | SqliteSource | StreamSource;
+/**
+ * A command's standard output, stored as <name>/<filename> (default "stdout").
+ * The backup fails unless the command exits with status 0.
+ */
+export interface CommandSource extends Command {
+  kind: "command";
+  name: string;
+  filename?: string;
+}
+
+export type Source = FolderSource | FileSource | SqliteSource | StreamSource | CommandSource | DatabaseSource;
 
 export interface Warning {
   path: string;
@@ -78,10 +90,11 @@ export interface BuildOptions {
 const fatal = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 /** Chunks a stream into the outbox; returns its blob list and size. */
-export async function chunkToOutbox(outbox: Outbox, stream: AsyncIterable<Uint8Array | string>): Promise<{ blobs: BlobRef[]; size: number }> {
+export async function chunkToOutbox(outbox: Outbox, stream: AsyncIterable<Uint8Array | string>, signal?: AbortSignal): Promise<{ blobs: BlobRef[]; size: number }> {
   const blobs: BlobRef[] = [];
   let size = 0;
   for await (const c of chunkStream(stream)) {
+    signal?.throwIfAborted();
     outbox.checkLock();
     const d = digest(c);
     await outbox.writeBlob(c, d);
@@ -89,6 +102,14 @@ export async function chunkToOutbox(outbox: Outbox, stream: AsyncIterable<Uint8A
     size += c.length;
   }
   return { blobs, size };
+}
+
+/** Checks the file name of a source that is one stream. */
+function segment(fname: string, source: string): string {
+  if (fname === "" || fname.includes("/") || fname.includes("\0") || fname === "." || fname === ".." || utf8Length(fname) > SEGMENT_MAX_BYTES) {
+    throw new Error(`file name ${JSON.stringify(fname)} for source ${source} is not a single path segment`);
+  }
+  return fname;
 }
 
 const modeOf = (mode: bigint) => Number(mode & 0o7777n);
@@ -141,7 +162,7 @@ export async function buildSnapshot(sources: Source[], opts: BuildOptions): Prom
         try {
           built.stats.sqlite = await backupSqlite(s.path, tmp, s.appDir, opts.signal);
           opts.log?.(`${s.name}: copied ${s.path} with ${built.stats.sqlite}`);
-          const { blobs, size } = await chunkToOutbox(opts.outbox, createReadStream(tmp, { highWaterMark: 1 << 20 }));
+          const { blobs, size } = await chunkToOutbox(opts.outbox, createReadStream(tmp, { highWaterMark: 1 << 20 }), opts.signal);
           built.entries.push({ path: `${s.name}/${basename(resolve(s.path))}`, type: "file", size, blobs });
           built.stats.bytesRead += size;
         } finally {
@@ -150,12 +171,23 @@ export async function buildSnapshot(sources: Source[], opts: BuildOptions): Prom
         break;
       }
       case "stdin": {
-        const fname = s.filename ?? "stdin";
-        if (fname === "" || fname.includes("/") || fname === "." || fname === ".." || utf8Length(fname) > SEGMENT_MAX_BYTES) {
-          throw new Error(`file name ${JSON.stringify(fname)} for source ${s.name} is not a single path segment`);
-        }
-        const { blobs, size } = await chunkToOutbox(opts.outbox, s.stream ?? process.stdin);
+        const fname = segment(s.filename ?? "stdin", s.name);
+        const { blobs, size } = await chunkToOutbox(opts.outbox, s.stream ?? process.stdin, opts.signal);
         built.entries.push({ path: `${s.name}/${fname}`, type: "file", size, blobs });
+        built.stats.bytesRead += size;
+        break;
+      }
+      case "command":
+      case "postgres":
+      case "mysql":
+      case "mongodb":
+      case "redis": {
+        const path = `${s.name}/${segment(s.kind === "command" ? (s.filename ?? "stdout") : databaseFilename(s), s.name)}`;
+        const output = isDatabaseKind(s.kind)
+          ? databaseDump(s as DatabaseSource, { signal: opts.signal, warn: (message) => built.warnings.push({ path, message }) })
+          : commandOutput(s as CommandSource, opts.signal);
+        const { blobs, size } = await chunkToOutbox(opts.outbox, output, opts.signal);
+        built.entries.push({ path, type: "file", size, blobs });
         built.stats.bytesRead += size;
         break;
       }
@@ -193,7 +225,7 @@ export async function buildSnapshot(sources: Source[], opts: BuildOptions): Prom
       built.reread[f.source] = { kind: src.kind, path: resolve((src as FolderSource | FileSource).path) };
     } else {
       try {
-        const { blobs, size } = await chunkToOutbox(opts.outbox, createReadStream(f.abs, { highWaterMark: 1 << 20 }));
+        const { blobs, size } = await chunkToOutbox(opts.outbox, createReadStream(f.abs, { highWaterMark: 1 << 20 }), opts.signal);
         f.entry.size = size;
         f.entry.blobs = blobs;
         built.stats.filesRead++;

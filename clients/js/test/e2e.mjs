@@ -301,6 +301,19 @@ test("the CLI: backup from stdin, ls, verify, restore", async () => {
   equal(r.out.trim(), "the outbox is empty");
 });
 
+test("the CLI: a command's output; a failing command commits nothing", async () => {
+  let r = runCLI(["backup", "--job", "cmd", "--command", "out=n.txt", "--", "sh", "-c", 'echo "$1"', "sh", "a b"]);
+  equal(r.code, 0, r.err);
+  const to = join(root, "restore-cmd");
+  r = runCLI(["restore", "cmd", "--to", to]);
+  equal(r.code, 0, r.err);
+  equal(readFileSync(join(to, "out", "n.txt"), "utf8"), "a b\n");
+  r = runCLI(["backup", "--job", "cmd", "--command", "out", "--", "sh", "-c", "echo short; exit 4"]);
+  equal(r.code, 1);
+  assert(/exit status 4/.test(r.err), r.err);
+  equal((await ferry().list("cmd")).length, 1);
+});
+
 test("the CLI: config on stdin, usage errors, and exit 3 when the daemon is away", async () => {
   const conf = JSON.stringify({ url, token, tenant: "acme", receiptKeys: daemonKeys });
   let r = runCLI(["ls", "web", "--config-stdin"], { input: conf, env: { FERRYBOX_TOKEN: "" } });

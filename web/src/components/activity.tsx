@@ -37,6 +37,7 @@ import {
   busyCount,
   canOpenSignIn,
   groupActivity,
+  itemText,
   itemTime,
   kindInfo,
   stateLabel,
@@ -115,7 +116,7 @@ export function runActivityAction(item: ActivityItem, action: ActivityAction) {
     },
     {
       success: actionToast(item, action),
-      error: `Could not ${action} "${item.title}"`,
+      error: `Could not ${action} "${itemText(item, item.title)}"`,
       invalidate: activityInvalidations(item),
     }
   )
@@ -155,7 +156,7 @@ export function ActivityActions({
                 <Button
                   size="icon-sm"
                   variant="ghost"
-                  aria-label={`${label}: ${item.title}`}
+                  aria-label={`${label}: ${itemText(item, item.title)}`}
                   disabled={busy !== undefined}
                   onClick={() => act(action)}
                 >
@@ -205,14 +206,14 @@ function Row({
                 if (plainClick(e)) onNavigate()
               }}
             >
-              {item.title}
+              {itemText(item, item.title)}
             </Link>
           ) : (
-            <span className="truncate">{item.title}</span>
+            <span className="truncate">{itemText(item, item.title)}</span>
           )}
           <ActivityStateBadge state={item.state} />
         </ItemTitle>
-        {item.detail && <ItemDescription className="break-words">{sentence(item.detail)}</ItemDescription>}
+        {item.detail && <ItemDescription className="break-words">{sentence(itemText(item, item.detail))}</ItemDescription>}
         <span className="text-xs text-muted-foreground">{itemTime(item, now)}</span>
       </ItemContent>
       {(item.actions.length > 0 || canOpenSignIn(item)) && (
@@ -312,7 +313,7 @@ export function ActivityButton({ open, onOpenChange }: { open: boolean; onOpenCh
                     </EmptyMedia>
                     <EmptyTitle>Nothing in the background</EmptyTitle>
                     <EmptyDescription>
-                      AWS sign-ins, tunnels starting or retrying and login checks show here while they run.
+                      AWS sign-ins, tunnels starting or retrying, login checks and restores show here while they run.
                     </EmptyDescription>
                   </EmptyHeader>
                 </Empty>
