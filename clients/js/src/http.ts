@@ -56,6 +56,8 @@ export interface HttpOptions {
   timeoutMs?: number;
   /** Logs retries; default none. */
   log?: (msg: string) => void;
+  /** Sends the requests instead of the global fetch, e.g. over a pull's pipe (pull.ts). */
+  fetch?: typeof fetch;
 }
 
 const RETRY_STATUS = new Set([408, 429, 500, 502, 503, 504, 507]);
@@ -133,6 +135,7 @@ export class HttpClient {
   readonly #retry: Required<RetryOptions>;
   readonly #timeout: number;
   readonly #log: (msg: string) => void;
+  readonly #fetch: typeof fetch;
 
   constructor(opts: HttpOptions) {
     this.base = checkPushURL(opts.url, opts.insecure);
@@ -142,6 +145,7 @@ export class HttpClient {
     this.#retry = { attempts: opts.retry?.attempts ?? 8, baseDelayMs: opts.retry?.baseDelayMs ?? 1000, maxDelayMs: opts.retry?.maxDelayMs ?? 60_000 };
     this.#timeout = opts.timeoutMs ?? 10 * 60_000;
     this.#log = opts.log ?? (() => {});
+    this.#fetch = opts.fetch ?? fetch;
   }
 
   #url(path: string): string {
@@ -151,12 +155,12 @@ export class HttpClient {
   /** One request, retried on network errors and the statuses of section 7.12. */
   async request(method: string, path: string, init: { body?: Uint8Array | string; headers?: Record<string, string>; auth?: boolean } = {}): Promise<Response> {
     const headers: Record<string, string> = { "Ferrybox-Protocol": String(PROTOCOL_VERSION), "User-Agent": USER_AGENT, ...init.headers };
-    if (init.auth !== false) headers.Authorization = `Bearer ${this.#token}`;
+    if (init.auth !== false && this.#token) headers.Authorization = `Bearer ${this.#token}`;
     let lastErr: unknown;
     for (let attempt = 1; ; attempt++) {
       let res: Response | undefined;
       try {
-        res = await fetch(this.#url(path), {
+        res = await this.#fetch(this.#url(path), {
           method,
           headers,
           body: init.body,

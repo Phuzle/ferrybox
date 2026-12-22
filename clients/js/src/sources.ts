@@ -5,7 +5,7 @@ import { basename, join, resolve } from "node:path";
 import { chunkStream } from "./chunker.js";
 import { FileIndex, sameStamp, stampOf, type IndexEntry } from "./fileindex.js";
 import { PATH_MAX_BYTES, SEGMENT_MAX_BYTES, type BlobRef, type Entry } from "./manifest.js";
-import type { Outbox } from "./outbox.js";
+import type { BlobSink as Outbox } from "./outbox.js";
 import { digest, formatTimeNs, utf8Length, validSourceName } from "./protocol.js";
 import { backupSqlite, type SqliteMethod } from "./sqlite.js";
 
@@ -71,6 +71,8 @@ export interface BuildOptions {
    */
   missing?: (digests: string[]) => Promise<string[]>;
   log?: (msg: string) => void;
+  /** Aborting it stops the build, and any command it runs, with an error. */
+  signal?: AbortSignal;
 }
 
 const fatal = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -137,7 +139,7 @@ export async function buildSnapshot(sources: Source[], opts: BuildOptions): Prom
       case "sqlite": {
         const tmp = opts.outbox.tmpPath(".sqlite");
         try {
-          built.stats.sqlite = await backupSqlite(s.path, tmp, s.appDir);
+          built.stats.sqlite = await backupSqlite(s.path, tmp, s.appDir, opts.signal);
           opts.log?.(`${s.name}: copied ${s.path} with ${built.stats.sqlite}`);
           const { blobs, size } = await chunkToOutbox(opts.outbox, createReadStream(tmp, { highWaterMark: 1 << 20 }));
           built.entries.push({ path: `${s.name}/${basename(resolve(s.path))}`, type: "file", size, blobs });

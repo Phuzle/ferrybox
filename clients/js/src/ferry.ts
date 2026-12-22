@@ -32,6 +32,8 @@ export interface FerryOptions {
   /** Days to keep done/ records (default 0). */
   keepRemoteDays?: number;
   retry?: RetryOptions;
+  /** Sends the requests instead of the global fetch; then no token is needed (a pull, pull.ts). */
+  fetch?: typeof fetch;
   /** Progress and warnings; default none. */
   log?: (msg: string) => void;
 }
@@ -97,11 +99,11 @@ export class Ferry {
 
   constructor(opts: FerryOptions) {
     if (!validName(opts.tenant)) throw new Error(`tenant ${JSON.stringify(opts.tenant)}: use a-z, 0-9 and "-", starting with a letter or digit`);
-    if (!opts.token) throw new Error("no token");
+    if (!opts.token && !opts.fetch) throw new Error("no token");
     for (const k of opts.receiptKeys ?? []) if (!validKeyId(k)) throw new Error(`receipt key ${JSON.stringify(k)}: want ed25519:<43 base64url characters>`);
     this.#opts = opts;
     this.#log = opts.log ?? (() => {});
-    this.http = new HttpClient({ url: opts.url, tenant: opts.tenant, token: opts.token, insecure: opts.insecure ?? false, retry: opts.retry ?? {}, log: this.#log });
+    this.http = new HttpClient({ url: opts.url, tenant: opts.tenant, token: opts.token, insecure: opts.insecure ?? false, retry: opts.retry ?? {}, log: this.#log, ...(opts.fetch ? { fetch: opts.fetch } : {}) });
     this.tenant = opts.tenant;
     this.stateDir = opts.state ?? defaultStateDir();
     this.outboxDir = opts.outbox ?? (process.env.FERRYBOX_OUTBOX || !opts.state ? defaultOutboxDir() : join(opts.state, "outbox"));
@@ -275,7 +277,10 @@ export class Ferry {
   async #drainAll(outbox: Outbox, online: boolean): Promise<DrainResult[]> {
     const out: DrainResult[] = [];
     for (const rec of await outbox.pending()) {
-      if (rec.tenant !== this.tenant) continue;
+      if (rec.tenant !== this.tenant) {
+        this.#log(`${rec.job}@${rec.tag} in the outbox is of another app (${rec.tenant}): left alone`);
+        continue;
+      }
       if (!online) {
         await this.#recordAttempt(outbox, rec, "UNAVAILABLE");
         out.push({ tenant: rec.tenant, job: rec.job, tag: rec.tag, manifest: rec.manifest, status: "pending", error: `cannot reach ${this.http.origin}`, code: "UNAVAILABLE" });

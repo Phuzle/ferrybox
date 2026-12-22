@@ -20,9 +20,9 @@ interface BetterSqlite {
  * Copies the database at src to dest (which must not exist) with a backup
  * API, so the copy is consistent while the app writes. appDir is where the
  * app's node_modules are, to find better-sqlite3; default the current folder.
- * Returns the method used; throws, listing what it tried, if none works.
+ * Aborting signal kills the command-line tool. Returns the method used; throws, listing what it tried, if none works.
  */
-export async function backupSqlite(src: string, dest: string, appDir = process.cwd()): Promise<SqliteMethod> {
+export async function backupSqlite(src: string, dest: string, appDir = process.cwd(), signal?: AbortSignal): Promise<SqliteMethod> {
   const abs = resolve(src);
   const tried: string[] = [];
 
@@ -64,7 +64,7 @@ export async function backupSqlite(src: string, dest: string, appDir = process.c
   // needs quoting in its dot-command.
   try {
     await new Promise<void>((ok, fail) => {
-      execFile("sqlite3", ["-readonly", abs, `.backup main ${basename(dest)}`], { cwd: dirname(dest), timeout: 60 * 60_000 }, (err, _out, stderr) => {
+      execFile("sqlite3", ["-readonly", abs, `.backup main ${basename(dest)}`], { cwd: dirname(dest), timeout: 60 * 60_000, ...(signal ? { signal } : {}) }, (err, _out, stderr) => {
         if (err) fail(new Error(stderr.trim() || err.message));
         else ok();
       });

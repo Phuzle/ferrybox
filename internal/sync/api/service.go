@@ -48,9 +48,10 @@ type Service struct {
 
 	manager
 
-	mu    sync.Mutex
-	addr  string
-	store *store.Store
+	mu      sync.Mutex
+	addr    string
+	store   *store.Store
+	handler *Handler
 	log   *slog.Logger
 	bg    context.Context // ends when the service stops
 	wg    *sync.WaitGroup
@@ -159,8 +160,9 @@ func (s *Service) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 	if err != nil {
 		return nil, fmt.Errorf("sync: push address %s: %w (set push_addr in %s)", addr, err, ws.ConfigPath())
 	}
+	handler := NewHandler(st, log)
 	srv := &http.Server{
-		Handler:           s.countPushes(NewHandler(st, log)),
+		Handler:           s.countPushes(handler),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    64 << 10,
@@ -169,7 +171,7 @@ func (s *Service) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 	var wg sync.WaitGroup
 	mctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	s.mu.Lock()
-	s.addr, s.store, s.log, s.bg, s.wg = ln.Addr().String(), st, log, mctx, &wg
+	s.addr, s.store, s.handler, s.log, s.bg, s.wg = ln.Addr().String(), st, handler, log, mctx, &wg
 	s.manager.start(ws.Dir)
 	s.mu.Unlock()
 	log.Info("sync push API listening", "addr", ln.Addr().String())
