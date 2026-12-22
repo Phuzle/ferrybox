@@ -75,25 +75,14 @@ type task struct {
 // screens exist (T-82).
 func taskLink(Task) string { return "" }
 
-// inUse says whether a running task reads a snapshot of tenant (and, when
-// given, of job and tag).
-func (m *manager) inUse(tenant, job, tag string) bool {
-	m.taskMu.Lock()
-	defer m.taskMu.Unlock()
-	for _, t := range m.tasks {
-		if t.State == TaskRunning && t.Tenant == tenant && (job == "" || t.Job == job) && (tag == "" || t.Tag == tag) {
-			return true
-		}
-	}
-	return false
-}
-
 var errTooManyTasks = refuse(http.StatusTooManyRequests, "too_many_tasks",
 	"%d restores and verifies are running already: wait for one or cancel it", MaxTasks)
 
-// startTask runs work in the background as t. A verify of a
-// snapshot that is being verified is that task.
-func (s *Service) startTask(t Task, src *source, work func(context.Context) (*restore.Result, error)) (Task, error) {
+// startTask runs work in the background as t, and holds its snapshot until
+// it ends. still reports whether the snapshot is still the one work is
+// about: it may have been removed since. A verify of a snapshot that is
+// being verified is that task.
+func (s *Service) startTask(t Task, src *source, still func() error, work func(context.Context) (*restore.Result, error)) (Task, error) {
 	s.mu.Lock()
 	bg, wg, log := s.bg, s.wg, s.log
 	s.mu.Unlock()
@@ -116,6 +105,14 @@ func (s *Service) startTask(t Task, src *source, work func(context.Context) (*re
 	if running >= MaxTasks {
 		return Task{}, errTooManyTasks
 	}
+	release, err := s.uses.hold(use{t.Tenant, t.Job, t.Tag, "a " + t.Kind})
+	if err != nil {
+		return Task{}, err
+	}
+	if err := still(); err != nil {
+		release()
+		return Task{}, err
+	}
 	id := make([]byte, 8)
 	rand.Read(id)
 	t.ID, t.State, t.Started = hex.EncodeToString(id), TaskRunning, time.Now().UTC()
@@ -129,6 +126,7 @@ func (s *Service) startTask(t Task, src *source, work func(context.Context) (*re
 		defer wg.Done()
 		defer cancel()
 		res, err := work(ctx)
+		release()
 		done := s.endTask(tk, res, err)
 		log.Info("sync: task ended", "task", done.ID, "kind", done.Kind, "snapshot", taskSnapshot(done),
 			"state", done.State, "problems", done.ProblemCount, "err", done.Error)
@@ -136,6 +134,17 @@ func (s *Service) startTask(t Task, src *source, work func(context.Context) (*re
 	}()
 	s.emit(ChangeTasks)
 	return t, nil
+}
+
+// still is startTask's check that ref is stored as it was found.
+func still(c *call, ref snapRef) func() error {
+	return func() error {
+		now, err := c.st.FindSnapshot(c.ctx(), ref.tenant, ref.job, ref.Tag)
+		if err == nil && now.Manifest != ref.Manifest {
+			err = refuse(http.StatusNotFound, "snapshot_unknown", "%s was replaced: look at it again", ref)
+		}
+		return err
+	}
 }
 
 func taskSnapshot(t Task) string { return t.Tenant + "/" + t.Job + "@" + t.Tag }
@@ -257,7 +266,7 @@ func (s *Service) serveVerify(c *call) error {
 			}
 		}
 	}
-	t, err := s.startTask(Task{Kind: TaskVerify, Tenant: ref.tenant, Job: ref.job, Tag: ref.Tag, TotalBytes: total}, src,
+	t, err := s.startTask(Task{Kind: TaskVerify, Tenant: ref.tenant, Job: ref.job, Tag: ref.Tag, TotalBytes: total}, src, still(c, ref),
 		func(ctx context.Context) (*restore.Result, error) {
 			res, err := snap.Verify(ctx)
 			if err != nil {
@@ -319,7 +328,7 @@ func (s *Service) serveRestore(c *call) error {
 		return err
 	}
 	t, err := s.startTask(Task{Kind: TaskRestore, Tenant: ref.tenant, Job: ref.job, Tag: ref.Tag, Path: req.Path, To: to, TotalBytes: bytes},
-		src, func(ctx context.Context) (*restore.Result, error) { return snap.ToDir(ctx, to, restore.Options{}) })
+		src, still(c, ref), func(ctx context.Context) (*restore.Result, error) { return snap.ToDir(ctx, to, restore.Options{}) })
 	if err != nil {
 		os.Remove(to) // the folder just made; it stays if anything is in it
 		return err
