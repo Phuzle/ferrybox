@@ -50,6 +50,7 @@ import type {
   UpdateJob,
 } from "../src/lib/api"
 import type { ActivityAction, ActivityItem, ActivityList, ActivityState } from "../src/lib/activity"
+import { sizeText, type DropInfo, type DropStarted } from "../src/lib/drop"
 import { fixtures } from "./fixtures"
 import type {
   AddForwardResponse,
@@ -110,6 +111,8 @@ type State = Fixture & {
   // How many more GET /v1/kube/contexts a "checking" context waits before
   // it settles, by context name.
   kubeWaits: Map<string, number>
+  // Drop folders saved, by host (T-89).
+  dropFolders?: Record<string, string>
   // Profiles whose static keys were moved into the Keychain (T-44).
   movedKeys: Set<string>
 }
@@ -345,6 +348,38 @@ function activityItems(s: State): ActivityItem[] {
   }
   out.push(...(s.activity ?? []))
   return out
+}
+
+// startDrop adds a drop's job (sshm.Drops), which ends after 5 s.
+function startDrop(s: State, h: HostStatus, folder: string, files: { name: string; size: number }[]): DropStarted {
+  const now = iso(Date.now())
+  const bytes = files.reduce((n, f) => n + f.size, 0)
+  const what = files.length === 1 ? "1 file" : `${files.length} files`
+  const job: ActivityItem = {
+    id: `drop:${s.nextId++}`,
+    kind: "drop",
+    ref: h.name,
+    title: `Drop ${files.length === 1 ? files[0].name : what} on ${h.name}`,
+    detail: "Connecting",
+    state: "running",
+    started: now,
+    updated: now,
+    link: `/ssh/hosts/${encodeURIComponent(h.name)}`,
+    actions: ["cancel"],
+  }
+  ;(s.activity ??= []).push(job)
+  const taken = files.filter((f) => f.name.includes("taken")).map((f) => f.name)
+  const step = (ms: number, change: () => Partial<ActivityItem>) =>
+    setTimeout(() => {
+      if (job.state === "running") Object.assign(job, change(), { updated: iso(Date.now()) })
+    }, ms)
+  const ends = (state: ActivityState, detail: string) => (): Partial<ActivityItem> => ({ state, detail, actions: [] })
+  if (h.health.state === "down") step(1000, ends("failed", `ssh: connect to host ${h.hostname} port ${h.port}: Connection refused`))
+  else if (taken.length) step(1000, ends("failed", `already in ${h.name}:${folder}, and not overwritten: ${taken.join(", ")}`))
+  for (let i = 1; i < 5; i++)
+    step(i * 1000, () => ({ detail: `Sending to ${h.name}:${folder}: ${sizeText((bytes * i) / 5)} of ${sizeText(bytes)} (${i * 20}%)` }))
+  step(5000, ends("done", `${what} sent to ${h.name}:${folder}`))
+  return { activity: job.id, host: h.name, folder, files: files.length, bytes }
 }
 
 const finished = (st: ActivityState) => st === "failed" || st === "done" || st === "stopped"
@@ -1408,6 +1443,30 @@ const routes: Route[] = [
         files: ["/Users/you/.ssh/known_hosts", "/Users/you/.ssh/known_hosts2"],
         entries: c.s.knownHosts?.[h.name] ?? [],
       } satisfies HostKnownHosts)
+    },
+  },
+
+  // Quick drop (T-89): the job runs for a few seconds in the activity. A
+  // host that is down fails, and so does a file whose name has "taken".
+  {
+    method: "GET",
+    pattern: "/v1/hosts/{name}/drop",
+    handle: (c) =>
+      hostByName(c.s, c.p.name)
+        ? json(200, { folder: c.s.dropFolders?.[c.p.name] ?? "~/uploads", max_bytes: 2 * 1024 ** 3, max_files: 100 } satisfies DropInfo)
+        : fail(404, `no host named ${c.p.name}`),
+  },
+  {
+    method: "POST",
+    pattern: "/v1/hosts/{name}/drop",
+    handle: async (c) => {
+      const h = hostByName(c.s, c.p.name)
+      if (!h) return fail(404, `no host named ${c.p.name}`)
+      const form = await c.req.formData()
+      const req = JSON.parse(String(form.get("drop"))) as { folder: string; save: boolean; files: { name: string; size: number }[] }
+      if (form.getAll("file").length !== req.files.length) return fail(400, "the upload was cut off: unexpected EOF")
+      if (req.save) c.s.dropFolders = { ...c.s.dropFolders, [h.name]: req.folder }
+      return json(202, startDrop(c.s, h, req.folder, req.files))
     },
   },
 

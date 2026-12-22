@@ -55,6 +55,7 @@ const (
 	KindForward   = "forward"
 	KindHostCheck = "host-check"
 	KindAWSCheck  = "aws-check"
+	KindDrop      = "drop"    // files sent to a host from the dashboard (sshm.Drops)
 	KindUpgrade   = "upgrade" // a brew upgrade, or a restart into a new version (internal/selfupdate)
 )
 
