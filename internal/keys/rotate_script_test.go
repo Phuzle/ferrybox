@@ -237,6 +237,245 @@ func TestRotateScriptGuard(t *testing.T) {
 	}
 }
 
+// TestRotateScriptSignalInWrite sends the signal the moment "removed" can be
+// read, when the shell may still be inside the write. zsh runs a trap right
+// there, and used to write "removed" again before "restored". One try hits
+// that moment only sometimes, so there are many.
+func TestRotateScriptSignalInWrite(t *testing.T) {
+	const tries = 25
+	before := oldKey + " me\n" + otherKey + "\n" + newLine + "\n"
+	after := otherKey + "\n" + newLine + "\n" + oldKey + " me\n"
+	for _, sh := range rotateShells(t) {
+		for name, sig := range map[string]syscall.Signal{"term": syscall.SIGTERM, "hup": syscall.SIGHUP} {
+			t.Run(filepath.Base(sh)+"/"+name, func(t *testing.T) {
+				t.Parallel()
+				for try := range tries {
+					home, file := rotateHome(t, before)
+					// A shell that is just about to read may only see the
+					// signal when the watcher sends its own, so not 30 s.
+					c := rotateSh(sh, home, "remove", 3)
+					in, _ := c.StdinPipe()
+					out, _ := c.StdoutPipe()
+					if err := c.Start(); err != nil {
+						t.Fatal(err)
+					}
+					io.WriteString(in, oldKey+"\n"+newLine+"\ngo\n")
+					var got []byte
+					buf := make([]byte, 512)
+					sent := false
+					for {
+						n, err := out.Read(buf)
+						got = append(got, buf[:n]...)
+						if !sent && strings.Contains(string(got), "ferrybox:removed\n") {
+							c.Process.Signal(sig)
+							sent = true
+						}
+						if err != nil {
+							break
+						}
+					}
+					in.Close()
+					c.Wait()
+					if want := "ferrybox:ready\nferrybox:removed\nferrybox:restored\n"; string(got) != want {
+						t.Fatalf("try %d: answers %q, want %q", try, got, want)
+					}
+					if f := readFile(t, file); f != after {
+						t.Fatalf("try %d: file\n%s\nwant\n%s", try, f, after)
+					}
+				}
+			})
+		}
+	}
+}
+
+// TestRotateScriptWatcherAlone stops the shell for good and sends the signal
+// to the whole group, sleeps and watcher too. The watcher must still put the
+// line back.
+func TestRotateScriptWatcherAlone(t *testing.T) {
+	before := oldKey + " me\n" + newLine + "\n"
+	after := newLine + "\n" + oldKey + " me\n"
+	for _, sh := range rotateShells(t) {
+		for name, sig := range map[string]syscall.Signal{"term": syscall.SIGTERM, "hup": syscall.SIGHUP, "int": syscall.SIGINT} {
+			t.Run(filepath.Base(sh)+"/"+name, func(t *testing.T) {
+				t.Parallel()
+				home, file := rotateHome(t, before)
+				c := rotateSh(sh, home, "remove", 1)
+				c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+				in, _ := c.StdinPipe()
+				out, _ := c.StdoutPipe()
+				if err := c.Start(); err != nil {
+					t.Fatal(err)
+				}
+				pgid := c.Process.Pid
+				defer syscall.Kill(-pgid, syscall.SIGKILL)
+				io.WriteString(in, oldKey+"\n"+newLine+"\ngo\n")
+				sc := bufio.NewScanner(out)
+				for sc.Scan() && sc.Text() != "ferrybox:removed" {
+				}
+				c.Process.Signal(syscall.SIGSTOP)
+				if got := readFile(t, file); got != newLine+"\n" {
+					t.Fatalf("after removing:\n%s", got)
+				}
+				syscall.Kill(-pgid, sig)
+				for end := time.Now().Add(30 * time.Second); readFile(t, file) != after; time.Sleep(100 * time.Millisecond) {
+					if time.Now().After(end) {
+						t.Fatalf("not put back:\n%s", readFile(t, file))
+					}
+				}
+				// The shell wakes up to a late "keep", or to the watcher's
+				// TERM. It must not say "kept", nor add the line again.
+				io.WriteString(in, "keep\n")
+				c.Process.Signal(syscall.SIGCONT)
+				if sc.Scan(); sc.Text() != "ferrybox:restored" {
+					t.Errorf("answer %q", sc.Text())
+				}
+				c.Wait()
+				if got := readFile(t, file); got != after {
+					t.Errorf("file\n%s\nwant\n%s", got, after)
+				}
+			})
+		}
+	}
+}
+
+// TestRotateScriptNoWatcher ends the watcher as it starts: without one,
+// nothing may be removed.
+func TestRotateScriptNoWatcher(t *testing.T) {
+	bin := t.TempDir()
+	// The mv is the watcher's.
+	writeFile(t, filepath.Join(bin, "mv"), []byte("#!/bin/sh\nkill -KILL $PPID\n"), 0o755)
+	before := oldKey + " me\n" + newLine + "\n"
+	for _, sh := range rotateShells(t) {
+		t.Run(filepath.Base(sh), func(t *testing.T) {
+			t.Parallel()
+			home, file := rotateHome(t, before)
+			c := rotateSh(sh, home, "remove", 30)
+			c.Env = []string{"HOME=" + home, "PATH=" + bin + ":" + os.Getenv("PATH")}
+			c.Stdin = strings.NewReader(oldKey + "\n" + newLine + "\ngo\nkeep\n")
+			out, _ := c.CombinedOutput()
+			if !strings.Contains(string(out), "nothing was removed") || strings.Contains(string(out), "ferrybox:removed") {
+				t.Errorf("answers %q", out)
+			}
+			if got := readFile(t, file); got != before {
+				t.Errorf("file\n%s", got)
+			}
+			if left, _ := filepath.Glob(file + ".*"); len(left) != 0 {
+				t.Errorf("left behind: %v", left)
+			}
+		})
+	}
+}
+
+// TestRotateScriptCountFails breaks the count of the old line while it is put
+// back: once by a failure, once by a second signal. "restored" must still mean
+// that the line is there. A count that never works must not be called
+// "restored", and the line must be there all the same.
+func TestRotateScriptCountFails(t *testing.T) {
+	awk, err := exec.LookPath("awk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := oldKey + " me\n" + newLine + "\n"
+	for _, sh := range rotateShells(t) {
+		for name, stub := range map[string]string{
+			"once":   "rm \"$HOME/arm\"; exit 1",
+			"signal": "rm \"$HOME/arm\"; kill -TERM $PPID",
+			"always": "exit 1",
+		} {
+			t.Run(filepath.Base(sh)+"/"+name, func(t *testing.T) {
+				t.Parallel()
+				home, file := rotateHome(t, before)
+				bin := t.TempDir()
+				writeFile(t, filepath.Join(bin, "awk"), []byte("#!/bin/sh\nif [ -e \"$HOME/arm\" ]; then "+stub+"; fi\nexec "+awk+" \"$@\"\n"), 0o755)
+				c := rotateSh(sh, home, "remove", 1)
+				c.Env = []string{"HOME=" + home, "PATH=" + bin + ":" + os.Getenv("PATH")}
+				in, _ := c.StdinPipe()
+				out, _ := c.StdoutPipe()
+				if err := c.Start(); err != nil {
+					t.Fatal(err)
+				}
+				defer in.Close()
+				io.WriteString(in, oldKey+"\n"+newLine+"\ngo\n")
+				sc := bufio.NewScanner(out)
+				for sc.Scan() && sc.Text() != "ferrybox:removed" {
+				}
+				writeFile(t, filepath.Join(home, "arm"), nil, 0o600)
+				c.Process.Signal(syscall.SIGTERM)
+				last := ""
+				for sc.Scan() {
+					last = sc.Text()
+				}
+				c.Wait()
+				if want := map[bool]string{true: "", false: "ferrybox:restored"}[name == "always"]; last != want {
+					t.Errorf("answer %q, want %q", last, want)
+				}
+				if got := readFile(t, file); !strings.Contains(got, "\n"+oldKey+" me\n") {
+					t.Errorf("the old line is not back:\n%s", got)
+				}
+			})
+		}
+	}
+}
+
+// TestRotateScriptSignalAnytime sends a signal at moments spread over the
+// whole removal. Whatever the shell makes of it, without a "keep" the old line
+// must come back, "kept" must mean that it is gone, and "restored" that it is
+// there. A shell can die of the signal after "keep", with no last word: the
+// client then says that it does not know.
+func TestRotateScriptSignalAnytime(t *testing.T) {
+	before := oldKey + " me\n" + newLine + "\n"
+	for _, sh := range rotateShells(t) {
+		for name, sig := range map[string]syscall.Signal{"term": syscall.SIGTERM, "hup": syscall.SIGHUP} {
+			t.Run(filepath.Base(sh)+"/"+name, func(t *testing.T) {
+				t.Parallel()
+				for i := range 50 {
+					keep := i%2 == 0
+					home, file := rotateHome(t, before)
+					c := rotateSh(sh, home, "remove", 3)
+					in, _ := c.StdinPipe()
+					out, _ := c.StdoutPipe()
+					if err := c.Start(); err != nil {
+						t.Fatal(err)
+					}
+					io.WriteString(in, oldKey+"\n"+newLine+"\n")
+					sc := bufio.NewScanner(out)
+					sc.Scan()
+					if io.WriteString(in, "go\n"); keep {
+						io.WriteString(in, "keep\n")
+					} else {
+						in.Close()
+					}
+					time.Sleep(time.Duration(i) * time.Millisecond)
+					c.Process.Signal(sig)
+					last := sc.Text()
+					for sc.Scan() {
+						last = sc.Text()
+					}
+					c.Wait()
+					in.Close()
+					there := func() bool { return strings.Contains(readFile(t, file), oldKey) }
+					switch {
+					case last == "ferrybox:kept":
+						if !keep || there() {
+							t.Errorf("after %d ms: kept, but asked to: %v, old line there: %v", i, keep, there())
+						}
+					case last == "ferrybox:restored":
+						if !there() {
+							t.Errorf("after %d ms: restored, but the old line is not there", i)
+						}
+					case !keep:
+						for end := time.Now().Add(20 * time.Second); !there(); time.Sleep(50 * time.Millisecond) {
+							if time.Now().After(end) {
+								t.Fatalf("after %d ms: answer %q, and the old line never came back", i, last)
+							}
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestRotateScriptRefusals(t *testing.T) {
 	run := func(home string) string {
 		c := rotateSh("sh", home, "remove", 5)
