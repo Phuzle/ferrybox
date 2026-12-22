@@ -32,6 +32,7 @@ func (s *Store) SetRetention(ctx context.Context, tenant, job string, keepDays, 
 	if n, _ := res.RowsAffected(); n == 0 {
 		return errorf(http.StatusNotFound, "JOB_UNKNOWN", "tenant %s has no job %s", tenant, job)
 	}
+	s.changed(ChangedSnapshots)
 	return nil
 }
 
@@ -60,6 +61,11 @@ func (s *Store) Prune(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	deleted := 0
+	defer func() {
+		if deleted > 0 {
+			s.changed(ChangedSnapshots)
+		}
+	}()
 	for _, j := range jobs {
 		n, err := s.pruneJob(ctx, j.tenant, j.name, j.keepDays, j.keepLast)
 		deleted += n
@@ -106,13 +112,18 @@ func (s *Store) pruneJob(ctx context.Context, tenant, job string, keepDays, keep
 			tenant, job, tag); err != nil {
 			return i, err
 		}
-		p := filepath.Join(s.jobDir(tenant, job), "snapshots", tag+".json")
-		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			s.log.Warn("sync: could not delete a pruned snapshot's file", "path", p, "err", err)
-		}
+		s.removeSnapshotFile(tenant, job, tag)
 		s.log.Info("sync: snapshot pruned", "tenant", tenant, "job", job, "tag", tag)
 	}
 	return len(drop), nil
+}
+
+// removeSnapshotFile deletes the file of a snapshot whose row is gone.
+func (s *Store) removeSnapshotFile(tenant, job, tag string) {
+	p := filepath.Join(s.jobDir(tenant, job), "snapshots", tag+".json")
+	if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		s.log.Warn("sync: could not delete a removed snapshot's file", "path", p, "err", err)
+	}
 }
 
 // SweepStats says what a sweep deleted.
@@ -128,6 +139,7 @@ type SweepStats struct {
 // damaged manifest never costs the blobs it names.
 func (s *Store) Sweep(ctx context.Context) (SweepStats, error) {
 	var st SweepStats
+	s.finishRemovals()
 	rows, err := s.db.QueryContext(ctx, `SELECT name FROM sync_tenants ORDER BY name`)
 	if err != nil {
 		return st, err

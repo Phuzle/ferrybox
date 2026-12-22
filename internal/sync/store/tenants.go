@@ -71,6 +71,9 @@ func (s *Store) AddTenant(ctx context.Context, name string) (token string, err e
 	if err != nil && strings.Contains(err.Error(), "UNIQUE") {
 		return "", fmt.Errorf("%s: %w", name, ErrTenantExists)
 	}
+	if err == nil {
+		s.changed(ChangedTenants)
+	}
 	return token, err
 }
 
@@ -85,6 +88,7 @@ func (s *Store) ResetToken(ctx context.Context, name string) (token string, err 
 	if n, _ := res.RowsAffected(); n == 0 {
 		return "", fmt.Errorf("%s: %w", name, ErrTenantUnknown)
 	}
+	s.changed(ChangedTenants)
 	return token, nil
 }
 
@@ -98,18 +102,36 @@ func (s *Store) SetTenantDisabled(ctx context.Context, name string, disabled boo
 	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("%s: %w", name, ErrTenantUnknown)
 	}
+	s.changed(ChangedTenants)
 	return nil
 }
 
 // Tenants lists every tenant, by name, with what it stores.
-func (s *Store) Tenants(ctx context.Context) ([]Tenant, error) {
+func (s *Store) Tenants(ctx context.Context) ([]Tenant, error) { return s.tenantRows(ctx, "") }
+
+// Tenant is one tenant as Tenants lists it, or ErrTenantUnknown.
+func (s *Store) Tenant(ctx context.Context, name string) (Tenant, error) {
+	if name != "" {
+		list, err := s.tenantRows(ctx, name)
+		if err != nil {
+			return Tenant{}, err
+		}
+		if len(list) == 1 {
+			return list[0], nil
+		}
+	}
+	return Tenant{}, fmt.Errorf("%s: %w", name, ErrTenantUnknown)
+}
+
+// tenantRows reads the tenant called name, or every one when name is "".
+func (s *Store) tenantRows(ctx context.Context, name string) ([]Tenant, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT t.name, t.created_at, t.disabled, t.create_jobs, COALESCE(t.token_created_at, ''),
 			(SELECT COUNT(*) FROM sync_jobs j WHERE j.tenant = t.name),
 			(SELECT COUNT(*) FROM sync_snapshots n WHERE n.tenant = t.name),
 			(SELECT COUNT(*) FROM sync_blobs b WHERE b.tenant = t.name),
 			(SELECT COALESCE(SUM(stored_size), 0) FROM sync_blobs b WHERE b.tenant = t.name)
-		FROM sync_tenants t ORDER BY t.name`)
+		FROM sync_tenants t WHERE ? = '' OR t.name = ? ORDER BY t.name`, name, name)
 	if err != nil {
 		return nil, err
 	}

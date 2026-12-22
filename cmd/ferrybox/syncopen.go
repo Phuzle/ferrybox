@@ -75,17 +75,7 @@ type exitErr struct {
 func (e exitErr) Error() string { return e.msg }
 
 // source reads snapshots and blobs from the store.
-func (e *syncEnv) source() restore.Source { return storeSource{e.st} }
-
-type storeSource struct{ st *syncstore.Store }
-
-func (s storeSource) Snapshot(ctx context.Context, tenant, job, tag string) ([]byte, error) {
-	return s.st.Snapshot(ctx, tenant, job, tag)
-}
-
-func (s storeSource) Blob(ctx context.Context, tenant, digest string) ([]byte, error) {
-	return s.st.ReadBlob(ctx, tenant, digest)
-}
+func (e *syncEnv) source() restore.Source { return restore.Local(e.st) }
 
 // ReceiptKeysEnv lists receipt keys to trust instead of the daemon's own
 // (comma-separated), as clients read it (protocol.md, section 8.3).
@@ -111,16 +101,7 @@ func (e *syncEnv) trusted(ctx context.Context, flags keyList) ([]ed25519.PublicK
 		}
 	}
 	if len(ids) == 0 {
-		keys, err := e.st.ReceiptKeys(ctx)
-		if err != nil {
-			return nil, err
-		}
-		if len(keys) == 0 {
-			return nil, errors.New("no receipt keys yet: nothing has been committed")
-		}
-		for _, k := range keys {
-			ids = append(ids, k.Key)
-		}
+		return restore.LocalKeys(ctx, e.st)
 	}
 	out := make([]ed25519.PublicKey, 0, len(ids))
 	for _, id := range ids {
