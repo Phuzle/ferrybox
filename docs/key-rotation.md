@@ -11,6 +11,9 @@ ferrybox keys rotate -scan laptop          # also look for the key on every othe
 ferrybox keys rotate -status laptop        # also -resume, -cancel, -skip <host>, -undo <host>
 ```
 
+In the dashboard: open the key and choose **Rotate**. The dialog shows the same preview before anything changes, and the
+key's page then shows each server's progress, with Resume, Cancel, Skip and Undo.
+
 ## What happens on a server
 
 1. The new key's line is added next to the old one, with the same options (`from=`, `restrict`...).
@@ -30,7 +33,7 @@ finds. A server that is offline waits for that too.
 
 | State | Why | What to do |
 | --- | --- | --- |
-| `needs-edit` | Your own `~/.ssh/config` names the old key. ferrybox does not edit it | Change the lines it shows, then `-resume`. The old key stays on the server until then |
+| `needs-edit` | Your own `~/.ssh/config` names the old key. ferrybox does not edit it | Change the lines it shows, then `-resume` (`-status` and the dashboard say when it is ready to finish). The old key stays on the server until then |
 | `by-hand` | The old line has `command=`, or `authorized_keys` is a symlink | Change the key there yourself, then `-skip` |
 | `elsewhere` | GitHub, GitLab and the like | Change the key in its settings, then `-skip` |
 | `offline`, `failed`, `stopped` | See the message | `-resume` |
