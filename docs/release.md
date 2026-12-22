@@ -1,7 +1,8 @@
 # Release notes for M7
 
 Notes for packaging ferrybox. The pipeline (T-53) published v0.1.0, tagged on f241533, with its formula in
-`Phuzle/homebrew-tap`. No more tags or releases until @shivam says so.
+`Phuzle/homebrew-tap`; v0.2.0 (2026-12-20) and v0.3.0 (2026-12-21) followed the same way. No more tags or releases
+until @shivam says so.
 
 ## The pipeline
 
@@ -100,8 +101,8 @@ tip about it when no `fbx` is found.
 
 ## The background service under Homebrew
 
-`ferrybox setup` (the same as `ferrybox setup --service-only` until the rest of setup exists) writes the launchd agent
-or systemd unit. For a Homebrew install it always writes the prefix's opt path, `<prefix>/opt/ferrybox/bin/ferrybox`
+`ferrybox setup` (the same as `ferrybox setup --service-only`: the address and HTTPS part of setup is not built yet)
+writes the launchd agent or systemd unit. For a Homebrew install it always writes the prefix's opt path, `<prefix>/opt/ferrybox/bin/ferrybox`
 (`/opt/homebrew/opt/...` on Apple Silicon, `/usr/local/opt/...` on Intel), never `bin/ferrybox` or a versioned
 `Cellar/ferrybox/<version>` path: Homebrew moves the opt link to each new version, so the service survives
 `brew upgrade` and `brew cleanup`. Any path that resolves into `Cellar/ferrybox/<version>` is mapped to it

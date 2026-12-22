@@ -13,7 +13,7 @@ report within a few days, keep you updated, and credit you in the advisory unles
 
 ## Supported versions
 
-ferrybox has no release yet. Until v1.0, fixes go to the `main` branch and the latest release only.
+Until v1.0, fixes go to the `main` branch and the latest release only (v0.3.0 at the time of writing).
 
 ## What ferrybox protects
 
@@ -27,7 +27,15 @@ ferrybox has no release yet. Until v1.0, fixes go to the `main` branch and the l
   and checks the Host and Origin of every request.
 - **Backups** are verified by hash on arrival, committed atomically and acknowledged with signed receipts; restores
   never overwrite files or follow symlinks.
-- **`~/.ssh/config`** is only changed when you ask, always with a backup.
+- **`~/.ssh/config`**, **`~/.aws/config`**, **`~/.aws/credentials`** and the kubeconfig are only changed when you ask,
+  always with a backup. Every change to the AWS files is listed under **AWS → History** and can be reverted.
+- **AWS keys** moved into the Keychain leave only a `credential_process` line in the file. The backup taken before the
+  move still holds the plaintext keys so the move can be undone: delete it if you won't need to. ferrybox never keeps an IAM
+  database token.
+- **Dashboard changes** that reach your machine are limited: it won't create `-R` forwards or forwards that listen on
+  a public address (use the CLI), and routes that delete things need a one-use confirmation bound to their target.
+- **Upgrades** only run Homebrew's own `brew update` and `brew upgrade`; the release check is an anonymous request
+  that sends nothing about you.
 
 ## Out of scope
 
