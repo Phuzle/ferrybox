@@ -153,7 +153,7 @@ func start(t *testing.T, o Options) (*SSHD, error) {
 		// Alpine locks root ("!"), and sshd without PAM refuses locked
 		// accounts even for keys: "*" means no password, not locked.
 		`sed -i 's/^root:[^:]*:/root:*:/' /etc/shadow`,
-		"mkdir -p /root/.ssh && chmod 700 /root/.ssh",
+		"mkdir -p /run/sshd /root/.ssh && chmod 700 /root/.ssh", // Debian's sshd wants /run/sshd
 		`printf '%s\n' "$AUTHORIZED_KEYS" > /root/.ssh/authorized_keys && chmod 600 /root/.ssh/authorized_keys`,
 		`if [ -n "$PW_USER" ]; then adduser -D "$PW_USER" && printf '%s:%s\n' "$PW_USER" "$PW_PASS" | chpasswd >/dev/null; fi`,
 		`exec /usr/sbin/sshd -D -e -o PermitRootLogin=prohibit-password -o KbdInteractiveAuthentication=no -o PasswordAuthentication=$PW_AUTH $FWD`,

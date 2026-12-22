@@ -150,8 +150,8 @@ func (r *repo) insert(ctx context.Context, rot Rotation) error {
 	for _, s := range rot.Servers {
 		hosts, _ := json.Marshal(s.Hosts)
 		jumps, _ := json.Marshal(s.Jumps)
-		if _, err := tx.ExecContext(ctx, `INSERT INTO keys_rotation_servers (rotation_id, id, dest, kind, address, hosts, jumps, state, detail, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, rot.ID, s.ID, s.Dest, s.Kind, s.Address, string(hosts), string(jumps), s.State, s.Detail, r.stamp()); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO keys_rotation_servers (rotation_id, id, dest, kind, address, hosts, jumps, state, detail, file_id, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, rot.ID, s.ID, s.Dest, s.Kind, s.Address, string(hosts), string(jumps), s.State, s.Detail, s.fileID, r.stamp()); err != nil {
 			return err
 		}
 	}

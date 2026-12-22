@@ -199,18 +199,17 @@ var plainOptions = []string{"-o", "ClearAllForwardings=yes", "-o", "RemoteComman
 func (r *run) work() {
 	defer r.tryOld()
 	var wg sync.WaitGroup
-	for _, sv := range r.servers {
-		if closed(sv.State) || sv.State == Elsewhere {
-			continue
-		}
+	for _, group := range r.accounts() {
 		wg.Go(func() {
-			leave, err := r.s.gate.enter(r.ctx, machine(sv.Address))
-			if err != nil {
-				return // cancelled before its turn: the row stays as it was
-			}
-			defer leave()
-			if err := r.prepare(sv); err != nil {
-				r.fail(sv, err)
+			for _, sv := range group {
+				leave, err := r.s.gate.enter(r.ctx, machine(sv.Address))
+				if err != nil {
+					return // cancelled before its turn: the row stays as it was
+				}
+				if err := r.prepare(sv); err != nil {
+					r.fail(sv, err)
+				}
+				leave()
 			}
 		})
 	}
@@ -226,6 +225,9 @@ func (r *run) work() {
 					r.settle(sv, Ready, why)
 				}
 				continue
+			}
+			if sv.fileID != "" && slices.ContainsFunc(next, func(o *Server) bool { return o.fileID == sv.fileID }) {
+				continue // the same authorized_keys: after the other one
 			}
 			next = append(next, sv)
 		}
@@ -252,6 +254,26 @@ func (r *run) work() {
 			return
 		}
 	}
+}
+
+// accounts groups the open servers that share one authorized_keys, as far as
+// the last look showed: two addresses may lead to one account, which gets one
+// login at a time.
+func (r *run) accounts() [][]*Server {
+	var out [][]*Server
+	at := map[string]int{}
+	for _, sv := range r.servers {
+		if closed(sv.State) || sv.State == Elsewhere {
+			continue
+		}
+		if i, ok := at[sv.fileID]; ok && sv.fileID != "" {
+			out[i] = append(out[i], sv)
+			continue
+		}
+		at[sv.fileID] = len(out)
+		out = append(out, []*Server{sv})
+	}
+	return out
 }
 
 // blocked says why the old line must stay on sv for now, "" if it may go.

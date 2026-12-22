@@ -47,8 +47,8 @@ func TestRotate(t *testing.T) {
 	if want := "# by hand\n" + otherLine + "\n" + nk.PublicKey + "\n"; got != want {
 		t.Errorf("authorized_keys\n%s\nwant\n%s", got, want)
 	}
-	if ls := srv.Exec(t, "ls", "-lnA", "/root/.ssh"); !strings.Contains(ls, "-rw-r-----    1 0        0") || strings.Contains(ls, "ferrybox-") {
-		t.Errorf("mode, owner or a file left:\n%s", ls)
+	if got := srv.Exec(t, "sh", "-c", "stat -c '%a %u:%g' /root/.ssh/authorized_keys; ls -A /root/.ssh"); got != "640 0:0\nauthorized_keys\n" {
+		t.Errorf("mode, owner or a file left:\n%s", got)
 	}
 	// The old key stays in ferrybox and may be removed now.
 	if err := e.m.Remove(e.key(e.old.ID)); err != nil {
@@ -318,6 +318,11 @@ func TestTwoNamesOneLogin(t *testing.T) {
 	e.alias("one", srv)
 	e.alias("two", srv)
 	e.alias("three", srv, "HostName localhost", "HostKeyAlias [127.0.0.1]:"+srv.Port) // another address, the same file
+	for _, s := range e.preview(Request{}).Servers {
+		if s.fileID == "" {
+			t.Errorf("%s: the preview does not know its file", s.Dest)
+		}
+	}
 	rot := e.begin(Request{})
 	if len(rot.Servers) != 2 || rot.State != Finished {
 		t.Fatalf("%s %s", rot.State, e.states(rot))

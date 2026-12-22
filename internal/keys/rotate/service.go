@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"slices"
 	"sort"
@@ -410,6 +411,7 @@ func (s *Service) look(ctx context.Context, old keys.Key, newKey *keys.Key, req 
 			}
 		}
 		sv.ID = len(out) + 1
+		sv.fileID = facts[i].FileID
 		ps := PreviewServer{Server: sv}
 		ps.Group, ps.Detail = judge(sv, facts[i], errs[i])
 		out = append(out, ps)
@@ -492,16 +494,19 @@ func (s *Service) Begin(ctx context.Context, ref, previewID, token string) (Rota
 	if err != nil {
 		return Rotation{}, err
 	}
-	seen := map[string]bool{}
+	files := map[string]string{} // what the preview saw, by address
 	for _, sv := range view.Servers {
-		seen[sv.Address] = true
+		files[sv.Address] = sv.fileID
 	}
 	for _, sv := range scanned {
-		if seen[sv.Address] {
+		if _, ok := files[sv.Address]; ok {
 			servers = append(servers, sv)
 		}
 	}
 	number(servers)
+	for i := range servers {
+		servers[i].fileID = files[servers[i].Address]
+	}
 	if planHash(servers) != view.plan {
 		return Rotation{}, fmt.Errorf("%w: the servers or your ssh config changed since the preview; look again", errConflict)
 	}
@@ -620,18 +625,25 @@ func (s *Service) madeNew(id string) bool {
 
 // Get is a rotation as it stands.
 func (s *Service) Get(id string) (Rotation, error) {
+	runs := s.running()
 	rot, err := s.repo.get(context.WithoutCancel(s.ctx), id)
 	if err != nil {
 		return Rotation{}, err
 	}
-	s.decorate(&rot)
+	decorate(&rot, runs[id])
 	return rot, nil
 }
 
-func (s *Service) decorate(rot *Rotation) {
+// running are the runs of this moment. Take them before reading the rows: a
+// run saves everything before it leaves the list, so a row that is not
+// running is final.
+func (s *Service) running() map[string]*run {
 	s.mu.Lock()
-	r := s.runs[rot.ID]
-	s.mu.Unlock()
+	defer s.mu.Unlock()
+	return maps.Clone(s.runs)
+}
+
+func decorate(rot *Rotation, r *run) {
 	if r == nil {
 		return
 	}
@@ -647,9 +659,10 @@ func (s *Service) decorate(rot *Rotation) {
 
 // List is every rotation, newest first.
 func (s *Service) List() ([]Rotation, error) {
+	runs := s.running()
 	list, err := s.repo.list(context.WithoutCancel(s.ctx))
 	for i := range list {
-		s.decorate(&list[i])
+		decorate(&list[i], runs[list[i].ID])
 	}
 	return list, err
 }
