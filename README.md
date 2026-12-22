@@ -238,9 +238,12 @@ ferrybox tenants add myapp         # prints the push URL and a token, once
 ferrybox snapshots ls myapp
 ferrybox restore myapp/db -to ./restored
 ferrybox sync connections add vps my-ssh-host        # or let ferrybox fetch them over ssh
-ferrybox sync apps add shop -on vps -docker shop-web # needs Node 20+ or bun there; installs nothing
+ferrybox sync apps add shop -on vps -docker shop-web # installs nothing there; without Node 20+ or bun
+                                                     # there, everything is sent in full on each run
                                                      # -node <path> runs as the login's user: never a file others can write
 ferrybox sync jobs add shop/data -folder uploads=/app/uploads -sqlite db=/app/app.db
+ferrybox sync apps add shop-db -on vps -docker shop-db-1
+ferrybox sync jobs add shop-db/data -postgres main=shop
 ferrybox sync run shop/data
 ```
 

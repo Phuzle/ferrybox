@@ -386,7 +386,7 @@ printf '#!/bin/sh\necho x > copy; sleep 1006; echo late >&2; exit 1\n' > /usr/bi
 	guarded := func(user, script string, args ...string) *exec.Cmd {
 		return exec.Command("docker", append([]string{"exec", "-i", "-u", user, name, "sh", "-c", dumpScripts.Guard, "ferrybox-guard", "sh", "-c", stripComments(script, "#"), "ferrybox"}, args...)...)
 	}
-	grow := exec.Command("docker", "exec", name, "sh", "-c", "while [ -e /srv/f ]; do echo more >> /srv/f/log; done")
+	grow := exec.Command("docker", "exec", name, "sh", "-c", "touch /srv/go; while [ -e /srv/go ]; do echo more >> /srv/f/log; done")
 	if err := grow.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -404,7 +404,7 @@ printf '#!/bin/sh\necho x > copy; sleep 1006; echo late >&2; exit 1\n' > /usr/bi
 	if err := readFolder(bytes.NewReader(out), "f", l, memStore); err != nil || len(l.entries) != 3 {
 		t.Errorf("%v %+v", err, l.entries)
 	}
-	inContainer(t, name, "rm", "-r", "/srv/f")
+	inContainer(t, name, "rm", "/srv/go")
 	grow.Wait()
 
 	cmd = guarded("root", sqliteSh, "/srv/db", "")
@@ -412,11 +412,62 @@ printf '#!/bin/sh\necho x > copy; sleep 1006; echo late >&2; exit 1\n' > /usr/bi
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	copies := func() string { return inContainer(t, name, "sh", "-c", "ls -d /tmp/ferrybox-pull-*/copy 2>/dev/null; true") }
+	copies := func() string {
+		return inContainer(t, name, "sh", "-c", "ls -d /tmp/ferrybox-pull-*/copy 2>/dev/null; true")
+	}
 	eventually(t, "the copy", func() bool { return copies() != "" })
 	in.Close()
 	cmd.Wait()
 	if l := inContainer(t, name, "sh", "-c", "ls -d /tmp/ferrybox-pull-* 2>/dev/null; true"); l != "" {
 		t.Errorf("left: %s", l)
+	}
+}
+
+// A database on the server's host: the client and stream mode make the same
+// snapshot of it.
+func TestDatabaseBothModes(t *testing.T) {
+	s := newServer(t)
+	s.put("/usr/local/bin/pg_dump", "#!/bin/sh\nprintf -- '--\\n-- PostgreSQL database dump\\n--\\nrow\\n--\\n-- PostgreSQL database dump complete\\n--\\n\\n'\n")
+	s.sh("chmod 755 /usr/local/bin/pg_dump")
+	r := s.rig(nil)
+	r.app("vps", App{Tenant: "shop", Runtime: RuntimeHost}, "db", Source{Kind: KindPostgres, Name: "main", Database: "it's $(app)", User: "u"})
+	var got []string
+	for _, mode := range []string{modeClient, modeStream} {
+		if mode == modeStream {
+			s.noNode()
+		}
+		run := r.pull("shop", "db", TriggerSchedule)
+		r.wantState(run, StateDone, "")
+		if run.Mode != mode {
+			t.Errorf("mode %q, want %q", run.Mode, mode)
+		}
+		b, err := os.ReadFile(filepath.Join(r.restore("shop", "db", run.Tag), "main", "it's $(app).sql"))
+		if err != nil || !bytes.Contains(b, []byte("\nrow\n")) {
+			t.Errorf("%s: %v %q", mode, err, b)
+		}
+		got = append(got, string(b))
+	}
+	if got[0] != got[1] {
+		t.Errorf("the two modes differ: %q", got)
+	}
+}
+
+// The client keeps to the same rule for its temporary files.
+func TestClientAvoidsTheAppUsersTMPDIR(t *testing.T) {
+	r := dockerRig(t)
+	name := container(t, sshdtest.Image, "-e", "TMPDIR=/home/www/tmp", "--entrypoint", "sleep", "--", "1000")
+	inContainer(t, name, "sh", "-c", `adduser -D www; mkdir -p /home/www/tmp /srv; chown -R www /home/www
+sqlite3 /srv/app.db "CREATE TABLE t (v TEXT); INSERT INTO t VALUES ('row')"
+su -s /bin/sh www -c 'sleep 1000' >/dev/null 2>&1 </dev/null &`)
+	r.app("", App{Tenant: "shop", Runtime: RuntimeDocker, Target: name}, "j", Source{Kind: "sqlite", Name: "db", Path: "/srv/app.db"})
+	reached, unblock := r.block()
+	id := r.begin("shop", "j", TriggerManual).ID
+	waitFor(t, "an upload", reached)
+	got := inContainer(t, name, "find", "/tmp", "/home/www", "-maxdepth", "2", "-type", "d", "-name", "ferrybox-pull-*")
+	unblock()
+	run := r.wait(id)
+	r.wantState(run, StateDone, "")
+	if !strings.HasPrefix(got, "/tmp/ferrybox-pull-") || strings.Contains(got, "/home/www") || run.Mode != modeClient {
+		t.Errorf("mode %s, the copy was in %q", run.Mode, got)
 	}
 }
