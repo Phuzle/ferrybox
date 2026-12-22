@@ -26,7 +26,8 @@ export const dropKeys = { info: path }
 export function dropForm(files: DropFile[], folder: string, save: boolean): FormData {
   const form = new FormData()
   form.append("drop", JSON.stringify({ folder, save, files: files.map((f) => ({ name: f.name, size: f.file.size })) }))
-  for (const f of files) form.append("file", f.file, "file")
+  // A File of its own, so the name on this computer is not in the request.
+  for (const f of files) form.append("file", new File([f.file], "file"))
   return form
 }
 
