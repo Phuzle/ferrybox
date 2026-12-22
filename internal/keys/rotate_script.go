@@ -41,9 +41,28 @@ const guardSeconds = 60
 // starts over. Putting back appends just the removed lines to the file as it
 // is then, so what someone else changed in between stays.
 //
+// The shell can miss a signal (one that comes just before its read, or, in
+// zsh, during a fork), and a watcher can die as it starts: zsh hands a HUP
+// that is waiting during the fork to the child too, which ends by it. So the
+// watcher itself takes the line out, once it ignores every signal but its
+// own. If the shell does not answer its TERM in five seconds, it puts the
+// line back alone, and calls it for five more.
+//
+// "restored" is said only when the old line was seen in the file. ksh runs
+// $(...) in its own process, where an ignored signal is not quite ignored: a
+// second one while the line is put back leaves the count empty, and an empty
+// count once passed for "it is there".
+//
 // The watcher ends its own sleep and is waited for, so nothing is left
 // running, or left for PID 1 of a container. It sleeps a second at a time:
 // told to end before its trap is set, it leaves no more than that.
+//
+// While "removed" is written, a signal is only noted, and acted on right
+// after. zsh runs a trap inside its own write, before it has emptied its
+// output buffer, and the first builtin in the trap would write "removed" a
+// second time. So the trap has no builtin on that path, and it is one trap
+// with a flag: to replace a trap zsh first sets the signal back to its
+// default, and a signal in that gap kills the shell.
 const rotateScript = `m=@MODE@
 umask 077
 set -f
@@ -77,7 +96,10 @@ lines() {
 say() { echo "ferrybox: $1" >&2; }
 # add_lines appends lines to the file, after ending its last line.
 add_lines() {
-	if [ -s "$f" ] && [ -n "$(tail -c 1 "$f")" ]; then echo >> "$f" || return 1; fi
+	if [ -s "$f" ]; then
+		# A tail that fails means an empty line too many, never two keys on one.
+		case $(tail -c 1 "$f" | wc -l) in *1*) ;; *) echo >> "$f" || return 1 ;; esac
+	fi
 	printf '%s\n' "$1" >> "$f"
 }
 
@@ -120,26 +142,64 @@ if [ "$(lines "$t" "$b")" = 0 ]; then echo ferrybox:gone; exit 0; fi
 r=
 w=
 mine=
-# put: the old lines back (unless someone already did), nothing else.
+# put: the old lines back (unless someone already did), nothing else. It is
+# true only once the line was seen in the file. A count that fails says
+# nothing, so it is taken again; if it never works, a line too many is better
+# than a lost login.
 put() {
 	trap '' HUP TERM INT PIPE
-	[ -n "$r" ] && rm -f "$r"
-	if [ -n "$mine" ] && [ "$(lines "$t" "$b")" = 0 ]; then add_lines "$mine"; fi
+	[ -z "$r" ] || rm -f "$r"
+	[ -n "$mine" ] || return 0
+	j=0
+	while [ $j -lt 10 ]; do
+		j=$((j + 1))
+		have=$(lines "$t" "$b")
+		case $have in
+		0) add_lines "$mine" ;;
+		[1-9]*) return 0 ;;
+		esac
+	done
+	[ -n "$have" ] || add_lines "$mine"
+	return 1
 }
 end_watch() {
-	if [ -n "$w" ]; then kill "$w" 2>/dev/null; wait "$w" 2>/dev/null; fi
+	if [ -n "$w" ]; then kill -USR1 "$w" 2>/dev/null; wait "$w" 2>/dev/null; fi
 }
-# watch starts the watcher, before the line goes.
+# watch starts the watcher, which takes the line out: it never goes without
+# one. Only end_watch ends it.
 watch() {
 	(
-		trap 'kill $! 2>/dev/null; wait; exit 0' TERM
+		trap '' HUP TERM INT PIPE
+		trap 'kill -USR1 $! 2>/dev/null; wait; exit 0' USR1
+		mv -f "$r" "$f" || { rm -f "$r"; exit 1; }
 		i=0
 		while [ $i -lt @SECS@ ]; do sleep 1 & wait $!; i=$((i + 1)); done
-		kill -TERM $$ 2>/dev/null || put
+		i=0
+		while [ $i -lt 10 ] && kill -TERM $$ 2>/dev/null; do
+			[ $i -ne 5 ] || put
+			sleep 1 & wait $!
+			i=$((i + 1))
+		done
+		put
 	) </dev/null >/dev/null 2>&1 &
 	w=$!
 }
-trap 'put; end_watch; echo ferrybox:restored; exit 8' HUP TERM INT PIPE
+lost_it() { say "the old line could not be put back into $f"; exit 1; }
+# undo puts the line back and ends the watcher. If it cannot, the watcher
+# stays, to try again when its time is up.
+undo() {
+	put || lost_it
+	end_watch
+	put || lost_it
+}
+back() {
+	undo
+	echo ferrybox:restored
+	exit 8
+}
+hold=
+late=
+trap 'case $hold in 1) late=1 ;; *) back ;; esac' HUP TERM INT PIPE
 
 mode=$(ls -ld "$f" | awk '{ s = substr($1, 2, 9); v = 0; for (i = 1; i <= 9; i++) { v = v * 2; if (substr(s, i, 1) ~ /[rwxst]/) v++ } printf "%o", v }')
 case $mode in ''|*[!0-7]*) say "cannot read the mode of $f"; exit 1 ;; esac
@@ -159,27 +219,37 @@ while :; do
 	if [ "$(cksum < "$f")" != "$was" ]; then rm -f "$r"; continue; fi
 	mine=$lost
 	watch
-	mv -f "$r" "$f" && break
-	put
-	end_watch
+	# Each ls takes about as long as the mv; the sleeps are for a slow server.
+	i=0
+	while [ $i -lt 210 ] && ls "$r" >/dev/null 2>&1; do
+		i=$((i + 1))
+		[ $i -lt 200 ] || sleep 1
+	done
+	break
+done
+# Checked here, not in the loop: a signal can make bash skip the rest of it.
+if ls "$r" >/dev/null 2>&1 || [ "$(lines "$t" "$b")" != 0 ]; then
+	undo
 	say "cannot replace $f; nothing was removed"
 	exit 1
-done
+fi
 r=
 if command -v restorecon >/dev/null 2>&1; then restorecon -F "$f" >/dev/null 2>&1; fi
+hold=1
 echo ferrybox:removed
+hold=
+[ -z "$late" ] || back
 a=
 IFS= read -r a
 if [ "$a" = keep ]; then
 	trap '' HUP TERM INT PIPE
 	end_watch
+	# Too late: the watcher has put it back.
+	[ "$(lines "$t" "$b")" = 0 ] || back
 	echo ferrybox:kept
 	exit 0
 fi
-put
-end_watch
-echo ferrybox:restored
-exit 8
+back
 `
 
 func rotateCommand(mode string, seconds int) string {
