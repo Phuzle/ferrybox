@@ -310,9 +310,15 @@ export async function request<T>(
     res = await fetch(path, {
       method,
       credentials: "same-origin",
+      // A form (files) sets its own Content-Type.
       headers:
-        body === undefined ? undefined : { "Content-Type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body),
+        body === undefined || body instanceof FormData
+          ? undefined
+          : { "Content-Type": "application/json" },
+      body:
+        body === undefined || body instanceof FormData
+          ? body
+          : JSON.stringify(body),
     })
   } catch {
     throw new ApiError(0, "The ferrybox daemon is not answering.")

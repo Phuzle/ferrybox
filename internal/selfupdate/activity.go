@@ -20,6 +20,9 @@ func ActivityBusy(sources ...activity.Source) Busy {
 				if it.Kind == activity.KindForward || it.Kind == activity.KindUpgrade {
 					continue
 				}
+				if it.Kind == activity.KindDrop && it.State == activity.Waiting {
+					continue // its prompt is the askpass service's, waited for only so long
+				}
 				if it.State == activity.Running || it.State == activity.Waiting {
 					out = append(out, it.Title)
 				}
