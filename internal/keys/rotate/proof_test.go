@@ -160,3 +160,17 @@ func TestHopDest(t *testing.T) {
 		}
 	}
 }
+
+// Clones of one image can look like one authorized_keys: the message must not
+// claim they are, and must say how to go on.
+func TestSameFileMessage(t *testing.T) {
+	a, b := &Server{ID: 1, Dest: "a", State: Ready, fileID: "0:1:2.3"}, &Server{ID: 2, Dest: "b", State: Offline, fileID: "0:1:2.3"}
+	r := &run{old: keys.Key{Name: "laptop"}, servers: []*Server{a, b}}
+	if why := r.blocked(a); !strings.Contains(why, "seems to have the same authorized_keys") || !strings.Contains(why, "keys rotate -skip b laptop") {
+		t.Errorf("blocked: %q", why)
+	}
+	b.State = Skipped
+	if why := r.blocked(a); why != "" {
+		t.Errorf("still blocked after a skip: %q", why)
+	}
+}

@@ -31,14 +31,20 @@ var pages = map[string]bool{
 	"/settings": true, "/settings/general": true, "/settings/notifications": true, "/settings/updates": true,
 	"/activity": true, "/about": true, "/aws/history": true, "/tunnels": true,
 	"/aws/clusters": true, "/aws/contexts": true,
+	"/sync/apps": true, "/sync/snapshots": true, "/sync/tasks": true, "/sync/integrity": true,
 }
 
 // details are the dashboard's detail pages (detailRoutes in
 // web/src/lib/nav.ts) by the path they sit under: "/keys/<id>" is a key's
 // own page, "/ssh/hosts/<name>" a host's, "/tunnels/<id>" a
-// forward's, "/aws/sso/<name>" an SSO session's and
-// "/aws/sessions/<profile>" a profile's.
-var details = []string{"/keys/", "/ssh/hosts/", "/tunnels/", "/aws/sso/", "/aws/sessions/", "/aws/databases/", "/aws/clusters/"}
+// forward's, "/aws/sso/<name>" an SSO session's,
+// "/aws/sessions/<profile>" a profile's, "/sync/apps/<app>" an app's,
+// "/sync/snapshots/<tag>?app=<app>&job=<job>" a snapshot's and
+// "/sync/tasks/<id>" a restore's or backup check's.
+var details = []string{
+	"/keys/", "/ssh/hosts/", "/tunnels/", "/aws/sso/", "/aws/sessions/", "/aws/databases/", "/aws/clusters/",
+	"/sync/apps/", "/sync/snapshots/", "/sync/tasks/",
+}
 
 // detailSegment matches one escaped path segment (url.PathEscape's output).
 var detailSegment = regexp.MustCompile(`^[A-Za-z0-9._~%@+-]+$`)

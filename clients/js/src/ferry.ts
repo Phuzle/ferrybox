@@ -10,6 +10,7 @@ import { defaultOutboxDir, defaultStateDir, Outbox, type PendingRecord } from ".
 import { digest, formatTime, timeTag, validName, validTag } from "./protocol.js";
 import { ReceiptError, validKeyId, verifyReceipt, type Receipt } from "./receipt.js";
 import { restoreTree, type RestoreResult } from "./restore.js";
+import { loadHint } from "./databases.js";
 import { buildSnapshot, type Source, type Warning } from "./sources.js";
 import { CLIENT_NAME, CLIENT_VERSION } from "./version.js";
 
@@ -44,6 +45,12 @@ export interface BackupOptions {
   labels?: Record<string, string>;
   /** Read every file again even if the index says it is unchanged. */
   noIndex?: boolean;
+  /**
+   * Aborting it stops the run while it reads its sources, and any command they
+   * run: nothing is recorded, and backup() rejects. Once the snapshot is in
+   * the outbox it is kept, and sent, as always.
+   */
+  signal?: AbortSignal;
 }
 
 /** What happened to one snapshot in a drain. */
@@ -68,6 +75,13 @@ export interface BackupResult extends DrainResult {
   bytesRead: number;
   /** Earlier snapshots this run drained from the outbox. */
   drained: DrainResult[];
+}
+
+/** A database dump among the restored files, and how to load it (docs/databases.md). */
+export interface RestoredDump {
+  path: string;
+  kind: string;
+  load: string;
 }
 
 export interface OutboxStatus {
@@ -200,7 +214,9 @@ export class Ferry {
         ...(index ? { index } : {}),
         ...(online ? { missing: (d: string[]) => this.http.missing(d) } : {}),
         log: this.#log,
+        ...(opts.signal ? { signal: opts.signal } : {}),
       });
+      opts.signal?.throwIfAborted();
       for (const w of built.warnings) this.#log(`${w.path}: ${w.message}`);
       const labels = { ...this.#opts.labels, ...opts.labels };
       const m: Manifest = sortManifest({
@@ -440,7 +456,7 @@ export class Ferry {
   }
 
   /** Restores a snapshot into a new or empty folder. */
-  async restore(opts: { job: string; tag?: string; to: string; keepSetID?: boolean; sources?: string[] }): Promise<RestoreResult & { receipt: Receipt }> {
+  async restore(opts: { job: string; tag?: string; to: string; keepSetID?: boolean; sources?: string[] }): Promise<RestoreResult & { receipt: Receipt; dumps: RestoredDump[] }> {
     const { receipt, manifest } = await this.manifest(opts.job, opts.tag ?? "latest");
     const r = await restoreTree(manifest, {
       to: opts.to,
@@ -449,6 +465,11 @@ export class Ferry {
       blob: (d, size) => this.http.getBlob(d, size),
       log: this.#log,
     });
-    return { ...r, receipt };
+    const dumps = manifest.sources.flatMap((s) => {
+      const load = loadHint(s.kind);
+      const path = manifest.entries.find((e) => e.path.startsWith(`${s.name}/`))?.path;
+      return load && path && (!opts.sources || opts.sources.includes(s.name)) ? [{ path, kind: s.kind, load }] : [];
+    });
+    return { ...r, receipt, dumps };
   }
 }

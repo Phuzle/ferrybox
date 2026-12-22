@@ -283,7 +283,7 @@ func (r *run) blocked(sv *Server) string {
 			continue
 		}
 		if sv.fileID != "" && o.fileID == sv.fileID && o.State != Ready {
-			return fmt.Sprintf("waits for %s, which has the same authorized_keys", o.Dest)
+			return fmt.Sprintf("waits for %s, which seems to have the same authorized_keys; if it is another server, or gone, skip it: keys rotate -skip %s %s", o.Dest, o.Dest, r.old.Name)
 		}
 		if slices.Contains(o.Jumps, sv.Address) {
 			return fmt.Sprintf("waits for %s, which is reached through it", o.Dest)

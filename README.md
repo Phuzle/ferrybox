@@ -280,6 +280,7 @@ flowchart LR
 ## Documentation
 
 - [`docs/protocol.md`](docs/protocol.md): the Sync wire format, manifests, receipts and the client outbox
+- [`docs/databases.md`](docs/databases.md): backing up Postgres, MySQL, MariaDB, MongoDB and Redis, and loading the dumps back
 - [`clients/js`](clients/js): the TypeScript client and its `ferrybox-client` CLI
 - `ferrybox <command> -h`: every command and flag
 - [`docs/key-rotation.md`](docs/key-rotation.md): what `keys rotate` does on a server, and what it leaves to you
