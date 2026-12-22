@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -16,6 +17,10 @@ import (
 // tmpMaxAge is how old a file in a tenant's tmp folder must be before a
 // sweep deletes it: an upload left by a crash.
 const tmpMaxAge = 24 * time.Hour
+
+// maxKeepDays is as far back as keep_days reaches: more would overflow the
+// time arithmetic, and drop everything.
+const maxKeepDays = 36500
 
 // SetRetention sets how long a job keeps its snapshots: every snapshot newer
 // than keepDays days, and at least the keepLast newest (plan 6.4). The newest
@@ -84,38 +89,96 @@ func (s *Store) pruneJob(ctx context.Context, tenant, job string, keepDays, keep
 	tl.Lock()
 	defer tl.Unlock()
 
-	cutoff := s.now().Add(-time.Duration(keepDays) * 24 * time.Hour).UnixNano()
-	rows, err := s.db.QueryContext(ctx, `SELECT tag, committed_ns FROM sync_snapshots WHERE tenant = ? AND job = ?
-		ORDER BY committed_ns DESC, tag DESC`, tenant, job)
+	all, err := s.snapshotTimes(ctx, tenant, job)
 	if err != nil {
 		return 0, err
 	}
-	var drop []string
-	for i := 0; rows.Next(); i++ {
-		var tag string
-		var ns int64
-		if err := rows.Scan(&tag, &ns); err != nil {
-			rows.Close()
-			return 0, err
+	kept := s.keeps(keepDays, keepLast)
+	n := 0
+	for i, sn := range all {
+		if kept(i, sn) {
+			continue
 		}
-		// The newest is never dropped, whatever keep_last says.
-		if i >= max(keepLast, 1) && ns < cutoff {
-			drop = append(drop, tag)
-		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return 0, err
-	}
-	for i, tag := range drop {
+		tag := sn.Tag
 		if _, err := s.db.ExecContext(ctx, `DELETE FROM sync_snapshots WHERE tenant = ? AND job = ? AND tag = ?`,
 			tenant, job, tag); err != nil {
-			return i, err
+			return n, err
 		}
+		n++
 		s.removeSnapshotFile(tenant, job, tag)
 		s.log.Info("sync: snapshot pruned", "tenant", tenant, "job", job, "tag", tag)
 	}
-	return len(drop), nil
+	return n, nil
+}
+
+// SnapshotTime is a snapshot's tag and when it was committed.
+type SnapshotTime struct {
+	Tag       string `json:"tag"`
+	Committed string `json:"committed"`
+	ns        int64
+}
+
+// snapshotTimes lists a job's snapshots, newest first.
+func (s *Store) snapshotTimes(ctx context.Context, tenant, job string) ([]SnapshotTime, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT tag, committed, committed_ns FROM sync_snapshots WHERE tenant = ? AND job = ?
+		ORDER BY committed_ns DESC, tag DESC`, tenant, job)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SnapshotTime
+	for rows.Next() {
+		var t SnapshotTime
+		if err := rows.Scan(&t.Tag, &t.Committed, &t.ns); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// keeps is the retention rule now: whether a job keeps sn, the i-th newest
+// (from 0) of its snapshots. The newest is kept whatever keepLast says.
+func (s *Store) keeps(keepDays, keepLast int) func(i int, sn SnapshotTime) bool {
+	cutoff := s.now().Add(-time.Duration(min(keepDays, maxKeepDays)) * 24 * time.Hour).UnixNano()
+	return func(i int, sn SnapshotTime) bool { return i < max(keepLast, 1) || sn.ns >= cutoff }
+}
+
+// Drops is what a retention change makes the next Prune delete.
+type Drops struct {
+	Count  int           `json:"count"`
+	Oldest *SnapshotTime `json:"oldest,omitempty"`
+	Newest *SnapshotTime `json:"newest,omitempty"`
+}
+
+// RetentionDrops says which snapshots the job's current retention keeps and
+// keepDays and keepLast would not.
+func (s *Store) RetentionDrops(ctx context.Context, tenant, job string, keepDays, keepLast int) (Drops, error) {
+	var d Drops
+	var days, last int
+	err := s.db.QueryRowContext(ctx, `SELECT keep_days, keep_last FROM sync_jobs WHERE tenant = ? AND name = ?`,
+		tenant, job).Scan(&days, &last)
+	if errors.Is(err, sql.ErrNoRows) {
+		return d, errorf(http.StatusNotFound, "JOB_UNKNOWN", "tenant %s has no job %s", tenant, job)
+	} else if err != nil {
+		return d, err
+	}
+	all, err := s.snapshotTimes(ctx, tenant, job)
+	if err != nil {
+		return d, err
+	}
+	before, after := s.keeps(days, last), s.keeps(keepDays, keepLast)
+	for i, sn := range all {
+		if !before(i, sn) || after(i, sn) {
+			continue
+		}
+		if d.Count == 0 {
+			d.Newest = &sn
+		}
+		d.Oldest = &sn
+		d.Count++
+	}
+	return d, nil
 }
 
 // removeSnapshotFile deletes the file of a snapshot whose row is gone.
@@ -139,7 +202,7 @@ type SweepStats struct {
 // damaged manifest never costs the blobs it names.
 func (s *Store) Sweep(ctx context.Context) (SweepStats, error) {
 	var st SweepStats
-	s.finishRemovals()
+	s.finishRemovals(ctx)
 	rows, err := s.db.QueryContext(ctx, `SELECT name FROM sync_tenants ORDER BY name`)
 	if err != nil {
 		return st, err

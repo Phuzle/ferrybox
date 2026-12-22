@@ -52,14 +52,14 @@ const (
 type manager struct {
 	workspace string
 	confirms  confirm.Tokens
+	uses      uses
+	retention sync.Mutex // one retention change at a time
 	opens     chan struct{}
 	downloads chan struct{}
 
 	taskMu    sync.Mutex
 	tasks     map[string]*task
-	taskEvent time.Time       // when ChangeTasks was last sent for progress
-	held      map[string]int  // tenants a pull runs for (HoldTenant)
-	removing  map[string]bool // tenants being removed
+	taskEvent time.Time // when ChangeTasks was last sent for progress
 }
 
 func (m *manager) start(workspace string) {
@@ -88,8 +88,9 @@ func (s *Service) storeChanged(c store.Changed) {
 
 // Routes implements daemon.Router: what the dashboard's Sync screens use,
 // on HTTP behind the dashboard session and on the socket. None of it is on
-// the push API's listener. Removing a tenant or snapshot, and restoring,
-// answer 409 with a one-use confirm token first, on the socket too.
+// the push API's listener. Removing a tenant or snapshot, restoring, and
+// a retention change that drops snapshots answer 409 with a one-use confirm
+// token first, on the socket too.
 //
 //	GET    /v1/sync/tenants                    every tenant, with its health
 //	POST   /v1/sync/tenants                    {"name"}; the answer has the token, once
@@ -98,7 +99,7 @@ func (s *Service) storeChanged(c store.Changed) {
 //	POST   /v1/sync/tenants/{tenant}/token     a new token, in this answer only
 //	POST   /v1/sync/tenants/{tenant}/enable    also /disable
 //	GET    /v1/sync/jobs                       every job; ?tenant=
-//	PUT    …/jobs/{job}/retention              {"keepDays", "keepLast"}
+//	PUT    …/jobs/{job}/retention              {"keepDays", "keepLast"}, ?confirm=
 //	GET    …/jobs/{job}/snapshots              ?limit=&after=<tag>, newest first
 //	GET    …/snapshots/{tag}                   one; "latest" works for GETs
 //	DELETE …/snapshots/{tag}                   ?confirm=
@@ -523,7 +524,8 @@ func (s *Service) serveRemoveTenant(c *call) error {
 	if err != nil {
 		return err
 	}
-	if err := s.removable(t.Name); err != nil {
+	target := use{tenant: t.Name}
+	if err := s.uses.free(target); err != nil {
 		return err
 	}
 	ok, err := s.confirmed(c, fmt.Sprintf("tenant %q %q", t.Name, t.Created),
@@ -537,11 +539,11 @@ func (s *Service) serveRemoveTenant(c *call) error {
 	if err != nil || !ok {
 		return err
 	}
-	end, err := s.beginRemove(t.Name)
+	release, err := s.uses.remove(target)
 	if err != nil {
 		return err
 	}
-	defer end()
+	defer release()
 	// Once begun, a browser that goes away does not stop it half way.
 	if err := c.st.RemoveTenant(context.WithoutCancel(c.ctx()), t.Name, t.Created); err != nil {
 		return err
@@ -588,10 +590,14 @@ func (s *Service) serveRetention(c *call) error {
 	if req.KeepDays == nil && req.KeepLast == nil {
 		return badRequest("send keepDays, keepLast or both")
 	}
+	// What a change drops depends on the values it replaces.
+	s.retention.Lock()
+	defer s.retention.Unlock()
 	j, err := s.job(c)
 	if err != nil {
 		return err
 	}
+	old := j
 	if req.KeepDays != nil {
 		j.KeepDays = *req.KeepDays
 	}
@@ -600,6 +606,26 @@ func (s *Service) serveRetention(c *call) error {
 	}
 	if j.KeepDays < 0 || j.KeepDays > maxKeepDays || j.KeepLast < 1 || j.KeepLast > maxKeepLast {
 		return badRequest("keepDays is 0 to %d and keepLast 1 to %d", maxKeepDays, maxKeepLast)
+	}
+	drops, err := c.st.RetentionDrops(c.ctx(), j.Tenant, j.Name, j.KeepDays, j.KeepLast)
+	if err != nil {
+		return err
+	}
+	if drops.Count > 0 {
+		ok, err := s.confirmed(c, fmt.Sprintf("retention %q %q %q %d %d", j.Tenant, j.Name, j.Created, j.KeepDays, j.KeepLast),
+			fmt.Sprintf("This deletes %d snapshots of %s/%s at the next daily clean-up.", drops.Count, j.Tenant, j.Name),
+			func(n ConfirmNeeded) any {
+				return struct {
+					ConfirmNeeded
+					Job      JobView     `json:"job"` // as it is now
+					KeepDays int         `json:"keepDays"`
+					KeepLast int         `json:"keepLast"`
+					Removes  store.Drops `json:"removes"`
+				}{n, old, j.KeepDays, j.KeepLast, drops}
+			})
+		if err != nil || !ok {
+			return err
+		}
 	}
 	if err := c.st.SetRetention(c.ctx(), j.Tenant, j.Name, j.KeepDays, j.KeepLast); err != nil {
 		return err
@@ -803,8 +829,9 @@ func (s *Service) serveRemoveSnapshot(c *call) error {
 	if err != nil {
 		return err
 	}
-	if s.inUse(ref.tenant, ref.job, ref.Tag) {
-		return refuse(http.StatusConflict, "in_use", "a restore or verify of %s is running: cancel it first", ref)
+	target := use{tenant: ref.tenant, job: ref.job, tag: ref.Tag}
+	if err := s.uses.free(target); err != nil {
+		return err
 	}
 	newest, previous, err := neighbours(c, ref)
 	if err != nil {
@@ -826,6 +853,11 @@ func (s *Service) serveRemoveSnapshot(c *call) error {
 	if err != nil || !ok {
 		return err
 	}
+	release, err := s.uses.remove(target)
+	if err != nil {
+		return err
+	}
+	defer release()
 	if err := c.st.RemoveSnapshot(c.ctx(), ref.tenant, ref.job, ref.Tag, ref.Manifest); err != nil {
 		return err
 	}

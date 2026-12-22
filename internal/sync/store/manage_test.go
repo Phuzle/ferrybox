@@ -7,7 +7,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/Phuzle/ferrybox/internal/sync/protocol"
 )
@@ -134,5 +136,187 @@ func TestRemoveTenant(t *testing.T) {
 	}
 	if _, err := os.Stat(left); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a removed tenant's folder survived a sweep: %v", err)
+	}
+}
+
+// leftover makes a tenant folder with a blob in it and no row, as a crash
+// between the two steps of RemoveTenant leaves it.
+func (f *fixture) leftover(t *testing.T, name string) (file string) {
+	t.Helper()
+	f.tenant(t, name)
+	dg := f.put(t, name, []byte("left by "+name))
+	file = f.s.blobPath(name, dg)
+	if _, err := f.db.Exec(`DELETE FROM sync_tenants WHERE name = ?`, name); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(file); err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
+func (f *fixture) tenantFolders(t *testing.T) []string {
+	t.Helper()
+	ents, err := os.ReadDir(filepath.Join(f.dir, "tenants"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{}
+	for _, e := range ents {
+		names = append(names, e.Name())
+	}
+	return names
+}
+
+// A sweep deletes a tenant folder that has no row, and only that.
+func TestSweepRemovesLeftoverTenants(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	f.leftover(t, "gone")
+	f.tenant(t, "other")
+	keep := f.put(t, "other", []byte("other's"))
+	// Not a name a tenant can have: not ours to delete.
+	if err := os.Mkdir(filepath.Join(f.dir, "tenants", "Not_a_tenant"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.tenantFolders(t); !slices.Equal(got, []string{"Not_a_tenant", "other"}) {
+		t.Errorf("folders after a sweep: %v", got)
+	}
+	if b, err := f.s.ReadBlob(ctx, "other", keep); err != nil || string(b) != "other's" {
+		t.Errorf("another tenant's blob: %q %v", b, err)
+	}
+}
+
+// When the database cannot say whether a tenant exists, its folder stays.
+func TestSweepKeepsFoldersWithoutDatabase(t *testing.T) {
+	f := newFixture(t)
+	file := f.leftover(t, "gone")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	f.s.finishRemovals(ctx)
+	if _, err := os.Stat(file); err != nil {
+		t.Error(err)
+	}
+}
+
+// A new tenant never takes over the folder of a removed one.
+func TestAddTenantClearsLeftover(t *testing.T) {
+	f := newFixture(t)
+	f.leftover(t, "acme")
+	f.tenant(t, "acme")
+	if got := f.tenantFolders(t); len(got) != 0 {
+		t.Errorf("folders of a tenant that never pushed: %v", got)
+	}
+	// Adding one that exists leaves its files alone.
+	keep := f.put(t, "acme", []byte("new"))
+	if _, err := f.s.AddTenant(context.Background(), "acme"); !errors.Is(err, ErrTenantExists) {
+		t.Errorf("again: %v", err)
+	}
+	if b, err := f.s.ReadBlob(context.Background(), "acme", keep); err != nil || string(b) != "new" {
+		t.Errorf("its blob: %q %v", b, err)
+	}
+}
+
+// When a removed tenant's folder cannot be moved away the tenant is still
+// removed, no new one gets its files, and a later sweep deletes them.
+func TestRemoveTenantRenameFails(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root can write anywhere")
+	}
+	f := newFixture(t)
+	ctx := context.Background()
+	f.tenant(t, "acme")
+	f.put(t, "acme", []byte("one"))
+	acme, err := f.s.Tenant(ctx, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(f.dir, "tenants")
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	if err := f.s.RemoveTenant(ctx, "acme", acme.Created); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.tenantFolders(t); !slices.Equal(got, []string{"acme"}) {
+		t.Fatalf("the rename did not fail: %v", got)
+	}
+	if _, err := f.s.AddTenant(ctx, "acme"); err == nil {
+		t.Error("a new tenant took over the folder")
+	}
+	if _, err := f.s.Tenant(ctx, "acme"); !errors.Is(err, ErrTenantUnknown) {
+		t.Errorf("after a refused add: %v", err)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.tenantFolders(t); len(got) != 0 {
+		t.Errorf("folders after a sweep: %v", got)
+	}
+}
+
+// RetentionDrops counts what the new values drop and the old ones keep, and
+// the next Prune deletes exactly that.
+func TestRetentionDrops(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	f.tenant(t, "acme")
+	for _, tag := range []string{"d5", "d4", "d3", "d2", "d1"} { // named by their age in days
+		m, n := f.push(t, "acme", map[string][]byte{"a": []byte(tag)})
+		if _, _, err := f.s.Commit(ctx, "acme", "app", tag, m, n); err != nil {
+			t.Fatal(err)
+		}
+		f.advance(24 * time.Hour)
+	}
+	set := func(days, last int) {
+		t.Helper()
+		if err := f.s.SetRetention(ctx, "acme", "app", days, last); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		days, last, newDays, newLast int
+		count                        int
+		oldest, newest               string
+	}{
+		{30, 7, 0, 1, 4, "d5", "d2"},
+		{30, 7, 3, 1, 2, "d5", "d4"},
+		{30, 7, 30, 1, 0, "", ""}, // the days still keep them all
+		{30, 7, 0, 5, 0, "", ""},  // the count still does
+		{30, 7, 60, 9, 0, "", ""},
+		{3, 1, 0, 2, 1, "d3", "d3"},       // d5 and d4 go already
+		{0, 1, 1 << 40, 1, 0, "", ""},     // no overflow
+		{1 << 40, 1, 0, 1, 4, "d5", "d2"}, // nor in the old value
+	} {
+		set(c.days, c.last)
+		d, err := f.s.RetentionDrops(ctx, "acme", "app", c.newDays, c.newLast)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var oldest, newest string
+		if d.Oldest != nil {
+			oldest, newest = d.Oldest.Tag, d.Newest.Tag
+		}
+		if d.Count != c.count || oldest != c.oldest || newest != c.newest {
+			t.Errorf("%d/%d to %d/%d: %d, %s to %s", c.days, c.last, c.newDays, c.newLast, d.Count, oldest, newest)
+		}
+	}
+	_, err := f.s.RetentionDrops(ctx, "acme", "nope", 1, 1)
+	wantCode(t, err, 404, "JOB_UNKNOWN")
+
+	set(1<<40, 1)
+	if n, err := f.s.Prune(ctx); err != nil || n != 0 {
+		t.Errorf("prune with a huge keep_days: %d %v", n, err)
+	}
+	set(3, 1)
+	if n, err := f.s.Prune(ctx); err != nil || n != 2 {
+		t.Errorf("prune: %d %v", n, err)
 	}
 }

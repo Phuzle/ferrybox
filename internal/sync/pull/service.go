@@ -178,6 +178,17 @@ func (p *Puller) StartRun(ctx context.Context, tenant, job, trigger string, atte
 	if err != nil {
 		return Run{}, err
 	}
+	// Held first: from here on the app cannot be removed under the run.
+	release, err := p.Sync.Hold(tenant, job, "a backup")
+	if err != nil {
+		return Run{}, fmt.Errorf("app %s is %w: %v", tenant, ErrInUse, err)
+	}
+	started := false
+	defer func() {
+		if !started {
+			release()
+		}
+	}()
 	app, err := st.App(ctx, tenant)
 	if err != nil {
 		return Run{}, err
@@ -190,21 +201,16 @@ func (p *Puller) StartRun(ctx context.Context, tenant, job, trigger string, atte
 	if err != nil {
 		return Run{}, err
 	}
-	release, err := p.Sync.HoldTenant(tenant)
-	if err != nil {
-		return Run{}, fmt.Errorf("app %s is %w: %v", tenant, ErrInUse, err)
-	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.ctx.Err() != nil {
-		release()
 		return Run{}, errOff
 	}
 	run, err := st.begin(ctx, Run{Tenant: tenant, Job: job, Trigger: trigger, Attempt: max(attempt, 1), Mode: modeClient})
 	if err != nil {
-		release()
 		return Run{}, err
 	}
+	started = true
 	rctx, cancel := context.WithCancelCause(p.ctx)
 	a := &active{run: run, cancel: cancel, done: make(chan struct{})}
 	p.active[run.ID] = a
