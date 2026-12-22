@@ -19,10 +19,10 @@
 ---
 
 > [!IMPORTANT]
-> **v0.1 is ferrybox's first release.** It covers Keys, Hosts (connecting to them), AWS sign-in and databases, the
-> dashboard and notifications. Sync works from the CLI only; Sync screens, server setup, Clusters and the menu bar app
-> come later. Every change is security-reviewed before it lands. Expect breaking changes until v1.0. See
-> [Status](#status) for what works today.
+> **ferrybox is at v0.3.** It covers Keys, Hosts, Tunnels, AWS (SSO sign-in, databases, EKS clusters and kubectl,
+> AWS keys in the Keychain), an Activity view, self-upgrade, the dashboard and notifications. Sync works from the CLI
+> only; Sync screens, server setup and the menu bar app come later. Every change is security-reviewed before it
+> lands. Expect breaking changes until v1.0. See [Status](#status) for what works today.
 
 ## Why
 
@@ -54,13 +54,22 @@ soon, a menu bar app. Nothing it writes locks you in: plain `ssh <host>` keeps w
 
 <img src="docs/assets/icon-ssh.svg" width="40" height="40" alt="">
 
-### SSH
+### SSH and AWS
 
 - Reads `~/.ssh/config`; keeps its own hosts in `~/.ssh/ferrybox/config`, linked by one `Include` line
 - Groups, health checks, keep-alive, jump hosts
 - `ferrybox ssh <host>`: open in Terminal, iTerm2, Ghostty or Warp, straight into a container
 - **Saved port forwards** you switch on and off; they reconnect on their own
+- A **Tunnels** page for every tunnel ferrybox keeps up: ssh forwards, tunnels to AWS databases through SSM, and
+  `kubectl port-forward`s, each with its history and live log
 - Password prompts that **hold the job until you answer**, `known_hosts` checks, quick file drops
+- **AWS SSO** sessions with sign-in alerts; deleting one is undoable, and **AWS → History** can revert any change
+  ferrybox made to `~/.aws/config`
+- **RDS databases** through SSM, with a **Connect** section: copyable URLs (one for Docker containers) and a ready
+  `psql`, `mysql` or `mongosh` command
+- **EKS clusters** and kubeconfig contexts, with supervised `kubectl port-forward`s
+- Move plaintext AWS keys from `~/.aws/credentials` into the **Keychain**; `credential_process` hands them back to the
+  AWS CLI
 
 </td>
 </tr>
@@ -86,7 +95,8 @@ soon, a menu bar app. Nothing it writes locks you in: plain `ssh <host>` keeps w
 
 - One CLI, `ferrybox`, or `fbx` for short, for everything
 - A local dashboard at `http://127.0.0.1:7319`, behind a password
-- Runs as a background service (launchd or systemd)
+- Runs as a background service (launchd or systemd), and **upgrades itself** after `brew upgrade`
+- An **Activity** view (and `ferrybox activity`) of sign-ins, tunnels, login checks and upgrades, with cancel, stop and retry
 - Coming: a macOS menu bar app with **Touch ID** and **Secure Enclave** keys
 - The [`@phuzle/ferrybox`](clients/js) client for apps that push backups (not on npm yet)
 
@@ -214,8 +224,14 @@ ferrybox aws status                # who each profile is, and when its sign-in e
 ferrybox aws db ls <profile>       # RDS databases; `aws db tunnel` reaches one through SSM
 ferrybox aws db tunnel -aws-profile <admin> <profile> <db>   # tunnel as a role allowed ssm:StartSession
 ferrybox aws eks ls <profile>      # EKS clusters; `aws eks add` puts one in the kubeconfig (backup first)
+ferrybox aws db url <profile> <db> # the connection URL for an open tunnel (-docker: for a container)
+ferrybox aws keys move <profile>   # plaintext keys from ~/.aws/credentials into the Keychain (previews, backs up)
+ferrybox aws history               # every change ferrybox made to ~/.aws/config; `aws revert <id>` undoes one
 ferrybox kube contexts             # kubeconfig contexts, their health and the AWS profile each needs
 ferrybox forwards add -kube <context> -n <ns> svc/web 8080:80   # a supervised kubectl port-forward
+
+ferrybox activity                  # what runs in the background; `activity cancel|stop|retry|dismiss <id>`
+ferrybox upgrade --check           # is there a newer release?
 
 # Sync (CLI only for now)
 ferrybox tenants add myapp         # prints the push URL and a token, once
@@ -248,15 +264,17 @@ flowchart LR
 
 ## Status
 
-| Area | v0.1 | Next |
+| Area | v0.3 | Next |
 | --- | --- | --- |
-| Keys | Generate, import, Keychain store, agent, install and uninstall; Keys screen | Rotation, Secure Enclave and Touch ID (menu bar app) |
-| Hosts | `~/.ssh/config` read and watched; add, edit and remove ferrybox's hosts behind one `Include` line; Hosts screen. In the CLI: groups, health, quick connect, forwards, prompts, `known_hosts`, drop | Forwards and drop screens, server setup |
-| AWS | SSO sessions, sign-in, accounts and roles to profiles, whoami, expiry alerts, default profile; RDS list, SSM tunnels, IAM tokens; Sessions and Databases screens | Clusters (EKS, kubectl) |
-| Notifications | In the dashboard and as system alerts, set per kind | Menu bar app |
+| Keys | Generate, import, hide, Keychain store, agent, install and uninstall; Keys screen and a page per key | Rotation, Secure Enclave and Touch ID (menu bar app) |
+| Hosts | `~/.ssh/config` read and watched; add, edit and remove ferrybox's hosts behind one `Include` line; Hosts screen and a page per host. In the CLI: groups, health, quick connect, prompts, `known_hosts`, drop | A drop screen, server setup |
+| Tunnels | One Tunnels page for ssh forwards (`-L`, `-R`, `-D`), SSM tunnels to AWS databases and kubectl port-forwards: on/off, history, live log. The dashboard creates `-L` and `-D` forwards bound to loopback; `-R` and public listeners are CLI only | |
+| AWS | SSO sessions (sign-in, delete with undo), accounts and roles to profiles, whoami, expiry alerts, default profile; RDS list, SSM tunnels, IAM tokens, a Connect section; EKS clusters, kubeconfig contexts and kubectl port-forwards; plaintext keys into the Keychain; History with revert; Sessions, Databases and Clusters screens | |
+| Activity and upgrades | Background jobs with cancel, stop and retry; `brew upgrade` is enough: ferrybox restarts itself on the new version; Upgrade available in the header | |
+| Notifications | In the dashboard and as system alerts, set per event in Settings | Menu bar app |
 | Sync | Store, push API, signed receipts, retention, scrub, restore, TypeScript client: CLI only | Sync screens, pull over SSH, database presets, npm release |
-| Dashboard | Sign-in, Home, Keys, Hosts, AWS Sessions and Databases, Settings | `ferrybox.localhost` with HTTPS |
-| Releases | v0.1.0: Homebrew tap, macOS and Linux binaries (signed ad hoc), shell completions | Developer ID signing and notarization, container image, npm |
+| Dashboard | Sign-in, Home, Keys, Hosts, Tunnels, AWS (SSO, Sessions, Databases, Clusters, History), Activity, Settings (General, Notifications, Updates), About | `ferrybox.localhost` with HTTPS |
+| Releases | v0.3.0: Homebrew tap, macOS and Linux binaries (signed ad hoc), shell completions | Developer ID signing and notarization, container image, npm |
 
 ## Documentation
 
