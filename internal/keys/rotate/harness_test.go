@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,6 +26,7 @@ import (
 	"github.com/Phuzle/ferrybox/internal/keys/agent"
 	"github.com/Phuzle/ferrybox/internal/keys/sshdtest"
 	"github.com/Phuzle/ferrybox/internal/keys/store"
+	"github.com/Phuzle/ferrybox/internal/notify"
 	"github.com/Phuzle/ferrybox/internal/sshm"
 )
 
@@ -60,17 +62,30 @@ type env struct {
 	secrets store.Store
 	m       *keys.Manager
 	ask     *sshm.Askpass
+	notes   *recorder
 	s       *Service
 	stop    func(context.Context) error
 	known   strings.Builder
 	old     keys.Key
 }
 
-type testLog struct{ t *testing.T }
+// recorder keeps the notifications that would go to the desktop.
+type recorder struct {
+	mu     sync.Mutex
+	events []notify.Event
+}
 
-func (l testLog) Write(p []byte) (int, error) {
-	l.t.Log(strings.TrimSpace(string(p)))
-	return len(p), nil
+func (r *recorder) Post(_ context.Context, ev notify.Event) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.events = append(r.events, ev)
+	return nil
+}
+
+func (r *recorder) count() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.events)
 }
 
 func newEnv(t *testing.T) *env {
@@ -83,7 +98,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	e := &env{t: t, dir: dir, home: filepath.Join(dir, "home"), secrets: store.NewMemory()}
+	e := &env{t: t, dir: dir, home: filepath.Join(dir, "home"), secrets: store.NewMemory(), notes: &recorder{}}
 	if err := os.MkdirAll(sshm.Paths{Home: e.home}.FerryboxDir(), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +122,9 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	e.ask = &sshm.Askpass{
-		OpenStore:  func(string) (store.Store, error) { return e.secrets, nil },
+		OpenStore: func(string) (store.Store, error) { return e.secrets, nil },
+		// Never nil: that is the desktop's real alerter.
+		Notify:     e.notes,
 		HoldFor:    time.Minute,
 		Executable: exe,
 		Settings: func(_ context.Context, host string) (map[string]string, error) {

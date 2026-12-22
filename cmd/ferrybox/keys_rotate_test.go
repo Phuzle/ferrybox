@@ -97,7 +97,7 @@ func TestKeysRotateEndToEnd(t *testing.T) {
 
 	h := rotateHost{daemon.Workspace{Dir: dir}, d}
 	open := func(string) (store.Store, error) { return secrets, nil }
-	ask := &sshm.Askpass{OpenStore: open}
+	ask := &sshm.Askpass{OpenStore: open, Notify: &recNotifier{}} // nil is the desktop's real alerter
 	svc := &rotate.Service{OpenStore: open, Askpass: ask, Remote: keys.Remote{Args: []string{"-F", config}}, Paths: sshm.Paths{Home: home}}
 	ksvc := &keysapi.Service{Manager: m, Askpass: ask}
 	var routes []api.Route

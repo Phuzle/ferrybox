@@ -472,6 +472,9 @@ func TestPasswordLogin(t *testing.T) {
 	}()
 	rot := e.begin(Request{})
 	<-done
+	if e.notes.count() == 0 {
+		t.Error("the question's notification did not reach the test's recorder")
+	}
 	e.want(rot, Finished, "web=done")
 	if got := srv.Exec(t, "cat", "/home/alice/.ssh/authorized_keys"); strings.Contains(got, strings.Fields(e.old.PublicKey)[1]) || !strings.Contains(got, strings.Fields(e.key(rot.New).PublicKey)[1]) {
 		t.Errorf("alice's keys:\n%s", got)
