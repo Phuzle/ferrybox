@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Phuzle/ferrybox/internal/remotesh"
 )
 
 // What a server can answer that a rotation cannot go on from by itself.
@@ -129,6 +131,23 @@ func (r Remote) rotate(ctx context.Context, mode string, oldKey, newKey Key, hos
 		return word, f, nil
 	}
 	return "", f, r.failure(ctx, host, stderr, runErr)
+}
+
+// Run runs a POSIX sh script on host, whatever the login shell there, and
+// returns what it wrote. The script must be fixed text.
+func (r Remote) Run(ctx context.Context, host, script string) (string, error) {
+	if err := checkDestination(host); err != nil {
+		return "", err
+	}
+	cmd, err := remotesh.Command(script)
+	if err != nil {
+		return "", err
+	}
+	stdout, stderr, err := r.ssh(ctx, host, cmd, "")
+	if err != nil {
+		return "", r.failure(ctx, host, stderr, err)
+	}
+	return stdout, nil
 }
 
 func answerError(word string) error {
