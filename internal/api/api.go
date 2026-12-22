@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net"
 	"net/http"
 	"strings"
@@ -26,6 +27,10 @@ type Status struct {
 	Workspace     string    `json:"workspace"`
 	Socket        string    `json:"socket"`
 	HTTPAddr      string    `json:"http_addr"`
+	// DashboardURL is the address to open the dashboard at: config.json's
+	// dashboard_url (https://ferrybox.localhost behind alm proxy), else
+	// http://<http_addr>, which always works too.
+	DashboardURL string `json:"dashboard_url,omitempty"`
 	// Schema is the applied migration version of each database domain.
 	Schema map[string]int `json:"schema"`
 	// Terminal and HoldFor are config.json's settings of those names (the
@@ -212,14 +217,30 @@ var DefaultHosts = []string{"localhost", "127.0.0.1", "::1"}
 //     through DNS rebinding;
 //   - non-safe methods (POST, PUT, DELETE…) from another origin are refused
 //     (http.CrossOriginProtection: Sec-Fetch-Site, or Origin against Host),
-//     so a web page cannot make the browser send writes (CSRF).
+//     so a web page cannot make the browser send writes (CSRF);
+//   - X-Forwarded-* headers reach next only on a request for a name in
+//     extraHosts (ferrybox.localhost behind a local proxy): the direct
+//     addresses, localhost and loopback IPs, have no proxy in front, so
+//     there the headers are the client's own words and are dropped.
+//
+// What a trusted X-Forwarded-Proto decides is only the session cookie's name
+// and its Secure flag (internal/web). A program that connects to the port
+// with a made-up Host and header gains nothing by it.
 //
 // It is not authentication: internal/web puts the routes behind the
 // dashboard password.
 func ForHTTP(next http.Handler, extraHosts []string) http.Handler {
 	allowed := map[string]bool{}
-	for _, h := range append(append([]string(nil), DefaultHosts...), extraHosts...) {
-		allowed[normalizeHost(h)] = true
+	proxied := map[string]bool{} // names a local proxy may serve
+	for _, h := range DefaultHosts {
+		allowed[h] = true
+	}
+	for _, h := range extraHosts {
+		h = normalizeHost(h)
+		if !allowed[h] && net.ParseIP(h) == nil {
+			proxied[h] = true
+		}
+		allowed[h] = true
 	}
 	cop := http.NewCrossOriginProtection()
 	cop.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -227,12 +248,32 @@ func ForHTTP(next http.Handler, extraHosts []string) http.Handler {
 	}))
 	protected := cop.Handler(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !allowed[normalizeHost(r.Host)] {
+		host := normalizeHost(r.Host)
+		if !allowed[host] {
 			writeJSON(w, http.StatusForbidden, Error{"host not allowed"})
 			return
 		}
+		if !proxied[host] {
+			r = withoutForwarded(r)
+		}
 		protected.ServeHTTP(w, r)
 	})
+}
+
+// withoutForwarded is r without the headers a proxy describes the original
+// request with.
+func withoutForwarded(r *http.Request) *http.Request {
+	forwarded := func(k string) bool { return k == "Forwarded" || strings.HasPrefix(k, "X-Forwarded-") }
+	for k := range r.Header {
+		if forwarded(k) {
+			r2 := new(http.Request)
+			*r2 = *r
+			r2.Header = r.Header.Clone()
+			maps.DeleteFunc(r2.Header, func(k string, _ []string) bool { return forwarded(k) })
+			return r2
+		}
+	}
+	return r
 }
 
 // normalizeHost drops the port, IPv6 brackets, case and a trailing dot.

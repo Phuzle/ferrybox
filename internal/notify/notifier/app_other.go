@@ -17,3 +17,6 @@ func unsupported(stderr io.Writer) int {
 	fmt.Fprintln(stderr, "notifier: needs macOS and a build with cgo")
 	return ExitError
 }
+
+// opensOnClick: there is no click handler here, so the shared check is all.
+func opensOnClick(s string) bool { return DashboardURL(s) }

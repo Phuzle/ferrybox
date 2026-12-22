@@ -46,22 +46,39 @@ static void fbAfter(double seconds, dispatch_block_t b) {
 	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), b);
 }
 
-// fbOpen opens s in the default browser only if it is the local dashboard:
-// http, host exactly 127.0.0.1, localhost or ::1, a port, no user info (as
-// DashboardURL in app.go). Anything else opens nothing.
-static void fbOpen(id s) {
-	if (![s isKindOfClass:[NSString class]]) return;
+// fbDashboard is s as a URL if it is the local dashboard, else nil: http,
+// host exactly 127.0.0.1, localhost or ::1, and a port; or https and a
+// lowercase name under .localhost; no user info (as DashboardURL in app.go,
+// whose test runs both).
+static NSURL *fbDashboard(id s) {
+	if (![s isKindOfClass:[NSString class]]) return nil;
 	NSURL *u = [NSURL URLWithString:s];
-	if (!u) return;
+	if (!u || [u user] != nil || [u password] != nil) return nil;
 	NSString *scheme = [[u scheme] lowercaseString];
 	NSString *host = [u host];
 	NSNumber *port = [u port];
-	BOOL local = [host isEqualToString:@"127.0.0.1"] || [host isEqualToString:@"localhost"] || [host isEqualToString:@"::1"];
-	if (![scheme isEqualToString:@"http"] || !local || port == nil || [port intValue] <= 0 || [port intValue] > 65535 ||
-		[u user] != nil || [u password] != nil) {
-		return;
+	if (!host || (port != nil && ([port intValue] <= 0 || [port intValue] > 65535))) return nil;
+	if ([scheme isEqualToString:@"http"]) {
+		BOOL local = [host isEqualToString:@"127.0.0.1"] || [host isEqualToString:@"localhost"] || [host isEqualToString:@"::1"];
+		return local && port != nil ? u : nil;
 	}
-	[[NSWorkspace sharedWorkspace] openURL:u];
+	if ([scheme isEqualToString:@"https"]) {
+		NSString *re = @"^([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+localhost$";
+		NSRange r = [host rangeOfString:re options:NSRegularExpressionSearch];
+		return r.location == 0 && r.length == [host length] ? u : nil;
+	}
+	return nil;
+}
+
+static int fbIsDashboard(const char *s) {
+	@autoreleasepool { return fbDashboard(fbStr(s)) != nil; }
+}
+
+// fbOpen opens s in the default browser only if it is the local dashboard.
+// Anything else opens nothing.
+static void fbOpen(id s) {
+	NSURL *u = fbDashboard(s);
+	if (u) [[NSWorkspace sharedWorkspace] openURL:u];
 }
 
 static void fbAdd(void) {
@@ -183,6 +200,14 @@ func init() {
 	if exe, err := os.Executable(); err == nil && InBundle(exe) {
 		runtime.LockOSThread()
 	}
+}
+
+// opensOnClick is the click handler's own check of a URL (fbDashboard), for
+// the test that it agrees with DashboardURL.
+func opensOnClick(s string) bool {
+	c := C.CString(s)
+	defer C.free(unsafe.Pointer(c))
+	return C.fbIsDashboard(c) != 0
 }
 
 func post(req Request, stderr io.Writer) int {

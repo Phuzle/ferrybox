@@ -1,6 +1,7 @@
 // Package setup installs ferrybox serve as a background service: a launchd
-// agent on macOS, a systemd user unit on Linux. The rest of ferrybox setup
-// (address, HTTPS, SSH, keys) lands here in later tasks.
+// agent on macOS, a systemd user unit on Linux, and links the dashboard to a
+// local HTTPS name through alm proxy (Alm). The rest of ferrybox setup (SSH,
+// keys) lands here in later tasks.
 //
 // Service files are rendered from a Spec and every launchctl or systemctl
 // call goes through a Runner, so tests check the files byte for byte and the
@@ -301,6 +302,12 @@ func (s *Service) Install(ctx context.Context) error {
 	if err := writeFileAtomic(s.Path(), s.Render(), 0o644); err != nil {
 		return fmt.Errorf("setup: %w", err)
 	}
+	return runSteps(ctx, s.run, s.InstallSteps())
+}
+
+// Restart loads the installed service again without changing its file, so
+// the daemon reads its config anew.
+func (s *Service) Restart(ctx context.Context) error {
 	return runSteps(ctx, s.run, s.InstallSteps())
 }
 
