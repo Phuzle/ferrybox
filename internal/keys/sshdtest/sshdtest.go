@@ -92,9 +92,30 @@ func labels(t *testing.T) []string {
 		"--label", "dev.phuzle.ferrybox.test.name=" + t.Name()}
 }
 
-// Network makes a docker network for the test and removes it at the end.
+// needDocker skips the test where docker cannot run it.
+func needDocker(t *testing.T) {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("end-to-end ssh test: not in -short")
+	}
+	if os.Getenv("FERRYBOX_NO_DOCKER") == "1" {
+		t.Skip("FERRYBOX_NO_DOCKER=1")
+	}
+	if _, err := exec.LookPath("docker"); err != nil {
+		t.Skip("no docker: skipping the end-to-end ssh test")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if out, err := exec.CommandContext(ctx, "docker", "info", "--format", "{{.ServerVersion}}").CombinedOutput(); err != nil {
+		t.Skipf("docker does not answer, skipping the end-to-end ssh test: %v %s", err, bytes.TrimSpace(out))
+	}
+}
+
+// Network makes a docker network for the test and removes it at the end. Like
+// Start, it skips the test where there is no docker.
 func Network(t *testing.T) string {
 	t.Helper()
+	needDocker(t)
 	name := newName("net-")
 	args := append([]string{"network", "create"}, labels(t)...)
 	if out, err := exec.Command("docker", append(args, name)...).CombinedOutput(); err != nil {
@@ -111,20 +132,7 @@ const startTries = 2
 // StartWith is Start with Options.
 func StartWith(t *testing.T, o Options) *SSHD {
 	t.Helper()
-	if testing.Short() {
-		t.Skip("end-to-end ssh test: not in -short")
-	}
-	if os.Getenv("FERRYBOX_NO_DOCKER") == "1" {
-		t.Skip("FERRYBOX_NO_DOCKER=1")
-	}
-	if _, err := exec.LookPath("docker"); err != nil {
-		t.Skip("no docker: skipping the end-to-end ssh test")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	if out, err := exec.CommandContext(ctx, "docker", "info", "--format", "{{.ServerVersion}}").CombinedOutput(); err != nil {
-		t.Skipf("docker does not answer, skipping the end-to-end ssh test: %v %s", err, bytes.TrimSpace(out))
-	}
+	needDocker(t)
 	needImage(t)
 	var errs []string
 	for try := 1; try <= startTries; try++ {
