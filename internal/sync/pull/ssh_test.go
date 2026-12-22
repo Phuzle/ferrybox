@@ -4,6 +4,7 @@ package pull
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -279,9 +280,30 @@ func TestSSHLoginFailures(t *testing.T) {
 	r.wantState(r.pull("shop", "data", TriggerSchedule), StateFailed, CodeUnreachable)
 }
 
-// Guard ends a command when its ssh is killed, over real ssh; without it the
-// command stays. The commands of stream mode and of database dumps need it.
+// dumpGuard is the script the client runs its dump commands under, read from
+// its source: there is one guard, and it is the client's.
+func dumpGuard(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile("../../../clients/js/src/command.ts")
+	if errors.Is(err, os.ErrNotExist) {
+		t.Skip("the client has no command source yet (T-85)")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, ok := strings.Cut(string(b), "export const GUARD_SCRIPT = `")
+	script, _, end := strings.Cut(rest, "`;")
+	script = strings.ReplaceAll(script, `\${`, "${")
+	if !ok || !end || strings.ContainsAny(script, "\\`") {
+		t.Fatal("cannot read GUARD_SCRIPT in command.ts")
+	}
+	return script
+}
+
+// The guard ends a command, and a pipeline's children, when its ssh is
+// killed, over real ssh; without it the command stays.
 func TestGuardOverSSH(t *testing.T) {
+	guard := dumpGuard(t)
 	s := newServer(t)
 	start := func(script string) *exec.Cmd {
 		t.Helper()
@@ -297,7 +319,7 @@ func TestGuardOverSSH(t *testing.T) {
 		return cmd
 	}
 	guarded := func(command string) string {
-		return "exec sh -c " + remotesh.Quote(stripComments(Guard, "#")) + " sh " + command
+		return "exec sh -c " + remotesh.Quote(guard) + " ferrybox-guard " + command
 	}
 	running := func(n string) bool { return s.sh("pgrep -f '[s]leep "+n+"' || true") != "" }
 
@@ -307,6 +329,7 @@ func TestGuardOverSSH(t *testing.T) {
 	}{
 		"1001": {"exec sleep 1001", true},
 		"1002": {guarded("sleep 1002"), false},
+		"1003": {guarded("sh -c 'sleep 1003 | cat; exit 0'"), false},
 	} {
 		cmd := start(c.script)
 		if err := cmd.Start(); err != nil {

@@ -22,10 +22,6 @@ var (
 	findSh string
 	//go:embed remote/docker.sh
 	dockerSh string
-	// Guard is the sh wrapper for a command whose life must be tied to its
-	// connection: `sh -c Guard sh COMMAND ARGS…`.
-	//go:embed remote/guard.sh
-	Guard string
 )
 
 // How an app runs on its server.
