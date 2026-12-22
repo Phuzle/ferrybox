@@ -1,6 +1,10 @@
 // Package sshdtest runs a throwaway OpenSSH server in Docker for end-to-end
 // tests. Tests that use it skip when Docker does not answer, in -short, or
 // with FERRYBOX_NO_DOCKER=1. It never starts or restarts Docker itself.
+//
+// The server image is made on first use and kept (see image.go), so later runs
+// need no network. After a change to its recipe, the old image can go:
+// docker image ls ferrybox-test-sshd.
 package sshdtest
 
 import (
@@ -9,6 +13,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,9 +23,6 @@ import (
 	"testing"
 	"time"
 )
-
-// Image is the server: Alpine with OpenSSH installed at start.
-const Image = "alpine:3"
 
 // SSHD is a running server that lets root in with the keys given to Start.
 type SSHD struct {
@@ -118,6 +121,7 @@ func StartWith(t *testing.T, o Options) *SSHD {
 	if out, err := exec.CommandContext(ctx, "docker", "info", "--format", "{{.ServerVersion}}").CombinedOutput(); err != nil {
 		t.Skipf("docker does not answer, skipping the end-to-end ssh test: %v %s", err, bytes.TrimSpace(out))
 	}
+	needImage(t)
 	var errs []string
 	for try := 1; try <= startTries; try++ {
 		s, err := start(t, o)
@@ -141,8 +145,6 @@ func start(t *testing.T, o Options) (*SSHD, error) {
 	t.Helper()
 	name := newName("")
 	script := strings.Join([]string{
-		// apk add needs the network, which may blip under load: try a few times.
-		"for i in 1 2 3; do apk add --no-cache openssh-server >/dev/null && break; echo \"sshdtest: apk add failed (try $i)\" >&2; [ $i = 3 ] && exit 97; sleep 2; done",
 		"ssh-keygen -A >/dev/null",
 		// Alpine locks root ("!"), and sshd without PAM refuses locked
 		// accounts even for keys: "*" means no password, not locked.
@@ -160,7 +162,7 @@ func start(t *testing.T, o Options) (*SSHD, error) {
 	if o.User != "" {
 		pwAuth = "yes"
 	}
-	args := append([]string{"run", "-d", "--name", name}, labels(t)...)
+	args := append([]string{"run", "-d", "--pull", "never", "--name", name}, labels(t)...)
 	if !o.NoPublish {
 		args = append(args, "-p", "127.0.0.1::22")
 	}
@@ -183,9 +185,8 @@ func start(t *testing.T, o Options) (*SSHD, error) {
 		return nil, err
 	}
 	s := &SSHD{Name: name}
-	// Wait for sshd (apk add needs the network); stop early if the
-	// container died.
-	deadline := time.Now().Add(120 * time.Second)
+	// Wait for sshd; stop early if the container died.
+	deadline := time.Now().Add(60 * time.Second)
 	for {
 		logs, _ := exec.Command("docker", "logs", name).CombinedOutput()
 		if bytes.Contains(logs, []byte("Server listening")) {
@@ -195,7 +196,7 @@ func start(t *testing.T, o Options) (*SSHD, error) {
 			return fail("exited before sshd listened (state %q)", st)
 		}
 		if time.Now().After(deadline) {
-			return fail("sshd did not listen within 2 minutes")
+			return fail("sshd did not listen within a minute")
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
@@ -210,6 +211,18 @@ func start(t *testing.T, o Options) (*SSHD, error) {
 			return fail("docker port said %q", out)
 		}
 		s.Port = port
+		// Docker in a VM (Colima, Docker Desktop) may forward the port to
+		// this computer a moment after sshd listens in the container.
+		for {
+			err := greets(net.JoinHostPort("127.0.0.1", port))
+			if err == nil {
+				break
+			}
+			if time.Now().After(deadline) {
+				return fail("sshd listens, but 127.0.0.1:%s did not answer: %v", port, err)
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
 	}
 	t.Cleanup(func() {
 		if t.Failed() {
@@ -218,6 +231,24 @@ func start(t *testing.T, o Options) (*SSHD, error) {
 		exec.Command("docker", "rm", "-f", name).Run()
 	})
 	return s, nil
+}
+
+// greets checks that an SSH server answers at addr.
+func greets(addr string) error {
+	conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(2 * time.Second))
+	b := make([]byte, 4)
+	if _, err := io.ReadFull(conn, b); err != nil {
+		return err
+	}
+	if string(b) != "SSH-" {
+		return fmt.Errorf("not an SSH greeting: %q", b)
+	}
+	return nil
 }
 
 // state is the container's status (running, exited, ...), or "gone".
