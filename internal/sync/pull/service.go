@@ -329,7 +329,11 @@ func (p *Puller) work(ctx context.Context, st *pullStore, a *active, app App, j 
 	case StateDone:
 		say(fmt.Sprintf("done: snapshot %s, %d files, %d bytes, %d bytes stored", run.Tag, run.Files, run.Bytes, run.Stored), true)
 	default:
-		say(run.State+": "+run.Error, true)
+		text := run.State
+		if run.State != StateCancelled {
+			text += ": " + run.Error
+		}
+		say(text, true)
 	}
 	if err := st.end(bg, run); err != nil {
 		p.log.Error("sync: cannot save how a pull ended", "run", run.ID, "err", err)

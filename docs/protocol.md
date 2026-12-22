@@ -410,7 +410,8 @@ not exist; after the daemon answers 201, the manifest and every blob it names ar
 ### 7.1 Base URL and transport
 
 The API lives under `<base>/v1/`, where `<base>` is the daemon's push URL (e.g. `https://ferrybox.example.net`, or
-`http://127.0.0.1:<port>` through the SSH reverse tunnel of a pull). Clients MUST use HTTPS, except to a loopback
+`http://127.0.0.1:<port>` on the daemon's machine). In a pull the API runs over the client's stdin and stdout instead
+(section 7.13). Clients MUST use HTTPS, except to a loopback
 address (`127.0.0.0/8`, `::1`, `localhost`); they MUST refuse plain HTTP elsewhere unless the user explicitly sets an
 `insecure` option. HTTP/1.1 and HTTP/2 both work. Clients MUST NOT follow redirects that change scheme or host while an
 `Authorization` header is attached.
@@ -427,8 +428,8 @@ Authorization: Bearer <token>
   base64url characters (32 random bytes). The daemon stores only its SHA-256 and compares in constant time.
 - Missing, malformed or unknown token: **401** `UNAUTHORIZED`, with `WWW-Authenticate: Bearer realm="ferrybox"`.
 - A valid token used on another tenant's path, or a disabled tenant: **403** `DENIED`.
-- In a pull, the daemon gives the client its URL, token and receipt keys as one JSON object on stdin (section 8.3),
-  never on a command line or in the environment (section 13).
+- In a pull there is no token: the daemon started the client itself, and the connection stands for the tenant
+  (section 7.13).
 
 ### 7.3 Headers
 
@@ -658,6 +659,48 @@ doubling to 60 s, with full jitter, honouring `Retry-After` (capped at 10 minute
 run. Other 4xx errors are not retried within the run. Whatever the failure, the unfinished snapshot stays in the outbox
 (section 11) and the next run finishes it.
 
+### 7.13 Pulls: the API over stdin and stdout
+
+In a pull the daemon starts the client on the server, through `ssh` (and `docker exec -i` for an app in a container),
+and the push API runs over that process's stdin and stdout. Nothing listens on the server, no port is forwarded, no
+token exists, and the client is not installed: the daemon sends its code each time. In order:
+
+1. The remote command finds Node 20 or newer, or bun, with `NODE_OPTIONS` and `BUN_OPTIONS` unset, and runs a fixed
+   loader with it. It writes one line to stdout: `FBX:ready`, or why it cannot go on (`FBX:none`, `FBX:old <version>`,
+   `FBX:nodocker`). The daemon skips what a login prints before that, up to 64 KiB.
+2. The daemon writes one line of JSON, `{"size", "sha256", "config"}`, then `size` bytes: the client's code. The loader
+   checks the SHA-256 and runs it with `config`: `{"tenant", "job", "sources": [{"kind", "name", "path"}],
+   "receiptKeys", "idleSeconds", "check"?}`. Names and paths travel only here, never on a command line or in the
+   environment, where others on the server could read them.
+3. The client writes the line `FBXPULL1`. From the next byte on, both pipes carry HTTP/2 with prior knowledge (RFC 9113,
+   section 3.3); the client is the HTTP client. A later version of this channel gets another marker.
+
+On this connection the daemon answers only `GET /v1/`, `POST …/blobs/missing`, `PUT …/blobs/{digest}`,
+`PUT …/snapshots/{tag}` and `POST /v1/pull/report`, and only for the tenant the pull is for. Anything else, reading and
+listing included, gets 403 `DENIED`. The header `Ferrybox-Pull` says what the client is doing: `drain` while it commits
+snapshots from the tenant's outbox, of any job; `backup` for the run's own, which may only go to the run's job.
+`Authorization` is not sent.
+
+The client:
+
+- first drains the outbox (section 11), if the server has one, as the pull's tenant only: records of another tenant are
+  left alone and logged. An outbox in use by the app is left to it; the backup goes on;
+- then backs up **without** the outbox: it uploads each missing blob as it is cut, then the manifest, commits, verifies
+  the receipt, and saves its file index. A run that is cut off leaves no snapshot, and blobs the next run finds stored;
+- last, sends `POST /v1/pull/report`: `{"error"?, "code"?, "files", "bytes", "filesRead", "filesReused", "bytesRead",
+  "drained", "notDrained", "warningCount", "runtime", "sources"?}`. The daemon shows it, but goes by what it saw itself:
+  a run is done when its snapshot was committed;
+- exits when stdin ends, when the connection closes, on SIGTERM, SIGINT or SIGHUP, and when nothing has come from the
+  daemon for `idleSeconds` (60). The daemon pings a quiet connection every 15 s;
+- writes nothing on the server but the file index and, during a SQLite backup, a copy of the database in a folder of its
+  own (0700, the file 0600), deleted when it exits.
+
+With `"check": true` it only looks at the sources and reports `"sources": [{"name", "ok", "detail"}]`.
+
+**Limits.** The daemon stops a run that would store more new data than the job's size limit (50 GiB by default) or
+leave less than 5 GiB free on its disk: 403 `PULL_STOPPED`, not retried. Each stored thing counts in whole blocks of
+4 KiB.
+
 ## 8. Receipts
 
 ### 8.1 Contents
@@ -719,14 +762,12 @@ A client trusts a **list** of receipt keys, so a rotation (section 8.4) never st
 
 1. **Configured keys**: `receiptKeys` in the client's configuration, or `FERRYBOX_RECEIPT_KEYS` (comma-separated). The
    dashboard and `ferrybox setup` show the daemon's current keys next to the tenant's token, ready to copy.
-2. **Pull mode**: the daemon starts the client with one JSON object on its stdin,
-   `{"url": …, "token": …, "receiptKeys": [ … ]}`, holding every key it signs with. Nothing travels on a command line
-   or in the environment.
+2. **Pull mode**: the daemon sends the client every key it signs with, in `config.receiptKeys` on stdin (section 7.13).
 3. **Trust on first use**, only when neither of the above gives keys: the client reads `GET /v1/` over HTTPS or
    loopback and pins every key listed there. The pin is keyed by the daemon's **origin** (scheme, host and port of the
    push URL) and stored in the client's state folder (`<state>/receipt-keys.json`, `{"<origin>": ["ed25519:…"]}`).
    A pinned origin is never re-pinned silently: a receipt signed only by other keys is refused, and the user updates
-   the configuration or removes the pin. Loopback origins are never pinned (a pull's tunnel port changes every run).
+   the configuration or removes the pin. Loopback origins are never pinned.
 
 A receipt proves the daemon committed the snapshot. It does not prove where the data came from; that is the token's job.
 
@@ -809,6 +850,9 @@ receipt case.
 - A daemon refuses manifests with an unknown `schemaVersion` or `chunker` (`MANIFEST_INVALID`) instead of guessing.
 
 ## 11. Client outbox
+
+This is for clients that push. A pull's own backup does not go through the outbox, which would write a second copy to
+the server's disk; the daemon is there and can ask again. A pull does send what failed pushes left (section 7.13).
 
 The outbox holds **every blob of every unfinished snapshot**, so a failed or offline backup is never lost, however
 long the daemon is away: point-in-time data (a database dump, stdin) cannot be made again. It lives on the tenant's
@@ -926,8 +970,12 @@ upload replaces it, and `ferrybox snapshots scrub` lists it with the snapshots t
 
 ## 13. Security
 
-- **Transport**: HTTPS, or loopback (which includes the SSH reverse tunnel of a pull). Tokens never travel over
-  plain HTTP to another host.
+- **Transport**: HTTPS, loopback, or a pull's ssh connection (section 7.13). Tokens never travel over plain HTTP to
+  another host.
+- **Pulls**: the server may be hostile. Its connection can add snapshots to its own tenant and nothing else: it cannot
+  read, list or delete backups, or reach another tenant, and what it can store is limited. What it prints is cut,
+  cleaned of control characters and scrubbed before it is kept. Runs that nobody started by hand never accept a new or
+  changed host key.
 - **Tokens**: per tenant, random, stored hashed, compared in constant time, never logged, never on a command line.
   Repeated authentication failures are rate-limited.
 - **Tenant isolation**: blobs are stored and deduplicated per tenant. `blobs/missing` only answers about the caller's
@@ -952,6 +1000,13 @@ upload replaces it, and `ferrybox snapshots scrub` lists it with the snapshots t
 
 Protocol 1 has no released implementation yet, so these revisions changed it in place, without a version bump. Once a
 daemon or client is released, changes follow section 10.
+
+**Revision 7** (2026-12-22, T-83, pulls):
+
+- **Pulls** (new section 7.13): the API runs over the client's stdin and stdout, without a token. This replaces the SSH
+  reverse tunnel, and the URL and token on stdin (sections 7.1, 7.2, 8.3 and 13).
+- **Outbox** (section 11): a pull's own backup does not use it.
+- Nothing a push client sends or verifies changed; the vectors are unchanged.
 
 **Revision 6** (2026-12-18, T-20, the TypeScript client):
 

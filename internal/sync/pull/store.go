@@ -130,7 +130,7 @@ type Run struct {
 	Tag   string `json:"tag,omitempty"`
 	Files int64  `json:"files"`
 	Bytes int64  `json:"bytes"`
-	// Stored is the new data it stored, compressed.
+	// Stored is the new data it stored, compressed, in blocks of 4 KiB.
 	Stored   int64 `json:"stored"`
 	Drained  int64 `json:"drained"`
 	Warnings int64 `json:"warnings"`

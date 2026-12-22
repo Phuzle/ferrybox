@@ -14,12 +14,14 @@ project_name: ferrybox
 
 # The dashboard is built before GoReleaser runs, by the workflow's own steps
 # (bun install --frozen-lockfile; bun run --cwd web build), so its JavaScript
-# tooling never runs with the release tokens in its environment. Locally, run
-# those two first.
+# tooling never runs with the release tokens in its environment. So is the pull
+# client (bun run --cwd clients/js build:pull). Locally, run those three first.
 before:
   hooks:
     # Fails the release if the dashboard did not make it into web/dist/app.
     - sh -c 'FERRYBOX_EXPECT_DASHBOARD=1 go test ./web'
+    # And without the pull client (bun run --cwd clients/js build:pull).
+    - sh -c 'FERRYBOX_EXPECT_CLIENT=1 go test ./clients/js'
     # Shell completions for ferrybox and fbx, printed by the CLI itself from
     # its own commands and flags (cmd/ferrybox/completion.go). The scripts
     # do not depend on the namespace, so this development build's are the

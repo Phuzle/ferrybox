@@ -3,6 +3,7 @@
 package pull
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,9 +13,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Phuzle/ferrybox/internal/activity"
 	"github.com/Phuzle/ferrybox/internal/keys"
 	"github.com/Phuzle/ferrybox/internal/keys/sshdtest"
+	secrets "github.com/Phuzle/ferrybox/internal/keys/store"
+	"github.com/Phuzle/ferrybox/internal/notify"
 	"github.com/Phuzle/ferrybox/internal/remotesh"
+	"github.com/Phuzle/ferrybox/internal/sshm"
 )
 
 // fakeDocker stands in for docker on the test server: `docker exec` runs the
@@ -345,3 +350,97 @@ var realDocker = func() string {
 	}
 	return strings.TrimSpace(string(out))
 }()
+
+// TestMain: this binary is also the helper ssh runs to ask its questions.
+func TestMain(m *testing.M) {
+	if os.Getenv(sshm.AskpassEnv) == "1" {
+		os.Exit(sshm.RunAskpassHelper(os.Args[1:], os.Getenv, os.Stdout, os.Stderr))
+	}
+	os.Exit(m.Run())
+}
+
+type noAlerts struct{}
+
+func (noAlerts) Post(context.Context, notify.Event) error { return nil }
+
+// A run the user started brings them ssh's question about a new host key,
+// waits for the answer however long it takes, and then goes on.
+func TestSSHAsksTheUser(t *testing.T) {
+	s := newServer(t)
+	s.put("/srv/f/a", "hello")
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask := &sshm.Askpass{Executable: exe, Notify: noAlerts{}, HoldFor: time.Hour,
+		OpenStore: func(string) (secrets.Store, error) { return secrets.NewMemory(), nil },
+		Settings:  func(context.Context, string) (map[string]string, error) { return map[string]string{}, nil }}
+	r := s.rig(func(p *Puller) { p.Askpass, p.ReadyTimeout = ask, 4*time.Second })
+	r.app("vps", App{Tenant: "shop", Runtime: RuntimeHost}, "data", Source{"folder", "f", "/srv/f"})
+	write(t, s.known, "")
+
+	prompted := func() sshm.PromptView {
+		var got sshm.PromptView
+		eventually(t, "ssh's question", func() bool {
+			for _, p := range ask.Prompts() {
+				if p.State == sshm.StatePending {
+					got = p
+				}
+			}
+			return got.ID != ""
+		})
+		return got
+	}
+	id := r.begin("shop", "data", TriggerManual).ID
+	q := prompted()
+	if q.Kind != sshm.KindHostKey || q.Host != "vps" || q.Job != "backup shop/data" {
+		t.Errorf("asked %+v", q)
+	}
+	if it := r.Activity(); len(it) != 1 || it[0].State != activity.Waiting {
+		t.Errorf("activity: %+v", it)
+	}
+	time.Sleep(5 * time.Second) // longer than ReadyTimeout
+	if err := ask.Answer(q.ID, []byte("yes"), false); err != nil {
+		t.Fatal(err)
+	}
+	r.wantState(r.wait(id), StateDone, "")
+
+	write(t, s.known, "")
+	id = r.begin("shop", "data", TriggerManual).ID
+	if err := ask.Dismiss(prompted().ID); err != nil {
+		t.Fatal(err)
+	}
+	r.wantState(r.wait(id), StateFailed, CodeHostKey)
+	// A scheduled run asks nobody.
+	r.wantState(r.pull("shop", "data", TriggerSchedule), StateFailed, CodeHostKey)
+	for _, p := range ask.Prompts() {
+		if p.State == sshm.StatePending {
+			t.Errorf("a scheduled run asked: %+v", p)
+		}
+	}
+}
+
+// An app under pm2 or systemd: its own process says which Node to use and
+// where its outbox is. pm2 and systemctl are stood in for.
+func TestPullFindsTheAppsProcess(t *testing.T) {
+	s := newServer(t)
+	s.put("/srv/f/a", "hello")
+	s.put("/usr/local/bin/systemctl", "#!/bin/sh\n[ \"$*\" = 'show -p MainPID --value -- app.service' ] && cat /tmp/unit.pid\n")
+	// The app's Node is not on PATH, only its process shows it.
+	s.sh(`chmod 755 /usr/local/bin/systemctl; mkdir -p /opt/n /root/.pm2/pids; mv /usr/bin/node /opt/n/node
+for a in pm2 unit; do
+	FERRYBOX_STATE=/srv/state-$a /opt/n/node -e 'setInterval(()=>{},1e6)' </dev/null >/dev/null 2>&1 &
+	echo $! > /tmp/$a.pid
+done
+cp /tmp/pm2.pid /root/.pm2/pids/my-api-0.pid; echo 1 > /root/.pm2/pids/my-api-other.pid`)
+	r := s.rig(nil)
+	r.app("vps", App{Tenant: "a", Runtime: RuntimePM2, Target: "my-api"}, "j", Source{"folder", "f", "/srv/f"})
+	r.app("vps", App{Tenant: "b", Runtime: RuntimeSystemd, Target: "app.service"}, "j", Source{"folder", "f", "/srv/f"})
+	r.app("vps", App{Tenant: "c", Runtime: RuntimeHost}, "j", Source{"folder", "f", "/srv/f"})
+	r.wantState(r.pull("a", "j", TriggerSchedule), StateDone, "")
+	r.wantState(r.pull("b", "j", TriggerSchedule), StateDone, "")
+	r.wantState(r.pull("c", "j", TriggerSchedule), StateFailed, CodeNoRuntime)
+	if got := s.sh("ls -d /srv/state-*"); got != "/srv/state-pm2\n/srv/state-unit\n" {
+		t.Errorf("the apps' own state folders were not used: %q", got)
+	}
+}

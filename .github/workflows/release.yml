@@ -59,12 +59,13 @@ jobs:
       - name: go test
         run: go test ./...
 
-      # The dashboard is built here, without any secret in the environment;
-      # GoReleaser's before hook checks it is embedded.
-      - name: Build the dashboard
+      # The dashboard and the pull client are built here, without any secret
+      # in the environment; GoReleaser's before hooks check they are embedded.
+      - name: Build the dashboard and the pull client
         run: |
           bun install --frozen-lockfile
           bun run --cwd web build
+          bun run --cwd clients/js build:pull
 
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:

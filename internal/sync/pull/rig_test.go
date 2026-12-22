@@ -92,11 +92,15 @@ func (r *rig) start(change func(*Puller)) {
 		}
 		return diskFree(dir)
 	}}
+	services := []daemon.Service{svc}
 	if change != nil {
 		change(r.Puller)
 	}
+	if r.Askpass != nil {
+		services = append(services, r.Askpass)
+	}
 	d, err := daemon.Start(context.Background(), daemon.Options{Workspace: daemon.Workspace{Dir: r.dir}, HTTPAddr: "127.0.0.1:0",
-		Services: []daemon.Service{svc, r.Puller}})
+		Services: append(services, r.Puller)})
 	if err != nil {
 		r.t.Fatal(err)
 	}

@@ -110,6 +110,17 @@ jobs:
       - name: end to end against ferrybox serve
         run: ${{ matrix.run }} test/e2e.mjs
 
+      # The daemon pulls with the client built above, run by this runtime (and,
+      # over ssh to a container, by the container's). Without
+      # FERRYBOX_EXPECT_CLIENT these tests skip a client that is not built, as
+      # the Go job has to: with it they fail.
+      - name: the daemon pulls with it
+        working-directory: .
+        env:
+          FERRYBOX_EXPECT_CLIENT: "1"
+          FERRYBOX_TEST_RUNTIME: ${{ matrix.run }}
+        run: go test -race -count=1 ./clients/js ./internal/sync/pull
+
   web:
     name: Dashboard
     runs-on: ubuntu-latest
