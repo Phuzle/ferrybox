@@ -2,7 +2,7 @@
   "name": "@phuzle/ferrybox",
   "version": "0.1.0",
   "private": true,
-  "description": "Client and CLI for ferrybox Sync: back up files, folders, stdin and SQLite to a ferrybox daemon.",
+  "description": "Client and CLI for ferrybox Sync: back up files, folders, command output and databases to a ferrybox daemon.",
   "license": "AGPL-3.0-only",
   "type": "module",
   "engines": {
@@ -31,7 +31,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node test/run.mjs",
     "test:bun": "bun test/run.mjs",
-    "test:e2e": "node test/e2e.mjs"
+    "test:e2e": "node test/e2e.mjs",
+    "test:databases": "node test/databases.mjs"
   },
   "devDependencies": {
     "@types/node": "^24",
