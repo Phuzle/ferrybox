@@ -52,9 +52,9 @@ type Service struct {
 	addr    string
 	store   *store.Store
 	handler *Handler
-	log   *slog.Logger
-	bg    context.Context // ends when the service stops
-	wg    *sync.WaitGroup
+	log     *slog.Logger
+	bg      context.Context // ends when the service stops
+	wg      *sync.WaitGroup
 	// pushes counts push API requests in flight, and lastPush is when the
 	// last one ended (Busy).
 	pushes   int
