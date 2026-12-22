@@ -11,6 +11,7 @@ import {
   CircleArrowUpIcon,
   CloudIcon,
   ContainerIcon,
+  FolderUpIcon,
   LogInIcon,
   PlugZapIcon,
   ShieldCheckIcon,
@@ -28,7 +29,7 @@ export type ActivityState = "running" | "waiting" | "retrying" | "up" | "failed"
 
 export type ActivityAction = "cancel" | "stop" | "retry" | "dismiss"
 
-export type ActivityKind = "sso-login" | "forward" | "host-check" | "aws-check" | "upgrade" | "sync-restore" | "sync-verify"
+export type ActivityKind = "sso-login" | "forward" | "host-check" | "aws-check" | "drop" | "upgrade" | "sync-restore" | "sync-verify"
 
 // An activity.Item.
 export type ActivityItem = {
@@ -170,6 +171,8 @@ export function kindInfo(kind: string): { label: string; icon: LucideIcon } {
       return { label: "Login check", icon: PlugZapIcon }
     case "aws-check":
       return { label: "AWS profile check", icon: CloudIcon }
+    case "drop":
+      return { label: "File drop", icon: FolderUpIcon }
     case "upgrade":
       return { label: "ferrybox upgrade", icon: CircleArrowUpIcon }
     case "sync-restore":

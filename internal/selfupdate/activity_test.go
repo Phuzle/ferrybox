@@ -22,13 +22,15 @@ func TestActivityBusy(t *testing.T) {
 		{Kind: activity.KindSSOLogin, Title: "Sign in to lyzr", State: activity.Waiting},
 		{Kind: activity.KindHostCheck, Title: "Check vps", State: activity.Running},
 		{Kind: activity.KindAWSCheck, Title: "Check AWS profile dev", State: activity.Done},
+		{Kind: activity.KindDrop, Title: "Drop a on vps", State: activity.Running},
+		{Kind: activity.KindDrop, Title: "Drop b on vps", State: activity.Waiting},
 		{Kind: activity.KindForward, Title: "Tunnel dev → db", State: activity.Up},
 		{Kind: activity.KindForward, Title: "Tunnel dev → cache", State: activity.Retrying},
 		{Kind: activity.KindForward, Title: "Tunnel dev → orders", State: activity.Running},
 		{Kind: activity.KindUpgrade, Title: "Restart into ferrybox v1.1.0", State: activity.Waiting},
 	}
 	got := ActivityBusy(src).Busy()
-	if !slices.Equal(got, []string{"Sign in to lyzr", "Check vps"}) {
+	if !slices.Equal(got, []string{"Sign in to lyzr", "Check vps", "Drop a on vps"}) {
 		t.Errorf("Busy = %q", got)
 	}
 }
