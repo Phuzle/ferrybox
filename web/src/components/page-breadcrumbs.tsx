@@ -9,9 +9,17 @@ import {
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb"
 import { pageFor, type Route } from "@/lib/nav"
+import { withSearch } from "@/lib/paths"
 import { Link } from "@/lib/router"
 
 export type Crumb = { label: string; href?: string }
+
+// listSearch is the part of a detail page's query string its list has too.
+function listSearch(search: string, params?: string[]): string {
+  if (!params) return search
+  const all = new URLSearchParams(search)
+  return withSearch("", Object.fromEntries(params.map((p) => [p, all.get(p) ?? undefined])))
+}
 
 // crumbsFor is a route's trail: Section > Page, and on a detail page
 // Section > Page (a link back, keeping the list's filters) > the object. A
@@ -25,7 +33,7 @@ export function crumbsFor(route: Route | undefined, search = ""): Crumb[] {
   if (parent) out.push({ label: parent.title, href: parent.path })
   if (detail) {
     // A detail page's filters (the AWS profile) are the list's too.
-    out.push({ label: page.title, href: page.path + search })
+    out.push({ label: page.title, href: page.path + listSearch(search, detail.listParams) })
     out.push({ label: detail.title(params) })
   } else {
     out.push({ label: page.title })

@@ -5,6 +5,7 @@
 import type { HostStatus, Notification } from "../../src/lib/api"
 import type { KeyDetail } from "../../src/lib/keys-api"
 import { awsLines, collect, TunnelStory } from "./tunnel-log"
+import { healthySync } from "./sync-data"
 import { day, hour, iso, min, prefs, signedIn, status, type Fixture, type FixtureFn, type MockKube } from "./types"
 
 const pub = (type: string, tail: string) => `ssh-${type} AAAAC3NzaC1lZDI1NTE5AAAAIMockMockMockMockMockMockMock${tail} you@mac`
@@ -721,6 +722,7 @@ const fixture: FixtureFn = (now) => {
     },
     loginRefused: ["pi"],
     installAsks: true,
+    sync: healthySync(now),
     forwardLogs: {},
     forwardHistory: {},
   } satisfies Fixture
