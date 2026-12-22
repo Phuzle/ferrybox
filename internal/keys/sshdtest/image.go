@@ -19,7 +19,8 @@ import (
 	"time"
 )
 
-// The server image is Alpine with OpenSSH, made once per recipe and kept, so
+// The server image is Alpine with OpenSSH, and Node and sqlite3 for the pull
+// tests (internal/sync/pull), made once per recipe and kept, so
 // only the first run needs the network. Its tag is a hash of the recipe: edit
 // baseImage or installScript and the next run makes a new image. Users, keys
 // and sshd's settings are not in it; start sets those up in each container.
@@ -44,7 +45,7 @@ if [ -n "$HOST_CA" ]; then
 	{ cat /etc/ssl/certs/ca-certificates.crt; printf '%s\n' "$HOST_CA"; } > /tmp/host-ca.pem
 	export SSL_CERT_FILE=/tmp/host-ca.pem
 fi
-apk add --no-cache openssh-server
+apk add --no-cache openssh-server nodejs sqlite
 `
 
 // Image is the server image's name.

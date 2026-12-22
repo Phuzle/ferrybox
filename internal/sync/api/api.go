@@ -618,7 +618,7 @@ func (h *Handler) commit(q *request, job, tag string) error {
 	}
 	q.bytes(status, "application/json", receipt)
 	if q.pull != nil {
-		q.pull.committed(job, tag, *body.Manifest, created, q.r.Header.Get(PullPhaseHeader) == PullPhaseBackup)
+		q.pull.committed(job, tag, receipt, q.r.Header.Get(PullPhaseHeader) == PullPhaseBackup)
 	}
 	return nil
 }

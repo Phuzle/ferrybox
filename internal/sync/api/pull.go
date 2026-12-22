@@ -37,15 +37,15 @@ type Pull struct {
 
 	// OnCommit hears of each commit: own is the run's own backup, else it
 	// is a drained one.
-	OnCommit func(job, tag, manifest string, created, own bool)
+	OnCommit func(job, tag string, receipt []byte, own bool)
 	// OnReport hears the client's report (JSON, at most JSONMaxBytes).
 	OnReport func(PullReport)
 	// OnStored hears how much the run has stored so far.
 	OnStored func(total int64)
 	// OnRefused hears of requests outside what the pull may do.
 	OnRefused func(what string)
-	// OnStop hears once that a limit ended the run: a *PullLimitError.
-	OnStop func(error)
+	// OnStop hears once that a limit ended the run (see Stopped).
+	OnStop func()
 
 	mu       sync.Mutex
 	stored   int64 // counted against MaxBytes, uploads in flight included
@@ -171,7 +171,7 @@ func (p *Pull) reserve(n int64) (done func(stored bool), err error) {
 	if p.stopped == nil {
 		p.stopped = p.over(n)
 		if p.stopped != nil && p.OnStop != nil {
-			go p.OnStop(p.stopped)
+			go p.OnStop()
 		}
 	}
 	if p.stopped != nil {
@@ -211,10 +211,17 @@ func (p *Pull) over(n int64) error {
 	return nil
 }
 
-func (p *Pull) committed(job, tag, manifest string, created, own bool) {
+func (p *Pull) committed(job, tag string, receipt []byte, own bool) {
 	if p.OnCommit != nil {
-		p.OnCommit(job, tag, manifest, created, own)
+		p.OnCommit(job, tag, receipt, own)
 	}
+}
+
+// Stopped is the *PullLimitError that ended the run, or nil.
+func (p *Pull) Stopped() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.stopped
 }
 
 func sizeText(n int64) string {

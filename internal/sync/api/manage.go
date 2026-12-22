@@ -57,7 +57,9 @@ type manager struct {
 
 	taskMu    sync.Mutex
 	tasks     map[string]*task
-	taskEvent time.Time // when ChangeTasks was last sent for progress
+	taskEvent time.Time       // when ChangeTasks was last sent for progress
+	held      map[string]int  // tenants a pull runs for (HoldTenant)
+	removing  map[string]bool // tenants being removed
 }
 
 func (m *manager) start(workspace string) {
@@ -521,8 +523,8 @@ func (s *Service) serveRemoveTenant(c *call) error {
 	if err != nil {
 		return err
 	}
-	if s.inUse(t.Name, "", "") {
-		return refuse(http.StatusConflict, "in_use", "a restore or verify of %s is running: cancel it first", t.Name)
+	if err := s.removable(t.Name); err != nil {
+		return err
 	}
 	ok, err := s.confirmed(c, fmt.Sprintf("tenant %q %q", t.Name, t.Created),
 		fmt.Sprintf("This deletes %s with its token, %d jobs and %d snapshots.", t.Name, t.Jobs, t.Snapshots),
@@ -535,6 +537,11 @@ func (s *Service) serveRemoveTenant(c *call) error {
 	if err != nil || !ok {
 		return err
 	}
+	end, err := s.beginRemove(t.Name)
+	if err != nil {
+		return err
+	}
+	defer end()
 	// Once begun, a browser that goes away does not stop it half way.
 	if err := c.st.RemoveTenant(context.WithoutCancel(c.ctx()), t.Name, t.Created); err != nil {
 		return err

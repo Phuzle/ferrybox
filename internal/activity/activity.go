@@ -60,6 +60,7 @@ const (
 	// (internal/sync/api).
 	KindSyncRestore = "sync-restore"
 	KindSyncVerify  = "sync-verify"
+	KindSyncPull    = "sync-pull" // a backup pulled from a server (internal/sync/pull)
 )
 
 // Item is one background job.

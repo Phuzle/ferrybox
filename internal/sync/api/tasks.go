@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/activity"
@@ -75,11 +76,73 @@ type task struct {
 // screens exist (T-82).
 func taskLink(Task) string { return "" }
 
+// HoldTenant keeps a tenant from being removed until release is called: a
+// pull of it runs. It fails when the tenant is being removed right now.
+func (m *manager) HoldTenant(name string) (release func(), err error) {
+	m.taskMu.Lock()
+	defer m.taskMu.Unlock()
+	if m.removing[name] {
+		return nil, refuse(http.StatusConflict, "in_use", "%s is being removed", name)
+	}
+	if m.held == nil {
+		m.held = map[string]int{}
+	}
+	m.held[name]++
+	return sync.OnceFunc(func() {
+		m.taskMu.Lock()
+		defer m.taskMu.Unlock()
+		if m.held[name]--; m.held[name] == 0 {
+			delete(m.held, name)
+		}
+	}), nil
+}
+
+// beginRemove claims a tenant for removal, or says why it cannot go now.
+// Until end, nothing new starts on it.
+func (m *manager) beginRemove(name string) (end func(), err error) {
+	m.taskMu.Lock()
+	defer m.taskMu.Unlock()
+	if err := m.removableLocked(name); err != nil {
+		return nil, err
+	}
+	if m.removing == nil {
+		m.removing = map[string]bool{}
+	}
+	m.removing[name] = true
+	return func() {
+		m.taskMu.Lock()
+		defer m.taskMu.Unlock()
+		delete(m.removing, name)
+	}, nil
+}
+
+func (m *manager) removable(name string) error {
+	m.taskMu.Lock()
+	defer m.taskMu.Unlock()
+	return m.removableLocked(name)
+}
+
+func (m *manager) removableLocked(name string) error {
+	switch {
+	case m.held[name] > 0:
+		return refuse(http.StatusConflict, "in_use", "a backup of %s is running: cancel it first", name)
+	case m.inUseLocked(name, "", ""):
+		return refuse(http.StatusConflict, "in_use", "a restore or verify of %s is running: cancel it first", name)
+	case m.removing[name]:
+		return refuse(http.StatusConflict, "in_use", "%s is being removed", name)
+	}
+	return nil
+}
+
 // inUse says whether a running task reads a snapshot of tenant (and, when
 // given, of job and tag).
 func (m *manager) inUse(tenant, job, tag string) bool {
 	m.taskMu.Lock()
 	defer m.taskMu.Unlock()
+	return m.inUseLocked(tenant, job, tag)
+}
+
+func (m *manager) inUseLocked(tenant, job, tag string) bool {
 	for _, t := range m.tasks {
 		if t.State == TaskRunning && t.Tenant == tenant && (job == "" || t.Job == job) && (tag == "" || t.Tag == tag) {
 			return true
@@ -102,6 +165,9 @@ func (s *Service) startTask(t Task, src *source, work func(context.Context) (*re
 	}
 	s.taskMu.Lock()
 	defer s.taskMu.Unlock()
+	if s.removing[t.Tenant] {
+		return Task{}, refuse(http.StatusConflict, "in_use", "%s is being removed", t.Tenant)
+	}
 	s.dropOldTasks(time.Now())
 	running := 0
 	for _, o := range s.tasks {

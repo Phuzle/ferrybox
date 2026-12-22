@@ -5,7 +5,7 @@
 // nothing is installed on the server. It writes nothing there but the file
 // index and, while it copies a SQLite database, a temporary file.
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdtempSync, promises as fs, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, promises as fs, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import * as http2 from "node:http2";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -200,6 +200,25 @@ function sweepTmp(): void {
   }
 }
 
+/**
+ * For an app under pm2 or systemd, its process says where its outbox and its
+ * node_modules (better-sqlite3) are. In a container that is this process's own
+ * environment and folder. Unreadable (another user's process): the defaults.
+ */
+function likeApp(): void {
+  const pid = process.env.FERRYBOX_PULL_PID;
+  if (!pid || !/^[0-9]+$/.test(pid)) return;
+  try {
+    for (const kv of readFileSync(`/proc/${pid}/environ`, "utf8").split("\0")) {
+      const eq = kv.indexOf("=");
+      if (["FERRYBOX_OUTBOX", "FERRYBOX_STATE", "FERRYBOX_NAMESPACE", "XDG_STATE_HOME"].includes(kv.slice(0, eq))) process.env[kv.slice(0, eq)] = kv.slice(eq + 1);
+    }
+    process.chdir(`/proc/${pid}/cwd`);
+  } catch {
+    // not ours to read
+  }
+}
+
 function expandHome(p: string): string {
   return p === "~" ? homedir() : p.startsWith("~/") ? join(homedir(), p.slice(2)) : p;
 }
@@ -210,6 +229,7 @@ export async function run(cfg: PullConfig, input: Readable, output: Writable): P
   process.removeAllListeners("warning");
   // Files made here are for this user only (the copy of a SQLite database).
   process.umask(0o077);
+  likeApp();
   const log = (msg: string) => process.stderr.write(`${msg}\n`);
 
   let tmp: string | undefined;
