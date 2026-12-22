@@ -11,8 +11,9 @@ command -v sqlite3 >/dev/null 2>&1 || fail "sqlite3 is not installed there: a SQ
 [ -z "$2" ] || exit 0
 umask 077
 d=
-trap 'trap "" HUP INT TERM; [ -z "$d" ] || rm -rf "$d"' EXIT
-trap 'exit 143' HUP INT TERM
+trap 'trap "" HUP INT TERM PIPE; [ -z "$d" ] || rm -rf "$d"' EXIT
+# PIPE: the messages of a command that was ended go to a connection that is gone.
+trap 'exit 143' HUP INT TERM PIPE
 d=$(mktemp -d "${TMPDIR:-/tmp}/ferrybox-pull-XXXXXXXX") || fail "cannot make a temporary folder"
 cd "$d" || fail "cannot open the temporary folder"
 sqlite3 -init /dev/null -readonly "$f" ".backup main copy" </dev/null >&2 || fail "sqlite3 could not copy $f"

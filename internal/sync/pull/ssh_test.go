@@ -463,7 +463,11 @@ cp /tmp/pm2.pid /root/.pm2/pids/my-api-0.pid; echo 1 > /root/.pm2/pids/my-api-ot
 	r.app("vps", App{Tenant: "c", Runtime: RuntimeHost}, "j", Source{Kind: "folder", Name: "f", Path: "/srv/f"})
 	r.wantState(r.pull("a", "j", TriggerSchedule), StateDone, "")
 	r.wantState(r.pull("b", "j", TriggerSchedule), StateDone, "")
-	r.wantState(r.pull("c", "j", TriggerSchedule), StateFailed, CodeNoRuntime)
+	c := r.pull("c", "j", TriggerSchedule)
+	r.wantState(c, StateDone, "")
+	if c.Mode != modeStream {
+		t.Errorf("without the app's Node the mode is %q", c.Mode)
+	}
 	if got := s.sh("ls -d /srv/state-*"); got != "/srv/state-pm2\n/srv/state-unit\n" {
 		t.Errorf("the apps' own state folders were not used: %q", got)
 	}

@@ -7,8 +7,14 @@ command -v tar >/dev/null 2>&1 || fail "tar is not installed there"
 CDPATH= cd -- "$f" || fail "cannot open the folder $f"
 export COPYFILE_DISABLE=1
 case $(tar --version 2>/dev/null </dev/null) in
-# A file that cannot be read is a warning, as in the client.
-*"GNU tar"*) exec tar --ignore-failed-read -cf - . ;;
+# A file that cannot be read is a warning, as in the client. So is status 1:
+# a file changed while it was read.
+*"GNU tar"*)
+	tar --ignore-failed-read -cf - .
+	c=$?
+	[ $c = 1 ] && c=0
+	exit $c
+	;;
 # macOS and BSD: this format writes sparse files out in full.
 *bsdtar*) exec tar --format gnutar -cf - . ;;
 esac
