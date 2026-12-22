@@ -55,8 +55,12 @@ export class CommandError extends Error {
  * become a child of PID 1, and a PostgreSQL server running as PID 1 takes that
  * for a crash of its own and restarts every connection. So the guard waits
  * for its watcher, and the watcher ends a process tree from its leaves up:
- * each parent is still there to collect its children. It reads the tree from
- * /proc; without one (macOS) only the command itself is ended.
+ * each parent is still there to collect its children. A process is stopped
+ * (SIGSTOP) before its children are looked up and goes on after the signal:
+ * otherwise it could start one more in between, which nobody would find again
+ * once its parent is gone. One that does not stop in time gets its TERM in a
+ * later round. The tree is read from /proc; without one (macOS) only the
+ * command itself is ended.
  */
 export const GUARD_SCRIPT = `command -v "$1" >/dev/null 2>&1 || { echo "ferrybox: command not found" >&2; exit 127; }
 exec 3<&0
@@ -68,13 +72,21 @@ kids() {
     case "\${l##*) }" in Z*) ;; ?" $1 "*) s=\${s#/proc/}; echo "\${s%/stat}" ;; esac
   done
 }
+stopped() {
+  read -r l <"/proc/$1/stat" || return 0
+  case "\${l##*) }" in [TtZX]*) ;; *) return 1 ;; esac
+}
 end() {
+  kill -STOP "$2"
+  n=0
+  until stopped "$2" || [ "$n" -ge 200 ]; do n=$((n + 1)); done
   k=$(kids "$2")
   if [ -n "$k" ]; then
     for c in $k; do end "$1" "$c"; done
-  else
+  elif [ "$n" -lt 200 ] || [ "$1" = KILL ]; then
     case " $sent " in *" $1$2 "*) ;; *) sent="$sent $1$2"; kill "-$1" "$2" ;; esac
   fi
+  kill -CONT "$2"
 }
 (
   while read -r _ <&3; do :; done

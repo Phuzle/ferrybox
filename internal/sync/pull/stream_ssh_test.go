@@ -250,6 +250,72 @@ func dockerRig(t *testing.T) *rig {
 	return newRig(t, nil)
 }
 
+// closed runs script under guard in the container, waits for ready there,
+// closes its input, as a killed ssh does, and waits for the guard's end.
+func closed(t *testing.T, name, guard, ready, script string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("docker", append([]string{"exec", "-i", name, "sh", "-c", guard, "ferrybox-guard", "sh", "-c", script, "ferrybox"}, args...)...)
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the command runs", func() bool { return exec.Command("docker", "exec", name, "sh", "-c", ready).Run() == nil })
+	in.Close()
+	ended := make(chan error, 1)
+	go func() { ended <- cmd.Wait() }()
+	select {
+	case <-ended:
+	case <-time.After(20 * time.Second):
+		cmd.Process.Kill()
+		t.Error("the guard did not end within 20 s")
+	}
+}
+
+// A shell starts its next command just after the guard looked for its
+// children and before it signals it. That command was left behind for good.
+func TestGuardWhileAProcessIsStarted(t *testing.T) {
+	const look = `k=$(kids "$2")`
+	if strings.Count(dumpScripts.Guard, look) != 1 {
+		t.Fatal("the guard looks for children in another way now: this test needs a new hook")
+	}
+	// Only a shell that is not stopped can use this time.
+	guard := strings.Replace(dumpScripts.Guard, look, look+"\n[ -e /tmp/go ] || { : >/tmp/go; sleep 1; }", 1)
+	for shell, image := range map[string]string{"busybox": sshdtest.Image, "dash": "mongo:8", "bash": "mysql:8.4"} {
+		t.Run(shell, func(t *testing.T) {
+			dockerRig(t)
+			name := container(t, image, "--init", "--entrypoint", "sleep", "--", "1000")
+			closed(t, name, guard, "[ -e /tmp/up ]", ": >/tmp/up; until [ -e /tmp/go ]; do :; done; sleep 1006; exit 3")
+			if inContainer(t, name, "sh", "-c", "[ -e /tmp/go ] && echo yes || true") == "" {
+				t.Error("the hook did not run")
+			}
+			if left := inContainer(t, name, "sh", "-c", `for p in /proc/[0-9]*; do case $(tr '\0' ' ' <$p/cmdline 2>/dev/null) in *"sleep 1"006" "*) grep -E "^(Pid|PPid|State)" $p/status ;; esac; done`); left != "" {
+				t.Errorf("left behind:\n%s", left)
+			}
+		})
+	}
+}
+
+// The connection dies after mktemp made the folder and before it said which.
+func TestStreamKilledDuringMktemp(t *testing.T) {
+	dockerRig(t)
+	name := container(t, sshdtest.Image, "--init", "--entrypoint", "sleep", "--", "1000")
+	const seen = "\n  trap \"\" TERM\n"
+	if strings.Count(dumpScripts.Guard, seen) != 1 {
+		t.Fatal("the guard's watcher starts in another way now: this test needs a new hook")
+	}
+	guard := strings.Replace(dumpScripts.Guard, seen, seen+": >/tmp/closed\n", 1)
+	// It waits in the shell itself: a child would be ended in its place.
+	inContainer(t, name, "sh", "-c", `mkdir -p /srv; mkfifo /tmp/wait; sqlite3 /srv/app.db "CREATE TABLE t (v TEXT)"
+printf '#!/bin/sh\nd=$(/bin/mktemp "$@"); until [ -e /tmp/closed ]; do :; done; read -t 1 _ <>/tmp/wait; echo "$d"\n' > /usr/local/bin/mktemp; chmod 755 /usr/local/bin/mktemp`)
+	closed(t, name, guard, "ls -d /tmp/ferrybox-pull-*", stripComments(sqliteSh, "#"), "/srv/app.db", "")
+	if left := inContainer(t, name, "sh", "-c", "ls -d /tmp/ferrybox-pull-* 2>/dev/null || true"); left != "" {
+		t.Errorf("left behind: %s", left)
+	}
+}
+
 // The real docker cp, with an image that has no shell and no tar.
 func TestStreamFromAContainerWithoutAShell(t *testing.T) {
 	r := dockerRig(t)

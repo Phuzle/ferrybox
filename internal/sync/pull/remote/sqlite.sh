@@ -12,9 +12,12 @@ command -v sqlite3 >/dev/null 2>&1 || fail "sqlite3 is not installed there: a SQ
 umask 077
 d=
 trap 'trap "" HUP INT TERM PIPE; [ -z "$d" ] || rm -rf "$d"' EXIT
+# Not while mktemp runs: ended after it made the folder, it would not say which.
+# A signal lost here is no harm: the guard ends the next command too.
+trap '' HUP INT TERM PIPE
+d=$(mktemp -d "${TMPDIR:-/tmp}/ferrybox-pull-XXXXXXXX") || fail "cannot make a temporary folder"
 # PIPE: the messages of a command that was ended go to a connection that is gone.
 trap 'exit 143' HUP INT TERM PIPE
-d=$(mktemp -d "${TMPDIR:-/tmp}/ferrybox-pull-XXXXXXXX") || fail "cannot make a temporary folder"
 cd "$d" || fail "cannot open the temporary folder"
 sqlite3 -init /dev/null -readonly "$f" ".backup main copy" </dev/null >&2 || fail "sqlite3 could not copy $f"
 exec 4<copy
