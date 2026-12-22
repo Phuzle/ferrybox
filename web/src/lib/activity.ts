@@ -6,6 +6,7 @@
 
 import {
   ActivityIcon,
+  ArchiveRestoreIcon,
   CableIcon,
   CircleArrowUpIcon,
   CloudIcon,
@@ -13,11 +14,13 @@ import {
   FolderUpIcon,
   LogInIcon,
   PlugZapIcon,
+  ShieldCheckIcon,
   type LucideIcon,
 } from "lucide-react"
 
 import { request } from "@/lib/api"
 import type { KeyMatch } from "@/lib/query"
+import { visibleText } from "@/lib/untrusted"
 
 // The states of a job: running, waiting (for the user: the browser, a
 // prompt, a sign-in), retrying (by itself), up (long-lived and fine: a
@@ -26,7 +29,7 @@ export type ActivityState = "running" | "waiting" | "retrying" | "up" | "failed"
 
 export type ActivityAction = "cancel" | "stop" | "retry" | "dismiss"
 
-export type ActivityKind = "sso-login" | "forward" | "host-check" | "aws-check" | "drop" | "upgrade"
+export type ActivityKind = "sso-login" | "forward" | "host-check" | "aws-check" | "drop" | "upgrade" | "sync-restore" | "sync-verify"
 
 // An activity.Item.
 export type ActivityItem = {
@@ -53,6 +56,12 @@ export const activityKeys = {
 export const activityApi = {
   act: (id: string, action: ActivityAction) =>
     request<ActivityList>("POST", `/v1/activity/${encodeURIComponent(id)}/${action}`),
+}
+
+// itemText is an item's title or detail as the list shows it: a restore's
+// may name a file out of a backup, which is untrusted (lib/untrusted).
+export function itemText(item: Pick<ActivityItem, "kind">, text: string): string {
+  return item.kind.startsWith("sync-") ? visibleText(text) : text
 }
 
 export const activityPath = "/activity"
@@ -166,6 +175,10 @@ export function kindInfo(kind: string): { label: string; icon: LucideIcon } {
       return { label: "File drop", icon: FolderUpIcon }
     case "upgrade":
       return { label: "ferrybox upgrade", icon: CircleArrowUpIcon }
+    case "sync-restore":
+      return { label: "Restore", icon: ArchiveRestoreIcon }
+    case "sync-verify":
+      return { label: "Backup check", icon: ShieldCheckIcon }
   }
   const w = words(kind)
   if (/forward$/i.test(w)) return { label: w.charAt(0).toUpperCase() + w.slice(1), icon: CableIcon }
@@ -182,15 +195,16 @@ export const actionLabel: Record<ActivityAction, string> = {
 
 // actionToast is the success toast of action on item.
 export function actionToast(item: ActivityItem, action: ActivityAction): string {
+  const title = itemText(item, item.title)
   switch (action) {
     case "cancel":
-      return `Cancelled: ${item.title}`
+      return `Cancelled: ${title}`
     case "stop":
-      return `Stopped: ${item.title}`
+      return `Stopped: ${title}`
     case "retry":
-      return `Trying again: ${item.title}`
+      return `Trying again: ${title}`
   }
-  return `Dismissed: ${item.title}`
+  return `Dismissed: ${title}`
 }
 
 // invalidationsFor is what an action on item makes stale: the list, and
@@ -212,6 +226,10 @@ export function activityInvalidations(item: Pick<ActivityItem, "kind">): KeyMatc
       break
     case "upgrade":
       keys.push("/v1/status", "/v1/update")
+      break
+    case "sync-restore":
+    case "sync-verify":
+      keys.push("/v1/sync/tasks")
       break
     default:
       // A forward of a kind the dashboard does not know yet (kubectl).

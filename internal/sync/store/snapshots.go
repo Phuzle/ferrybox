@@ -187,6 +187,7 @@ func (s *Store) Commit(ctx context.Context, tenant, job, tag, manifest string, s
 	if err := writeFileAtomic(s.jobDir(tenant, job), "latest", []byte(tag+"\n")); err != nil {
 		s.log.Warn("sync: could not write the latest file", "tenant", tenant, "job", job, "err", err)
 	}
+	s.changed(ChangedSnapshots)
 	return body, true, nil
 }
 
@@ -311,6 +312,19 @@ type SnapshotInfo struct {
 // after the tag last when it is set. next is the tag to pass as last for the
 // following page, or "" at the end.
 func (s *Store) ListSnapshots(ctx context.Context, tenant, job string, n int, last string) (list []SnapshotInfo, next string, err error) {
+	rows, next, err := s.SnapshotPage(ctx, tenant, job, n, last)
+	if err != nil {
+		return nil, "", err
+	}
+	list = make([]SnapshotInfo, len(rows))
+	for i, r := range rows {
+		list[i] = SnapshotInfo{Tag: r.Tag, Manifest: r.Manifest, Committed: r.Committed}
+	}
+	return list, next, nil
+}
+
+// SnapshotPage is ListSnapshots with each snapshot's counts.
+func (s *Store) SnapshotPage(ctx context.Context, tenant, job string, n int, last string) (list []SnapshotRow, next string, err error) {
 	if err := checkJob(job); err != nil {
 		return nil, "", err
 	}
@@ -320,7 +334,7 @@ func (s *Store) ListSnapshots(ctx context.Context, tenant, job string, n int, la
 	if err := s.jobExists(ctx, tenant, job); err != nil {
 		return nil, "", err
 	}
-	q := `SELECT tag, manifest, committed FROM sync_snapshots WHERE tenant = ? AND job = ?`
+	q := `SELECT tag, manifest, committed, files, bytes, blobs FROM sync_snapshots WHERE tenant = ? AND job = ?`
 	args := []any{tenant, job}
 	if last != "" {
 		if !protocol.ValidTag(last) {
@@ -345,10 +359,10 @@ func (s *Store) ListSnapshots(ctx context.Context, tenant, job string, n int, la
 		return nil, "", err
 	}
 	defer rows.Close()
-	list = []SnapshotInfo{}
+	list = []SnapshotRow{}
 	for rows.Next() {
-		var i SnapshotInfo
-		if err := rows.Scan(&i.Tag, &i.Manifest, &i.Committed); err != nil {
+		var i SnapshotRow
+		if err := rows.Scan(&i.Tag, &i.Manifest, &i.Committed, &i.Files, &i.Bytes, &i.Blobs); err != nil {
 			return nil, "", err
 		}
 		list = append(list, i)

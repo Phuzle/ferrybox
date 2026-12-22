@@ -3,6 +3,7 @@ package api_test
 import (
 	"bytes"
 	"context"
+	"net/http"
 	"os"
 	"testing"
 	"time"
@@ -16,8 +17,8 @@ import (
 	"github.com/Phuzle/ferrybox/internal/web/webtest"
 )
 
-// "Verify now": POST /v1/sync/scrub on the socket starts a scrub; GET shows
-// it on the socket and on loopback HTTP; POST is not on HTTP.
+// "Verify now": POST /v1/sync/scrub starts a scrub and GET shows it, on the
+// socket and, signed in to the dashboard, on loopback HTTP.
 func TestScrubRoutes(t *testing.T) {
 	ctx := context.Background()
 	dir, err := os.MkdirTemp("", "fb")
@@ -71,15 +72,15 @@ func TestScrubRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode/100 == 2 {
-		t.Errorf("GET over HTTP: %d, want it refused (socket-only until T-27)", resp.StatusCode)
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("GET over HTTP: %d", resp.StatusCode)
 	}
 	resp, err = hc.Post("http://"+d.HTTPAddr()+"/v1/sync/scrub", "application/json", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode/100 == 2 {
-		t.Errorf("POST over HTTP: %d, want it refused", resp.StatusCode)
+	if resp.StatusCode != http.StatusAccepted {
+		t.Errorf("POST over HTTP: %d", resp.StatusCode)
 	}
 }

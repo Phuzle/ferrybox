@@ -57,6 +57,10 @@ const (
 	KindAWSCheck  = "aws-check"
 	KindDrop      = "drop"    // files sent to a host from the dashboard (sshm.Drops)
 	KindUpgrade   = "upgrade" // a brew upgrade, or a restart into a new version (internal/selfupdate)
+	// A snapshot restored to a folder, or read and checked
+	// (internal/sync/api).
+	KindSyncRestore = "sync-restore"
+	KindSyncVerify  = "sync-verify"
 )
 
 // Item is one background job.

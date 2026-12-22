@@ -1,15 +1,19 @@
 import {
   ActivityIcon,
+  ArchiveIcon,
   BellIcon,
+  BoxesIcon,
   CableIcon,
   CircleArrowUpIcon,
   CloudIcon,
   ContainerIcon,
   DatabaseIcon,
+  HeartPulseIcon,
   HistoryIcon,
   KeyRoundIcon,
   LayoutDashboardIcon,
   LifeBuoyIcon,
+  ListChecksIcon,
   Settings2Icon,
   ShieldCheckIcon,
   ShipWheelIcon,
@@ -24,6 +28,7 @@ import { baseName, findAnyKey, keysKeys } from "@/lib/keys"
 import type { KeyList } from "@/lib/keys-api"
 import { matchPath } from "@/lib/paths"
 import { queryCache } from "@/lib/query"
+import { syncKeys, taskTitle, type SyncTask } from "@/lib/sync"
 
 // keyTitle names a key's page from the cached list (its ID until loaded).
 function keyTitle(id: string) {
@@ -36,6 +41,15 @@ function keyTitle(id: string) {
 function forwardPageTitle(id: string) {
   const f = findForward(queryCache.state<{ forwards: Forward[] }>(forwardsKeys.list).data?.forwards, id)
   return f ? forwardTitle(f) : `Forward ${id}`
+}
+
+// syncTaskTitle names a restore's or check's page from the cached tasks
+// ("Restore acme/nightly"; "Task" until loaded).
+function syncTaskTitle(id: string) {
+  const t =
+    queryCache.state<{ tasks: SyncTask[] }>(syncKeys.tasks).data?.tasks.find((x) => x.id === id) ??
+    queryCache.state<{ task: SyncTask }>(syncKeys.task(id)).data?.task
+  return t ? taskTitle(t) : "Task"
 }
 
 export type Page = {
@@ -97,6 +111,40 @@ export const sections: { label: string; pages: Page[] }[] = [
         section: "Tunnels",
         cli: "ferrybox forwards ls",
         keywords: ["forwards", "port forward", "socks", "ssh -L", "ssh -R", "ssh -D", "ssm", "database tunnel", "kubectl port-forward"],
+      },
+    ],
+  },
+  {
+    label: "Sync",
+    pages: [
+      {
+        title: "Apps",
+        path: "/sync/apps",
+        icon: BoxesIcon,
+        section: "Sync",
+        cli: "ferrybox tenants ls",
+        keywords: ["backups", "tenants", "token", "retention"],
+      },
+      {
+        title: "Snapshots",
+        path: "/sync/snapshots",
+        icon: ArchiveIcon,
+        section: "Sync",
+        keywords: ["backups", "jobs", "restore", "browse", "diff", "download"],
+      },
+      {
+        title: "Tasks",
+        path: "/sync/tasks",
+        icon: ListChecksIcon,
+        section: "Sync",
+        keywords: ["restores", "verify", "checks", "progress"],
+      },
+      {
+        title: "Integrity",
+        path: "/sync/integrity",
+        icon: HeartPulseIcon,
+        section: "Sync",
+        keywords: ["scrub", "verify", "damaged", "backups"],
       },
     ],
   },
@@ -278,6 +326,10 @@ export type DetailRoute = {
   pattern: string
   parent: string // the list page's path
   title: (params: Record<string, string>) => string
+  // listParams are the query parameters the list page has too, when they
+  // are not all of them (a snapshot's page has its open folder as well):
+  // the breadcrumb back to the list keeps only these.
+  listParams?: string[]
 }
 
 export const detailRoutes: DetailRoute[] = [
@@ -286,6 +338,9 @@ export const detailRoutes: DetailRoute[] = [
   { pattern: "/keys/:id", parent: "/keys", title: (p) => keyTitle(p.id) },
   { pattern: "/ssh/hosts/:name", parent: "/ssh/hosts", title: (p) => p.name },
   { pattern: "/tunnels/:id", parent: "/tunnels", title: (p) => forwardPageTitle(p.id) },
+  { pattern: "/sync/apps/:app", parent: "/sync/apps", title: (p) => p.app },
+  { pattern: "/sync/snapshots/:tag", parent: "/sync/snapshots", title: (p) => p.tag, listParams: ["app", "job"] },
+  { pattern: "/sync/tasks/:id", parent: "/sync/tasks", title: (p) => syncTaskTitle(p.id) },
   { pattern: "/aws/sso/:name", parent: "/aws/sso", title: (p) => p.name },
   { pattern: "/aws/sessions/:profile", parent: "/aws/sessions", title: (p) => p.profile },
 ]

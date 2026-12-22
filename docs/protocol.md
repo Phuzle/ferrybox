@@ -918,11 +918,16 @@ Retention (plan 6.4) runs once a day: a job keeps every snapshot from the last `
 `keep_last` (7) newest, and never its newest. The sweep that follows deletes blobs no remaining snapshot uses whose
 lease (section 7.12) has run out; if any manifest of a tenant cannot be read, that tenant is not swept at all.
 
-A scrub runs once a week (and on demand: `ferrybox snapshots scrub -now`, or `POST /v1/sync/scrub` on the daemon's
-socket): it re-reads every stored blob and checks its size and id. A damaged or missing one is marked bad in the
-database; from then on it counts as not stored (sections 7.7, 7.9, 7.10) until an upload replaces it, and
-`ferrybox snapshots scrub` lists it with the snapshots that use it. `ferrybox restore` and `ferrybox snapshots
-verify` check what they read the way section 7.11 orders a client to.
+Removing a tenant puts a `.removing` marker in its folder, deletes its rows, then the folder; the sweep finishes what a
+crash left. A tenant folder the database does not know and that has no marker is never deleted, only logged: the
+database may be lost or an older copy. A new tenant of that name starts empty, and the old folder moves to
+`.orphan-<name>-…` next to it.
+
+A scrub runs once a week (and on demand: `ferrybox snapshots scrub -now`, or "Verify now" in the dashboard, which is
+`POST /v1/sync/scrub` on the management API): it re-reads every stored blob and checks its size and id. A damaged or
+missing one is marked bad in the database; from then on it counts as not stored (sections 7.7, 7.9, 7.10) until an
+upload replaces it, and `ferrybox snapshots scrub` lists it with the snapshots that use it. `ferrybox restore` and
+`ferrybox snapshots verify` check what they read the way section 7.11 orders a client to.
 
 ## 13. Security
 

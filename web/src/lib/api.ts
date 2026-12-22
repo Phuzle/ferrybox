@@ -341,6 +341,20 @@ export async function request<T>(
   return (await res.json()) as T
 }
 
+// head asks for path's headers only: it resolves when the daemon would
+// answer path, and rejects with an ApiError (its status; a HEAD has no
+// message) when not.
+export async function head(path: string): Promise<void> {
+  let res: Response
+  try {
+    res = await fetch(path, { method: "HEAD", credentials: "same-origin" })
+  } catch {
+    throw new ApiError(0, "The ferrybox daemon is not answering.")
+  }
+  if (res.status === 401) onSignedOut()
+  if (!res.ok) throw new ApiError(res.status, `${res.status} ${res.statusText}`)
+}
+
 // Confirm is the 409 body of a route that changes nothing until it is sent
 // again with ?confirm=<token> (T-47: host removal, the Include line; T-58:
 // forward removal).
@@ -423,8 +437,15 @@ export const notificationStreamURL = "/v1/notifications/stream"
 // A "change" event on the same stream (notify.Change): something a screen
 // shows changed, so it asks again now instead of at its next poll. Not
 // kept, never a toast. "forward.log" and "forward.history" carry the
-// forward's id (T-66).
+// forward's id (T-66); the "sync." ones have none (T-81).
 export type DaemonChange = {
-  kind: "forward.log" | "forward.history" | (string & {})
+  kind:
+    | "forward.log"
+    | "forward.history"
+    | "sync.tenants"
+    | "sync.snapshots"
+    | "sync.tasks"
+    | "sync.scrub"
+    | (string & {})
   id?: number
 }

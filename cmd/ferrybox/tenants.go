@@ -7,12 +7,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net"
 	"path/filepath"
 	"text/tabwriter"
 
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	"github.com/Phuzle/ferrybox/internal/db"
+	syncapi "github.com/Phuzle/ferrybox/internal/sync/api"
 	syncstore "github.com/Phuzle/ferrybox/internal/sync/store"
 )
 
@@ -221,20 +221,8 @@ func sizeText(n int64) string {
 }
 
 // pushURLHost turns the address the push API listens on into one a client
-// on this machine can use: a wildcard host becomes 127.0.0.1 (or [::1]).
-func pushURLHost(addr string) string {
-	host, port, err := net.SplitHostPort(addr)
-	if err != nil {
-		return addr
-	}
-	switch host {
-	case "", "0.0.0.0":
-		host = "127.0.0.1"
-	case "::":
-		host = "::1"
-	}
-	return net.JoinHostPort(host, port)
-}
+// on this machine can use.
+func pushURLHost(addr string) string { return syncapi.LocalPushHost(addr) }
 
 func tenantsSwitch(name string, args []string, stdout, stderr io.Writer) int {
 	tenant, code, ok := oneName(name, args, stderr)

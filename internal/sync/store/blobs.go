@@ -159,6 +159,13 @@ func (s *Store) PutBlob(ctx context.Context, tenant, digest string, size int64, 
 	if ok, err := s.touchBlob(ctx, tenant, digest); err != nil || ok {
 		return false, err
 	}
+	// The tenant may have been removed while the body came in: write
+	// nothing into a folder that is gone.
+	if ok, err := s.tenantExists(ctx, tenant); err != nil {
+		return false, err
+	} else if !ok {
+		return false, errorf(http.StatusUnauthorized, "UNAUTHORIZED", "tenant %s was removed", tenant)
+	}
 	final := s.blobPath(tenant, digest)
 	if err := mkdirAllSync(filepath.Dir(final)); err != nil {
 		return false, err

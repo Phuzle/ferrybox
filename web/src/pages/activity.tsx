@@ -8,7 +8,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { activityKeys, groupActivity, itemTime, type ActivityItem } from "@/lib/activity"
+import { activityKeys, groupActivity, itemText, itemTime, type ActivityItem } from "@/lib/activity"
 import { sentence } from "@/lib/format"
 import { queryCache } from "@/lib/query"
 import { Link, rowLink } from "@/lib/router"
@@ -48,15 +48,15 @@ function ActivityTable({
                     <KindIcon kind={i.kind} className="mt-0.5" />
                     {i.link ? (
                       <Link href={i.link} className="hover:underline">
-                        {i.title}
+                        {itemText(i, i.title)}
                       </Link>
                     ) : (
-                      i.title
+                      itemText(i, i.title)
                     )}
                   </span>
                   {i.detail && (
                     <span className="block truncate text-xs font-normal text-muted-foreground md:hidden">
-                      {sentence(i.detail)}
+                      {sentence(itemText(i, i.detail))}
                     </span>
                   )}
                 </TableCell>
@@ -64,8 +64,8 @@ function ActivityTable({
                   <ActivityStateBadge state={i.state} />
                 </TableCell>
                 <TableCell className="hidden max-w-md text-muted-foreground md:table-cell">
-                  <span className="line-clamp-2 whitespace-normal break-words" title={i.detail}>
-                    {i.detail ? sentence(i.detail) : "-"}
+                  <span className="line-clamp-2 whitespace-normal break-words" title={i.detail && itemText(i, i.detail)}>
+                    {i.detail ? sentence(itemText(i, i.detail)) : "-"}
                   </span>
                 </TableCell>
                 <TableCell className="hidden whitespace-nowrap text-muted-foreground sm:table-cell">
@@ -96,8 +96,8 @@ export function ActivityPage() {
       <div>
         <h1 className="text-3xl font-semibold tracking-tight">Activity</h1>
         <p className="text-muted-foreground">
-          What ferrybox is doing in the background: AWS sign-ins, tunnels and forwards, login checks and AWS profile
-          checks. What ended stays here for 10 minutes. Also with fbx activity.
+          What ferrybox is doing in the background: AWS sign-ins, tunnels and forwards, login checks, AWS profile
+          checks, restores and backup checks. What ended stays here for 10 minutes. Also with fbx activity.
         </p>
       </div>
       {list.error && (
@@ -117,7 +117,7 @@ export function ActivityPage() {
             </EmptyMedia>
             <EmptyTitle>Nothing in the background</EmptyTitle>
             <EmptyDescription>
-              AWS sign-ins, tunnels starting or retrying and login checks show here while they run.
+              AWS sign-ins, tunnels starting or retrying, login checks and restores show here while they run.
             </EmptyDescription>
           </EmptyHeader>
         </Empty>

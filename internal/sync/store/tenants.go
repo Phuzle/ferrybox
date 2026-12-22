@@ -59,10 +59,19 @@ func hashToken(token string) []byte {
 }
 
 // AddTenant creates a tenant and returns its first token. The token is not
-// stored, only its SHA-256: show it to the user once.
+// stored, only its SHA-256: show it to the user once. Files that an earlier
+// tenant of that name left are never taken over: they are deleted if it was
+// being removed, else moved aside (orphanPrefix).
 func (s *Store) AddTenant(ctx context.Context, name string) (token string, err error) {
 	if !protocol.ValidName(name) {
 		return "", fmt.Errorf("%q is not a valid tenant name: 1 to 63 of a-z, 0-9 and -, starting with a letter or digit", name)
+	}
+	gone, err := s.clearTenantDir(ctx, name)
+	if gone != "" {
+		defer s.deleteRemoved(gone)
+	}
+	if err != nil {
+		return "", err
 	}
 	token = NewToken()
 	now := nowText(s.now())
@@ -70,6 +79,9 @@ func (s *Store) AddTenant(ctx context.Context, name string) (token string, err e
 		name, now, hashToken(token), now)
 	if err != nil && strings.Contains(err.Error(), "UNIQUE") {
 		return "", fmt.Errorf("%s: %w", name, ErrTenantExists)
+	}
+	if err == nil {
+		s.changed(ChangedTenants)
 	}
 	return token, err
 }
@@ -85,6 +97,7 @@ func (s *Store) ResetToken(ctx context.Context, name string) (token string, err 
 	if n, _ := res.RowsAffected(); n == 0 {
 		return "", fmt.Errorf("%s: %w", name, ErrTenantUnknown)
 	}
+	s.changed(ChangedTenants)
 	return token, nil
 }
 
@@ -98,18 +111,36 @@ func (s *Store) SetTenantDisabled(ctx context.Context, name string, disabled boo
 	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("%s: %w", name, ErrTenantUnknown)
 	}
+	s.changed(ChangedTenants)
 	return nil
 }
 
 // Tenants lists every tenant, by name, with what it stores.
-func (s *Store) Tenants(ctx context.Context) ([]Tenant, error) {
+func (s *Store) Tenants(ctx context.Context) ([]Tenant, error) { return s.tenantRows(ctx, "") }
+
+// Tenant is one tenant as Tenants lists it, or ErrTenantUnknown.
+func (s *Store) Tenant(ctx context.Context, name string) (Tenant, error) {
+	if name != "" {
+		list, err := s.tenantRows(ctx, name)
+		if err != nil {
+			return Tenant{}, err
+		}
+		if len(list) == 1 {
+			return list[0], nil
+		}
+	}
+	return Tenant{}, fmt.Errorf("%s: %w", name, ErrTenantUnknown)
+}
+
+// tenantRows reads the tenant called name, or every one when name is "".
+func (s *Store) tenantRows(ctx context.Context, name string) ([]Tenant, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT t.name, t.created_at, t.disabled, t.create_jobs, COALESCE(t.token_created_at, ''),
 			(SELECT COUNT(*) FROM sync_jobs j WHERE j.tenant = t.name),
 			(SELECT COUNT(*) FROM sync_snapshots n WHERE n.tenant = t.name),
 			(SELECT COUNT(*) FROM sync_blobs b WHERE b.tenant = t.name),
 			(SELECT COALESCE(SUM(stored_size), 0) FROM sync_blobs b WHERE b.tenant = t.name)
-		FROM sync_tenants t ORDER BY t.name`)
+		FROM sync_tenants t WHERE ? = '' OR t.name = ? ORDER BY t.name`, name, name)
 	if err != nil {
 		return nil, err
 	}
