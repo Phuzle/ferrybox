@@ -252,6 +252,9 @@ func checkKeys(v any, known []string) error {
 	return nil
 }
 
+// ValidPath says why p cannot be an entry's path, or nil (section 5.4).
+func ValidPath(p string) error { return validPath(p) }
+
 func validPath(p string) error {
 	if p == "" || len(p) > PathMaxBytes || !utf8.ValidString(p) || strings.ContainsRune(p, 0) {
 		return errors.New("path must be 1 to 4096 bytes of UTF-8 without NUL")

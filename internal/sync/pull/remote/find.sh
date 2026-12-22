@@ -44,3 +44,6 @@ else
 	done
 fi
 if [ -n "$old" ]; then echo "FBX:old $old"; else echo "FBX:none"; fi
+# Without one the daemon reads the data itself, over this same login: it is
+# kept until stdin ends.
+[ -n "$NODE" ] || while read -r _; do :; done

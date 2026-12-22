@@ -22,7 +22,20 @@ var (
 	findSh string
 	//go:embed remote/docker.sh
 	dockerSh string
+	// For servers without Node or bun (stream.go).
+	//go:embed remote/folder.sh
+	folderSh string
+	//go:embed remote/file.sh
+	fileSh string
+	//go:embed remote/sqlite.sh
+	sqliteSh string
+	//go:embed remote/inner.sh
+	innerSh string
 )
+
+// holdSh keeps the login open for the daemon's own commands (stream.go),
+// until it closes stdin.
+const holdSh = "while read -r _; do :; done"
 
 // How an app runs on its server.
 const (
@@ -98,15 +111,19 @@ func clientScript(app App) (string, error) {
 	body := stripComments(findSh, "#")
 	switch app.Runtime {
 	case RuntimeDocker:
-		run := stripComments(dockerSh, "#") + // PID 1 is the app, and the client looks at it (appProcess in pull.ts).
-			// It starts in /: the image's own folder may be the app user's to
-			// write, and bun runs what a bunfig.toml there names.
-			`exec "$D" exec -i -w / -e NODE_OPTIONS= -e BUN_OPTIONS= -e NODE_PATH= -e FERRYBOX_PULL_PID=1 ` + q(app.Target) + " "
+		// PID 1 is the app, and the client looks at it (appProcess in pull.ts).
+		// It starts in /: the image's own folder may be the app user's to
+		// write, and bun runs what a bunfig.toml there names.
+		run := stripComments(dockerSh, "#")
+		args := `"$D" exec -i -w / -e NODE_OPTIONS= -e BUN_OPTIONS= -e NODE_PATH= -e FERRYBOX_PULL_PID=1 ` + q(app.Target) + " "
 		if app.Node != "" {
 			// Straight to Node: the image may have no shell.
-			return run + q(app.Node) + " -e " + q(loader) + "\n", nil
+			return run + "exec " + args + q(app.Node) + " -e " + q(loader) + "\n", nil
 		}
-		return run + "sh -c " + q(find+"PID=1\n"+body) + "\n", nil
+		// An image without a shell is read from outside (docker cp), over
+		// this same login.
+		return run + args + "sh -c " + q(find+"PID=1\n"+body) + "\nc=$?\n" +
+			"case $c in 126 | 127) echo; echo FBX:noshell; " + holdSh + " ;; esac\nexit $c\n", nil
 	case RuntimePM2:
 		// pm2 keeps <name>-<id>.pid for each process.
 		find += `PID=

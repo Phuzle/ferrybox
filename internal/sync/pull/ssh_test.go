@@ -123,7 +123,7 @@ func TestPullOverSSH(t *testing.T) {
 	s.put("/srv/up loads/sub/b", "world")
 	s.sh(`sqlite3 /srv/app.db "PRAGMA journal_mode=WAL; CREATE TABLE t (v TEXT); INSERT INTO t VALUES ('row')" >/dev/null`)
 	r := s.rig(nil)
-	srcs := []Source{{"folder", "files", "/srv/up loads"}, {"sqlite", "db", "/srv/app.db"}}
+	srcs := []Source{{Kind: "folder", Name: "files", Path: "/srv/up loads"}, {Kind: "sqlite", Name: "db", Path: "/srv/app.db"}}
 	r.app("vps", App{Tenant: "onhost", Runtime: RuntimeHost}, "secretjob", srcs...)
 	r.app("vps", App{Tenant: "indocker", Runtime: RuntimeDocker, Target: "web"}, "secretjob", srcs...)
 	r.app("vps", App{Tenant: "nocontainer", Runtime: RuntimeDocker, Target: "gone"}, "j", srcs...)
@@ -175,14 +175,14 @@ func TestPullFromDocker(t *testing.T) {
 		t.Setenv("DOCKER_HOST", d)
 	}
 	r := s.rig(nil)
-	r.app("", App{Tenant: "auto", Runtime: RuntimeDocker, Target: s.Name}, "j", Source{"folder", "f", "/srv/f"})
-	r.app("", App{Tenant: "direct", Runtime: RuntimeDocker, Target: s.Name, Node: "/usr/bin/node"}, "j", Source{"folder", "f", "/srv/f"})
-	r.app("", App{Tenant: "wrong", Runtime: RuntimeDocker, Target: s.Name, Node: "/usr/bin/nope"}, "j", Source{"folder", "f", "/srv/f"})
-	r.app("", App{Tenant: "gone", Runtime: RuntimeDocker, Target: "ferrybox-no-such"}, "j", Source{"folder", "f", "/srv/f"})
+	r.app("", App{Tenant: "auto", Runtime: RuntimeDocker, Target: s.Name}, "j", Source{Kind: "folder", Name: "f", Path: "/srv/f"})
+	r.app("", App{Tenant: "direct", Runtime: RuntimeDocker, Target: s.Name, Node: "/usr/bin/node"}, "j", Source{Kind: "folder", Name: "f", Path: "/srv/f"})
+	r.app("", App{Tenant: "wrong", Runtime: RuntimeDocker, Target: s.Name, Node: "/usr/bin/nope"}, "j", Source{Kind: "folder", Name: "f", Path: "/srv/f"})
+	r.app("", App{Tenant: "gone", Runtime: RuntimeDocker, Target: "ferrybox-no-such"}, "j", Source{Kind: "folder", Name: "f", Path: "/srv/f"})
 	tenants := []string{"auto", "direct"}
 	// Another container to try, say one with another Node; it needs /srv/f/a.
 	if name := os.Getenv("FERRYBOX_TEST_CONTAINER"); name != "" {
-		r.app("", App{Tenant: "extra", Runtime: RuntimeDocker, Target: name}, "j", Source{"folder", "f", "/srv/f"})
+		r.app("", App{Tenant: "extra", Runtime: RuntimeDocker, Target: name}, "j", Source{Kind: "folder", Name: "f", Path: "/srv/f"})
 		tenants = append(tenants, "extra")
 		res, err := r.Check(r.ctx, "extra")
 		t.Logf("%s: %+v %v", name, res, err)
@@ -219,7 +219,7 @@ func TestSSHKilledDuringAPull(t *testing.T) {
 	s := newServer(t)
 	s.sh(`mkdir -p /srv; sqlite3 /srv/app.db "CREATE TABLE t (v BLOB); WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 60) INSERT INTO t SELECT randomblob(1048576) FROM n"`)
 	r := s.rig(nil)
-	r.app("vps", App{Tenant: "shop", Runtime: RuntimeHost}, "data", Source{"sqlite", "db", "/srv/app.db"})
+	r.app("vps", App{Tenant: "shop", Runtime: RuntimeHost}, "data", Source{Kind: "sqlite", Name: "db", Path: "/srv/app.db"})
 	for _, how := range []string{"killed", "cancelled"} {
 		reached, unblock := r.block()
 		id := r.begin("shop", "data", TriggerManual).ID
@@ -253,7 +253,7 @@ func TestSSHLoginFailures(t *testing.T) {
 	s := newServer(t)
 	s.put("/srv/f/a", "hello")
 	r := s.rig(nil)
-	r.app("vps", App{Tenant: "shop", Runtime: RuntimeHost}, "data", Source{"folder", "f", "/srv/f"})
+	r.app("vps", App{Tenant: "shop", Runtime: RuntimeHost}, "data", Source{Kind: "folder", Name: "f", Path: "/srv/f"})
 	other, err := keys.Generate(nil, keys.Ed25519, 0, "other", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -400,7 +400,7 @@ func TestSSHAsksTheUser(t *testing.T) {
 		OpenStore: func(string) (secrets.Store, error) { return secrets.NewMemory(), nil },
 		Settings:  func(context.Context, string) (map[string]string, error) { return map[string]string{}, nil }}
 	r := s.rig(func(p *Puller) { p.Askpass, p.ReadyTimeout = ask, 4*time.Second })
-	r.app("vps", App{Tenant: "shop", Runtime: RuntimeHost}, "data", Source{"folder", "f", "/srv/f"})
+	r.app("vps", App{Tenant: "shop", Runtime: RuntimeHost}, "data", Source{Kind: "folder", Name: "f", Path: "/srv/f"})
 	write(t, s.known, "")
 
 	prompted := func() sshm.PromptView {
@@ -458,9 +458,9 @@ for a in pm2 unit; do
 done
 cp /tmp/pm2.pid /root/.pm2/pids/my-api-0.pid; echo 1 > /root/.pm2/pids/my-api-other.pid`)
 	r := s.rig(nil)
-	r.app("vps", App{Tenant: "a", Runtime: RuntimePM2, Target: "my-api"}, "j", Source{"folder", "f", "/srv/f"})
-	r.app("vps", App{Tenant: "b", Runtime: RuntimeSystemd, Target: "app.service"}, "j", Source{"folder", "f", "/srv/f"})
-	r.app("vps", App{Tenant: "c", Runtime: RuntimeHost}, "j", Source{"folder", "f", "/srv/f"})
+	r.app("vps", App{Tenant: "a", Runtime: RuntimePM2, Target: "my-api"}, "j", Source{Kind: "folder", Name: "f", Path: "/srv/f"})
+	r.app("vps", App{Tenant: "b", Runtime: RuntimeSystemd, Target: "app.service"}, "j", Source{Kind: "folder", Name: "f", Path: "/srv/f"})
+	r.app("vps", App{Tenant: "c", Runtime: RuntimeHost}, "j", Source{Kind: "folder", Name: "f", Path: "/srv/f"})
 	r.wantState(r.pull("a", "j", TriggerSchedule), StateDone, "")
 	r.wantState(r.pull("b", "j", TriggerSchedule), StateDone, "")
 	r.wantState(r.pull("c", "j", TriggerSchedule), StateFailed, CodeNoRuntime)
@@ -512,7 +512,7 @@ adduser -D www; mkdir -p /opt/real /root/.pm2/pids; mv /usr/bin/node /opt/real/n
 	s.sh(`cp /tmp/www.pid /root/.pm2/pids/www-0.pid`)
 
 	r := s.rig(nil)
-	srcs := []Source{{"folder", "f", "/srv/f"}, {"sqlite", "db", "/srv/app.db"}}
+	srcs := []Source{{Kind: "folder", Name: "f", Path: "/srv/f"}, {Kind: "sqlite", Name: "db", Path: "/srv/app.db"}}
 	r.app("vps", App{Tenant: "mine", Runtime: RuntimeSystemd, Target: "mine.service"}, "j", srcs...)
 	r.app("vps", App{Tenant: "minenode", Runtime: RuntimeSystemd, Target: "mine.service", Node: "/usr/bin/node"}, "j", srcs...)
 	r.app("vps", App{Tenant: "unit", Runtime: RuntimeSystemd, Target: "www.service"}, "j", srcs...)
@@ -567,7 +567,7 @@ adduser -D www; mkdir -p /opt/real; mv /usr/bin/node /opt/real/node`)
 	// Where the client starts and looks from.
 	s.sh(`cp -r /home/www/app/node_modules /; chown -R www /node_modules`)
 	r := s.rig(nil)
-	src := Source{"sqlite", "db", "/srv/app.db"}
+	src := Source{Kind: "sqlite", Name: "db", Path: "/srv/app.db"}
 	r.app("", App{Tenant: "found", Runtime: RuntimeDocker, Target: s.Name}, "j", src)
 	r.app("", App{Tenant: "given", Runtime: RuntimeDocker, Target: s.Name, Node: "/usr/bin/node"}, "j", src)
 	for _, tenant := range []string{"found", "given"} {

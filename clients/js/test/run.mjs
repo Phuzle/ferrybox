@@ -1,7 +1,7 @@
 // Runs every unit test file (not the end-to-end test, which needs Go).
 import { run } from "./harness.mjs";
 
-const files = ["./vectors.test.mjs", "./unit.test.mjs", "./outbox.test.mjs", "./command.test.mjs", "./cjs.test.mjs"];
+const files = ["./vectors.test.mjs", "./unit.test.mjs", "./outbox.test.mjs", "./command.test.mjs", "./dumps.test.mjs", "./cjs.test.mjs"];
 let failed = 0;
 for (const f of files) {
   try {

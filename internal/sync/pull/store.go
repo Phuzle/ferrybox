@@ -61,11 +61,42 @@ type App struct {
 	Jobs    []Job  `json:"jobs"`
 }
 
-// Source is one thing a job backs up, as the client takes it.
+// Source is one thing a job backs up, as the client takes it (Source in
+// clients/js/src/sources.ts).
 type Source struct {
-	Kind string `json:"kind"` // folder, file or sqlite
+	Kind string `json:"kind"` // folder, file, sqlite or a database's (KindPostgres...)
 	Name string `json:"name"`
-	Path string `json:"path"`
+	// Path is where a folder, file or SQLite database is.
+	Path string `json:"path,omitempty"`
+
+	// The rest is for databases, dumped by their own tools. Container is one
+	// the tool runs in, for an app that is not in a container itself.
+	Database  string `json:"database,omitempty"`
+	Container string `json:"container,omitempty"`
+	Host      string `json:"host,omitempty"`
+	Port      int    `json:"port,omitempty"`
+	User      string `json:"user,omitempty"`
+	// PasswordEnv and URIEnv name variables where the tool runs, never
+	// their values.
+	PasswordEnv string `json:"passwordEnv,omitempty"`
+	URIEnv      string `json:"uriEnv,omitempty"`
+	Tool        string `json:"tool,omitempty"`
+	Oplog       bool   `json:"oplog,omitempty"`
+}
+
+// What names the source's data for the user.
+func (s Source) What() string {
+	if !isDatabase(s.Kind) {
+		return s.Path
+	}
+	w := s.Kind
+	if s.Database != "" {
+		w += ":" + s.Database
+	}
+	if s.Container != "" {
+		w += "@" + s.Container
+	}
+	return w
 }
 
 // Job is what one backup of an app holds.
@@ -101,7 +132,7 @@ const (
 	CodeUnreachable = "unreachable"  // no connection, or it was lost
 	CodeAuth        = "auth"         // the server refused the login
 	CodeHostKey     = "host_key"     // the server's key is new or has changed
-	CodeNoRuntime   = "no_runtime"   // no Node 20+ or bun there
+	CodeNoRuntime   = "no_runtime"   // the Node path that was set does not work
 	CodeNoContainer = "no_container" // docker, or the container, is missing
 	CodeSizeLimit   = "size_limit"   // more than the job's MaxBytes
 	CodeDiskFull    = "disk_full"    // this machine's disk is too full
@@ -332,7 +363,7 @@ func (s *pullStore) remove(ctx context.Context, what, q string, args ...any) err
 
 func checkSources(srcs []Source) error {
 	if len(srcs) == 0 {
-		return invalid("say what to back up: a folder, a file or a SQLite database")
+		return invalid("say what to back up: a folder, a file or a database")
 	}
 	if len(srcs) > maxSources {
 		return invalid("a job has at most %d sources", maxSources)
@@ -340,9 +371,9 @@ func checkSources(srcs []Source) error {
 	seen := map[string]bool{}
 	for _, src := range srcs {
 		switch src.Kind {
-		case "folder", "file", "sqlite":
+		case "folder", "file", "sqlite", KindPostgres, KindMySQL, KindMongoDB, KindRedis:
 		default:
-			return invalid("%q is not a kind of source: folder, file or sqlite", src.Kind)
+			return invalid("%q is not a kind of source: folder, file, sqlite, postgres, mysql, mongodb or redis", src.Kind)
 		}
 		if !protocol.ValidSourceName(src.Name) {
 			return invalid("%q is not a valid source name: 1 to 63 of a-z, 0-9, . _ and -, starting with a letter or digit", src.Name)
@@ -351,8 +382,32 @@ func checkSources(srcs []Source) error {
 			return invalid("two sources are named %s", src.Name)
 		}
 		seen[src.Name] = true
-		if err := checkPath(src.Path); err != nil {
+		var err error
+		if isDatabase(src.Kind) {
+			if err = checkDatabase(src); err == nil && src.Path != "" {
+				err = errors.New("a database has no path")
+			}
+			if err == nil && src.Container != "" {
+				err = sshm.ValidContainer(src.Container)
+			}
+			if err == nil {
+				err = protocol.ValidPath(src.Name + "/" + dumpFile(src))
+			}
+		} else if err = checkPath(src.Path); err == nil && src != (Source{Kind: src.Kind, Name: src.Name, Path: src.Path}) {
+			err = errors.New("database options are for databases")
+		}
+		if err != nil {
 			return invalid("source %s: %w", src.Name, err)
+		}
+	}
+	return nil
+}
+
+// checkJob checks sources against how their app runs.
+func checkJob(app App, srcs []Source) error {
+	for _, s := range srcs {
+		if s.Container != "" && app.Runtime == RuntimeDocker {
+			return invalid("source %s: app %s runs in container %s, and its databases are dumped there; make the database's container an app of its own", s.Name, app.Tenant, app.Target)
 		}
 	}
 	return nil
@@ -371,7 +426,11 @@ func (s *pullStore) SetJob(ctx context.Context, tenant string, j Job) error {
 	if j.MaxBytes < 1<<20 {
 		return invalid("the size limit is at least 1 MiB")
 	}
-	if _, err := s.App(ctx, tenant); err != nil {
+	app, err := s.App(ctx, tenant)
+	if err != nil {
+		return err
+	}
+	if err := checkJob(app, j.Sources); err != nil {
 		return err
 	}
 	src, err := json.Marshal(j.Sources)
@@ -438,8 +497,8 @@ func (s *pullStore) begin(ctx context.Context, r Run) (Run, error) {
 
 // end records how r ended and forgets the job's oldest runs.
 func (s *pullStore) end(ctx context.Context, r Run) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE sync_runs SET state = ?, ended_at = ?, tag = ?, files = ?, bytes = ?, stored = ?, drained = ?, warnings = ?, code = ?, error = ? WHERE id = ?`,
-		r.State, r.Ended, r.Tag, r.Files, r.Bytes, r.Stored, r.Drained, r.Warnings, r.Code, r.Error, r.ID)
+	_, err := s.db.ExecContext(ctx, `UPDATE sync_runs SET state = ?, mode = ?, ended_at = ?, tag = ?, files = ?, bytes = ?, stored = ?, drained = ?, warnings = ?, code = ?, error = ? WHERE id = ?`,
+		r.State, r.Mode, r.Ended, r.Tag, r.Files, r.Bytes, r.Stored, r.Drained, r.Warnings, r.Code, r.Error, r.ID)
 	if err != nil {
 		return err
 	}

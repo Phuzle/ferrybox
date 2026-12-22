@@ -28,6 +28,7 @@
   ],
   "scripts": {
     "build": "rm -rf dist && bun build src/index.ts --target=node --format=esm --outfile=dist/index.mjs && bun build src/index.ts --target=node --format=cjs --outfile=dist/index.cjs && bun build src/cli.ts --target=node --format=esm --outfile=dist/cli.mjs && tsc -p tsconfig.json --emitDeclarationOnly --outDir dist/types && bun run build:pull",
+    "gen:dumps": "node scripts/gen-dumps.mjs",
     "build:pull": "bun build src/pull.ts --target=node --format=cjs --minify --outfile=pull/client.cjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node test/run.mjs",

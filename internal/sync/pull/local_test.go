@@ -71,7 +71,7 @@ func TestPullFromThisMachine(t *testing.T) {
 	}
 
 	r.app("", App{Tenant: "shop", Runtime: RuntimeHost, Node: node}, "data",
-		Source{"folder", "files", data}, Source{"file", "conf", "~/one.conf"}, Source{"sqlite", "db", live})
+		Source{Kind: "folder", Name: "files", Path: data}, Source{Kind: "file", Name: "conf", Path: "~/one.conf"}, Source{Kind: "sqlite", Name: "db", Path: live})
 	run := r.pull("shop", "data", TriggerSchedule)
 	r.wantState(run, StateDone, "")
 	if run.Files != 4 || run.Stored == 0 || run.Warnings != 0 {
@@ -105,7 +105,7 @@ func TestPullFromThisMachine(t *testing.T) {
 	}
 
 	// Check stores nothing and says what is wrong.
-	if err := r.st.SetJob(r.ctx, "shop", Job{Job: "more", Sources: []Source{{"folder", "gone", "/nonexistent-ferrybox"}}}); err != nil {
+	if err := r.st.SetJob(r.ctx, "shop", Job{Job: "more", Sources: []Source{{Kind: "folder", Name: "gone", Path: "/nonexistent-ferrybox"}}}); err != nil {
 		t.Fatal(err)
 	}
 	res, err := r.Check(r.ctx, "shop")
@@ -154,7 +154,7 @@ func TestPullDrainsTheOutbox(t *testing.T) {
 	if err := r.addTenant(r.ctx, "other"); err != nil {
 		t.Fatal(err)
 	}
-	r.app("", App{Tenant: "shop", Runtime: RuntimeHost, Node: node}, "data", Source{"folder", "f", filepath.Join(h, "data")})
+	r.app("", App{Tenant: "shop", Runtime: RuntimeHost, Node: node}, "data", Source{Kind: "folder", Name: "f", Path: filepath.Join(h, "data")})
 	run := r.pull("shop", "data", TriggerManual)
 	r.wantState(run, StateDone, "")
 	if log := r.logOf(run.ID); !strings.Contains(log, "outbox saved") {
@@ -170,7 +170,7 @@ func TestPullDrainsTheOutbox(t *testing.T) {
 		t.Errorf("the other app's snapshot is not mentioned:\n%s", log)
 	}
 	// It is still there for its own app.
-	r.app("", App{Tenant: "other", Runtime: RuntimeHost, Node: node}, "data", Source{"folder", "f", filepath.Join(h, "data")})
+	r.app("", App{Tenant: "other", Runtime: RuntimeHost, Node: node}, "data", Source{Kind: "folder", Name: "f", Path: filepath.Join(h, "data")})
 	r.MaxLog = 2 // the first line, and the one that says no more are kept
 	run = r.pull("other", "data", TriggerManual)
 	if run.Drained != 1 {
@@ -195,7 +195,7 @@ func TestPullLimits(t *testing.T) {
 		big[i] = s[i%32]
 	}
 	write(t, filepath.Join(h, "data/big"), string(big))
-	src := Source{"folder", "f", filepath.Join(h, "data")}
+	src := Source{Kind: "folder", Name: "f", Path: filepath.Join(h, "data")}
 	r.app("", App{Tenant: "shop", Runtime: RuntimeHost, Node: node}, "data", src)
 	limit := func(n int64) {
 		if err := r.st.SetJob(r.ctx, "shop", Job{Job: "data", Sources: []Source{src}, MaxBytes: n}); err != nil {
@@ -231,7 +231,7 @@ func TestPullCancelAndOneAtATime(t *testing.T) {
 	h := home(t)
 	r := newRig(t, nil)
 	write(t, filepath.Join(h, "data/a"), "hello")
-	r.app("", App{Tenant: "shop", Runtime: RuntimeHost, Node: node}, "data", Source{"folder", "f", filepath.Join(h, "data")})
+	r.app("", App{Tenant: "shop", Runtime: RuntimeHost, Node: node}, "data", Source{Kind: "folder", Name: "f", Path: filepath.Join(h, "data")})
 	reached, unblock := r.block()
 	run := r.begin("shop", "data", TriggerManual)
 	waitFor(t, "an upload", reached)
@@ -288,8 +288,8 @@ func TestPullWithoutARuntime(t *testing.T) {
 	old := filepath.Join(h, "old-node")
 	write(t, old, "#!/bin/sh\nprintf FBXV18.19.0\n")
 	os.Chmod(old, 0o755)
-	r.app("", App{Tenant: "a", Runtime: RuntimeHost, Node: old}, "data", Source{"folder", "f", h})
-	r.app("", App{Tenant: "b", Runtime: RuntimeHost, Node: "/nonexistent/node"}, "data", Source{"folder", "f", h})
+	r.app("", App{Tenant: "a", Runtime: RuntimeHost, Node: old}, "data", Source{Kind: "folder", Name: "f", Path: h})
+	r.app("", App{Tenant: "b", Runtime: RuntimeHost, Node: "/nonexistent/node"}, "data", Source{Kind: "folder", Name: "f", Path: h})
 	run := r.pull("a", "data", TriggerManual)
 	r.wantState(run, StateFailed, CodeNoRuntime)
 	if !strings.Contains(run.Error, "18.19.0") {
@@ -346,7 +346,7 @@ func TestPingsKeepAQuietRunAlive(t *testing.T) {
 	h := home(t)
 	r := newRig(t, func(p *Puller) { p.Idle, p.Ping = 2*time.Second, 400*time.Millisecond })
 	write(t, filepath.Join(h, "data/a"), "hello")
-	r.app("", App{Tenant: "shop", Runtime: RuntimeHost, Node: node}, "data", Source{"folder", "f", filepath.Join(h, "data")})
+	r.app("", App{Tenant: "shop", Runtime: RuntimeHost, Node: node}, "data", Source{Kind: "folder", Name: "f", Path: filepath.Join(h, "data")})
 	reached, unblock := r.block()
 	run := r.begin("shop", "data", TriggerManual)
 	waitFor(t, "an upload", reached)

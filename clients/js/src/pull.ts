@@ -345,7 +345,7 @@ export async function run(cfg: PullConfig, input: Readable, output: Writable): P
 }
 
 async function look(s: Source): Promise<{ name: string; ok: boolean; detail: string }> {
-  if (!("path" in s)) return { name: s.name, ok: true, detail: s.kind };
+  if (!("path" in s)) return { name: s.name, ok: true, detail: `${s.kind} (tried at the first backup)` };
   try {
     const st = await fs.stat(s.path);
     if (s.kind === "folder") {

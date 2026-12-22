@@ -21,7 +21,7 @@ import (
 var syncCommands = []command{
 	{"connections", "the servers backups are pulled from", syncGroup("connections", &syncConnectionsCommands)},
 	{"apps", "the apps that are pulled, and how each runs on its server", syncGroup("apps", &syncAppsCommands)},
-	{"jobs", "what is backed up of an app: folders, files, SQLite databases", syncGroup("jobs", &syncJobsCommands)},
+	{"jobs", "what is backed up of an app: folders, files, databases", syncGroup("jobs", &syncJobsCommands)},
 	{"check", "log in and check that an app can be backed up; copies nothing", syncCheck},
 	{"run", "back up a job now, and follow it", syncRun},
 	{"runs", "list runs, read a run's log, cancel one", syncGroup("runs", &syncRunsCommands)},
@@ -297,7 +297,7 @@ func syncAppsList(args []string, stdout, stderr io.Writer) int {
 		for _, j := range a.Jobs {
 			var src []string
 			for _, s := range j.Sources {
-				src = append(src, s.Name+"="+s.Path)
+				src = append(src, s.Name+"="+s.What())
 			}
 			last := "-"
 			if j.LastRun != nil {
@@ -350,8 +350,26 @@ func syncJobsAdd(args []string, stdout, stderr io.Writer) int {
 			return nil
 		})
 	}
+	for _, k := range []struct{ kind, usage string }{
+		{pull.KindPostgres, "dump a PostgreSQL database with pg_dump: `name=database`; may be repeated"},
+		{pull.KindMySQL, "dump a MySQL or MariaDB database with its own tool: `name=database`; may be repeated"},
+		{pull.KindMongoDB, "dump MongoDB with mongodump: `name[=database]`, every database without one; may be repeated"},
+		{pull.KindRedis, "dump a Redis server with redis-cli: `name`; may be repeated"},
+	} {
+		fs.Func(k.kind, k.usage, func(v string) error {
+			name, db, _ := strings.Cut(v, "=")
+			srcs = append(srcs, pull.Source{Kind: k.kind, Name: name, Database: db})
+			return nil
+		})
+	}
+	var db pull.Source
+	fs.StringVar(&db.Container, "container", "", "databases: run the dump tool in this `container` (an app added with -docker always uses its own)")
+	fs.StringVar(&db.Host, "host", "", "databases: the server's `host`, as seen from where the tool runs")
+	fs.IntVar(&db.Port, "port", 0, "databases: the server's `port`")
+	fs.StringVar(&db.User, "user", "", "databases: the `user` to log in as (default: the one the container's variables name)")
+	fs.StringVar(&db.PasswordEnv, "password-env", "", "databases: the environment `variable` that holds the password where the tool runs; never the password")
 	maxSize := fs.String("max-size", "", "stop a run that stores more new data than this `size`, such as 200G (default 50G)")
-	pos, code, ok := syncArgs(fs, args, "<app>/<job> (-folder | -file | -sqlite) <name>=<path>... [-max-size <size>]", 1, 1, stderr)
+	pos, code, ok := syncArgs(fs, args, "<app>/<job> (-folder | -file | -sqlite) <name>=<path>... (-postgres | -mysql) <name>=<database>... -mongodb <name>... -redis <name>... [-max-size <size>]", 1, 1, stderr)
 	if !ok {
 		return code
 	}
@@ -364,7 +382,15 @@ func syncJobsAdd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: %v\n", fs.Name(), err)
 		return exitUsage
 	}
-	if len(srcs) == 0 {
+	databases := false
+	for i, s := range srcs {
+		if s.Path == "" {
+			databases = true
+			s.Container, s.Host, s.Port, s.User, s.PasswordEnv = db.Container, db.Host, db.Port, db.User, db.PasswordEnv
+			srcs[i] = s
+		}
+	}
+	if len(srcs) == 0 || !databases && db != (pull.Source{}) {
 		fs.Usage()
 		return exitUsage
 	}
@@ -419,7 +445,9 @@ func syncCheck(args []string, stdout, stderr io.Writer) int {
 		}
 		return code
 	}
-	if res.Runtime != "" {
+	if res.Mode == "stream" {
+		fmt.Fprintf(stdout, "ok    login\nnote  %s\n", res.Runtime)
+	} else if res.Runtime != "" {
 		fmt.Fprintf(stdout, "ok    login and client (%s)\n", res.Runtime)
 	}
 	for _, s := range res.Sources {
@@ -532,6 +560,9 @@ func syncRunsList(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintln(tw, "ID\tAPP/JOB\tSTARTED\tSTATE\tFILES\tNEW DATA\tRESULT")
 	for _, r := range resp.Runs {
 		result := r.Tag
+		if r.Mode == "stream" && result != "" {
+			result += " (sent in full)"
+		}
 		if r.Error != "" {
 			result = r.Error
 		}
