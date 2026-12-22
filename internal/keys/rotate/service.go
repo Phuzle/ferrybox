@@ -792,7 +792,7 @@ func (s *Service) Activity() []activity.Item {
 		s.mu.Lock()
 		ended, recent := s.last[rot.ID]
 		s.mu.Unlock()
-		if !rot.Running && !recent {
+		if !rot.Running && (!recent || s.Now().Sub(ended) > time.Hour) {
 			continue
 		}
 		it := activity.Item{ID: activity.KindKeyRotation + ":" + rot.ID, Kind: activity.KindKeyRotation, Ref: rot.ID,
