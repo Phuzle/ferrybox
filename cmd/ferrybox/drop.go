@@ -66,27 +66,15 @@ func runDrop(args []string, stdout, stderr io.Writer) int {
 			return fail(err)
 		}
 	}
-	mkdir, err := d.MkdirArgs()
+	err = d.Copy(func(name string, args []string) error { return dropRun(name, args, stdout, stderr) })
 	if err != nil {
-		return fail(err)
-	}
-	scpArgs, err := d.SCPArgs()
-	if err != nil {
-		return fail(err)
-	}
-	if err := dropRun("ssh", mkdir, stdout, stderr); err != nil {
-		return fail(fmt.Errorf("making %s: %w", d.Where(), err))
-	}
-	if err := dropRun("scp", scpArgs, stdout, stderr); err != nil {
-		if *notify {
-			dropNotifier.Alert(ctx, "ferrybox: drop failed", fmt.Sprintf("Copying to %s failed: %v", d.Where(), err))
+		var ce *sshm.DropCopyError
+		if *notify && errors.As(err, &ce) {
+			dropNotifier.Alert(ctx, "ferrybox: drop failed", fmt.Sprintf("Copying to %s failed: %v", ce.Where, ce.Err))
 		}
-		return fail(fmt.Errorf("copying to %s: %w", d.Where(), err))
+		return fail(err)
 	}
-	what := fmt.Sprintf("%d files", len(d.Files))
-	if len(d.Files) == 1 {
-		what = "1 file"
-	}
+	what := d.What()
 	fmt.Fprintf(stdout, "Dropped %s on %s\n", what, d.Where())
 	if *notify {
 		if err := dropNotifier.Alert(ctx, "ferrybox: dropped on "+d.Host, fmt.Sprintf("%s copied to %s", what, d.Where())); err != nil {

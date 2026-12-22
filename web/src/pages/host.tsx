@@ -2,6 +2,7 @@ import * as React from "react"
 import { ArrowLeftIcon, CheckIcon, CopyIcon, PencilIcon, PlugZapIcon, TerminalIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
 import { toast } from "sonner"
 
+import { HostDrop } from "@/components/host-drop"
 import { HealthDot, healthLabel } from "@/components/health-dot"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -228,6 +229,8 @@ export function HostPage({ name }: { name: string }) {
           <span className="block text-xs text-muted-foreground">Opens your terminal app (Settings), with the host's container and login commands.</span>
         </Field>
       </Section>
+
+      <HostDrop key={h.name} host={h.name} />
 
       <Section title="Key">
         <Field label="Logs in with">

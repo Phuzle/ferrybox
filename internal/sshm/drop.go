@@ -137,6 +137,46 @@ func (d Drop) SCPArgs() ([]string, error) {
 // Where is the drop's destination as shown to the user: host:folder.
 func (d Drop) Where() string { return d.Host + ":" + d.folder() }
 
+// What is what a drop of n files holds, in words: "1 file", "3 files".
+func (d Drop) What() string {
+	if len(d.Files) == 1 {
+		return "1 file"
+	}
+	return fmt.Sprintf("%d files", len(d.Files))
+}
+
+// DropCopyError is a failure of the copy itself (Copy), once the folder is
+// there.
+type DropCopyError struct {
+	Where string
+	Err   error
+}
+
+func (e *DropCopyError) Error() string { return "copying to " + e.Where + ": " + e.Err.Error() }
+func (e *DropCopyError) Unwrap() error { return e.Err }
+
+// Copy makes the folder on the host and copies the files there with the
+// system scp: the CLI's drop of files on this machine. run runs ssh, then
+// scp, in the user's terminal. The dashboard's drops, which have no
+// terminal, go through dropSend.
+func (d Drop) Copy(run func(name string, args []string) error) error {
+	mkdir, err := d.MkdirArgs()
+	if err != nil {
+		return err
+	}
+	scp, err := d.SCPArgs()
+	if err != nil {
+		return err
+	}
+	if err := run("ssh", mkdir); err != nil {
+		return fmt.Errorf("making %s: %w", d.Where(), err)
+	}
+	if err := run("scp", scp); err != nil {
+		return &DropCopyError{Where: d.Where(), Err: err}
+	}
+	return nil
+}
+
 // DropDomain is the migration domain of per-host drop folders.
 const DropDomain = "sshm_drop"
 

@@ -75,6 +75,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		_, ok := c.Profile(profile)
 		return ok
 	}
+	drops := &sshm.Drops{Watcher: sshConfig, Askpass: askpass}
 	keysSvc := &keysapi.Service{Askpass: askpass}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -88,7 +89,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	})
 	// What runs in the background (GET /v1/activity), each part from its
 	// own state.
-	activitySources := []activity.Source{awsConfig, forwards, health, awsSessions, updater, syncSvc, pulls}
+	activitySources := []activity.Source{awsConfig, forwards, health, drops, awsSessions, updater, syncSvc, pulls}
 	// What a restart into a new version waits for (selfupdate.Busy): the
 	// finite jobs in Activity (sign-ins, login and profile checks, backup
 	// pulls, restores and verifies; not forwards and tunnels, which the new daemon starts again), key jobs
@@ -103,6 +104,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	opts.Services = append(opts.Services, keysSvc)
 	opts.Services = append(opts.Services, &sshm.HostEditor{})
 	opts.Services = append(opts.Services, pulls) // after sync and askpass, which it uses
+	opts.Services = append(opts.Services, drops)
 	opts.Services = append(opts.Services, updater)
 	opts.Services = append(opts.Services, &activity.Registry{Sources: activitySources})
 	opts.Services = withNotifications(opts.Services)
