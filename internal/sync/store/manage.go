@@ -18,6 +18,16 @@ import (
 // deleted. No tenant name starts with a dot.
 const removedPrefix = ".removed-"
 
+// orphanPrefix starts the name of a folder AddTenant moved aside: files
+// with no row that no removal left. Nothing deletes these.
+const orphanPrefix = ".orphan-"
+
+// removingMarker is a file in a tenant's folder that says its removal has
+// begun. Only with it is a folder without a row deleted: without it, the
+// row may be missing because the database was lost or is an older copy,
+// and the folder is then the only thing left of the backups.
+const removingMarker = ".removing"
+
 func (s *Store) tenantExists(ctx context.Context, tenant string) (bool, error) {
 	var one int
 	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM sync_tenants WHERE name = ?`, tenant).Scan(&one)
@@ -131,8 +141,10 @@ func (s *Store) RemoveTenant(ctx context.Context, name, created string) error {
 	return nil
 }
 
-// dropTenant deletes the tenant's rows, then moves its folder out of the
-// way and returns where it is now ("" when it has none).
+// dropTenant marks the tenant's folder as being removed, deletes its rows,
+// then moves the folder out of the way and returns where it is now ("" when
+// it has none). A sweep finishes it after a crash at any point once the
+// rows are gone; before that, the tenant stays.
 func (s *Store) dropTenant(ctx context.Context, name, created string) (string, error) {
 	if !protocol.ValidName(name) {
 		return "", fmt.Errorf("%s: %w", name, ErrTenantUnknown)
@@ -140,7 +152,17 @@ func (s *Store) dropTenant(ctx context.Context, name, created string) (string, e
 	tl := s.tenantLock(name)
 	tl.Lock()
 	defer tl.Unlock()
-	err := s.durableTx(ctx, func(tx *sql.Tx) error {
+	var one int
+	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM sync_tenants WHERE name = ? AND created_at = ?`, name, created).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("%s: %w", name, ErrTenantUnknown)
+	} else if err != nil {
+		return "", err
+	}
+	if err := s.mark(name); err != nil {
+		return "", fmt.Errorf("could not begin to remove %s: %w", name, err)
+	}
+	err = s.durableTx(ctx, func(tx *sql.Tx) error {
 		// Jobs, snapshots and blobs go with it (ON DELETE CASCADE).
 		res, err := tx.ExecContext(ctx, `DELETE FROM sync_tenants WHERE name = ? AND created_at = ?`, name, created)
 		if err != nil {
@@ -152,9 +174,12 @@ func (s *Store) dropTenant(ctx context.Context, name, created string) (string, e
 		return nil
 	})
 	if err != nil {
+		if err := s.unmark(name); err != nil {
+			s.log.Warn("sync: could not take back the mark of a removal that failed", "tenant", name, "err", err)
+		}
 		return "", err
 	}
-	gone, err := s.moveAway(name)
+	gone, err := s.moveAway(name, removedPrefix)
 	if err != nil {
 		// The next sweep, or a new tenant with this name, tries again.
 		s.log.Warn("sync: could not move a removed tenant's files away", "tenant", name, "err", err)
@@ -162,28 +187,65 @@ func (s *Store) dropTenant(ctx context.Context, name, created string) (string, e
 	return gone, nil
 }
 
-// moveAway renames the tenant's folder out of the way and returns where it
-// is now, "" when it has none. The tenant has no row, and its lock is held.
-func (s *Store) moveAway(name string) (string, error) {
+// mark writes the tenant's removingMarker, on disk when it returns. A
+// tenant without a folder needs none. Called with the tenant's lock held,
+// as are unmark, marked and moveAway.
+func (s *Store) mark(name string) error {
+	dir := s.tenantDir(name)
+	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	return writeFileAtomic(dir, removingMarker, []byte("ferrybox is deleting this folder\n"))
+}
+
+func (s *Store) unmark(name string) error {
+	dir := s.tenantDir(name)
+	if err := os.Remove(filepath.Join(dir, removingMarker)); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	return syncDir(dir)
+}
+
+func (s *Store) marked(name string) (bool, error) {
+	_, err := os.Lstat(filepath.Join(s.tenantDir(name), removingMarker))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// moveAway moves the tenant's folder into a new one next to it whose name
+// starts with prefix, and returns that one, "" when the tenant has no
+// folder. The move is on disk when it returns, so a tenant made after it
+// never finds the old files.
+func (s *Store) moveAway(name, prefix string) (string, error) {
 	dir := s.tenantDir(name)
 	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
 		return "", nil
 	} else if err != nil {
 		return "", err
 	}
-	gone, err := os.MkdirTemp(filepath.Dir(dir), removedPrefix+name+"-")
+	to, err := os.MkdirTemp(filepath.Dir(dir), prefix+name+"-")
 	if err != nil {
 		return "", err
 	}
-	if err := os.Rename(dir, filepath.Join(gone, name)); err != nil {
-		os.Remove(gone)
+	if err := os.Rename(dir, filepath.Join(to, name)); err != nil {
+		os.Remove(to)
 		return "", err
 	}
-	return gone, nil
+	if err := syncDir(to); err != nil {
+		return "", err
+	}
+	return to, syncDir(filepath.Dir(dir))
 }
 
-// clearTenantDir moves away a folder called name that belongs to no tenant:
-// a crash, or a rename that failed, left it when its tenant was removed.
+// clearTenantDir makes room for a new tenant called name when a folder
+// without a row has that name. What a removal left is moved away and
+// returned, to delete; anything else is kept, moved aside.
 func (s *Store) clearTenantDir(ctx context.Context, name string) (gone string, err error) {
 	tl := s.tenantLock(name)
 	tl.Lock()
@@ -191,11 +253,19 @@ func (s *Store) clearTenantDir(ctx context.Context, name string) (gone string, e
 	if ok, err := s.tenantExists(ctx, name); ok || err != nil {
 		return "", err
 	}
-	if gone, err = s.moveAway(name); err != nil {
-		return "", fmt.Errorf("the files of a removed tenant called %s are in the way: %w", name, err)
+	marked, err := s.marked(name)
+	if err == nil && marked {
+		gone, err = s.moveAway(name, removedPrefix)
+	} else if err == nil {
+		var kept string
+		kept, err = s.moveAway(name, orphanPrefix)
+		if kept != "" {
+			s.log.Warn("sync: a new tenant's name had files of a tenant the database does not know: moved aside, not deleted",
+				"tenant", name, "path", kept)
+		}
 	}
-	if gone != "" {
-		s.log.Info("sync: found the files of a removed tenant", "tenant", name)
+	if err != nil {
+		return "", fmt.Errorf("files of an earlier tenant called %s are in the way: %w", name, err)
 	}
 	return gone, nil
 }
@@ -209,7 +279,7 @@ func (s *Store) deleteRemoved(gone string) {
 }
 
 // finishRemovals deletes what is left of removed tenants: folders already
-// moved away, and folders named like a tenant that have no row.
+// moved away, and marked ones that have no row.
 func (s *Store) finishRemovals(ctx context.Context) {
 	dir := filepath.Join(s.dir, "tenants")
 	ents, _ := os.ReadDir(dir)
@@ -219,15 +289,41 @@ func (s *Store) finishRemovals(ctx context.Context) {
 		case strings.HasPrefix(e.Name(), removedPrefix):
 			s.deleteRemoved(filepath.Join(dir, e.Name()))
 		case protocol.ValidName(e.Name()):
-			gone, err := s.clearTenantDir(ctx, e.Name())
+			gone, err := s.finishRemoval(ctx, e.Name())
 			if err != nil {
-				s.log.Warn("sync: could not clear a removed tenant's files", "tenant", e.Name(), "err", err)
+				s.log.Warn("sync: could not check a tenant's folder", "tenant", e.Name(), "err", err)
 			}
 			if gone != "" {
 				s.deleteRemoved(gone)
 			}
 		}
 	}
+}
+
+// finishRemoval looks at one tenant folder: marked and without a row, it is
+// moved away and returned, to delete. A mark next to a row is of a removal
+// that did not happen, and goes. A folder with neither stays.
+func (s *Store) finishRemoval(ctx context.Context, name string) (gone string, err error) {
+	tl := s.tenantLock(name)
+	tl.Lock()
+	defer tl.Unlock()
+	exists, err := s.tenantExists(ctx, name)
+	if err != nil {
+		return "", err
+	}
+	marked, err := s.marked(name)
+	switch {
+	case err != nil:
+		return "", err
+	case exists:
+		return "", s.unmark(name)
+	case marked:
+		return s.moveAway(name, removedPrefix)
+	}
+	if _, err := os.Lstat(s.tenantDir(name)); err == nil {
+		s.log.Warn("sync: a folder of backups belongs to no tenant in the database: kept", "tenant", name, "path", s.tenantDir(name))
+	}
+	return "", nil
 }
 
 // RecheckBlob reads one blob again and marks it bad if it is damaged, as a

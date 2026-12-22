@@ -5,12 +5,15 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/Phuzle/ferrybox/internal/db"
 	"github.com/Phuzle/ferrybox/internal/sync/protocol"
 )
 
@@ -139,13 +142,18 @@ func TestRemoveTenant(t *testing.T) {
 	}
 }
 
-// leftover makes a tenant folder with a blob in it and no row, as a crash
-// between the two steps of RemoveTenant leaves it.
-func (f *fixture) leftover(t *testing.T, name string) (file string) {
+// leftover makes a tenant with a blob, then deletes its row, as a crash
+// half way through RemoveTenant does (marked) or a lost database (not).
+func (f *fixture) leftover(t *testing.T, name string, marked bool) (file string) {
 	t.Helper()
 	f.tenant(t, name)
 	dg := f.put(t, name, []byte("left by "+name))
 	file = f.s.blobPath(name, dg)
+	if marked {
+		if err := f.s.mark(name); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if _, err := f.db.Exec(`DELETE FROM sync_tenants WHERE name = ?`, name); err != nil {
 		t.Fatal(err)
 	}
@@ -168,11 +176,12 @@ func (f *fixture) tenantFolders(t *testing.T) []string {
 	return names
 }
 
-// A sweep deletes a tenant folder that has no row, and only that.
-func TestSweepRemovesLeftoverTenants(t *testing.T) {
+// After a crash between the row delete and the rename, a sweep deletes the
+// folder, and only that one.
+func TestSweepFinishesRemoval(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
-	f.leftover(t, "gone")
+	f.leftover(t, "gone", true)
 	f.tenant(t, "other")
 	keep := f.put(t, "other", []byte("other's"))
 	// Not a name a tenant can have: not ours to delete.
@@ -190,10 +199,82 @@ func TestSweepRemovesLeftoverTenants(t *testing.T) {
 	}
 }
 
-// When the database cannot say whether a tenant exists, its folder stays.
+// After a crash between the marker and the row delete the tenant is still
+// there: a sweep takes the marker away, and it can be removed again.
+func TestSweepRemovesStaleMarker(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	f.tenant(t, "acme")
+	keep := f.put(t, "acme", []byte("one"))
+	if err := f.s.mark("acme"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if on, err := f.s.marked("acme"); on || err != nil {
+		t.Errorf("still marked: %v %v", on, err)
+	}
+	if b, err := f.s.ReadBlob(ctx, "acme", keep); err != nil || string(b) != "one" {
+		t.Errorf("its blob: %q %v", b, err)
+	}
+	acme, err := f.s.Tenant(ctx, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.RemoveTenant(ctx, "acme", acme.Created); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.tenantFolders(t); len(got) != 0 {
+		t.Errorf("folders after the remove: %v", got)
+	}
+}
+
+// With a new, empty database next to the files, sweeps delete no backup:
+// they warn, and the old database finds everything again.
+func TestSweepKeepsBackupsOfLostDatabase(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	f.tenant(t, "acme")
+	m, n := f.push(t, "acme", map[string][]byte{"a": []byte("one")})
+	if _, _, err := f.s.Commit(ctx, "acme", "app", "t1", m, n); err != nil {
+		t.Fatal(err)
+	}
+
+	r := db.NewRegistry()
+	RegisterMigrations(r)
+	empty, err := db.OpenFile(ctx, filepath.Join(t.TempDir(), "ferrybox.db"), r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer empty.Close()
+	var log bytes.Buffer
+	s, err := Open(Options{Dir: f.dir, DB: empty, Secrets: f.sec, Now: f.now, Log: slog.New(slog.NewTextHandler(&log, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		f.advance(Lease + time.Hour)
+		if _, err := s.Sweep(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !strings.Contains(log.String(), "level=WARN") || !strings.Contains(log.String(), "tenant=acme") {
+		t.Errorf("no warning: %s", log.String())
+	}
+	if _, err := os.Stat(filepath.Join(f.s.jobDir("acme", "app"), "snapshots", "t1.json")); err != nil {
+		t.Error(err)
+	}
+	if b, err := f.s.ReadBlob(ctx, "acme", protocol.Digest([]byte("one"))); err != nil || string(b) != "one" {
+		t.Errorf("the backup's blob: %q %v", b, err)
+	}
+}
+
+// When the database cannot say whether a tenant exists, its folder stays,
+// marked or not.
 func TestSweepKeepsFoldersWithoutDatabase(t *testing.T) {
 	f := newFixture(t)
-	file := f.leftover(t, "gone")
+	file := f.leftover(t, "gone", true)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	f.s.finishRemovals(ctx)
@@ -202,10 +283,10 @@ func TestSweepKeepsFoldersWithoutDatabase(t *testing.T) {
 	}
 }
 
-// A new tenant never takes over the folder of a removed one.
-func TestAddTenantClearsLeftover(t *testing.T) {
+// A new tenant over what a removal left deletes it.
+func TestAddTenantClearsRemoved(t *testing.T) {
 	f := newFixture(t)
-	f.leftover(t, "acme")
+	f.leftover(t, "acme", true)
 	f.tenant(t, "acme")
 	if got := f.tenantFolders(t); len(got) != 0 {
 		t.Errorf("folders of a tenant that never pushed: %v", got)
@@ -217,6 +298,88 @@ func TestAddTenantClearsLeftover(t *testing.T) {
 	}
 	if b, err := f.s.ReadBlob(context.Background(), "acme", keep); err != nil || string(b) != "new" {
 		t.Errorf("its blob: %q %v", b, err)
+	}
+}
+
+// A new tenant over a folder no removal left starts empty, and the old
+// files are kept aside, also by later sweeps.
+func TestAddTenantKeepsOrphan(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	old := f.leftover(t, "acme", false)
+	want, err := os.ReadFile(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.tenant(t, "acme")
+	if _, err := os.Stat(f.s.tenantDir("acme")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the new tenant has the old folder: %v", err)
+	}
+	f.put(t, "acme", []byte("new"))
+	if _, err := f.s.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := f.tenantFolders(t)
+	if len(got) != 2 || !strings.HasPrefix(got[0], orphanPrefix+"acme-") || got[1] != "acme" {
+		t.Fatalf("folders: %v", got)
+	}
+	rel, err := filepath.Rel(f.s.tenantDir("acme"), old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(f.dir, "tenants", got[0], "acme", rel)); err != nil || !bytes.Equal(b, want) {
+		t.Errorf("the old file: %q %v", b, err)
+	}
+}
+
+// A removal whose row delete fails takes its marker away again.
+func TestRemoveTenantDeleteFails(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	f.tenant(t, "acme")
+	keep := f.put(t, "acme", []byte("one"))
+	acme, err := f.s.Tenant(ctx, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec(`CREATE TRIGGER no_delete BEFORE DELETE ON sync_tenants BEGIN SELECT RAISE(ABORT, 'refused'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.RemoveTenant(ctx, "acme", acme.Created); err == nil {
+		t.Fatal("removed")
+	}
+	if on, err := f.s.marked("acme"); on || err != nil {
+		t.Errorf("still marked: %v %v", on, err)
+	}
+	if b, err := f.s.ReadBlob(ctx, "acme", keep); err != nil || string(b) != "one" {
+		t.Errorf("its blob: %q %v", b, err)
+	}
+}
+
+// The marker comes before the row delete: when it cannot be written, the
+// tenant stays.
+func TestRemoveTenantMarkerFails(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root can write anywhere")
+	}
+	f := newFixture(t)
+	ctx := context.Background()
+	f.tenant(t, "acme")
+	f.put(t, "acme", []byte("one"))
+	acme, err := f.s.Tenant(ctx, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := f.s.tenantDir("acme")
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	if err := f.s.RemoveTenant(ctx, "acme", acme.Created); err == nil || errors.Is(err, ErrTenantUnknown) {
+		t.Errorf("remove: %v", err)
+	}
+	if _, err := f.s.Tenant(ctx, "acme"); err != nil {
+		t.Errorf("the tenant went without a marker: %v", err)
 	}
 }
 

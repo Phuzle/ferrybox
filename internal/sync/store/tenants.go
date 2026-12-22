@@ -59,8 +59,9 @@ func hashToken(token string) []byte {
 }
 
 // AddTenant creates a tenant and returns its first token. The token is not
-// stored, only its SHA-256: show it to the user once. Files that a removed
-// tenant of that name left behind are deleted, never taken over.
+// stored, only its SHA-256: show it to the user once. Files that an earlier
+// tenant of that name left are never taken over: they are deleted if it was
+// being removed, else moved aside (orphanPrefix).
 func (s *Store) AddTenant(ctx context.Context, name string) (token string, err error) {
 	if !protocol.ValidName(name) {
 		return "", fmt.Errorf("%q is not a valid tenant name: 1 to 63 of a-z, 0-9 and -, starting with a letter or digit", name)
