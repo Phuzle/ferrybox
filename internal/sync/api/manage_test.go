@@ -753,7 +753,7 @@ func TestRestoreRoute(t *testing.T) {
 	var acts activity.Response
 	d.want(200, "GET", "/v1/activity", "", &acts)
 	if len(acts.Items) != 3 || acts.Items[0].State != activity.Failed || acts.Items[0].Kind != activity.KindSyncRestore ||
-		acts.Items[0].Title != "Restore acme/app@t1" {
+		acts.Items[0].Title != "Restore acme/app@t1" || acts.Items[0].Link != "/sync/tasks/"+started.Task.ID {
 		t.Errorf("activity: %+v", acts)
 	}
 }
@@ -823,6 +823,17 @@ func TestTasks(t *testing.T) {
 	}
 	if _, err := d.svc.StartBlockedTask(api.TaskRestore, "acme", "app", "t0"); err == nil {
 		t.Error("no limit on tasks")
+	}
+	// Each has an activity item that opens its page (a link notify knows).
+	var acts activity.Response
+	d.want(200, "GET", "/v1/activity", "", &acts)
+	if len(acts.Items) != api.MaxTasks {
+		t.Errorf("activity: %+v", acts)
+	}
+	for _, it := range acts.Items {
+		if it.Link != "/sync/tasks/"+it.Ref || notify.Page(notify.Event{Link: it.Link}) != it.Link {
+			t.Errorf("activity link of %s: %q", it.ID, it.Link)
+		}
 	}
 	id := url.PathEscape("sync-verify:" + first.ID)
 	d.want(409, "POST", "/v1/activity/"+id+"/retry", "", nil)

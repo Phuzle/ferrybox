@@ -5,7 +5,7 @@ import { describe, expect, test } from "bun:test"
 
 import { createRunAction, type Toaster } from "@/lib/actions"
 import type { NotificationKind } from "@/lib/api"
-import { rankCommands, registerCommandProvider, providedCommands, scoreText, type CommandItem } from "@/lib/commands"
+import { commandBoxHeld, holdCommandBox, onCommandBoxHold, rankCommands, registerCommandProvider, providedCommands, scoreText, type CommandItem } from "@/lib/commands"
 import { detailHref, detailPrefixes, hostHref, linkPages, notificationPage, profileHref, ssoHref, tunnelHref } from "@/lib/links"
 import pagesTable from "../../internal/notify/testdata/pages.json"
 import { routeFor } from "@/lib/nav"
@@ -220,4 +220,20 @@ describe("links", () => {
     )
     expect(tunnelHref({ host: "dev" })).toBe("/aws/databases?profile=dev")
   })
+})
+
+test("the command box is held closed until every hold is released", () => {
+  let changes = 0
+  const off = onCommandBoxHold(() => changes++)
+  const a = holdCommandBox()
+  const b = holdCommandBox()
+  a()
+  a()
+  expect(commandBoxHeld()).toBe(true)
+  b()
+  expect(commandBoxHeld()).toBe(false)
+  expect(changes).toBe(4)
+  off()
+  holdCommandBox()()
+  expect(changes).toBe(4)
 })
