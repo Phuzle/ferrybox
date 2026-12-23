@@ -1,7 +1,8 @@
 import * as React from "react"
-import { ArrowLeftIcon, CheckIcon, ChevronLeftIcon, ChevronRightIcon, CopyIcon, DownloadIcon, type LucideIcon } from "lucide-react"
+import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, CopyIcon, DownloadIcon } from "lucide-react"
 import { toast } from "sonner"
 
+import { Nothing, PageHeader } from "@/components/page"
 import { State } from "@/components/state"
 import {
   AlertDialog,
@@ -14,7 +15,6 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Progress } from "@/components/ui/progress"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -45,6 +45,8 @@ import { visibleText } from "@/lib/untrusted"
 import { useQuery } from "@/lib/use-query"
 
 // ---- small parts
+
+export const syncTone = (h: SyncHealth): Tone => (h === "damaged" ? "bad" : h === "late" ? "warn" : h === "ok" ? "ok" : "idle")
 
 export function SyncHealthBadge({ health, damaged }: { health: SyncHealth; damaged?: number }) {
   if (health === "damaged") return <State tone="bad">{damaged ? `${damaged} damaged` : "Damaged"}</State>
@@ -83,25 +85,17 @@ export function When({ at }: { at: string }) {
   )
 }
 
-export function NotHere({ icon: Icon, title, children, back, href }: { icon: LucideIcon; title: string; children: React.ReactNode; back: string; href: string }) {
+export function NotHere({ title, children, back, href }: { title: string; children: React.ReactNode; back: string; href: string }) {
   return (
-    <Empty className="flex-1">
-      <EmptyHeader>
-        <EmptyMedia variant="icon">
-          <Icon />
-        </EmptyMedia>
-        <EmptyTitle>{title}</EmptyTitle>
-        <EmptyDescription>{children}</EmptyDescription>
-      </EmptyHeader>
-      <EmptyContent>
-        <Button variant="outline" asChild>
-          <Link href={href}>
-            <ArrowLeftIcon data-icon="inline-start" />
-            {back}
-          </Link>
-        </Button>
-      </EmptyContent>
-    </Empty>
+    <>
+      <PageHeader title={title} />
+      <Nothing>
+        {children}{" "}
+        <Link href={href} className="text-foreground underline underline-offset-4">
+          {back}
+        </Link>
+      </Nothing>
+    </>
   )
 }
 
@@ -327,51 +321,49 @@ export function TaskProgress({ task }: { task: SyncTask }) {
 
 export function TaskTable({ tasks }: { tasks: SyncTask[] }) {
   return (
-    <div className="min-w-0">
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>What</TableHead>
-            <TableHead>State</TableHead>
-            <TableHead>Progress</TableHead>
-            <TableHead className="hidden md:table-cell">Snapshot</TableHead>
-            <TableHead className="hidden sm:table-cell">Started</TableHead>
+    <Table aria-label="Restores and checks">
+      <TableHeader>
+        <TableRow>
+          <TableHead>State</TableHead>
+          <TableHead>What</TableHead>
+          <TableHead>Progress</TableHead>
+          <TableHead className="hidden md:table-cell">Snapshot</TableHead>
+          <TableHead className="hidden sm:table-cell">Started</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {tasks.map((t) => (
+          <TableRow key={t.id} {...rowLink(taskPath(t.id))}>
+            <TableCell>
+              <TaskStateBadge state={t.state} />
+            </TableCell>
+            <TableCell className="font-medium">
+              <Link href={taskPath(t.id)} className="hover:underline">
+                {taskTitle(t)}
+              </Link>
+              {t.to && (
+                <span className="block max-w-72 truncate font-mono text-xs font-normal text-muted-foreground" title={visibleText(t.to)}>
+                  {visibleText(t.to)}
+                </span>
+              )}
+            </TableCell>
+            <TableCell className="text-muted-foreground">
+              {t.state === "running" ? (
+                <TaskProgress task={t} />
+              ) : t.problemCount > 0 ? (
+                `${t.problemCount} ${t.problemCount === 1 ? "problem" : "problems"}`
+              ) : (
+                formatBytes(t.doneBytes)
+              )}
+            </TableCell>
+            <TableCell className="hidden font-mono text-xs md:table-cell">{t.tag}</TableCell>
+            <TableCell className="hidden text-muted-foreground sm:table-cell">
+              <When at={t.started} />
+            </TableCell>
           </TableRow>
-        </TableHeader>
-        <TableBody>
-          {tasks.map((t) => (
-            <TableRow key={t.id} {...rowLink(taskPath(t.id))}>
-              <TableCell className="font-medium">
-                <Link href={taskPath(t.id)} className="hover:underline">
-                  {taskTitle(t)}
-                </Link>
-                {t.to && (
-                  <span className="block max-w-72 truncate font-mono text-xs font-normal text-muted-foreground" title={visibleText(t.to)}>
-                    {visibleText(t.to)}
-                  </span>
-                )}
-              </TableCell>
-              <TableCell>
-                <TaskStateBadge state={t.state} />
-              </TableCell>
-              <TableCell className="text-muted-foreground">
-                {t.state === "running" ? (
-                  <TaskProgress task={t} />
-                ) : t.problemCount > 0 ? (
-                  `${t.problemCount} ${t.problemCount === 1 ? "problem" : "problems"}`
-                ) : (
-                  formatBytes(t.doneBytes)
-                )}
-              </TableCell>
-              <TableCell className="hidden font-mono text-xs md:table-cell">{t.tag}</TableCell>
-              <TableCell className="hidden text-muted-foreground sm:table-cell">
-                <When at={t.started} />
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </div>
+        ))}
+      </TableBody>
+    </Table>
   )
 }
 

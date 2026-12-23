@@ -1,16 +1,17 @@
 import * as React from "react"
-import { BoxesIcon, PlusIcon } from "lucide-react"
+import { PlusIcon } from "lucide-react"
 
-import { Failed, PageHeader } from "@/components/page"
-import { SyncHealthBadge, When } from "@/components/sync-bits"
+import { Failed, Nothing, PageHeader, Reading, ShowRest } from "@/components/page"
+import { State } from "@/components/state"
+import { When } from "@/components/sync-bits"
 import { AddAppDialog } from "@/components/sync-dialogs"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
-import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { backupApps, backupJobs } from "@/lib/overview"
+import { pullKeys, type PullApp, type Schedule } from "@/lib/pulls"
 import { Link, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
 import { appPath, formatBytes, syncKeys, type SyncApps } from "@/lib/sync"
+import { folded } from "@/lib/tone"
 import { useQuery } from "@/lib/use-query"
 
 // SyncAppsPage lists the apps that send backups (/sync/apps); a row opens
@@ -36,62 +37,54 @@ export function SyncAppsPage() {
       Add app
     </Button>
   )
-  const list = apps.data?.tenants ?? []
+  // An app shows the state of its worst job; apps with trouble first.
+  const pulls = useQuery<{ apps: PullApp[] }>(pullKeys.pulls, { pollMs: 30_000 }).data?.apps
+  const schedules = useQuery<{ schedules: Schedule[] }>(pullKeys.schedules, { pollMs: 60_000 }).data?.schedules
+  const list = backupApps(apps.data?.tenants ?? [], backupJobs(pulls ?? [], schedules ?? []))
+  const [more, setMore] = React.useState(false)
+  const { shown, rest } = folded(list, (a) => a.tone === "ok", more)
   return (
-    <div className="flex flex-col gap-6">
-      <PageHeader title="Apps" summary="What backs up to this Mac. Each app has its own token, jobs and retention." actions={add} />
+    <>
+      <PageHeader title="Apps" actions={add} />
       {apps.error && <Failed title="Could not read the apps" error={apps.error} />}
       {!apps.data ? (
-        apps.error ? null : <Skeleton className="h-40" />
+        apps.error ? null : <Reading what="the list" />
       ) : list.length === 0 ? (
-        <Empty className="border border-dashed">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <BoxesIcon />
-            </EmptyMedia>
-            <EmptyTitle>No apps yet</EmptyTitle>
-            <EmptyDescription>Add one to get a token and a snippet for its first backup. Only changed data travels, and every backup is verified.</EmptyDescription>
-          </EmptyHeader>
-          <EmptyContent>{add}</EmptyContent>
-        </Empty>
+        <Nothing>No apps yet. Add one to back it up to this Mac.</Nothing>
       ) : (
-        <div className="min-w-0">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Name</TableHead>
-                <TableHead>Health</TableHead>
-                <TableHead>Last backup</TableHead>
-                <TableHead className="hidden text-right md:table-cell">Jobs</TableHead>
-                <TableHead className="hidden text-right md:table-cell">Snapshots</TableHead>
-                <TableHead className="hidden text-right sm:table-cell">On disk</TableHead>
+        <Table aria-label="Apps">
+          <TableHeader>
+            <TableRow>
+              <TableHead>State</TableHead>
+              <TableHead>Name</TableHead>
+              <TableHead>Last backup</TableHead>
+              <TableHead className="hidden text-right md:table-cell">Jobs</TableHead>
+              <TableHead className="hidden text-right md:table-cell">Snapshots</TableHead>
+              <TableHead className="hidden text-right sm:table-cell">On disk</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {shown.map(({ app: a, tone, words }) => (
+              <TableRow key={a.name} {...rowLink(appPath(a.name))}>
+                <TableCell>
+                  <State tone={tone}>{words}</State>
+                </TableCell>
+                <TableCell>
+                  <Link href={appPath(a.name)} className="font-medium underline-offset-4 hover:underline">
+                    {a.name}
+                  </Link>
+                </TableCell>
+                <TableCell className="text-muted-foreground">{a.lastBackup ? <When at={a.lastBackup} /> : "Never"}</TableCell>
+                <TableCell className="hidden text-right tabular-nums md:table-cell">{a.jobs}</TableCell>
+                <TableCell className="hidden text-right tabular-nums md:table-cell">{a.snapshots}</TableCell>
+                <TableCell className="hidden text-right tabular-nums sm:table-cell">{formatBytes(a.storedBytes)}</TableCell>
               </TableRow>
-            </TableHeader>
-            <TableBody>
-              {list.map((a) => (
-                <TableRow key={a.name} {...rowLink(appPath(a.name))}>
-                  <TableCell className="font-medium">
-                    <span className="flex items-center gap-2">
-                      <Link href={appPath(a.name)} className="hover:underline">
-                        {a.name}
-                      </Link>
-                      {a.disabled && <Badge variant="secondary">disabled</Badge>}
-                    </span>
-                  </TableCell>
-                  <TableCell>
-                    <SyncHealthBadge health={a.health} damaged={a.damagedSnapshots} />
-                  </TableCell>
-                  <TableCell className="text-muted-foreground">{a.lastBackup ? <When at={a.lastBackup} /> : "Never"}</TableCell>
-                  <TableCell className="hidden text-right tabular-nums md:table-cell">{a.jobs}</TableCell>
-                  <TableCell className="hidden text-right tabular-nums md:table-cell">{a.snapshots}</TableCell>
-                  <TableCell className="hidden text-right tabular-nums sm:table-cell">{formatBytes(a.storedBytes)}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
+            ))}
+          </TableBody>
+        </Table>
       )}
+      <ShowRest rest={rest} what="apps that are up to date" onShow={() => setMore(true)} />
       {adding && <AddAppDialog onClose={() => setAdding(false)} />}
-    </div>
+    </>
   )
 }

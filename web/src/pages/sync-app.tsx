@@ -1,20 +1,21 @@
 import * as React from "react"
-import { BoxesIcon, KeyRoundIcon, PauseIcon, PencilIcon, PlayIcon, PlusIcon, StethoscopeIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
+import { EllipsisIcon, KeyRoundIcon, PauseIcon, PencilIcon, PlayIcon, PlusIcon, SquareIcon, StethoscopeIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
 
-import { Failed, Field, PageHeader, Section } from "@/components/page"
+import { Details, Facts, Failed, Field, Nothing, PageHeader, Reading, Section } from "@/components/page"
 import { PullJobsTable, usePause, type PulledJob } from "@/components/pull-bits"
 import { CommandDialog, PullAppDialog, PullJobDialog, ScheduleDialog, watchMs } from "@/components/pull-dialogs"
-import { NotHere, SyncHealthBadge, useConfirm, When } from "@/components/sync-bits"
+import { State } from "@/components/state"
+import { NotHere, useConfirm, When } from "@/components/sync-bits"
 import { ClientSnippet, RetentionDialog, RotateTokenDialog } from "@/components/sync-dialogs"
 import { SyncJobsTable } from "@/components/sync-jobs"
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Skeleton } from "@/components/ui/skeleton"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Spinner } from "@/components/ui/spinner"
 import { runAction } from "@/lib/actions"
 import { plural } from "@/lib/format"
-import { connectionPath, hostName, pausedAlerts, pullCommands, pullKeys, runData, runsAs, spanText, trouble, type PullApp, type Schedule } from "@/lib/pulls"
+import { backupApps, backupJobs } from "@/lib/overview"
+import { connectionPath, pausedAlerts, pullCommands, pullKeys, runData, runsAs, spanText, trouble, type PullApp, type Schedule } from "@/lib/pulls"
 import { Link, navigate, setSearchParams, useSearchParam } from "@/lib/router"
 import {
   appsPath,
@@ -70,21 +71,18 @@ export function SyncAppPage({ app }: { app: string }) {
 
   if (errorCode(q.error) === "tenant_unknown" || errorCode(q.error) === "name_invalid")
     return (
-      <NotHere icon={BoxesIcon} title={`No app ${app}`} back="All apps" href={appsPath}>
+      <NotHere title={`No app ${app}`} back="All apps" href={appsPath}>
         ferrybox has no app with that name. It may have been removed.
       </NotHere>
     )
   if (!q.data)
     return q.error ? (
       <Failed title={`Could not read ${app}`} error={q.error} />
-    ) : (
-      <div className="flex flex-col gap-4">
-        <Skeleton className="h-10 w-64" />
-        <Skeleton className="h-48 w-full" />
-      </div>
-    )
+    ) : <Reading what="it" />
 
   const { tenant: t, jobs, push } = q.data
+  const [{ tone, words }] = backupApps([t], backupJobs(pulls.data?.apps ?? [], schedules ?? []))
+  const sends = !pulled || !!t.tokenCreated
   // A pulled job's own page and badge say it; this is for the rest.
   const late = (schedules ?? []).filter((s) => s.tenant === app && trouble(s).late && !pulled?.jobs.some((j) => j.job === s.job))
   const setDisabled = async (disabled: boolean) => {
@@ -98,42 +96,51 @@ export function SyncAppPage({ app }: { app: string }) {
   }
 
   return (
-    <div className="flex max-w-5xl flex-col gap-8">
+    <>
       <PageHeader
         title={t.name}
-        badges={
-          <>
-            <SyncHealthBadge health={t.health} damaged={t.damagedSnapshots} />
-            {t.disabled && <Badge variant="secondary">disabled</Badge>}
-          </>
-        }
-        summary={
-          t.lastBackup ? (
-            <>
-              Last backup <When at={t.lastBackup} /> · {formatBytes(t.storedBytes)} on disk
-            </>
-          ) : (
-            "No backup yet"
-          )
-        }
+        summary={<State tone={tone}>{words}</State>}
         actions={
           <>
-            <Button variant="outline" onClick={() => setRotating(true)}>
-              <KeyRoundIcon data-icon="inline-start" />
-              Rotate token
-            </Button>
-            <Button variant="outline" onClick={() => void setDisabled(!t.disabled)} disabled={switching}>
-              {switching ? <Spinner data-icon="inline-start" /> : t.disabled ? <PlayIcon data-icon="inline-start" /> : <PauseIcon data-icon="inline-start" />}
-              {t.disabled ? "Enable" : "Disable"}
-            </Button>
-            <Button variant="outline" className="text-destructive" onClick={remove.open} disabled={remove.busy}>
-              <Trash2Icon data-icon="inline-start" />
-              Remove
-            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon" aria-label="More">
+                  <EllipsisIcon />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-auto min-w-44">
+                <DropdownMenuItem onSelect={() => setRotating(true)}>
+                  <KeyRoundIcon />
+                  Rotate token
+                </DropdownMenuItem>
+                <DropdownMenuItem disabled={switching} onSelect={() => void setDisabled(!t.disabled)}>
+                  {t.disabled ? <PlayIcon /> : <PauseIcon />}
+                  {t.disabled ? "Enable" : "Disable"}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem variant="destructive" disabled={remove.busy} onSelect={() => remove.open()}>
+                  <Trash2Icon />
+                  Remove
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            {pulled && (
+              <Button onClick={() => setSearchParams({ new: "job" }, { replace: true })}>
+                <PlusIcon data-icon="inline-start" />
+                Add job
+              </Button>
+            )}
           </>
         }
       />
       {q.error && <Failed title="This may be out of date" error={q.error} />}
+      <Facts
+        items={[
+          ["Last backup", t.lastBackup ? <When key="l" at={t.lastBackup} /> : "Never"],
+          ["Snapshots", String(t.snapshots)],
+          ["On disk", formatBytes(t.storedBytes)],
+        ]}
+      />
       {t.disabled && (
         <Alert>
           <PauseIcon />
@@ -146,7 +153,7 @@ export function SyncAppPage({ app }: { app: string }) {
           <TriangleAlertIcon />
           <AlertTitle>{plural(t.damagedSnapshots, "snapshot is", "snapshots are")} damaged</AlertTitle>
           <AlertDescription>
-            Some stored data does not match its digest. The next backup sends that data again if the app still has it. <Link href={integrityPath}>See what is damaged</Link>
+            Some stored data is damaged on disk. The next backup sends that data again if the app still has it. <Link href={integrityPath}>See what is damaged</Link>
           </AlertDescription>
         </Alert>
       )}
@@ -190,37 +197,44 @@ export function SyncAppPage({ app }: { app: string }) {
       {pulls.error && <Failed title="Could not read what ferrybox backs up by itself" error={pulls.error} />}
       {pulled && <PulledSection key={pulled.tenant} app={pulled} />}
 
-      <Section title={pulled ? "Snapshots by job" : "Jobs"} plain>
+      <Section title={pulled ? "Snapshots" : "Jobs"} plain>
         {jobs.length === 0 ? (
-          <p className="text-sm text-muted-foreground">{pulled ? "No backup yet." : "No jobs yet. A job appears with its first backup."}</p>
+          <Nothing>{pulled ? "No backup yet" : "None yet. A job appears with its first backup."}</Nothing>
         ) : (
           <SyncJobsTable jobs={jobs} onRetention={setRetention} onAlert={(j) => (pulls.data && !pulled?.jobs.some((x) => x.job === j.name) ? () => setAlerting(j) : undefined)} />
         )}
       </Section>
 
-      <Section title="About">
-        <Field label="Added">
-          <When at={t.created} />
-        </Field>
-        <Field label="Token made">{t.tokenCreated ? <When at={t.tokenCreated} /> : pulled ? "None: ferrybox fetches its backups" : "Unknown"}</Field>
-        <Field label="New jobs">{t.createJobs ? "Its token may start new jobs" : "Its token may not start new jobs"}</Field>
-        <Field label="Stored">
-          {formatBytes(t.storedBytes)} in {plural(t.blobs, "blob")}, deduplicated and compressed
-        </Field>
-      </Section>
-
-      {/* A pulled app without a token sends nothing itself. */}
-      {(!pulled || t.tokenCreated) && (
+      {sends && !t.lastBackup && (
         <Section title="Send backups" plain>
           <ClientSnippet app={t.name} push={push} />
         </Section>
       )}
 
+      <Details>
+        <Section title="App">
+          <Field label="Added">
+            <When at={t.created} />
+          </Field>
+          <Field label="Token made">{t.tokenCreated ? <When at={t.tokenCreated} /> : pulled ? "None: ferrybox fetches its backups" : "Unknown"}</Field>
+          <Field label="New jobs">{t.createJobs ? "Its token may start new jobs" : "Its token may not start new jobs"}</Field>
+          <Field label="Stored">
+            {formatBytes(t.storedBytes)} in {plural(t.blobs, "part")}, each kept once and compressed
+          </Field>
+        </Section>
+        {/* A pulled app without a token sends nothing itself. */}
+        {sends && t.lastBackup && (
+          <Section title="Send backups" plain>
+            <ClientSnippet app={t.name} push={push} />
+          </Section>
+        )}
+      </Details>
+
       {rotating && <RotateTokenDialog app={app} onClose={() => setRotating(false)} />}
       {retention && <RetentionDialog job={retention} onClose={() => setRetention(undefined)} />}
       {alerting && <ScheduleDialog app={app} job={alerting.name} schedule={scheduleOf(alerting)} pushed onClose={() => setAlerting(undefined)} />}
       {remove.dialog}
-    </div>
+    </>
   )
 }
 
@@ -245,37 +259,44 @@ function PulledSection({ app }: { app: PullApp }) {
   const close = () => setOpen(undefined)
   return (
     <Section
-      title="Backed up by ferrybox"
+      title="Jobs"
+      note={
+        <>
+          from{" "}
+          <Link href={connectionPath(app.connection)} className="underline-offset-4 hover:text-foreground hover:underline">
+            {app.connection}
+          </Link>
+          , {runsAs(app)}
+        </>
+      }
       plain
       actions={
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" onClick={() => setOpen("job")}>
-            <PlusIcon data-icon="inline-start" />
-            Add job
-          </Button>
-          <Button size="sm" variant="outline" onClick={() => setOpen("check")}>
-            <StethoscopeIcon data-icon="inline-start" />
-            Check
-          </Button>
-          <Button size="sm" variant="outline" onClick={() => setOpen("place")}>
-            <PencilIcon data-icon="inline-start" />
-            Change
-          </Button>
-          <Button size="sm" variant="outline" onClick={() => setOpen("stop")}>
-            Stop
-          </Button>
-        </div>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="icon-sm" aria-label="More for these jobs">
+              <EllipsisIcon />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-auto min-w-44">
+            <DropdownMenuItem onSelect={() => setOpen("check")}>
+              <StethoscopeIcon />
+              Check
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setOpen("place")}>
+              <PencilIcon />
+              Change where it runs
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem variant="destructive" onSelect={() => setOpen("stop")}>
+              <SquareIcon />
+              Stop backing it up
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       }
     >
-      <p className="text-sm text-muted-foreground">
-        From{" "}
-        <Link href={connectionPath(app.connection)} className="text-foreground underline underline-offset-4">
-          {app.connection}
-        </Link>{" "}
-        ({hostName(app.host)}), {runsAs(app)}
-      </p>
       {app.jobs.length === 0 ? (
-        <p className="text-sm text-muted-foreground">Nothing is backed up yet: add a job to say what.</p>
+        <Nothing>Nothing is backed up yet: add a job to say what</Nothing>
       ) : (
         <PullJobsTable jobs={app.jobs.map((job) => ({ app, job }))} onSchedule={setSchedule} onEdit={setEdit} />
       )}

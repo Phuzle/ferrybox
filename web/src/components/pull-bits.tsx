@@ -2,12 +2,10 @@ import * as React from "react"
 import { ArrowDownToLineIcon, CalendarClockIcon, CopyIcon, PencilIcon, PlayIcon, XIcon } from "lucide-react"
 
 import { when } from "@/components/forward-sections"
-import { HealthDot } from "@/components/health-dot"
 import { Section } from "@/components/page"
 import { State } from "@/components/state"
 import { When } from "@/components/sync-bits"
 import { UntrustedText } from "@/components/untrusted-text"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -50,13 +48,13 @@ const flags: Record<JobFlag, Look> = {
   queued: { label: "Queued", tone: "idle" },
   retrying: { label: "Retrying", tone: "warn" },
   paused: { label: "Paused", tone: "idle" },
-  disabled: { label: "Disabled", tone: "idle" },
+  disabled: { label: "Off", tone: "idle" },
   failing: { label: "Failing", tone: "bad" },
   failed: { label: "Failed", tone: "bad" },
   cancelled: { label: "Cancelled", tone: "idle" },
   late: { label: "Late", tone: "warn" },
   never: { label: "Never run", tone: "idle" },
-  ok: { label: "OK", tone: "ok" },
+  ok: { label: "Good", tone: "ok" },
 }
 
 function LookState({ look }: { look: Look }) {
@@ -79,7 +77,7 @@ export function JobFlags({ job }: { job: Pick<PullJob, "lastRun" | "schedule"> }
 
 const runLooks: Record<RunState, Look> = {
   running: flags.running,
-  done: { label: "Done", tone: "ok" },
+  done: { label: "Good", tone: "ok" },
   failed: flags.failed,
   cancelled: flags.cancelled,
   interrupted: { label: "Interrupted", tone: "bad" },
@@ -95,9 +93,9 @@ export function SentInFull({ run }: { run?: Pick<Run, "mode"> }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Badge variant="outline" tabIndex={0}>
+        <span tabIndex={0} className="rounded text-xs text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring">
           Sent in full
-        </Badge>
+        </span>
       </TooltipTrigger>
       <TooltipContent className="max-w-xs">
         There is no Node or bun where the app runs, so all of its data crosses the network on every run. Only new data is stored.
@@ -190,88 +188,86 @@ export type PulledJob = { app: PullApp; job: PullJob }
 export function PullJobsTable({ jobs, showApp, onSchedule, onEdit }: { jobs: PulledJob[]; showApp?: boolean; onSchedule: (j: PulledJob) => void; onEdit: (j: PulledJob) => void }) {
   const { busy, start, cancel } = useRunActions()
   return (
-    <div className="min-w-0">
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Job</TableHead>
-            <TableHead>State</TableHead>
-            <TableHead className="hidden md:table-cell">Last run</TableHead>
-            <TableHead className="hidden sm:table-cell">Schedule</TableHead>
-            <TableHead className="hidden xl:table-cell">What</TableHead>
-            <TableHead>
-              <span className="sr-only">Actions</span>
-            </TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {jobs.map((x) => {
-            const { app, job: j } = x
-            const id = `${app.tenant}/${j.job}`
-            const href = pullJobPath(app.tenant, j.job)
-            const next = j.schedule && nextText(j.schedule)
-            return (
-              <TableRow key={id} {...rowLink(href)}>
-                <TableCell className="font-medium">
-                  <Link href={href} className="hover:underline">
-                    {j.job}
+    <Table aria-label="Jobs">
+      <TableHeader>
+        <TableRow>
+          <TableHead>State</TableHead>
+          <TableHead>Job</TableHead>
+          <TableHead className="hidden md:table-cell">Last run</TableHead>
+          <TableHead className="hidden sm:table-cell">Schedule</TableHead>
+          <TableHead className="hidden xl:table-cell">What</TableHead>
+          <TableHead>
+            <span className="sr-only">Actions</span>
+          </TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {jobs.map((x) => {
+          const { app, job: j } = x
+          const id = `${app.tenant}/${j.job}`
+          const href = pullJobPath(app.tenant, j.job)
+          const next = j.schedule && nextText(j.schedule)
+          return (
+            <TableRow key={id} {...rowLink(href)}>
+              <TableCell className="whitespace-normal">
+                <span className="flex flex-wrap gap-1">
+                  <JobFlags job={j} />
+                  <SentInFull run={j.lastRun} />
+                </span>
+              </TableCell>
+              <TableCell className="font-medium">
+                <Link href={href} className="hover:underline">
+                  {j.job}
+                </Link>
+                {showApp && (
+                  <Link href={appPath(app.tenant)} className="block text-xs font-normal text-muted-foreground hover:underline">
+                    {app.tenant}
                   </Link>
-                  {showApp && (
-                    <Link href={appPath(app.tenant)} className="block text-xs font-normal text-muted-foreground hover:underline">
-                      {app.tenant}
+                )}
+              </TableCell>
+              <TableCell className="hidden text-muted-foreground md:table-cell">
+                {j.lastRun ? (
+                  <span className="flex flex-col items-start">
+                    <Link href={runPath(j.lastRun.id)} className="hover:underline">
+                      <When at={j.lastRun.started} />
                     </Link>
-                  )}
-                </TableCell>
-                <TableCell className="whitespace-normal">
-                  <span className="flex flex-wrap gap-1">
-                    <JobFlags job={j} />
-                    <SentInFull run={j.lastRun} />
+                    {runProblem(j.lastRun) && <span className="text-xs whitespace-normal">{runProblem(j.lastRun)}</span>}
                   </span>
-                </TableCell>
-                <TableCell className="hidden text-muted-foreground md:table-cell">
-                  {j.lastRun ? (
-                    <span className="flex flex-col items-start">
-                      <Link href={runPath(j.lastRun.id)} className="hover:underline">
-                        <When at={j.lastRun.started} />
-                      </Link>
-                      {runProblem(j.lastRun) && <span className="text-xs whitespace-normal">{runProblem(j.lastRun)}</span>}
-                    </span>
+                ) : (
+                  "Never"
+                )}
+              </TableCell>
+              <TableCell className="hidden text-muted-foreground sm:table-cell">
+                {j.schedule ? timingText(j.schedule) : "No schedule"}
+                {next && <span className="block text-xs">{next}</span>}
+              </TableCell>
+              <TableCell className="hidden max-w-56 truncate text-muted-foreground xl:table-cell">
+                <UntrustedText text={j.sources.map((s) => `${s.name}: ${sourceWhat(s)}`).join(", ")} />
+              </TableCell>
+              <TableCell>
+                <span className="flex justify-end">
+                  {j.lastRun?.state === "running" ? (
+                    <IconButton label={`Cancel the backup of ${id}`} disabled={busy === id} onClick={() => void cancel(j.lastRun!)}>
+                      {busy === id ? <Spinner /> : <XIcon />}
+                    </IconButton>
                   ) : (
-                    "Never"
+                    <IconButton label={`Back up ${id} now`} disabled={busy === id} onClick={() => void start(app.tenant, j.job)}>
+                      {busy === id ? <Spinner /> : <PlayIcon />}
+                    </IconButton>
                   )}
-                </TableCell>
-                <TableCell className="hidden text-muted-foreground sm:table-cell">
-                  {j.schedule ? timingText(j.schedule) : "No schedule"}
-                  {next && <span className="block text-xs">{next}</span>}
-                </TableCell>
-                <TableCell className="hidden max-w-56 truncate text-muted-foreground xl:table-cell">
-                  <UntrustedText text={j.sources.map((s) => `${s.name}: ${sourceWhat(s)}`).join(", ")} />
-                </TableCell>
-                <TableCell>
-                  <span className="flex justify-end">
-                    {j.lastRun?.state === "running" ? (
-                      <IconButton label={`Cancel the backup of ${id}`} disabled={busy === id} onClick={() => void cancel(j.lastRun!)}>
-                        {busy === id ? <Spinner /> : <XIcon />}
-                      </IconButton>
-                    ) : (
-                      <IconButton label={`Back up ${id} now`} disabled={busy === id} onClick={() => void start(app.tenant, j.job)}>
-                        {busy === id ? <Spinner /> : <PlayIcon />}
-                      </IconButton>
-                    )}
-                    <IconButton label={`Schedule ${id}`} onClick={() => onSchedule(x)}>
-                      <CalendarClockIcon />
-                    </IconButton>
-                    <IconButton label={`Change ${id}`} className="hidden sm:inline-flex" onClick={() => onEdit(x)}>
-                      <PencilIcon />
-                    </IconButton>
-                  </span>
-                </TableCell>
-              </TableRow>
-            )
-          })}
-        </TableBody>
-      </Table>
-    </div>
+                  <IconButton label={`Schedule ${id}`} onClick={() => onSchedule(x)}>
+                    <CalendarClockIcon />
+                  </IconButton>
+                  <IconButton label={`Change ${id}`} className="hidden sm:inline-flex" onClick={() => onEdit(x)}>
+                    <PencilIcon />
+                  </IconButton>
+                </span>
+              </TableCell>
+            </TableRow>
+          )
+        })}
+      </TableBody>
+    </Table>
   )
 }
 
@@ -281,49 +277,47 @@ export const runTook = (r: Run, now = Date.now()) => elapsed((r.ended ? Date.par
 // of more than one job.
 export function RunsTable({ runs, showJob }: { runs: Run[]; showJob?: boolean }) {
   return (
-    <div className="min-w-0">
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Run</TableHead>
-            <TableHead>State</TableHead>
-            <TableHead>Started</TableHead>
-            <TableHead className="hidden sm:table-cell">Took</TableHead>
-            <TableHead className="hidden md:table-cell">By</TableHead>
-            <TableHead className="hidden text-right lg:table-cell">Files</TableHead>
-            <TableHead className="hidden text-right md:table-cell">New data</TableHead>
+    <Table aria-label="Runs">
+      <TableHeader>
+        <TableRow>
+          <TableHead>State</TableHead>
+          <TableHead>{showJob ? "Job" : "Run"}</TableHead>
+          <TableHead>Started</TableHead>
+          <TableHead className="hidden sm:table-cell">Took</TableHead>
+          <TableHead className="hidden md:table-cell">By</TableHead>
+          <TableHead className="hidden text-right lg:table-cell">Files</TableHead>
+          <TableHead className="hidden text-right md:table-cell">New data</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {runs.map((r) => (
+          <TableRow key={r.id} {...rowLink(runPath(r.id))}>
+            <TableCell className="whitespace-normal">
+              <span className="flex flex-wrap gap-1">
+                <RunBadge run={r} />
+                <SentInFull run={r} />
+              </span>
+              {runProblem(r) && <span className="mt-0.5 hidden text-xs text-muted-foreground sm:block">{runProblem(r)}</span>}
+            </TableCell>
+            <TableCell className="font-medium">
+              <Link href={runPath(r.id)} className="hover:underline">
+                {showJob ? name(r) : `#${r.id}`}
+              </Link>
+            </TableCell>
+            <TableCell className="text-muted-foreground">
+              <When at={r.started} />
+            </TableCell>
+            <TableCell className="hidden text-muted-foreground tabular-nums sm:table-cell">{runTook(r)}</TableCell>
+            <TableCell className="hidden text-muted-foreground md:table-cell">
+              {r.trigger === "schedule" ? "Schedule" : "You"}
+              {r.attempt > 1 && `, try ${r.attempt}`}
+            </TableCell>
+            <TableCell className="hidden text-right tabular-nums lg:table-cell">{r.files > 0 ? r.files.toLocaleString("en-US") : ""}</TableCell>
+            <TableCell className="hidden text-right tabular-nums md:table-cell">{r.stored > 0 ? formatBytes(r.stored) : ""}</TableCell>
           </TableRow>
-        </TableHeader>
-        <TableBody>
-          {runs.map((r) => (
-            <TableRow key={r.id} {...rowLink(runPath(r.id))}>
-              <TableCell className="font-medium">
-                <Link href={runPath(r.id)} className="hover:underline">
-                  {showJob ? name(r) : `#${r.id}`}
-                </Link>
-              </TableCell>
-              <TableCell className="whitespace-normal">
-                <span className="flex flex-wrap gap-1">
-                  <RunBadge run={r} />
-                  <SentInFull run={r} />
-                </span>
-                {runProblem(r) && <span className="mt-0.5 hidden text-xs text-muted-foreground sm:block">{runProblem(r)}</span>}
-              </TableCell>
-              <TableCell className="text-muted-foreground">
-                <When at={r.started} />
-              </TableCell>
-              <TableCell className="hidden text-muted-foreground tabular-nums sm:table-cell">{runTook(r)}</TableCell>
-              <TableCell className="hidden text-muted-foreground md:table-cell">
-                {r.trigger === "schedule" ? "Schedule" : "You"}
-                {r.attempt > 1 && `, try ${r.attempt}`}
-              </TableCell>
-              <TableCell className="hidden text-right tabular-nums lg:table-cell">{r.files > 0 ? r.files.toLocaleString("en-US") : ""}</TableCell>
-              <TableCell className="hidden text-right tabular-nums md:table-cell">{r.stored > 0 ? formatBytes(r.stored) : ""}</TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </div>
+        ))}
+      </TableBody>
+    </Table>
   )
 }
 
@@ -359,18 +353,17 @@ export function RunLogSection({ log }: { log: RunLog }) {
         lines.length > 0 && (
           <div className="flex items-center gap-2">
             {live && (
-              <Badge variant="outline" className="gap-1.5">
-                <HealthDot state={follow ? "up" : "unknown"} />
+              <State tone={follow ? "ok" : "idle"} className="mr-1 text-xs">
                 {follow ? "Live" : "Paused"}
-              </Badge>
+              </State>
             )}
             {live && !follow && (
-              <Button size="sm" variant="outline" onClick={() => setFollow(true)}>
+              <Button size="sm" variant="ghost" onClick={() => setFollow(true)}>
                 <ArrowDownToLineIcon data-icon="inline-start" />
                 {unseen > 0 ? plural(unseen, "new line") : "Follow"}
               </Button>
             )}
-            <Button size="sm" variant="outline" onClick={() => void copyText(lines.map((l) => `${l.at} ${l.text}`).join("\n"), "the log")}>
+            <Button size="sm" variant="ghost" onClick={() => void copyText(lines.map((l) => `${l.at} ${l.text}`).join("\n"), "the log")}>
               <CopyIcon data-icon="inline-start" />
               Copy log
             </Button>
@@ -387,7 +380,7 @@ export function RunLogSection({ log }: { log: RunLog }) {
           role="log"
           aria-label={`Log of ${name(run)} #${run.id}`}
           tabIndex={0}
-          className="max-h-[28rem] min-h-32 overflow-y-auto rounded-lg border bg-muted/40 p-3 font-mono text-xs leading-relaxed"
+          className="max-h-[28rem] min-h-32 overflow-y-auto rounded-lg bg-muted/40 p-3 font-mono text-xs leading-relaxed"
         >
           {lines.map((l) => (
             <div key={l.id} className="flex gap-2">

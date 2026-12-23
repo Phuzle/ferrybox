@@ -1,17 +1,16 @@
 import * as React from "react"
-import { CalendarClockIcon, CircleXIcon, HistoryIcon, InfoIcon, PauseIcon, PencilIcon, PlayIcon, ShieldQuestionIcon, Trash2Icon, TriangleAlertIcon, XIcon } from "lucide-react"
+import { ArchiveIcon, CalendarClockIcon, CircleXIcon, EllipsisIcon, PauseIcon, PencilIcon, PlayIcon, ShieldQuestionIcon, Trash2Icon, TriangleAlertIcon, XIcon } from "lucide-react"
 
-import { Failed, Field, PageHeader, Section } from "@/components/page"
+import { Details, Facts, Failed, Field, Nothing, PageHeader, Reading, Section } from "@/components/page"
 import { Command, JobFlags, RunBadge, RunLogSection, runTook, RunsTable, SentInFull, usePause, useRunActions } from "@/components/pull-bits"
 import { CommandDialog, PullJobDialog, ScheduleDialog, watchMs } from "@/components/pull-dialogs"
 import { NotHere, PageButton, When } from "@/components/sync-bits"
 import { RetentionDialog } from "@/components/sync-dialogs"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { UntrustedText } from "@/components/untrusted-text"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { plural } from "@/lib/format"
 import {
@@ -76,29 +75,19 @@ export function SyncRunsPage() {
     <>
       {q.error && <Failed title="Could not read the runs" error={q.error} />}
       {!q.data ? (
-        q.error ? null : <Skeleton className="h-40" />
+        q.error ? null : <Reading what="the list" />
       ) : runs.length === 0 ? (
         page ? (
-          <p className="text-sm text-muted-foreground">No older runs.</p>
+          <Nothing>No older runs</Nothing>
         ) : pulledJob ? (
-          <p className="text-sm text-muted-foreground">It has never run. Run it now, or give it a schedule.</p>
+          <Nothing>It has never run. Run it now, or give it a schedule.</Nothing>
         ) : (
-          <Empty className="border border-dashed">
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <HistoryIcon />
-              </EmptyMedia>
-              <EmptyTitle>{one ? `No runs of ${one}` : "No runs yet"}</EmptyTitle>
-              <EmptyDescription>
-                {one ? "Its app sends its backups by itself, or the job was removed." : "A run is one backup that ferrybox fetches from a server. Add a connection to start."}
-              </EmptyDescription>
-            </EmptyHeader>
-            <EmptyContent>
-              <Button variant="outline" asChild>
-                <Link href={one ? jobPath(app!, job!) : connectionsPath}>{one ? "Its snapshots" : "Connections"}</Link>
-              </Button>
-            </EmptyContent>
-          </Empty>
+          <Nothing>
+            {one ? `No runs of ${one}: its app sends its backups by itself, or the job was removed.` : "No runs yet. A run is one backup that ferrybox fetches from a host."}{" "}
+            <Link href={one ? jobPath(app!, job!) : connectionsPath} className="text-foreground underline underline-offset-4">
+              {one ? "Its snapshots" : "Connections"}
+            </Link>
+          </Nothing>
         )
       ) : (
         <RunsTable runs={runs} showJob={!one} />
@@ -121,10 +110,9 @@ export function SyncRunsPage() {
       </JobPage>
     )
   return (
-    <div className="flex flex-col gap-6">
+    <>
       <PageHeader
         title={one ?? "Runs"}
-        summary="Backups that ferrybox fetched from servers. The newest 50 of each job are kept, with their logs."
         actions={
           all.length > 0 && (
             <Select value={one && all.includes(one) ? one : "all"} onValueChange={pick}>
@@ -144,7 +132,7 @@ export function SyncRunsPage() {
         }
       />
       {list}
-    </div>
+    </>
   )
 }
 
@@ -164,18 +152,49 @@ function JobPage({ app, job: j, children }: { app: PullApp; job: PullJob; childr
   const { late, failing } = trouble(s)
   const problem = j.lastRun && runProblem(j.lastRun)
   return (
-    <div className="flex max-w-5xl flex-col gap-8">
+    <>
       <PageHeader
         title={id}
-        badges={
-          <>
+        summary={
+          <span className="flex flex-wrap items-center gap-x-3">
             <JobFlags job={j} />
             <SentInFull run={j.lastRun} />
-          </>
+          </span>
         }
-        summary={s ? `${timingText(s)}${next ? ` · ${next.charAt(0).toLowerCase()}${next.slice(1)}` : ""}` : "No schedule: it runs when you start it."}
         actions={
           <>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon" aria-label="More">
+                  <EllipsisIcon />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-auto min-w-44">
+                <DropdownMenuItem onSelect={() => setOpen("edit")}>
+                  <PencilIcon />
+                  Change
+                </DropdownMenuItem>
+                {s && (canPause(s) || canResume(s)) && (
+                  <DropdownMenuItem disabled={!!pausing} onSelect={() => void pause(app.tenant, j.job, !s.paused)}>
+                    {s.paused ? <PlayIcon /> : <PauseIcon />}
+                    {s.paused ? "Resume" : "Pause"}
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem disabled={!stored} onSelect={() => setOpen("retention")}>
+                  <ArchiveIcon />
+                  How long to keep
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem variant="destructive" onSelect={() => setOpen("remove")}>
+                  <Trash2Icon />
+                  Remove
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <Button variant="outline" onClick={() => setOpen("schedule")}>
+              <CalendarClockIcon data-icon="inline-start" />
+              Schedule
+            </Button>
             {running ? (
               <Button variant="outline" onClick={() => void cancel(running)} disabled={!!busy}>
                 {busy ? <Spinner data-icon="inline-start" /> : <XIcon data-icon="inline-start" />}
@@ -187,24 +206,6 @@ function JobPage({ app, job: j, children }: { app: PullApp; job: PullJob; childr
                 Run now
               </Button>
             )}
-            <Button variant="outline" onClick={() => setOpen("schedule")}>
-              <CalendarClockIcon data-icon="inline-start" />
-              Schedule
-            </Button>
-            {s && (canPause(s) || canResume(s)) && (
-              <Button variant="outline" onClick={() => void pause(app.tenant, j.job, !s.paused)} disabled={!!pausing}>
-                {pausing ? <Spinner data-icon="inline-start" /> : s.paused ? <PlayIcon data-icon="inline-start" /> : <PauseIcon data-icon="inline-start" />}
-                {s.paused ? "Resume" : "Pause"}
-              </Button>
-            )}
-            <Button variant="outline" onClick={() => setOpen("edit")}>
-              <PencilIcon data-icon="inline-start" />
-              Change
-            </Button>
-            <Button variant="outline" className="text-destructive" onClick={() => setOpen("remove")}>
-              <Trash2Icon data-icon="inline-start" />
-              Remove
-            </Button>
           </>
         }
       />
@@ -222,7 +223,7 @@ function JobPage({ app, job: j, children }: { app: PullApp; job: PullJob; childr
           </AlertDescription>
         </Alert>
       )}
-      {s && late && (
+      {s && late && !failing && (
         <Alert>
           <TriangleAlertIcon className="text-status-slow" />
           <AlertTitle>Its backup is late</AlertTitle>
@@ -238,49 +239,50 @@ function JobPage({ app, job: j, children }: { app: PullApp; job: PullJob; childr
         </Alert>
       )}
 
-      <Section title="What it backs up">
-        <Field label="App">
-          <Link href={appPath(app.tenant)} className="underline underline-offset-4">
-            {app.tenant}
-          </Link>
-          , {runsAs(app)}
-        </Field>
-        <Field label="Connection">
-          <Link href={connectionPath(app.connection)} className="underline underline-offset-4">
-            {app.connection}
-          </Link>{" "}
-          ({hostName(app.host)})
-        </Field>
-        {j.sources.map((x) => (
-          <Field key={x.name} label={x.name}>
-            {sourceKinds[x.kind] ?? x.kind} <UntrustedText text={sourceWhat(x)} className="font-mono text-xs break-all" />
-          </Field>
-        ))}
-        <Field label="Size limit">{sizeText(j.maxBytes)} of new data a run</Field>
-        <Field label="Late alert">{!s || s.alertAfterSeconds === 0 ? "Never" : `After ${spanText(s.alertAfterSeconds)} without a good backup`}</Field>
-        {s?.lastGood && (
-          <Field label="Last good backup">
-            <When at={s.lastGood} />
-          </Field>
-        )}
-        <Field label="Snapshots">
-          {stored ? (
-            <span className="flex flex-wrap items-center gap-2">
-              <Link href={jobPath(app.tenant, j.job)} className="underline underline-offset-4">
-                {plural(stored.snapshots, "snapshot")}
+      <Facts
+        items={[
+          ["Runs", s ? timingText(s) : "When you start it"],
+          ["Next", next ?? "Not planned"],
+          ["Last good", s?.lastGood ? <When key="g" at={s.lastGood} /> : "None"],
+          [
+            "Snapshots",
+            stored ? (
+              <Link key="s" href={jobPath(app.tenant, j.job)} className="underline underline-offset-4">
+                {stored.snapshots}
               </Link>
-              <span className="text-muted-foreground">{retentionText(stored)}</span>
-              <Button variant="outline" size="xs" onClick={() => setOpen("retention")}>
-                Change retention
-              </Button>
-            </span>
-          ) : (
-            "None yet. You can change how long they are kept after the first one."
-          )}
-        </Field>
-      </Section>
+            ) : (
+              "None"
+            ),
+          ],
+        ]}
+      />
 
       {children}
+
+      <Details title="What it backs up">
+        <Section title="Job">
+          <Field label="App">
+            <Link href={appPath(app.tenant)} className="underline underline-offset-4">
+              {app.tenant}
+            </Link>
+            , {runsAs(app)}
+          </Field>
+          <Field label="Connection">
+            <Link href={connectionPath(app.connection)} className="underline underline-offset-4">
+              {app.connection}
+            </Link>{" "}
+            ({hostName(app.host)})
+          </Field>
+          {j.sources.map((x) => (
+            <Field key={x.name} label={x.name}>
+              {sourceKinds[x.kind] ?? x.kind} <UntrustedText text={sourceWhat(x)} className="font-mono text-xs break-all" />
+            </Field>
+          ))}
+          <Field label="Size limit">{sizeText(j.maxBytes)} of new data a run</Field>
+          <Field label="Late alert">{!s || s.alertAfterSeconds === 0 ? "Never" : `After ${spanText(s.alertAfterSeconds)} without a good backup`}</Field>
+          <Field label="Kept">{stored ? retentionText(stored) : "You can change it after the first backup"}</Field>
+        </Section>
+      </Details>
 
       {open === "schedule" && <ScheduleDialog app={app.tenant} job={j.job} schedule={s} onClose={() => setOpen(undefined)} />}
       {open === "edit" && <PullJobDialog app={app} old={j} onClose={() => setOpen(undefined)} />}
@@ -293,7 +295,7 @@ function JobPage({ app, job: j, children }: { app: PullApp; job: PullJob; childr
           onClose={() => setOpen(undefined)}
         />
       )}
-    </div>
+    </>
   )
 }
 
@@ -321,39 +323,31 @@ export function SyncRunPage({ id }: { id: string }) {
 
   if (errorCode(q.error) === "not_found")
     return (
-      <NotHere icon={HistoryIcon} title="This run is gone" back="All runs" href={runsPath}>
+      <NotHere title="This run is gone" back="All runs" href={runsPath}>
         ferrybox keeps the newest 50 runs of each job. A snapshot it made is kept as long as the job's retention says.
       </NotHere>
     )
   if (!q.data)
     return q.error ? (
       <Failed title="Could not read the run" error={q.error} />
-    ) : (
-      <div className="flex flex-col gap-4">
-        <Skeleton className="h-10 w-64" />
-        <Skeleton className="h-48 w-full" />
-      </div>
-    )
+    ) : <Reading what="it" />
 
   const r = q.data.run
   const app = pulls.data?.apps.find((a) => a.tenant === r.tenant)
   const known = !!app?.jobs.some((j) => j.job === r.job)
   const problem = runProblem(r)
   return (
-    <div className="flex max-w-5xl flex-col gap-8">
+    <>
       <PageHeader
         title={runTitle(r)}
-        badges={
-          <>
-            <RunBadge run={r} />
-            <SentInFull run={r} />
-          </>
-        }
         summary={
-          <>
-            {r.state === "running" ? "Started" : "Ran"} <When at={r.started} />
+          <span>
+            <RunBadge run={r} />
+            <span className="ml-3">
+              {r.state === "running" ? "Started" : "Ran"} <When at={r.started} />
             {r.trigger === "schedule" ? ", on its schedule" : ", started by you"}
-          </>
+            </span>
+          </span>
         }
         actions={
           r.state === "running" ? (
@@ -395,52 +389,58 @@ export function SyncRunPage({ id }: { id: string }) {
           )}
         </Alert>
       )}
-      {r.mode === "stream" && (
-        <Alert>
-          <InfoIcon />
-          <AlertTitle>Sent in full</AlertTitle>
-          <AlertDescription>There is no Node or bun where the app runs, so all of its data crosses the network on every run. Only new data is stored.</AlertDescription>
-        </Alert>
-      )}
-
-      <Section title="Details">
-        <Field label="Job">
-          <Link href={pullJobPath(r.tenant, r.job)} className="underline underline-offset-4">
-            {r.tenant}/{r.job}
-          </Link>
-        </Field>
-        {app && (
-          <Field label="Connection">
-            <Link href={connectionPath(app.connection)} className="underline underline-offset-4">
-              {app.connection}
-            </Link>{" "}
-            ({hostName(app.host)})
-          </Field>
-        )}
-        {r.tag && (
-          <Field label="Snapshot">
-            <Link href={snapshotPath({ app: r.tenant, job: r.job, tag: r.tag })} className="font-mono text-xs underline underline-offset-4">
-              {r.tag}
-            </Link>
-          </Field>
-        )}
-        {r.attempt > 1 && (
-          <Field label="Try">
-            {r.attempt} of {tries}
-          </Field>
-        )}
-        <Field label={r.ended ? "Took" : "Running for"}>{runTook(r)}</Field>
-        {r.files > 0 && (
-          <Field label="Holds">
-            {plural(r.files, "file")}, {formatBytes(r.bytes)}
-          </Field>
-        )}
-        <Field label="New data stored">{formatBytes(r.stored)}</Field>
-        {r.drained > 0 && <Field label="Also fetched">{plural(r.drained, "snapshot")} that waited in the app's outbox</Field>}
-        {r.warnings > 0 && <Field label="Warnings">{plural(r.warnings, "warning")}: see the log</Field>}
-      </Section>
+      
+      <Facts
+        items={[
+          [r.ended ? "Took" : "Running for", runTook(r)],
+          ["Holds", r.files > 0 ? `${plural(r.files, "file")}, ${formatBytes(r.bytes)}` : "Nothing yet"],
+          ["New data", formatBytes(r.stored)],
+          [
+            "Job",
+            <Link key="j" href={pullJobPath(r.tenant, r.job)} className="underline underline-offset-4">
+              {r.tenant}/{r.job}
+            </Link>,
+          ],
+          ...(r.tag
+            ? ([
+                [
+                  "Snapshot",
+                  <Link key="s" href={snapshotPath({ app: r.tenant, job: r.job, tag: r.tag })} className="underline underline-offset-4">
+                    Open
+                  </Link>,
+                ],
+              ] as [string, React.ReactNode][])
+            : []),
+        ]}
+      />
 
       <RunLogSection log={q.data} />
-    </div>
+
+      <Details>
+        <Section title="Run">
+          {app && (
+            <Field label="Connection">
+              <Link href={connectionPath(app.connection)} className="underline underline-offset-4">
+                {app.connection}
+              </Link>{" "}
+              ({hostName(app.host)})
+            </Field>
+          )}
+          {r.attempt > 1 && (
+            <Field label="Try">
+              {r.attempt} of {tries}
+            </Field>
+          )}
+          {r.drained > 0 && <Field label="Also fetched">{plural(r.drained, "snapshot")} that waited in the app's outbox</Field>}
+          {r.warnings > 0 && <Field label="Warnings">{plural(r.warnings, "warning")}: see the log</Field>}
+          {r.tag && (
+            <Field label="Snapshot">
+              <span className="font-mono text-xs break-all">{r.tag}</span>
+            </Field>
+          )}
+          {r.mode === "stream" && <Field label="Sent in full">There is no Node or bun where the app runs, so all of its data crosses the network on every run. Only new data is stored.</Field>}
+        </Section>
+      </Details>
+    </>
   )
 }

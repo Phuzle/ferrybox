@@ -1,19 +1,18 @@
 import * as React from "react"
-import { PlusIcon, ServerIcon, Trash2Icon } from "lucide-react"
+import { PlusIcon, Trash2Icon } from "lucide-react"
 
-import { HealthDot, healthLabel } from "@/components/health-dot"
-import { Failed, Field, PageHeader, Section } from "@/components/page"
+import { HealthDot } from "@/components/health-dot"
+import { Facts, Failed, Nothing, PageHeader, Reading, Section } from "@/components/page"
 import { JobFlags, PullJobsTable, type PulledJob } from "@/components/pull-bits"
 import { AddConnectionDialog, CommandDialog, PullAppDialog, PullJobDialog, ScheduleDialog, watchMs } from "@/components/pull-dialogs"
 import { NotHere, When } from "@/components/sync-bits"
 import { Button } from "@/components/ui/button"
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
-import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import type { HostsResponse } from "@/lib/api"
-import { plural } from "@/lib/format"
+import { plural, sentence } from "@/lib/format"
 import { hostHref } from "@/lib/links"
-import { connectionPath, connectionsPath, hostName, needsALook, pullCommands, pullKeys, runPath, runProblem, runsAs, trouble, type Connection, type PullApp, type Run } from "@/lib/pulls"
+import { shownHealth } from "@/lib/overview"
+import { connectionPath, connectionsPath, needsALook, pullCommands, pullKeys, runPath, runProblem, runsAs, trouble, type Connection, type PullApp, type Run } from "@/lib/pulls"
 import { Link, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
 import { appPath, syncKeys, type SyncApps } from "@/lib/sync"
 import { useQuery } from "@/lib/use-query"
@@ -32,7 +31,7 @@ function HostCell({ host, hosts }: { host: string; hosts?: HostsResponse }) {
   if (hosts && !h) return <span title="No Host with that name in your SSH config">{host} (not in your SSH config)</span>
   return (
     <span className="flex items-center gap-2">
-      {h && <HealthDot state={h.health.state} />}
+      {h && <HealthDot state={shownHealth(h).state} />}
       <Link href={hostHref(host)} className="hover:underline">
         {host}
       </Link>
@@ -69,86 +68,75 @@ export function SyncConnectionsPage() {
   )
   const list = q.data?.connections ?? []
   return (
-    <div className="flex flex-col gap-6">
-      <PageHeader title="Connections" summary="Hosts that ferrybox logs in to and backs up from. Nothing is installed on them." actions={add} />
+    <>
+      <PageHeader title="Connections" actions={add} />
       {q.error && <Failed title="Could not read the connections" error={q.error} />}
       {pulls.error && !q.error && <Failed title="Could not read the apps on them" error={pulls.error} />}
       {!q.data ? (
-        q.error ? null : <Skeleton className="h-40" />
+        q.error ? null : <Reading what="the list" />
       ) : list.length === 0 ? (
-        <Empty className="border border-dashed">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <ServerIcon />
-            </EmptyMedia>
-            <EmptyTitle>No connections yet</EmptyTitle>
-            <EmptyDescription>Add a host you already reach over ssh, or this Mac. ferrybox then fetches the backups by itself, on a schedule.</EmptyDescription>
-          </EmptyHeader>
-          <EmptyContent>{add}</EmptyContent>
-        </Empty>
+        <Nothing>No connections yet. Add a host you reach over ssh, or this Mac, and ferrybox fetches its backups by itself.</Nothing>
       ) : (
-        <div className="min-w-0">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Name</TableHead>
-                <TableHead>Host</TableHead>
-                <TableHead className="hidden md:table-cell">Apps</TableHead>
-                <TableHead>Last run</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {list.map((c) => {
-                const apps = pulls.data?.apps.filter((a) => a.connection === c.name) ?? []
-                const last = newestRun(apps)
-                // A newer run of another job must not hide one that fails.
-                const bad = apps.flatMap((a) => a.jobs.filter((j) => needsALook(j, disabled.has(a.tenant)) && (trouble(j.schedule).late || trouble(j.schedule).failing || j.lastRun !== last))).length
-                return (
-                  <TableRow key={c.name} {...rowLink(connectionPath(c.name))}>
-                    <TableCell className="font-medium">
-                      <Link href={connectionPath(c.name)} className="hover:underline">
-                        {c.name}
-                      </Link>
-                    </TableCell>
-                    <TableCell className="whitespace-normal">
-                      <HostCell host={c.host} hosts={hosts.data} />
-                    </TableCell>
-                    <TableCell className="hidden whitespace-normal md:table-cell">
-                      {!pulls.data
-                        ? c.apps
-                        : apps.length === 0
-                          ? "None yet"
-                          : apps.map((a, i) => (
-                              <React.Fragment key={a.tenant}>
-                                {i > 0 && ", "}
-                                <Link href={appPath(a.tenant)} className="hover:underline">
-                                  {a.tenant}
-                                </Link>
-                              </React.Fragment>
-                            ))}
-                    </TableCell>
-                    <TableCell className="whitespace-normal">
-                      {last ? (
-                        <span className="flex flex-wrap items-center gap-2">
-                          <JobFlags job={{ lastRun: last }} />
-                          <Link href={runPath(last.id)} className="text-muted-foreground hover:underline" title={runProblem(last)}>
-                            <When at={last.started} />
-                          </Link>
-                        </span>
-                      ) : (
-                        <span className="text-muted-foreground">Never</span>
-                      )}
-                      {bad > 0 && <span className="mt-0.5 block text-xs text-status-down">{plural(bad, "job needs", "jobs need")} a look</span>}
-                    </TableCell>
-                  </TableRow>
-                )
-              })}
-            </TableBody>
-          </Table>
-        </div>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Name</TableHead>
+              <TableHead>Host</TableHead>
+              <TableHead className="hidden md:table-cell">Apps</TableHead>
+              <TableHead>Last run</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {list.map((c) => {
+              const apps = pulls.data?.apps.filter((a) => a.connection === c.name) ?? []
+              const last = newestRun(apps)
+              // A newer run of another job must not hide one that fails.
+              const bad = apps.flatMap((a) => a.jobs.filter((j) => needsALook(j, disabled.has(a.tenant)) && (trouble(j.schedule).late || trouble(j.schedule).failing || j.lastRun !== last))).length
+              return (
+                <TableRow key={c.name} {...rowLink(connectionPath(c.name))}>
+                  <TableCell className="font-medium">
+                    <Link href={connectionPath(c.name)} className="hover:underline">
+                      {c.name}
+                    </Link>
+                  </TableCell>
+                  <TableCell className="whitespace-normal">
+                    <HostCell host={c.host} hosts={hosts.data} />
+                  </TableCell>
+                  <TableCell className="hidden whitespace-normal md:table-cell">
+                    {!pulls.data
+                      ? c.apps
+                      : apps.length === 0
+                        ? "None yet"
+                        : apps.map((a, i) => (
+                            <React.Fragment key={a.tenant}>
+                              {i > 0 && ", "}
+                              <Link href={appPath(a.tenant)} className="hover:underline">
+                                {a.tenant}
+                              </Link>
+                            </React.Fragment>
+                          ))}
+                  </TableCell>
+                  <TableCell className="whitespace-normal">
+                    {last ? (
+                      <span className="flex flex-wrap items-center gap-2">
+                        <JobFlags job={{ lastRun: last }} />
+                        <Link href={runPath(last.id)} className="text-muted-foreground hover:underline" title={runProblem(last)}>
+                          <When at={last.started} />
+                        </Link>
+                      </span>
+                    ) : (
+                      <span className="text-muted-foreground">Never</span>
+                    )}
+                    {bad > 0 && <span className="mt-0.5 block text-xs text-status-down">{plural(bad, "job needs", "jobs need")} a look</span>}
+                  </TableCell>
+                </TableRow>
+              )
+            })}
+          </TableBody>
+        </Table>
       )}
       {adding && <AddConnectionDialog onClose={() => setAdding(false)} />}
-    </div>
+    </>
   )
 }
 
@@ -167,15 +155,10 @@ export function SyncConnectionPage({ name }: { name: string }) {
   if (!q.data)
     return q.error ? (
       <Failed title={`Could not read ${name}`} error={q.error} />
-    ) : (
-      <div className="flex flex-col gap-4">
-        <Skeleton className="h-10 w-64" />
-        <Skeleton className="h-48 w-full" />
-      </div>
-    )
+    ) : <Reading what="it" />
   if (!c)
     return (
-      <NotHere icon={ServerIcon} title={`No connection ${name}`} back="All connections" href={connectionsPath}>
+      <NotHere title={`No connection ${name}`} back="All connections" href={connectionsPath}>
         ferrybox has no connection with that name. It may have been removed.
       </NotHere>
     )
@@ -185,77 +168,60 @@ export function SyncConnectionPage({ name }: { name: string }) {
   const h = hosts.data?.hosts.find((x) => x.name === c.host && !x.shadowed)
   const last = newestRun(apps)
   return (
-    <div className="flex max-w-5xl flex-col gap-8">
+    <>
       <PageHeader
         title={c.name}
-        summary={
-          last ? (
-            <>
-              {hostName(c.host)} · last run <When at={last.started} />
-            </>
-          ) : (
-            `${hostName(c.host)} · no run yet`
-          )
-        }
-        actions={
+                actions={
           <>
+            <Button variant="ghost" className="text-destructive" onClick={() => setOpen("remove")}>
+              <Trash2Icon data-icon="inline-start" />
+              Remove
+            </Button>
             <Button onClick={() => setOpen("app")}>
               <PlusIcon data-icon="inline-start" />
               Back up an app
-            </Button>
-            <Button variant="outline" className="text-destructive" onClick={() => setOpen("remove")}>
-              <Trash2Icon data-icon="inline-start" />
-              Remove
             </Button>
           </>
         }
       />
       {(q.error ?? pulls.error) && <Failed title="This may be out of date" error={q.error ?? pulls.error} />}
-      <Section title="About">
-        <Field label="Host">
-          <HostCell host={c.host} hosts={hosts.data} />
-        </Field>
-        {h && (
-          <Field label="Health">
-            {healthLabel[h.health.state]}
-            {h.health.error && <span className="text-muted-foreground"> · {h.health.error}</span>}
-          </Field>
-        )}
-        <Field label="Added">
-          <When at={c.created} />
-        </Field>
-      </Section>
+      <Facts
+        items={[
+          ["Host", <HostCell key="h" host={c.host} hosts={hosts.data} />],
+          ["Last run", last ? <When key="l" at={last.started} /> : "Never"],
+          ["Added", <When key="a" at={c.created} />],
+        ]}
+      />
+      {h?.health.error && h.health.state !== "up" && <p className="text-muted-foreground">{sentence(h.health.error)}</p>}
 
       <Section title="Apps" plain>
         {!pulls.data ? (
-          pulls.error ? null : <Skeleton className="h-24" />
+          pulls.error ? null : <Reading what="the list" />
         ) : apps.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Nothing is backed up from here yet.</p>
+          <Nothing>Nothing is backed up from here yet</Nothing>
         ) : (
-          <div className="min-w-0">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>App</TableHead>
-                  <TableHead>Runs as</TableHead>
-                  <TableHead className="text-right">Jobs</TableHead>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>App</TableHead>
+                <TableHead>Runs as</TableHead>
+                <TableHead className="text-right">Jobs</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {apps.map((a) => (
+                <TableRow key={a.tenant} {...rowLink(appPath(a.tenant))}>
+                  <TableCell className="font-medium">
+                    <Link href={appPath(a.tenant)} className="hover:underline">
+                      {a.tenant}
+                    </Link>
+                  </TableCell>
+                  <TableCell className="break-all whitespace-normal">{runsAs(a)}</TableCell>
+                  <TableCell className="text-right">{a.jobs.length === 0 ? "No job yet" : plural(a.jobs.length, "job")}</TableCell>
                 </TableRow>
-              </TableHeader>
-              <TableBody>
-                {apps.map((a) => (
-                  <TableRow key={a.tenant} {...rowLink(appPath(a.tenant))}>
-                    <TableCell className="font-medium">
-                      <Link href={appPath(a.tenant)} className="hover:underline">
-                        {a.tenant}
-                      </Link>
-                    </TableCell>
-                    <TableCell className="break-all whitespace-normal">{runsAs(a)}</TableCell>
-                    <TableCell className="text-right">{a.jobs.length === 0 ? "No job yet" : plural(a.jobs.length, "job")}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
+              ))}
+            </TableBody>
+          </Table>
         )}
       </Section>
 
@@ -272,7 +238,7 @@ export function SyncConnectionPage({ name }: { name: string }) {
           description={
             apps.length > 0
               ? `First stop backing up ${apps.map((a) => a.tenant).join(", ")} from here, on each app's page. Until then ferrybox keeps the connection.`
-              : "ferrybox forgets how to reach this server. The host and all backups stay."
+              : "ferrybox forgets how to reach it. The host and all backups stay."
           }
           command={pullCommands.removeConnection(name)}
           onClose={() => setOpen(undefined)}
@@ -280,6 +246,6 @@ export function SyncConnectionPage({ name }: { name: string }) {
       )}
       {schedule && <ScheduleDialog app={schedule.app.tenant} job={schedule.job.job} schedule={schedule.job.schedule} onClose={() => setSchedule(undefined)} />}
       {edit && <PullJobDialog app={edit.app} old={edit.job} onClose={() => setEdit(undefined)} />}
-    </div>
+    </>
   )
 }
