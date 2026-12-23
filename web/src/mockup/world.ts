@@ -343,7 +343,8 @@ function changes(spans: Span[], from: number, id: string, name: string, path: st
     const at = Date.parse(s.from)
     if (i === 0 || at < from || s.state === "unknown") return []
     const before = spans[i - 1]
-    const verb = kind === "tunnel" ? { up: "opened again", slow: "is slow", down: "dropped" }[s.state] : { up: "came back", slow: "got slow", down: "went down" }[s.state]
+    const again = before.state === "slow" ? "is fast again" : "came back"
+    const verb = kind === "tunnel" ? { up: "opened again", slow: "is slow", down: "dropped" }[s.state] : { up: again, slow: "got slow", down: "went down" }[s.state]
     const away = s.state === "up" && before.state === "down" ? `after ${span(at - Date.parse(before.from))}` : ""
     return [{ id: `${id}-${s.from}`, at, tone: s.state === "up" ? "ok" : s.state === "slow" ? "warn" : "bad", what: `${name} ${verb}`, detail: away, to: path, kind }]
   })

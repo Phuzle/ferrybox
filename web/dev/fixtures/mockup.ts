@@ -47,12 +47,14 @@ const wave = (ms: number, rough: number, end: number[] = []) =>
 
 function history(now: number): MockupHistory {
   const week = 7 * day
+  const night = (n: number) => now - lastAt(now, 3) + n * day
   return {
     hosts: {
       "web-prod": { spans: spans(now, week, [["up", 3 * day + 5 * hour], ["down", 3 * day + 5 * hour - 9 * min], ["up"]]), latency: wave(38, 0.12) },
       "db-prod": { spans: spans(now, week, [["up", 4 * day], ["slow", 4 * day - 2 * hour], ["up", 2 * hour + 10 * min], ["slow"]]), latency: wave(61, 0.2, [420, 1840]) },
       mail: { spans: spans(now, week, [["up"]]), latency: wave(44, 0.1) },
-      staging: { spans: spans(now, week, [["up", 5 * day + 3 * hour], ["down", 5 * day + 2 * hour], ["up", 19 * hour], ["down", 18 * hour + 20 * min], ["up", 25 * min], ["down"]]), latency: wave(52, 0.25) },
+      // It restarts at 03:00, which is when its backup runs.
+      staging: { spans: spans(now, week, [["up", night(2) + 10 * min], ["down", night(2) - 20 * min], ["up", night(1) + 10 * min], ["down", night(1) - 20 * min], ["up", night(0) + 10 * min], ["down", night(0) - 20 * min], ["up", 25 * min], ["down"]]), latency: wave(52, 0.25) },
       homelab: { spans: spans(now, week, [["up", 6 * hour + 40 * min], ["down", 6 * hour], ["up"]]), latency: wave(3, 0.3) },
       pi: { spans: spans(now, week, [["up", 2 * day], ["unknown"]]), latency: [] },
       "github.com": { spans: spans(now, week, [["up"]]), latency: wave(112, 0.15) },
@@ -71,7 +73,7 @@ function history(now: number): MockupHistory {
       1: spans(now, day, [["up", 6 * hour], ["down", 5 * hour], ["up"]]),
       3: spans(now, 7 * hour, [["up"]]),
       4: spans(now, 2 * day, [["up", 6 * hour + 40 * min], ["down", 6 * hour], ["up"]]),
-      5: spans(now, 2 * day, [["up", 19 * hour], ["down", 18 * hour + 20 * min], ["up", 25 * min], ["down"]]),
+      5: spans(now, 2 * day, [["up", night(0) + 10 * min], ["down", night(0) - 20 * min], ["up", 25 * min], ["down"]]),
       2: spans(now, 3 * day, [["up", 2 * day], ["unknown"]]),
       20: spans(now, 2 * day, [["up", 3 * hour + 1 * min], ["down", 3 * hour], ["up"]]),
       21: spans(now, 5 * day, [["up", 4 * day], ["unknown"]]),
@@ -117,38 +119,52 @@ type Plan = {
 
 const unreachable = { code: "unreachable", error: "ssh: connect to host staging.example.com port 2222: Connection refused" }
 
-const plans: Plan[] = [
+// The last hh:00 of this Mac's clock, at least an hour ago so that nothing
+// else in the story overlaps it; weekday 0 is a Sunday.
+function lastAt(now: number, h: number, weekday?: number): number {
+  const d = new Date(now)
+  d.setHours(h, 0, 0, 0)
+  while (d.getTime() > now - hour || (weekday !== undefined && d.getDay() !== weekday)) d.setDate(d.getDate() - 1)
+  return d.getTime()
+}
+const ago = (now: number, at: number) => (now - at) / hour
+
+const plansAt = (now: number): Plan[] => [
   {
     app: "shop", job: "database", newest: 3, every: 6, count: 100, size: 412, grow: 1.1,
     failed: { 13: { code: "disk_full", error: "this Mac's disk is too full: 1.2 GB free, 2 GB kept free" } },
     leaves: [["main/shop.dump", 398 * MB], ["main/globals.sql", 14_200], ["cache/dump.rdb", 14 * MB]],
   },
   {
-    app: "shop", job: "uploads", newest: 9, every: 24, count: 30, size: 8_420, grow: 41,
+    app: "shop", job: "uploads", newest: ago(now, lastAt(now, 3)), every: 24, count: 30, size: 8_420, grow: 41,
     failed: { 6: { code: "client", error: "the backup client stopped: signal: killed" }, 21: { code: "unreachable", error: "ssh: connect to host 203.0.113.10 port 22: Operation timed out" } },
     leaves: [["uploads/products/teapot-blue.jpg", 2_410_000], ["uploads/products/teapot-green.jpg", 2_380_000], ["uploads/products/mug-large.jpg", 1_940_000], ["uploads/banners/winter.png", 4_100_000], ["uploads/index.json", 81_000]],
   },
-  { app: "shop-staging", job: "database", newest: 9, every: 24, count: 30, size: 96, grow: 0.2, failed: { 0: unreachable, 1: unreachable, 2: unreachable, 17: unreachable }, leaves: [["main/shop.dump", 95 * MB]] },
-  { app: "photos", job: "library", newest: 74, every: 168, count: 9, size: 184_300, grow: 1_260, leaves: [["library/2026/11/IMG_4410.HEIC", 3_100_000], ["library/2026/12/IMG_4523.HEIC", 2_900_000], ["library/2026/12/IMG_4524.MOV", 148 * MB], ["library/albums.sqlite", 61 * MB]] },
+  { app: "shop-staging", job: "database", newest: ago(now, lastAt(now, 3)), every: 24, count: 30, size: 96, grow: 0.2, failed: { 0: unreachable, 1: unreachable, 2: unreachable, 17: unreachable }, leaves: [["main/shop.dump", 95 * MB]] },
+  { app: "photos", job: "library", newest: ago(now, lastAt(now, 3, 0)), every: 168, count: 9, size: 184_300, grow: 1_260, leaves: [["library/2026/11/IMG_4410.HEIC", 3_100_000], ["library/2026/12/IMG_4523.HEIC", 2_900_000], ["library/2026/12/IMG_4524.MOV", 148 * MB], ["library/albums.sqlite", 61 * MB]] },
   { app: "notes", job: "vault", newest: 0.4, every: 1, count: 200, size: 214, grow: 0.05, leaves: [["vault/Projects/ferry timetable.md", 4_200], ["vault/Recipes/bread.md", 1_900], ["vault/attachments/scan-0142.pdf", 2_100_000]] },
   { app: "mailbox", job: "nightly", newest: 58, every: 24, count: 24, size: 3_260, grow: 9, pushed: true, leaves: [["mail/you/cur/1734900000.M1", 48_000], ["mail/you/cur/1734900411.M2", 7_400], ["mail/sieve/filters.sieve", 2_100]] },
-  { app: "wiki", job: "nightly", newest: 8, every: 24, count: 30, size: 540, grow: 0.8, leaves: [["data/pages/home.txt", 3_100], ["data/media/logo.svg", 5_200], ["conf/local.php", 1_800, 0o600]] },
+  { app: "wiki", job: "nightly", newest: ago(now, lastAt(now, 4)), every: 24, count: 30, size: 540, grow: 0.8, leaves: [["data/pages/home.txt", 3_100], ["data/media/logo.svg", 5_200], ["conf/local.php", 1_800, 0o600]] },
   { app: "old-blog", job: "files", newest: 40 * 24, every: 168, count: 2, size: 122, grow: 0, leaves: [["site/index.html", 9_100]] },
 ]
 
+// uneven is a number from 0 to 1 that is always the same for one i.
+const uneven = (i: number) => Math.abs((Math.sin(i * 12.9898) * 43_758.5453) % 1)
+
 function backups(now: number): MockSync {
   const made = iso(now - 200 * day)
+  const [at3, at4, sunday] = [lastAt(now, 3), lastAt(now, 4), lastAt(now, 3, 0)]
   let id = 900
   const runs: MockRun[] = []
   const jobs: MockSync["jobs"] = []
-  for (const p of plans) {
+  for (const p of plansAt(now)) {
     const snaps: MockSync["jobs"][number]["snapshots"] = []
     for (let i = 0; i < p.count; i++) {
       const at = now - p.newest * hour - i * p.every * hour
       const failed = p.failed?.[i]
       const bytes = Math.round((p.size - i * p.grow) * MB)
       // What changed since the run before: some days more than others.
-      const stored = Math.round((p.grow * (1.2 + 0.8 * Math.sin(i * 2.1)) + p.size * 0.002) * MB)
+      const stored = Math.round((p.grow * (0.35 + 1.7 * uneven(i + p.count)) + p.size * 0.001) * MB)
       const files = p.leaves.length * 400 - i * 3
       if (!failed) snaps.push(snapshot(p.app, p.job, at, p.leaves, { bytes, files, tag: tagOf(at) }))
       if (p.pushed) continue
@@ -186,11 +202,11 @@ function backups(now: number): MockSync {
     runs,
     schedules: [
       schedule("shop", "database", { kind: "hours", hours: 6, at: undefined, next: iso(now + 3 * hour), lastGood: iso(now - 3 * hour) }),
-      schedule("shop", "uploads", { next: iso(now + 15 * hour), lastGood: iso(now - 9 * hour) }),
-      schedule("shop-staging", "database", { next: iso(now + 15 * hour), failing: true, failingSince: iso(now - 57 * hour), late: true, lateSince: iso(now - 33 * hour), lastGood: iso(now - 81 * hour) }),
-      schedule("photos", "library", { kind: "weekly", weekday: "sun", alertAfterSeconds: 8 * 86_400, next: iso(now + 94 * hour), lastGood: iso(now - 74 * hour) }),
+      schedule("shop", "uploads", { next: iso(at3 + day), lastGood: iso(at3) }),
+      schedule("shop-staging", "database", { next: iso(at3 + day), failing: true, failingSince: iso(at3 - 2 * day), late: true, lateSince: iso(at3 - day), lastGood: iso(at3 - 3 * day) }),
+      schedule("photos", "library", { kind: "weekly", weekday: "sun", alertAfterSeconds: 8 * 86_400, next: iso(sunday + 7 * day), lastGood: iso(sunday) }),
       schedule("notes", "vault", { kind: "hours", hours: 1, at: undefined, next: iso(now + 36 * min), lastGood: iso(now - 24 * min) }),
-      schedule("wiki", "nightly", { next: iso(now + 16 * hour), lastGood: iso(now - 8 * hour) }),
+      schedule("wiki", "nightly", { at: "04:00", next: iso(at4 + day), lastGood: iso(at4) }),
       schedule("mailbox", "nightly", { kind: "none", at: undefined, state: "none", alertAfter: 2 * 86_400, late: true, lateSince: iso(now - 10 * hour), lastGood: iso(now - 58 * hour) }),
       schedule("old-blog", "files", { kind: "weekly", weekday: "mon", state: "disabled" }),
     ],
@@ -281,7 +297,7 @@ const loading: FixtureFn = (now) => ({ ...busy(now), delayMs: 3_600_000 })
 const failing: FixtureFn = (now) => {
   const locked = { status: 500, error: "database is locked" }
   const off = { status: 503, error: "sync is not started: its folder cannot be opened" }
-  const apps = Object.fromEntries(plans.map((p) => [`GET /v1/sync/tenants/${p.app}`, off]))
+  const apps = Object.fromEntries(plansAt(now).map((p) => [`GET /v1/sync/tenants/${p.app}`, off]))
   return {
     ...busy(now),
     errors: {

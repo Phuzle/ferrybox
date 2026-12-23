@@ -9,7 +9,10 @@ import type { FactsProps, PageProps, Parts, RowProps, SectionProps } from "../pa
 import { Go } from "../route"
 
 /** The grid every row of this direction sits on. Name, line, state, action. */
-export const rowGrid = "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 md:grid-cols-[13rem_minmax(0,1fr)_10.5rem_auto] lg:grid-cols-[15rem_minmax(0,1fr)_11rem_auto]"
+export const rowGrid = "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 md:grid-cols-[12rem_minmax(0,1fr)_9.5rem_var(--act,9.5rem)] lg:grid-cols-[15rem_minmax(0,1fr)_11rem_var(--act,9.5rem)]"
+
+/** A lane fills its row's whole height, so that "now" is one line down the page. */
+export const laneCell = "md:flex md:items-center md:self-stretch [&>*]:w-full [&>[role=img]]:md:h-auto [&>[role=img]]:md:self-stretch"
 
 function Page({ title, lead, actions, up, children }: PageProps) {
   return (
@@ -58,9 +61,9 @@ function Row({ to, title, detail, middle, state, actions }: RowProps) {
         )}
         {detail && <div className="text-sm text-muted-foreground md:truncate">{detail}</div>}
       </div>
-      <div className={cn("order-3 col-span-2 min-w-0 md:order-none md:col-span-1", !middle && "hidden md:block")}>{middle}</div>
+      <div className={cn(laneCell, "order-3 col-span-2 min-w-0 md:order-none md:-my-1.5 md:col-span-1", !middle && "max-md:hidden")}>{middle}</div>
       <div className="justify-self-end md:justify-self-start">{state}</div>
-      <div className={cn("order-4 col-span-2 flex justify-end gap-1.5 md:order-none md:col-span-1", !actions && "hidden md:flex")}>{actions}</div>
+      <div className={cn("order-4 col-span-2 flex justify-end gap-1.5 md:order-none md:col-span-1", !actions && "max-md:hidden")}>{actions}</div>
     </div>
   )
 }
