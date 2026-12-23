@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -24,6 +25,16 @@ const (
 	MaxDatabases = 50
 	maxProblems  = 50
 	maxOdd       = 100
+	// maxDepth and maxImplied limit the copy's folders: an entry deeper than
+	// that is not written, and folders that no entry names cost a backup
+	// nothing to ask for.
+	maxDepth   = 100
+	maxImplied = 100_000
+	// maxGivenUp databases that took too long or too much memory end the
+	// step: the rest would likely do the same.
+	maxGivenUp = 2
+	// maxRecheck damaged blobs are marked after a test; a scrub finds more.
+	maxRecheck = 1000
 	// maxListed is how many tables of all databases together are kept.
 	maxListed = 2000
 	// sqliteMagic starts every SQLite database.
@@ -36,6 +47,7 @@ const (
 var (
 	errCancelled = errors.New("cancelled")
 	errStopping  = errors.New("ferrybox stopped")
+	errTooLong   = errors.New("the test took too long. Nothing is known to be wrong with the backup")
 	errGone      = errors.New("the backup was removed while it was tested")
 )
 
@@ -99,7 +111,7 @@ func diskFull(err error) bool {
 
 // badName says that the disk here refused an entry for its name.
 func badName(err error) bool {
-	for _, e := range []error{os.ErrExist, os.ErrInvalid, syscall.EINVAL, syscall.EILSEQ, syscall.ENAMETOOLONG} {
+	for _, e := range []error{restore.ErrTooDeep, restore.ErrTooManyFolders, os.ErrExist, os.ErrInvalid, syscall.EINVAL, syscall.EILSEQ, syscall.ENAMETOOLONG} {
 		if errors.Is(err, e) {
 			return true
 		}
@@ -116,6 +128,27 @@ func sourceOf(p string) string { s, _, _ := strings.Cut(p, "/"); return s }
 // room is how much disk a copy of snap's opened sources takes.
 func room(snap *restore.Snapshot) (files int, bytes, disk int64) {
 	kinds := kindsOf(snap)
+	// The folders above an entry are made too, named or not.
+	folders, implied := map[string]bool{}, 0
+	for _, e := range snap.Manifest.Entries {
+		if e.Type == "dir" {
+			folders[e.Path] = true
+		}
+	}
+	for _, e := range snap.Manifest.Entries {
+		if !opened(kinds[sourceOf(e.Path)]) || strings.Count(e.Path, "/") >= maxDepth {
+			continue
+		}
+		for p := e.Path; implied < maxImplied; implied++ {
+			i := strings.LastIndexByte(p, '/')
+			if i < 0 || folders[p[:i]] {
+				break // and so are those above it
+			}
+			p = p[:i]
+			folders[p] = true
+		}
+	}
+	disk = int64(implied) * 4096
 	for _, e := range snap.Manifest.Entries {
 		if e.Type == "file" {
 			files++
@@ -188,10 +221,11 @@ func (w *work) stepDone(id, result, detail string) {
 
 func (w *work) problem(p, text string) {
 	w.failed[sourceOf(p)] = true
+	if len(w.t.Problems) >= maxProblems {
+		return
+	}
 	w.edit(func(t *Test) {
-		if len(t.Problems) < maxProblems {
-			t.Problems = append(t.Problems, Problem{Path: sqlitecheck.Clean(p), Text: text})
-		}
+		t.Problems = append(t.Problems, Problem{Path: sqlitecheck.Clean(p), Text: text})
 	})
 }
 
@@ -237,7 +271,7 @@ func (w *work) steps(ctx context.Context) error {
 	if err := w.restore(ctx); err != nil {
 		return err
 	}
-	if err := w.checkFiles(); err != nil {
+	if err := w.checkFiles(ctx); err != nil {
 		return err
 	}
 	if err := w.checkDatabases(ctx); err != nil {
@@ -253,12 +287,12 @@ func (w *work) restore(ctx context.Context) error {
 	if err := os.Mkdir(to, 0o700); err != nil {
 		return err
 	}
-	res, err := part.ToDir(ctx, to, restore.Options{Plain: true})
+	res, err := part.ToDir(ctx, to, restore.Options{Plain: true, MaxDepth: maxDepth, MaxImplied: maxImplied})
 	if err != nil {
 		return err
 	}
 	w.files = res.Files
-	lost, names := 0, map[string]int{}
+	lost, names, refused := 0, map[string]int{}, map[string]bool{}
 	for _, p := range res.Problems {
 		w.skip[p.Path] = true
 		src := sourceOf(p.Path)
@@ -269,25 +303,29 @@ func (w *work) restore(ctx context.Context) error {
 		case diskFull(p.Err):
 			return noSpaceError{w.r.floor(), w.r.freeNow()}
 		case badName(p.Err):
-			// Not the backup's fault: check that its bytes are there.
 			names[src]++
-			res, err := part.Filter(func(e protocol.Entry) bool { return e.Path == p.Path || strings.HasPrefix(e.Path, p.Path+"/") }).Verify(ctx)
-			if err != nil {
-				return err
-			}
-			for _, q := range res.Problems {
-				if !damaged(q.Err) {
-					return fmt.Errorf("reading the backup: %w", q.Err)
-				}
-				lost++
-				w.problem(q.Path, "It cannot be restored: some of its data is missing or damaged")
-			}
+			refused[p.Path] = true
 		default:
 			return fmt.Errorf("a file could not be copied: %w", p.Err)
 		}
 	}
+	if len(refused) > 0 {
+		// Not the backup's fault: check that their bytes are there, all in
+		// one pass, as there can be very many.
+		res, err := part.Filter(func(e protocol.Entry) bool { return within(refused, e.Path) }).Verify(ctx)
+		if err != nil {
+			return err
+		}
+		for _, q := range res.Problems {
+			if !damaged(q.Err) {
+				return fmt.Errorf("reading the backup: %w", q.Err)
+			}
+			lost++
+			w.problem(q.Path, "It cannot be restored: some of its data is missing or damaged")
+		}
+	}
 	for _, s := range slices.Sorted(mapKeys(names)) {
-		w.strange(s, false, Odd{Code: OddNames, Text: fmt.Sprintf("%s in %s cannot be written on this machine: their names differ only in upper and lower case, or its disk cannot hold them. Their bytes are intact",
+		w.strange(s, false, Odd{Code: OddNames, Text: fmt.Sprintf("%s in %s cannot be written on this machine: their names differ only in upper and lower case, its disk cannot hold them, or they are in too many folders. Their bytes are intact",
 			plural(names[s], "entry", "entries"), s)})
 	}
 	detail := plural(res.Files, "file", "files") + ", " + size(res.Bytes)
@@ -303,7 +341,7 @@ func (w *work) restore(ctx context.Context) error {
 }
 
 // checkFiles compares the copy with the backup's list.
-func (w *work) checkFiles() error {
+func (w *work) checkFiles(ctx context.Context) error {
 	w.step(StepFiles)
 	root, err := os.OpenRoot(filepath.Join(w.dir, "files"))
 	if err != nil {
@@ -316,6 +354,9 @@ func (w *work) checkFiles() error {
 		src := sourceOf(e.Path)
 		if e.Type != "file" || !opened(w.kinds[src]) {
 			continue
+		}
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
 		}
 		want++
 		perSource[src]++
@@ -351,9 +392,12 @@ func (w *work) checkFiles() error {
 }
 
 // skipped says that p, or a folder above it, was not restored.
-func (w *work) skipped(p string) bool {
+func (w *work) skipped(p string) bool { return within(w.skip, p) }
+
+// within says that p, or a folder above it, is in set.
+func within(set map[string]bool, p string) bool {
 	for {
-		if w.skip[p] {
+		if set[p] {
 			return true
 		}
 		i := strings.LastIndexByte(p, '/')
@@ -369,9 +413,12 @@ type candidate struct {
 	path, source string
 	bytes        int64
 	should       bool // its source says so
+	// live: it is a plain copy of a file whose newest rows can be in
+	// another one, the write-ahead log. SQLite sources are copied whole.
+	live bool
 }
 
-func (w *work) find(root *os.Root) (list []candidate, err error) {
+func (w *work) find(ctx context.Context, root *os.Root) (list []candidate, err error) {
 	for _, e := range w.snap.Manifest.Entries {
 		src := sourceOf(e.Path)
 		kind := w.kinds[src]
@@ -383,16 +430,23 @@ func (w *work) find(root *os.Root) (list []candidate, err error) {
 			if *e.Size < 512 {
 				continue
 			}
+			if ctx.Err() != nil {
+				return nil, context.Cause(ctx)
+			}
 			f, err := root.Open("files/" + e.Path)
 			if err != nil {
 				return nil, err
 			}
-			b := make([]byte, len(sqliteMagic))
-			n, _ := f.Read(b)
+			b := make([]byte, 20)
+			_, err = io.ReadFull(f, b)
 			f.Close()
-			if string(b[:n]) != sqliteMagic {
+			if err != nil {
+				return nil, err
+			}
+			if string(b[:len(sqliteMagic)]) != sqliteMagic {
 				continue
 			}
+			c.live = b[18] == 2 || b[19] == 2 // the format versions; 2 is WAL
 		}
 		list = append(list, c)
 	}
@@ -406,7 +460,7 @@ func (w *work) checkDatabases(ctx context.Context) error {
 		return err
 	}
 	defer root.Close()
-	list, err := w.find(root)
+	list, err := w.find(ctx, root)
 	if err != nil {
 		return err
 	}
@@ -419,15 +473,18 @@ func (w *work) checkDatabases(ctx context.Context) error {
 			sizes[e.Path] = *e.Size
 		}
 	}
-	done, bad, oddBefore := 0, 0, len(w.odd)
-	names := map[string]bool{}
+	done, bad, gaveUp, oddBefore := 0, 0, 0, len(w.odd)
+	names := newNamer()
 	for i, c := range list {
-		name := unique(names, sqlitecheck.Clean(c.path))
+		name := names.unique(sqlitecheck.Clean(c.path))
 		if i >= MaxDatabases {
 			w.c.kept[name] = true
 			w.strange(c.source, true, Odd{Code: OddTooMany, Text: fmt.Sprintf("Only the first %d databases were opened, of %d", MaxDatabases, len(list))})
-			for _, r := range list[i:] {
-				w.c.kept[unique(names, sqlitecheck.Clean(r.path))] = true
+			for _, r := range list[i+1:] {
+				if ctx.Err() != nil {
+					return context.Cause(ctx)
+				}
+				w.c.kept[names.unique(sqlitecheck.Clean(r.path))] = true
 			}
 			break
 		}
@@ -435,13 +492,17 @@ func (w *work) checkDatabases(ctx context.Context) error {
 		if err := w.r.yield(ctx, w.t); err != nil {
 			return err
 		}
-		hot := !c.should && (sizes[c.path+"-wal"] > 0 || sizes[c.path+"-journal"] > 0)
+		hot := c.live || !c.should && (sizes[c.path+"-wal"] > 0 || sizes[c.path+"-journal"] > 0)
 		if hot {
 			// What is in the main file alone may be old or half written.
 			w.c.kept[name] = true
-			d.Result, d.Detail = NotTested, "It was copied while its app used it, so it was not opened"
+			d.Result, d.Detail = NotTested, "It may have been copied while its app used it, and lack its newest rows, so it was not opened"
 			w.strange(c.source, true, Odd{Code: OddInUse, Database: name,
-				Text: base(name) + " was copied while its app used it, and was not tested. Back it up as an SQLite database instead of in a folder"})
+				Text: base(name) + " may have been copied while its app used it, and lack its newest rows, so it was not tested. Back it up as an SQLite database instead of in a folder"})
+		} else if gaveUp >= maxGivenUp {
+			w.c.kept[name] = true
+			d.Result, d.Detail = NotTested, "Not opened: databases before it took too long or too much memory"
+			w.untested[c.source] = d.Detail
 		} else {
 			// A name of ferrybox's own: nothing about the file the process
 			// opens comes from the backup but its bytes.
@@ -454,6 +515,9 @@ func (w *work) checkDatabases(ctx context.Context) error {
 				return context.Cause(ctx)
 			}
 			if err != nil {
+				if errors.Is(err, sqlitecheck.ErrTooSlow) || errors.Is(err, sqlitecheck.ErrTooBig) {
+					gaveUp++
+				}
 				w.c.kept[name] = true
 				text := sentence(plain(err))
 				d.Result, d.Detail = NotTested, text
@@ -473,7 +537,7 @@ func (w *work) checkDatabases(ctx context.Context) error {
 		}
 		w.edit(func(t *Test) { t.Databases = append(t.Databases, d) })
 	}
-	w.gone(names)
+	w.gone(names.taken)
 
 	perSource := map[string][2]int{}
 	for _, d := range w.t.Databases {
@@ -511,11 +575,11 @@ func (w *work) report(d *Database, c candidate, rep *sqlitecheck.Report) {
 	rep.Tables = rep.Tables[:min(len(rep.Tables), maxListed-w.listed)]
 	w.listed += len(rep.Tables)
 	before := w.c.before[d.Path]
-	names := map[string]bool{}
+	names := newNamer()
 	now := map[string]int64{}
 	limit := w.r.now().Add(-rememberRows)
 	for _, t := range rep.Tables {
-		out := Table{Name: unique(names, t.Name), Rows: t.Rows}
+		out := Table{Name: names.unique(t.Name), Rows: t.Rows}
 		switch {
 		case t.Virtual:
 			out.Note = "a virtual table: not counted"
@@ -562,7 +626,7 @@ func (w *work) report(d *Database, c candidate, rep *sqlitecheck.Report) {
 			Text: fmt.Sprintf("Only the first %d tables of %s were counted, of %s", len(rep.Tables), base(d.Path), number(int64(rep.TableCount)))})
 	} else {
 		for _, name := range slices.Sorted(mapKeys(before)) {
-			if b := before[name]; b.rows > 0 && !names[name] {
+			if b := before[name]; b.rows > 0 && !names.taken[name] {
 				d.Result = OddResult
 				w.strange(c.source, false, Odd{Code: OddTableGone, Database: d.Path, Table: name, Before: &b.rows, BeforeAt: b.at,
 					Text: fmt.Sprintf("%s is gone, it had %s before", name, plural64(b.rows, "row", "rows"))})
@@ -722,14 +786,23 @@ func limitFor(n int64) time.Duration {
 	return min(10*time.Minute+time.Duration(n/(10<<20))*time.Second, 6*time.Hour)
 }
 
-// unique returns name, or name with a number when taken: two names can
-// become one when they are cleaned.
-func unique(taken map[string]bool, name string) string {
+// namer keeps names apart: two can become one when they are cleaned.
+type namer struct {
+	taken map[string]bool
+	last  map[string]int // the last number given to a name
+}
+
+func newNamer() *namer { return &namer{taken: map[string]bool{}, last: map[string]int{}} }
+
+// unique returns name, or name with a number when it is taken. It goes on
+// from the last number, so that many equal names do not take forever.
+func (n *namer) unique(name string) string {
 	out := name
-	for i := 2; taken[out]; i++ {
-		out = fmt.Sprintf("%s (%d)", name, i)
+	for n.taken[out] {
+		n.last[name]++
+		out = fmt.Sprintf("%s (%d)", name, n.last[name]+1)
 	}
-	taken[out] = true
+	n.taken[out] = true
 	return out
 }
 

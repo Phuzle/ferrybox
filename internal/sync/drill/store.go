@@ -132,12 +132,13 @@ func (s *testStore) query(ctx context.Context, q string, args ...any) ([]Test, e
 	return out, rows.Err()
 }
 
-// interrupt ends the test that was running when ferrybox last stopped.
-func (s *testStore) interrupt(ctx context.Context, now string) (int, error) {
+// interrupt ends a test that is recorded as running and is not: ferrybox
+// stopped, or its end could not be saved.
+func (s *testStore) interrupt(ctx context.Context, now, why string) (int, error) {
 	list, err := s.query(ctx, `SELECT `+testColumns+` FROM sync_tests WHERE state = 'running'`)
 	for _, t := range list {
 		if err == nil {
-			t.State, t.Ended, t.Summary = StateInterrupted, now, interruptedText
+			t.State, t.Ended, t.Summary = StateInterrupted, now, why
 			err = s.end(ctx, t, nil)
 		}
 	}

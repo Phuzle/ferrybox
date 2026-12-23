@@ -22,6 +22,7 @@ import (
 	"github.com/Phuzle/ferrybox/internal/sync/chunk"
 	"github.com/Phuzle/ferrybox/internal/sync/drill/sqlitecheck"
 	"github.com/Phuzle/ferrybox/internal/sync/protocol"
+	"github.com/Phuzle/ferrybox/internal/sync/restore"
 	"github.com/Phuzle/ferrybox/internal/sync/store"
 	"github.com/Phuzle/ferrybox/internal/web/webtest"
 )
@@ -136,8 +137,13 @@ func (r *rig) commit(tenant, job string, srcs ...src) string {
 	if err := r.s.AddPulledTenant(r.ctx, tenant); err != nil && !strings.Contains(err.Error(), "already") {
 		must(err)
 	}
+	stored := map[string]bool{}
 	put := func(b []byte) string {
 		d := protocol.Digest(b)
+		if stored[d] {
+			return d
+		}
+		stored[d] = true
 		_, err := r.s.PutBlob(r.ctx, tenant, d, int64(len(b)), store.Raw, bytes.NewReader(b))
 		must(err)
 		return d
@@ -277,4 +283,53 @@ func stepResults(t Test) string {
 		out = append(out, s.Result)
 	}
 	return strings.Join(out, " ")
+}
+
+// backup starts or ends a backup, as the scheduler sees one.
+func (r *rig) backup(on bool) {
+	r.t.Helper()
+	q := `DELETE FROM sync_runs`
+	if on {
+		q = `INSERT INTO sync_runs (tenant, job, trigger, attempt, mode, state, started_at) VALUES ('app', 'data', 'manual', 1, 'client', 'running', '2026-01-01T00:00:00Z')`
+	}
+	if _, err := r.d.DB().Exec(q); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// startWaiting starts a test, and a backup before the test reads its first
+// file: it returns when the test waits.
+func (r *rig) startWaiting(tenant, job string) Test {
+	r.t.Helper()
+	for {
+		got, err := r.StartTest(r.ctx, tenant, job, "", Manual)
+		if err != nil {
+			r.t.Fatal(err)
+		}
+		r.backup(true)
+		for range 40 {
+			if run := r.Running(); run == nil {
+				break
+			} else if run.Progress != nil && run.Progress.Waiting {
+				return got
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		r.backup(false)
+		r.ended(got.ID)
+	}
+}
+
+// open opens the newest snapshot as a test does.
+func (r *rig) open(tenant, job string) *restore.Snapshot {
+	r.t.Helper()
+	keys, err := restore.LocalKeys(r.ctx, r.s)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	snap, err := restore.Open(r.ctx, restore.Local(r.s), restore.Ref{Tenant: tenant, Job: job, Tag: "latest"}, keys)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return snap
 }
