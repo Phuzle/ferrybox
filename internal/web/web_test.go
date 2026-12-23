@@ -186,7 +186,7 @@ func testServer(t *testing.T, app fstest.MapFS) (*httptest.Server, *Auth) {
 	if fsys != nil {
 		h = Handler(api.NewHTTPHandler(fakeBackend{}), a, fsys)
 	}
-	srv := httptest.NewServer(api.ForHTTP(h, nil))
+	srv := httptest.NewServer(api.ForHTTP(h, []string{"ferrybox.localhost"}))
 	t.Cleanup(srv.Close)
 	return srv, a
 }
@@ -195,6 +195,10 @@ func do(t *testing.T, c *http.Client, method, url, body string, hdr ...string) (
 	t.Helper()
 	req, _ := http.NewRequest(method, url, strings.NewReader(body))
 	for i := 0; i+1 < len(hdr); i += 2 {
+		if hdr[i] == "Host" {
+			req.Host = hdr[i+1]
+			continue
+		}
 		req.Header.Set(hdr[i], hdr[i+1])
 	}
 	resp, err := c.Do(req)
@@ -271,8 +275,13 @@ func TestHandlerAuth(t *testing.T) {
 		t.Errorf("session = %s", body)
 	}
 
-	// Behind an HTTPS proxy the cookie is Secure.
+	// Behind an HTTPS proxy the cookie is Secure; the direct address does
+	// not take a client's word for it.
 	resp, _ = do(t, c, "POST", srv.URL+"/v1/auth/login", `{"password":"dashboard pw"}`, "X-Forwarded-Proto", "https")
+	if cs := resp.Cookies(); len(cs) != 1 || cs[0].Secure || cs[0].Name != CookieName {
+		t.Errorf("cookie at the direct address: %v", cs)
+	}
+	resp, _ = do(t, c, "POST", srv.URL+"/v1/auth/login", `{"password":"dashboard pw"}`, "X-Forwarded-Proto", "https", "Host", "ferrybox.localhost")
 	if cs := resp.Cookies(); len(cs) != 1 || !cs[0].Secure || cs[0].Name != SecureCookieName {
 		t.Errorf("cookie behind https: %v", cs)
 	}
@@ -499,7 +508,7 @@ func TestHandlerSessions(t *testing.T) {
 	}
 
 	// Over HTTPS the cookie is __Host- and Secure, and only that one counts.
-	https := []string{"X-Forwarded-Proto", "https"}
+	https := []string{"X-Forwarded-Proto", "https", "Host", "ferrybox.localhost"}
 	sec := login("", https...)
 	if sec.Name != SecureCookieName || !sec.Secure || sec.Path != "/" || sec.Domain != "" || !sec.HttpOnly {
 		t.Errorf("https cookie = %+v", sec)
@@ -513,7 +522,7 @@ func TestHandlerSessions(t *testing.T) {
 	if code := status(SecureCookieName + "=" + sec.Value); code != http.StatusUnauthorized {
 		t.Errorf("__Host- cookie over plain http: %d", code)
 	}
-	resp, _ := do(t, c, "POST", srv.URL+"/v1/auth/logout", "", "Cookie", SecureCookieName+"="+sec.Value, https[0], https[1])
+	resp, _ := do(t, c, "POST", srv.URL+"/v1/auth/logout", "", "Cookie", SecureCookieName+"="+sec.Value, https[0], https[1], https[2], https[3])
 	if cs := resp.Cookies(); len(cs) != 1 || cs[0].Name != SecureCookieName || cs[0].MaxAge != -1 {
 		t.Errorf("https logout cookie: %v", cs)
 	}

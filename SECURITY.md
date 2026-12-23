@@ -24,7 +24,9 @@ Until v1.0, fixes go to the `main` branch and the latest release only (v0.3.0 at
 - **Password prompts** are answered only for ssh processes the daemon started itself, and a saved password is only
   given to the host it belongs to, never to a jump host.
 - **The dashboard** listens on loopback only, requires a password (argon2id), uses HttpOnly SameSite=Strict cookies,
-  and checks the Host and Origin of every request.
+  and checks the Host and Origin of every request. Behind a local HTTPS proxy (`ferrybox setup --https`) the same checks
+  apply and the cookie is also Secure; forwarded headers count only for the `.localhost` names in `config.json`, never at
+  `127.0.0.1` or `localhost`.
 - **Backups** are verified by hash on arrival, committed atomically and acknowledged with signed receipts; restores
   never overwrite files or follow symlinks.
 - **`~/.ssh/config`**, **`~/.aws/config`**, **`~/.aws/credentials`** and the kubeconfig are only changed when you ask,

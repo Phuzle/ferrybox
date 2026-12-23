@@ -243,10 +243,13 @@ func TestReadRequest(t *testing.T) {
 func TestDashboardURL(t *testing.T) {
 	for _, u := range []string{
 		"http://127.0.0.1:7319/", "http://127.0.0.1:7419/aws/databases", "http://localhost:7319/ssh/hosts",
-		"http://[::1]:7319/keys",
+		"http://[::1]:7319/keys", "https://ferrybox.localhost/ssh/hosts", "https://ferrybox-dev.localhost", "https://a.b.localhost:8443/keys",
 	} {
 		if !DashboardURL(u) {
 			t.Errorf("DashboardURL(%q) = false", u)
+		}
+		if !opensOnClick(u) {
+			t.Errorf("a click does not open %q", u)
 		}
 	}
 	for _, u := range []string{
@@ -254,10 +257,16 @@ func TestDashboardURL(t *testing.T) {
 		"javascript:alert(1)", "file:///etc/passwd", "http://127.0.0.1.evil.com", "http://127.0.0.1.evil.com:7319/",
 		"http://127.0.0.1/", "http://localhost/", "http://[::1]/", "http://127.0.0.1:0/", "http://127.0.0.1:99999/",
 		"http://127.0.0.1:7319@evil.com/", "http://user@127.0.0.1:7319/", "http://ferrybox.localhost:7319/",
+		"https://localhost/", "https://.localhost/", "https://a..localhost/", "https://ferrybox.localhost.evil.com/", "https://evil.com/.localhost",
+		"https://evil.com#.localhost", "https://me@ferrybox.localhost/", "https://ferrybox.localhost@evil.com/", "https://ferrybox.localhost:0/",
+		"https://ferrybox.localhost:99999/", "https://evil.com%2f.localhost/", "https://-a.localhost/", "https://a.localhost\n/", "ftp://ferrybox.localhost/",
 		"http://0.0.0.0:7319/", "http://127.0.0.2:7319/", "http://LOCALHOST:7319/", "//127.0.0.1:7319/", "/ssh/hosts", "",
 	} {
 		if DashboardURL(u) {
 			t.Errorf("DashboardURL(%q) = true", u)
+		}
+		if opensOnClick(u) {
+			t.Errorf("a click opens %q", u)
 		}
 	}
 }

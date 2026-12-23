@@ -187,6 +187,15 @@ func TestLoadConfig(t *testing.T) {
 		`{"allowed_hosts": ["192.168.1.2"]}`:                                            "not a loopback",
 		`{"allowed_hosts": ["*.localhost"]}`:                                            "allowed_hosts",
 		`{"allowed_hosts": ["ferrybox.localhost:443"]}`:                                 "allowed_hosts",
+		`{"dashboard_url": "https://ferrybox.localhost"}`:                               "",
+		`{"dashboard_url": "https://ferrybox.localhost:8443"}`:                          "",
+		`{"dashboard_url": "http://ferrybox.localhost"}`:                                "dashboard_url",
+		`{"dashboard_url": "https://ferrybox.localhost/"}`:                              "dashboard_url",
+		`{"dashboard_url": "https://ferrybox.localhost:0"}`:                             "dashboard_url",
+		`{"dashboard_url": "https://ferrybox.localhost:"}`:                              "dashboard_url",
+		`{"dashboard_url": "https://me@ferrybox.localhost"}`:                            "dashboard_url",
+		`{"dashboard_url": "https://localhost"}`:                                        "dashboard_url",
+		`{"dashboard_url": "https://evil.example"}`:                                     "dashboard_url",
 		`{"allowed_hosts": ["http://x"]}`:                                               "allowed_hosts",
 		`{"push_addr": "0.0.0.0:7320"}`:                                                 "",
 		`{"push_addr": "7320"}`:                                                         "push_addr",
@@ -430,6 +439,43 @@ func TestWorkspaceTightenedAndSymlinkRefused(t *testing.T) {
 	_, err := Start(context.Background(), Options{Workspace: Workspace{Dir: link}, HTTPAddr: "127.0.0.1:0"})
 	if err == nil || !strings.Contains(err.Error(), "is a symlink to") || !strings.Contains(err.Error(), "-workspace or FERRYBOX_WORKSPACE") {
 		t.Fatalf("symlinked workspace: %v", err)
+	}
+}
+
+func TestEditConfig(t *testing.T) {
+	ws := Workspace{Dir: filepath.Join(shortTempDir(t), "new")}
+	set := func(u string) error { return ws.EditConfig(func(c *Config) { c.DashboardURL = u }) }
+	if err := set("https://ferrybox.localhost"); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := ReadConfig(ws.ConfigPath())
+	if err != nil || cfg.DashboardURL != "https://ferrybox.localhost" || cfg.HTTPAddr != DefaultHTTPAddr {
+		t.Errorf("config %+v %v", cfg, err)
+	}
+	// A bad value leaves the file as it was, and nothing else behind.
+	before, _ := os.ReadFile(ws.ConfigPath())
+	if err := set("https://evil.example"); err == nil {
+		t.Error("wrote a config that does not load")
+	}
+	after, _ := os.ReadFile(ws.ConfigPath())
+	if string(before) != string(after) {
+		t.Errorf("config changed:\n%s", after)
+	}
+	// Through a symlink, the target changes and the link stays.
+	real := filepath.Join(shortTempDir(t), "mine.json")
+	os.Rename(ws.ConfigPath(), real)
+	os.Symlink(real, ws.ConfigPath())
+	if err := set(""); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(ws.ConfigPath()); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Error("the symlink was replaced")
+	}
+	if b, _ := os.ReadFile(real); strings.Contains(string(b), "dashboard_url") {
+		t.Errorf("target:\n%s", b)
+	}
+	if left, _ := filepath.Glob(filepath.Join(ws.Dir, ".config.json.*")); len(left) != 0 {
+		t.Errorf("left behind: %v", left)
 	}
 }
 

@@ -64,7 +64,7 @@ func runStatus(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "  namespace  %s\n", st.Namespace)
 	}
 	fmt.Fprintf(stdout, "  workspace  %s\n", st.Workspace)
-	fmt.Fprintf(stdout, "  dashboard  http://%s\n", st.HTTPAddr)
+	fmt.Fprintf(stdout, "  dashboard  %s\n", dashboardAt(st.DashboardURL, st.HTTPAddr))
 	fmt.Fprintf(stdout, "  socket     %s\n", st.Socket)
 	var schema []string
 	for _, d := range slices.Sorted(maps.Keys(st.Schema)) {
