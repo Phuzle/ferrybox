@@ -50,7 +50,15 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		SSMPluginPath: func() string { return aws.ToolPath(sshm.SSMPlugin) }}
 	awsSessions := &aws.Sessions{OnSignIn: forwards.AWSSignedIn}
 	syncSvc := &syncapi.Service{}
-	pulls := &pull.Puller{Sync: syncSvc, Askpass: askpass, Version: version}
+	pulls := &pull.Puller{Sync: syncSvc, Askpass: askpass, Version: version, ApproveCommand: approveCommand(ws.Dir),
+		SSHHost: func(name string) (string, bool) {
+			c, _ := sshConfig.Config()
+			if c == nil {
+				return "", false
+			}
+			h, ok := c.Host(name, sshm.LocalUser())
+			return h.HostName, ok
+		}}
 	syncSvc.Late, syncSvc.Pulled = pulls.LateJobs, pulls.HasJob
 	health := &sshm.HealthChecker{Watcher: sshConfig}
 	// The kubeconfig's contexts (T-43): kubectl runs with aws on its PATH,

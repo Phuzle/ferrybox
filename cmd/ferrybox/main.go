@@ -51,6 +51,7 @@ var commands = []command{
 	{"forwards", "save port forwards that run in the background", runForwards},
 	{"tenants", "add and list the apps that push backups, and their tokens", runTenants},
 	{"sync", "pull backups from servers over ssh: connections, apps, jobs and runs", runSync},
+	{"approve", "set up a backup that was filled in in the dashboard", runApprove},
 	{"snapshots", "list, show, compare and verify backups, and set how long they are kept", runSnapshots},
 	{"restore", "restore a backup into a folder or a tar stream", runRestore},
 	{"ssh", "connect to a host: like ssh, plus containers, login commands and terminal apps", runSSH},

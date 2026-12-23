@@ -35,6 +35,9 @@ import (
 //	DELETE /v1/sync/schedules/{tenant}/{job}
 //	POST   …/schedules/{tenant}/{job}/pause, …/resume
 //
+// Drafts of all of these for a job to come, made in the browser and
+// approved on the socket, are in draft_routes.go.
+//
 // A schedule only decides when a job that is set up runs, as Run now does,
 // so the dashboard can change it.
 func (p *Puller) Routes() []api.Route {
@@ -55,7 +58,7 @@ func (p *Puller) Routes() []api.Route {
 		})}
 	}
 	ok := func(err error) (int, any, error) { return http.StatusOK, struct{}{}, err }
-	return []api.Route{
+	return append(p.draftRoutes(route), []api.Route{
 		route("GET /v1/sync/connections", false, func(st *pullStore, r *http.Request) (int, any, error) {
 			list, err := st.Connections(r.Context())
 			return http.StatusOK, map[string]any{"connections": list}, err
@@ -205,7 +208,7 @@ func (p *Puller) Routes() []api.Route {
 			s, err := p.Pause(r.Context(), r.PathValue("tenant"), r.PathValue("job"), false)
 			return http.StatusOK, s, err
 		}),
-	}
+	}...)
 }
 
 func hasConnection(list []Connection, name string) bool {
@@ -260,6 +263,10 @@ func (p *Puller) fail(w http.ResponseWriter, err error) {
 		out(http.StatusConflict, "running")
 	case errors.Is(err, ErrInUse):
 		out(http.StatusConflict, "in_use")
+	case errors.Is(err, errDraftsFull):
+		out(http.StatusTooManyRequests, "too_many")
+	case errors.As(err, new(conflictError)):
+		out(http.StatusConflict, "conflict")
 	case errors.Is(err, ErrExists):
 		out(http.StatusConflict, "exists")
 	case errors.Is(err, errOff), errors.Is(err, errStopping):

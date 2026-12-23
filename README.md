@@ -266,6 +266,7 @@ ferrybox sync apps add shop-db -on vps -docker shop-db-1
 ferrybox sync jobs add shop-db/data -postgres main=shop
 ferrybox sync run shop/data
 ferrybox sync schedule set shop/data -daily 03:00    # or -every 6h, -weekly sun@03:00; missed while asleep: runs once after
+ferrybox approve K7QF-2M9X         # shows a backup that a browser asked for, and sets it up if you say yes
 ferrybox sync schedule ls                            # next runs, and jobs without a good backup for too long
 ```
 
