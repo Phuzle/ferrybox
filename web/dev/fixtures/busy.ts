@@ -21,8 +21,8 @@ function hosts(now: number): HostStatus[] {
   const refused = "dial tcp 198.51.100.7:2222: connect: connection refused"
   return [
     { ...ours, name: "web-prod", line: 1, hostname: "203.0.113.10", user: "deploy", identity_files: deployKey, group: "production", health: up(38), login_check: { result: "ok", duration_ms: 412, checked_at: iso(now - 3 * hour) } },
-    { ...ours, name: "db-prod", line: 7, hostname: "10.0.4.12", user: "ubuntu", identity_files: deployKey, proxy_jump: "web-prod", group: "production", container: "postgres", health: { state: "slow", latency_ms: 1840, checked_at: iso(now - 20_000), via: "web-prod", jump: up(38) } },
-    { ...ours, name: "mail", line: 14, hostname: "203.0.113.25", user: "deploy", identity_files: deployKey, group: "production", health: up(44) },
+    { ...ours, name: "db-prod", line: 7, hostname: "10.0.4.12", user: "ubuntu", identity_files: deployKey, proxy_jump: "web-prod", group: "production", container: "postgres", health: { state: "unknown", via: "web-prod", jump: up(38) } },
+    { ...ours, name: "mail", line: 14, hostname: "203.0.113.25", user: "deploy", identity_files: deployKey, group: "production", health: { state: "slow", latency_ms: 1840, checked_at: iso(now - 20_000) } },
     { ...ours, name: "staging", line: 20, hostname: "staging.example.com", user: "deploy", port: 2222, identity_files: deployKey, group: "staging", health: { state: "down", checked_at: iso(now - 45_000), error: refused } },
     { ...ours, name: "homelab", line: 27, hostname: "192.0.2.20", user: "you", identity_files: ["/Users/you/.ssh/id_ed25519_sk.pub"], group: "home", health: up(3) },
     { name: "pi", source: "config", file: "/Users/you/.ssh/config", line: 12, hostname: "raspberrypi.local", user: "pi", port: 22, group: "home", health: { state: "unknown" } },
@@ -56,7 +56,7 @@ function history(now: number, sync: MockSync): MockPast {
     "web-prod": { ms: 38, seed: 1, spans: spans(now, old, [["up", 3 * day + 5 * hour], ["down", 3 * day + 5 * hour - 9 * min], ["up"]]) },
     // db-prod is behind web-prod: ferrybox does not check it by itself, so it
     // has no history.
-    mail: { ms: 44, seed: 3, spans: spans(now, old, [["up"]]) },
+    mail: { ms: 44, slowMs: 1840, seed: 3, spans: spans(now, old, [["up", 4 * day], ["slow", 4 * day - 2 * hour], ["up", 2 * hour + 10 * min], ["slow"]]) },
     // It restarts at 03:00, which is when its backup runs.
     staging: { ms: 52, seed: 4, spans: spans(now, old, [["up", night(2) + 10 * min], ["down", night(2) - 20 * min], ["up", night(1) + 10 * min], ["down", night(1) - 20 * min], ["up", night(0) + 10 * min], ["down", night(0) - 20 * min], ["up", 25 * min], ["down"]]) },
     homelab: { ms: 3.4, seed: 5, spans: spans(now, 20 * day, [["up", 6 * hour + 40 * min], ["down", 6 * hour], ["up"]]) },

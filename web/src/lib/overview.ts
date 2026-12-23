@@ -12,12 +12,16 @@ const order: Record<HealthState, number> = { down: 0, slow: 1, unknown: 2, up: 3
 // wins in ssh, so they are never used (the Hosts screen hides them too).
 export const visible = (data: HostsResponse): HostStatus[] => data.hosts.filter((h) => !h.shadowed)
 
+// shownHealth is the state a host shows: one that is reached through another
+// has the state of that one, which is what ferrybox checks.
+export const shownHealth = (h: HostStatus) => (h.health.via && h.health.jump ? h.health.jump : h.health)
+
 // byHealth sorts hosts with trouble first, then by name.
-export const byHealth = (a: HostStatus, b: HostStatus) => order[a.health.state] - order[b.health.state] || a.name.localeCompare(b.name)
+export const byHealth = (a: HostStatus, b: HostStatus) => order[shownHealth(a).state] - order[shownHealth(b).state] || a.name.localeCompare(b.name)
 
 export function hostCounts(hosts: HostStatus[]) {
   const n: Record<HealthState, number> = { up: 0, slow: 0, down: 0, unknown: 0 }
-  for (const h of hosts) n[h.health.state]++
+  for (const h of hosts) n[shownHealth(h).state]++
   return n
 }
 

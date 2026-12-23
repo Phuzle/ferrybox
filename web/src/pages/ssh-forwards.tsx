@@ -15,6 +15,7 @@ import {
 import { toast } from "sonner"
 
 import { HealthDot } from "@/components/health-dot"
+import { Failed, Nothing, Reading, Section } from "@/components/page"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
   AlertDialog,
@@ -70,7 +71,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
@@ -98,32 +98,7 @@ import {
   type RemoveForwardConfirm,
 } from "@/lib/aws-databases"
 import { sentence, timeAgo } from "@/lib/format"
-import {
-  dashboardRefusal,
-  draftCommand,
-  draftComplete,
-  draftProblems,
-  draftWarning,
-  emptyDraft,
-  forwardHost,
-  forwardInWords,
-  forwardLocal,
-  forwardPath,
-  allTunnels,
-  forwardsApi,
-  forwardsPath,
-  forwardsKeys,
-  forwardSpec,
-  forwardTitle,
-  isKubectl,
-  isSSHForward,
-  isSSM,
-  kindLabel,
-  sshForwards,
-  switchOnRefusal,
-  type ForwardDraft,
-  type ForwardKind,
-} from "@/lib/forwards"
+import { dashboardRefusal, draftCommand, draftComplete, draftProblems, draftWarning, emptyDraft, forwardHost, forwardInWords, forwardLocal, forwardPath, allTunnels, forwardsApi, forwardsKeys, forwardSpec, forwardTitle, isKubectl, isSSHForward, isSSM, kindLabel, sshForwards, switchOnRefusal, type ForwardDraft, type ForwardKind } from "@/lib/forwards"
 import { hostPath, hostsKeys } from "@/lib/hosts"
 import { forwardHref, tunnelHref } from "@/lib/links"
 import { Link, navigate, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
@@ -905,43 +880,24 @@ export function HostForwards({ host }: { host: string }) {
   const [dialog, setDialog] = React.useState({ open: false, n: 0 })
   const mine = sshForwards(forwards.data?.forwards).filter((f) => isSSHForward(f) && f.host === host)
   return (
-    <section className="flex flex-col gap-3" aria-label="Forwards">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="section-title">Forwards</h2>
-        <div className="flex items-center gap-2">
-          {mine.length > 0 && (
-            <Button size="sm" variant="ghost" asChild>
-              <Link href={forwardsPath}>All forwards</Link>
-            </Button>
-          )}
-          <Button size="sm" variant="outline" onClick={() => setDialog((d) => ({ open: true, n: d.n + 1 }))}>
-            <PlusIcon data-icon="inline-start" />
-            New forward
-          </Button>
-        </div>
-      </div>
-      <Separator />
+    <Section
+      plain
+      title="Tunnels"
+      actions={
+        <Button size="sm" variant="ghost" className="-mr-2 text-muted-foreground" onClick={() => setDialog((d) => ({ open: true, n: d.n + 1 }))}>
+          <PlusIcon data-icon="inline-start" />
+          New
+        </Button>
+      }
+    >
       {forwards.error && !forwards.data ? (
-        <p className="text-sm text-muted-foreground">Forwards could not be read: {errorMessage(forwards.error)}</p>
+        <Failed title="Could not read the tunnels" error={forwards.error} onRetry={() => void forwards.refresh()} />
       ) : !forwards.data ? (
-        <Skeleton className="h-16 w-full" />
+        <Reading what="tunnels" rows={2} />
       ) : mine.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          No forwards through {host}. New forward adds one, or from a terminal:{" "}
-          <code className="font-mono text-xs">fbx forwards add {host} -L 8080:localhost:80</code>.
-        </p>
+        <Nothing>None yet</Nothing>
       ) : (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Forward</TableHead>
-              <TableHead>State</TableHead>
-              <TableHead className="hidden sm:table-cell">Since</TableHead>
-              <TableHead className="text-right">
-                <span className="sr-only">On</span>
-              </TableHead>
-            </TableRow>
-          </TableHeader>
+        <Table aria-label="Tunnels">
           <TableBody>
             {mine.map((f) => (
               <HostForwardRow key={f.id} f={f} />
@@ -955,7 +911,7 @@ export function HostForwards({ host }: { host: string }) {
         host={host}
         onOpenChange={(open) => setDialog((d) => ({ ...d, open }))}
       />
-    </section>
+    </Section>
   )
 }
 

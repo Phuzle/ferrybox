@@ -2,7 +2,7 @@
 // action, facts and plain sections. No boxes.
 
 import * as React from "react"
-import { RefreshCwIcon } from "lucide-react"
+import { ChevronDownIcon, ChevronRightIcon, RefreshCwIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -104,5 +104,29 @@ export function Failed({ title, error, onRetry }: { title: string; error: unknow
         </Button>
       )}
     </div>
+  )
+}
+
+// ShowRest ends a folded list: how many more there are, all of them fine.
+export function ShowRest({ rest, what, onShow }: { rest: number; what: string; onShow: () => void }) {
+  if (rest <= 0) return null
+  return (
+    <Button variant="ghost" className="-mt-3 self-start text-muted-foreground" onClick={onShow}>
+      <ChevronDownIcon data-icon="inline-start" />
+      Show {rest} more {what}
+    </Button>
+  )
+}
+
+// Details is what a page has but few need: closed until asked for.
+export function Details({ title = "Details", children }: { title?: string; children: React.ReactNode }) {
+  return (
+    <details className="group border-t">
+      <summary className="section-title flex h-11 list-none items-center gap-2 rounded outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+        <ChevronRightIcon className="size-4 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden />
+        {title}
+      </summary>
+      <div className="flex flex-col gap-8 pt-2 pb-4">{children}</div>
+    </details>
   )
 }

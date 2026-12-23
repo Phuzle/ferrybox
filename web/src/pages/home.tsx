@@ -26,7 +26,7 @@ import { hostHref, hostsHref, linkPage, notificationPage } from "@/lib/links"
 import type { Need } from "@/lib/needs"
 import { notificationTitle } from "@/components/notification-bell"
 import { useNotifications } from "@/lib/notifications"
-import { backupApps, backupJobs, byHealth, carries, hostCounts, runBars, tunnelCounts, visible } from "@/lib/overview"
+import { backupApps, backupJobs, byHealth, carries, hostCounts, runBars, shownHealth, tunnelCounts, visible } from "@/lib/overview"
 import { pullApi, runData, type PullApp, type Run, type Schedule } from "@/lib/pulls"
 import { Link, rowLink } from "@/lib/router"
 import { appPath, appsPath, formatBytes, type SyncApps } from "@/lib/sync"
@@ -365,7 +365,7 @@ function NeedAction({ need, onSignIn }: { need: Need; onSignIn: (session: string
 const shownHosts = 7
 
 function HostRows({ list, past, forwards, pulls }: { list: HostsResponse["hosts"]; past?: HostsHistory; forwards: Forward[]; pulls: PullApp[] }) {
-  const trouble = list.filter((h) => h.health.state === "down" || h.health.state === "slow").length
+  const trouble = list.filter((h) => ["down", "slow"].includes(shownHealth(h).state)).length
   const shown = list.slice(0, Math.max(shownHosts, Math.min(trouble, 12)))
   return (
     <Table>
@@ -383,7 +383,7 @@ function HostRows({ list, past, forwards, pulls }: { list: HostsResponse["hosts"
       <TableBody>
         {shown.map((h) => {
           const was = past?.hosts.find((x) => x.host === h.name)
-          const state = h.health.state
+          const state = shownHealth(h).state
           const tone = healthTone[state]
           const low = was?.upPercent !== null && was?.upPercent !== undefined && was.upPercent < 99
           return (
