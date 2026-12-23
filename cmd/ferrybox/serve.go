@@ -110,7 +110,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	opts.Services = append(opts.Services, drops)
 	opts.Services = append(opts.Services, updater)
 	opts.Services = append(opts.Services, &activity.Registry{Sources: activitySources})
-	opts.Services = withNotifications(opts.Services)
+	opts.Services = withNotifications(withHistory(opts.Services))
 	if !*quiet {
 		opts.Stderr = stderr
 	}

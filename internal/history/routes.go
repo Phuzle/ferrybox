@@ -150,6 +150,21 @@ func kindList() string {
 	return strings.Join(names, ", ")
 }
 
+// Size is n bytes for people: "412 MB".
+func Size(n int64) string {
+	f, unit := float64(n), "bytes"
+	for _, u := range []string{"kB", "MB", "GB", "TB"} {
+		if f < 1000 {
+			break
+		}
+		f, unit = f/1000, u
+	}
+	if unit == "bytes" || f >= 100 {
+		return fmt.Sprintf("%.0f %s", f, unit)
+	}
+	return strings.TrimSuffix(fmt.Sprintf("%.1f", f), ".0") + " " + unit
+}
+
 // words is d for people, in one unit: "40 minutes".
 func words(d time.Duration) string {
 	n, unit := int(d.Round(time.Second)/time.Second), "second"

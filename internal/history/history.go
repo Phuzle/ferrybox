@@ -182,7 +182,8 @@ type Service struct {
 var (
 	_ daemon.Service = (*Service)(nil)
 	_ daemon.Router  = (*Service)(nil)
-	_ Recorder       = (*Service)(nil)
+	_ TunnelRecorder = (*Service)(nil)
+	_ HostRecorder   = (*Service)(nil)
 
 	errOff = errors.New("history is not running")
 )

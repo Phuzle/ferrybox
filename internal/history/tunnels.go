@@ -15,9 +15,10 @@ const (
 	tunnelLost    = "lost"    // ferrybox ended without a goodbye
 )
 
-// TunnelRecorder hears when tunnels connect and end; *Service is one.
-// Neither call waits or fails.
+// TunnelRecorder hears when tunnels connect and end, and takes their lines
+// for the timeline; *Service is one. No call waits or fails.
 type TunnelRecorder interface {
+	Recorder
 	TunnelOpened(id int64, name string)
 	TunnelClosed(id int64, how string)
 }

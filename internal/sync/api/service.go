@@ -13,6 +13,7 @@ import (
 
 	"github.com/Phuzle/ferrybox/internal/api"
 	"github.com/Phuzle/ferrybox/internal/daemon"
+	"github.com/Phuzle/ferrybox/internal/history"
 	"github.com/Phuzle/ferrybox/internal/keys"
 	secrets "github.com/Phuzle/ferrybox/internal/keys/store"
 	"github.com/Phuzle/ferrybox/internal/notify"
@@ -48,6 +49,9 @@ type Service struct {
 	// Changes, when set, hears when something the Sync screens show
 	// changes (the Change* kinds), so an open dashboard asks again.
 	Changes notify.Changer
+	// History, when set, gets a timeline line for each backup pushed here,
+	// each restore and check, and each change of an app.
+	History history.Recorder
 
 	manager
 
@@ -164,6 +168,7 @@ func (s *Service) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 		return nil, fmt.Errorf("sync: push address %s: %w (set push_addr in %s)", addr, err, ws.ConfigPath())
 	}
 	handler := NewHandler(st, log)
+	handler.history = s.History
 	srv := &http.Server{
 		Handler:           s.countPushes(handler),
 		ReadHeaderTimeout: 10 * time.Second,
@@ -322,6 +327,7 @@ func (s *Service) scrub(ctx context.Context, st *store.Store, onStart func()) er
 		return err
 	}
 	s.emit(ChangeScrub)
+	s.recordScrub(rep, err)
 	if rep.Bad > 0 {
 		s.emit(ChangeSnapshots)
 	}

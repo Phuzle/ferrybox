@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/daemon"
+	"github.com/Phuzle/ferrybox/internal/history"
 	"github.com/Phuzle/ferrybox/internal/notify"
 )
 
@@ -135,6 +136,8 @@ type Forwards struct {
 	// (notify.Change "forward.log" and "forward.history" with its id), so
 	// the dashboard asks again at once. A burst sends one per kind.
 	Changes notify.Changer
+	// History, when set, hears when a forward connects and ends.
+	History history.TunnelRecorder
 	// Now is the clock for the dashboard's confirm tokens (default
 	// time.Now).
 	Now func() time.Time
@@ -535,6 +538,7 @@ type runner struct {
 	mu      sync.Mutex
 	st      ForwardStatus
 	dropped bool // a drop was posted and no "back" yet
+	trouble bool // the timeline has a problem and no "back" yet
 	kickWhy string
 	// why is why the runner was stopped, for the history; nil means a
 	// plain stop (the forward was deleted or changed).

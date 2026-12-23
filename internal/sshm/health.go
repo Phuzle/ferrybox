@@ -16,10 +16,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/api"
 	"github.com/Phuzle/ferrybox/internal/daemon"
+	"github.com/Phuzle/ferrybox/internal/history"
 	"github.com/Phuzle/ferrybox/internal/notify"
 )
 
@@ -58,6 +60,10 @@ type Health struct {
 	// Unknown, since only ssh can reach it.
 	Via  string  `json:"via,omitempty"`
 	Jump *Health `json:"jump,omitempty"`
+
+	// silent: nothing at the address answered at all, so it may as well be
+	// this machine's network.
+	silent bool
 }
 
 // target is what checking one host means.
@@ -124,6 +130,13 @@ type HealthChecker struct {
 	// address checked before changes between down and up (or slow). The
 	// first result of an address is not news.
 	Notify notify.Poster
+	// History, when set, gets the results of each round. While the machine
+	// is offline a host that does not answer is "not known" there, not
+	// down.
+	History history.HostRecorder
+	// Network returns "" while the machine has no network; nil means its
+	// interfaces (networkState).
+	Network func() string
 	// Settings is `ssh -G host` for a host's known_hosts entries (default
 	// SSHSettings with SSH); tests replace it.
 	Settings func(ctx context.Context, host string) (map[string]string, error)
@@ -224,6 +237,7 @@ func (hc *HealthChecker) round(ctx context.Context, c *Config) {
 	hc.plan = plan
 	hc.mu.Unlock()
 
+	began, offline := time.Now(), hc.offline()
 	sem := make(chan struct{}, MaxChecks)
 	var wg sync.WaitGroup
 	var chMu sync.Mutex
@@ -268,6 +282,7 @@ func (hc *HealthChecker) round(ctx context.Context, c *Config) {
 		// here is not news, so no change would ever dismiss it.
 		hc.dismissDown(ctx, fresh)
 		hc.notifyChanges(ctx, changes, stillDown)
+		hc.record(plan, began, offline || hc.offline())
 	}
 	// Forget addresses no host uses any more, and their down rows (no
 	// round would dismiss those either).
@@ -284,6 +299,55 @@ func (hc *HealthChecker) round(ctx context.Context, c *Config) {
 		hc.dismissDown(ctx, gone)
 	}
 	hc.log.Debug("health round", "addresses", len(addrs))
+}
+
+func (hc *HealthChecker) offline() bool {
+	network := hc.Network
+	if network == nil {
+		network = networkState
+	}
+	return hc.History != nil && network() == ""
+}
+
+// record hands the round that began then to History. No answer says nothing
+// about a host when the machine was offline or slept during the round, or
+// when nothing at all answered, at two addresses or more: then it is most
+// likely this machine's network.
+func (hc *HealthChecker) record(plan map[string]target, began time.Time, offline bool) {
+	if hc.History == nil {
+		return
+	}
+	now := time.Now()
+	// The monotonic clock stands still while the machine sleeps.
+	asleep := now.Round(0).Sub(began.Round(0))-now.Sub(began) > 2*time.Second
+	hc.mu.Lock()
+	silent := map[string]bool{}
+	for _, t := range plan {
+		if h, ok := hc.results[t.addr]; ok {
+			silent[t.addr] = h.silent
+		}
+	}
+	unknown := offline || asleep || len(silent) > 1
+	if !offline && !asleep {
+		for _, s := range silent {
+			unknown = unknown && s
+		}
+	}
+	var checks []history.HostCheck
+	for name, t := range plan {
+		h, ok := hc.results[t.addr]
+		if t.addr == "" || t.via != "" || !ok {
+			continue
+		}
+		c := history.HostCheck{Host: name, State: string(h.State), LatencyMS: h.LatencyMS, Reason: h.Error}
+		if h.silent && unknown {
+			c.State, c.Reason = history.HostUnknown, ""
+		}
+		checks = append(checks, c)
+	}
+	hc.mu.Unlock()
+	sort.Slice(checks, func(i, j int) bool { return checks[i].Host < checks[j].Host })
+	hc.History.HostChecks(began, checks)
 }
 
 // directHosts are the names of the hosts checked at addr itself, not
@@ -460,6 +524,7 @@ func (hc *HealthChecker) check(ctx context.Context, addr string) Health {
 	if err != nil {
 		h.State, h.LatencyMS = Down, 0
 		h.Error = dialError(err)
+		h.silent = !errors.Is(err, syscall.ECONNREFUSED)
 		return h
 	}
 	defer conn.Close()

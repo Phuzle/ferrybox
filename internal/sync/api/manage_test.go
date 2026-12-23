@@ -21,6 +21,7 @@ import (
 
 	"github.com/Phuzle/ferrybox/internal/activity"
 	"github.com/Phuzle/ferrybox/internal/daemon"
+	"github.com/Phuzle/ferrybox/internal/history/historytest"
 	secrets "github.com/Phuzle/ferrybox/internal/keys/store"
 	"github.com/Phuzle/ferrybox/internal/notify"
 	"github.com/Phuzle/ferrybox/internal/sync/api"
@@ -60,6 +61,9 @@ type dash struct {
 	hc      *http.Client
 	dir     string // workspace
 	changes *changes
+	history *historytest.Log
+	// manifest is the size of the last commit's manifest.
+	manifest int
 }
 
 func newDash(t *testing.T) *dash {
@@ -74,8 +78,8 @@ func newDash(t *testing.T) *dash {
 		t.Fatal(err)
 	}
 	sec := secrets.NewMemory()
-	ch := &changes{}
-	svc := &api.Service{Addr: "127.0.0.1:0", NoMaintenance: true, ScrubRate: -1, Changes: ch,
+	ch, hist := &changes{}, &historytest.Log{}
+	svc := &api.Service{Addr: "127.0.0.1:0", NoMaintenance: true, ScrubRate: -1, Changes: ch, History: hist,
 		OpenSecrets: func(string) (secrets.Store, error) { return sec, nil }}
 	d, err := daemon.Start(context.Background(), daemon.Options{Workspace: daemon.Workspace{Dir: dir}, HTTPAddr: "127.0.0.1:0",
 		Services: []daemon.Service{svc, &activity.Registry{Sources: []activity.Source{svc}}}})
@@ -84,7 +88,7 @@ func newDash(t *testing.T) *dash {
 	}
 	t.Cleanup(func() { d.Shutdown(context.Background()) })
 	return &dash{t: t, svc: svc, st: svc.Store(), base: "http://" + d.HTTPAddr(),
-		hc: webtest.SignIn(t, d.DB().DB, d.HTTPAddr()), dir: dir, changes: ch}
+		hc: webtest.SignIn(t, d.DB().DB, d.HTTPAddr()), dir: dir, changes: ch, history: hist}
 }
 
 func (d *dash) raw(method, path, body string) (*http.Response, []byte, error) {
@@ -172,6 +176,7 @@ func (d *dash) commit(tenant, job, tag string, files map[string]string) {
 	if err != nil {
 		d.t.Fatal(err)
 	}
+	d.manifest = len(b)
 	if _, _, err := d.st.Commit(ctx, tenant, job, tag, put(b), int64(len(b))); err != nil {
 		d.t.Fatal(err)
 	}

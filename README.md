@@ -96,6 +96,7 @@ soon, a menu bar app. Nothing it writes locks you in: plain `ssh <host>` keeps w
 - One CLI, `ferrybox`, or `fbx` for short, for everything
 - A local dashboard at `http://127.0.0.1:7319`, behind a password, and at `https://ferrybox.localhost` if you like
 - Runs as a background service (launchd or systemd), and **upgrades itself** after `brew upgrade`
+- A **timeline** (`ferrybox timeline`) of what ended in the last 90 days: backups, restores, tunnels, hosts down and up, sign-ins, keys and changes
 - An **Activity** view (and `ferrybox activity`) of sign-ins, tunnels, login checks and upgrades, with cancel, stop and retry
 - Coming: a macOS menu bar app with **Touch ID** and **Secure Enclave** keys
 - The [`@phuzle/ferrybox`](clients/js) client for apps that push backups (not on npm yet)
@@ -250,6 +251,7 @@ ferrybox aws history               # every change ferrybox made to ~/.aws/config
 ferrybox kube contexts             # kubeconfig contexts, their health and the AWS profile each needs
 ferrybox forwards add -kube <context> -n <ns> svc/web 8080:80   # a supervised kubectl port-forward
 
+ferrybox timeline                  # what happened: backups, tunnels, hosts, sign-ins, keys; `-problems`, `-kind host`
 ferrybox activity                  # what runs in the background; `activity cancel|stop|retry|dismiss <id>`
 ferrybox upgrade --check           # is there a newer release?
 
