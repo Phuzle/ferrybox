@@ -25,6 +25,7 @@ import type { AWSCluster, KubeContext, KubeHealth } from "../../src/lib/aws-clus
 import type { AWSDatabase, AWSInstance, Forward, HistoryEntry, LogLine } from "../../src/lib/aws-databases"
 import type { KnownHost } from "../../src/lib/hosts"
 import type { MockSync } from "./sync-data"
+import type { MockupHistory } from "../../src/mockup/history"
 import type { FoundKey, KeyDetail, KeyJob, Prompt, SecretStore } from "../../src/lib/keys-api"
 
 // One change to ~/.aws/config in the mock's history. undo is what
@@ -112,6 +113,9 @@ export type Fixture = {
   // Confirm tokens are refused once ("unknown, used or expired: ask
   // again"), as when the target changed after the dialog opened.
   staleConfirm?: boolean
+  // What the redesign's mockup shows and the daemon does not keep yet
+  // (GET /v1/mockup/history, in the mock only; T-93).
+  mockupHistory?: MockupHistory
 }
 
 // The mock's kubeconfig. A context whose health is "checking" settles to

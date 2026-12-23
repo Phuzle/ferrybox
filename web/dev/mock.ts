@@ -34,6 +34,7 @@
 // This file and dev/fixtures are never imported by src/, so they are not in
 // the production build or the Go embed.
 
+import type { MockupHistory } from "../src/mockup/history"
 import type {
   AWSEdit,
   AWSLogin,
@@ -92,6 +93,7 @@ if (!fixtures[defaultScenario]) throw new Error(`MOCK_FIXTURE: no fixture ${defa
 
 // The dashboard's window for answering a held prompt (T-49).
 const promptWindow = 2 * 60_000
+const noHistory: MockupHistory = { hosts: {}, signIns: {}, tunnels: {} }
 const confirmFor = 2 * 60_000
 const cookieName = "mock_fixture"
 
@@ -1323,6 +1325,8 @@ const historyRoutes: Route[] = [
 ]
 
 const routes: Route[] = [
+  // The redesign's mockup only (T-93): the daemon has no such route.
+  { method: "GET", pattern: "/v1/mockup/history", handle: (c) => json(200, c.s.mockupHistory ?? noHistory) },
   ...historyRoutes,
   // Dashboard sign-in: the mock is always signed in.
   { method: "GET", pattern: "/v1/auth/session", handle: (c) => json(200, c.s.session) },

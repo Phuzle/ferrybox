@@ -12,6 +12,7 @@ import expired from "./expired"
 import expiring from "./expiring"
 import forwards from "./forwards"
 import nokubectl from "./nokubectl"
+import { busy, failing, loading, small } from "./mockup"
 import noplugin from "./noplugin"
 import pulls from "./pulls"
 import rotation from "./rotation"
@@ -43,4 +44,8 @@ export const fixtures: Record<string, FixtureFn> = {
   sync,
   pulls,
   rotation,
+  "mockup-busy": busy,
+  "mockup-small": small,
+  "mockup-loading": loading,
+  "mockup-error": failing,
 }
