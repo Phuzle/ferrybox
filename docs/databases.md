@@ -17,6 +17,18 @@ exits with an error, is killed, or stops before the dump's proper end. A MongoDB
 
 SQLite has its own source, `--sqlite`, which needs no dump tool.
 
+ferrybox can also fetch dumps over SSH, with nothing installed on the server. The database's container is then an app of
+its own, and its image needs no Node:
+
+```
+ferrybox sync apps add shop-db -on vps -docker shop-db-1
+ferrybox sync jobs add shop-db/data -postgres main=shop
+ferrybox sync run shop-db/data
+```
+
+The options are `-host`, `-port`, `-user`, `-password-env` and, for an app on the host itself, `-container`. All else on
+this page holds for these dumps too.
+
 ## Making a backup
 
 ```

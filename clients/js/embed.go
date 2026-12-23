@@ -4,11 +4,17 @@ package clientjs
 
 import "embed"
 
-// pull holds pull/README.md always, and pull/client.cjs once
+// pull holds pull/README.md and pull/dumps.json always, and pull/client.cjs once
 // `bun run build:pull` has run in this folder.
 //
 //go:embed pull
 var pull embed.FS
+
+// Dumps is pull/dumps.json: the guard and the database dump scripts, made
+// from the TypeScript by scripts/gen-dumps.mjs.
+//
+//go:embed pull/dumps.json
+var Dumps []byte
 
 // PullClient returns the built pull client, or nil if this binary was built
 // without it.

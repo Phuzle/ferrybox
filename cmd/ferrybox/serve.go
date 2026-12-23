@@ -50,7 +50,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		SSMPluginPath: func() string { return aws.ToolPath(sshm.SSMPlugin) }}
 	awsSessions := &aws.Sessions{OnSignIn: forwards.AWSSignedIn}
 	syncSvc := &syncapi.Service{}
-	pulls := &pull.Puller{Sync: syncSvc, Askpass: askpass}
+	pulls := &pull.Puller{Sync: syncSvc, Askpass: askpass, Version: version}
 	health := &sshm.HealthChecker{Watcher: sshConfig}
 	// The kubeconfig's contexts (T-43): kubectl runs with aws on its PATH,
 	// for EKS contexts. kubectl forwards ask it which AWS profile a

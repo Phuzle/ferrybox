@@ -667,9 +667,11 @@ token exists, and the client is not installed: the daemon sends its code each ti
 
 1. The remote command finds Node 20 or newer, or bun, with `NODE_OPTIONS` and `BUN_OPTIONS` unset, and runs a fixed
    loader with it. It writes one line to stdout: `FBX:ready`, or why it cannot go on (`FBX:none`, `FBX:old <version>`,
-   `FBX:nodocker`). The daemon skips what a login prints before that, up to 64 KiB.
+   `FBX:nodocker`, `FBX:noshell`). The daemon skips what a login prints before that, up to 64 KiB. Without a Node the
+   user chose, `FBX:none`, `FBX:old` and `FBX:noshell` lead to stream mode (below), and the command waits until its
+   stdin ends.
 2. The daemon writes one line of JSON, `{"size", "sha256", "config"}`, then `size` bytes: the client's code. The loader
-   checks the SHA-256 and runs it with `config`: `{"tenant", "job", "sources": [{"kind", "name", "path"}],
+   checks the SHA-256 and runs it with `config`: `{"tenant", "job", "sources": [{"kind", "name", "path", …}],
    "receiptKeys", "idleSeconds", "check"?}`. Names and paths travel only here, never on a command line or in the
    environment, where others on the server could read them.
 3. The client writes the line `FBXPULL1`. From the next byte on, both pipes carry HTTP/2 with prior knowledge (RFC 9113,
@@ -699,15 +701,46 @@ The client:
 as another. They use the app's own Node, folder, modules (`better-sqlite3`), settings and outbox only when all four
 ids on the `Uid:` line of the app's `/proc/<pid>/status` are that user's; in a container, those of PID 1 and of every
 other process too. Otherwise Node is looked for in the usual places, the outbox is left alone, and the run's log says
-so: a broken-into app must not become root at the next backup. For the same reason `docker exec` starts in `/`. A Node
-path the user gives (`-node`) is run as the login's user whatever the app runs as, so it must not be a file, or in a
-folder, that another user can write.
+so: a broken-into app must not become root at the next backup. For the same reason `docker exec` starts in `/`, and
+root makes no temporary files in a `TMPDIR` that another user owns. A Node path the user gives (`-node`) is run as the
+login's user whatever the app runs as, so it must not be a file, or in a folder, that another user can write.
 
 With `"check": true` it only looks at the sources and reports `"sources": [{"name", "ok", "detail"}]`.
 
 **Limits.** The daemon stops a run that would store more new data than the job's size limit (50 GiB by default) or
 leave less than 5 GiB free on its disk: 403 `PULL_STOPPED`, not retried. Each stored thing counts in whole blocks of
 4 KiB.
+
+**Stream mode.** A server without Node 20 or newer, or bun, cannot run the client. The daemon then reads the data
+itself and is the client of this section, in its own process: same endpoints, same limits, same commit. The server sees
+none of the push API. For each source the daemon runs one command there over the run's one ssh login (a master
+connection whose socket is in a 0700 folder on the daemon's side; Windows' ssh cannot share one, so each command logs
+in, without questions):
+
+| Source | On a host | In a container |
+| --- | --- | --- |
+| folder, file | `tar` | `docker cp`, so the image needs neither `tar` nor a shell |
+| SQLite | `sqlite3 -readonly … .backup` to a copy, then `cat` | the same, inside |
+| database | its dump tool, with the client's own scripts | the same, inside |
+
+- Everything is **sent in full** on every run, though only new blobs are stored. The run and `sync check` say so.
+- The outbox there is not fetched.
+- Paths and database names are on the commands' lines, where others on the server can read them. Passwords never are:
+  a source names the variable that holds one.
+- Every command runs under the client's guard, which ends it, children first, when its stdin ends: at a cancel, a limit
+  or a lost connection. A command that sends nothing for 30 minutes is given up.
+- The copy of a SQLite database is a 0600 file in a 0700 folder from `mktemp -d`. It is opened, deleted, and only then
+  sent. A live database is never read as a plain file: without `sqlite3` the source fails.
+- No snapshot is committed unless every command ended with status 0. The exception is GNU tar's status 1, a file that
+  changed while it was read, which is a warning. An unreadable file is a warning with GNU tar, and an error with others.
+- A dump's start and end are checked as the client checks them.
+- None of the app's own files is run, whatever user it runs as.
+
+An archive from a server is hostile input. The daemon writes nothing under its names. It skips, with a warning, names
+that are absolute, have a `..`, are not UTF-8, are too long or come twice, devices and pipes, and hard links to anything
+but an earlier file of the same archive. It refuses sparse files, archives that go on after their end, and more entries
+or blobs than a manifest may hold. Symbolic links are kept as text. The finished manifest passes the same checks as a
+pushed one.
 
 ## 8. Receipts
 
@@ -1018,6 +1051,7 @@ daemon or client is released, changes follow section 10.
 
 - **Pulls** (new section 7.13): the API runs over the client's stdin and stdout, without a token. This replaces the SSH
   reverse tunnel, and the URL and token on stdin (sections 7.1, 7.2, 8.3 and 13).
+  Servers that cannot run the client are read by the daemon itself (stream mode).
 - **Outbox** (section 11): a pull's own backup does not use it.
 - Nothing a push client sends or verifies changed; the vectors are unchanged.
 

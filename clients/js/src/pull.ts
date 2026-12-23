@@ -255,6 +255,20 @@ function appProcess(): boolean {
   }
 }
 
+/**
+ * A container's TMPDIR may be the app user's folder while this is root: that
+ * user could swap what is made in it, and have root write elsewhere.
+ */
+function ownTmp(): void {
+  if (process.getuid?.() !== 0) return;
+  try {
+    if (statSync(tmpdir()).uid === 0) return;
+  } catch {
+    // not there: not used either
+  }
+  for (const k of ["TMPDIR", "TMP", "TEMP"]) delete process.env[k];
+}
+
 const APP_ENV = ["FERRYBOX_OUTBOX", "FERRYBOX_STATE", "FERRYBOX_NAMESPACE", "XDG_STATE_HOME"];
 
 function expandHome(p: string): string {
@@ -272,6 +286,7 @@ export async function run(cfg: PullConfig, input: Readable, output: Writable): P
   if (!own) {
     // In a container these are the app's too.
     for (const k of APP_ENV) delete process.env[k];
+    ownTmp();
     log("the app does not run as the user of this login, or its process cannot be read, so its own Node, modules, settings and outbox are not used");
   }
 
@@ -345,7 +360,7 @@ export async function run(cfg: PullConfig, input: Readable, output: Writable): P
 }
 
 async function look(s: Source): Promise<{ name: string; ok: boolean; detail: string }> {
-  if (!("path" in s)) return { name: s.name, ok: true, detail: s.kind };
+  if (!("path" in s)) return { name: s.name, ok: true, detail: `${s.kind} (tried at the first backup)` };
   try {
     const st = await fs.stat(s.path);
     if (s.kind === "folder") {

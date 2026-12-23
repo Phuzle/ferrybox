@@ -114,6 +114,10 @@ jobs:
       # over ssh to a container, by the container's). Without
       # FERRYBOX_EXPECT_CLIENT these tests skip a client that is not built, as
       # the Go job has to: with it they fail.
+      # What the stream mode tests read from; without an image its test skips.
+      - name: images without Node
+        run: for i in busybox:latest debian:stable-slim postgres:17-alpine redis:8-alpine; do docker pull -q "$i" || docker pull -q "$i"; done
+
       - name: the daemon pulls with it
         working-directory: .
         env:

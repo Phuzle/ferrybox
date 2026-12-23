@@ -39,7 +39,12 @@ const (
 	DefaultPing = 15 * time.Second
 	DefaultIdle = time.Minute
 
+	// DefaultStall is how long a command of stream mode may send nothing:
+	// sqlite3 copies the whole database first.
+	DefaultStall = 30 * time.Minute
+
 	modeClient = "client"
+	modeStream = "stream" // the daemon read the data itself: sent in full
 	// emitEvery is how often a running run's progress sends a change.
 	emitEvery = time.Second
 	// keepEnded is how many ended runs Activity can show.
@@ -67,7 +72,9 @@ type Puller struct {
 	// Free says how much of dir's disk is free; nil asks the system.
 	Free func(dir string) (int64, error)
 	// ReadyTimeout, Ping and Idle: see the defaults.
-	ReadyTimeout, Ping, Idle time.Duration
+	ReadyTimeout, Ping, Idle, Stall time.Duration
+	// Version is this ferrybox's.
+	Version string
 	// OnRunEnd, when set, hears of every run that ended.
 	OnRunEnd func(Run)
 
@@ -132,6 +139,9 @@ func (p *Puller) Start(ctx context.Context, h daemon.Host) (func(context.Context
 	}
 	if p.Idle == 0 {
 		p.Idle = DefaultIdle
+	}
+	if p.Stall == 0 {
+		p.Stall = DefaultStall
 	}
 	st := &pullStore{db: h.DB().DB, now: time.Now}
 	log := h.Logger().With("service", p.Name())
@@ -200,6 +210,9 @@ func (p *Puller) StartRun(ctx context.Context, tenant, job, trigger string, atte
 	}
 	j, err := st.Job(ctx, tenant, job)
 	if err != nil {
+		return Run{}, err
+	}
+	if err := checkJob(app, j.Sources); err != nil {
 		return Run{}, err
 	}
 	keys, err := p.ready(ctx, tenant)
@@ -321,7 +334,8 @@ func (p *Puller) work(ctx context.Context, st *pullStore, a *active, app App, j 
 				a.ask = r
 				a.mu.Unlock()
 			},
-			cfg: clientConfig{Tenant: run.Tenant, Job: run.Job, Sources: j.Sources, ReceiptKeys: keys, IdleSeconds: p.Idle.Seconds()}}
+			onStream: func() { p.progress(a, func() { a.run.Mode = modeStream }) },
+			cfg:      clientConfig{Tenant: run.Tenant, Job: run.Job, Sources: j.Sources, ReceiptKeys: keys, IdleSeconds: p.Idle.Seconds()}}
 		err = s.run(ctx)
 	}
 
@@ -444,8 +458,10 @@ func (a *active) view() Run {
 
 // CheckResult says whether an app can be pulled.
 type CheckResult struct {
-	OK      bool                  `json:"ok"`
-	Runtime string                `json:"runtime,omitempty"`
+	OK      bool   `json:"ok"`
+	Runtime string `json:"runtime,omitempty"`
+	// Mode is "stream" when the data will be sent in full on each run.
+	Mode    string                `json:"mode,omitempty"`
 	Sources []syncapi.PullChecked `json:"sources"`
 	Code    string                `json:"code,omitempty"`
 	Error   string                `json:"error,omitempty"`
@@ -503,15 +519,17 @@ func (p *Puller) Check(ctx context.Context, tenant string) (CheckResult, error) 
 	if err != nil {
 		return res, err
 	}
+	mode := modeClient
 	err = (&session{p: p, app: app, handler: h, ask: p.Askpass != nil, what: "check " + tenant,
+		log: func(string) {}, onStream: func() { mode = modeStream },
 		cfg: clientConfig{Tenant: tenant, Job: "check", Sources: srcs, ReceiptKeys: keys, IdleSeconds: p.Idle.Seconds(), Check: true}}).run(ctx)
 	mu.Lock()
 	defer mu.Unlock()
 	var known *Error
 	switch {
 	case rep != nil:
-		res.OK = rep.Error == ""
-		res.Runtime, res.Error = clean(rep.Runtime, 60), clean(rep.Error, 500)
+		res.OK, res.Mode = rep.Error == "", mode
+		res.Runtime, res.Error = clean(rep.Runtime, 300), clean(rep.Error, 500)
 		for _, c := range rep.Sources[:min(len(rep.Sources), len(srcs))] {
 			c.Name, c.Detail = clean(c.Name, 200), clean(c.Detail, 500)
 			res.OK = res.OK && c.OK
@@ -559,6 +577,9 @@ func (p *Puller) Activity() []activity.Item {
 			}
 		case StateDone:
 			it.State, it.Detail = activity.Done, fmt.Sprintf("Snapshot %s: %d files", r.Tag, r.Files)
+			if r.Mode == modeStream {
+				it.Detail += ", " + streamNotice
+			}
 		case StateCancelled:
 			it.State, it.Detail, it.Actions = activity.Stopped, "Cancelled", []string{activity.Retry}
 		default:

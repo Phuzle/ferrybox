@@ -135,7 +135,7 @@ func TestSettle(t *testing.T) {
 
 func TestStore(t *testing.T) {
 	r := newRig(t, nil)
-	r.app("", App{Tenant: "shop", Runtime: RuntimeHost}, "data", Source{"folder", "f", "/srv"})
+	r.app("", App{Tenant: "shop", Runtime: RuntimeHost}, "data", Source{Kind: "folder", Name: "f", Path: "/srv"})
 	if err := r.st.RemoveConnection(r.ctx, "c-shop"); !errors.Is(err, ErrInUse) {
 		t.Errorf("removed a connection in use: %v", err)
 	}

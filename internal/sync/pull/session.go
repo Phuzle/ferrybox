@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -60,6 +61,11 @@ type session struct {
 	log  func(string)
 	// asking hears of the ssh's questions; it may be nil.
 	asking func(*sshm.AskpassRun)
+	// onStream hears that the daemon reads the data itself (stream.go); it
+	// may be nil.
+	onStream func()
+	// mux is the socket over which more commands share the run's login.
+	mux string
 }
 
 const (
@@ -80,7 +86,7 @@ func (p *Puller) sshArgs(host, command string, ask bool) []string {
 	}
 	args = append(args, "-T")
 	opt("ClearAllForwardings=yes", "RemoteCommand=none", "RequestTTY=no", "ForwardAgent=no", "ForwardX11=no", "Tunnel=no",
-		"PermitLocalCommand=no", "ControlMaster=no", "ControlPath=none", "ServerAliveInterval=15", "ServerAliveCountMax=3",
+		"PermitLocalCommand=no", "ControlMaster=no", "ControlPath=none", "ControlPersist=no", "ServerAliveInterval=15", "ServerAliveCountMax=3",
 		"ConnectTimeout=20", "LogLevel=VERBOSE")
 	if !ask {
 		opt("BatchMode=yes", "StrictHostKeyChecking=yes", "UpdateHostKeys=no", "VerifyHostKeyDNS=no")
@@ -149,6 +155,14 @@ func (s *session) run(ctx context.Context) error {
 	cmd, err := p.command(s.app.Host, script, s.ask)
 	if err != nil {
 		return failure(CodeConfig, "%v", err)
+	}
+	if s.app.Host != "" && s.app.Node == "" {
+		if dir := muxDir(); dir != "" {
+			defer os.RemoveAll(dir)
+			s.mux = dir + "/s"
+			// ssh takes the first of two values.
+			cmd.Args = slices.Insert(cmd.Args, 1+len(p.SSHArgs), "-o", "ControlMaster=yes", "-o", "ControlPath="+s.mux)
+		}
 	}
 	ownGroup(cmd)
 	cmd.Env = environ()
@@ -255,6 +269,12 @@ func (s *session) run(ctx context.Context) error {
 
 	startErr := s.start(br, conn, said)
 	close(started)
+	var lacking *noRuntime
+	streamed := errors.As(startErr, &lacking) && s.app.Node == ""
+	var streamErr error
+	if streamed {
+		streamErr = s.stream(ctx, lacking.what)
+	}
 	if startErr == nil {
 		g := &gate{h: s.handler}
 		servePipe(conn, g, p.Ping)
@@ -276,6 +296,12 @@ func (s *session) run(ctx context.Context) error {
 	// The caller's or a timeout's reason comes before what it led to.
 	if cause := context.Cause(ctx); cause != nil && cause.Error() != "done" {
 		return cause
+	}
+	if streamed {
+		return streamErr
+	}
+	if lacking != nil {
+		return failure(CodeNoRuntime, "%s", lacking.what)
 	}
 	var known *Error
 	if errors.As(startErr, &known) {
@@ -316,15 +342,21 @@ func (s *session) start(br *bufio.Reader, w io.Writer, said *stderrLines) error 
 		case line == "FBX:nodocker":
 			return failure(CodeNoContainer, "docker was not found on %s", s.where())
 		case line == "FBX:none" && s.app.Node != "":
-			return failure(CodeNoRuntime, "%s did not work as Node or bun there", s.app.Node)
+			return &noRuntime{s.app.Node + " did not work as Node or bun there"}
 		case line == "FBX:none":
-			return failure(CodeNoRuntime, "there is no Node or bun where %s runs; Node 20 or newer, or bun, is needed (set its path with -node)", s.app.Tenant)
+			return &noRuntime{"there is no Node or bun where " + s.app.Tenant + " runs"}
+		case line == "FBX:noshell":
+			return &noRuntime{"container " + s.app.Target + " has no shell, so ferrybox cannot look for Node in it (-node sets its path, often /nodejs/bin/node)"}
 		case strings.HasPrefix(line, "FBX:old "):
-			return failure(CodeNoRuntime, "Node %s where %s runs is too old; Node 20 or newer, or bun, is needed (set its path with -node)",
-				clean(strings.TrimPrefix(line, "FBX:old "), 40), s.app.Tenant)
+			return &noRuntime{"Node " + clean(strings.TrimPrefix(line, "FBX:old "), 40) + " where " + s.app.Tenant + " runs is too old for ferrybox's client"}
 		}
 	}
 }
+
+// noRuntime: the server cannot run the client.
+type noRuntime struct{ what string }
+
+func (e *noRuntime) Error() string { return e.what }
 
 func (s *session) where() string {
 	if s.app.Host == "" {
@@ -354,17 +386,26 @@ func (s *session) verdict(served bool, exit int, said *stderrLines) error {
 		}
 		return failure(CodeUnreachable, "cannot connect to %s: %s", s.app.Host, said.tail())
 	}
-	low := strings.ToLower(text)
-	switch {
-	case strings.Contains(low, "no such container"), strings.Contains(low, "is not running"):
-		return failure(CodeNoContainer, "container %s is not running on %s", s.app.Target, s.where())
-	case s.app.Runtime == RuntimeDocker && (exit == 126 || exit == 127): // docker exec could not run it
-		if s.app.Node != "" {
-			return failure(CodeNoRuntime, "container %s has no %s", s.app.Target, s.app.Node)
-		}
-		return failure(CodeNoRuntime, "container %s has no shell to look for Node with: set Node's path in it with -node (often /nodejs/bin/node)", s.app.Target)
+	if e := s.containerGone(text); e != nil {
+		return e
+	}
+	if s.app.Runtime == RuntimeDocker && (exit == 126 || exit == 127) { // docker exec could not run it
+		return failure(CodeNoRuntime, "container %s has no %s", s.app.Target, s.app.Node)
 	}
 	return failure(CodeClient, "the backup client did not start (status %d): %s", exit, said.tail())
+}
+
+// containerGone reads docker's words for a container that is not there.
+func (s *session) containerGone(text string) *Error {
+	low := strings.ToLower(text)
+	if !strings.Contains(low, "no such container") && !strings.Contains(low, "is not running") {
+		return nil
+	}
+	name := s.app.Target
+	if s.app.Runtime != RuntimeDocker {
+		name = "of the database"
+	}
+	return failure(CodeNoContainer, "container %s is not running on %s", name, s.where())
 }
 
 // stderrLines reads a session's stderr. The server writes it: it is cut,
@@ -444,6 +485,13 @@ func (l *stderrLines) tail() string {
 	return clean(l.last[len(l.last)-1], 300)
 }
 
+// What scrub in clients/js/src/command.ts hides of what a dump tool printed:
+// logins in URLs, and password=….
+var (
+	urlLoginRE = regexp.MustCompile(`://\S*@`)
+	secretRE   = regexp.MustCompile(`(?i)\b(pass(?:word|wd|phrase)?|pwd|secret|token)(["']?\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s,;)]+)`)
+)
+
 // clean makes text a server wrote safe to keep and show: one line without
 // control or direction characters, no secrets, at most max bytes.
 func clean(s string, max int) string {
@@ -457,6 +505,14 @@ func clean(s string, max int) string {
 		return r
 	}, strings.ToValidUTF8(s, "?"))
 	s = aws.Scrub(strings.TrimSpace(s))
+	s = urlLoginRE.ReplaceAllString(s, "://***@")
+	s = secretRE.ReplaceAllStringFunc(s, func(m string) string {
+		v := secretRE.FindStringSubmatch(m)
+		if v[3] == "YES" || v[3] == "NO" { // MySQL's "using password: YES"
+			return m
+		}
+		return v[1] + v[2] + "***"
+	})
 	if len(s) > max {
 		s = strings.ToValidUTF8(s[:max], "") + "…"
 	}
