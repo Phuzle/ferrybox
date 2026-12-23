@@ -37,6 +37,7 @@ import {
   busyCount,
   canOpenSignIn,
   groupActivity,
+  itemLink,
   itemText,
   itemTime,
   kindInfo,
@@ -198,9 +199,9 @@ function Row({
       </ItemMedia>
       <ItemContent className="min-w-0">
         <ItemTitle className="w-full">
-          {item.link ? (
+          {itemLink(item) ? (
             <Link
-              href={item.link}
+              href={itemLink(item)!}
               className="truncate hover:underline"
               onClick={(e) => {
                 if (plainClick(e)) onNavigate()

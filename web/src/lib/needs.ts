@@ -1,7 +1,8 @@
 import type { AWSProfile, AWSStatus, HostsResponse } from "@/lib/api"
-import { countdown, plural, sentence } from "@/lib/format"
+import { countdown, plural, sentence, timeAgo } from "@/lib/format"
 import type { Prompt } from "@/lib/keys-api"
 import { hostHref, profileHref, ssoHref } from "@/lib/links"
+import { spanText, type Schedule } from "@/lib/pulls"
 import { appPath, type SyncApp } from "@/lib/sync"
 
 export type Need = {
@@ -22,6 +23,7 @@ export type NeedSources = {
   aws?: AWSStatus
   prompts?: Prompt[]
   apps?: SyncApp[]
+  schedules?: Schedule[]
   now?: number
 }
 
@@ -149,13 +151,33 @@ function backupNeeds(apps: SyncApp[]): Need[] {
     }))
 }
 
+// scheduleNeeds: jobs whose scheduled backups fail, or that have no good
+// backup for too long. One that does both is one need.
+function scheduleNeeds(schedules: Schedule[], now: number): Need[] {
+  const out: Need[] = []
+  for (const s of schedules) {
+    if (!s.late && !s.failing) continue
+    const id = `${s.tenant}/${s.job}`
+    const last = s.lastGood ? `The last good backup was ${timeAgo(s.lastGood, now)}` : "There is no good backup yet"
+    out.push({
+      key: `backup-schedule-${id}`,
+      level: s.failing ? "error" : "warning",
+      title: s.failing ? `Backups of ${id} fail` : `The backup of ${id} is late`,
+      description: s.late && s.alertAfterSeconds > 0 ? `${last}; it should not be older than ${spanText(s.alertAfterSeconds)}.` : `${last}.`,
+      href: appPath(s.tenant),
+    })
+  }
+  return out
+}
+
 // needsFrom lists what the user should look at, worst first.
-export function needsFrom({ hosts, aws, prompts, apps, now = Date.now() }: NeedSources): Need[] {
+export function needsFrom({ hosts, aws, prompts, apps, schedules, now = Date.now() }: NeedSources): Need[] {
   const all = [
     ...(prompts ? promptNeeds(prompts) : []),
     ...(hosts ? hostNeeds(hosts) : []),
     ...(aws ? awsNeeds(aws, now) : []),
     ...(apps ? backupNeeds(apps) : []),
+    ...(schedules ? scheduleNeeds(schedules, now) : []),
   ]
   // Errors first; the order within a level is kept.
   return [...all.filter((n) => n.level === "error"), ...all.filter((n) => n.level === "warning")]

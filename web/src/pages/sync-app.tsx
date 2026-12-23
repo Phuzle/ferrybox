@@ -1,7 +1,9 @@
 import * as React from "react"
-import { BoxesIcon, KeyRoundIcon, PauseIcon, PlayIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
+import { BoxesIcon, KeyRoundIcon, PauseIcon, PencilIcon, PlayIcon, PlusIcon, StethoscopeIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
 
 import { Field, Section } from "@/components/forward-sections"
+import { PullJobsTable, type PulledJob } from "@/components/pull-bits"
+import { CommandDialog, PullAppDialog, PullJobDialog, ScheduleDialog, watchMs } from "@/components/pull-dialogs"
 import { LoadError, NotHere, PageTitle, SyncHealthBadge, useConfirm, When } from "@/components/sync-bits"
 import { ClientSnippet, RetentionDialog, RotateTokenDialog } from "@/components/sync-dialogs"
 import { SyncJobsTable } from "@/components/sync-jobs"
@@ -12,7 +14,8 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { runAction } from "@/lib/actions"
 import { plural } from "@/lib/format"
-import { Link, navigate } from "@/lib/router"
+import { connectionPath, hostName, pullCommands, pullKeys, runsAs, spanText, type PullApp, type Schedule } from "@/lib/pulls"
+import { Link, navigate, setSearchParams, useSearchParam } from "@/lib/router"
 import {
   appsPath,
   errorCode,
@@ -35,6 +38,11 @@ export function SyncAppPage({ app }: { app: string }) {
   const [rotating, setRotating] = React.useState(false)
   const [retention, setRetention] = React.useState<SyncJob>()
   const [switching, setSwitching] = React.useState(false)
+  const pulls = useQuery<{ apps: PullApp[] }>(pullKeys.pulls, { pollMs: 30_000 })
+  const schedules = useQuery<{ schedules: Schedule[] }>(pullKeys.schedules, { pollMs: 60_000 }).data?.schedules
+  const pulled = pulls.data?.apps.find((a) => a.tenant === app)
+  const [alerting, setAlerting] = React.useState<SyncJob>()
+  const scheduleOf = (j: SyncJob) => schedules?.find((s) => s.tenant === j.tenant && s.job === j.name)
   const remove = useConfirm<RemoveAppAsk>({
     ask: () => syncApi.askRemoveApp(app),
     run: (token) => syncApi.removeApp(app, token),
@@ -76,6 +84,8 @@ export function SyncAppPage({ app }: { app: string }) {
     )
 
   const { tenant: t, jobs, push } = q.data
+  // A pulled job's own page and badge say it; this is for the rest.
+  const late = (schedules ?? []).filter((s) => s.tenant === app && s.late && !pulled?.jobs.some((j) => j.job === s.job))
   const setDisabled = async (disabled: boolean) => {
     setSwitching(true)
     await runAction(() => syncApi.setDisabled(app, disabled), {
@@ -140,11 +150,34 @@ export function SyncAppPage({ app }: { app: string }) {
         </Alert>
       )}
 
-      <Section title="Jobs" plain>
+      {late.map((s) => (
+        <Alert key={s.job}>
+          <TriangleAlertIcon className="text-status-slow" />
+          <AlertTitle>
+            The backup of {s.tenant}/{s.job} is late
+          </AlertTitle>
+          <AlertDescription>
+            <span>
+              {s.lastGood ? (
+                <>
+                  The last good one was <When at={s.lastGood} />. It should not be older than {spanText(s.alertAfterSeconds)}.
+                </>
+              ) : (
+                `There is no good one yet, after ${spanText(s.alertAfterSeconds)}.`
+              )}
+            </span>
+          </AlertDescription>
+        </Alert>
+      ))}
+
+      {pulls.error && <LoadError title="Could not read what ferrybox backs up by itself" error={pulls.error} />}
+      {pulled && <PulledSection key={pulled.tenant} app={pulled} />}
+
+      <Section title={pulled ? "Snapshots by job" : "Jobs"} plain>
         {jobs.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No jobs yet. A job appears with its first backup.</p>
+          <p className="text-sm text-muted-foreground">{pulled ? "No backup yet." : "No jobs yet. A job appears with its first backup."}</p>
         ) : (
-          <SyncJobsTable jobs={jobs} onRetention={setRetention} />
+          <SyncJobsTable jobs={jobs} onRetention={setRetention} onAlert={(j) => (pulls.data && !pulled?.jobs.some((x) => x.job === j.name) ? () => setAlerting(j) : undefined)} />
         )}
       </Section>
 
@@ -152,20 +185,103 @@ export function SyncAppPage({ app }: { app: string }) {
         <Field label="Added">
           <When at={t.created} />
         </Field>
-        <Field label="Token made">{t.tokenCreated ? <When at={t.tokenCreated} /> : "Unknown"}</Field>
+        <Field label="Token made">{t.tokenCreated ? <When at={t.tokenCreated} /> : pulled ? "None: ferrybox fetches its backups" : "Unknown"}</Field>
         <Field label="New jobs">{t.createJobs ? "Its token may start new jobs" : "Its token may not start new jobs"}</Field>
         <Field label="Stored">
           {formatBytes(t.storedBytes)} in {plural(t.blobs, "blob")}, deduplicated and compressed
         </Field>
       </Section>
 
-      <Section title="Send backups" plain>
-        <ClientSnippet app={t.name} push={push} />
-      </Section>
+      {/* A pulled app without a token sends nothing itself. */}
+      {(!pulled || t.tokenCreated) && (
+        <Section title="Send backups" plain>
+          <ClientSnippet app={t.name} push={push} />
+        </Section>
+      )}
 
       {rotating && <RotateTokenDialog app={app} onClose={() => setRotating(false)} />}
       {retention && <RetentionDialog job={retention} onClose={() => setRetention(undefined)} />}
+      {alerting && <ScheduleDialog app={app} job={alerting.name} schedule={scheduleOf(alerting)} pushed onClose={() => setAlerting(undefined)} />}
       {remove.dialog}
     </div>
+  )
+}
+
+// PulledSection is what ferrybox fetches of an app by itself: from where,
+// and its jobs.
+function PulledSection({ app }: { app: PullApp }) {
+  const [open, setOpen] = React.useState<"job" | "place" | "check" | "stop">()
+  const [schedule, setSchedule] = React.useState<PulledJob>()
+  const [edit, setEdit] = React.useState<PulledJob>()
+  useQuery(pullKeys.pulls, { pollMs: open === "stop" ? watchMs : undefined })
+  // ?new=job opens the dialog (after an app was added), then leaves the
+  // address.
+  const asked = useSearchParam("new")
+  const [seen, setSeen] = React.useState<string>()
+  if (asked !== seen) {
+    setSeen(asked)
+    if (asked === "job") setOpen("job")
+  }
+  React.useEffect(() => {
+    if (asked) setSearchParams({ new: undefined }, { replace: true })
+  }, [asked])
+  const close = () => setOpen(undefined)
+  return (
+    <Section
+      title="Backed up by ferrybox"
+      plain
+      actions={
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" onClick={() => setOpen("job")}>
+            <PlusIcon data-icon="inline-start" />
+            Add job
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => setOpen("check")}>
+            <StethoscopeIcon data-icon="inline-start" />
+            Check
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => setOpen("place")}>
+            <PencilIcon data-icon="inline-start" />
+            Change
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => setOpen("stop")}>
+            Stop
+          </Button>
+        </div>
+      }
+    >
+      <p className="text-sm text-muted-foreground">
+        From{" "}
+        <Link href={connectionPath(app.connection)} className="text-foreground underline underline-offset-4">
+          {app.connection}
+        </Link>{" "}
+        ({hostName(app.host)}), {runsAs(app)}
+      </p>
+      {app.jobs.length === 0 ? (
+        <p className="text-sm text-muted-foreground">Nothing is backed up yet: add a job to say what.</p>
+      ) : (
+        <PullJobsTable jobs={app.jobs.map((job) => ({ app, job }))} onSchedule={setSchedule} onEdit={setEdit} />
+      )}
+      {open === "job" && <PullJobDialog app={app} onClose={close} />}
+      {open === "place" && <PullAppDialog old={app} onClose={close} />}
+      {open === "check" && (
+        <CommandDialog
+          title={`Check ${app.tenant}`}
+          description="Logs in to the server and looks at everything its jobs back up, without copying it. It says too whether the data has to be sent in full."
+          command={pullCommands.check(app.tenant)}
+          onClose={close}
+        />
+      )}
+      {open === "stop" && (
+        <CommandDialog
+          title={`Stop backing up ${app.tenant}?`}
+          description="ferrybox forgets where the app runs, its jobs and their schedules. The app and its snapshots stay."
+          command={pullCommands.removeApp(app.tenant)}
+          onClose={close}
+        />
+      )}
+      {schedule && <ScheduleDialog app={app.tenant} job={schedule.job.job} schedule={schedule.job.schedule} onClose={() => setSchedule(undefined)} />}
+      {edit && <PullJobDialog app={edit.app} old={edit.job} onClose={() => setEdit(undefined)} />}
+    </Section>
   )
 }

@@ -8,7 +8,7 @@
 // first confirmation (confirm_stale); empty has no apps; error fails.
 
 import base from "./default"
-import { push, site, snapshot, tagOf, type Leaf, type MockSync } from "./sync-data"
+import { noPull, push, site, snapshot, tagOf, type Leaf, type MockSync } from "./sync-data"
 import { day, hour, iso, min, type Fixture, type FixtureFn } from "./types"
 
 const awkward: Leaf[] = [
@@ -169,6 +169,7 @@ export function fullSync(now: number): MockSync {
       bad: [{ tenant: "acme", digest: `sha256:${"4f".repeat(32)}`, since: iso(now - 26 * hour) }],
     },
     taken: [`/Users/you/Downloads/acme-nightly-${today}`],
+    pull: noPull(),
   }
 }
 

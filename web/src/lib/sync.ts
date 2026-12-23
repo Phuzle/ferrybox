@@ -17,7 +17,7 @@ import { queryCache, type QueryCache } from "@/lib/query"
 
 // ---- types
 
-export type SyncHealth = "ok" | "empty" | "damaged" | (string & {})
+export type SyncHealth = "ok" | "empty" | "late" | "damaged" | (string & {})
 
 export type SyncApp = {
   name: string
@@ -398,12 +398,15 @@ export const taskTitle = (t: Pick<SyncTask, "kind" | "tenant" | "job">) =>
 export const taskOf = (t: SyncTask, r: SnapshotRef) => t.tenant === r.app && t.job === r.job && t.tag === r.tag
 
 // appCounts is how many apps are in each health, for Home's line. A
-// disabled app takes no backups, so it is not counted as healthy.
-export function appCounts(apps: SyncApp[]) {
-  const n = { healthy: 0, damaged: 0, empty: 0, disabled: 0, other: 0 }
+// disabled app takes no backups, so it is not counted as healthy; nor is
+// one of failing, the apps with a job whose scheduled backups fail.
+export function appCounts(apps: SyncApp[], failing: ReadonlySet<string> = new Set()) {
+  const n = { healthy: 0, damaged: 0, failing: 0, late: 0, empty: 0, disabled: 0, other: 0 }
   for (const a of apps) {
     if (a.health === "damaged") n.damaged++
     else if (a.disabled) n.disabled++
+    else if (failing.has(a.name)) n.failing++
+    else if (a.health === "late") n.late++
     else if (a.health === "ok") n.healthy++
     else if (a.health === "empty") n.empty++
     else n.other++

@@ -6,6 +6,7 @@
 
 import {
   ActivityIcon,
+  ArchiveIcon,
   ArchiveRestoreIcon,
   CableIcon,
   CircleArrowUpIcon,
@@ -20,6 +21,7 @@ import {
 
 import { request } from "@/lib/api"
 import type { KeyMatch } from "@/lib/query"
+import { activityRunPath } from "@/lib/pulls"
 import { visibleText } from "@/lib/untrusted"
 
 // The states of a job: running, waiting (for the user: the browser, a
@@ -29,7 +31,7 @@ export type ActivityState = "running" | "waiting" | "retrying" | "up" | "failed"
 
 export type ActivityAction = "cancel" | "stop" | "retry" | "dismiss"
 
-export type ActivityKind = "sso-login" | "forward" | "host-check" | "aws-check" | "drop" | "upgrade" | "sync-restore" | "sync-verify"
+export type ActivityKind = "sso-login" | "forward" | "host-check" | "aws-check" | "drop" | "upgrade" | "sync-restore" | "sync-verify" | "sync-pull"
 
 // An activity.Item.
 export type ActivityItem = {
@@ -63,6 +65,10 @@ export const activityApi = {
 export function itemText(item: Pick<ActivityItem, "kind">, text: string): string {
   return item.kind.startsWith("sync-") ? visibleText(text) : text
 }
+
+// itemLink is the item's own page: the daemon's link, or a pulled backup's
+// run, which comes without one.
+export const itemLink = (item: Pick<ActivityItem, "id" | "link">): string | undefined => item.link || activityRunPath(item.id)
 
 export const activityPath = "/activity"
 
@@ -179,6 +185,8 @@ export function kindInfo(kind: string): { label: string; icon: LucideIcon } {
       return { label: "Restore", icon: ArchiveRestoreIcon }
     case "sync-verify":
       return { label: "Backup check", icon: ShieldCheckIcon }
+    case "sync-pull":
+      return { label: "Backup", icon: ArchiveIcon }
   }
   const w = words(kind)
   if (/forward$/i.test(w)) return { label: w.charAt(0).toUpperCase() + w.slice(1), icon: CableIcon }
@@ -230,6 +238,9 @@ export function activityInvalidations(item: Pick<ActivityItem, "kind">): KeyMatc
     case "sync-restore":
     case "sync-verify":
       keys.push("/v1/sync/tasks")
+      break
+    case "sync-pull":
+      keys.push("/v1/sync/runs", "/v1/sync/pulls", "/v1/sync/schedules")
       break
     default:
       // A forward of a kind the dashboard does not know yet (kubectl).

@@ -136,8 +136,8 @@ describe("words", () => {
   })
 
   test("appCounts: a disabled app is not healthy, a damaged one always counts", () => {
-    const n = appCounts([app("a"), app("b", { disabled: true }), app("c", { health: "damaged", disabled: true }), app("d", { health: "empty" }), app("e", { health: "late" })])
-    expect(n).toEqual({ healthy: 1, damaged: 1, empty: 1, disabled: 1, other: 1 })
+    const n = appCounts([app("a"), app("b", { disabled: true }), app("c", { health: "damaged", disabled: true }), app("d", { health: "empty" }), app("e", { health: "late" }), app("f")], new Set(["b", "f"]))
+    expect(n).toEqual({ healthy: 1, damaged: 1, failing: 1, late: 1, empty: 1, disabled: 1, other: 0 })
   })
 })
 

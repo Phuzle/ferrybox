@@ -14,6 +14,7 @@ import {
   LayoutDashboardIcon,
   LifeBuoyIcon,
   ListChecksIcon,
+  ServerIcon,
   Settings2Icon,
   ShieldCheckIcon,
   ShipWheelIcon,
@@ -27,6 +28,7 @@ import { findForward, forwardsKeys, forwardTitle } from "@/lib/forwards"
 import { baseName, findAnyKey, keysKeys } from "@/lib/keys"
 import type { KeyList } from "@/lib/keys-api"
 import { matchPath } from "@/lib/paths"
+import { knownRunTitle } from "@/lib/pulls"
 import { queryCache } from "@/lib/query"
 import { syncKeys, taskTitle, type SyncTask } from "@/lib/sync"
 
@@ -124,6 +126,22 @@ export const sections: { label: string; pages: Page[] }[] = [
         section: "Sync",
         cli: "ferrybox tenants ls",
         keywords: ["backups", "tenants", "token", "retention"],
+      },
+      {
+        title: "Connections",
+        path: "/sync/connections",
+        icon: ServerIcon,
+        section: "Sync",
+        cli: "ferrybox sync connections ls",
+        keywords: ["backups", "servers", "pull", "hosts"],
+      },
+      {
+        title: "Runs",
+        path: "/sync/runs",
+        icon: HistoryIcon,
+        section: "Sync",
+        cli: "ferrybox sync runs",
+        keywords: ["backups", "pull", "log", "schedule", "run now"],
       },
       {
         title: "Snapshots",
@@ -339,6 +357,8 @@ export const detailRoutes: DetailRoute[] = [
   { pattern: "/ssh/hosts/:name", parent: "/ssh/hosts", title: (p) => p.name },
   { pattern: "/tunnels/:id", parent: "/tunnels", title: (p) => forwardPageTitle(p.id) },
   { pattern: "/sync/apps/:app", parent: "/sync/apps", title: (p) => p.app },
+  { pattern: "/sync/connections/:name", parent: "/sync/connections", title: (p) => p.name },
+  { pattern: "/sync/runs/:id", parent: "/sync/runs", title: (p) => knownRunTitle(p.id) },
   { pattern: "/sync/snapshots/:tag", parent: "/sync/snapshots", title: (p) => p.tag, listParams: ["app", "job"] },
   { pattern: "/sync/tasks/:id", parent: "/sync/tasks", title: (p) => syncTaskTitle(p.id) },
   { pattern: "/aws/sso/:name", parent: "/aws/sso", title: (p) => p.name },

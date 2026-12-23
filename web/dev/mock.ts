@@ -80,7 +80,8 @@ import type { KeyDetail, KeyJob, KeyList, KeyType } from "../src/lib/keys-api"
 import { noPluginMessage } from "./fixtures/tunnel-log"
 import { noSync } from "./fixtures/sync-data"
 import { iso, type Fixture, type MockHistory, type MockKube } from "./fixtures/types"
-import { cancelSync, syncActivity, syncRoutes } from "./sync"
+import { pullCLI, type PullChange } from "./pulls"
+import { syncAct, syncActivity, syncRoutes } from "./sync"
 import type { KubeconfigConfirm, KubeconfigResult, KubeContext, KubeContexts } from "../src/lib/aws-clusters"
 
 const port = Number(Bun.env.MOCK_PORT ?? 7499)
@@ -431,7 +432,7 @@ function activityAct(s: State, id: string, action: ActivityAction): Response {
       }, 1500)
     }
   } else if (it.kind.startsWith("sync-")) {
-    cancelSync(syncOf(s), it.ref)
+    syncAct(syncOf(s), it.id, it.ref, action, (kind) => syncChange(s, kind))
     syncChange(s, "sync.tasks")
   } else {
     const extra = s.activity?.find((x) => x.id === id)
@@ -2351,6 +2352,11 @@ async function control(req: Request, url: URL, name: string): Promise<Response> 
       for (const n of all ? [...states.keys()] : [pick]) if (states.has(n)) states.set(n, load(n))
       return json(200, { reset: all ? [...states.keys()] : [pick] })
     }
+    // What the CLI would have changed over the socket: a connection, a
+    // pulled app or a job (no event is sent, as from the daemon).
+    case "POST /__mock/pulls":
+      pullCLI(syncOf(state(pick)), (await req.json()) as PullChange)
+      return json(200, {})
     case "POST /__mock/event": {
       let ev: {
         kind?: NotificationKind
