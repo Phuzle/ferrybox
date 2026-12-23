@@ -71,7 +71,7 @@ describe("a forward in words", () => {
     expect(forwardInWords(fwd({ bindAddr: "127.0.0.1" }))).toBe("this Mac's 5432 → db:5432 on web-prod")
     expect(forwardInWords(fwd({ bindAddr: "0.0.0.0" }))).toBe("this Mac's 0.0.0.0:5432 → db:5432 on web-prod")
     expect(forwardInWords(fwd({ targetHost: "fd00::5" }))).toBe("this Mac's 5432 → [fd00::5]:5432 on web-prod")
-    expect(forwardInWords(fwd({ kind: "R", bindPort: 0 }))).toBe("web-prod's a port the server picks → db:5432 on this Mac")
+    expect(forwardInWords(fwd({ kind: "R", bindPort: 0 }))).toBe("web-prod's a port the host picks → db:5432 on this Mac")
   })
 
   test("a kubectl port-forward by its resource and cluster (T-54)", () => {

@@ -192,7 +192,7 @@ describe("states", () => {
   })
 
   test("why a run failed, and what comes next", () => {
-    expect(runProblem(run({ state: "failed", code: "unreachable" }))).toBe("The server could not be reached")
+    expect(runProblem(run({ state: "failed", code: "unreachable" }))).toBe("The host could not be reached")
     expect(runProblem(run({ state: "failed", code: "new_one" }))).toBe("The backup failed")
     expect(runProblem(run({ state: "cancelled", code: "x" }))).toBeUndefined()
     const now = Date.parse("2026-12-23T00:00:00Z")

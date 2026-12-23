@@ -488,9 +488,9 @@ function ForwardRow({ f }: { f: Forward }) {
 // ---- the New forward dialog
 
 const kindHelp: Record<ForwardKind, string> = {
-  L: "A port on this Mac that reaches an address as the server sees it (ssh -L).",
-  R: "A port on the server that reaches an address as this Mac sees it (ssh -R).",
-  D: "A SOCKS proxy on this Mac whose connections go out from the server (ssh -D).",
+  L: "A port on this Mac that reaches an address as the host sees it (ssh -L).",
+  R: "A port on the host that reaches an address as this Mac sees it (ssh -R).",
+  D: "A SOCKS proxy on this Mac whose connections go out from the host (ssh -D).",
 }
 
 // NewForwardDialog writes a forward (host, kind, ports and addresses),
@@ -541,8 +541,8 @@ export function NewForwardDialog({
       })
     : undefined
   const command = draftCommand(d)
-  const here = d.kind === "R" ? (d.host || "the server") : "this Mac"
-  const there = d.kind === "R" ? "this Mac" : d.host || "the server"
+  const here = d.kind === "R" ? (d.host || "the host") : "this Mac"
+  const there = d.kind === "R" ? "this Mac" : d.host || "the host"
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -666,7 +666,7 @@ export function NewForwardDialog({
               {!problems.bindAddr && !problems.bindPort && (
                 <FieldDescription>
                   {d.kind === "R"
-                    ? "Empty is the server's loopback; 0 lets the server pick the port."
+                    ? "Empty is the host's loopback; 0 lets the host pick the port."
                     : "Empty is localhost: only this Mac can connect."}
                   {clash && ` Forward ${forwardTitle(clash)} already uses ${port}.`}
                 </FieldDescription>

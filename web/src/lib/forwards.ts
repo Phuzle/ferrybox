@@ -112,7 +112,7 @@ export function isWildcard(addr: string | undefined): boolean {
 
 // where is "5432", or "0.0.0.0:5432" when it does not listen on loopback.
 function listen(addr: string | undefined, port: number, kind: string): string {
-  if (kind === "R" && port === 0) return "a port the server picks"
+  if (kind === "R" && port === 0) return "a port the host picks"
   return isLoopback(addr) ? String(port) : `${bracket(addr!)}:${port}`
 }
 
@@ -240,7 +240,7 @@ export function portProblem(s: string, zeroOK = false): string | undefined {
   if (t === "") return undefined
   if (!/^\d+$/.test(t)) return "A port is a number."
   const n = Number(t)
-  if (n > 65535 || (n === 0 && !zeroOK)) return zeroOK ? "A port from 0 (the server picks) to 65535." : "A port from 1 to 65535."
+  if (n > 65535 || (n === 0 && !zeroOK)) return zeroOK ? "A port from 0 (the host picks) to 65535." : "A port from 1 to 65535."
   return undefined
 }
 
@@ -308,7 +308,7 @@ export function draftCommand(d: ForwardDraft): string {
 export function draftWarning(d: ForwardDraft): string | undefined {
   if (!draftExposed(d)) return undefined
   const bind = clean(d.bindAddr)
-  const where = d.kind === "R" ? `${d.host.trim() || "the server"}'s network` : "every network this Mac is on"
+  const where = d.kind === "R" ? `${d.host.trim() || "the host"}'s network` : "every network this Mac is on"
   return isWildcard(bind)
     ? `${bind} listens on ${where}: anyone who can reach it can use the forward.`
     : `${bind} is reachable from other machines (${where.replace(/^every network/, "a network")}): anyone who can reach it can use the forward.`
@@ -320,7 +320,7 @@ export function draftWarning(d: ForwardDraft): string | undefined {
 // address other machines reach needs -public, which only the CLI says.
 export function dashboardRefusal(d: ForwardDraft): string | undefined {
   if (d.kind === "R")
-    return "The dashboard does not add -R forwards: they listen on the server, where its sshd (GatewayPorts) decides the address. Run the command in a terminal."
+    return "The dashboard does not add -R forwards: they listen on the host, where its sshd (GatewayPorts) decides the address. Run the command in a terminal."
   if (draftExposed(d))
     return "The dashboard only opens forwards on this Mac's loopback (localhost, 127.0.0.1, ::1). Run the command in a terminal: it has -public."
   return undefined

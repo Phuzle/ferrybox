@@ -62,7 +62,7 @@ import { useQuery } from "@/lib/use-query"
 // command line's changes send no event.
 export const watchMs = 3_000
 
-const why = "ferrybox changes what it reads from a server only from a terminal on this Mac, so no web page can."
+const why = "ferrybox changes what it reads from a host only from a terminal on this Mac, so no web page can."
 
 function Shell({ title, description, children, onClose }: { title: string; description: React.ReactNode; children: React.ReactNode; onClose: () => void }) {
   return (
@@ -221,7 +221,7 @@ export function AddConnectionDialog({ onClose }: { onClose: () => void }) {
       </Shell>
     )
   return (
-    <Shell title="Add a connection" description="A server that ferrybox logs in to and backs up from. Nothing is installed there." onClose={onClose}>
+    <Shell title="Add a connection" description="A host that ferrybox logs in to and backs up from. Nothing is installed there." onClose={onClose}>
       <form className="contents" onSubmit={submitTo(go)}>
         <FieldGroup>
           <Field>
@@ -471,7 +471,7 @@ export function ScheduleDialog({ app, job, schedule, pushed, onClose }: { app: s
   return (
     <Shell
       title={pushed ? `Late backups of ${id}` : `Schedule of ${id}`}
-      description={pushed ? "Its app sends the backups, so ferrybox cannot start them. It can tell you when they stop coming." : "When ferrybox backs it up by itself. A run that cannot reach the server is tried again."}
+      description={pushed ? "Its app sends the backups, so ferrybox cannot start them. It can tell you when they stop coming." : "When ferrybox backs it up by itself. A run that cannot reach the host is tried again."}
       onClose={() => !busy && onClose()}
     >
       <form className="contents" onSubmit={submitTo(() => void save())}>
@@ -631,7 +631,7 @@ function SourceFields({
       </div>
       {s.kind !== "redis" && (
         <Input
-          aria-label={db ? "Database" : "Path on the server"}
+          aria-label={db ? "Database" : "Path on the host"}
           className="font-mono text-xs"
           spellCheck={false}
           autoComplete="off"
@@ -666,7 +666,7 @@ function LoginFields({ login: l, problem, inContainer, onChange }: { login: Data
         {inContainer ? `The tools run in the container ${inContainer}. ` : ""}For all databases of this job. Leave it empty to use what the container's variables say.
       </FieldDescription>
       <div className="grid gap-4 sm:grid-cols-2">
-        {inContainer === undefined && field("container", "Container", "the server itself")}
+        {inContainer === undefined && field("container", "Container", "the host itself")}
         {field("host", "Host", "localhost")}
         {field("port", "Port", "the usual one")}
         {field("user", "User", "backup")}

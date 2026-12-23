@@ -337,7 +337,7 @@ function InstallStep({ host, k }: { host: HostStatus; k: KeyDetail }) {
         <div className="flex flex-col gap-3 rounded-lg border p-3">
           <p className="text-sm">
             ferrybox logs in to <span className="font-medium">{host.name}</span> once more and adds the key to ~/.ssh/authorized_keys there. ssh offers {k.name}{" "}
-            first, which the server does not have yet, so it needs another way in for this login: a password (asked here) or another key in your SSH config.
+            first, which the host does not have yet, so it needs another way in for this login: a password (asked here) or another key in your SSH config.
           </p>
           {job && <JobStatus job={job} prompts={prompts} now={now} onAnswered={clearPrompts} />}
           {error && (
@@ -390,7 +390,7 @@ function InstallStep({ host, k }: { host: HostStatus; k: KeyDetail }) {
             </Button>
           </div>
           <FieldDescription>
-            One line for ~/.ssh/authorized_keys on the server
+            One line for ~/.ssh/authorized_keys on the host
             {host.user ? ` (user ${host.user})` : ""}. The private key stays in ferrybox.
           </FieldDescription>
         </Field>
@@ -502,7 +502,7 @@ export function HostDialog({ open, onOpenChange, editing }: { open: boolean; onO
                 Put {saved.key.name} on {saved.host.name}
               </DialogTitle>
               <DialogDescription>
-                {saved.host.name} is saved and logs in with {saved.key.name}, which the server does not know yet.
+                {saved.host.name} is saved and logs in with {saved.key.name}, which the host does not know yet.
               </DialogDescription>
             </DialogHeader>
             <InstallStep host={saved.host} k={saved.key} />
@@ -632,7 +632,7 @@ export function HostDialog({ open, onOpenChange, editing }: { open: boolean; onO
                       ? `Saving with no ferrybox key removes this host's IdentityFile line (${editing.identity_files!.join(", ")}), if it is in ferrybox's file. `
                       : ""}
                     {made.some((m) => m.id === key)
-                      ? "A new key: once the host is saved, you can put it on the server."
+                      ? "A new key: once the host is saved, you can put it on the host."
                       : keysError
                         ? `Your keys could not be read (${keysError}), so none are listed here.`
                         : usable.length === 0

@@ -25,7 +25,7 @@ const commands: { command: string; does: string }[] = [
   { command: "ferrybox activity", does: "What runs in the background; stop or retry it" },
   { command: "ferrybox keys ls", does: "Your keys" },
   { command: "ferrybox keys new <name>", does: "A new Ed25519 key, kept in the Keychain" },
-  { command: "ferrybox keys install <key> <host>", does: "Add a key to a server's authorized_keys" },
+  { command: "ferrybox keys install <key> <host>", does: "Add a key to a host's authorized_keys" },
   { command: "ferrybox hosts ls", does: "Every host, with its health" },
   { command: "ferrybox ssh <host>", does: "Connect to a host (-open: in your terminal app)" },
   { command: "ferrybox forwards log <id> -f", does: "A forward's or tunnel's log, live" },

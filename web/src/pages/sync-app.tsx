@@ -284,7 +284,7 @@ function PulledSection({ app }: { app: PullApp }) {
       {open === "check" && (
         <CommandDialog
           title={`Check ${app.tenant}`}
-          description="Logs in to the server and looks at everything its jobs back up, without copying it. It says too whether the data has to be sent in full."
+          description="Logs in to the host and looks at everything its jobs back up, without copying it. It says too whether the data has to be sent in full."
           command={pullCommands.check(app.tenant)}
           onClose={close}
         />

@@ -197,7 +197,7 @@ export const runtimes: Record<Runtime, { label: string; flag: string; target?: s
   docker: { label: "Docker container", flag: "-docker", target: "Container", hint: "Its name, as docker ps shows it.", look: ["docker", "ps", "--format", "{{.Names}}"] },
   pm2: { label: "pm2 process", flag: "-pm2", target: "Process", hint: "Its name, as pm2 ls shows it.", look: ["pm2", "ls"] },
   systemd: { label: "systemd service", flag: "-systemd", target: "Unit", hint: "Such as shop.service.", look: ["systemctl", "list-units", "--type=service", "--state=running"] },
-  host: { label: "Files on the server", flag: "-host", hint: "Nothing has to run there." },
+  host: { label: "Files on the host", flag: "-host", hint: "Nothing has to run there." },
 }
 
 export const runsAs = (a: Pick<PullApp, "runtime" | "target">) =>
@@ -219,9 +219,9 @@ export function sourceWhat(s: PullSource): string {
 }
 
 const problems: Record<string, string> = {
-  unreachable: "The server could not be reached",
-  auth: "The server refused the login",
-  host_key: "The server's key is new or has changed",
+  unreachable: "The host could not be reached",
+  auth: "The host refused the login",
+  host_key: "The host's key is new or has changed",
   no_runtime: "The Node path does not work there",
   no_container: "The container is not there",
   size_limit: "It went over the job's size limit",
@@ -482,7 +482,7 @@ export function connectionNameProblem(name: string, taken: string[] = []): strin
 }
 
 export function pathProblem(p: string): string | undefined {
-  if (!p) return "Give its path on the server."
+  if (!p) return "Give its path on the host."
   if (!p.startsWith("/") && !p.startsWith("~/")) return "A full path: start it with / or ~/."
   return p.length > 4096 || control.test(p) ? "It is too long, or has a control character." : undefined
 }

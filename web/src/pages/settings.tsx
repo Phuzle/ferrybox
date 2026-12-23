@@ -75,11 +75,11 @@ const kindText: Record<
   },
   "key.installed": {
     title: "Key installed",
-    description: "A key was added to a server's authorized_keys.",
+    description: "A key was added to a host's authorized_keys.",
   },
   "key.install_failed": {
     title: "Key install failed",
-    description: "Adding a key to a server did not work.",
+    description: "Adding a key to a host did not work.",
   },
   "sync.backup.failed": {
     title: "Backup failed",

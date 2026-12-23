@@ -70,7 +70,7 @@ export function SyncConnectionsPage() {
   const list = q.data?.connections ?? []
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title="Connections" summary="Servers that ferrybox logs in to and backs up from. Nothing is installed on them." actions={add} />
+      <PageHeader title="Connections" summary="Hosts that ferrybox logs in to and backs up from. Nothing is installed on them." actions={add} />
       {q.error && <Failed title="Could not read the connections" error={q.error} />}
       {pulls.error && !q.error && <Failed title="Could not read the apps on them" error={pulls.error} />}
       {!q.data ? (

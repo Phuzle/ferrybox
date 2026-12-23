@@ -20,6 +20,7 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 
+import { Failed, Nothing, PageHeader, Reading } from "@/components/page"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
   AlertDialog,
@@ -31,9 +32,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
 import { SelectAllCheckbox } from "@/components/select-all-checkbox"
 import { Checkbox } from "@/components/ui/checkbox"
 import {
@@ -52,11 +51,9 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
@@ -65,18 +62,7 @@ import { useSSHFolder } from "@/hooks/use-ssh-folder"
 import { runAction } from "@/lib/actions"
 import { ApiError, type HostsResponse } from "@/lib/api"
 import { plural, sentence, timeAgo } from "@/lib/format"
-import {
-  baseName,
-  hiddenCount,
-  hideKey,
-  keyPath,
-  keysKeys,
-  setShowHiddenKeys,
-  showHiddenKeys,
-  subscribeShowHidden,
-  typeLabel,
-  typeText,
-} from "@/lib/keys"
+import { baseName, hiddenCount, hideKey, hostsUsing, keyPath, keysKeys, setShowHiddenKeys, showHiddenKeys, subscribeShowHidden, typeLabel, typeText } from "@/lib/keys"
 import {
   keysApi,
   promptFor,
@@ -284,7 +270,7 @@ function GenerateDialog({
       <DialogContent className="sm:max-w-lg">
         <form onSubmit={submit} className="flex flex-col gap-6">
           <DialogHeader>
-            <DialogTitle>Generate a key</DialogTitle>
+            <DialogTitle>New key</DialogTitle>
             <DialogDescription>
               A new key pair. The private key stays in ferrybox; you only ever copy the public half.
             </DialogDescription>
@@ -337,7 +323,7 @@ function GenerateDialog({
             <Field>
               <FieldLabel htmlFor="key-comment">Comment</FieldLabel>
               <Input id="key-comment" value={comment} onChange={(e) => setComment(e.target.value)} placeholder="you@laptop" autoComplete="off" />
-              <FieldDescription>Shown at the end of the public key, e.g. in a server's authorized_keys.</FieldDescription>
+              <FieldDescription>Shown at the end of the public key, e.g. in a host's authorized_keys.</FieldDescription>
             </Field>
             <div className="grid grid-cols-2 gap-4">
               <Field>
@@ -660,7 +646,7 @@ export function JobStatus({ job, prompts, now, onAnswered }: { job: KeyJob; prom
       <Alert>
         <CheckCircle2Icon />
         <AlertTitle>{job.result === "present" ? `${job.key} was already on ${job.host}` : `Installed ${job.key} on ${job.host}`}</AlertTitle>
-        <AlertDescription>{job.result === "present" ? "Nothing changed on the server." : "Its line was added to ~/.ssh/authorized_keys there."}</AlertDescription>
+        <AlertDescription>{job.result === "present" ? "Nothing changed on the host." : "Its line was added to ~/.ssh/authorized_keys there."}</AlertDescription>
       </Alert>
     )
   }
@@ -673,8 +659,8 @@ export function JobStatus({ job, prompts, now, onAnswered }: { job: KeyJob; prom
         <AlertDescription>
           {hk ? (
             <span>
-              The server sent {hk.Now || "a key"}; known_hosts has {(hk.Known ?? []).join(", ") || "another one"}. If you expected this (a rebuilt
-              server), remove the old entry with <code className="font-mono">ssh-keygen -R {hk.Name || job.host}</code> and try again.
+              The host sent {hk.Now || "a key"}; known_hosts has {(hk.Known ?? []).join(", ") || "another one"}. If you expected this (a rebuilt
+              host), remove the old entry with <code className="font-mono">ssh-keygen -R {hk.Name || job.host}</code> and try again.
             </span>
           ) : (
             sentence(job.error ?? "the install failed")
@@ -800,9 +786,9 @@ export function InstallDialog({
             not nest). */}
         <div className="flex flex-col gap-6">
           <DialogHeader>
-            <DialogTitle>Install {target?.name} on a server</DialogTitle>
+            <DialogTitle>Install {target?.name} on a host</DialogTitle>
             <DialogDescription>
-              Adds the public key to ~/.ssh/authorized_keys on the server, over ssh. If ssh asks for a password, answer it here.
+              Adds the public key to ~/.ssh/authorized_keys on the host, over ssh. If ssh asks for a password, answer it here.
             </DialogDescription>
           </DialogHeader>
           <FieldGroup>
@@ -893,7 +879,7 @@ export function RemoveDialog({
               : `${ks.map((k) => k.name).join(", ")}. Their private keys are deleted from ferrybox: there is no undo.${
                   sks.length > 0 ? ` ${sks.map((k) => k.name).join(", ")} stay${sks.length === 1 ? "s" : ""} on the security key: only ferrybox's record and key handle go.` : ""
                 }`}{" "}
-            {used.length > 0 && `Servers keep the public key in their authorized_keys; hosts that log in with it (${used.flatMap((k) => k.hosts ?? []).join(", ")}) stop working through ferrybox.`}
+            {used.length > 0 && `Hosts keep the public key in their authorized_keys; hosts that log in with it (${used.flatMap((k) => k.hosts ?? []).join(", ")}) stop working through ferrybox.`}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -1039,7 +1025,15 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
     if (asked) setSearchParams({ new: undefined }, { replace: true })
   }, [asked])
 
-  const everything = React.useMemo(() => rowsOf(list.data), [list.data])
+  // A key's hosts are the ones whose config logs in with it.
+  const everything = React.useMemo(
+    () =>
+      rowsOf(list.data).map((r) => ({
+        ...r,
+        hosts: hostsUsing(r.kind === "key" ? { kind: "key", key: r.key } : { kind: "found", found: r.found }, hosts.data?.hosts ?? []).map((h) => h.name),
+      })),
+    [list.data, hosts.data]
+  )
   const hidden = hiddenCount(list.data)
   // Hidden keys are left out unless "Show hidden" is on (T-67).
   const all = React.useMemo(() => everything.filter((r) => showHidden || !r.hidden), [everything, showHidden])
@@ -1103,70 +1097,63 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
 
   const anyKey = (r: Row) => (r.kind === "key" ? { kind: "key" as const, key: r.key } : { kind: "found" as const, found: r.found })
 
+  const filtered = !!query.trim() || where !== "all" || type !== "all"
+
   return (
-    <div className="flex flex-col gap-6">
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div className="flex flex-col gap-1">
-          <h1 className="page-title">Keys</h1>
-          <p className="text-muted-foreground">Your SSH keys: kept in {store.place}, installed on servers, used by your hosts.</p>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" onClick={() => setDialog((d) => ({ kind: "import", n: d.n + 1 }))}>
-            <UploadIcon data-icon="inline-start" />
-            Import
-          </Button>
-          <Button onClick={() => setDialog((d) => ({ kind: "generate", n: d.n + 1 }))}>
-            <PlusIcon data-icon="inline-start" />
-            Generate key
-          </Button>
-        </div>
-      </header>
+    <>
+      <PageHeader
+        title="Keys"
+        actions={
+          <>
+            <Button variant="outline" onClick={() => setDialog((d) => ({ kind: "import", n: d.n + 1 }))}>
+              <UploadIcon data-icon="inline-start" />
+              Import
+            </Button>
+            <Button onClick={() => setDialog((d) => ({ kind: "generate", n: d.n + 1 }))}>
+              <PlusIcon data-icon="inline-start" />
+              New key
+            </Button>
+          </>
+        }
+      />
 
       {/* The install dialog shows its own job's question. */}
       {!installing.key && <WaitingPrompts prompts={prompts} />}
 
-      <Card>
-        <CardContent className="flex flex-col gap-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative min-w-48 flex-1">
-              <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-              <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search name, fingerprint or host" className="pl-8" aria-label="Search keys" />
+      <div className="flex min-w-0 flex-col gap-4">
+          {(all.length > 8 || filtered) && (
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative max-w-sm min-w-48 flex-1">
+                <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+                <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search" className="pl-8" aria-label="Search keys" />
+              </div>
+              <ToggleGroup type="single" variant="outline" size="sm" value={where} onValueChange={(v) => v && setWhere(v as WhereFilter)} aria-label="Which keys">
+                <ToggleGroupItem value="all">All {counts.all}</ToggleGroupItem>
+                <ToggleGroupItem value="ferrybox">ferrybox {counts.ferrybox}</ToggleGroupItem>
+                <ToggleGroupItem value="ssh-dir">In ~/.ssh {counts.ssh}</ToggleGroupItem>
+              </ToggleGroup>
+              {types.length > 1 && (
+                <Select value={type} onValueChange={(v) => setType(v as "all" | KeyType)}>
+                  <SelectTrigger size="sm" className="w-36" aria-label="Key type">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem value="all">All types</SelectItem>
+                      {types.map((t) => (
+                        <SelectItem key={t} value={t}>
+                          {typeLabel[t]}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              )}
             </div>
-            <ToggleGroup type="single" variant="outline" size="sm" value={where} onValueChange={(v) => v && setWhere(v as WhereFilter)} aria-label="Which keys">
-              <ToggleGroupItem value="all">All {counts.all}</ToggleGroupItem>
-              <ToggleGroupItem value="ferrybox">ferrybox {counts.ferrybox}</ToggleGroupItem>
-              <ToggleGroupItem value="ssh-dir">In ~/.ssh {counts.ssh}</ToggleGroupItem>
-            </ToggleGroup>
-            <Select value={type} onValueChange={(v) => setType(v as "all" | KeyType)}>
-              <SelectTrigger size="sm" className="w-36" aria-label="Key type">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  <SelectItem value="all">All types</SelectItem>
-                  {types.map((t) => (
-                    <SelectItem key={t} value={t}>
-                      {typeLabel[t]}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-            {(hidden > 0 || showHidden) && (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button variant={showHidden ? "secondary" : "outline"} size="sm" aria-pressed={showHidden} onClick={() => setShowHidden(!showHidden)}>
-                    {showHidden ? <EyeIcon data-icon="inline-start" /> : <EyeOffIcon data-icon="inline-start" />}
-                    {showHidden ? `Showing hidden (${hidden})` : `Show hidden (${hidden})`}
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent className="max-w-xs">{hiddenNote}</TooltipContent>
-              </Tooltip>
-            )}
-          </div>
+          )}
 
           {chosen.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/50 px-3 py-2 text-sm">
+            <div className="flex flex-wrap items-center gap-2 border-y py-2">
               <span className="font-medium">{plural(chosen.length, "key")} selected</span>
               <Button size="sm" variant="outline" onClick={() => void copyPublic(chosen)}>
                 <CopyIcon data-icon="inline-start" />
@@ -1185,62 +1172,16 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
 
           {!list.data ? (
             list.error ? (
-              <Alert variant="destructive">
-                <TriangleAlertIcon />
-                <AlertTitle>Could not read your keys</AlertTitle>
-                <AlertDescription>{sentence(list.error.message)}</AlertDescription>
-              </Alert>
+              <Failed title="Could not read your keys" error={list.error} onRetry={() => void list.refresh()} />
             ) : (
-              <div className="flex flex-col gap-2">
-                <Skeleton className="h-9 w-full" />
-                <Skeleton className="h-9 w-full" />
-                <Skeleton className="h-9 w-full" />
-              </div>
+              <Reading what="keys" />
             )
           ) : everything.length === 0 ? (
-            <Empty>
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <KeyRoundIcon />
-                </EmptyMedia>
-                <EmptyTitle>No keys yet</EmptyTitle>
-                <EmptyDescription>Generate one, or import a key you already use.</EmptyDescription>
-              </EmptyHeader>
-              <EmptyContent className="flex-row justify-center">
-                <Button onClick={() => setDialog((d) => ({ kind: "generate", n: d.n + 1 }))}>
-                  <PlusIcon data-icon="inline-start" />
-                  Generate key
-                </Button>
-                <Button variant="outline" onClick={() => setDialog((d) => ({ kind: "import", n: d.n + 1 }))}>
-                  <UploadIcon data-icon="inline-start" />
-                  Import
-                </Button>
-              </EmptyContent>
-            </Empty>
+            <Nothing>No keys yet. Make one, or import a key you already use.</Nothing>
           ) : rows.length === 0 ? (
-            <Empty>
-              <EmptyHeader>
-                <EmptyTitle>{all.length === 0 ? "Every key is hidden" : "No keys match"}</EmptyTitle>
-                <EmptyDescription>
-                  {all.length === 0 ? hiddenNote : query.trim() ? `Nothing matches “${query.trim()}”.` : "No key of this kind."}
-                </EmptyDescription>
-              </EmptyHeader>
-              <EmptyContent>
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    setQuery("")
-                    setWhere("all")
-                    setType("all")
-                    if (all.length === 0) setShowHidden(true)
-                  }}
-                >
-                  {all.length === 0 ? `Show hidden (${hidden})` : "Show all keys"}
-                </Button>
-              </EmptyContent>
-            </Empty>
+            <Nothing>{all.length === 0 ? "Every key is hidden" : "No key matches"}</Nothing>
           ) : (
-            <Table>
+            <Table aria-label="Keys">
               <TableHeader>
                 <TableRow>
                   <TableHead className="w-0">
@@ -1253,18 +1194,17 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
                     />
                   </TableHead>
                   <SortHead k="name" sort={sort} onSort={onSort}>
-                    Key
+                    Name
                   </SortHead>
                   <SortHead k="type" sort={sort} onSort={onSort} className="hidden lg:table-cell">
                     Type
                   </SortHead>
-                  <TableHead className="hidden lg:table-cell">Where</TableHead>
-                  <TableHead className="hidden xl:table-cell">Fingerprint</TableHead>
+                  <TableHead className="hidden sm:table-cell">Kept in</TableHead>
                   <SortHead k="hosts" sort={sort} onSort={onSort} className="hidden lg:table-cell">
-                    Used on
+                    Used by
                   </SortHead>
                   <SortHead k="age" sort={sort} onSort={onSort} className="hidden lg:table-cell">
-                    Age
+                    Made
                   </SortHead>
                   <TableHead className="w-0">
                     <span className="sr-only">Actions</span>
@@ -1293,50 +1233,24 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
                           {r.hidden && (
                             <Tooltip>
                               <TooltipTrigger asChild>
-                                <Badge variant="outline" className="text-muted-foreground">
-                                  <EyeOffIcon data-icon="inline-start" />
-                                  hidden
-                                </Badge>
+                                <span className="font-normal text-muted-foreground">Hidden</span>
                               </TooltipTrigger>
                               <TooltipContent className="max-w-xs">{hiddenNote}</TooltipContent>
                             </Tooltip>
                           )}
-                          {r.kind === "key" && r.key.encrypted && (
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <Badge variant="outline">passphrase</Badge>
-                              </TooltipTrigger>
-                              <TooltipContent>Stored encrypted: using it asks for the passphrase.</TooltipContent>
-                            </Tooltip>
-                          )}
                         </span>
                         <span className="text-xs font-normal text-muted-foreground lg:hidden">
-                          {typeText(r.type, r.bits)} · {whereText(r.where, store)}
+                          {typeText(r.type, r.bits)}
+                          <span className="sm:hidden"> · {whereText(r.where, store)}</span>
                         </span>
                       </TableCell>
                       <TableCell className="hidden text-muted-foreground lg:table-cell">{typeText(r.type, r.bits)}</TableCell>
-                      <TableCell className="hidden lg:table-cell">
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <Badge variant={r.kind === "found" || r.hidden ? "secondary" : "default"}>{whereText(r.where, store)}</Badge>
-                          </TooltipTrigger>
-                          <TooltipContent className="max-w-xs">
-                            {whereTip(r.where, store)}
-                            {r.kind === "found" && ` (${r.found.Path})`}
-                          </TooltipContent>
-                        </Tooltip>
-                      </TableCell>
-                      <TableCell className="hidden xl:table-cell">
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <span className="block max-w-48 cursor-default truncate font-mono text-xs text-muted-foreground">{r.fingerprint}</span>
-                          </TooltipTrigger>
-                          <TooltipContent className="font-mono">{r.fingerprint}</TooltipContent>
-                        </Tooltip>
+                      <TableCell className="hidden text-muted-foreground sm:table-cell" title={whereTip(r.where, store)}>
+                        {whereText(r.where, store)}
                       </TableCell>
                       <TableCell className="hidden lg:table-cell">
                         {r.hosts.length === 0 ? (
-                          <span className="text-muted-foreground">{r.kind === "found" ? "–" : "no hosts"}</span>
+                          ""
                         ) : (
                           <Tooltip>
                             <TooltipTrigger asChild>
@@ -1355,7 +1269,7 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
                             <TooltipContent>Added {new Date(r.created).toLocaleString()}</TooltipContent>
                           </Tooltip>
                         ) : (
-                          "–"
+                          ""
                         )}
                       </TableCell>
                       <TableCell>
@@ -1363,7 +1277,7 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
                           {r.hidden ? (
                             <Tooltip>
                               <TooltipTrigger asChild>
-                                <Button variant="ghost" size="icon-sm" className="text-foreground" aria-label={`Unhide ${r.name}`} onClick={() => void hideKey(anyKey(r), false)}>
+                                <Button variant="ghost" size="icon-sm" aria-label={`Unhide ${r.name}`} onClick={() => void hideKey(anyKey(r), false)}>
                                   <EyeIcon />
                                 </Button>
                               </TooltipTrigger>
@@ -1392,7 +1306,7 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
                           )}
                           <DropdownMenu>
                             <DropdownMenuTrigger asChild>
-                              <Button variant="ghost" size="icon-sm" aria-label={`More for ${r.name}`} className="text-foreground">
+                              <Button variant="ghost" size="icon-sm" aria-label={`More for ${r.name}`}>
                                 <EllipsisIcon />
                               </Button>
                             </DropdownMenuTrigger>
@@ -1406,7 +1320,7 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
                                     </DropdownMenuItem>
                                     <DropdownMenuItem onSelect={() => setInstalling((s) => ({ key: r.key, n: s.n + 1 }))}>
                                       <ServerIcon />
-                                      Install on a server…
+                                      Install on a host…
                                     </DropdownMenuItem>
                                   </>
                                 ) : (
@@ -1441,10 +1355,16 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
               </TableBody>
             </Table>
           )}
-        </CardContent>
-      </Card>
 
-      <GenerateDialog key={`g${dialog.n}`} open={dialog.kind === "generate"} onOpenChange={(o) => !o && setDialog((d) => ({ n: d.n }))} onDone={added("Generated")} store={store} />
+          {(hidden > 0 || showHidden) && (
+            <Button variant="ghost" className="self-start text-muted-foreground" title={hiddenNote} onClick={() => setShowHidden(!showHidden)}>
+              {showHidden ? <EyeOffIcon data-icon="inline-start" /> : <EyeIcon data-icon="inline-start" />}
+              {showHidden ? "Leave hidden keys out" : `Show ${plural(hidden, "hidden key")}`}
+            </Button>
+          )}
+      </div>
+
+      <GenerateDialog key={`g${dialog.n}`} open={dialog.kind === "generate"} onOpenChange={(o) => !o && setDialog((d) => ({ n: d.n }))} onDone={added("Made")} store={store} />
       <ImportDialog key={`i${dialog.n}`} open={dialog.kind === "import"} onOpenChange={(o) => !o && setDialog((d) => ({ n: d.n }))} onDone={added("Imported")} store={store} />
       <InstallDialog
         key={`s${installing.n}`}
@@ -1468,6 +1388,6 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
         }}
         onStale={(ks) => askRemove(ks, true)}
       />
-    </div>
+    </>
   )
 }
