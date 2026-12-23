@@ -112,3 +112,10 @@ export function stepState(result: string, running = true): { tone: Tone; words: 
 }
 
 export const rowsText = (n: number | null | undefined): string => (n === null || n === undefined ? "Not counted" : n.toLocaleString("en-US"))
+
+// firstTest: no test before this one counted a table of the database (a table
+// that is gone was counted, too).
+export const firstTest = (d: Pick<TestDatabase, "path" | "beforeAt" | "tables">, odd: OddThing[] = []): boolean =>
+  !d.beforeAt && !odd.some((o) => o.database === d.path && o.beforeAt) && d.tables.every((x) => x.before === null)
+// beforeText is a table's rows in the test before.
+export const beforeText = (x: Pick<TestTable, "rows" | "before">): string => (x.before === null && x.rows !== null ? "No earlier count" : rowsText(x.before))

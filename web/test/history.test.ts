@@ -3,7 +3,7 @@ import { expect, test } from "bun:test"
 import { busy, many } from "../dev/fixtures/busy"
 import { hostsHistory, storageHistory, timeline, tunnelsHistory } from "../dev/history"
 import { appOut } from "../dev/sync"
-import { allAnswerTimes, answerText, eventWhen, forecastText, hostCells, percent, signedBytes, spanWords, storageDays, timelineDays, uptime, worstCells, type HostBucket, type TimelineEvent } from "../src/lib/history"
+import { allAnswerTimes, answerParts, answerText, answerTick, eventWhen, forecastText, hostCells, percent, signedBytes, spanWords, storageDays, timelineDays, uptime, worstCells, type HostBucket, type TimelineEvent } from "../src/lib/history"
 import { changeInvalidations } from "../src/lib/query-events"
 
 const now = new Date(2026, 11, 23, 12).getTime()
@@ -17,6 +17,14 @@ test("a first day has no figure at all", () => {
   expect(answerText(null)).toBe("-")
   expect(storageHistory(undefined, 90, now).forecast.state).toBe("unknown")
   expect(timeline(undefined, new URLSearchParams()).events).toEqual([])
+})
+
+test("0 ms is an answer, and only none is a dash", () => {
+  expect(answerParts(0)).toEqual(["under 1", "ms"])
+  expect(answerText(0)).toBe("under 1 ms")
+  expect(answerText(1)).toBe("1 ms")
+  expect(answerText(undefined)).toBe("-")
+  expect([0, 0.5, 20, 1500].map(answerTick)).toEqual(["0", "0.5", "20", "1.5 s"])
 })
 
 test("uptime counts only known checks, and never rounds an outage away", () => {

@@ -28,6 +28,8 @@ export type LineChartProps = {
   to: number
   // A value in words: "38 ms".
   format: (v: number) => string
+  // tick is a value on the scale, when that is shorter.
+  tick?: (v: number) => string
   // What is drawn, for who does not see it.
   label: string
   height?: number
@@ -50,7 +52,7 @@ export type LineChartProps = {
 
 // LineChart is one measured value over time, with its scale, its times and a
 // pointer: hover, or focus it and use the arrow keys.
-export function LineChart({ values, from, to, format, label, height = 180, empty = "Not enough data yet", gap = "Not known", smooth, stepped, points = 96, grid = "both", level, bottom, className, now = to }: LineChartProps) {
+export function LineChart({ values, from, to, format, tick = format, label, height = 180, empty = "Not enough data yet", gap = "Not known", smooth, stepped, points = 96, grid = "both", level, bottom, className, now = to }: LineChartProps) {
   const id = React.useId()
   const [ref, width] = useWidth<HTMLDivElement>()
   const [at, setAt] = React.useState<number>()
@@ -109,7 +111,7 @@ export function LineChart({ values, from, to, format, label, height = 180, empty
         {rows.map((r, i) => (
           <g key={i}>
             <line x1={pad.l} x2={pad.l + w} y1={Math.round(y(r)) + 0.5} y2={Math.round(y(r)) + 0.5} stroke="var(--chart-grid)" />
-            <text x={pad.l - 8} y={y(r) + 3.5} textAnchor="end" className="fill-muted-foreground text-[11px] tabular-nums">{format(r).replace(/ ms$/, "")}</text>
+            <text x={pad.l - 8} y={y(r) + 3.5} textAnchor="end" className="fill-muted-foreground text-[11px] tabular-nums">{tick(r)}</text>
           </g>
         ))}
         {grid === "both" && [from, ...times.map((t) => t.at), to].map((t) => <line key={t} x1={Math.round(tx(t)) + 0.5} x2={Math.round(tx(t)) + 0.5} y1={pad.t} y2={pad.t + h} stroke="var(--chart-grid)" />)}
