@@ -113,6 +113,9 @@ function pidRunning(pid: number): boolean {
   }
 }
 
+/** What building a snapshot needs of an outbox. A pull has one that uploads at once (pull.ts). */
+export type BlobSink = Pick<Outbox, "writeBlob" | "checkLock" | "tmpPath">;
+
 /** The outbox of one machine: <dir>/v1. */
 export class Outbox {
   readonly root: string;

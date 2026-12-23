@@ -23,6 +23,7 @@ import (
 	"github.com/Phuzle/ferrybox/internal/selfupdate"
 	"github.com/Phuzle/ferrybox/internal/sshm"
 	syncapi "github.com/Phuzle/ferrybox/internal/sync/api"
+	"github.com/Phuzle/ferrybox/internal/sync/pull"
 	ui "github.com/Phuzle/ferrybox/web"
 )
 
@@ -49,6 +50,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		SSMPluginPath: func() string { return aws.ToolPath(sshm.SSMPlugin) }}
 	awsSessions := &aws.Sessions{OnSignIn: forwards.AWSSignedIn}
 	syncSvc := &syncapi.Service{}
+	pulls := &pull.Puller{Sync: syncSvc, Askpass: askpass}
 	health := &sshm.HealthChecker{Watcher: sshConfig}
 	// The kubeconfig's contexts (T-43): kubectl runs with aws on its PATH,
 	// for EKS contexts. kubectl forwards ask it which AWS profile a
@@ -89,10 +91,10 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	})
 	// What runs in the background (GET /v1/activity), each part from its
 	// own state.
-	activitySources := []activity.Source{awsConfig, forwards, health, drops, awsSessions, updater, syncSvc, rotations}
+	activitySources := []activity.Source{awsConfig, forwards, health, drops, awsSessions, updater, syncSvc, rotations, pulls}
 	// What a restart into a new version waits for (selfupdate.Busy): the
 	// finite jobs in Activity (sign-ins, login and profile checks, backup
-	// restores and verifies; not forwards and tunnels, which the new daemon starts again), key jobs
+	// pulls, restores and verifies; not forwards and tunnels, which the new daemon starts again), key jobs
 	// and backup uploads and downloads. Held prompts and a scrub only for so long.
 	updater.Busy = []selfupdate.Busy{selfupdate.ActivityBusy(activitySources...), keysSvc, syncSvc}
 	updater.Soft = []selfupdate.Busy{askpass, selfupdate.BusyFunc(syncSvc.Scrubbing)}
@@ -103,6 +105,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		Dashboard: ui.App(), Update: updater.Status}
 	opts.Services = append(opts.Services, keysSvc, rotations)
 	opts.Services = append(opts.Services, &sshm.HostEditor{})
+	opts.Services = append(opts.Services, pulls) // after sync and askpass, which it uses
 	opts.Services = append(opts.Services, drops)
 	opts.Services = append(opts.Services, updater)
 	opts.Services = append(opts.Services, &activity.Registry{Sources: activitySources})

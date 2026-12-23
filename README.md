@@ -257,6 +257,11 @@ ferrybox upgrade --check           # is there a newer release?
 ferrybox tenants add myapp         # prints the push URL and a token, once
 ferrybox snapshots ls myapp
 ferrybox restore myapp/db -to ./restored
+ferrybox sync connections add vps my-ssh-host        # or let ferrybox fetch them over ssh
+ferrybox sync apps add shop -on vps -docker shop-web # needs Node 20+ or bun there; installs nothing
+                                                     # -node <path> runs as the login's user: never a file others can write
+ferrybox sync jobs add shop/data -folder uploads=/app/uploads -sqlite db=/app/app.db
+ferrybox sync run shop/data
 ```
 
 Every command explains itself with `-h`. `ferrybox doctor` checks your machine and says what's wrong.
@@ -293,7 +298,7 @@ flowchart LR
 | AWS | SSO sessions (sign-in, delete with undo), accounts and roles to profiles, whoami, expiry alerts, default profile; RDS list, SSM tunnels, IAM tokens, a Connect section; EKS clusters, kubeconfig contexts and kubectl port-forwards; plaintext keys into the Keychain; History with revert; Sessions, Databases and Clusters screens | |
 | Activity and upgrades | Background jobs with cancel, stop and retry; `brew upgrade` is enough: ferrybox restarts itself on the new version; Upgrade available in the header | |
 | Notifications | In the dashboard and as system alerts, set per event in Settings | Menu bar app |
-| Sync | Store, push API, signed receipts, retention, scrub, restore, TypeScript client: CLI only | Sync screens, pull over SSH, database presets, npm release |
+| Sync | Store, push API, signed receipts, retention, scrub, restore, TypeScript client, pull over SSH on demand: CLI only | Sync screens, schedules, database presets, npm release |
 | Dashboard | Sign-in, Home, Keys, Hosts, Tunnels, AWS (SSO, Sessions, Databases, Clusters, History), Activity, Settings (General, Notifications, Updates), About; `https://ferrybox.localhost` through alm proxy | HTTPS without alm |
 | Releases | v0.3.0: Homebrew tap, macOS and Linux binaries (signed ad hoc), shell completions | Developer ID signing and notarization, container image, npm |
 

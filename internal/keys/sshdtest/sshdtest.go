@@ -64,6 +64,8 @@ type Options struct {
 	// AllowForwarding lets clients forward TCP through the server (a
 	// ProxyJump host); Alpine's sshd_config turns it off.
 	AllowForwarding bool
+	// CapAdd adds capabilities, say SYS_PTRACE, which root has on a server.
+	CapAdd []string
 	// NoPenalties turns off sshd's PerSourcePenalties, for tests that make
 	// refused logins on purpose: after three, sshd drops every connection
 	// from here for a while.
@@ -183,6 +185,9 @@ func start(t *testing.T, o Options) (*SSHD, error) {
 	}
 	if o.Network != "" {
 		args = append(args, "--network", o.Network)
+	}
+	for _, c := range o.CapAdd {
+		args = append(args, "--cap-add", c)
 	}
 	args = append(args, "-e", "AUTHORIZED_KEYS="+o.AuthorizedKeys, "-e", "PW_USER="+o.User, "-e", "PW_PASS", "-e", "PW_AUTH="+pwAuth, "-e", "FWD="+fwd,
 		Image, "sh", "-c", script)

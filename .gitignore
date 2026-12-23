@@ -8,3 +8,5 @@ dist
 /ferrybox
 # Made by the GoReleaser before hook (ferrybox completion bash|zsh|fish).
 /completions/
+# The pull client (bun run build:pull in clients/js).
+/clients/js/pull/client.cjs

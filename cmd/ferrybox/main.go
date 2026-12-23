@@ -50,6 +50,7 @@ var commands = []command{
 	{"agent", "print the lines that point ssh at the ferrybox agent", runAgent},
 	{"forwards", "save port forwards that run in the background", runForwards},
 	{"tenants", "add and list the apps that push backups, and their tokens", runTenants},
+	{"sync", "pull backups from servers over ssh: connections, apps, jobs and runs", runSync},
 	{"snapshots", "list, show, compare and verify backups, and set how long they are kept", runSnapshots},
 	{"restore", "restore a backup into a folder or a tar stream", runRestore},
 	{"ssh", "connect to a host: like ssh, plus containers, login commands and terminal apps", runSSH},

@@ -6,10 +6,11 @@ until @shivam says so.
 
 ## The pipeline
 
-- `.goreleaser.yaml`: GoReleaser v2. The workflows build the dashboard first (`bun install --frozen-lockfile`,
-  `bun run --cwd web build`) in their own step, so its JavaScript tooling never sees the release tokens; GoReleaser's
-  before hook runs `go test ./web` with `FERRYBOX_EXPECT_DASHBOARD=1`, so a release without the dashboard fails
-  (locally, build the dashboard before `goreleaser release --snapshot --clean`). A second before hook writes the shell
+- `.goreleaser.yaml`: GoReleaser v2. The workflows build the dashboard and the pull client first (`bun install
+  --frozen-lockfile`, `bun run --cwd web build`, `bun run --cwd clients/js build:pull`) in their own step, so their
+  JavaScript tooling never sees the release tokens; GoReleaser's before hooks run `go test ./web` with
+  `FERRYBOX_EXPECT_DASHBOARD=1` and `go test ./clients/js` with `FERRYBOX_EXPECT_CLIENT=1`, so a release without either
+  fails (locally, build both before `goreleaser release --snapshot --clean`). Another before hook writes the shell
 completions into `completions/` with `go run ./cmd/ferrybox completion bash|zsh|fish` (see
 [Shell completions](#shell-completions)). Builds darwin
   arm64/amd64 with cgo and linux amd64/arm64 without, `-trimpath`, version, commit and date set by `-ldflags -X`, and

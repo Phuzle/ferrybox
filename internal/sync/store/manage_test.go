@@ -283,17 +283,33 @@ func TestSweepKeepsFoldersWithoutDatabase(t *testing.T) {
 	}
 }
 
+// Both ways to make a tenant: one that pushes, and one that is pulled.
+var addTenantWays = map[string]func(*Store, context.Context, string) error{
+	"push": func(s *Store, ctx context.Context, name string) error { _, err := s.AddTenant(ctx, name); return err },
+	"pull": (*Store).AddPulledTenant,
+}
+
+func eachAddTenant(t *testing.T, test func(t *testing.T, add func(*Store, context.Context, string) error)) {
+	for name, add := range addTenantWays {
+		t.Run(name, func(t *testing.T) { test(t, add) })
+	}
+}
+
 // A new tenant over what a removal left deletes it.
-func TestAddTenantClearsRemoved(t *testing.T) {
+func TestAddTenantClearsRemoved(t *testing.T) { eachAddTenant(t, testAddTenantClearsRemoved) }
+
+func testAddTenantClearsRemoved(t *testing.T, add func(*Store, context.Context, string) error) {
 	f := newFixture(t)
 	f.leftover(t, "acme", true)
-	f.tenant(t, "acme")
+	if err := add(f.s, context.Background(), "acme"); err != nil {
+		t.Fatal(err)
+	}
 	if got := f.tenantFolders(t); len(got) != 0 {
 		t.Errorf("folders of a tenant that never pushed: %v", got)
 	}
 	// Adding one that exists leaves its files alone.
 	keep := f.put(t, "acme", []byte("new"))
-	if _, err := f.s.AddTenant(context.Background(), "acme"); !errors.Is(err, ErrTenantExists) {
+	if err := add(f.s, context.Background(), "acme"); !errors.Is(err, ErrTenantExists) {
 		t.Errorf("again: %v", err)
 	}
 	if b, err := f.s.ReadBlob(context.Background(), "acme", keep); err != nil || string(b) != "new" {
@@ -303,7 +319,9 @@ func TestAddTenantClearsRemoved(t *testing.T) {
 
 // A new tenant over a folder no removal left starts empty, and the old
 // files are kept aside, also by later sweeps.
-func TestAddTenantKeepsOrphan(t *testing.T) {
+func TestAddTenantKeepsOrphan(t *testing.T) { eachAddTenant(t, testAddTenantKeepsOrphan) }
+
+func testAddTenantKeepsOrphan(t *testing.T, add func(*Store, context.Context, string) error) {
 	f := newFixture(t)
 	ctx := context.Background()
 	old := f.leftover(t, "acme", false)
@@ -311,7 +329,9 @@ func TestAddTenantKeepsOrphan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.tenant(t, "acme")
+	if err := add(f.s, ctx, "acme"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := os.Stat(f.s.tenantDir("acme")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the new tenant has the old folder: %v", err)
 	}

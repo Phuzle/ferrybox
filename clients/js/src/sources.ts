@@ -7,7 +7,7 @@ import { commandOutput, type Command } from "./command.js";
 import { databaseDump, databaseFilename, isDatabaseKind, type DatabaseSource } from "./databases.js";
 import { FileIndex, sameStamp, stampOf, type IndexEntry } from "./fileindex.js";
 import { PATH_MAX_BYTES, SEGMENT_MAX_BYTES, type BlobRef, type Entry } from "./manifest.js";
-import type { Outbox } from "./outbox.js";
+import type { BlobSink as Outbox } from "./outbox.js";
 import { digest, formatTimeNs, utf8Length, validSourceName } from "./protocol.js";
 import { backupSqlite, type SqliteMethod } from "./sqlite.js";
 
@@ -32,8 +32,8 @@ export interface SqliteSource {
   kind: "sqlite";
   name: string;
   path: string;
-  /** Where the app's node_modules are, to find better-sqlite3; default the current folder. */
-  appDir?: string;
+  /** Where the app's node_modules are, to find better-sqlite3; default the current folder, null to not use it. */
+  appDir?: string | null;
 }
 
 /** A byte stream (default: process.stdin), stored as <name>/<filename> (default "stdin"). */
@@ -160,7 +160,7 @@ export async function buildSnapshot(sources: Source[], opts: BuildOptions): Prom
       case "sqlite": {
         const tmp = opts.outbox.tmpPath(".sqlite");
         try {
-          built.stats.sqlite = await backupSqlite(s.path, tmp, s.appDir);
+          built.stats.sqlite = await backupSqlite(s.path, tmp, s.appDir, opts.signal);
           opts.log?.(`${s.name}: copied ${s.path} with ${built.stats.sqlite}`);
           const { blobs, size } = await chunkToOutbox(opts.outbox, createReadStream(tmp, { highWaterMark: 1 << 20 }), opts.signal);
           built.entries.push({ path: `${s.name}/${basename(resolve(s.path))}`, type: "file", size, blobs });

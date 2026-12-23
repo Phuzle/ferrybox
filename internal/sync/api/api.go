@@ -127,6 +127,7 @@ type request struct {
 	id     string
 	tenant string
 	status int
+	pull   *Pull // the pull this request belongs to; nil on the listener
 }
 
 func (q *request) json(status int, v any) {
@@ -191,9 +192,11 @@ func newRequestID() string {
 }
 
 // ServeHTTP implements http.Handler.
-func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) { h.serve(w, r, nil) }
+
+func (h *Handler) serve(w http.ResponseWriter, r *http.Request, pull *Pull) {
 	start := h.now()
-	q := &request{w: w, r: r, id: r.Header.Get("Ferrybox-Request-Id")}
+	q := &request{w: w, r: r, pull: pull, id: r.Header.Get("Ferrybox-Request-Id")}
 	if !requestIDOK(q.id) {
 		q.id = newRequestID()
 	}
@@ -234,6 +237,9 @@ func (h *Handler) route(q *request) error {
 			return methodNotAllowed(q, "GET, HEAD")
 		}
 		return h.capabilities(q)
+	}
+	if q.pull != nil {
+		return h.routePull(q, rest)
 	}
 
 	tenant, disabled, err := h.authenticate(q)
@@ -611,6 +617,9 @@ func (h *Handler) commit(q *request, job, tag string) error {
 		h.log.Info("sync: snapshot committed", "tenant", q.tenant, "job", job, "tag", tag, "request", q.id)
 	}
 	q.bytes(status, "application/json", receipt)
+	if q.pull != nil {
+		q.pull.committed(job, tag, receipt, q.r.Header.Get(PullPhaseHeader) == PullPhaseBackup)
+	}
 	return nil
 }
 

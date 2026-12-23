@@ -112,6 +112,10 @@ var compSubs = map[string][]command{
 		{"ls", "list a profile's EKS clusters", nil},
 		{"add", "add a cluster to the kubeconfig", nil},
 	},
+	"sync connections": syncConnectionsCommands,
+	"sync apps":        syncAppsCommands,
+	"sync jobs":        syncJobsCommands,
+	"sync runs":        syncRunsCommands,
 	"aws db": {
 		{"ls", "list a profile's RDS and Aurora databases", nil},
 		{"tunnels", "list a database's tunnels", nil},
@@ -159,6 +163,8 @@ var compArgs = map[string][]string{
 	"tenants enable":    {"tenants"},
 	"tenants keys":      {"=ls,rotate,rm"},
 	"snapshots ls":      {"tenants"},
+	"sync apps rm":      {"tenants"},
+	"sync check":        {"tenants"},
 	"aws profiles show": {"profiles"},
 	"aws login":         {"sessions"},
 	"aws accounts":      {"sessions"},
@@ -223,6 +229,7 @@ func compGroups() map[string][]command {
 		"activity":   activityCommands,
 		"tenants":    tenantsCommands,
 		"snapshots":  snapshotsCommands,
+		"sync":       syncCommands,
 		"aws":        awsCommands,
 		"kube":       kubeCommands,
 	}
