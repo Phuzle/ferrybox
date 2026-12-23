@@ -81,7 +81,7 @@ export function AWSSessionsPage() {
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-3xl font-semibold tracking-tight">AWS sessions</h1>
+          <h1 className="page-title">AWS sessions</h1>
           <p className="text-muted-foreground">
             Your AWS profiles, who aws says you are with each, and when their sign-ins run out. Sign in and out on{" "}
             <Link href={ssoListPath} className="underline underline-offset-4">
@@ -207,7 +207,7 @@ function ProfilesTable({
   onCheck: (profile: string) => void
 }) {
   return (
-    <div className="rounded-lg border">
+    <div className="min-w-0">
       <Table>
         <TableHeader>
           <TableRow>
@@ -241,7 +241,7 @@ function ProfilesTable({
                     <span
                       title={keysLabel(conf)}
                       className={
-                        "text-xs " + (keys === "plaintext" ? "text-amber-600 dark:text-amber-500" : "text-muted-foreground")
+                        "text-xs " + (keys === "plaintext" ? "text-warn-text" : "text-muted-foreground")
                       }
                     >
                       {" · "}

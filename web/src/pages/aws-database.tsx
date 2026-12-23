@@ -13,14 +13,9 @@ import {
 } from "lucide-react"
 
 import { AWSSignInDialog } from "@/components/aws-sign-in"
-import {
-  Field,
-  HistorySection,
-  LogSection,
-  nextTry,
-  Section,
-} from "@/components/forward-sections"
+import { HistorySection, LogSection, nextTry } from "@/components/forward-sections"
 import { HealthDot } from "@/components/health-dot"
+import { Field, Section } from "@/components/page"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -221,7 +216,7 @@ export function AWSDatabasePage({ id }: { id: string }) {
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex min-w-0 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="truncate text-3xl font-semibold tracking-tight">
+            <h1 className="truncate page-title">
               {d.id}
             </h1>
             <Badge variant="outline">{d.kind}</Badge>

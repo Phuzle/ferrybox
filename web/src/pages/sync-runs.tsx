@@ -1,10 +1,10 @@
 import * as React from "react"
 import { CalendarClockIcon, CircleXIcon, HistoryIcon, InfoIcon, PauseIcon, PencilIcon, PlayIcon, ShieldQuestionIcon, Trash2Icon, TriangleAlertIcon, XIcon } from "lucide-react"
 
-import { Field, Section } from "@/components/forward-sections"
+import { Failed, Field, PageHeader, Section } from "@/components/page"
 import { Command, JobFlags, RunBadge, RunLogSection, runTook, RunsTable, SentInFull, usePause, useRunActions } from "@/components/pull-bits"
 import { CommandDialog, PullJobDialog, ScheduleDialog, watchMs } from "@/components/pull-dialogs"
-import { LoadError, NotHere, PageButton, PageTitle, When } from "@/components/sync-bits"
+import { NotHere, PageButton, When } from "@/components/sync-bits"
 import { RetentionDialog } from "@/components/sync-dialogs"
 import { UntrustedText } from "@/components/untrusted-text"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -74,7 +74,7 @@ export function SyncRunsPage() {
 
   const list = (
     <>
-      {q.error && <LoadError title="Could not read the runs" error={q.error} />}
+      {q.error && <Failed title="Could not read the runs" error={q.error} />}
       {!q.data ? (
         q.error ? null : <Skeleton className="h-40" />
       ) : runs.length === 0 ? (
@@ -122,7 +122,7 @@ export function SyncRunsPage() {
     )
   return (
     <div className="flex flex-col gap-6">
-      <PageTitle
+      <PageHeader
         title={one ?? "Runs"}
         summary="Backups that ferrybox fetched from servers. The newest 50 of each job are kept, with their logs."
         actions={
@@ -165,7 +165,7 @@ function JobPage({ app, job: j, children }: { app: PullApp; job: PullJob; childr
   const problem = j.lastRun && runProblem(j.lastRun)
   return (
     <div className="flex max-w-5xl flex-col gap-8">
-      <PageTitle
+      <PageHeader
         title={id}
         badges={
           <>
@@ -327,7 +327,7 @@ export function SyncRunPage({ id }: { id: string }) {
     )
   if (!q.data)
     return q.error ? (
-      <LoadError title="Could not read the run" error={q.error} />
+      <Failed title="Could not read the run" error={q.error} />
     ) : (
       <div className="flex flex-col gap-4">
         <Skeleton className="h-10 w-64" />
@@ -341,7 +341,7 @@ export function SyncRunPage({ id }: { id: string }) {
   const problem = runProblem(r)
   return (
     <div className="flex max-w-5xl flex-col gap-8">
-      <PageTitle
+      <PageHeader
         title={runTitle(r)}
         badges={
           <>
@@ -371,7 +371,7 @@ export function SyncRunPage({ id }: { id: string }) {
           )
         }
       />
-      {q.error && <LoadError title="This may be out of date" error={q.error} />}
+      {q.error && <Failed title="This may be out of date" error={q.error} />}
       {r.waiting && (
         <Alert>
           <ShieldQuestionIcon className="text-status-slow" />

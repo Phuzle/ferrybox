@@ -391,7 +391,7 @@ export function SSHForwardsPage() {
     <div className="flex flex-col gap-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex flex-col gap-1">
-          <h1 className="text-3xl font-semibold tracking-tight">Tunnels</h1>
+          <h1 className="page-title">Tunnels</h1>
           <p className="text-muted-foreground">
             Every tunnel ferrybox keeps up, reconnecting when it drops: ssh forwards, tunnels to AWS databases through SSM, and kubectl
             port-forwards. Open a database tunnel from its{" "}
@@ -484,7 +484,7 @@ export function SSHForwardsPage() {
           {rows.length === 0 ? (
             <p className="text-sm text-muted-foreground">No tunnel matches.</p>
           ) : (
-            <div className="rounded-lg border">
+            <div className="min-w-0">
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -907,7 +907,7 @@ export function HostForwards({ host }: { host: string }) {
   return (
     <section className="flex flex-col gap-3" aria-label="Forwards">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-lg font-semibold tracking-tight">Forwards</h2>
+        <h2 className="section-title">Forwards</h2>
         <div className="flex items-center gap-2">
           {mine.length > 0 && (
             <Button size="sm" variant="ghost" asChild>

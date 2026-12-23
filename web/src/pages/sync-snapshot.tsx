@@ -11,8 +11,8 @@ import {
   TriangleAlertIcon,
 } from "lucide-react"
 
-import { Field, Section } from "@/components/forward-sections"
-import { DownloadButton, LoadError, NotHere, PageTitle, Pager, TaskTable, tooMany, useConfirm, useTasks, When } from "@/components/sync-bits"
+import { Failed, Field, PageHeader, Section } from "@/components/page"
+import { DownloadButton, NotHere, Pager, TaskTable, tooMany, useConfirm, useTasks, When } from "@/components/sync-bits"
 import { RestoreDialog } from "@/components/sync-dialogs"
 import { UntrustedText } from "@/components/untrusted-text"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -129,7 +129,7 @@ function SnapshotView({ r }: { r: SnapshotRef }) {
   if (code === "snapshot_damaged")
     return (
       <div className="flex max-w-5xl flex-col gap-6">
-        <PageTitle title={r.tag} badges={<Badge variant="destructive">Damaged</Badge>} summary={<SnapshotOf r={r} />} actions={removeButton} />
+        <PageHeader title={r.tag} badges={<Badge variant="destructive">Damaged</Badge>} summary={<SnapshotOf r={r} />} actions={removeButton} />
         <Alert variant="destructive">
           <TriangleAlertIcon />
           <AlertTitle>This snapshot cannot be read</AlertTitle>
@@ -142,7 +142,7 @@ function SnapshotView({ r }: { r: SnapshotRef }) {
     )
   if (!q.data)
     return q.error ? (
-      <LoadError title="Could not read the snapshot" error={q.error} />
+      <Failed title="Could not read the snapshot" error={q.error} />
     ) : (
       <div className="flex flex-col gap-4">
         <Skeleton className="h-10 w-80" />
@@ -178,7 +178,7 @@ function SnapshotView({ r }: { r: SnapshotRef }) {
 
   return (
     <div className="flex max-w-5xl flex-col gap-8">
-      <PageTitle
+      <PageHeader
         title={dateTime(s.committed)}
         badges={
           <>
@@ -204,7 +204,7 @@ function SnapshotView({ r }: { r: SnapshotRef }) {
           </>
         }
       />
-      {q.error && <LoadError title="This may be out of date" error={q.error} />}
+      {q.error && <Failed title="This may be out of date" error={q.error} />}
       {s.damaged && (
         <Alert variant="destructive">
           <TriangleAlertIcon />
@@ -337,7 +337,7 @@ function Files({ r, onRestore }: { r: SnapshotRef; onRestore: (path: string) => 
         ))}
       </nav>
       {q.error && (
-        <LoadError title="Could not open the folder" error={q.error} />
+        <Failed title="Could not open the folder" error={q.error} />
       )}
       {!q.data ? (
         q.error ? null : <Skeleton className="h-48" />
@@ -345,7 +345,7 @@ function Files({ r, onRestore }: { r: SnapshotRef; onRestore: (path: string) => 
         <p className="text-sm text-muted-foreground">This folder is empty.</p>
       ) : (
         <>
-          <div className="rounded-lg border">
+          <div className="min-w-0">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -477,7 +477,7 @@ function Changes({ r, previous }: { r: SnapshotRef; previous?: string }) {
       ) : (
         <>
           {q.error && (
-            <LoadError
+            <Failed
               title={
                 errorCode(q.error) === "snapshot_unknown"
                   ? "That snapshot is gone"
@@ -494,7 +494,7 @@ function Changes({ r, previous }: { r: SnapshotRef; previous?: string }) {
             <p className="text-sm text-muted-foreground">Nothing changed between them.</p>
           ) : (
             <>
-              <div className="rounded-lg border">
+              <div className="min-w-0">
                 <Table>
                   <TableHeader>
                     <TableRow>

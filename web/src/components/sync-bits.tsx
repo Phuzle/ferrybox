@@ -1,8 +1,8 @@
 import * as React from "react"
-import { ArrowLeftIcon, CheckIcon, ChevronLeftIcon, ChevronRightIcon, CircleXIcon, CopyIcon, DownloadIcon, type LucideIcon } from "lucide-react"
+import { ArrowLeftIcon, CheckIcon, ChevronLeftIcon, ChevronRightIcon, CopyIcon, DownloadIcon, type LucideIcon } from "lucide-react"
 import { toast } from "sonner"
 
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { State } from "@/components/state"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -13,14 +13,13 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Progress } from "@/components/ui/progress"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { errorMessage, runAction } from "@/lib/actions"
+import { runAction } from "@/lib/actions"
 import { ApiError, head } from "@/lib/api"
 import { timeAgo } from "@/lib/format"
 import { queryCache, type KeyMatch } from "@/lib/query"
@@ -41,46 +40,32 @@ import {
   type SyncTask,
   type TaskState,
 } from "@/lib/sync"
+import type { Tone } from "@/lib/tone"
 import { visibleText } from "@/lib/untrusted"
 import { useQuery } from "@/lib/use-query"
 
 // ---- small parts
 
 export function SyncHealthBadge({ health, damaged }: { health: SyncHealth; damaged?: number }) {
-  if (health === "damaged") return <Badge variant="destructive">{damaged ? `${damaged} damaged` : "Damaged"}</Badge>
-  if (health === "ok")
-    return (
-      <Badge variant="outline" className="text-status-up">
-        Healthy
-      </Badge>
-    )
-  if (health === "late")
-    return (
-      <Badge variant="outline" className="border-status-slow text-status-slow">
-        Late
-      </Badge>
-    )
-  return (
-    <Badge variant="outline" className="text-muted-foreground">
-      {health === "empty" ? "No backup yet" : health}
-    </Badge>
-  )
+  if (health === "damaged") return <State tone="bad">{damaged ? `${damaged} damaged` : "Damaged"}</State>
+  if (health === "ok") return <State tone="ok">Up to date</State>
+  if (health === "late") return <State tone="warn">Late</State>
+  return <State tone="idle">{health === "empty" ? "No backup yet" : health}</State>
 }
 
-const taskStates: Record<TaskState, { label: string; variant: "secondary" | "destructive" | "outline"; className?: string }> = {
-  running: { label: "Running", variant: "secondary" },
-  done: { label: "Done", variant: "outline", className: "text-status-up" },
-  failed: { label: "Failed", variant: "destructive" },
-  cancelled: { label: "Cancelled", variant: "outline", className: "text-muted-foreground" },
+const taskStates: Record<TaskState, { label: string; tone: Tone }> = {
+  running: { label: "Running", tone: "ok" },
+  done: { label: "Done", tone: "ok" },
+  failed: { label: "Failed", tone: "bad" },
+  cancelled: { label: "Cancelled", tone: "idle" },
 }
 
 export function TaskStateBadge({ state }: { state: TaskState }) {
-  const s = taskStates[state] ?? { label: state, variant: "outline" as const }
+  const s = taskStates[state] ?? { label: state, tone: "idle" }
   return (
-    <Badge variant={s.variant} className={s.className}>
-      {state === "running" && <Spinner className="size-3" />}
+    <State tone={s.tone} spin={state === "running"}>
       {s.label}
-    </Badge>
+    </State>
   )
 }
 
@@ -95,31 +80,6 @@ export function When({ at }: { at: string }) {
       </TooltipTrigger>
       <TooltipContent>{new Date(at).toLocaleString()}</TooltipContent>
     </Tooltip>
-  )
-}
-
-export function PageTitle({ title, badges, summary, actions }: { title: React.ReactNode; badges?: React.ReactNode; summary: React.ReactNode; actions?: React.ReactNode }) {
-  return (
-    <header className="flex flex-wrap items-start justify-between gap-4">
-      <div className="flex min-w-0 flex-col gap-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <h1 className="min-w-0 text-3xl font-semibold tracking-tight break-words">{title}</h1>
-          {badges}
-        </div>
-        <div className="text-muted-foreground">{summary}</div>
-      </div>
-      {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
-    </header>
-  )
-}
-
-export function LoadError({ title, error }: { title: string; error: unknown }) {
-  return (
-    <Alert variant="destructive">
-      <CircleXIcon />
-      <AlertTitle>{title}</AlertTitle>
-      <AlertDescription>{visibleText(errorMessage(error))}</AlertDescription>
-    </Alert>
   )
 }
 
@@ -367,7 +327,7 @@ export function TaskProgress({ task }: { task: SyncTask }) {
 
 export function TaskTable({ tasks }: { tasks: SyncTask[] }) {
   return (
-    <div className="rounded-lg border">
+    <div className="min-w-0">
       <Table>
         <TableHeader>
           <TableRow>

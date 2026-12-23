@@ -11,9 +11,10 @@ import {
   UndoIcon,
 } from "lucide-react"
 
-import { Countdown, Field, OwnerBadge, ProfileState, Section, SignInText, useNow } from "@/components/aws-bits"
+import { Countdown, OwnerBadge, ProfileState, SignInText, useNow } from "@/components/aws-bits"
 import { KeysDialog } from "@/components/aws-keys-dialog"
 import { AWSSignInDialog } from "@/components/aws-sign-in"
+import { Field, Section } from "@/components/page"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -102,7 +103,7 @@ export function AWSProfilePage({ profile }: { profile: string }) {
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex min-w-0 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="truncate text-3xl font-semibold tracking-tight">{p.profile}</h1>
+            <h1 className="truncate page-title">{p.profile}</h1>
             <Badge variant="outline">{p.kind}</Badge>
             {p.default && <Badge>default</Badge>}
             <OwnerBadge owner={conf?.owner} />
@@ -187,7 +188,7 @@ export function AWSProfilePage({ profile }: { profile: string }) {
         <Field label="Keys">
           {keysState(conf) ? (
             <span className="flex flex-wrap items-center gap-2">
-              <span className={keysState(conf) === "plaintext" ? "text-amber-600 dark:text-amber-500" : undefined}>
+              <span className={keysState(conf) === "plaintext" ? "text-warn-text" : undefined}>
                 {keysLabel(conf)}
               </span>
               {keysState(conf) === "plaintext" ? (

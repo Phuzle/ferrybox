@@ -5,8 +5,8 @@
 import * as React from "react"
 import { BookOpenIcon, BugIcon, ExternalLinkIcon, FileTextIcon, ShieldAlertIcon, TagIcon } from "lucide-react"
 
-import { Field } from "@/components/aws-bits"
 import { isMac } from "@/components/header-actions"
+import { Field } from "@/components/page"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Kbd, KbdGroup } from "@/components/ui/kbd"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -79,7 +79,7 @@ export function AboutPage({ status }: { status: Query<Status> }) {
   return (
     <div className="flex max-w-4xl min-w-0 flex-col gap-6">
       <header className="flex flex-col gap-1">
-        <h1 className="text-3xl font-semibold tracking-tight">About</h1>
+        <h1 className="page-title">About</h1>
         <p className="text-muted-foreground">Which ferrybox this is, the commands and shortcuts, and where to get help.</p>
       </header>
       <Card>
@@ -121,7 +121,7 @@ export function AboutPage({ status }: { status: Query<Status> }) {
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <div className="rounded-lg border">
+          <div className="min-w-0">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -149,7 +149,7 @@ export function AboutPage({ status }: { status: Query<Status> }) {
           <CardTitle>Keyboard shortcuts</CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="rounded-lg border">
+          <div className="min-w-0">
             <Table>
               <TableHeader>
                 <TableRow>

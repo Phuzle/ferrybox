@@ -8,9 +8,9 @@ import * as React from "react"
 import { ArrowDownToLineIcon, CircleStopIcon, CopyIcon, PauseIcon } from "lucide-react"
 
 import { HealthDot } from "@/components/health-dot"
+import { Section } from "@/components/page"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
   Table,
@@ -40,36 +40,6 @@ import { countdown, plural, sentence, timeAgo } from "@/lib/format"
 import { queryCache } from "@/lib/query"
 import { useQuery } from "@/lib/use-query"
 import { errorText } from "@/pages/aws-databases"
-
-export function Section({
-  title,
-  actions,
-  plain,
-  children,
-}: {
-  title: string
-  actions?: React.ReactNode
-  // plain: children as they are (a table, the log), not a definition list
-  plain?: boolean
-  children: React.ReactNode
-}) {
-  return (
-    <section className="flex flex-col gap-3" aria-label={title}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
-        {actions}
-      </div>
-      <Separator />
-      {plain ? (
-        children
-      ) : (
-        <dl className="grid grid-cols-1 gap-x-8 gap-y-3 text-sm sm:grid-cols-[10rem_minmax(0,1fr)]">
-          {children}
-        </dl>
-      )}
-    </section>
-  )
-}
 
 // ---- connection history and log (T-66)
 
@@ -418,20 +388,5 @@ function LogRow({ l }: { l: LogLine }) {
         {l.text}
       </span>
     </div>
-  )
-}
-
-export function Field({
-  label,
-  children,
-}: {
-  label: string
-  children: React.ReactNode
-}) {
-  return (
-    <>
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="min-w-0">{children}</dd>
-    </>
   )
 }

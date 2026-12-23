@@ -1,11 +1,11 @@
 import * as React from "react"
 import { PlusIcon, ServerIcon, Trash2Icon } from "lucide-react"
 
-import { Field, Section } from "@/components/forward-sections"
 import { HealthDot, healthLabel } from "@/components/health-dot"
+import { Failed, Field, PageHeader, Section } from "@/components/page"
 import { JobFlags, PullJobsTable, type PulledJob } from "@/components/pull-bits"
 import { AddConnectionDialog, CommandDialog, PullAppDialog, PullJobDialog, ScheduleDialog, watchMs } from "@/components/pull-dialogs"
-import { LoadError, NotHere, PageTitle, When } from "@/components/sync-bits"
+import { NotHere, When } from "@/components/sync-bits"
 import { Button } from "@/components/ui/button"
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -70,9 +70,9 @@ export function SyncConnectionsPage() {
   const list = q.data?.connections ?? []
   return (
     <div className="flex flex-col gap-6">
-      <PageTitle title="Connections" summary="Servers that ferrybox logs in to and backs up from. Nothing is installed on them." actions={add} />
-      {q.error && <LoadError title="Could not read the connections" error={q.error} />}
-      {pulls.error && !q.error && <LoadError title="Could not read the apps on them" error={pulls.error} />}
+      <PageHeader title="Connections" summary="Servers that ferrybox logs in to and backs up from. Nothing is installed on them." actions={add} />
+      {q.error && <Failed title="Could not read the connections" error={q.error} />}
+      {pulls.error && !q.error && <Failed title="Could not read the apps on them" error={pulls.error} />}
       {!q.data ? (
         q.error ? null : <Skeleton className="h-40" />
       ) : list.length === 0 ? (
@@ -87,7 +87,7 @@ export function SyncConnectionsPage() {
           <EmptyContent>{add}</EmptyContent>
         </Empty>
       ) : (
-        <div className="rounded-lg border">
+        <div className="min-w-0">
           <Table>
             <TableHeader>
               <TableRow>
@@ -166,7 +166,7 @@ export function SyncConnectionPage({ name }: { name: string }) {
 
   if (!q.data)
     return q.error ? (
-      <LoadError title={`Could not read ${name}`} error={q.error} />
+      <Failed title={`Could not read ${name}`} error={q.error} />
     ) : (
       <div className="flex flex-col gap-4">
         <Skeleton className="h-10 w-64" />
@@ -186,7 +186,7 @@ export function SyncConnectionPage({ name }: { name: string }) {
   const last = newestRun(apps)
   return (
     <div className="flex max-w-5xl flex-col gap-8">
-      <PageTitle
+      <PageHeader
         title={c.name}
         summary={
           last ? (
@@ -210,7 +210,7 @@ export function SyncConnectionPage({ name }: { name: string }) {
           </>
         }
       />
-      {(q.error ?? pulls.error) && <LoadError title="This may be out of date" error={q.error ?? pulls.error} />}
+      {(q.error ?? pulls.error) && <Failed title="This may be out of date" error={q.error ?? pulls.error} />}
       <Section title="About">
         <Field label="Host">
           <HostCell host={c.host} hosts={hosts.data} />
@@ -232,7 +232,7 @@ export function SyncConnectionPage({ name }: { name: string }) {
         ) : apps.length === 0 ? (
           <p className="text-sm text-muted-foreground">Nothing is backed up from here yet.</p>
         ) : (
-          <div className="rounded-lg border">
+          <div className="min-w-0">
             <Table>
               <TableHeader>
                 <TableRow>

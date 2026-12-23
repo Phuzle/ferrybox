@@ -15,11 +15,11 @@ import {
 import { toast } from "sonner"
 
 import { RotateDialog, RotationSection, useRotation } from "@/components/key-rotation"
+import { Field, Section } from "@/components/page"
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
-import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useSSHFolder } from "@/hooks/use-ssh-folder"
@@ -124,7 +124,7 @@ export function KeyPage({ id, hosts, prompts }: { id: string; hosts: Poll<HostsR
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex min-w-0 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="truncate text-3xl font-semibold tracking-tight">{v.name}</h1>
+            <h1 className="truncate page-title">{v.name}</h1>
             <Badge variant="outline">{typeText(v.type, v.bits)}</Badge>
             {v.hidden && (
               <Badge variant="secondary">
@@ -380,24 +380,5 @@ function CopyButton({ text, label, what }: { text: string; label: string; what: 
       </TooltipTrigger>
       <TooltipContent>{label}</TooltipContent>
     </Tooltip>
-  )
-}
-
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <section className="flex flex-col gap-3">
-      <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
-      <Separator />
-      <dl className="grid grid-cols-1 gap-x-8 gap-y-3 text-sm sm:grid-cols-[10rem_minmax(0,1fr)]">{children}</dl>
-    </section>
-  )
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <>
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="min-w-0">{children}</dd>
-    </>
   )
 }

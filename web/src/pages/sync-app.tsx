@@ -1,10 +1,10 @@
 import * as React from "react"
 import { BoxesIcon, KeyRoundIcon, PauseIcon, PencilIcon, PlayIcon, PlusIcon, StethoscopeIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
 
-import { Field, Section } from "@/components/forward-sections"
+import { Failed, Field, PageHeader, Section } from "@/components/page"
 import { PullJobsTable, usePause, type PulledJob } from "@/components/pull-bits"
 import { CommandDialog, PullAppDialog, PullJobDialog, ScheduleDialog, watchMs } from "@/components/pull-dialogs"
-import { LoadError, NotHere, PageTitle, SyncHealthBadge, useConfirm, When } from "@/components/sync-bits"
+import { NotHere, SyncHealthBadge, useConfirm, When } from "@/components/sync-bits"
 import { ClientSnippet, RetentionDialog, RotateTokenDialog } from "@/components/sync-dialogs"
 import { SyncJobsTable } from "@/components/sync-jobs"
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -76,7 +76,7 @@ export function SyncAppPage({ app }: { app: string }) {
     )
   if (!q.data)
     return q.error ? (
-      <LoadError title={`Could not read ${app}`} error={q.error} />
+      <Failed title={`Could not read ${app}`} error={q.error} />
     ) : (
       <div className="flex flex-col gap-4">
         <Skeleton className="h-10 w-64" />
@@ -99,7 +99,7 @@ export function SyncAppPage({ app }: { app: string }) {
 
   return (
     <div className="flex max-w-5xl flex-col gap-8">
-      <PageTitle
+      <PageHeader
         title={t.name}
         badges={
           <>
@@ -133,7 +133,7 @@ export function SyncAppPage({ app }: { app: string }) {
           </>
         }
       />
-      {q.error && <LoadError title="This may be out of date" error={q.error} />}
+      {q.error && <Failed title="This may be out of date" error={q.error} />}
       {t.disabled && (
         <Alert>
           <PauseIcon />
@@ -187,7 +187,7 @@ export function SyncAppPage({ app }: { app: string }) {
         </Alert>
       ))}
 
-      {pulls.error && <LoadError title="Could not read what ferrybox backs up by itself" error={pulls.error} />}
+      {pulls.error && <Failed title="Could not read what ferrybox backs up by itself" error={pulls.error} />}
       {pulled && <PulledSection key={pulled.tenant} app={pulled} />}
 
       <Section title={pulled ? "Snapshots by job" : "Jobs"} plain>

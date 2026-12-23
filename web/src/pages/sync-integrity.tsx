@@ -1,8 +1,8 @@
 import * as React from "react"
 import { CircleCheckIcon, ShieldCheckIcon } from "lucide-react"
 
-import { Field, Section } from "@/components/forward-sections"
-import { LoadError, PageTitle, When } from "@/components/sync-bits"
+import { Failed, Field, PageHeader, Section } from "@/components/page"
+import { When } from "@/components/sync-bits"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -32,7 +32,7 @@ export function SyncIntegrityPage() {
   const busy = starting || !!s?.running
   return (
     <div className="flex max-w-5xl flex-col gap-8">
-      <PageTitle
+      <PageHeader
         title="Integrity"
         summary="ferrybox reads back every stored backup and compares it with its digest, so damage shows before you need a restore."
         actions={
@@ -42,7 +42,7 @@ export function SyncIntegrityPage() {
           </Button>
         }
       />
-      {q.error && <LoadError title="Could not read the last check" error={q.error} />}
+      {q.error && <Failed title="Could not read the last check" error={q.error} />}
       {!s ? (
         q.error ? null : <Skeleton className="h-40" />
       ) : (
@@ -100,7 +100,7 @@ export function SyncIntegrityPage() {
                 No snapshot is known to be damaged.
               </p>
             ) : (
-              <div className="rounded-lg border">
+              <div className="min-w-0">
                 <Table>
                   <TableHeader>
                     <TableRow>
@@ -144,7 +144,7 @@ export function SyncIntegrityPage() {
               <p className="text-sm text-muted-foreground">
                 The next backup of the app sends these again if it still has them; after that the snapshots that use them are whole.
               </p>
-              <div className="rounded-lg border">
+              <div className="min-w-0">
                 <Table>
                   <TableHeader>
                     <TableRow>

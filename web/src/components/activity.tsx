@@ -10,6 +10,7 @@ import {
 } from "lucide-react"
 
 import { AWSSignInDialog } from "@/components/aws-sign-in"
+import { State } from "@/components/state"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
@@ -74,12 +75,10 @@ function useTick(on: boolean) {
 }
 
 export function ActivityStateBadge({ state }: { state: ActivityState }) {
-  const tone = stateTone(state)
   return (
-    <Badge variant={tone.variant} className={tone.className}>
-      {state === "running" && <Spinner className="size-3" />}
+    <State tone={stateTone(state)} spin={state === "running"}>
       {stateLabel[state] ?? state}
-    </Badge>
+    </State>
   )
 }
 

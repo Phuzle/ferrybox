@@ -108,9 +108,10 @@ describe("actions", () => {
 
   test("every state has a badge tone", () => {
     for (const s of ["running", "waiting", "retrying", "up", "failed", "done", "stopped"] as ActivityState[]) {
-      expect(typeof stateTone(s).variant).toBe("string")
+      expect(["ok", "warn", "bad", "idle"]).toContain(stateTone(s))
     }
-    expect(stateTone("failed").variant).toBe("destructive")
+    expect(stateTone("failed")).toBe("bad")
+    expect(stateTone("waiting")).toBe("warn")
   })
 })
 

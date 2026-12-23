@@ -194,7 +194,7 @@ function NotificationsCard() {
             </div>
           )
         ) : (
-          <div className="rounded-lg border">
+          <div className="min-w-0">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -354,7 +354,7 @@ export function SettingsPage({ status, path }: { status: Query<Status>; path: st
     <div className="flex max-w-4xl min-w-0 flex-col gap-6">
       <header className="flex flex-col gap-4">
         <div className="flex flex-col gap-1">
-          <h1 className="text-3xl font-semibold tracking-tight">Settings</h1>
+          <h1 className="page-title">Settings</h1>
           <p className="text-muted-foreground">
             How ferrybox tells you things, how it opens your sessions, and its updates.
           </p>

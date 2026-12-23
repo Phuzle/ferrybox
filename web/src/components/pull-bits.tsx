@@ -1,8 +1,10 @@
 import * as React from "react"
 import { ArrowDownToLineIcon, CalendarClockIcon, CopyIcon, PencilIcon, PlayIcon, XIcon } from "lucide-react"
 
-import { Section, when } from "@/components/forward-sections"
+import { when } from "@/components/forward-sections"
 import { HealthDot } from "@/components/health-dot"
+import { Section } from "@/components/page"
+import { State } from "@/components/state"
 import { When } from "@/components/sync-bits"
 import { UntrustedText } from "@/components/untrusted-text"
 import { Badge } from "@/components/ui/badge"
@@ -35,41 +37,41 @@ import {
 import { queryCache } from "@/lib/query"
 import { Link, navigate, rowLink } from "@/lib/router"
 import { appPath, formatBytes, syncData } from "@/lib/sync"
+import type { Tone } from "@/lib/tone"
 import { CopyButton } from "@/pages/aws-databases"
 
 // ---- badges
 
-type Look = { label: string; variant: "secondary" | "destructive" | "outline"; className?: string; spin?: boolean }
+type Look = { label: string; tone: Tone; spin?: boolean }
 
 const flags: Record<JobFlag, Look> = {
-  "waiting-for-you": { label: "Waiting for you", variant: "outline", className: "border-status-slow text-status-slow" },
-  running: { label: "Running", variant: "secondary", spin: true },
-  queued: { label: "Queued", variant: "secondary" },
-  retrying: { label: "Retrying", variant: "outline", className: "text-status-slow" },
-  paused: { label: "Paused", variant: "outline", className: "text-muted-foreground" },
-  disabled: { label: "Disabled", variant: "outline", className: "text-muted-foreground" },
-  failing: { label: "Failing", variant: "destructive" },
-  failed: { label: "Failed", variant: "destructive" },
-  cancelled: { label: "Cancelled", variant: "outline", className: "text-muted-foreground" },
-  late: { label: "Late", variant: "outline", className: "border-status-slow text-status-slow" },
-  never: { label: "Never run", variant: "outline", className: "text-muted-foreground" },
-  ok: { label: "OK", variant: "outline", className: "text-status-up" },
+  "waiting-for-you": { label: "Waiting for you", tone: "warn" },
+  running: { label: "Running", tone: "ok", spin: true },
+  queued: { label: "Queued", tone: "idle" },
+  retrying: { label: "Retrying", tone: "warn" },
+  paused: { label: "Paused", tone: "idle" },
+  disabled: { label: "Disabled", tone: "idle" },
+  failing: { label: "Failing", tone: "bad" },
+  failed: { label: "Failed", tone: "bad" },
+  cancelled: { label: "Cancelled", tone: "idle" },
+  late: { label: "Late", tone: "warn" },
+  never: { label: "Never run", tone: "idle" },
+  ok: { label: "OK", tone: "ok" },
 }
 
-function LookBadge({ look }: { look: Look }) {
+function LookState({ look }: { look: Look }) {
   return (
-    <Badge variant={look.variant} className={look.className}>
-      {look.spin && <Spinner className="size-3" />}
+    <State tone={look.tone} spin={look.spin}>
       {look.label}
-    </Badge>
+    </State>
   )
 }
 
 export function JobFlags({ job }: { job: Pick<PullJob, "lastRun" | "schedule"> }) {
   return (
-    <span className="flex flex-wrap gap-1">
+    <span className="flex flex-wrap gap-x-3 gap-y-1">
       {jobFlags(job).map((f) => (
-        <LookBadge key={f} look={flags[f]} />
+        <LookState key={f} look={flags[f]} />
       ))}
     </span>
   )
@@ -77,14 +79,14 @@ export function JobFlags({ job }: { job: Pick<PullJob, "lastRun" | "schedule"> }
 
 const runLooks: Record<RunState, Look> = {
   running: flags.running,
-  done: { label: "Done", variant: "outline", className: "text-status-up" },
+  done: { label: "Done", tone: "ok" },
   failed: flags.failed,
   cancelled: flags.cancelled,
-  interrupted: { label: "Interrupted", variant: "destructive" },
+  interrupted: { label: "Interrupted", tone: "bad" },
 }
 
 export function RunBadge({ run }: { run: Pick<Run, "state" | "waiting"> }) {
-  return <LookBadge look={run.state === "running" && run.waiting ? flags["waiting-for-you"] : (runLooks[run.state] ?? { label: run.state, variant: "outline" })} />
+  return <LookState look={run.state === "running" && run.waiting ? flags["waiting-for-you"] : (runLooks[run.state] ?? { label: run.state, tone: "idle" })} />
 }
 
 // SentInFull marks a run without Node on the server.
@@ -188,7 +190,7 @@ export type PulledJob = { app: PullApp; job: PullJob }
 export function PullJobsTable({ jobs, showApp, onSchedule, onEdit }: { jobs: PulledJob[]; showApp?: boolean; onSchedule: (j: PulledJob) => void; onEdit: (j: PulledJob) => void }) {
   const { busy, start, cancel } = useRunActions()
   return (
-    <div className="rounded-lg border">
+    <div className="min-w-0">
       <Table>
         <TableHeader>
           <TableRow>
@@ -279,7 +281,7 @@ export const runTook = (r: Run, now = Date.now()) => elapsed((r.ended ? Date.par
 // of more than one job.
 export function RunsTable({ runs, showJob }: { runs: Run[]; showJob?: boolean }) {
   return (
-    <div className="rounded-lg border">
+    <div className="min-w-0">
       <Table>
         <TableHeader>
           <TableRow>

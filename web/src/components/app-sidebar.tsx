@@ -39,7 +39,7 @@ export function AppSidebar({
     // Collapses to icons on a wide screen (convention 5), never away; on a
     // phone it is the off-canvas sheet. The menu buttons' tooltips show
     // while it is collapsed.
-    <Sidebar variant="inset" collapsible="icon" {...props}>
+    <Sidebar variant="sidebar" collapsible="icon" {...props}>
       <SidebarHeader>
         <SidebarMenu>
           <SidebarMenuItem>

@@ -11,10 +11,11 @@ import {
   UserPlusIcon,
 } from "lucide-react"
 
-import { Countdown, Field, OwnerBadge, ProfileState, Section, SignInText, useNow } from "@/components/aws-bits"
+import { Countdown, OwnerBadge, ProfileState, SignInText, useNow } from "@/components/aws-bits"
 import { DeleteSSODialog } from "@/components/aws-config-history"
 import { AWSSignInDialog, useFollowSignIns } from "@/components/aws-sign-in"
 import { PickRolesDialog, SignOutDialog } from "@/components/aws-sso-dialogs"
+import { Field, Section } from "@/components/page"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -141,7 +142,7 @@ export function AWSSSOSessionPage({ name }: { name: string }) {
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex min-w-0 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="truncate text-3xl font-semibold tracking-tight">{s.name}</h1>
+            <h1 className="truncate page-title">{s.name}</h1>
             <Badge variant="outline">SSO session</Badge>
             <OwnerBadge owner={s.owner} />
           </div>
@@ -259,7 +260,7 @@ export function AWSSSOSessionPage({ name }: { name: string }) {
             No profile uses this session yet. Add profiles to pick its accounts and roles.
           </p>
         ) : (
-          <div className="rounded-lg border">
+          <div className="min-w-0">
             <Table>
               <TableHeader>
                 <TableRow>

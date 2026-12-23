@@ -4,11 +4,11 @@ import { toast } from "sonner"
 
 import { HostDrop } from "@/components/host-drop"
 import { HealthDot, healthLabel } from "@/components/health-dot"
+import { Field, Section } from "@/components/page"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
-import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -118,7 +118,7 @@ export function HostPage({ name }: { name: string }) {
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex min-w-0 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="truncate text-3xl font-semibold tracking-tight">{h.name}</h1>
+            <h1 className="truncate page-title">{h.name}</h1>
             <Badge variant={ours ? "default" : "secondary"}>{ours ? "ferrybox" : "yours"}</Badge>
             {h.group && (
               <Badge variant="outline" asChild>
@@ -423,24 +423,5 @@ function CopyButton({ text, label, what }: { text: string; label: string; what: 
       </TooltipTrigger>
       <TooltipContent>{label}</TooltipContent>
     </Tooltip>
-  )
-}
-
-function Section({ title, plain, children }: { title: string; plain?: boolean; children: React.ReactNode }) {
-  return (
-    <section className="flex flex-col gap-3" aria-label={title}>
-      <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
-      <Separator />
-      {plain ? children : <dl className="grid grid-cols-1 gap-x-8 gap-y-3 text-sm sm:grid-cols-[10rem_minmax(0,1fr)]">{children}</dl>}
-    </section>
-  )
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <>
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="min-w-0">{children}</dd>
-    </>
   )
 }

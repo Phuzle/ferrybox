@@ -1107,7 +1107,7 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
     <div className="flex flex-col gap-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex flex-col gap-1">
-          <h1 className="text-3xl font-semibold tracking-tight">Keys</h1>
+          <h1 className="page-title">Keys</h1>
           <p className="text-muted-foreground">Your SSH keys: kept in {store.place}, installed on servers, used by your hosts.</p>
         </div>
         <div className="flex gap-2">

@@ -14,7 +14,8 @@ import {
   UserRoundCogIcon,
 } from "lucide-react"
 
-import { Field, nextTry } from "@/components/forward-sections"
+import { nextTry } from "@/components/forward-sections"
+import { Field } from "@/components/page"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { forwardNoun, sessionPath, type Forward } from "@/lib/aws-databases"

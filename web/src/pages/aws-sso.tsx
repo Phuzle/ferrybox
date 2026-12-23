@@ -66,7 +66,7 @@ export function AWSSSOPage() {
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-3xl font-semibold tracking-tight">SSO sessions</h1>
+          <h1 className="page-title">SSO sessions</h1>
           <p className="text-muted-foreground">
             Your organizations' AWS access portals, their sign-ins and the profiles they serve. Tokens stay in the AWS
             CLI's cache.
@@ -118,7 +118,7 @@ export function AWSSSOPage() {
           </EmptyContent>
         </Empty>
       ) : (
-        <div className="rounded-lg border">
+        <div className="min-w-0">
           <Table>
             <TableHeader>
               <TableRow>

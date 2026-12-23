@@ -533,7 +533,7 @@ export function AWSDatabasesPage() {
     <div className="flex flex-col gap-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex flex-col gap-1">
-          <h1 className="text-3xl font-semibold tracking-tight">Databases</h1>
+          <h1 className="page-title">Databases</h1>
           <p className="text-muted-foreground">
             RDS and Aurora databases, reached through an SSM tunnel; sign in
             with an IAM token, no password kept.
@@ -815,7 +815,7 @@ function DatabasesTable({
           </EmptyHeader>
         </Empty>
       ) : (
-        <div className="rounded-lg border">
+        <div className="min-w-0">
           <Table>
             <TableHeader>
               <TableRow>

@@ -26,8 +26,8 @@ function ActivityTable({
 }) {
   return (
     <section className="flex flex-col gap-2">
-      <h2 className="text-lg font-semibold">{title}</h2>
-      <div className="rounded-lg border">
+      <h2 className="section-title">{title}</h2>
+      <div className="min-w-0">
         <Table>
           <TableHeader>
             <TableRow>
@@ -94,7 +94,7 @@ export function ActivityPage() {
   return (
     <div className="flex flex-col gap-6">
       <div>
-        <h1 className="text-3xl font-semibold tracking-tight">Activity</h1>
+        <h1 className="page-title">Activity</h1>
         <p className="text-muted-foreground">
           What ferrybox is doing in the background: AWS sign-ins, tunnels and forwards, login checks, AWS profile
           checks, restores and backup checks. What ended stays here for 10 minutes. Also with fbx activity.

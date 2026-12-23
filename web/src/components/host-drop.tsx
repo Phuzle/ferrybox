@@ -39,7 +39,7 @@ export function HostDrop({ host }: { host: string }) {
   const info = useQuery<DropInfo>(dropKeys.info(host))
   return (
     <section className="flex flex-col gap-3" aria-label="Drop files">
-      <h2 className="text-lg font-semibold tracking-tight">Drop files</h2>
+      <h2 className="section-title">Drop files</h2>
       <Separator />
       {info.data ? (
         <DropForm host={host} info={info.data} />

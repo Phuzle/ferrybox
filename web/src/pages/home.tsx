@@ -729,7 +729,7 @@ export function HomePage({
   return (
     <div className="flex flex-col gap-6">
       <header className="flex flex-col gap-1">
-        <h1 className="text-3xl font-semibold tracking-tight">{headline}</h1>
+        <h1 className="page-title">{headline}</h1>
         <p className="text-muted-foreground">
           Keys, hosts, AWS sessions and backups on this machine.
         </p>

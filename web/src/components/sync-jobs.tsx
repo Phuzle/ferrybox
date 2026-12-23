@@ -12,7 +12,7 @@ import { appPath, jobPath, retentionText, type SyncJob } from "@/lib/sync"
 // when given for a job, sets when its missing backups are an alert.
 export function SyncJobsTable({ jobs, showApp, onRetention, onAlert }: { jobs: SyncJob[]; showApp?: boolean; onRetention: (j: SyncJob) => void; onAlert?: (j: SyncJob) => (() => void) | undefined }) {
   return (
-    <div className="rounded-lg border">
+    <div className="min-w-0">
       <Table>
         <TableHeader>
           <TableRow>

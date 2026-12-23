@@ -65,6 +65,7 @@ import { statusUpdate, v, type UpdateInfo } from "@/lib/update"
 import { pullKeys, type Schedule } from "@/lib/pulls"
 import { syncKeys, type SyncApps } from "@/lib/sync"
 import { useQuery } from "@/lib/use-query"
+import { cn } from "@/lib/utils"
 import { HomePage, visible } from "@/pages/home"
 import { HostPage } from "@/pages/host"
 import { HostsPage } from "@/pages/hosts"
@@ -235,14 +236,6 @@ function Dashboard({
   setBellOpen: (open: boolean) => void
   onSignOut: () => void
 }) {
-  // The header stays at the top; it gets a border once the page scrolls under it.
-  const [scrolled, setScrolled] = React.useState(false)
-  React.useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 0)
-    onScroll()
-    window.addEventListener("scroll", onScroll, { passive: true })
-    return () => window.removeEventListener("scroll", onScroll)
-  }, [])
   const here = usePath()
   const search = useSearch()
   // A redirect (/settings to its first tab) shows its target at once and
@@ -324,16 +317,10 @@ function Dashboard({
         onSignOut={onSignOut}
       />
       <SidebarInset className="min-w-0">
-        <header
-          data-scrolled={scrolled}
-          className="sticky top-0 z-20 flex h-16 shrink-0 items-center gap-2 border-b border-transparent bg-background/80 pr-4 backdrop-blur-md transition-[border-color] data-[scrolled=true]:border-border md:rounded-t-xl"
-        >
-          <div className="flex min-w-0 flex-1 items-center gap-2 px-4">
-            <SidebarTrigger className="-ml-1" />
-            <Separator
-              orientation="vertical"
-              className="mr-2 data-vertical:h-4 data-vertical:self-center"
-            />
+        <header className="top-bar sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b bg-background/90 px-3 backdrop-blur-md lg:px-4">
+          <SidebarTrigger />
+          <Separator orientation="vertical" className="mr-2 data-vertical:h-4 data-vertical:self-center" />
+          <div className="min-w-0 flex-1">
             <Breadcrumbs crumbs={crumbs} />
           </div>
           <div className="flex items-center gap-1">
@@ -345,7 +332,14 @@ function Dashboard({
             <NotificationBell open={bellOpen} onOpenChange={setBellOpen} />
           </div>
         </header>
-        <div className="flex flex-1 flex-col gap-4 p-4 pt-0 md:px-8">
+        {/* The Overview fills the width; every other page is a column with free
+            space (convention 10). */}
+        <div
+          className={cn(
+            "flex w-full flex-1 flex-col",
+            page?.path === "/" && !route?.detail ? "gap-4 p-4 lg:p-5" : "plain mx-auto max-w-[72rem] gap-6 px-4 py-6 lg:px-10 lg:py-9"
+          )}
+        >
           {route?.detail?.pattern === "/aws/databases/:id" ? (
             <AWSDatabasePage key={route.params.id} id={route.params.id} />
           ) : route?.detail?.pattern === "/aws/clusters/:name" ? (

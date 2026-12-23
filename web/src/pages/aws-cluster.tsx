@@ -9,8 +9,9 @@ import {
 import { toast } from "sonner"
 
 import { AWSSignInDialog } from "@/components/aws-sign-in"
-import { Field, HistorySection, LogSection, Section } from "@/components/forward-sections"
+import { HistorySection, LogSection } from "@/components/forward-sections"
 import { HealthDot } from "@/components/health-dot"
+import { Field, Section } from "@/components/page"
 import { ProfileLink, TunnelActions, TunnelFacts, TunnelNeedsTool } from "@/components/tunnel-panels"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -226,7 +227,7 @@ export function AWSClusterPage({ name }: { name: string }) {
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex min-w-0 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="truncate text-3xl font-semibold tracking-tight">{c.name}</h1>
+            <h1 className="truncate page-title">{c.name}</h1>
             <Badge variant="outline">EKS {c.version}</Badge>
             {ctx?.current && <Badge variant="secondary">current context</Badge>}
           </div>
@@ -421,7 +422,7 @@ function ForwardsPart({
               : "No port-forwards yet. Add the cluster to the kubeconfig, then open one."}
           </p>
         ) : (
-          <div className="rounded-lg border">
+          <div className="min-w-0">
             <Table>
               <TableHeader>
                 <TableRow>

@@ -23,6 +23,7 @@ import {
 import { request } from "@/lib/api"
 import type { KeyMatch } from "@/lib/query"
 import { activityRunPath } from "@/lib/pulls"
+import type { Tone } from "@/lib/tone"
 import { visibleText } from "@/lib/untrusted"
 
 // The states of a job: running, waiting (for the user: the browser, a
@@ -141,23 +142,20 @@ export const stateLabel: Record<ActivityState, string> = {
   stopped: "Stopped",
 }
 
-// stateTone is the badge's look: a variant, and a colour class for the
-// states that have one.
-export function stateTone(s: ActivityState): { variant: "default" | "secondary" | "destructive" | "outline"; className?: string } {
+// stateTone is what a state's colour means (convention 12).
+export function stateTone(s: ActivityState): Tone {
   switch (s) {
     case "waiting":
-      return { variant: "outline", className: "border-status-slow text-status-slow" }
     case "retrying":
-      return { variant: "outline", className: "text-status-slow" }
+      return "warn"
     case "up":
     case "done":
-      return { variant: "outline", className: "text-status-up" }
-    case "failed":
-      return { variant: "destructive" }
     case "running":
-      return { variant: "secondary" }
+      return "ok"
+    case "failed":
+      return "bad"
   }
-  return { variant: "outline", className: "text-muted-foreground" }
+  return "idle"
 }
 
 // words is a kind as words: "kubectl-forward" is "kubectl forward".

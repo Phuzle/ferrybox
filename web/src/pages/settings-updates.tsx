@@ -6,7 +6,8 @@
 import * as React from "react"
 import { CircleAlertIcon, CircleArrowUpIcon, ExternalLinkIcon, InfoIcon, RefreshCwIcon } from "lucide-react"
 
-import { Field, useNow } from "@/components/aws-bits"
+import { useNow } from "@/components/aws-bits"
+import { Field } from "@/components/page"
 import { UpgradeDialog } from "@/components/upgrade-dialog"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"

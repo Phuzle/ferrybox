@@ -5,7 +5,6 @@ import { HealthDot } from "@/components/health-dot"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Separator } from "@/components/ui/separator"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type { AWSProfile, AWSSSOSession, HealthState } from "@/lib/api"
 import { signingIn, signInState, signInWords, type SignInState } from "@/lib/aws"
@@ -41,7 +40,7 @@ export function SignInText({ session: s, now, warnMs }: { session: AWSSSOSession
       {signingIn(s) ? (
         "Signing in…"
       ) : state === "signed-in" || state === "expiring" ? (
-        <span className={"tabular-nums " + (state === "expiring" ? "text-amber-600 dark:text-amber-400" : "")}>
+        <span className={"tabular-nums " + (state === "expiring" ? "text-warn-text" : "")}>
           {countdown(left)} left
         </span>
       ) : (
@@ -90,48 +89,9 @@ export function Countdown({ iso, now, warnMs }: { iso?: string; now: number; war
   const left = (new Date(iso).getTime() - now) / 1000
   if (left <= 0) return <span className="text-destructive">expired</span>
   return (
-    <span className={"tabular-nums " + (left * 1000 < warnMs ? "text-amber-600 dark:text-amber-400" : "")}>
+    <span className={"tabular-nums " + (left * 1000 < warnMs ? "text-warn-text" : "")}>
       {countdown(left)}
     </span>
-  )
-}
-
-// Section and Field lay out a detail page (convention 7): a heading with
-// its actions, then a definition list (or, plain, the children as they
-// are).
-export function Section({
-  title,
-  actions,
-  plain,
-  children,
-}: {
-  title: string
-  actions?: React.ReactNode
-  plain?: boolean
-  children: React.ReactNode
-}) {
-  return (
-    <section className="flex flex-col gap-3" aria-label={title}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
-        {actions}
-      </div>
-      <Separator />
-      {plain ? (
-        children
-      ) : (
-        <dl className="grid grid-cols-1 gap-x-8 gap-y-3 text-sm sm:grid-cols-[10rem_minmax(0,1fr)]">{children}</dl>
-      )}
-    </section>
-  )
-}
-
-export function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <>
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="min-w-0">{children}</dd>
-    </>
   )
 }
 
@@ -172,7 +132,7 @@ export function ExpiryBanner({
     const first = expiring[0]
     const left = (new Date(first.token.expires_at!).getTime() - now) / 1000
     return (
-      <Alert className="border-amber-500/40 text-amber-900 dark:text-amber-200">
+      <Alert className="border-warn/40 text-warn-text">
         <AlertTriangleIcon />
         <AlertTitle>
           {first.name} signs out in {countdown(left)}

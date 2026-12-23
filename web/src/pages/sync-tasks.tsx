@@ -1,8 +1,8 @@
 import * as React from "react"
 import { InfoIcon, ListChecksIcon, XIcon } from "lucide-react"
 
-import { Field, Section } from "@/components/forward-sections"
-import { LoadError, NotHere, PageTitle, TaskProgress, TaskStateBadge, TaskTable, useTasks, When } from "@/components/sync-bits"
+import { Failed, Field, PageHeader, Section } from "@/components/page"
+import { NotHere, TaskProgress, TaskStateBadge, TaskTable, useTasks, When } from "@/components/sync-bits"
 import { UntrustedText } from "@/components/untrusted-text"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -26,8 +26,8 @@ export function SyncTasksPage() {
   const tasks = q.data?.tasks ?? []
   return (
     <div className="flex flex-col gap-6">
-      <PageTitle title="Tasks" summary="Restores and snapshot checks: what runs now, and what ended in the last hour. Up to 4 run at a time." />
-      {q.error && <LoadError title="Could not read the tasks" error={q.error} />}
+      <PageHeader title="Tasks" summary="Restores and snapshot checks: what runs now, and what ended in the last hour. Up to 4 run at a time." />
+      {q.error && <Failed title="Could not read the tasks" error={q.error} />}
       {!q.data ? (
         q.error ? null : <Skeleton className="h-40" />
       ) : tasks.length === 0 ? (
@@ -63,7 +63,7 @@ export function SyncTaskPage({ id }: { id: string }) {
     )
   if (!q.data)
     return q.error ? (
-      <LoadError title="Could not read the task" error={q.error} />
+      <Failed title="Could not read the task" error={q.error} />
     ) : (
       <div className="flex flex-col gap-4">
         <Skeleton className="h-10 w-64" />
@@ -92,7 +92,7 @@ export function SyncTaskPage({ id }: { id: string }) {
 
   return (
     <div className="flex max-w-5xl flex-col gap-8">
-      <PageTitle
+      <PageHeader
         title={taskTitle(t)}
         badges={<TaskStateBadge state={t.state} />}
         summary={
@@ -113,7 +113,7 @@ export function SyncTaskPage({ id }: { id: string }) {
         }
       />
       {t.state === "running" && <TaskProgress task={t} />}
-      {t.state === "failed" && <LoadError title={restore ? "Not everything was restored" : "The check found a problem"} error={t.error ?? "It failed."} />}
+      {t.state === "failed" && <Failed title={restore ? "Not everything was restored" : "The check found a problem"} error={t.error ?? "It failed."} />}
       {restore && (t.state === "cancelled" || t.state === "failed") && t.to && (
         <Alert>
           <InfoIcon />
@@ -168,7 +168,7 @@ export function SyncTaskPage({ id }: { id: string }) {
 
       {problems.length > 0 && (
         <Section title={restore ? "Not restored" : "Damaged"} plain>
-          <div className="rounded-lg border">
+          <div className="min-w-0">
             <Table>
               <TableHeader>
                 <TableRow>

@@ -1,7 +1,8 @@
 import * as React from "react"
 import { ArchiveIcon, BoxesIcon, CalendarClockIcon, ChevronRightIcon, ChevronsLeftIcon } from "lucide-react"
 
-import { LoadError, NotHere, PageButton, PageTitle, When } from "@/components/sync-bits"
+import { Failed, PageHeader } from "@/components/page"
+import { NotHere, PageButton, When } from "@/components/sync-bits"
 import { RetentionDialog } from "@/components/sync-dialogs"
 import { SyncJobsTable } from "@/components/sync-jobs"
 import { Badge } from "@/components/ui/badge"
@@ -45,7 +46,7 @@ function JobsList({ app }: { app?: string }) {
   const jobs = (q.data?.jobs ?? []).filter((j) => !app || j.tenant === app)
   return (
     <div className="flex flex-col gap-6">
-      <PageTitle
+      <PageHeader
         title="Snapshots"
         summary="Pick a backup job to see its snapshots: browse, compare, check, download and restore them."
         actions={
@@ -56,7 +57,7 @@ function JobsList({ app }: { app?: string }) {
           )
         }
       />
-      {q.error && <LoadError title="Could not read the backup jobs" error={q.error} />}
+      {q.error && <Failed title="Could not read the backup jobs" error={q.error} />}
       {!q.data ? (
         q.error ? null : <Skeleton className="h-40" />
       ) : jobs.length === 0 ? (
@@ -108,7 +109,7 @@ function JobSnapshots({ app, job }: { app: string; job: string }) {
   const rows = list.data?.snapshots
   return (
     <div className="flex flex-col gap-6">
-      <PageTitle
+      <PageHeader
         title={job}
         summary={
           <>
@@ -128,7 +129,7 @@ function JobSnapshots({ app, job }: { app: string; job: string }) {
           </>
         }
       />
-      {list.error && !lost && <LoadError title="Could not read the snapshots" error={list.error} />}
+      {list.error && !lost && <Failed title="Could not read the snapshots" error={list.error} />}
       {!rows ? (
         list.error && !lost ? null : <Skeleton className="h-40" />
       ) : rows.length === 0 ? (
@@ -143,7 +144,7 @@ function JobSnapshots({ app, job }: { app: string; job: string }) {
         </Empty>
       ) : (
         <>
-          <div className="rounded-lg border">
+          <div className="min-w-0">
             <Table>
               <TableHeader>
                 <TableRow>

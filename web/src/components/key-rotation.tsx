@@ -317,7 +317,7 @@ export function RotationSection({ keyID, rotation: r }: { keyID: string; rotatio
   return (
     <section className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-lg font-semibold tracking-tight">Rotation</h2>
+        <h2 className="section-title">Rotation</h2>
         {r.state === "active" && (
           <div className="flex gap-2">
             {!r.running && (

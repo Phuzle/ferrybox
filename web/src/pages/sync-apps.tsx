@@ -1,7 +1,8 @@
 import * as React from "react"
 import { BoxesIcon, PlusIcon } from "lucide-react"
 
-import { LoadError, PageTitle, SyncHealthBadge, When } from "@/components/sync-bits"
+import { Failed, PageHeader } from "@/components/page"
+import { SyncHealthBadge, When } from "@/components/sync-bits"
 import { AddAppDialog } from "@/components/sync-dialogs"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -38,8 +39,8 @@ export function SyncAppsPage() {
   const list = apps.data?.tenants ?? []
   return (
     <div className="flex flex-col gap-6">
-      <PageTitle title="Apps" summary="What backs up to this Mac. Each app has its own token, jobs and retention." actions={add} />
-      {apps.error && <LoadError title="Could not read the apps" error={apps.error} />}
+      <PageHeader title="Apps" summary="What backs up to this Mac. Each app has its own token, jobs and retention." actions={add} />
+      {apps.error && <Failed title="Could not read the apps" error={apps.error} />}
       {!apps.data ? (
         apps.error ? null : <Skeleton className="h-40" />
       ) : list.length === 0 ? (
@@ -54,7 +55,7 @@ export function SyncAppsPage() {
           <EmptyContent>{add}</EmptyContent>
         </Empty>
       ) : (
-        <div className="rounded-lg border">
+        <div className="min-w-0">
           <Table>
             <TableHeader>
               <TableRow>

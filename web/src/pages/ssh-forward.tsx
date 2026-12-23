@@ -11,7 +11,8 @@ import {
   Trash2Icon,
 } from "lucide-react"
 
-import { Field, HistorySection, LogSection, nextTry, Section } from "@/components/forward-sections"
+import { HistorySection, LogSection, nextTry } from "@/components/forward-sections"
+import { Field, Section } from "@/components/page"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -144,7 +145,7 @@ function ForwardDetail({ f }: { f: Forward }) {
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex min-w-0 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="truncate text-3xl font-semibold tracking-tight">{forwardTitle(f)}</h1>
+            <h1 className="truncate page-title">{forwardTitle(f)}</h1>
             <Badge variant={ssh ? "outline" : "secondary"}>{kindLabel(f)}</Badge>
             {f.public && <Badge variant="destructive">public</Badge>}
           </div>

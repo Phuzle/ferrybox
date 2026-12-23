@@ -391,7 +391,7 @@ export function ClustersPage({ path }: { path: string }) {
     <div className="flex min-w-0 flex-col gap-6">
       <header className="flex flex-col gap-4">
         <div className="flex flex-col gap-1">
-          <h1 className="text-3xl font-semibold tracking-tight">Clusters</h1>
+          <h1 className="page-title">Clusters</h1>
           <p className="text-muted-foreground">
             EKS clusters of your AWS profiles, the kubeconfig contexts kubectl uses, and kubectl port-forwards ferrybox
             keeps running.
@@ -573,7 +573,7 @@ function ClustersTable({
           onChange={(e) => setSearch(e.target.value)}
         />
       </div>
-      <div className="rounded-lg border">
+      <div className="min-w-0">
         <Table>
           <TableHeader>
             <TableRow>
@@ -737,7 +737,7 @@ function ContextsTab() {
           </EmptyContent>
         </Empty>
       ) : (
-        <div className="rounded-lg border">
+        <div className="min-w-0">
           <Table>
             <TableHeader>
               <TableRow>
