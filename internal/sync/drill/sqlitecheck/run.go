@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"time"
 )
@@ -34,6 +35,9 @@ type Checker struct {
 	// Env is the process's whole environment: it needs none.
 	Env    []string
 	Memory int64 // DefaultMemory
+	// Stderr gets what the process says when it crashes. For tests only:
+	// it can hold contents, so the daemon leaves it nil and it is dropped.
+	Stderr io.Writer
 }
 
 // Run checks the database at path, for at most limit.
@@ -62,7 +66,8 @@ func (k *Checker) Run(ctx context.Context, path string, limit time.Duration) (*R
 		return nil, err
 	}
 	out := &capped{over: func() { stop(ErrCrashed) }}
-	cmd.Stdout = out // stderr is not kept: a crash's trace can hold contents
+	said := &lastWords{to: k.Stderr}
+	cmd.Stdout, cmd.Stderr = out, said
 	if err := cmd.Start(); err != nil {
 		in.Close()
 		return nil, fmt.Errorf("could not start the process that checks databases: %w", err)
@@ -98,6 +103,8 @@ func (k *Checker) Run(ctx context.Context, path string, limit time.Duration) (*R
 		return nil, ErrTooBig
 	case outOfTime(cmd.ProcessState):
 		return nil, ErrTooSlow
+	case err != nil && said.outOfMemory():
+		return nil, ErrTooBig
 	case err != nil:
 		return nil, fmt.Errorf("%w (%s)", ErrCrashed, cmd.ProcessState)
 	}
@@ -141,6 +148,27 @@ func read(b []byte) (*Report, error) {
 		}
 	}
 	return r, nil
+}
+
+// lastWords looks for one thing in what a process says when it crashes:
+// that it ran out of memory. On Linux Go can reach the system's limit before
+// the process sees that it is over its own, and then ends itself with these
+// words. The text goes no further than here: it can hold contents.
+type lastWords struct {
+	start []byte
+	to    io.Writer // tests
+}
+
+func (l *lastWords) Write(p []byte) (int, error) {
+	l.start = append(l.start, p[:min(len(p), 4096-len(l.start))]...)
+	if l.to != nil {
+		l.to.Write(p)
+	}
+	return len(p), nil
+}
+
+func (l *lastWords) outOfMemory() bool {
+	return bytes.Contains(l.start, []byte("out of memory")) || bytes.Contains(l.start, []byte("cannot allocate memory"))
 }
 
 // capped keeps at most maxAnswer bytes.

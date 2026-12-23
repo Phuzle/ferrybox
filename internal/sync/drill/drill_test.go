@@ -251,13 +251,14 @@ func (r *rig) untilStep(n int) {
 func TestCheckerFails(t *testing.T) {
 	r := newRig(t)
 	r.commit("app", "data", src{"db", "sqlite", map[string][]byte{"a.db": database(t, rows("a", 1))}})
+	said := &bytes.Buffer{}
 	r.Checker = &sqlitecheck.Checker{Program: r.exe, Args: []string{"crash"}}
 	if got := r.test("app", "data"); got.State != StateError || got.Code != CodeCrashed || got.Result != "" || got.Error == "" || got.Summary != got.Error {
 		t.Errorf("crash: %+v", got)
 	}
-	r.Checker = &sqlitecheck.Checker{Program: r.exe, Args: []string{sqlitecheck.Command}, Memory: 1 << 20}
+	r.Checker = &sqlitecheck.Checker{Program: r.exe, Args: []string{sqlitecheck.Command}, Memory: 1 << 20, Stderr: said}
 	if got := r.test("app", "data"); got.Code != CodeTooBig {
-		t.Errorf("memory: %+v", got)
+		t.Errorf("memory: %+v; it said: %s", got, sqlitecheck.Clean(said.String()))
 	}
 	r.Checker = &sqlitecheck.Checker{Program: filepath.Join(r.dir, "nothing")}
 	if got := r.test("app", "data"); got.Code != CodeInternal {

@@ -117,27 +117,10 @@ func Clean(s string) string {
 // Main is the process: it reads a request from stdin, which stays open for
 // as long as its parent wants the answer, and writes a Report to stdout.
 func Main(stdin io.Reader, stdout io.Writer) int {
-	dec := json.NewDecoder(io.LimitReader(stdin, 64<<10))
-	var req request
-	if err := dec.Decode(&req); err != nil || req.V != version || !filepath.IsAbs(req.Path) || req.Memory <= 0 || req.CPU == 0 {
-		return exitBad
+	req, bad := begin(stdin)
+	if bad != exitOK {
+		return bad
 	}
-	if err := limitSelf(req); err != nil {
-		return exitNoLimit
-	}
-	go func() {
-		// The parent is gone, or wants no answer any more.
-		io.Copy(io.Discard, stdin)
-		os.Exit(exitOrphan)
-	}()
-	go func() {
-		for {
-			if used, err := memoryUsed(); err != nil || used > req.Memory {
-				os.Exit(exitMemory)
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
-	}()
 	r, err := look(context.Background(), req.Path)
 	if err != nil {
 		if code(err) == sqlite3.SQLITE_NOMEM {
@@ -150,6 +133,37 @@ func Main(stdin io.Reader, stdout io.Writer) int {
 		return exitBad
 	}
 	return exitOK
+}
+
+// begin reads the request and puts this process under its limits.
+func begin(stdin io.Reader) (request, int) {
+	dec := json.NewDecoder(io.LimitReader(stdin, 64<<10))
+	var req request
+	if err := dec.Decode(&req); err != nil || req.V != version || !filepath.IsAbs(req.Path) || req.Memory <= 0 || req.CPU == 0 {
+		return req, exitBad
+	}
+	if err := limitSelf(req); err != nil {
+		return req, exitNoLimit
+	}
+	go func() {
+		// The parent is gone, or wants no answer any more.
+		io.Copy(io.Discard, stdin)
+		os.Exit(exitOrphan)
+	}()
+	over := func() bool {
+		used, err := memoryUsed()
+		return err != nil || used > req.Memory
+	}
+	if over() { // a quick check could end before the watch looks
+		return req, exitMemory
+	}
+	go func() {
+		for !over() {
+			time.Sleep(20 * time.Millisecond)
+		}
+		os.Exit(exitMemory)
+	}()
+	return req, exitOK
 }
 
 // settings is what SQLite's own advice for untrusted files asks for
