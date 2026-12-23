@@ -7,11 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 func TestMain(m *testing.M) {
@@ -30,6 +33,8 @@ func TestMain(m *testing.M) {
 			}
 			time.Sleep(time.Minute)
 			fmt.Println(len(keep))
+		case "eat-go", "eat-big", "eat-sqlite", "eat-sqlite-big":
+			os.Exit(eat(os.Args[1]))
 		case "chatter":
 			for {
 				if _, err := os.Stdout.Write(make([]byte, 64<<10)); err != nil {
@@ -44,6 +49,41 @@ func TestMain(m *testing.M) {
 		}
 	}
 	os.Exit(m.Run())
+}
+
+// eat takes memory as fast as it can, under the real limits.
+func eat(how string) int {
+	req, bad := begin(os.Stdin)
+	if bad != exitOK {
+		return bad
+	}
+	switch how {
+	case "eat-go":
+		var keep [][]byte
+		for {
+			keep = append(keep, bytes.Repeat([]byte{1}, 32<<20))
+		}
+	case "eat-big":
+		b := make([]byte, 8<<30)
+		fmt.Fprintln(os.Stderr, len(b))
+	}
+	ctx := context.Background()
+	d, c, err := open(ctx, req.Path)
+	if err != nil {
+		return exitBad
+	}
+	defer d.Close()
+	q := `SELECT max(length(x)) FROM (SELECT randomblob(900000000) AS x)`
+	if how == "eat-sqlite" {
+		q = `SELECT length(group_concat(hex(randomblob(1000000 + a.x)))) FROM a, a b, a c, a d, a e, a f`
+	}
+	var n int64
+	err = c.QueryRowContext(ctx, q).Scan(&n)
+	fmt.Fprintln(os.Stderr, n, err)
+	if code(err) == sqlite3.SQLITE_NOMEM {
+		return exitMemory
+	}
+	return exitBad
 }
 
 func checker(t *testing.T, args ...string) *Checker {
@@ -85,6 +125,15 @@ func run(t *testing.T, p string) *Report {
 		t.Fatal(err)
 	}
 	return r
+}
+
+// brief is what a process said, line by line cleaned and cut short.
+func brief(s string) string {
+	lines := strings.Split(s, "\n")
+	for i := range lines {
+		lines[i] = Clean(lines[i])
+	}
+	return strings.Join(lines[:min(len(lines), 40)], "\n")
 }
 
 func rowsOf(r *Report) string {
@@ -243,6 +292,31 @@ func TestManyTables(t *testing.T) {
 	}
 }
 
+// However fast the real limits are reached, and whichever is first, the
+// user reads that it was memory. The program is built without the race
+// detector, which leaves out a limit.
+func TestRunsOutOfMemory(t *testing.T) {
+	exe := checker(t).Program
+	if raceBuild {
+		exe = filepath.Join(t.TempDir(), "check.test")
+		if out, err := exec.Command("go", "test", "-c", "-race=false", "-o", exe, ".").CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	p := made(t, `CREATE TABLE a (x)`, `INSERT INTO a VALUES (1), (2), (3)`)
+	for _, how := range []string{"eat-go", "eat-big", "eat-sqlite", "eat-sqlite-big"} {
+		t.Run(how, func(t *testing.T) {
+			k := checker(t, how)
+			k.Program = exe
+			said := &bytes.Buffer{}
+			k.Stderr = said
+			if r, err := k.Run(t.Context(), p, time.Minute); !errors.Is(err, ErrTooBig) {
+				t.Errorf("%+v %v; it said: %s", r, err, brief(said.String()))
+			}
+		})
+	}
+}
+
 // The parent's limits hold whatever the process does.
 func TestLimits(t *testing.T) {
 	p := made(t, `CREATE TABLE a (x)`)
@@ -266,9 +340,11 @@ func TestLimits(t *testing.T) {
 			t.Parallel()
 			k := checker(t, c.args...)
 			k.Memory = c.mem
+			said := &bytes.Buffer{}
+			k.Stderr = said
 			start := time.Now()
 			if r, err := k.Run(context.Background(), p, c.limit); !errors.Is(err, c.want) {
-				t.Errorf("%+v %v, want %v", r, err, c.want)
+				t.Errorf("%+v %v, want %v; it said: %s", r, err, c.want, brief(said.String()))
 			}
 			if d := time.Since(start); d > 25*time.Second {
 				t.Errorf("took %s", d)

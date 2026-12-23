@@ -27,7 +27,9 @@ func limitSelf(req request) error {
 		syscall.RLIMIT_CORE:   0,
 		syscall.RLIMIT_NOFILE: 32,
 	}
-	if dataLimit { // macOS does not keep it
+	// macOS does not keep it, and the race detector's own memory, many times
+	// the program's, would count too. No release is built with that.
+	if dataLimit && !raceBuild {
 		// Room for what Go reserves; the watch is the closer limit.
 		limits[syscall.RLIMIT_DATA] = max(uint64(req.Memory)*2, 256<<20)
 	}
