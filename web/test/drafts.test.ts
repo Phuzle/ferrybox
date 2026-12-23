@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 
-import { connectionFor, draftIs, draftOf, emptySetup, formOfDraft, hasProblems, setupProblems, type SetupForm } from "../src/lib/drafts"
+import { connectionFor, draftIs, draftNow, draftOf, emptySetup, formOfDraft, hasProblems, newSource, setupProblems, type SetupForm } from "../src/lib/drafts"
 
 const shop = (more: Partial<SetupForm> = {}): SetupForm => ({
   ...emptySetup(),
@@ -61,4 +61,20 @@ test("a draft past its time has ended, though nothing says so", () => {
   expect(draftIs(d, at - 1)).toBe("waiting")
   expect(draftIs(d, at)).toBe("ended")
   expect(draftIs({ ...d, state: "approved" }, at)).toBe("approved")
+})
+
+test("a container typed before Docker was picked is not sent", () => {
+  const f = { ...emptySetup(), host: "web", app: "shop", target: "shop-web", sources: [newSource("postgres", [])], login: { container: "db", host: "", port: "", user: "", passwordEnv: "" } }
+  expect("container" in draftOf({ ...f, runtime: "docker" }, []).sources[0]).toBe(false)
+  expect(draftOf({ ...f, runtime: "host" }, []).sources[0].container).toBe("db")
+})
+
+test("a draft that is gone may have been approved", () => {
+  const now = Date.parse("2026-12-24T10:00:00Z")
+  const d = (state: string, expires = "2026-12-24T10:10:00Z") => ({ state, expires })
+  expect(draftNow(undefined, true, now)).toBe("gone")
+  expect(draftNow(d("waiting"), true, now)).toBe("gone")
+  expect(draftNow(d("waiting"), false, now)).toBe("waiting")
+  expect(draftNow(d("waiting", "2026-12-24T09:59:00Z"), false, now)).toBe("ended")
+  expect(draftNow(d("refused"), true, now)).toBe("refused")
 })

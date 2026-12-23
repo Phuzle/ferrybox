@@ -4,7 +4,7 @@ import { CheckIcon, ContainerIcon, FilePlus2Icon, RefreshCwIcon, SearchIcon, Shi
 import { AWSSignInDialog } from "@/components/aws-sign-in"
 import { NavTabs, type NavTab } from "@/components/nav-tabs"
 import { Failed, Nothing, PageHeader, Reading } from "@/components/page"
-import { State, healthTone } from "@/components/state"
+import { State, Why, healthTone } from "@/components/state"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -599,7 +599,7 @@ function ContextRow({ c, busy, onUse }: { c: KubeContext; busy: boolean; onUse: 
   const page = c.eks_cluster && c.profile ? clusterPath(c.profile, c.eks_cluster) : undefined
   return (
     <TableRow>
-      <TableCell title={c.health.error && sentence(c.health.error)}>
+      <TableCell>
         <ContextState c={c} />
       </TableCell>
       <TableCell title={c.name}>
@@ -611,6 +611,7 @@ function ContextRow({ c, busy, onUse }: { c: KubeContext; busy: boolean; onUse: 
           <span className="font-medium">{short}</span>
         )}
         {c.current && <span className="ml-2 text-xs text-muted-foreground">Current</span>}
+        <Why text={c.health.error && sentence(c.health.error)} />
       </TableCell>
       <TableCell className="hidden text-muted-foreground lg:table-cell" title={c.cluster}>
         {c.eks_cluster ?? contextShortName(c.cluster)}

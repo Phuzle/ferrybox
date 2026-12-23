@@ -7,6 +7,7 @@ import { describe, expect, test } from "bun:test"
 
 import type { AWSDatabase } from "@/lib/aws-databases"
 import {
+  tokenWarning,
   connectInfo,
   connection,
   engineFamily,
@@ -135,4 +136,10 @@ describe("signIn", () => {
     expect(signIn(docs, "dev").text).toBe("Password only (docdb has no IAM tokens)")
     expect(urlCommand("dev", "events", true)).toBe("fbx aws db url -docker dev events")
   })
+})
+
+test("a token warns where IAM sign-in is off", () => {
+  expect(tokenWarning({ iam_token: true, iam_auth: false })).toContain("IAM sign-in is off")
+  expect(tokenWarning({ iam_token: true, iam_auth: true })).toBe(undefined)
+  expect(tokenWarning({ iam_token: false, iam_auth: false })).toBe(undefined)
 })

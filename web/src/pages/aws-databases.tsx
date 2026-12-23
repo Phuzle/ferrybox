@@ -5,7 +5,7 @@ import { toast } from "sonner"
 import { AWSSignInDialog } from "@/components/aws-sign-in"
 import { HealthDot } from "@/components/health-dot"
 import { Failed, Nothing, PageHeader, Reading } from "@/components/page"
-import { State, healthTone } from "@/components/state"
+import { State, Why, healthTone } from "@/components/state"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
   AlertDialog,
@@ -80,7 +80,7 @@ import {
   type ForwardState,
   type RemoveForwardConfirm,
 } from "@/lib/aws-databases"
-import { connectInfo, tokenCommand } from "@/lib/db-connect"
+import { connectInfo, tokenCommand, tokenWarning } from "@/lib/db-connect"
 import { plural, sentence } from "@/lib/format"
 import { tunnelTone } from "@/lib/overview"
 import { queryCache } from "@/lib/query"
@@ -778,6 +778,7 @@ function DatabaseRow({ profile, d, forward: f, forwardsMissing, onTunnel, onRunA
           </State>
         )}
         {f && <span className="block text-xs text-muted-foreground sm:hidden">localhost:{f.bindPort}</span>}
+        <Why text={f ? (f.enabled && f.state !== "connected" ? reason : undefined) : d.host ? undefined : "AWS has not given it an address yet"} />
       </TableCell>
       <TableCell className="hidden text-muted-foreground lg:table-cell">{d.engine}</TableCell>
       <TableCell className="hidden sm:table-cell">
@@ -785,9 +786,7 @@ function DatabaseRow({ profile, d, forward: f, forwardsMissing, onTunnel, onRunA
           <span className="flex flex-wrap items-center gap-x-3">
             localhost:{f.bindPort}
             {f.enabled && f.state !== "connected" && (
-              <span title={reason}>
-                <TunnelBadge f={f} />
-              </span>
+              <TunnelBadge f={f} />
             )}
           </span>
         )}
@@ -803,7 +802,7 @@ function DatabaseRow({ profile, d, forward: f, forwardsMissing, onTunnel, onRunA
             <RowTunnel d={d} f={f} onRunAs={() => onRunAs(f)} onCopyToken={onCopyToken} />
           ) : (
             <>
-              <Button size="sm" variant="outline" disabled={!d.host} title={d.host ? undefined : "AWS has not given it an address yet"} onClick={onTunnel}>
+              <Button size="sm" variant="outline" disabled={!d.host} onClick={onTunnel}>
                 {forwardsMissing ? "Show the command" : "Open tunnel"}
               </Button>
               <RowMenu d={d} onCopyToken={onCopyToken} />
@@ -855,6 +854,7 @@ function RowTunnel({ d, f, onRunAs, onCopyToken }: { d: AWSDatabase; f: Forward;
 }
 
 function RowMenu({ d, onCopyToken, children }: { d: AWSDatabase; onCopyToken: () => void; children?: React.ReactNode }) {
+  const off = tokenWarning(d)
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -870,8 +870,11 @@ function RowMenu({ d, onCopyToken, children }: { d: AWSDatabase; onCopyToken: ()
         {/* DocumentDB and Neptune sign in with their password only. */}
         {d.iam_token && (
           <DropdownMenuItem disabled={!d.host} onSelect={onCopyToken}>
-            <KeyRoundIcon />
-            Get a sign-in token
+            {off ? <AlertTriangleIcon className="text-status-slow" /> : <KeyRoundIcon />}
+            <span>
+              Get a sign-in token
+              {off && <span className="block max-w-56 text-xs text-muted-foreground">{off}</span>}
+            </span>
           </DropdownMenuItem>
         )}
         {children && <DropdownMenuSeparator />}

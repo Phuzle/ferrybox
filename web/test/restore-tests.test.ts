@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 
 import { busy } from "../dev/fixtures/busy"
 import { changeInvalidations } from "../src/lib/query-events"
-import { beforeText, firstTest, lastTest, oddTable, rowsText, testState, type RestoreTest, type TestApp } from "../src/lib/restore-tests"
+import { beforeText, firstTest, lastTest, oddTable, rowsText, testsSummary, testState, type RestoreTest, type TestApp } from "../src/lib/restore-tests"
 
 const t = (id: number, state: string, result = ""): RestoreTest => ({ id, tenant: "photos", job: `j${id}`, tag: "t", trigger: "manual", state, result, summary: "", started: "2026-12-23T18:00:00Z", files: 0, bytes: 0, step: 5, steps: [], parts: [], odd: [], problems: [], error: "", code: "", progress: null })
 
@@ -48,4 +48,12 @@ test("the example marks the emptied table and asks again on a change", () => {
   expect(oddTable(odd, "library/albums.sqlite", "shares")).toBe(true)
   expect(oddTable(odd, "library/albums.sqlite", "photos")).toBe(false)
   expect(changeInvalidations({ kind: "sync.tests" })).toContain("/v1/sync/test-schedules")
+})
+
+test("no problem was found only where something was tested", () => {
+  expect(testsSummary([]).tone).toBe("idle")
+  expect(testsSummary([t(1, "done", "not_tested"), t(2, "cancelled"), t(3, "interrupted")])).toEqual({ tone: "idle", words: "Nothing tested yet" })
+  expect(testsSummary([t(1, "done", "not_tested"), t(2, "done", "passed")])).toEqual({ tone: "ok", words: "No test found a problem" })
+  expect(testsSummary([t(1, "error"), t(2, "done", "passed")])).toEqual({ tone: "warn", words: "Look at 1 app" })
+  expect(testsSummary([t(1, "error"), t(2, "done", "failed")])).toEqual({ tone: "bad", words: "1 app failed" })
 })

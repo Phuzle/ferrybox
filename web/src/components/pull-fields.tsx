@@ -42,6 +42,7 @@ export function PickOne<T extends string>({ id, value, onChange, options, label,
 
 export function SourceFields({
   n,
+  inContainer,
   source: s,
   problem,
   onChange,
@@ -49,6 +50,8 @@ export function SourceFields({
   onRemove,
 }: {
   n: number
+  // The app runs in a Docker container: paths are inside it.
+  inContainer: boolean
   source: PullJobForm["sources"][number]
   problem?: string
   onChange: (x: Partial<PullJobForm["sources"][number]>) => void
@@ -67,7 +70,7 @@ export function SourceFields({
       </div>
       {s.kind !== "redis" && (
         <Input
-          aria-label={db ? "Database" : "Path on the host"}
+          aria-label={db ? "Database" : inContainer ? "Path in the container" : "Path on the host"}
           className="font-mono text-xs"
           spellCheck={false}
           autoComplete="off"
@@ -81,7 +84,7 @@ export function SourceFields({
         <FieldError>{problem}</FieldError>
       ) : (
         <FieldDescription className="text-xs">
-          {s.kind === "redis" ? "The whole server, with redis-cli." : db ? "Dumped with the database's own tool, which must be there." : s.kind === "sqlite" ? "Copied safely while the app uses it." : "As the app sees it, inside its container if it has one."}
+          {s.kind === "redis" ? "The whole server, with redis-cli." : db ? "Dumped with the database's own tool, which must be there." : s.kind === "sqlite" ? "Copied safely while the app uses it." : inContainer ? "Inside the container, as the app sees it." : "On the host, as the app sees it."}
         </FieldDescription>
       )}
     </div>

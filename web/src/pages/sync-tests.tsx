@@ -14,7 +14,7 @@ import { elapsed } from "@/lib/activity"
 import { routeMissing } from "@/lib/aws-databases"
 import { plural } from "@/lib/format"
 import { queryCache } from "@/lib/query"
-import { type Often, type RestoreTest, type TestApp, type TestDatabase, type TestSchedules, beforeText, firstTest, lastTest, oddTable, oftens, resultState, rowsText, stepState, testData, testKeys, testName, testPath, testState, testsApi, testsPath } from "@/lib/restore-tests"
+import { type Often, type RestoreTest, type TestApp, type TestDatabase, type TestSchedules, beforeText, firstTest, lastTest, oddTable, oftens, resultState, rowsText, stepState, testData, testKeys, testName, testPath, testState, testsApi, testsPath, testsSummary } from "@/lib/restore-tests"
 import { Link, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
 import { startTest } from "@/lib/start-test"
 import { appPath, errorCode, formatBytes, restorePath, snapshotPath } from "@/lib/sync"
@@ -48,8 +48,7 @@ export function SyncTestsPage() {
     )
   const apps = q.data?.apps
   const lasts = (apps ?? []).flatMap((a) => lastTest(a) ?? [])
-  const count = (tone: string) => lasts.filter((t) => testState(t).tone === tone).length
-  const [bad, warn] = [count("bad"), count("warn")]
+  const said = testsSummary(lasts)
   const now = q.data?.running
   const tests = past.data?.tests
   return (
@@ -63,14 +62,8 @@ export function SyncTestsPage() {
                 Testing {testName(now)}
               </State>
             </Link>
-          ) : !apps ? undefined : bad ? (
-            <State tone="bad">{plural(bad, "app")} failed</State>
-          ) : warn ? (
-            <State tone="warn">Look at {plural(warn, "app")}</State>
-          ) : lasts.length === 0 ? (
-            <State tone="idle">Nothing tested yet</State>
           ) : (
-            <State tone="ok">No test found a problem</State>
+            apps && <State tone={said.tone}>{said.words}</State>
           )
         }
       />

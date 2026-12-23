@@ -5,7 +5,7 @@ import { toast } from "sonner"
 import { AWSSignInDialog } from "@/components/aws-sign-in"
 import { HistorySection, LogSection } from "@/components/forward-sections"
 import { Details, Facts, Failed, Field, Nothing, PageHeader, Reading, Section } from "@/components/page"
-import { State, healthTone } from "@/components/state"
+import { State, Why, healthTone } from "@/components/state"
 import { ProfileLink, TunnelActions, TunnelFacts, TunnelNeedsTool } from "@/components/tunnel-panels"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -137,7 +137,7 @@ export function AWSClusterPage({ name }: { name: string }) {
     const signedOut = !!profile?.needs_sign_in || awsSignedOut(load.error)
     return (
       <>
-        <PageHeader title={name} />
+        <PageHeader title={name} actions={context && <OpenTunnelButton canOpen onOpen={() => setOpening(true)} />} />
         {signedOut ? (
           <SignedOut profile={profileName} session={profile?.sso_session} what="clusters" onSignIn={setSignIn} />
         ) : load.error ? (
@@ -393,7 +393,7 @@ function ForwardRow({ f, selected, href }: { f: Forward; selected: boolean; href
   const reason = tunnelReason(f)
   return (
     <TableRow data-state={selected ? "selected" : undefined} aria-selected={selected} {...rowLink(href)}>
-      <TableCell title={reason}>
+      <TableCell>
         <TunnelBadge f={f} />
       </TableCell>
       <TableCell className="whitespace-normal">
@@ -401,6 +401,7 @@ function ForwardRow({ f, selected, href }: { f: Forward; selected: boolean; href
           {forwardTarget(f)}
         </Link>
         <span className="block text-xs text-muted-foreground sm:hidden">{local}</span>
+        <Why text={reason} />
       </TableCell>
       <TableCell className="hidden sm:table-cell">{local}</TableCell>
       <TableCell className="text-right">

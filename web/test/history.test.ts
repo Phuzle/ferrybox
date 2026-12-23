@@ -3,7 +3,7 @@ import { expect, test } from "bun:test"
 import { busy, many } from "../dev/fixtures/busy"
 import { hostsHistory, storageHistory, timeline, tunnelsHistory } from "../dev/history"
 import { appOut } from "../dev/sync"
-import { allAnswerTimes, answerParts, answerText, answerTick, eventWhen, forecastText, hostCells, percent, signedBytes, spanWords, storageDays, timelineDays, uptime, worstCells, type HostBucket, type TimelineEvent } from "../src/lib/history"
+import { allAnswerTimes, answerParts, answerText, answerTick, eventWhen, forecastText, gapWords, hostCells, percent, signedBytes, spanWords, storageDays, timelineDays, uptime, worstCells, type HostBucket, type TimelineEvent } from "../src/lib/history"
 import { changeInvalidations } from "../src/lib/query-events"
 
 const now = new Date(2026, 11, 23, 12).getTime()
@@ -92,12 +92,24 @@ test("a day without a size is a gap", () => {
   expect(storageDays([]).values).toEqual([])
 })
 
-test("when the disk is full, in words", () => {
+test("when backups stop, in words", () => {
   const f = { state: "full" as const, perDay: 1e9, at: "2027-04-21T12:00:00Z" }
-  expect(forecastText({ ...f, days: 119.6 })).toEqual({ tone: "ok", words: "Full in 3 months", date: "April 21, 2027" })
+  expect(forecastText({ ...f, days: 119.6 })).toEqual({ tone: "ok", words: "Backups stop in 3 months", date: "April 21, 2027" })
   expect(forecastText({ ...f, days: 30 }).tone).toBe("warn")
-  expect(forecastText({ ...f, days: 0.4 }).words).toBe("Full in less than a day")
+  expect(forecastText({ ...f, days: 0.4 }).words).toBe("Backups stop in less than a day")
   expect(forecastText({ ...f, days: 3650 }).words).toBe("Room for more than 10 years")
-  expect(forecastText({ state: "unknown", perDay: null, days: null, at: null })).toEqual({ tone: "idle", words: "Not enough data yet to say when the disk is full" })
+  expect(forecastText({ state: "unknown", perDay: null, days: null, at: null })).toEqual({ tone: "idle", words: "Not enough data yet to say how long the space lasts" })
   expect([signedBytes(2e6), signedBytes(-3e9), signedBytes(0)]).toEqual(["+2 MB", "-3 GB", "No change"])
+})
+
+test("a gap in the answers says whether the host was asked", () => {
+  const h = { buckets: [bucket("down"), bucket("unknown"), bucket("up")] }
+  expect([0, 0.5, 1].map((at) => gapWords([h], at))).toEqual(["No answer", "Not known", "Not known"])
+  expect(gapWords([{ buckets: [bucket("unknown"), bucket("unknown")] }, { buckets: [bucket("down"), bucket("unknown")] }], 0)).toBe("No answer")
+  expect(gapWords([], 0)).toBe("Not known")
+})
+
+test("sizes kept at another time of day stay on their days", () => {
+  const p = (d: number, hour: number, bytes: number) => ({ at: new Date(2026, 11, d, hour).toISOString(), bytes })
+  expect(storageDays([p(1, 9, 5), p(2, 22, 6), p(3, 8, 7)]).values).toEqual([5, 6, 7])
 })

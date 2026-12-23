@@ -88,6 +88,14 @@ export function allAnswerTimes(h: HostsHistory | undefined): Values {
   return first ? first.buckets.map((_, i) => median(h.hosts.map((x) => x.buckets[i]?.latencyMs ?? null)) ?? null) : []
 }
 
+// gapWords says what a gap in the answer times is: a host that was asked and
+// did not answer, or time in which nobody asked. at is the place in the
+// chart, 0 to 1.
+export function gapWords(hosts: Pick<HostHistory, "buckets">[], at: number): string {
+  const down = hosts.some((h) => h.buckets[Math.round(at * (h.buckets.length - 1))]?.state === "down")
+  return down ? "No answer" : "Not known"
+}
+
 // uptime is the share of the known checks of all hosts that answered, in %.
 export function uptime(h: HostsHistory | undefined): number | undefined {
   let good = 0
@@ -196,22 +204,25 @@ export function storageDays(points: StoragePoint[]): { from: number; to: number;
   const DAY = 86_400_000
   if (points.length === 0) return { from: 0, to: 0, values: [] }
   const from = Date.parse(points[0].at)
-  const at = (p: StoragePoint) => Math.round((Date.parse(p.at) - from) / DAY)
+  // By the calendar here: the time of day it was kept at varies.
+  const day = (t: number) => new Date(t).setHours(0, 0, 0, 0)
+  const at = (p: StoragePoint) => Math.round((day(Date.parse(p.at)) - day(from)) / DAY)
   const values: Values = Array.from({ length: at(points[points.length - 1]) + 1 }, () => null)
   for (const p of points) values[at(p)] = p.bytes
   return { from, to: from + (values.length - 1) * DAY, values }
 }
 
-// forecastText is when the disk is full, in words.
+// forecastText is when backups stop, in words: that is some time before the
+// disk is full.
 export function forecastText(f: Forecast): { tone: Tone; words: string; date?: string } {
   if (f.state === "steady") return { tone: "ok", words: "Not growing" }
-  if (f.state !== "full" || f.days === null) return { tone: "idle", words: "Not enough data yet to say when the disk is full" }
+  if (f.state !== "full" || f.days === null) return { tone: "idle", words: "Not enough data yet to say how long the space lasts" }
   if (f.days >= 3650) return { tone: "ok", words: "Room for more than 10 years" }
   const d = Math.floor(f.days)
   const left = d < 1 ? "less than a day" : d < 60 ? plural(d, "day") : d < 730 ? plural(Math.floor(d / 30.4), "month") : plural(Math.floor(d / 365), "year")
   return {
     tone: d < 14 ? "bad" : d < 60 ? "warn" : "ok",
-    words: `Full in ${left}`,
+    words: `Backups stop in ${left}`,
     ...(f.at && { date: new Date(f.at).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }) }),
   }
 }

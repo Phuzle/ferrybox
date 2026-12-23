@@ -24,6 +24,12 @@ export const shownHealth = (h: HostStatus): Health => {
 // that is up without a time answered in less than a millisecond.
 export const answerMs = (h: Health): number | undefined => (h.state === "up" || h.state === "slow" ? (h.latency_ms ?? 0) : undefined)
 
+// noAnswerWords says why there is no answer time.
+export function noAnswerWords(hosts: HostStatus[]): string {
+  if (!hosts.length) return "No hosts yet"
+  return hosts.some((h) => h.health.state === "down") ? "No host answers" : "No host checked yet"
+}
+
 // byHealth sorts hosts with trouble first, then by name.
 export const byHealth = (a: HostStatus, b: HostStatus) => order[shownHealth(a).state] - order[shownHealth(b).state] || a.name.localeCompare(b.name)
 
@@ -83,6 +89,9 @@ export function backupApps(apps: SyncApp[], jobs: JobState[]): AppState[] {
       if (app.disabled) return { app, tone: "idle", words: "Off" }
       if (mine.length && tone !== "idle") return { app, tone, words: mine.find((j) => j.tone === tone)!.words }
       if (app.health === "late") return { app, tone: "warn", words: "Late" }
+      // Its copy is fine, but no new one is made.
+      const rests = mine.find((j) => j.words !== "No backup yet")
+      if (rests) return { app, tone: "idle", words: rests.words }
       if (app.health === "ok") return { app, tone: "ok", words: "Up to date" }
       return { app, tone: "idle", words: mine[0]?.words ?? "No backup yet" }
     })

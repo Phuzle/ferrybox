@@ -74,8 +74,9 @@ export function AppSidebar({
       </SidebarHeader>
       <SidebarContent>
         <NavMain current={current} badges={badges} />
-        <NavSecondary pages={[settingsPage, aboutPage]} current={current} className="mt-auto" />
       </SidebarContent>
+      {/* Outside of what scrolls: always there, however low the window. */}
+      <NavSecondary pages={[settingsPage, aboutPage]} current={current} className="shrink-0" />
       <SidebarFooter>
         <DaemonStatus status={status} onSignOut={onSignOut} />
       </SidebarFooter>

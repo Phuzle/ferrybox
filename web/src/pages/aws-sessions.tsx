@@ -4,7 +4,7 @@ import { DatabaseIcon, EllipsisIcon, KeyRoundIcon, RefreshCwIcon, StarIcon } fro
 import { Countdown, ProfileState, profileTone, useNow } from "@/components/aws-bits"
 import { KeysDialog } from "@/components/aws-keys-dialog"
 import { Failed, Nothing, PageHeader, Reading } from "@/components/page"
-import { State } from "@/components/state"
+import { State, Why } from "@/components/state"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Spinner } from "@/components/ui/spinner"
@@ -21,6 +21,7 @@ import { api, type AWSProfile, type AWSStatus } from "@/lib/api"
 import { databasesPath } from "@/lib/aws-databases"
 import { awsApi, awsKeys, profilePath, ssoListPath, ssoPath, type AWSProfiles } from "@/lib/aws"
 import { keysState } from "@/lib/aws-keys"
+import { sentence } from "@/lib/format"
 import { Link, navigate, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
 import { byTone } from "@/lib/tone"
 import { useQuery } from "@/lib/use-query"
@@ -197,6 +198,7 @@ function ProfilesTable({
                     Keys not protected
                   </State>
                 )}
+                {!p.healthy && !p.needs_sign_in && <Why text={p.error && sentence(p.error)} />}
               </TableCell>
               <TableCell className="hidden tabular-nums md:table-cell">{p.account}</TableCell>
               <TableCell className="hidden text-muted-foreground lg:table-cell">{p.role}</TableCell>

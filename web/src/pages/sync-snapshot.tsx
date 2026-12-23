@@ -96,7 +96,16 @@ function SnapshotView({ r }: { r: SnapshotRef }) {
   if (code === "snapshot_damaged")
     return (
       <>
-        <PageHeader title={r.tag} summary={<State tone="bad">Damaged</State>} actions={removeButton} />
+        <PageHeader title={r.tag} summary={
+            <span>
+              <State tone="bad" className="mr-3">
+                Damaged
+              </State>
+              <SnapshotOf r={r} />
+            </span>
+          }
+          actions={removeButton}
+        />
         <Alert variant="destructive">
           <TriangleAlertIcon />
           <AlertTitle>This snapshot cannot be read</AlertTitle>
