@@ -51,6 +51,7 @@ func TestSyncCLI(t *testing.T) {
 		{"jobs add shop/data -folder a=/x -container db", exitUsage, "Usage"},
 		{"jobs add shop/data -postgres main", exitError, "name the database"},
 		{"jobs add shop/data -postgres main=postgres://u:p@h/db", exitError, "looks like a connection string"},
+		{"jobs add shop/data -mysql main=app -user backup:s3cret@tcp(10.0.0.5:3306)", exitError, "the user cannot have a : or @"},
 		{"jobs add shop/data -postgres main=app -password-env hunter2!", exitError, "name of an environment variable"},
 		{"jobs add shop/data -postgres main=app -redis cache -container db -user u", exitOK, "Saved shop/data"},
 		{"jobs add shop/data -folder a=/x -sqlite db=/y -max-size 2G", exitOK, "Saved shop/data"},

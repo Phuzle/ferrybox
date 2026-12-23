@@ -24,6 +24,36 @@ import (
 	"github.com/Phuzle/ferrybox/internal/sync/protocol"
 )
 
+// A password pasted along with a user or host is refused, and not repeated.
+// These values are shown in commands and pages.
+func TestDatabaseUserAndHost(t *testing.T) {
+	for _, kind := range []string{KindPostgres, KindMySQL, KindMongoDB, KindRedis} {
+		src := func(user, host string) Source {
+			s := Source{Kind: kind, Name: "db", User: user, Host: host}
+			if kind == KindPostgres || kind == KindMySQL {
+				s.Database = "app"
+			}
+			return s
+		}
+		for _, bad := range []Source{
+			src("backup:s3cret@tcp(10.0.0.5:3306)", ""), src("backup:s3cret", ""), src("s3cret@db", ""), src("backup:", ""),
+			src("", "backup:s3cret@10.0.0.5"), src("backup", "s3cret@db"),
+		} {
+			err := checkSources([]Source{bad})
+			if err == nil {
+				t.Errorf("%+v was taken", bad)
+			} else if strings.Contains(err.Error(), "s3cret") || strings.Contains(err.Error(), "10.0.0.5") {
+				t.Errorf("the error repeats the value: %v", err)
+			}
+		}
+		for _, good := range []Source{src("", ""), src("backup_user-1.x", "db.internal"), src("backup", "10.0.0.5"), src("backup", "fd00::5")} {
+			if err := checkSources([]Source{good}); err != nil {
+				t.Errorf("%+v: %v", good, err)
+			}
+		}
+	}
+}
+
 // What Go repeats of the client's database code does what the client does.
 func TestDumpVectors(t *testing.T) {
 	b, err := os.ReadFile("testdata/dumps.json")

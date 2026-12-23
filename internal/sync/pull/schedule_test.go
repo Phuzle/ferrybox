@@ -14,6 +14,7 @@ import (
 
 	"github.com/Phuzle/ferrybox/internal/notify"
 	"github.com/Phuzle/ferrybox/internal/selfupdate"
+	syncapi "github.com/Phuzle/ferrybox/internal/sync/api"
 )
 
 func zoneOf(t *testing.T, name string) *time.Location {
@@ -657,6 +658,64 @@ func TestSchedulePause(t *testing.T) {
 		t.Errorf("%+v", s)
 	}
 	c.wantEvents()
+}
+
+// What gets no backup now is neither failing nor late, and that is no news.
+func TestSchedulePausedOrDisabledIsNotFailing(t *testing.T) {
+	c := newClockRig(t)
+	c.with(func() { c.fail["a"] = &Error{Code: CodeAuth, Message: "denied"} })
+	c.job("a", "one", Timing{Kind: Daily, At: "03:00"})
+	c.pass(49 * time.Hour)
+	want := func(state string, bad bool) {
+		t.Helper()
+		if s := c.get("a"); s.State != state || s.Failing != bad || s.Late != bad || (s.FailingSince != "") != bad {
+			t.Fatalf("%+v, want %s, failing and late %v", s, state, bad)
+		}
+	}
+	want(ScheduleWaiting, true)
+	c.with(func() { c.events = nil })
+	disable := func(off bool) {
+		t.Helper()
+		if err := c.Sync.Store().SetTenantDisabled(c.ctx, "a", off); err != nil {
+			t.Fatal(err)
+		}
+		c.pass(time.Minute)
+	}
+	disable(true)
+	want(ScheduleDisabled, false)
+	c.wantEvents()
+
+	// Failing alone, for both.
+	for _, off := range []struct{ set, state string }{{"paused = 0", ScheduleDisabled}, {"paused = 1", SchedulePaused}} {
+		if _, err := c.st.db.Exec(`UPDATE sync_schedules SET late_at = '', failing_at = ?, `+off.set, stampOf(c.now())); err != nil {
+			t.Fatal(err)
+		}
+		disable(off.state == ScheduleDisabled)
+		want(off.state, false)
+	}
+	c.wantEvents()
+}
+
+// A slot whose run could not start just then stays due, also when the same
+// look finds the job late and saves that.
+func TestScheduleKeepsASlotItCouldNotStart(t *testing.T) {
+	c := newClockRig(t)
+	c.job("a", "one", Timing{Kind: Daily, At: "03:00"})
+	c.pass(4 * time.Hour)
+	c.with(func() { c.fail["a"] = &Error{Code: CodeAuth, Message: "denied"} })
+	c.pass(47*time.Hour - time.Minute) // 02:59 on the 3rd; late at 03:00
+	c.wantStarts("a", "1 03:00", "2 03:00")
+	c.with(func() { delete(c.fail, "a") })
+	svc := c.Sync
+	c.Sync = &syncapi.Service{} // not started, as while ferrybox stops
+	c.pass(time.Minute)
+	c.Sync = svc
+	c.wantEvents(notify.SyncBackupFailed, notify.SyncBackupLate)
+	if s := c.get("a"); !s.Late || s.Next != "2026-06-03T03:00:00.000Z" {
+		t.Errorf("%+v", s)
+	}
+	c.pass(time.Minute)
+	c.wantStarts("a", "1 03:00", "2 03:00", "3 03:01")
 }
 
 // A run that cannot even start is a failed run, and is told.

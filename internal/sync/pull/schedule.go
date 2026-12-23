@@ -307,10 +307,10 @@ func (p *Puller) look(ctx context.Context, st *pullStore, pl *plan, now time.Tim
 		return err
 	}
 	if pl.Paused || pl.disabled {
-		if pl.late.IsZero() {
+		if pl.late.IsZero() && pl.failing.IsZero() {
 			return nil
 		}
-		pl.late = time.Time{}
+		pl.late, pl.failing = time.Time{}, time.Time{}
 		return p.saved(ctx, st, pl)
 	}
 	if pl.Kind != NoTimes {
@@ -367,7 +367,7 @@ func (p *Puller) startDue(ctx context.Context, st *pullStore, pl *plan, now time
 	if !p.room(pl) {
 		return nil
 	}
-	attempt := 1
+	attempt, was := 1, pl.next
 	if slot {
 		pl.next = pl.Timing.next(pl.next, now, p.zone())
 	} else {
@@ -377,7 +377,9 @@ func (p *Puller) startDue(ctx context.Context, st *pullStore, pl *plan, now time
 	switch {
 	case errors.Is(err, ErrRunning), errors.Is(err, ErrInUse), errors.Is(err, errOff), ctx.Err() != nil,
 		errors.Is(err, ErrUnknown), errors.Is(err, store.ErrTenantUnknown):
-		return nil // it stays due, or is gone
+		// It stays due, or is gone. look may still save pl.
+		pl.next = was
+		return nil
 	case err != nil:
 		// It cannot start at all. That is a failed run, so that it is seen.
 		if run, err = st.refused(ctx, Run{Tenant: pl.Tenant, Job: pl.Job, Trigger: TriggerSchedule, Attempt: attempt, Mode: modeClient}, clean(err.Error(), 500)); err != nil {
