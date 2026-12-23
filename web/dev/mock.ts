@@ -34,6 +34,7 @@
 // This file and dev/fixtures are never imported by src/, so they are not in
 // the production build or the Go embed.
 
+import { hostsHistory, isRange, storageHistory, timeline, tunnelsHistory } from "./history"
 import type {
   AWSEdit,
   AWSLogin,
@@ -1121,6 +1122,36 @@ function record(s: State, h: MockHistory) {
   return h.entry
 }
 
+const badRange = () => fail(400, "range must be 24h, 7d or 30d")
+const pastRoutes: Route[] = [
+  { method: "GET", pattern: "/v1/timeline", handle: (c) => json(200, timeline(c.s.past, c.url.searchParams)) },
+  {
+    method: "GET",
+    pattern: "/v1/history/hosts",
+    handle: (c) => {
+      const range = c.url.searchParams.get("range") ?? "24h"
+      return isRange(range) ? json(200, hostsHistory(c.s.past, range, Date.now())) : badRange()
+    },
+  },
+  {
+    method: "GET",
+    pattern: "/v1/history/hosts/{name}",
+    handle: (c) => {
+      const range = c.url.searchParams.get("range") ?? "24h"
+      return isRange(range) ? json(200, hostsHistory(c.s.past, range, Date.now(), c.p.name)) : badRange()
+    },
+  },
+  {
+    method: "GET",
+    pattern: "/v1/history/tunnels",
+    handle: (c) => {
+      const range = c.url.searchParams.get("range") ?? "24h"
+      return isRange(range) ? json(200, tunnelsHistory(c.s.past, range, Date.now())) : badRange()
+    },
+  },
+  { method: "GET", pattern: "/v1/history/storage", handle: (c) => json(200, storageHistory(c.s.past, Number(c.url.searchParams.get("days") ?? 90), Date.now())) },
+]
+
 const historyRoutes: Route[] = [
   ...(["move", "restore"] as const).flatMap((action): Route[] => [
     {
@@ -1323,6 +1354,7 @@ const historyRoutes: Route[] = [
 ]
 
 const routes: Route[] = [
+  ...pastRoutes,
   ...historyRoutes,
   // Dashboard sign-in: the mock is always signed in.
   { method: "GET", pattern: "/v1/auth/session", handle: (c) => json(200, c.s.session) },

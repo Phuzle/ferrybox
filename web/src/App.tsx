@@ -62,11 +62,14 @@ import { queryCache } from "@/lib/query"
 import { changeInvalidations, invalidationsFor } from "@/lib/query-events"
 import { navigate, usePath, useSearch } from "@/lib/router"
 import { statusUpdate, v, type UpdateInfo } from "@/lib/update"
-import { pullKeys, type Schedule } from "@/lib/pulls"
+import { pullKeys, type PullApp, type Schedule } from "@/lib/pulls"
 import { syncKeys, type SyncApps } from "@/lib/sync"
 import { useQuery } from "@/lib/use-query"
 import { cn } from "@/lib/utils"
-import { HomePage, visible } from "@/pages/home"
+import { HomePage } from "@/pages/home"
+import { visible } from "@/lib/overview"
+import type { Forward } from "@/lib/aws-databases"
+import { forwardsKeys } from "@/lib/forwards"
 import { HostPage } from "@/pages/host"
 import { HostsPage } from "@/pages/hosts"
 import { SSHForwardPage } from "@/pages/ssh-forward"
@@ -262,6 +265,8 @@ function Dashboard({
   // For Home, what needs you, and the command box's apps.
   const backups = useQuery<SyncApps>(syncKeys.apps, { pollMs: 60_000 })
   const schedules = useQuery<{ schedules: Schedule[] }>(pullKeys.schedules, { pollMs: 60_000 })
+  const pulls = useQuery<{ apps: PullApp[] }>(pullKeys.pulls, { pollMs: 60_000 })
+  const forwards = useQuery<{ forwards: Forward[] }>(forwardsKeys.list, { pollMs: 15_000 })
   // A sign-in's countdown moves on between polls.
   const [now, setNow] = React.useState(() => Date.now())
   React.useEffect(() => {
@@ -269,8 +274,8 @@ function Dashboard({
     return () => window.clearInterval(id)
   }, [])
   const needs = React.useMemo(
-    () => needsFrom({ hosts: hosts.data, aws: aws.data, prompts: prompts.data?.prompts, apps: backups.data?.tenants, schedules: schedules.data?.schedules, now }),
-    [hosts.data, aws.data, prompts.data, backups.data, schedules.data, now]
+    () => needsFrom({ hosts: hosts.data, aws: aws.data, prompts: prompts.data?.prompts, apps: backups.data?.tenants, schedules: schedules.data?.schedules, pulls: pulls.data?.apps, forwards: forwards.data?.forwards, now }),
+    [hosts.data, aws.data, prompts.data, backups.data, schedules.data, pulls.data, forwards.data, now]
   )
   // A host went down or came back, a sign-in runs out, ssh asks for a
   // password: show it now, not at the next poll. The event's kind says
@@ -380,8 +385,10 @@ function Dashboard({
               prompts={prompts}
               backups={backups}
               schedules={schedules}
+              pulls={pulls}
+              forwards={forwards}
               needs={needs}
-              onOpenNotifications={() => setBellOpen(true)}
+              now={now}
             />
           ) : page.path === "/ssh/hosts" ? (
             <HostsPage />

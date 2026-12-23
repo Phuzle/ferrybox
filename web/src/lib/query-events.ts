@@ -35,6 +35,12 @@ export function changeInvalidations(c: DaemonChange): KeyMatch {
       key === "/v1/forwards" || key === "/v1/activity" || key === history || key.startsWith(history + "?")
   }
   switch (c.kind) {
+    case "timeline":
+      return ["/v1/timeline"]
+    case "history.hosts":
+    case "history.tunnels":
+    case "history.storage":
+      return [`/v1/${c.kind.replace(".", "/")}`]
     case "sync.tenants":
       // A disabled app's jobs stop, and a removed one's are gone.
       return ["/v1/sync/tenants", "/v1/sync/jobs", ...runData]

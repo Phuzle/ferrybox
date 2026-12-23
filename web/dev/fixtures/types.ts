@@ -25,6 +25,7 @@ import type { AWSCluster, KubeContext, KubeHealth } from "../../src/lib/aws-clus
 import type { AWSDatabase, AWSInstance, Forward, HistoryEntry, LogLine } from "../../src/lib/aws-databases"
 import type { KnownHost } from "../../src/lib/hosts"
 import type { MockSync } from "./sync-data"
+import type { MockPast } from "../history"
 import type { FoundKey, KeyDetail, KeyJob, Prompt, SecretStore } from "../../src/lib/keys-api"
 
 // One change to ~/.aws/config in the mock's history. undo is what
@@ -107,6 +108,8 @@ export type Fixture = {
   // and AWS profile checks running or ended): GET /v1/activity lists them
   // after the sign-ins and the forwards that are switched on.
   activity?: ActivityItem[]
+  // What ferrybox remembers (T-97). Absent: a first day.
+  past?: MockPast
   // Backups (T-82). Absent: no apps.
   sync?: MockSync
   // Confirm tokens are refused once ("unknown, used or expired: ask

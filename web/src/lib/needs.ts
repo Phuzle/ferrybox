@@ -1,8 +1,9 @@
 import type { AWSProfile, AWSStatus, HostsResponse } from "@/lib/api"
+import type { Forward } from "@/lib/aws-databases"
 import { countdown, plural, sentence, timeAgo } from "@/lib/format"
 import type { Prompt } from "@/lib/keys-api"
 import { hostHref, profileHref, ssoHref } from "@/lib/links"
-import { spanText, trouble, type Schedule } from "@/lib/pulls"
+import { resting, spanText, trouble, type PullApp, type Schedule } from "@/lib/pulls"
 import { appPath, type SyncApp } from "@/lib/sync"
 
 export type Need = {
@@ -14,6 +15,14 @@ export type Need = {
   command?: string
   // href is the screen that deals with it.
   href?: string
+  // The same in as few words as a card has room for: what it is about, its
+  // state and why.
+  kind: "host" | "aws" | "backup" | "key"
+  name: string
+  state: string
+  line: string
+  // act is the button that deals with it here, when one does.
+  act?: { kind: "check"; host: string } | { kind: "sign-in"; session: string } | { kind: "run"; app: string; job: string }
 }
 
 // What the needs are read from. A part that is missing (not read yet, or
@@ -24,15 +33,30 @@ export type NeedSources = {
   prompts?: Prompt[]
   apps?: SyncApp[]
   schedules?: Schedule[]
+  // The pulled jobs, and the tunnels: what else stands still when a host is
+  // down, and which backups ferrybox can start.
+  pulls?: PullApp[]
+  forwards?: Forward[]
   now?: number
 }
 
-function hostNeeds(hosts: HostsResponse): Need[] {
+// stops adds what else stands still: "Refused, stops 1 backup, 2 tunnels".
+function stops(what: string, backups: number, tunnels: number): string {
+  const n = [backups && plural(backups, "backup"), tunnels && plural(tunnels, "tunnel")].filter(Boolean)
+  return n.length ? `${what}, stops ${n.join(", ")}` : what
+}
+
+const sshConfig = { kind: "host", name: "SSH config" } as const
+
+function hostNeeds(hosts: HostsResponse, pulls: PullApp[], forwards: Forward[]): Need[] {
   const out: Need[] = []
   if (hosts.config_error) {
     out.push({
       key: "config-error",
       level: "error",
+      ...sshConfig,
+      state: "Broken",
+      line: "It does not parse",
       title: "Your SSH config does not parse",
       description: `${sentence(hosts.config_error)}. The hosts shown are from the last version that did.`,
       href: "/ssh/hosts",
@@ -42,6 +66,15 @@ function hostNeeds(hosts: HostsResponse): Need[] {
     if (h.health.state === "down" && !h.shadowed) {
       out.push({
         key: `down-${h.name}`,
+        kind: "host",
+        name: h.name,
+        state: "Down",
+        line: stops(
+          /refused/i.test(h.health.error ?? "") ? "Refused" : "No answer",
+          pulls.filter((a) => a.host === h.name).reduce((n, a) => n + a.jobs.filter((j) => !j.schedule || !resting(j.schedule)).length, 0),
+          forwards.filter((f) => f.enabled && !f.via && f.host === h.name).length
+        ),
+        act: { kind: "check", host: h.name },
         level: "error",
         title: `${h.name} is down`,
         description: h.health.error ? sentence(h.health.error) : "It does not answer on its SSH port.",
@@ -53,6 +86,9 @@ function hostNeeds(hosts: HostsResponse): Need[] {
     out.push({
       key: "link-problem",
       level: "warning",
+      ...sshConfig,
+      state: "Check",
+      line: "Some hosts are not read",
       title: "ssh reads ferrybox's hosts only in part",
       description: sentence(hosts.link.problem),
       href: "/ssh/hosts",
@@ -61,6 +97,9 @@ function hostNeeds(hosts: HostsResponse): Need[] {
     out.push({
       key: "not-linked",
       level: "warning",
+      ...sshConfig,
+      state: "Not linked",
+      line: "ssh does not read these hosts",
       title: "ssh does not read ferrybox's hosts",
       description: "Add the Include line to ~/.ssh/config. ferrybox backs the file up first.",
       command: "ferrybox hosts link",
@@ -71,6 +110,9 @@ function hostNeeds(hosts: HostsResponse): Need[] {
     out.push({
       key: `warning-${i}`,
       level: "warning",
+      ...sshConfig,
+      state: "Check",
+      line: sentence(w),
       title: "Something in your SSH config",
       description: sentence(w),
       href: "/ssh/hosts",
@@ -86,16 +128,16 @@ function names(ps: AWSProfile[]): string {
 
 // awsNeeds: sign-ins that have ended or end within the warning time, one
 // per SSO session (its profiles share the sign-in), as the daemon's alerts.
-function awsNeeds(aws: AWSStatus, now: number): Need[] {
+function awsNeeds(aws: AWSStatus, forwards: Forward[], now: number): Need[] {
   const warn = aws.warn_minutes_effective * 60_000
-  const bySignIn = new Map<string, { at?: number; ended: boolean; profiles: AWSProfile[]; href: string }>()
+  const bySignIn = new Map<string, { at?: number; ended: boolean; profiles: AWSProfile[]; href: string; sso?: string }>()
   for (const p of aws.profiles) {
     const iso = p.sign_in_expires ?? p.role_expires
     const at = iso ? new Date(iso).getTime() : undefined
     const ended = !!p.needs_sign_in || (at !== undefined && at <= now)
     if (!ended && (at === undefined || at - now >= warn)) continue
     const key = p.sso_session ?? p.profile
-    const g = bySignIn.get(key) ?? { ended: false, profiles: [], href: p.sso_session ? ssoHref(p.sso_session) : profileHref(p.profile) }
+    const g = bySignIn.get(key) ?? { ended: false, profiles: [], sso: p.sso_session, href: p.sso_session ? ssoHref(p.sso_session) : profileHref(p.profile) }
     g.ended ||= ended
     if (at !== undefined && (g.at === undefined || at < g.at)) g.at = at
     g.profiles.push(p)
@@ -103,9 +145,15 @@ function awsNeeds(aws: AWSStatus, now: number): Need[] {
   }
   const out: Need[] = []
   for (const [key, g] of bySignIn) {
+    const tunnels = forwards.filter((f) => f.enabled && (f.via === "ssm" || f.via === "kubectl") && g.profiles.some((p) => p.profile === (f.awsProfile ?? f.host))).length
+    const left = countdown(((g.at ?? now) - now) / 1000)
+    const about = { kind: "aws", name: key, act: g.sso ? ({ kind: "sign-in", session: g.sso } as const) : undefined } as const
     out.push(
       g.ended
         ? {
+            ...about,
+            state: "Signed out",
+            line: stops("AWS sign-in ended", 0, tunnels),
             key: `aws-ended-${key}`,
             level: "error",
             title: `AWS sign-in ${key} has ended`,
@@ -113,9 +161,12 @@ function awsNeeds(aws: AWSStatus, now: number): Need[] {
             href: g.href,
           }
         : {
+            ...about,
+            state: "Ends soon",
+            line: tunnels ? `${left} left, for ${plural(tunnels, "tunnel")}` : `${left} left`,
             key: `aws-ending-${key}`,
             level: "warning",
-            title: `AWS sign-in ${key} ends in ${countdown(((g.at ?? now) - now) / 1000)}`,
+            title: `AWS sign-in ${key} ends in ${left}`,
             description: `Sign in again to keep using ${names(g.profiles)}.`,
             href: g.href,
           }
@@ -127,6 +178,10 @@ function awsNeeds(aws: AWSStatus, now: number): Need[] {
 function promptNeeds(prompts: Prompt[]): Need[] {
   return prompts.map((p) => ({
     key: `prompt-${p.id}`,
+    kind: "key",
+    name: p.host,
+    state: "Asks",
+    line: p.kind === "password" ? "Password needed" : "Answer in a terminal",
     level: "warning",
     title: p.kind === "password" ? `${p.host} is asking for a password` : `ssh to ${p.host} is waiting for you`,
     description:
@@ -144,6 +199,10 @@ function backupNeeds(apps: SyncApp[]): Need[] {
     .filter((a) => a.damagedSnapshots > 0)
     .map((a) => ({
       key: `backup-damaged-${a.name}`,
+      kind: "backup",
+      name: a.name,
+      state: "Damaged",
+      line: plural(a.damagedSnapshots, "damaged snapshot"),
       level: "error",
       title: `Backups of ${a.name} are damaged`,
       description: `${plural(a.damagedSnapshots, "snapshot has", "snapshots have")} data that does not match its digest.`,
@@ -154,7 +213,7 @@ function backupNeeds(apps: SyncApp[]): Need[] {
 // scheduleNeeds: jobs whose scheduled backups fail, or that have no good
 // backup for too long. One that does both is one need; paused jobs and
 // disabled apps are none.
-function scheduleNeeds(schedules: Schedule[], now: number): Need[] {
+function scheduleNeeds(schedules: Schedule[], pulls: PullApp[], now: number): Need[] {
   const out: Need[] = []
   for (const s of schedules) {
     const { late, failing } = trouble(s)
@@ -163,6 +222,12 @@ function scheduleNeeds(schedules: Schedule[], now: number): Need[] {
     const last = s.lastGood ? `The last good backup was ${timeAgo(s.lastGood, now)}` : "There is no good backup yet"
     out.push({
       key: `backup-schedule-${id}`,
+      kind: "backup",
+      name: id,
+      state: failing ? "Failing" : "Late",
+      line: s.lastGood ? `Last good ${timeAgo(s.lastGood, now)}` : "No good one yet",
+      // An app that sends its backups itself is not started from here.
+      act: pulls.some((a) => a.tenant === s.tenant && a.jobs.some((j) => j.job === s.job)) ? { kind: "run", app: s.tenant, job: s.job } : undefined,
       level: failing ? "error" : "warning",
       title: failing ? `Backups of ${id} fail` : `The backup of ${id} is late`,
       description: late && s.alertAfterSeconds > 0 ? `${last}; it should not be older than ${spanText(s.alertAfterSeconds)}.` : `${last}.`,
@@ -173,13 +238,13 @@ function scheduleNeeds(schedules: Schedule[], now: number): Need[] {
 }
 
 // needsFrom lists what the user should look at, worst first.
-export function needsFrom({ hosts, aws, prompts, apps, schedules, now = Date.now() }: NeedSources): Need[] {
+export function needsFrom({ hosts, aws, prompts, apps, schedules, pulls = [], forwards = [], now = Date.now() }: NeedSources): Need[] {
   const all = [
     ...(prompts ? promptNeeds(prompts) : []),
-    ...(hosts ? hostNeeds(hosts) : []),
-    ...(aws ? awsNeeds(aws, now) : []),
+    ...(hosts ? hostNeeds(hosts, pulls, forwards) : []),
+    ...(aws ? awsNeeds(aws, forwards, now) : []),
     ...(apps ? backupNeeds(apps) : []),
-    ...(schedules ? scheduleNeeds(schedules, now) : []),
+    ...(schedules ? scheduleNeeds(schedules, pulls, now) : []),
   ]
   // Errors first; the order within a level is kept.
   return [...all.filter((n) => n.level === "error"), ...all.filter((n) => n.level === "warning")]

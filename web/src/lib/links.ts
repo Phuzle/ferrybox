@@ -113,6 +113,10 @@ function knownLink(link: string): boolean {
   })
 }
 
+// linkPage is a link the daemon sent (the timeline's), when the dashboard has
+// that page.
+export const linkPage = (link: string | undefined): string | undefined => (link && knownLink(link) ? link : undefined)
+
 // notificationPage is where a notification opens: its link when the
 // dashboard has that page (a list or a detail page: a host's, an SSO
 // session's, a profile's, a key's, a database's), else its kind's page,

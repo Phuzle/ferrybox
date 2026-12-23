@@ -1,0 +1,87 @@
+// What the Overview counts, without React.
+
+import type { HealthState, HostsResponse, HostStatus } from "@/lib/api"
+import type { Forward } from "@/lib/aws-databases"
+import { needsALook, resting, runProblem, trouble, type PullApp, type Run, type Schedule } from "@/lib/pulls"
+import type { SyncApp } from "@/lib/sync"
+import { byTone, worstTone, type Tone } from "@/lib/tone"
+
+const order: Record<HealthState, number> = { down: 0, slow: 1, unknown: 2, up: 3 }
+
+// visible leaves out shadowed hosts: an earlier Host line with the same name
+// wins in ssh, so they are never used (the Hosts screen hides them too).
+export const visible = (data: HostsResponse): HostStatus[] => data.hosts.filter((h) => !h.shadowed)
+
+// byHealth sorts hosts with trouble first, then by name.
+export const byHealth = (a: HostStatus, b: HostStatus) => order[a.health.state] - order[b.health.state] || a.name.localeCompare(b.name)
+
+export function hostCounts(hosts: HostStatus[]) {
+  const n: Record<HealthState, number> = { up: 0, slow: 0, down: 0, unknown: 0 }
+  for (const h of hosts) n[h.health.state]++
+  return n
+}
+
+// carries is how many tunnels and backups go through a host.
+export const carries = (name: string, forwards: Forward[], pulls: PullApp[]) =>
+  forwards.filter((f) => !f.via && f.host === name).length + pulls.filter((a) => a.host === name).reduce((n, a) => n + a.jobs.length, 0)
+
+export function tunnelTone(f: Pick<Forward, "enabled" | "state">): Tone {
+  if (!f.enabled || f.state === "off" || f.state === "starting") return "idle"
+  if (f.state === "connected") return "ok"
+  return f.state === "not-allowed" || f.state === "needs-tool" || f.state === "not-running" ? "bad" : "warn"
+}
+
+export function tunnelCounts(list: Forward[]) {
+  const on = list.filter((f) => f.enabled && f.state !== "off")
+  return { on: on.length, open: on.filter((f) => tunnelTone(f) === "ok").length, stuck: on.filter((f) => ["warn", "bad"].includes(tunnelTone(f))).length }
+}
+
+export type JobState = { app: string; job: string; tone: Tone; words: string }
+
+// backupJobs is every job that ferrybox pulls or watches, and how it is.
+export function backupJobs(pulls: PullApp[], schedules: Schedule[]): JobState[] {
+  const out: JobState[] = []
+  const add = (app: string, job: string, s: Schedule | undefined, last?: Run) => {
+    const { late, failing } = trouble(s)
+    const [tone, words]: [Tone, string] =
+      last?.state === "running" ? ["ok", "Running"]
+      : s && resting(s) ? ["idle", s.state === "disabled" ? "Off" : "Paused"]
+      : failing || needsALook({ lastRun: last }) ? ["bad", "Failing"]
+      : late ? ["warn", "Late"]
+      : s?.lastGood || last?.state === "done" ? ["ok", "Up to date"]
+      : ["idle", "No backup yet"]
+    out.push({ app, job, tone, words })
+  }
+  for (const a of pulls) for (const j of a.jobs) add(a.tenant, j.job, schedules.find((s) => s.tenant === a.tenant && s.job === j.job) ?? j.schedule, j.lastRun)
+  for (const s of schedules) if (!out.some((j) => j.app === s.tenant && j.job === s.job)) add(s.tenant, s.job, s)
+  return out
+}
+
+export type AppState = { app: SyncApp; tone: Tone; words: string }
+
+// backupApps is every app with the state of its worst job, trouble first.
+// The store's own word counts too: a damaged backup is bad, whatever its
+// jobs say.
+export function backupApps(apps: SyncApp[], jobs: JobState[]): AppState[] {
+  return apps
+    .map((app): AppState => {
+      const mine = jobs.filter((j) => j.app === app.name)
+      const tone = worstTone(mine.map((j) => j.tone))
+      if (app.health === "damaged") return { app, tone: "bad", words: "Damaged" }
+      if (app.disabled) return { app, tone: "idle", words: "Off" }
+      if (mine.length && tone !== "idle") return { app, tone, words: mine.find((j) => j.tone === tone)!.words }
+      if (app.health === "late") return { app, tone: "warn", words: "Late" }
+      if (app.health === "ok") return { app, tone: "ok", words: "Up to date" }
+      return { app, tone: "idle", words: mine[0]?.words ?? "No backup yet" }
+    })
+    .sort((a, b) => byTone(a.tone, b.tone) || a.app.name.localeCompare(b.app.name))
+}
+
+export type RunBar = { id: string; at: number; bad: boolean; value: number }
+// runBars is the newest n finished runs, oldest first: what was new in each.
+export const runBars = (runs: Run[], n: number): RunBar[] =>
+  runs
+    .filter((r) => r.state !== "running" && r.state !== "cancelled")
+    .slice(0, n)
+    .reverse()
+    .map((r) => ({ id: String(r.id), at: Date.parse(r.started), bad: !!runProblem(r), value: r.stored }))
