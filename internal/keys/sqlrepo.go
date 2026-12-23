@@ -98,6 +98,19 @@ func (r *SQLRepo) RemoveHost(id, host string) error {
 	})
 }
 
+func (r *SQLRepo) Rotating(id string) (string, error) {
+	var other string
+	err := r.DB.QueryRowContext(context.Background(), `SELECT CASE WHEN old_key = ?1 THEN new_name ELSE old_name END
+		FROM keys_rotations WHERE state = 'active' AND (old_key = ?1 OR new_key = ?1) LIMIT 1`, id).Scan(&other)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("keys: %w", err)
+	}
+	return other, nil
+}
+
 func (r *SQLRepo) Hide(h HiddenKey) error {
 	return r.write(func(ctx context.Context, tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO keys_hidden (fingerprint, label, hidden_at) VALUES (?, ?, ?)

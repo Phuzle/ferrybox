@@ -95,5 +95,6 @@ var (
 	ErrWeakKey          = errors.New("keys: key too weak")
 	ErrNotAKey          = errors.New("keys: not a key file we can read")
 	ErrInvalidName      = errors.New("keys: invalid name")
+	ErrRotating         = errors.New("keys: the key is being rotated")
 	ErrNotHidden        = errors.New("keys: key is not hidden")
 )

@@ -225,6 +225,7 @@ ferrybox password                  # set the dashboard password, then open http:
 # Keys
 ferrybox keys new deploy           # a new Ed25519 key, kept in the Keychain
 ferrybox keys install deploy prod  # add it to prod's authorized_keys
+ferrybox keys rotate deploy        # replace it on every server that uses it (previews, asks): docs/key-rotation.md
 eval "$(ferrybox agent)"           # point this shell at the ferrybox agent
 
 # Hosts
@@ -286,7 +287,7 @@ flowchart LR
 
 | Area | v0.3 | Next |
 | --- | --- | --- |
-| Keys | Generate, import, hide, Keychain store, agent, install and uninstall; Keys screen and a page per key | Rotation, Secure Enclave and Touch ID (menu bar app) |
+| Keys | Generate, import, hide, Keychain store, agent, install and uninstall; Keys screen and a page per key | Rotation (CLI in the next release, then the dashboard), Secure Enclave and Touch ID (menu bar app) |
 | Hosts | `~/.ssh/config` read and watched; add, edit and remove ferrybox's hosts behind one `Include` line; Hosts screen and a page per host. In the CLI: groups, health, quick connect, prompts, `known_hosts`, drop | A drop screen, server setup |
 | Tunnels | One Tunnels page for ssh forwards (`-L`, `-R`, `-D`), SSM tunnels to AWS databases and kubectl port-forwards: on/off, history, live log. The dashboard creates `-L` and `-D` forwards bound to loopback; `-R` and public listeners are CLI only | |
 | AWS | SSO sessions (sign-in, delete with undo), accounts and roles to profiles, whoami, expiry alerts, default profile; RDS list, SSM tunnels, IAM tokens, a Connect section; EKS clusters, kubeconfig contexts and kubectl port-forwards; plaintext keys into the Keychain; History with revert; Sessions, Databases and Clusters screens | |
@@ -302,6 +303,7 @@ flowchart LR
 - [`docs/databases.md`](docs/databases.md): backing up Postgres, MySQL, MariaDB, MongoDB and Redis, and loading the dumps back
 - [`clients/js`](clients/js): the TypeScript client and its `ferrybox-client` CLI
 - `ferrybox <command> -h`: every command and flag
+- [`docs/key-rotation.md`](docs/key-rotation.md): what `keys rotate` does on a server, and what it leaves to you
 - [`docs/release.md`](docs/release.md): how releases are built, signed and published
 - [`SECURITY.md`](SECURITY.md): how to report a vulnerability, and what ferrybox protects
 

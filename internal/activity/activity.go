@@ -61,6 +61,8 @@ const (
 	// (internal/sync/api).
 	KindSyncRestore = "sync-restore"
 	KindSyncVerify  = "sync-verify"
+	// A key replaced on its servers (internal/keys/rotate).
+	KindKeyRotation = "key-rotation"
 )
 
 // Item is one background job.

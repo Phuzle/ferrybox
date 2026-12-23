@@ -27,6 +27,9 @@ type Repo interface {
 	// changes nothing. ErrNotFound if there is no such key.
 	AddHost(id, host string) error
 	RemoveHost(id, host string) error
+	// Rotating returns the name of the other key when the key with id is the
+	// old or the new key of an active rotation, else "".
+	Rotating(id string) (other string, err error)
 	// Hide records h (again: a newer label and time replace the old).
 	Hide(h HiddenKey) error
 	// Unhide forgets the hide of fingerprint; ErrNotHidden if there is none.
@@ -44,6 +47,9 @@ type MemRepo struct {
 
 // NewMemRepo returns an empty MemRepo.
 func NewMemRepo() *MemRepo { return &MemRepo{keys: map[string]Key{}, hidden: map[string]HiddenKey{}} }
+
+// Rotating is always "": rotations are only kept in the database.
+func (r *MemRepo) Rotating(string) (string, error) { return "", nil }
 
 func (r *MemRepo) Hide(h HiddenKey) error {
 	r.mu.Lock()

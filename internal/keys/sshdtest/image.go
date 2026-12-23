@@ -47,8 +47,13 @@ fi
 apk add --no-cache openssh-server
 `
 
-// Image is the server image's name.
+// Image is the server image's name. FERRYBOX_TEST_SSHD_IMAGE names another
+// one that is already there, to run the tests against another system's sshd
+// and shell (it needs OpenSSH's server; Options.User works on Alpine only).
 var Image = func() string {
+	if i := os.Getenv("FERRYBOX_TEST_SSHD_IMAGE"); i != "" {
+		return i
+	}
 	sum := sha256.Sum256([]byte(baseImage + "\n" + installScript))
 	return imageRepo + ":" + hex.EncodeToString(sum[:6])
 }()
@@ -71,6 +76,9 @@ func needImage(t *testing.T) {
 	defer imageMu.Unlock()
 	if imageExists() {
 		return
+	}
+	if os.Getenv("FERRYBOX_TEST_SSHD_IMAGE") != "" {
+		t.Fatalf("sshdtest: there is no image %s (FERRYBOX_TEST_SSHD_IMAGE)", Image)
 	}
 	if imageErr == nil {
 		imageErr = makeImage(t)
