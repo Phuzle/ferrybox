@@ -5,43 +5,28 @@
 import type { ActivityItem } from "../src/lib/activity"
 import type { DiffChange, FileEntry, Scrub, Snapshot, SnapshotDetail, SyncApp, SyncHealth, SyncJob, SyncTask } from "../src/lib/sync"
 import type { MockJob, MockSnapshot, MockSync } from "./fixtures/sync-data"
+import { cancelRun, pullActivity, pullRoutes, startRun } from "./pulls"
 import { iso } from "./fixtures/types"
-
-export type SyncCtx = {
-  req: Request
-  url: URL
-  sync: MockSync
-  p: Record<string, string>
-  body: <T>() => Promise<T>
-  // changed sends a change event of that kind.
-  changed: (kind: string) => void
-  // confirm answers the confirm_needed 409 (with extra), the confirm_stale
-  // one, or nothing when the request carries a good token for target.
-  confirm: (target: string, error: string, extra: Record<string, unknown>) => Response | undefined
-}
-
-type SyncRoute = { method: string; pattern: string; handle: (c: SyncCtx) => Response | Promise<Response> }
+import { fail, json, need, num, type SyncCtx, type SyncRoute } from "./sync-route"
 
 const home = "/Users/you"
-const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } })
-const fail = (status: number, code: string, error: string) => json(status, { error, code })
 const nameRe = /^[a-z0-9][a-z0-9-]{0,62}$/
-
-// A thrown Response is the answer (the lookups below).
-const need = <T>(v: T | undefined, code: string, error: string): T => {
-  if (v === undefined) throw fail(404, code, error)
-  return v
-}
 
 function health(snaps: MockSnapshot[]): { health: SyncHealth; damagedSnapshots: number } {
   const damagedSnapshots = snaps.filter((s) => s.detail.damaged).length
   return { health: damagedSnapshots ? "damaged" : snaps.length ? "ok" : "empty", damagedSnapshots }
 }
 
-function jobOut({ snapshots, ...j }: MockJob): SyncJob {
+// lateOr makes a health "late" when a schedule under name says so: worse
+// than anything but damage.
+function lateOr(s: MockSync, tenant: string, h: ReturnType<typeof health>, job?: string) {
+  const late = s.pull.schedules.some((x) => x.tenant === tenant && (!job || x.job === job) && x.late)
+  return late && h.health !== "damaged" ? { ...h, health: "late" } : h
+}
+
+function jobOut(s: MockSync, { snapshots, ...j }: MockJob): SyncJob {
   const n = snapshots[0]?.detail
-  return { ...j, snapshots: snapshots.length, ...(n && { newest: n.tag, newestAt: n.committed }), ...health(snapshots) }
+  return { ...j, snapshots: snapshots.length, ...(n && { newest: n.tag, newestAt: n.committed }), ...lateOr(s, j.tenant, health(snapshots), j.name) }
 }
 
 function appOut(s: MockSync, name: string): SyncApp {
@@ -56,7 +41,7 @@ function appOut(s: MockSync, name: string): SyncApp {
     blobs: snaps.reduce((n, x) => n + x.detail.blobs, 0),
     storedBytes: Math.round(jobs.reduce((n, j) => n + (j.snapshots[0]?.detail.bytes ?? 0) * 1.3, 0)),
     ...(last && { lastBackup: last }),
-    ...health(snaps),
+    ...lateOr(s, name, health(snaps)),
   }
 }
 
@@ -77,13 +62,6 @@ function readable(snap: MockSnapshot): MockSnapshot {
 }
 
 const brief = ({ tag, manifest, committed, files, bytes, blobs, damaged }: SnapshotDetail): Snapshot => ({ tag, manifest, committed, files, bytes, blobs, damaged })
-
-function num(c: SyncCtx, key: string, def: number, max: number): number {
-  const v = c.url.searchParams.get(key)
-  if (v === null) return def
-  if (!/^\d+$/.test(v) || Number(v) > max) throw fail(400, "bad_request", `${key}: want a number up to ${max}`)
-  return Number(v)
-}
 
 const order = (a: FileEntry, b: FileEntry) =>
   Number(b.type === "dir") - Number(a.type === "dir") || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
@@ -153,7 +131,7 @@ function startTask(c: SyncCtx, snap: MockSnapshot, extra: Pick<SyncTask, "kind">
 // syncActivity is the tasks as activity items (kinds sync-restore and
 // sync-verify).
 export function syncActivity(s: MockSync): ActivityItem[] {
-  return s.tasks.map((x) => {
+  return [...pullActivity(s), ...s.tasks.map((x): ActivityItem => {
     const t = taskOut(x)
     const pct = t.totalBytes ? Math.floor((100 * t.doneBytes) / t.totalBytes) : 0
     return {
@@ -168,10 +146,20 @@ export function syncActivity(s: MockSync): ActivityItem[] {
       link: `/sync/tasks/${t.id}`,
       actions: t.state === "running" ? ["cancel"] : [],
     }
-  })
+  })]
 }
 
-export function cancelSync(s: MockSync, id: string) {
+// syncAct is an action on a Sync activity item: a pull's id is its run's.
+export function syncAct(s: MockSync, item: string, id: string, action: string, changed: (kind: string) => void) {
+  const pull = /^sync-pull:(\d+)$/.exec(item)
+  if (!pull) return cancelTask(s, id)
+  const r = s.pull.runs.find((x) => x.id === Number(pull[1]))
+  if (r && action === "cancel") cancelRun(s, r)
+  if (r && action === "retry") startRun(s, r.tenant, r.job, changed)
+  changed("sync.runs")
+}
+
+function cancelTask(s: MockSync, id: string) {
   const t = s.tasks.find((x) => x.id === id)
   if (!t || t.state !== "running") return
   taskOut(t)
@@ -209,6 +197,7 @@ const secret = () => `fbx_${crypto.randomUUID().replaceAll("-", "")}`
 function setDisabled(c: SyncCtx, disabled: boolean): Response {
   appOut(c.sync, c.p.tenant)
   c.sync.apps.find((a) => a.name === c.p.tenant)!.disabled = disabled
+  for (const p of c.sync.pull.schedules.filter((x) => x.tenant === c.p.tenant)) p.state = p.paused ? "paused" : disabled ? "disabled" : p.kind === "none" ? "none" : "waiting"
   c.changed("sync.tenants")
   return json(200, { tenant: appOut(c.sync, c.p.tenant) })
 }
@@ -240,7 +229,7 @@ const table: SyncRoute[] = [
     method: "GET",
     pattern: "/v1/sync/tenants/{tenant}",
     handle: (c) =>
-      json(200, { tenant: appOut(c.sync, c.p.tenant), jobs: c.sync.jobs.filter((j) => j.tenant === c.p.tenant).map(jobOut), push: c.sync.push }),
+      json(200, { tenant: appOut(c.sync, c.p.tenant), jobs: c.sync.jobs.filter((j) => j.tenant === c.p.tenant).map((j) => jobOut(c.sync, j)), push: c.sync.push }),
   },
   {
     method: "DELETE",
@@ -273,7 +262,7 @@ const table: SyncRoute[] = [
     pattern: "/v1/sync/jobs",
     handle: (c) => {
       const only = c.url.searchParams.get("tenant")
-      return json(200, { jobs: c.sync.jobs.filter((j) => !only || j.tenant === only).map(jobOut) })
+      return json(200, { jobs: c.sync.jobs.filter((j) => !only || j.tenant === only).map((j) => jobOut(c.sync, j)) })
     },
   },
   {
@@ -288,12 +277,12 @@ const table: SyncRoute[] = [
       if (gone.length) {
         const end = ({ detail: d }: MockSnapshot) => ({ tag: d.tag, committed: d.committed })
         const removes = { count: gone.length, oldest: end(gone.at(-1)!), newest: end(gone[0]) }
-        const asked = c.confirm(`retention:${job.tenant}/${job.name}:${keepDays}:${keepLast}`, `this drops ${gone.length} snapshots at the next prune`, { job: jobOut(job), keepDays, keepLast, removes })
+        const asked = c.confirm(`retention:${job.tenant}/${job.name}:${keepDays}:${keepLast}`, `this drops ${gone.length} snapshots at the next prune`, { job: jobOut(c.sync, job), keepDays, keepLast, removes })
         if (asked) return asked
       }
       Object.assign(job, { keepDays, keepLast })
       c.changed("sync.snapshots")
-      return json(200, { job: jobOut(job) })
+      return json(200, { job: jobOut(c.sync, job) })
     },
   },
   {
@@ -449,7 +438,7 @@ const table: SyncRoute[] = [
   },
 ]
 
-export const syncRoutes: SyncRoute[] = table.map((r) => ({
+export const syncRoutes: SyncRoute[] = [...table, ...pullRoutes].map((r) => ({
   ...r,
   handle: async (c) => {
     try {

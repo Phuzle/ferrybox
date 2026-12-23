@@ -13,6 +13,7 @@ import expiring from "./expiring"
 import forwards from "./forwards"
 import nokubectl from "./nokubectl"
 import noplugin from "./noplugin"
+import pulls from "./pulls"
 import rotation from "./rotation"
 import slow from "./slow"
 import ssodelete from "./ssodelete"
@@ -40,5 +41,6 @@ export const fixtures: Record<string, FixtureFn> = {
   eks,
   nokubectl,
   sync,
+  pulls,
   rotation,
 }

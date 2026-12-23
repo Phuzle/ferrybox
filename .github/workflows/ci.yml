@@ -167,4 +167,4 @@ jobs:
 
       # Needs bun and the web packages: skipped in the go job.
       - name: the dashboard's Sync client against the real API
-        run: go test -run '^TestDashboardClient$' ./internal/sync/api
+        run: go test -run '^TestDashboard(Client|Pulls|Commands)$' ./internal/sync/api ./internal/sync/pull ./cmd/ferrybox

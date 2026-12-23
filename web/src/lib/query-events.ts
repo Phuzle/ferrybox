@@ -2,6 +2,7 @@
 // the query cache: the keys (exact or path prefixes) about the same thing.
 
 import type { DaemonChange, NotificationKind } from "@/lib/api"
+import { runData, scheduleData } from "@/lib/pulls"
 import type { KeyMatch } from "@/lib/query"
 
 const byPrefix: [string, string[]][] = [
@@ -12,6 +13,7 @@ const byPrefix: [string, string[]][] = [
   ["aws.", ["/v1/aws", "/v1/forwards", "/v1/activity"]],
   ["key.", ["/v1/keys", "/v1/key-jobs", "/v1/prompts"]],
   ["prompt.", ["/v1/prompts"]],
+  ["sync.backup.", [...runData, "/v1/sync/tenants", "/v1/sync/jobs"]],
   ["ferrybox.update", ["/v1/status", "/v1/update"]],
 ]
 
@@ -34,10 +36,17 @@ export function changeInvalidations(c: DaemonChange): KeyMatch {
   }
   switch (c.kind) {
     case "sync.tenants":
+      // A disabled app's jobs stop, and a removed one's are gone.
+      return ["/v1/sync/tenants", "/v1/sync/jobs", ...runData]
     case "sync.snapshots":
       return ["/v1/sync/tenants", "/v1/sync/jobs"]
     case "sync.tasks":
       return ["/v1/sync/tasks", "/v1/activity"]
+    case "sync.runs":
+      return runData
+    case "sync.schedules":
+      // A late job is late in its app's health too.
+      return scheduleData
     case "sync.scrub":
       // Sent when a scrub starts and when it ends: what it found changes
       // the apps' and jobs' health.

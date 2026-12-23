@@ -8,6 +8,7 @@ import { activityInvalidations, actionToast, itemText, kindInfo } from "@/lib/ac
 import { ApiError } from "@/lib/api"
 import { needsFrom } from "@/lib/needs"
 import { routeFor } from "@/lib/nav"
+import { runData } from "@/lib/pulls"
 import { QueryCache } from "@/lib/query"
 import { changeInvalidations } from "@/lib/query-events"
 import {
@@ -136,8 +137,8 @@ describe("words", () => {
   })
 
   test("appCounts: a disabled app is not healthy, a damaged one always counts", () => {
-    const n = appCounts([app("a"), app("b", { disabled: true }), app("c", { health: "damaged", disabled: true }), app("d", { health: "empty" }), app("e", { health: "late" })])
-    expect(n).toEqual({ healthy: 1, damaged: 1, empty: 1, disabled: 1, other: 1 })
+    const n = appCounts([app("a"), app("b", { disabled: true }), app("c", { health: "damaged", disabled: true }), app("d", { health: "empty" }), app("e", { health: "late" }), app("f")], new Set(["b", "f"]))
+    expect(n).toEqual({ healthy: 1, damaged: 1, failing: 1, late: 1, empty: 1, disabled: 1, other: 0 })
   })
 })
 
@@ -215,7 +216,7 @@ describe("calls", () => {
 
 describe("the rest of the dashboard", () => {
   test("change events make Sync's keys stale", () => {
-    expect(changeInvalidations({ kind: "sync.tenants" })).toEqual(["/v1/sync/tenants", "/v1/sync/jobs"])
+    expect(changeInvalidations({ kind: "sync.tenants" })).toEqual(["/v1/sync/tenants", "/v1/sync/jobs", ...runData])
     expect(changeInvalidations({ kind: "sync.snapshots" })).toEqual(["/v1/sync/tenants", "/v1/sync/jobs"])
     expect(changeInvalidations({ kind: "sync.tasks" })).toEqual(["/v1/sync/tasks", "/v1/activity"])
     expect(changeInvalidations({ kind: "sync.scrub" })).toContain("/v1/sync/scrub")

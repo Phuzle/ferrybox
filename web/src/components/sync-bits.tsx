@@ -54,6 +54,12 @@ export function SyncHealthBadge({ health, damaged }: { health: SyncHealth; damag
         Healthy
       </Badge>
     )
+  if (health === "late")
+    return (
+      <Badge variant="outline" className="border-status-slow text-status-slow">
+        Late
+      </Badge>
+    )
   return (
     <Badge variant="outline" className="text-muted-foreground">
       {health === "empty" ? "No backup yet" : health}

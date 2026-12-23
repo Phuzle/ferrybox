@@ -8,7 +8,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { activityKeys, groupActivity, itemText, itemTime, type ActivityItem } from "@/lib/activity"
+import { activityKeys, groupActivity, itemLink, itemText, itemTime, type ActivityItem } from "@/lib/activity"
 import { sentence } from "@/lib/format"
 import { queryCache } from "@/lib/query"
 import { Link, rowLink } from "@/lib/router"
@@ -42,12 +42,12 @@ function ActivityTable({
           </TableHeader>
           <TableBody>
             {items.map((i) => (
-              <TableRow key={i.id} {...(i.link ? rowLink(i.link) : {})}>
+              <TableRow key={i.id} {...(itemLink(i) ? rowLink(itemLink(i)!) : {})}>
                 <TableCell className="max-w-64 min-w-40 font-medium whitespace-normal">
                   <span className="flex items-start gap-2">
                     <KindIcon kind={i.kind} className="mt-0.5" />
-                    {i.link ? (
-                      <Link href={i.link} className="hover:underline">
+                    {itemLink(i) ? (
+                      <Link href={itemLink(i)!} className="hover:underline">
                         {itemText(i, i.title)}
                       </Link>
                     ) : (

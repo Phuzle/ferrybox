@@ -67,7 +67,8 @@ import {
 import type { Need } from "@/lib/needs"
 import { useNotifications } from "@/lib/notifications"
 import { Link, rowLink } from "@/lib/router"
-import { appCounts, appPath, appsPath, type SyncApps } from "@/lib/sync"
+import { trouble, type Schedule } from "@/lib/pulls"
+import { appCounts, appPath, appsPath, type SyncApp, type SyncApps } from "@/lib/sync"
 import { type Poll } from "@/lib/use-poll"
 import { useQuery } from "@/lib/use-query"
 import { cn } from "@/lib/utils"
@@ -410,8 +411,8 @@ function AWSCard({ aws }: { aws: Poll<AWSStatus> }) {
 }
 
 // BackupsCard is Sync's line: how many apps' backups are healthy, damaged,
-// or not there yet, and the ones to look at.
-function BackupsCard({ backups }: { backups: Poll<SyncApps> }) {
+// failing, late or not there yet, and the ones to look at.
+function BackupsCard({ backups, schedules }: { backups: Poll<SyncApps>; schedules?: Schedule[] }) {
   if (!backups.data) {
     return (
       <AreaCard icon={ArchiveIcon} title="Backups" href={appsPath}>
@@ -420,16 +421,22 @@ function BackupsCard({ backups }: { backups: Poll<SyncApps> }) {
     )
   }
   const apps = backups.data.tenants
-  const n = appCounts(apps)
+  const failing = new Set(schedules?.filter((s) => trouble(s).failing).map((s) => s.tenant))
+  const n = appCounts(apps, failing)
+  // What is wrong with an app, worst first; "" when nothing is.
+  const wrong = (a: SyncApp) => (a.health === "damaged" ? "damaged" : a.disabled ? "" : failing.has(a.name) ? "failing" : a.health === "late" ? "late" : "")
+  const rank = (a: SyncApp) => ["damaged", "failing", "late", ""].indexOf(wrong(a))
   const rest = [
     n.damaged && `${n.damaged} damaged`,
+    n.failing && `${n.failing} failing`,
+    n.late && `${n.late} late`,
     n.empty && `${n.empty} with no backup yet`,
     n.disabled && `${n.disabled} disabled`,
     n.other && `${n.other} to look at`,
   ].filter(Boolean)
-  // Damaged first, then the newest backups.
+  // What is wrong first, then the newest backups.
   const top = [...apps]
-    .sort((a, b) => b.damagedSnapshots - a.damagedSnapshots || (b.lastBackup ?? "").localeCompare(a.lastBackup ?? ""))
+    .sort((a, b) => rank(a) - rank(b) || (b.lastBackup ?? "").localeCompare(a.lastBackup ?? ""))
     .slice(0, 3)
   return (
     <AreaCard icon={ArchiveIcon} title="Backups" href={appsPath}>
@@ -445,12 +452,12 @@ function BackupsCard({ backups }: { backups: Poll<SyncApps> }) {
         <ul className="flex flex-col gap-1.5 text-sm">
           {top.map((a) => (
             <li key={a.name} className="flex items-center gap-2">
-              <HealthDot state={a.health === "damaged" ? "down" : a.health === "ok" && !a.disabled ? "up" : "unknown"} />
+              <HealthDot state={wrong(a) === "late" ? "slow" : wrong(a) ? "down" : a.health === "ok" && !a.disabled ? "up" : "unknown"} />
               <TextLink href={appPath(a.name)} className="truncate">
                 {a.name}
               </TextLink>
               <span className="ml-auto shrink-0 text-muted-foreground">
-                {a.health === "damaged" ? "damaged" : a.disabled ? "disabled" : a.lastBackup ? timeAgo(a.lastBackup) : "no backup yet"}
+                {wrong(a) ? wrong(a) : a.disabled ? "disabled" : a.lastBackup ? timeAgo(a.lastBackup) : "no backup yet"}
               </span>
             </li>
           ))}
@@ -701,6 +708,7 @@ export function HomePage({
   aws,
   prompts,
   backups,
+  schedules,
   needs,
   onOpenNotifications,
 }: {
@@ -708,6 +716,7 @@ export function HomePage({
   aws: Poll<AWSStatus>
   prompts: Poll<{ prompts: Prompt[] }>
   backups: Poll<SyncApps>
+  schedules: Poll<{ schedules: Schedule[] }>
   needs: Need[]
   onOpenNotifications: () => void
 }) {
@@ -736,7 +745,7 @@ export function HomePage({
         <KeysCard keys={keys} />
         <SSHCard hosts={hosts} />
         <AWSCard aws={aws} />
-        <BackupsCard backups={backups} />
+        <BackupsCard backups={backups} schedules={schedules.data?.schedules} />
         <AlertsCard onOpen={onOpenNotifications} />
       </section>
       <NeedsCard
@@ -746,7 +755,8 @@ export function HomePage({
           [hosts, "hosts"],
           [aws, "AWS sign-ins"],
           [prompts, "waiting password prompts"],
-          [backups, "backups"]
+          [backups, "backups"],
+          [schedules, "backup schedules"]
         )}
       />
       <HostsCard hosts={hosts} />

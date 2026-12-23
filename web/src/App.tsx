@@ -62,6 +62,7 @@ import { queryCache } from "@/lib/query"
 import { changeInvalidations, invalidationsFor } from "@/lib/query-events"
 import { navigate, usePath, useSearch } from "@/lib/router"
 import { statusUpdate, v, type UpdateInfo } from "@/lib/update"
+import { pullKeys, type Schedule } from "@/lib/pulls"
 import { syncKeys, type SyncApps } from "@/lib/sync"
 import { useQuery } from "@/lib/use-query"
 import { HomePage, visible } from "@/pages/home"
@@ -86,7 +87,9 @@ import { AWSSSOSessionPage } from "@/pages/aws-sso-session"
 import { AWSProfilePage } from "@/pages/aws-profile"
 import { SyncAppPage } from "@/pages/sync-app"
 import { SyncAppsPage } from "@/pages/sync-apps"
+import { SyncConnectionPage, SyncConnectionsPage } from "@/pages/sync-connections"
 import { SyncIntegrityPage } from "@/pages/sync-integrity"
+import { SyncRunPage, SyncRunsPage } from "@/pages/sync-runs"
 import { SyncSnapshotPage } from "@/pages/sync-snapshot"
 import { SyncSnapshotsPage } from "@/pages/sync-snapshots"
 import { SyncTaskPage, SyncTasksPage } from "@/pages/sync-tasks"
@@ -265,6 +268,7 @@ function Dashboard({
   const prompts = useQuery<{ prompts: Prompt[] }>("/v1/prompts", { pollMs: 10_000 })
   // For Home, what needs you, and the command box's apps.
   const backups = useQuery<SyncApps>(syncKeys.apps, { pollMs: 60_000 })
+  const schedules = useQuery<{ schedules: Schedule[] }>(pullKeys.schedules, { pollMs: 60_000 })
   // A sign-in's countdown moves on between polls.
   const [now, setNow] = React.useState(() => Date.now())
   React.useEffect(() => {
@@ -272,8 +276,8 @@ function Dashboard({
     return () => window.clearInterval(id)
   }, [])
   const needs = React.useMemo(
-    () => needsFrom({ hosts: hosts.data, aws: aws.data, prompts: prompts.data?.prompts, apps: backups.data?.tenants, now }),
-    [hosts.data, aws.data, prompts.data, backups.data, now]
+    () => needsFrom({ hosts: hosts.data, aws: aws.data, prompts: prompts.data?.prompts, apps: backups.data?.tenants, schedules: schedules.data?.schedules, now }),
+    [hosts.data, aws.data, prompts.data, backups.data, schedules.data, now]
   )
   // A host went down or came back, a sign-in runs out, ssh asks for a
   // password: show it now, not at the next poll. The event's kind says
@@ -358,6 +362,10 @@ function Dashboard({
             <KeyPage key={route.params.id} id={route.params.id} hosts={hosts} prompts={prompts} />
           ) : route?.detail?.pattern === "/sync/apps/:app" ? (
             <SyncAppPage key={route.params.app} app={route.params.app} />
+          ) : route?.detail?.pattern === "/sync/connections/:name" ? (
+            <SyncConnectionPage key={route.params.name} name={route.params.name} />
+          ) : route?.detail?.pattern === "/sync/runs/:id" ? (
+            <SyncRunPage key={route.params.id} id={route.params.id} />
           ) : route?.detail?.pattern === "/sync/snapshots/:tag" ? (
             <SyncSnapshotPage tag={route.params.tag} />
           ) : route?.detail?.pattern === "/sync/tasks/:id" ? (
@@ -377,6 +385,7 @@ function Dashboard({
               aws={aws}
               prompts={prompts}
               backups={backups}
+              schedules={schedules}
               needs={needs}
               onOpenNotifications={() => setBellOpen(true)}
             />
@@ -400,6 +409,10 @@ function Dashboard({
             <ClustersPage path={page.path} />
           ) : page.path === "/sync/apps" ? (
             <SyncAppsPage />
+          ) : page.path === "/sync/connections" ? (
+            <SyncConnectionsPage />
+          ) : page.path === "/sync/runs" ? (
+            <SyncRunsPage />
           ) : page.path === "/sync/snapshots" ? (
             <SyncSnapshotsPage />
           ) : page.path === "/sync/tasks" ? (

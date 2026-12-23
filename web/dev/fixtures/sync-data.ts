@@ -2,7 +2,8 @@
 // file tree each, and what the daemon derives from them.
 
 import type { FileEntry, Scrub, SnapshotDetail, SyncApp, SyncJob, SyncPush, SyncTask } from "../../src/lib/sync"
-import { day, hour, iso } from "./types"
+import type { Connection, PullApp, PullJob, Run, RunLogLine, Schedule } from "../../src/lib/pulls"
+import { day, hour, iso, min } from "./types"
 
 // A mock snapshot: its detail, and every entry of its tree by path.
 // unreadable: its file list does not verify (422 snapshot_damaged).
@@ -22,6 +23,108 @@ export type MockSync = {
   scrub: Pick<Scrub, "running" | "last" | "bad"> & { damagedBlobs?: Record<string, number> }
   // Folders on the mock's Mac that a restore may not use, as they exist.
   taken: string[]
+  pull: MockPull
+}
+
+// A mock run has its log. live: it goes on writing until it is cancelled.
+export type MockRun = Run & { lines: RunLogLine[]; live?: boolean }
+export type MockPull = {
+  connections: Omit<Connection, "apps">[]
+  apps: (Omit<PullApp, "host" | "jobs"> & { jobs: Omit<PullJob, "lastRun" | "schedule">[] })[]
+  runs: MockRun[] // newest first
+  schedules: Schedule[]
+}
+
+const GiB = 1024 ** 3
+export const pullJob = (job: string, created: string, sources: PullJob["sources"], maxBytes = 50 * GiB): MockPull["apps"][number]["jobs"][number] => ({ job, sources, maxBytes, created })
+
+// run is one of a job's, with a log that fits how it ended.
+export function run(id: number, tenant: string, job: string, started: number, extra: Partial<MockRun> = {}): MockRun {
+  const took = 42_000
+  const r: MockRun = {
+    id,
+    tenant,
+    job,
+    trigger: "schedule",
+    attempt: 1,
+    state: "done",
+    mode: "client",
+    started: iso(started),
+    files: 0,
+    bytes: 0,
+    stored: 0,
+    drained: 0,
+    warnings: 0,
+    lines: [],
+    ...extra,
+  }
+  if (r.state !== "running") r.ended ??= iso(started + took)
+  if (r.state === "done") {
+    r.tag ??= tagOf(started)
+    r.files ||= 1_284
+    r.bytes ||= 402_000_000
+    r.stored ||= 6_100_000
+  }
+  if (r.lines.length === 0) {
+    const text = [
+      "starting on web-prod (docker web)",
+      "using node v22.11.0 of the app",
+      "uploads: 1,281 files, 341 MB",
+      "db: copied with sqlite3 .backup, 61 MB",
+      r.state === "done"
+        ? `done: snapshot ${r.tag}, ${r.files} files, ${r.bytes} bytes, ${r.stored} bytes stored`
+        : r.state === "running"
+          ? "sending 212 new blobs"
+          : r.state === "cancelled"
+            ? "cancelled"
+            : `${r.state}: ${r.error}`,
+    ]
+    const lines = r.state === "failed" ? [text[0], text[4]] : text
+    r.lines = lines.map((t, i) => ({ id: id * 1000 + i, at: iso(started + (i * took) / lines.length), text: t }))
+  }
+  return r
+}
+
+export const schedule = (tenant: string, job: string, extra: Partial<Schedule> = {}): Schedule => ({
+  tenant,
+  job,
+  kind: "daily",
+  at: "03:00",
+  alertAfter: 0,
+  alertAfterSeconds: 2 * 86_400,
+  paused: false,
+  state: "waiting",
+  late: false,
+  failing: false,
+  ...extra,
+})
+
+export const noPull = (): MockPull => ({ connections: [], apps: [], runs: [], schedules: [] })
+
+// healthyPull is the default scenario's: one app in a container, pulled
+// every night.
+function healthyPull(now: number): MockPull {
+  const last = now - 7 * hour
+  return {
+    connections: [{ name: "vps", host: "web-prod", created: iso(now - 10 * day) }],
+    apps: [
+      {
+        tenant: "shop",
+        connection: "vps",
+        runtime: "docker",
+        target: "web",
+        created: iso(now - 10 * day),
+        jobs: [
+          pullJob("data", iso(now - 10 * day), [
+            { kind: "folder", name: "uploads", path: "/app/uploads" },
+            { kind: "postgres", name: "main", database: "shop", passwordEnv: "PGPASSWORD" },
+          ]),
+        ],
+      },
+    ],
+    runs: Array.from({ length: 4 }, (_, i) => run(4 - i, "shop", "data", last - i * day)),
+    schedules: [schedule("shop", "data", { next: iso(now + 17 * hour), lastGood: iso(last + min) })],
+  }
 }
 
 export const push = (now: number): SyncPush => ({
@@ -102,14 +205,17 @@ export const site = (n: number): Leaf[] => [
   ["db/data.db", 48_200_000 + n * 40_960, 0o600],
 ]
 
-export const noSync = (now: number): MockSync => ({ push: push(now), apps: [], jobs: [], tasks: [], scrub: { bad: [] }, taken: [] })
+export const noSync = (now: number): MockSync => ({ push: push(now), apps: [], jobs: [], tasks: [], scrub: { bad: [] }, taken: [], pull: noPull() })
 
 // healthySync is the default scenario's: one app, one job, five backups.
 export function healthySync(now: number): MockSync {
   const newest = now - 5 * hour
   return {
     push: push(now),
-    apps: [{ name: "acme", created: iso(now - 30 * day), disabled: false, createJobs: true, tokenCreated: iso(now - 30 * day) }],
+    apps: [
+      { name: "acme", created: iso(now - 30 * day), disabled: false, createJobs: true, tokenCreated: iso(now - 30 * day) },
+      { name: "shop", created: iso(now - 10 * day), disabled: false, createJobs: true },
+    ],
     jobs: [
       {
         tenant: "acme",
@@ -119,6 +225,14 @@ export function healthySync(now: number): MockSync {
         keepLast: 7,
         snapshots: Array.from({ length: 5 }, (_, i) => snapshot("acme", "nightly", newest - i * day, site(5 - i))),
       },
+      {
+        tenant: "shop",
+        name: "data",
+        created: iso(now - 10 * day),
+        keepDays: 30,
+        keepLast: 7,
+        snapshots: Array.from({ length: 4 }, (_, i) => snapshot("shop", "data", now - 7 * hour - i * day, site(4 - i))),
+      },
     ],
     tasks: [],
     scrub: {
@@ -126,5 +240,6 @@ export function healthySync(now: number): MockSync {
       bad: [],
     },
     taken: [],
+    pull: healthyPull(now),
   }
 }
