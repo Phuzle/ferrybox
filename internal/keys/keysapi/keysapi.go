@@ -174,7 +174,7 @@ func fail(w http.ResponseWriter, err error) {
 		err = fmt.Errorf("the request is larger than %d bytes", tooBig.Limit)
 	case errors.Is(err, keys.ErrNotFound), errors.Is(err, keys.ErrNotHidden):
 		code = http.StatusNotFound
-	case errors.Is(err, keys.ErrExists), errors.Is(err, keys.ErrNameTaken), errors.Is(err, keys.ErrAmbiguous):
+	case errors.Is(err, keys.ErrExists), errors.Is(err, keys.ErrNameTaken), errors.Is(err, keys.ErrAmbiguous), errors.Is(err, keys.ErrRotating):
 		code = http.StatusConflict
 	case errors.Is(err, keys.ErrPassphraseNeeded), errors.Is(err, keys.ErrWrongPassphrase), errors.Is(err, keys.ErrUnsupported),
 		errors.Is(err, keys.ErrWeakKey), errors.Is(err, keys.ErrBadDestination), errors.Is(err, keys.ErrNotAKey), errors.Is(err, keys.ErrInvalidName),

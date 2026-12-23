@@ -55,6 +55,7 @@ func (c *Client) get(ctx context.Context, path string, out any) error {
 type StatusError struct {
 	Code    int    // the HTTP status
 	Message string // the answer's "error", or the status text
+	Body    []byte // the whole answer, e.g. a 409 with a confirm token
 }
 
 func (e *StatusError) Error() string { return "daemon: " + e.Message }
@@ -93,9 +94,9 @@ func (c *Client) Do(ctx context.Context, method, path string, in, out any) error
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		var e Error
 		if json.Unmarshal(body, &e) == nil && e.Error != "" {
-			return &StatusError{resp.StatusCode, e.Error}
+			return &StatusError{resp.StatusCode, e.Error, body}
 		}
-		return &StatusError{resp.StatusCode, resp.Status}
+		return &StatusError{resp.StatusCode, resp.Status, body}
 	}
 	if out == nil {
 		return nil

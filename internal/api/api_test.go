@@ -90,6 +90,29 @@ func TestForHTTPHosts(t *testing.T) {
 	}
 }
 
+// X-Forwarded-* counts only on a name a local proxy may serve.
+func TestForHTTPForwardedHeaders(t *testing.T) {
+	var got http.Header
+	h := ForHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = r.Header }), []string{"ferrybox.localhost", "localhost", "127.0.0.2"})
+	for host, kept := range map[string]bool{
+		"ferrybox.localhost": true, "ferrybox.localhost:7319": true,
+		"127.0.0.1:7319": false, "localhost:7319": false, "[::1]:7319": false, "127.0.0.2:7319": false,
+	} {
+		req := httptest.NewRequest("GET", "/v1/status", nil)
+		req.Host = host
+		for _, k := range []string{"X-Forwarded-Proto", "X-Forwarded-For", "Forwarded", "X-Other"} {
+			req.Header.Set(k, "https")
+		}
+		h.ServeHTTP(httptest.NewRecorder(), req)
+		if (got.Get("X-Forwarded-Proto") != "") != kept || (got.Get("X-Forwarded-For") != "") != kept || (got.Get("Forwarded") != "") != kept || got.Get("X-Other") == "" {
+			t.Errorf("Host %s: headers %v, want forwarded kept = %v", host, got, kept)
+		}
+		if req.Header.Get("X-Forwarded-Proto") == "" {
+			t.Errorf("Host %s: the caller's request was changed", host)
+		}
+	}
+}
+
 func TestForHTTPCrossOrigin(t *testing.T) {
 	h := ForHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }), nil)
 	for _, tc := range []struct {

@@ -50,7 +50,7 @@ import {
   type SessionInfo,
   type Status,
 } from "@/lib/api"
-import type { CommandItem } from "@/lib/commands"
+import { commandBoxHeld, onCommandBoxHold, type CommandItem } from "@/lib/commands"
 import { hostsKeys } from "@/lib/hosts"
 import type { Prompt } from "@/lib/keys-api"
 import { notificationPage } from "@/lib/links"
@@ -285,7 +285,10 @@ function Dashboard({
   }, [last])
   const [commandOpen, setCommandOpen] = React.useState(false)
   const [activityOpen, setActivityOpen] = React.useState(false)
-  useCommandShortcut(() => setCommandOpen((o) => !o))
+  // While a token shows, the box stays closed, and closes if it was open.
+  const commandHeld = React.useSyncExternalStore(onCommandBoxHold, commandBoxHeld)
+  if (commandHeld && commandOpen) setCommandOpen(false)
+  useCommandShortcut(() => setCommandOpen((o) => !o && !commandHeld))
 
   const badges: Record<string, React.ReactNode> = {}
   if (needs.length > 0) badges["/"] = needs.length

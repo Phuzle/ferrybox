@@ -62,6 +62,8 @@ const (
 	KindSyncRestore = "sync-restore"
 	KindSyncVerify  = "sync-verify"
 	KindSyncPull    = "sync-pull" // a backup pulled from a server (internal/sync/pull)
+	// A key replaced on its servers (internal/keys/rotate).
+	KindKeyRotation = "key-rotation"
 )
 
 // Item is one background job.

@@ -42,56 +42,7 @@ case $b in ''|*[!A-Za-z0-9+/=]*) echo ferrybox:badkey; exit 3 ;; esac
 cd || exit 1
 f=.ssh/authorized_keys
 
-p='
-function skipopts(l,   i, c, q) {
-	q = 0
-	for (i = 1; i <= length(l); i++) {
-		c = substr(l, i, 1)
-		if (q && c == "\\") { i++; continue }
-		if (c == "\"") q = !q
-		else if (!q && (c == " " || c == "\t")) break
-	}
-	return substr(l, i)
-}
-function isca(o,   i, c, q, w) {
-	q = 0; w = ""
-	for (i = 1; i <= length(o) + 1; i++) {
-		c = i <= length(o) ? substr(o, i, 1) : ","
-		if (q && c == "\\") { w = w c substr(o, i + 1, 1); i++; continue }
-		if (c == "\"") q = !q
-		if (!q && c == ",") {
-			if (tolower(w) == "cert-authority") return 1
-			w = ""
-		} else w = w c
-	}
-	return 0
-}
-function ours(l,   n, f, r) {
-	sub(/\r$/, "", l)
-	sub(/^[ \t]+/, "", l)
-	if (l == "" || substr(l, 1, 1) == "#") return 0
-	n = split(l, f, /[ \t]+/)
-	if (n >= 2 && f[1] == t && f[2] == b) return 1
-	r = skipopts(l)
-	if (isca(substr(l, 1, length(l) - length(r)))) return 0
-	sub(/^[ \t]+/, "", r)
-	n = split(r, f, /[ \t]+/)
-	return n >= 2 && f[1] == t && f[2] == b
-}
-function iskey(l) {
-	sub(/\r$/, "", l)
-	return l !~ /^[ \t]*(#|$)/
-}
-act == "find" { if (ours($0)) { found = 1; exit } }
-act == "count" { total++; if (ours($0)) removed++ }
-act == "filter" { if (!ours($0)) print }
-act == "keys" { if (iskey($0)) keys++ }
-END {
-	if (act == "find") exit !found
-	if (act == "count") print total + 0, removed + 0
-	if (act == "keys") print keys + 0
-}'
-
+` + lineMatcher + `
 # has: 0 if the file holds our key, 1 if not, 2 or more on an error.
 has() {
 	awk -v act=find -v t="$t" -v b="$b" "$p" "$f"
@@ -156,3 +107,77 @@ func remoteCommand(mode string) string {
 	}
 	return cmd
 }
+
+// lineMatcher sets p to the awk program that finds a key's lines (type t,
+// blob b) in authorized_keys as sshd reads them. act picks what it does:
+// find (exit 0 if there is one), count (all lines, our lines), filter (every
+// other line), mine (our lines), opts (none, "some <options>", forced: they
+// have command=, or mixed: our lines differ) or keys (lines that hold a key).
+const lineMatcher = `p='
+function skipopts(l,   i, c, q) {
+	q = 0
+	for (i = 1; i <= length(l); i++) {
+		c = substr(l, i, 1)
+		if (q && c == "\\") { i++; continue }
+		if (c == "\"") q = !q
+		else if (!q && (c == " " || c == "\t")) break
+	}
+	return substr(l, i)
+}
+function hasopt(o, name,   i, c, q, w) {
+	q = 0; w = ""
+	for (i = 1; i <= length(o) + 1; i++) {
+		c = i <= length(o) ? substr(o, i, 1) : ","
+		if (q && c == "\\") { w = w c substr(o, i + 1, 1); i++; continue }
+		if (c == "\"") q = !q
+		if (!q && c == ",") {
+			w = tolower(w)
+			if (w == name || index(w, name "=") == 1) return 1
+			w = ""
+		} else w = w c
+	}
+	return 0
+}
+function ours(l,   n, f, r) {
+	sub(/\r$/, "", l)
+	sub(/^[ \t]+/, "", l)
+	if (l == "" || substr(l, 1, 1) == "#") return 0
+	n = split(l, f, /[ \t]+/)
+	if (n >= 2 && f[1] == t && f[2] == b) return 1
+	r = skipopts(l)
+	if (hasopt(substr(l, 1, length(l) - length(r)), "cert-authority")) return 0
+	sub(/^[ \t]+/, "", r)
+	n = split(r, f, /[ \t]+/)
+	return n >= 2 && f[1] == t && f[2] == b
+}
+function iskey(l) {
+	sub(/\r$/, "", l)
+	return l !~ /^[ \t]*(#|$)/
+}
+# optsof is the options before the key in one of our lines ("" for none).
+function optsof(l,   f, r) {
+	sub(/\r$/, "", l)
+	sub(/^[ \t]+/, "", l)
+	split(l, f, /[ \t]+/)
+	if (f[1] == t && f[2] == b) return ""
+	r = skipopts(l)
+	return substr(l, 1, length(l) - length(r))
+}
+act == "find" { if (ours($0)) { found = 1; exit } }
+act == "count" { total++; if (ours($0)) removed++ }
+act == "filter" { if (!ours($0)) print }
+act == "mine" { if (ours($0)) print }
+act == "opts" { if (ours($0)) { o = optsof($0); if (seen++ && o != opts) mixed = 1; opts = o } }
+act == "keys" { if (iskey($0)) keys++ }
+END {
+	if (act == "find") exit !found
+	if (act == "count") print total + 0, removed + 0
+	if (act == "keys") print keys + 0
+	if (act == "opts") {
+		if (mixed) print "mixed"
+		else if (hasopt(opts, "command")) print "forced"
+		else if (opts != "") print "some " opts
+		else print "none"
+	}
+}'
+`

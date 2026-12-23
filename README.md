@@ -94,7 +94,7 @@ soon, a menu bar app. Nothing it writes locks you in: plain `ssh <host>` keeps w
 ### Dashboard and CLI
 
 - One CLI, `ferrybox`, or `fbx` for short, for everything
-- A local dashboard at `http://127.0.0.1:7319`, behind a password
+- A local dashboard at `http://127.0.0.1:7319`, behind a password, and at `https://ferrybox.localhost` if you like
 - Runs as a background service (launchd or systemd), and **upgrades itself** after `brew upgrade`
 - An **Activity** view (and `ferrybox activity`) of sign-ins, tunnels, login checks and upgrades, with cancel, stop and retry
 - Coming: a macOS menu bar app with **Touch ID** and **Secure Enclave** keys
@@ -123,6 +123,25 @@ The formula installs `ferrybox`, the short name `fbx` next to it, and bash, zsh 
 > Start the service with `ferrybox setup`, not `brew services`. The formula has no `brew services` entry on purpose:
 > `ferrybox setup` installs ferrybox's own launchd agent (systemd user unit on Linux), and a second one from
 > `brew services` would run another copy of the daemon. `ferrybox setup --uninstall-service` removes it again.
+
+### HTTPS at ferrybox.localhost
+
+With [alm](https://github.com/shivamdevs/alm) installed, `ferrybox setup` asks whether to serve the dashboard at
+`https://ferrybox.localhost` too, through `alm proxy`. To do it later, and to undo it:
+
+```bash
+ferrybox setup --https             # asks, links the name, and restarts the background service
+ferrybox setup --remove-https      # removes the link and goes back to http://127.0.0.1:7319 alone
+```
+
+`http://127.0.0.1:7319` keeps working either way (each address has its own sign-in), and notifications open the HTTPS
+address while it is set up. ferrybox never runs alm without your yes, and never replaces a link that is already there.
+The first time you use `alm proxy`, alm itself makes a local certificate authority and macOS asks for your password to
+trust it. Run `--remove-https` before you change `http_addr` or uninstall ferrybox, so no link is left behind.
+
+Without alm, any local HTTPS proxy works if it keeps the `Host` header and sets `X-Forwarded-Proto: https` itself: put
+`"dashboard_url": "https://ferrybox.localhost"` in `~/ferrybox/config.json` and run `ferrybox setup` to restart. The
+name must end in `.localhost`. ferrybox does not make certificates of its own.
 
 ### Upgrading
 
@@ -206,6 +225,7 @@ ferrybox password                  # set the dashboard password, then open http:
 # Keys
 ferrybox keys new deploy           # a new Ed25519 key, kept in the Keychain
 ferrybox keys install deploy prod  # add it to prod's authorized_keys
+ferrybox keys rotate deploy        # replace it on every server that uses it (previews, asks): docs/key-rotation.md
 eval "$(ferrybox agent)"           # point this shell at the ferrybox agent
 
 # Hosts
@@ -263,7 +283,8 @@ flowchart LR
 ```
 
 - **One daemon** holds the keys, runs the agent, supervises forwards, checks health and stores backups.
-- **The CLI** talks to it over a unix socket; **the dashboard** over loopback HTTP with a password.
+- **The CLI** talks to it over a unix socket; **the dashboard** over loopback HTTP with a password, or HTTPS
+  through a local proxy.
 - **Sync** follows an open, documented protocol: [`docs/protocol.md`](docs/protocol.md), with test vectors in
   [`testdata/vectors`](testdata/vectors) so any client can be checked against the reference.
 
@@ -271,14 +292,14 @@ flowchart LR
 
 | Area | v0.3 | Next |
 | --- | --- | --- |
-| Keys | Generate, import, hide, Keychain store, agent, install and uninstall; Keys screen and a page per key | Rotation, Secure Enclave and Touch ID (menu bar app) |
+| Keys | Generate, import, hide, Keychain store, agent, install and uninstall; Keys screen and a page per key | Rotation (CLI in the next release, then the dashboard), Secure Enclave and Touch ID (menu bar app) |
 | Hosts | `~/.ssh/config` read and watched; add, edit and remove ferrybox's hosts behind one `Include` line; Hosts screen and a page per host. In the CLI: groups, health, quick connect, prompts, `known_hosts`, drop | A drop screen, server setup |
 | Tunnels | One Tunnels page for ssh forwards (`-L`, `-R`, `-D`), SSM tunnels to AWS databases and kubectl port-forwards: on/off, history, live log. The dashboard creates `-L` and `-D` forwards bound to loopback; `-R` and public listeners are CLI only | |
 | AWS | SSO sessions (sign-in, delete with undo), accounts and roles to profiles, whoami, expiry alerts, default profile; RDS list, SSM tunnels, IAM tokens, a Connect section; EKS clusters, kubeconfig contexts and kubectl port-forwards; plaintext keys into the Keychain; History with revert; Sessions, Databases and Clusters screens | |
 | Activity and upgrades | Background jobs with cancel, stop and retry; `brew upgrade` is enough: ferrybox restarts itself on the new version; Upgrade available in the header | |
 | Notifications | In the dashboard and as system alerts, set per event in Settings | Menu bar app |
 | Sync | Store, push API, signed receipts, retention, scrub, restore, TypeScript client, pull over SSH on demand: CLI only | Sync screens, schedules, database presets, npm release |
-| Dashboard | Sign-in, Home, Keys, Hosts, Tunnels, AWS (SSO, Sessions, Databases, Clusters, History), Activity, Settings (General, Notifications, Updates), About | `ferrybox.localhost` with HTTPS |
+| Dashboard | Sign-in, Home, Keys, Hosts, Tunnels, AWS (SSO, Sessions, Databases, Clusters, History), Activity, Settings (General, Notifications, Updates), About; `https://ferrybox.localhost` through alm proxy | HTTPS without alm |
 | Releases | v0.3.0: Homebrew tap, macOS and Linux binaries (signed ad hoc), shell completions | Developer ID signing and notarization, container image, npm |
 
 ## Documentation
@@ -287,6 +308,7 @@ flowchart LR
 - [`docs/databases.md`](docs/databases.md): backing up Postgres, MySQL, MariaDB, MongoDB and Redis, and loading the dumps back
 - [`clients/js`](clients/js): the TypeScript client and its `ferrybox-client` CLI
 - `ferrybox <command> -h`: every command and flag
+- [`docs/key-rotation.md`](docs/key-rotation.md): what `keys rotate` does on a server, and what it leaves to you
 - [`docs/release.md`](docs/release.md): how releases are built, signed and published
 - [`SECURITY.md`](SECURITY.md): how to report a vulnerability, and what ferrybox protects
 

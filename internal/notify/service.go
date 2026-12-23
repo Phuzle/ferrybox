@@ -94,7 +94,7 @@ type Service struct {
 	// An Alerter that is a LinkAlerter gets each alert's dashboard page.
 	Alerter Alerter
 	// BaseURL is the dashboard that alerts link to, e.g.
-	// "http://127.0.0.1:7319"; "" means the daemon's HTTP address.
+	// "http://127.0.0.1:7319"; "" means the daemon's DashboardURL.
 	BaseURL string
 	// Version is ferrybox's version, for the notifier app's Info.plist.
 	Version string
@@ -132,8 +132,8 @@ func (s *Service) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 		return nil, errors.New("no database")
 	}
 	if s.BaseURL == "" {
-		if a, ok := h.(interface{ HTTPAddr() string }); ok {
-			s.BaseURL = "http://" + a.HTTPAddr()
+		if a, ok := h.(interface{ DashboardURL() string }); ok {
+			s.BaseURL = a.DashboardURL()
 		}
 	}
 	log := h.Logger().With("service", s.Name())

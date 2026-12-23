@@ -110,7 +110,7 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	running := false
 	if st, err := api.NewSocketClient(ws.SocketPath()).Status(ctx); err == nil {
 		running = true
-		add("ok", fmt.Sprintf("daemon %s running (pid %d), dashboard http://%s", st.Version, st.PID, st.HTTPAddr), "")
+		add("ok", fmt.Sprintf("daemon %s running (pid %d), dashboard %s", st.Version, st.PID, dashboardAt(st.DashboardURL, st.HTTPAddr)), "")
 	} else if errors.Is(err, api.ErrNotRunning) {
 		add("fail", "daemon is not running", setupFix)
 	} else {
