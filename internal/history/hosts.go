@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math"
 	"net/url"
+	"slices"
 	"time"
 )
 
@@ -20,11 +21,16 @@ const (
 
 // HostCheck is one host's result in a round of checks.
 type HostCheck struct {
-	Host      string
+	Host string
+	// Addr is what was checked; hosts may share one.
+	Addr      string
 	State     string
 	LatencyMS int64
 	// Reason is why it is down, in ferrybox's words.
 	Reason string
+	// Silent: it is down and nothing answered in the whole round, so it
+	// may as well be this machine's network (Service.judge).
+	Silent bool
 }
 
 // HostRecorder takes the results of a round; *Service is one. HostChecks
@@ -38,7 +44,8 @@ type HostRecorder interface {
 const hostGap = 20 * time.Minute
 
 // hostState is the last known state of a host. since is when it went down,
-// zero when that is not known.
+// zero when that is not known; last is zero until its first check since the
+// start.
 type hostState struct {
 	known string
 	since time.Time
@@ -53,6 +60,10 @@ func (s *Service) HostChecks(at time.Time, checks []HostCheck) {
 		return
 	}
 	s.add(ChangeHosts, func(ctx context.Context, tx *sql.Tx) error {
+		checks := slices.Clone(checks)
+		if err := s.judge(ctx, tx, checks); err != nil {
+			return err
+		}
 		for _, c := range checks {
 			if err := s.hostCheck(ctx, tx, at, c); err != nil {
 				return err
@@ -62,19 +73,56 @@ func (s *Service) HostChecks(at time.Time, checks []HostCheck) {
 	})
 }
 
+// judge decides what a round in which nothing answered says. Two or more
+// addresses that answered in their last known check and went silent together
+// are this machine's network: the round is "not known". An address that was
+// down already proves nothing, so one that never answers hides no outage.
+//
+// The last known check is read back after a restart, but the network may
+// have changed since: the first silent round of a host is "not known" too,
+// and the next one is judged as above.
+func (s *Service) judge(ctx context.Context, tx *sql.Tx, checks []HostCheck) error {
+	went := map[string]bool{}
+	for _, c := range checks {
+		h, err := s.hostState(ctx, tx, c.Host)
+		if err != nil {
+			return err
+		}
+		if c.Silent && (h.known == HostUp || h.known == HostSlow) {
+			went[c.Addr] = true
+		}
+	}
+	for i := range checks {
+		c := &checks[i]
+		if c.Silent && (len(went) > 1 || s.hosts[c.Host].last.IsZero()) {
+			c.State, c.Reason = HostUnknown, ""
+		}
+	}
+	return nil
+}
+
+// hostState is what is remembered of a host, read back at first.
+func (s *Service) hostState(ctx context.Context, tx *sql.Tx, host string) (*hostState, error) {
+	if h := s.hosts[host]; h != nil {
+		return h, nil
+	}
+	h := &hostState{}
+	err := tx.QueryRowContext(ctx, `SELECT state FROM history_host_checks WHERE host = ? AND state != 'unknown' ORDER BY at DESC LIMIT 1`,
+		host).Scan(&h.known)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	s.hosts[host] = h
+	return h, nil
+}
+
 func (s *Service) hostCheck(ctx context.Context, tx *sql.Tx, at time.Time, c HostCheck) error {
 	if c.State != HostUp && c.State != HostSlow {
 		c.LatencyMS = 0
 	}
-	h := s.hosts[c.Host]
-	if h == nil {
-		h = &hostState{}
-		err := tx.QueryRowContext(ctx, `SELECT state FROM history_host_checks WHERE host = ? AND state != 'unknown' ORDER BY at DESC LIMIT 1`,
-			c.Host).Scan(&h.known)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		s.hosts[c.Host] = h
+	h, err := s.hostState(ctx, tx, c.Host)
+	if err != nil {
+		return err
 	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO history_host_checks (host, at, state, latency_ms) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`,
 		c.Host, at.UnixMilli(), c.State, c.LatencyMS)
@@ -120,6 +168,7 @@ func (s *Service) hostCheck(ctx context.Context, tx *sql.Tx, at time.Time, c Hos
 		}
 		h.since = time.Time{}
 	}
+	s.lined = true
 	return insertEvent(ctx, tx, e)
 }
 

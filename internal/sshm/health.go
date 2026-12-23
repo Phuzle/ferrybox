@@ -310,9 +310,10 @@ func (hc *HealthChecker) offline() bool {
 }
 
 // record hands the round that began then to History. No answer says nothing
-// about a host when the machine was offline or slept during the round, or
-// when nothing at all answered, at two addresses or more: then it is most
-// likely this machine's network.
+// about a host when the machine was offline or slept during the round. When
+// nothing at all answered, jump hosts included, it may be this machine's
+// network: History decides (HostCheck.Silent), as it knows which hosts
+// answered before, also before a restart.
 func (hc *HealthChecker) record(plan map[string]target, began time.Time, offline bool) {
 	if hc.History == nil {
 		return
@@ -321,16 +322,10 @@ func (hc *HealthChecker) record(plan map[string]target, began time.Time, offline
 	// The monotonic clock stands still while the machine sleeps.
 	asleep := now.Round(0).Sub(began.Round(0))-now.Sub(began) > 2*time.Second
 	hc.mu.Lock()
-	silent := map[string]bool{}
+	silent := true
 	for _, t := range plan {
-		if h, ok := hc.results[t.addr]; ok {
-			silent[t.addr] = h.silent
-		}
-	}
-	unknown := offline || asleep || len(silent) > 1
-	if !offline && !asleep {
-		for _, s := range silent {
-			unknown = unknown && s
+		if h, ok := hc.results[t.addr]; ok && !h.silent {
+			silent = false
 		}
 	}
 	var checks []history.HostCheck
@@ -339,9 +334,9 @@ func (hc *HealthChecker) record(plan map[string]target, began time.Time, offline
 		if t.addr == "" || t.via != "" || !ok {
 			continue
 		}
-		c := history.HostCheck{Host: name, State: string(h.State), LatencyMS: h.LatencyMS, Reason: h.Error}
-		if h.State == Down && (asleep || h.silent && unknown) {
-			c.State, c.Reason = history.HostUnknown, ""
+		c := history.HostCheck{Host: name, Addr: t.addr, State: string(h.State), LatencyMS: h.LatencyMS, Reason: h.Error, Silent: silent}
+		if h.State == Down && (asleep || h.silent && offline) {
+			c.State, c.Reason, c.Silent = history.HostUnknown, "", false
 		}
 		checks = append(checks, c)
 	}

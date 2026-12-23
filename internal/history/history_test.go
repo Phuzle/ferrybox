@@ -147,7 +147,7 @@ func texts(tl Timeline) string {
 func TestTimelineFoldsRepeats(t *testing.T) {
 	c := newClock()
 	s, _ := start(t, openDB(t), c)
-	if tl := lines(t, s, Filter{}); len(tl.Events) != 0 || tl.Since != nil || tl.Next != "" {
+	if tl := lines(t, s, Filter{}); len(tl.Events) != 0 || tl.Since == nil || !tl.Since.Equal(c.now()) || tl.Next != "" {
 		t.Fatalf("first day: %+v", tl)
 	}
 	first := c.now()
@@ -352,6 +352,121 @@ func TestHostLines(t *testing.T) {
 	}
 }
 
+// A round in which nothing answered.
+func TestSilentRounds(t *testing.T) {
+	c := newClock()
+	d := openDB(t)
+	s, stop := start(t, d, c)
+	// round checks hosts "a" to "d", each at its own address, "a2" at a's.
+	round := func(states string) {
+		silent := !strings.ContainsAny(states, "ur")
+		var checks []HostCheck
+		for i, st := range states {
+			name := string(rune('a' + i))
+			state := HostDown
+			if st == 'u' {
+				state = HostUp
+			}
+			checks = append(checks, HostCheck{Host: name, Addr: name, State: state, Silent: silent})
+			if i == 0 {
+				checks = append(checks, HostCheck{Host: "a2", Addr: "a", State: state, Silent: silent})
+			}
+		}
+		s.HostChecks(c.now(), checks)
+		c.add(5 * time.Minute)
+	}
+	states := func(want string) {
+		t.Helper()
+		settled(t, s)
+		rows, err := d.Query(`SELECT state FROM history_host_checks WHERE at = (SELECT MAX(at) FROM history_host_checks) AND host != 'a2' ORDER BY host`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var got []string
+		for rows.Next() {
+			var st string
+			if err := rows.Scan(&st); err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, st)
+		}
+		if g := strings.Join(got, " "); g != want {
+			t.Errorf("%q, want %q", g, want)
+		}
+	}
+	round("ud") // b never answers; nothing it does hides a's outage
+	states("up down")
+	round("dd") // a and a2 are one address
+	states("down down")
+	round("uu")
+	round("dd") // two that answered went silent together: this machine's network
+	states("unknown unknown")
+	round("dd") // and it stays so, however long
+	states("unknown unknown")
+	round("rd") // a refusal is an answer: the network is there, both are down
+	states("down down")
+
+	round("uu")
+	stop()
+	s, stop = start(t, d, c) // the last known check is read back
+	round("dd")
+	states("unknown unknown")
+	round("dd")
+	states("unknown unknown")
+	round("ud")
+	states("up down")
+	stop()
+	s, _ = start(t, d, c)
+	round("dd") // one of them answered before the restart: wait one round
+	states("unknown unknown")
+	round("dd")
+	states("down down")
+	round("ddd") // a new host that says nothing: the same
+	states("down down unknown")
+	round("ddd")
+	states("down down down")
+}
+
+func TestHostLinesTellTheTimeline(t *testing.T) {
+	ch := &changes{seen: map[string]int{}}
+	s := &Service{Changes: ch, manual: true}
+	run(t, s, openDB(t))
+	at := time.Now()
+	for i, state := range []string{HostUp, HostUp, HostDown, HostDown, HostUp} {
+		s.HostChecks(at.Add(time.Duration(i)*time.Minute), []HostCheck{{Host: "web", State: state}})
+		settled(t, s)
+		time.Sleep(20 * time.Millisecond) // it is told right after the write
+		ch.mu.Lock()
+		if want := []int{0, 0, 1, 1, 2}[i]; ch.seen[ChangeTimeline] != want || ch.seen[ChangeHosts] != i+1 {
+			t.Errorf("after %d rounds: %v", i+1, ch.seen)
+		}
+		ch.mu.Unlock()
+	}
+}
+
+// Since is when the history began, whatever its lines say.
+func TestTimelineSince(t *testing.T) {
+	c := newClock()
+	began := c.now()
+	d := openDB(t)
+	s, stop := start(t, d, c)
+	s.Record(Event{At: began.Add(-80 * 24 * time.Hour), Kind: Change, Object: "x", Result: Info, Text: "imported", Ref: "r"})
+	c.add(24 * time.Hour)
+	stop()
+	s, _ = start(t, d, c)
+	if tl := lines(t, s, Filter{}); !tl.Since.Equal(began) {
+		t.Errorf("since %v", tl.Since)
+	}
+	if tl := lines(t, s, Filter{Problems: true}); !tl.Since.Equal(began) {
+		t.Errorf("filtered: since %v", tl.Since)
+	}
+	c.add(200 * 24 * time.Hour) // no line is older than what is kept
+	if tl := lines(t, s, Filter{}); !tl.Since.Equal(c.now().Add(-keepEvents)) {
+		t.Errorf("much later: since %v", tl.Since)
+	}
+}
+
 func tunnels(t *testing.T, s *Service) TunnelsHistory {
 	t.Helper()
 	settled(t, s)
@@ -484,6 +599,16 @@ func TestStorage(t *testing.T) {
 	}
 	if got := st.Apps[0].Change30; got == nil || *got != 70e9 {
 		t.Fatalf("change in 30 days: %v", got)
+	}
+	// Steady, but not with a big new app that nothing is known of yet.
+	old := sizes
+	sizes = append(old[:2:2], AppSize{"tiny", 1e6})
+	if f := storage(t, s, 90).Forecast; f.State != ForecastSteady {
+		t.Fatalf("a small new app: %+v", f)
+	}
+	sizes = append(old[:2:2], AppSize{"new", 30e9})
+	if f := storage(t, s, 90).Forecast; f.State != ForecastUnknown || f.PerDay != nil {
+		t.Fatalf("a big new app: %+v", f)
 	}
 	// A new app is left out until it has its own week, and a removed one is
 	// not in the list.
@@ -633,7 +758,7 @@ func TestRoutes(t *testing.T) {
 			t.Errorf("no %s in %s", part, body)
 		}
 	}
-	if _, body := get("/v1/timeline"); strings.Join(strings.Fields(body), "") != `{"events":[],"next":"","since":null}` {
+	if _, body := get("/v1/timeline"); strings.Join(strings.Fields(body), "") != `{"events":[],"next":"","since":"2026-12-23T12:00:00Z"}` {
 		t.Error(body)
 	}
 	stop()
@@ -648,5 +773,33 @@ func TestWords(t *testing.T) {
 		if got := words(d); got != want {
 			t.Errorf("%v: %q", d, got)
 		}
+	}
+}
+
+// A database that has some history from before its start was stored.
+func TestStartIsReadFromOldHistory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "meta.db")
+	r := db.NewRegistry()
+	r.Register(Domain, migrations[0])
+	old, err := db.OpenFile(context.Background(), path, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newClock()
+	began := c.now().Add(-48 * time.Hour)
+	if _, err := old.Exec(`INSERT INTO history_running (started, seen) VALUES (?, ?)`, began.UnixMilli(), began.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	r = db.NewRegistry()
+	RegisterMigrations(r)
+	d, err := db.OpenFile(context.Background(), path, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	s, _ := start(t, d, c)
+	if tl := lines(t, s, Filter{}); !tl.Since.Equal(began) {
+		t.Errorf("since %v", tl.Since)
 	}
 }

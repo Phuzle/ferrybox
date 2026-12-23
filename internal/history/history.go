@@ -97,6 +97,12 @@ var migrations = []db.Migration{
 			bytes INTEGER NOT NULL,
 			PRIMARY KEY (day, app)
 		) STRICT, WITHOUT ROWID`},
+	{Version: 2, Name: "remember when the history began", SQL: `
+		CREATE TABLE history_start (
+			id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+			at INTEGER NOT NULL
+		) STRICT;
+		INSERT INTO history_start (id, at) SELECT 1, MIN(started) FROM history_running HAVING COUNT(*) > 0`},
 }
 
 func init() { db.Register(Domain, migrations...) }
@@ -173,6 +179,7 @@ type Service struct {
 	// writeMu is held for a batch or a tick; it guards the rest.
 	writeMu  sync.Mutex
 	hosts    map[string]*hostState
+	lined    bool  // the batch being written put a host's line in the timeline
 	started  int64 // the running period, 0 before the first tick
 	seen     time.Time
 	trimmed  time.Time
@@ -318,12 +325,16 @@ func (s *Service) write(ctx context.Context, batch []op) {
 	}
 	changed := map[string]bool{}
 	err := s.tx(ctx, conn, func(tx *sql.Tx) error {
+		s.lined = false
 		for _, o := range batch {
 			if err := o.do(ctx, tx); err != nil {
 				log.Warn("history: a line is not kept", "what", o.change, "err", err)
 				continue
 			}
 			changed[o.change] = true
+		}
+		if s.lined {
+			changed[ChangeTimeline] = true
 		}
 		return nil
 	})
@@ -398,6 +409,9 @@ func (s *Service) alive(ctx context.Context) {
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO history_running (started, seen) VALUES (?, ?)
 			ON CONFLICT (started) DO UPDATE SET seen = excluded.seen`, start, now.UnixMilli()); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO history_start (id, at) VALUES (1, ?) ON CONFLICT DO NOTHING`, now.UnixMilli()); err != nil {
 			return err
 		}
 		s.started, s.seen = start, now
