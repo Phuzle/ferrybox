@@ -198,6 +198,9 @@ func (p *Puller) Start(ctx context.Context, h daemon.Host) (func(context.Context
 	}, nil
 }
 
+// DiskFree is how much of dir's disk this user can still use.
+func DiskFree(dir string) (int64, error) { return diskFree(dir) }
+
 func (p *Puller) store() (*pullStore, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()

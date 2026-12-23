@@ -16,6 +16,10 @@ type Options struct {
 	// KeepSetID keeps setuid and setgid bits; by default they are dropped
 	// (section 13). Sticky and permission bits are always kept.
 	KeepSetID bool
+	// Plain restores the contents only, for a copy that is looked at and
+	// deleted: symlinks are not made (they are counted), files are 0600 and
+	// folders 0700 whatever their entries say.
+	Plain bool
 	// Now is the time for entries without an mtime; zero means time.Now.
 	Now time.Time
 }
@@ -101,6 +105,11 @@ func (s *Snapshot) ToDir(ctx context.Context, dir string, opt Options) (*Result,
 			links = append(links, e)
 		}
 	}
+	if opt.Plain {
+		w.res.Symlinks = len(links)
+		w.flushSkips()
+		return w.res, nil
+	}
 	for _, e := range links {
 		if !w.parents(e.Path) {
 			continue
@@ -156,7 +165,7 @@ type dirWriter struct {
 }
 
 func (w *dirWriter) problem(p string, err error) {
-	w.res.Problems = append(w.res.Problems, Problem{Path: p, Reason: reason(err)})
+	w.res.Problems = append(w.res.Problems, Problem{Path: p, Reason: reason(err), Err: err})
 }
 
 // reason says why an entry could not be created, in a user's words.
@@ -249,6 +258,11 @@ func (w *dirWriter) file(ctx context.Context, e protocol.Entry, now time.Time) e
 	}
 	if err := f.Close(); err != nil {
 		return fail(err)
+	}
+	if w.opt.Plain {
+		w.res.Files++
+		w.res.Bytes += *e.Size
+		return nil
 	}
 	m, dropped := w.opt.mode(e, 0o644)
 	if dropped {

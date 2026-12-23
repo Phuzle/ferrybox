@@ -84,13 +84,25 @@ func (s *Service) countPushes(h http.Handler) http.Handler {
 	})
 }
 
+// uploading is Uploading; mu is held.
+func (s *Service) uploading() bool {
+	return s.pushes > 0 || (!s.lastPush.IsZero() && time.Since(s.lastPush) < pushQuiet)
+}
+
+// Uploading says a backup is being pushed.
+func (s *Service) Uploading() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.uploading()
+}
+
 // Busy says a backup is being pushed or downloaded (selfupdate.Busy);
 // restores and verifies are in Activity.
 func (s *Service) Busy() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []string
-	if s.pushes > 0 || (!s.lastPush.IsZero() && time.Since(s.lastPush) < pushQuiet) {
+	if s.uploading() {
 		out = append(out, "a backup upload")
 	}
 	if len(s.downloads) > 0 {

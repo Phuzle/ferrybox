@@ -267,6 +267,8 @@ ferrybox sync jobs add shop-db/data -postgres main=shop
 ferrybox sync run shop/data
 ferrybox sync schedule set shop/data -daily 03:00    # or -every 6h, -weekly sun@03:00; missed while asleep: runs once after
 ferrybox sync schedule ls                            # next runs, and jobs without a good backup for too long
+ferrybox sync test shop/data                         # restore it to a private folder, open its SQLite databases, delete it
+ferrybox sync tests schedule shop each               # test every new backup; or week, month, off
 ```
 
 Every command explains itself with `-h`. `ferrybox doctor` checks your machine and says what's wrong.

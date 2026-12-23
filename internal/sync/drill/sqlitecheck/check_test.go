@@ -166,8 +166,8 @@ func TestUnknownToThisSQLite(t *testing.T) {
 			t.Errorf("%s: %+v", c.index, r)
 		}
 	}
-	p := made(t, `CREATE TABLE v (x)`, `CREATE TABLE a (x)`, `PRAGMA writable_schema = ON`,
-		`UPDATE sqlite_schema SET rootpage = 0, sql = 'CREATE VIRTUAL TABLE v USING vec0(x)' WHERE name = 'v'`)
+	p := made(t, `CREATE TABLE a (x)`, `PRAGMA writable_schema = ON`,
+		`INSERT INTO sqlite_schema VALUES ('table', 'v', 'v', 0, 'CREATE VIRTUAL TABLE v USING vec0(x)')`)
 	if r := run(t, p); r.Status != OK || rowsOf(r) != "a=0 v=virtual" {
 		t.Errorf("an unknown virtual table: %+v", r)
 	}

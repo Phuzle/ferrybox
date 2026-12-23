@@ -93,6 +93,10 @@ const kindText: Record<
     title: "Backup works again",
     description: "A failing or late job has a new backup.",
   },
+  "sync.test.failed": {
+    title: "Test restore failed",
+    description: "A test restore found that a backup does not work, or that something in it looks odd.",
+  },
   "ferrybox.update": {
     title: "ferrybox updated",
     description: "A new version is installed, ferrybox restarts into it, or the upgrade failed.",

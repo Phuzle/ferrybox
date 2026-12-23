@@ -117,6 +117,7 @@ var compSubs = map[string][]command{
 	"sync jobs":        syncJobsCommands,
 	"sync runs":        syncRunsCommands,
 	"sync schedule":    syncScheduleCommands,
+	"sync tests":       syncTestsCommands,
 	"aws db": {
 		{"ls", "list a profile's RDS and Aurora databases", nil},
 		{"tunnels", "list a database's tunnels", nil},
@@ -166,6 +167,8 @@ var compArgs = map[string][]string{
 	"snapshots ls":      {"tenants"},
 	"sync apps rm":      {"tenants"},
 	"sync check":        {"tenants"},
+	"sync test":         {"tenants"},
+	"sync tests ls":     {"tenants"},
 	"aws profiles show": {"profiles"},
 	"aws login":         {"sessions"},
 	"aws accounts":      {"sessions"},
@@ -183,6 +186,8 @@ var compArgs = map[string][]string{
 	"aws db url":        {"profiles"},
 	"aws eks ls":        {"profiles"},
 	"aws eks add":       {"profiles"},
+
+	"sync tests schedule": {"tenants", "=off,each,week,month"},
 }
 
 // compFlagKinds are the kinds of flag values, by flag name; compFlagPaths

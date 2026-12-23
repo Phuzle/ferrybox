@@ -87,7 +87,7 @@ func Page(e Event) string {
 		return "/aws/sessions"
 	case KeyInstalled, KeyInstallFailed:
 		return "/keys"
-	case SyncBackupFailed, SyncBackupLate, SyncBackupRecovered:
+	case SyncBackupFailed, SyncBackupLate, SyncBackupRecovered, SyncTestFailed:
 		return "/sync/apps"
 	case Update:
 		return "/settings/updates"

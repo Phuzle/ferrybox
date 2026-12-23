@@ -49,6 +49,8 @@
     { "kind": "sync.backup.late", "link": "/sync/apps/acme", "want": "/sync/apps/acme" },
     { "kind": "sync.backup.failed", "link": "", "want": "/sync/apps" },
     { "kind": "sync.backup.recovered", "link": "", "want": "/sync/apps" },
+    { "kind": "sync.test.failed", "link": "", "want": "/sync/apps" },
+    { "kind": "sync.test.failed", "link": "/sync/apps/photos", "want": "/sync/apps/photos" },
     { "kind": "something.new", "link": "/sync/connections/vps", "want": "/sync/connections/vps" },
     { "kind": "something.new", "link": "/sync/runs/12", "want": "/sync/runs/12" },
     { "kind": "something.new", "link": "/sync/runs?app=acme&job=nightly", "want": "/sync/runs?app=acme&job=nightly" },
