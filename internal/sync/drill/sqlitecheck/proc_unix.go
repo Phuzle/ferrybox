@@ -3,12 +3,8 @@
 package sqlitecheck
 
 import (
-	"context"
-	"errors"
 	"os"
 	"os/exec"
-	"strconv"
-	"strings"
 	"syscall"
 )
 
@@ -32,7 +28,8 @@ func limitSelf(req request) error {
 		syscall.RLIMIT_NOFILE: 32,
 	}
 	if dataLimit { // macOS does not keep it
-		limits[syscall.RLIMIT_DATA] = uint64(req.Memory) * 2
+		// Room for what Go reserves; the watch is the closer limit.
+		limits[syscall.RLIMIT_DATA] = max(uint64(req.Memory)*2, 256<<20)
 	}
 	for what, n := range limits {
 		if err := syscall.Setrlimit(what, &syscall.Rlimit{Cur: n, Max: n}); err != nil {
@@ -41,17 +38,4 @@ func limitSelf(req request) error {
 	}
 	// Whatever else the machine does goes first.
 	return syscall.Setpriority(syscall.PRIO_PROCESS, 0, 10)
-}
-
-// memoryOf is what another process has in memory.
-func memoryOf(ctx context.Context, pid int) (int64, error) {
-	b, err := exec.CommandContext(ctx, "/bin/ps", "-o", "rss=", "-p", strconv.Itoa(pid)).Output()
-	if err != nil {
-		return 0, err
-	}
-	kb, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
-	if err != nil {
-		return 0, errors.New("ps did not say")
-	}
-	return kb << 10, nil
 }

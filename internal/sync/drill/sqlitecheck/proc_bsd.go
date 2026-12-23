@@ -3,7 +3,12 @@
 package sqlitecheck
 
 import (
+	"context"
+	"errors"
+	"os/exec"
 	"runtime"
+	"strconv"
+	"strings"
 	"syscall"
 )
 
@@ -19,4 +24,17 @@ func memoryUsed() (int64, error) {
 		return int64(ru.Maxrss), nil
 	}
 	return int64(ru.Maxrss) << 10, nil
+}
+
+// memoryOf is what another process has in memory.
+func memoryOf(ctx context.Context, pid int) (int64, error) {
+	b, err := exec.CommandContext(ctx, "/bin/ps", "-o", "rss=", "-p", strconv.Itoa(pid)).Output()
+	if err != nil {
+		return 0, err
+	}
+	kb, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
+	if err != nil {
+		return 0, errors.New("ps did not say")
+	}
+	return kb << 10, nil
 }
