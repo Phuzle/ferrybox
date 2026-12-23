@@ -1,4 +1,4 @@
-// What both directions show, read once: the daemon's own routes through
+// What every look shows, read once: the daemon's own routes through
 // today's query cache, and the questions a screen asks of them ("what needs
 // me", "what comes next"). No screen in here talks to the API by itself.
 
@@ -211,7 +211,7 @@ export function backupJobs(w: World): BackupJob[] {
       app, job, host, schedule, runs: mine, lastGood, running,
       next: rest ? undefined : ms(schedule?.next),
       tone: running ? "ok" : rest ? "idle" : failed ? "bad" : schedule?.late ? "warn" : lastGood ? "ok" : "idle",
-      words: running ? "Backing up now" : rest ? (schedule?.state === "disabled" ? "Off" : "Paused") : failed ? "Failing" : schedule?.late ? "Late" : ago ? "Up to date" : "No backup yet",
+      words: running ? "Running" : rest ? (schedule?.state === "disabled" ? "Off" : "Paused") : failed ? "Failing" : schedule?.late ? "Late" : ago ? "Up to date" : "No backup yet",
     })
   }
   for (const a of pulls) for (const j of a.jobs) add(a.tenant, j.job, a.host)
@@ -244,6 +244,11 @@ export type Need = {
   tone: "bad" | "warn"
   title: string
   why: string
+  /** The same in as few words as a row or a card has room for. */
+  name: string
+  kind: "server" | "aws" | "backup" | "key"
+  state: string
+  line: string
   /** Since when, for "how long already". */
   since?: number
   /** The screen that has all of it. */
@@ -260,12 +265,12 @@ export function needs(w: World): Need[] {
   const tunnels = tunnelList(w).filter((f) => f.enabled)
   const down = new Set(servers(w).filter((h) => h.health.state === "down").map((h) => h.name))
   for (const p of w.prompts.data?.prompts ?? [])
-    out.push({ id: `prompt-${p.id}`, tone: "bad", title: `${p.host} asks for a password`, why: `${sentence(p.job)} waits for your answer.`, to: to.keys, also: [], act: { kind: "answer" } })
+    out.push({ id: `prompt-${p.id}`, tone: "bad", title: `${p.host} asks for a password`, why: `${sentence(p.job)} waits for your answer.`, name: p.host, kind: "key", state: "Asks", line: "Password needed", to: to.keys, also: [], act: { kind: "answer" } })
   for (const h of servers(w)) {
     if (!down.has(h.name)) continue
     const t = tunnels.filter((f) => !f.via && f.host === h.name).map((f) => `tunnel on port ${f.bindPort}`)
     const b = jobs.filter((j) => j.host === h.name && j.tone !== "idle").map((j) => `backup of ${jobID(j)}`)
-    out.push({ id: `down-${h.name}`, tone: "bad", title: `${h.name} is down`, why: reason(h.health.error) ?? "It does not answer.", since: ms(lastSpan(w.history.data?.hosts[h.name]?.spans)?.from), to: to.server(h.name), also: [...b, ...t], act: { kind: "check", host: h.name } })
+    out.push({ id: `down-${h.name}`, tone: "bad", title: `${h.name} is down`, why: reason(h.health.error) ?? "It does not answer.", name: h.name, kind: "server", state: "Down", line: stops(/refused/i.test(h.health.error ?? "") ? "Refused" : "No answer", b.length, t.length), since: ms(lastSpan(w.history.data?.hosts[h.name]?.spans)?.from), to: to.server(h.name), also: [...b, ...t], act: { kind: "check", host: h.name } })
   }
   for (const s of signIns(w)) {
     if (s.tone !== "bad" && s.tone !== "warn") continue
@@ -275,6 +280,10 @@ export function needs(w: World): Need[] {
       tone: s.tone,
       title: s.tone === "bad" ? `AWS sign-in ${s.session.name} has ended` : `AWS sign-in ${s.session.name} ends in ${countdown(((s.ends ?? w.now) - w.now) / 1000)}`,
       why: `${s.tone === "bad" ? "It covered" : "It covers"} ${list(s.profiles.map((p) => p.profile))}.`,
+      name: s.session.name,
+      kind: "aws",
+      state: s.tone === "bad" ? "Signed out" : "Ends soon",
+      line: stops(s.tone === "bad" ? "AWS sign-in ended" : `${countdown(((s.ends ?? w.now) - w.now) / 1000)} left`, 0, t.length),
       since: s.tone === "bad" ? s.ends : undefined,
       to: to.signIn(s.session.name),
       also: t.map((f) => `tunnel on port ${f.bindPort}`),
@@ -290,6 +299,10 @@ export function needs(w: World): Need[] {
       tone: j.tone,
       title: j.tone === "bad" ? `Backup of ${jobID(j)} fails` : `Backup of ${jobID(j)} is late`,
       why: j.host === undefined ? `${last} The app sends it itself, so look there.` : last,
+      name: jobID(j),
+      kind: "backup",
+      state: j.tone === "bad" ? "Failing" : "Late",
+      line: j.lastGood ? `Last good ${timeAgo(new Date(j.lastGood).toISOString(), w.now)}` : "No good one yet",
       since: ms(j.schedule?.failingSince ?? j.schedule?.lateSince),
       to: to.backup(j.app),
       also: [],
@@ -297,6 +310,12 @@ export function needs(w: World): Need[] {
     })
   }
   return [...out.filter((n) => n.tone === "bad"), ...out.filter((n) => n.tone === "warn")]
+}
+
+/** stops adds what else stands still: "Connection refused, stops 1 backup". */
+function stops(what: string, backups: number, tunnels: number): string {
+  const n = [backups && plural(backups, "backup"), tunnels && plural(tunnels, "tunnel")].filter(Boolean)
+  return n.length ? `${what}, stops ${n.join(", ")}` : what
 }
 
 /** reason keeps the end of a Go error, which says what happened. */

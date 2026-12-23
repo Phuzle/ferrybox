@@ -59,6 +59,8 @@ function series(now: number, n: number, from: number, to: number, wave: number):
 
 export type Storage = { free: number; floor: number; disk: number; total: Point[]; apps: AppStorage[] }
 
+// The sizes at the end are what the mock API says of the same apps (a test
+// holds them together), so that every page has the same total.
 export function exampleStorage(now: number): Storage {
   const app = (name: string, from: number, to: number, wave: number, keepDays: number): AppStorage => {
     const points = series(now, 90, from, to, wave)
@@ -74,11 +76,13 @@ export function exampleStorage(now: number): Storage {
     }
   }
   const apps = [
-    app("photos", 171 * GB, 186.2 * GB, 0.3 * GB, 30),
-    app("shop", 21 * GB, 38.4 * GB, 0.25 * GB, 30),
-    app("mailbox", 7.1 * GB, 7.9 * GB, 0.06 * GB, 30),
-    app("wiki", 3.2 * GB, 3.4 * GB, 0.03 * GB, 30),
-    app("notes", 0.9 * GB, 0.92 * GB, 0.01 * GB, 30),
+    app("photos", 222.4 * GB, 239_590 * MB, 0.3 * GB, 30),
+    app("shop", 7.1 * GB, 11_481.6 * MB, 0.06 * GB, 30),
+    app("mailbox", 3.3 * GB, 4_238 * MB, 0.02 * GB, 30),
+    app("wiki", 0.61 * GB, 702 * MB, 0.004 * GB, 30),
+    app("notes", 0.271 * GB, 278.2 * MB, 0.001 * GB, 30),
+    app("old-blog", 158.6 * MB, 158.6 * MB, 0, 30),
+    app("shop-staging", 117 * MB, 124.02 * MB, 0.5 * MB, 30),
   ]
   const total = apps[0].points.map((p, i) => ({ at: p.at, bytes: apps.reduce((n, a) => n + a.points[i].bytes, 0) }))
   return { free: 52 * GB, floor: 5 * GB, disk: 494 * GB, total, apps }

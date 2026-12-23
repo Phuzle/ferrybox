@@ -1,5 +1,5 @@
 // Proposed features (T-94): the registry. One entry here is one page, in
-// both directions. See README.md in this folder.
+// every look. See README.md in this folder.
 
 import { ClipboardCheckIcon, HardDriveIcon, HistoryIcon, ListTreeIcon, ShieldCheckIcon } from "lucide-react"
 

@@ -1,4 +1,4 @@
-// The search box (Cmd-K), the same in both directions: every server,
+// The search box (Cmd-K), the same in every look: every server,
 // tunnel, sign-in, backup and key by name, the screens, and the actions.
 
 import * as React from "react"
@@ -39,7 +39,7 @@ function Results({ onClose }: { onClose: () => void }) {
   const item = (group: string, icon: LucideIcon, label: string, run: () => void, more: Partial<Found> = {}): Found => ({ id: `${group}:${label}`, group, icon, label, run, ...more })
   const items: Found[] = [
     ...servers(w).map((h) => item("Servers", ServerIcon, h.name, () => go(to.server(h.name)), { tone: hostTone(h), words: hostWords(h, w), keywords: [h.hostname, h.user, h.group ?? ""] })),
-    ...signIns(w).map((s) => item("AWS", CloudIcon, s.session.name, () => go(to.signIn(s.session.name)), { tone: s.tone, words: s.words, keywords: ["sign in", ...s.profiles.map((p) => p.profile)] })),
+    ...signIns(w).map((s) => item("AWS", CloudIcon, s.session.name, () => go(to.aws), { tone: s.tone, words: s.words, keywords: ["sign in", ...s.profiles.map((p) => p.profile)] })),
     ...backupApps(w).map((a) => item("Backups", ArchiveIcon, a.name, () => go(to.backup(a.name)), { tone: a.tone, words: a.words, keywords: ["backup", "restore"] })),
     ...tunnelList(w).map((f) => item("Tunnels", CableIcon, `${f.bindPort} to ${tunnelTarget(f).name}`, () => go(to.tunnels), { id: `tunnel:${f.id}`, tone: tunnelTone(f), words: tunnelWords(f, w.now), keywords: ["port"] })),
     ...(w.keys.data?.keys ?? []).map((k) => item("Keys", KeyRoundIcon, k.name, () => go(to.keys))),

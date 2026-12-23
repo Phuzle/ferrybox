@@ -26,7 +26,7 @@ function Meter({ part, className }: { part: number; className?: string }) {
 }
 
 export function Storage() {
-  const { id, Section, Row, Facts } = useParts()
+  const { Section, Row, Facts } = useParts()
   const { now } = useWorld()
   const nothing = useNothing()
   const [picked, setPicked] = React.useState("shop")
@@ -43,7 +43,7 @@ export function Storage() {
 
   return (
     <>
-      <div className={cn("grid gap-8", id === "a" && "lg:grid-cols-2")}>
+      <div className={"grid gap-6 lg:grid-cols-2"}>
         <Section title="This Mac's disk" action={<State tone={tone}>{f.state === "full" ? `Full in ${spanWords(f.days)}` : f.state === "steady" ? "Not growing" : "Not enough data yet"}</State>}>
           <Pad>
             <div role="img" aria-label={`Backups ${formatBytes(used)}, everything else ${formatBytes(other)}, free ${formatBytes(s.free)}`} className="flex h-7 gap-0.5 overflow-hidden rounded-[3px]">

@@ -1,5 +1,4 @@
-// The small parts both directions are drawn with. A direction's own look
-// (its page, section and row) is in its parts.tsx; see parts.ts.
+// Small parts that every look uses.
 
 import * as React from "react"
 import { cn } from "cn"

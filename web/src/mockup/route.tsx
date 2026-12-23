@@ -1,6 +1,5 @@
-// The mockup's addresses: /a/servers/web-prod and /b/servers/web-prod are
-// the same screen in the two directions, so the switcher keeps you where
-// you are. ?fixture= (which example data) and ?theme= stay in the address
+// The mockup's addresses: /ledger/servers/web-prod and /night/servers/web-prod
+// are the same screen in two looks, so the switcher keeps you where you are. ?fixture= (which example data) and ?theme= stay in the address
 // through every click, so any screen can be sent as a link.
 //
 // Today's dialogs and toasts are reused, and they open today's paths
@@ -11,16 +10,17 @@ import * as React from "react"
 import { matchPath } from "@/lib/paths"
 import { navigate, plainClick, usePath, useSearch } from "@/lib/router"
 
-export type DirectionID = "a" | "b"
-export const isDirection = (s: string | undefined): s is DirectionID => s === "a" || s === "b"
+export const lookIDs = ["ledger", "night", "workspace"] as const
+export type LookID = (typeof lookIDs)[number]
+export const isLook = (s: string | undefined): s is LookID => (lookIDs as readonly string[]).includes(s ?? "")
 
-export const directionsPath = "/directions"
-export const kept = ["fixture", "theme"] as const
+export const aboutPath = "/about"
+export const kept = ["fixture", "theme", "bare"] as const
 
-/** split reads "/a/servers/x" as direction a and path "/servers/x". */
-export function split(pathname: string): { direction?: DirectionID; path: string } {
+/** split reads "/ledger/servers/x" as look ledger and path "/servers/x". */
+export function split(pathname: string): { look?: LookID; path: string } {
   const [, first, ...rest] = pathname.split("/")
-  return isDirection(first) ? { direction: first, path: "/" + rest.join("/") } : { path: pathname }
+  return isLook(first) ? { look: first, path: "/" + rest.join("/") } : { path: pathname }
 }
 
 const enc = encodeURIComponent
@@ -35,6 +35,7 @@ export const to = {
   backup: (app: string) => `/backups/${enc(app)}`,
   keys: "/keys",
   settings: "/settings",
+  proposals: "/proposed",
   proposed: (id: string) => `/proposed/${enc(id)}`,
 }
 
@@ -68,8 +69,8 @@ export function translate(path: string, search = ""): string | undefined {
   return undefined
 }
 
-/** address is a direction's screen as a full address, with what is kept. */
-export function address(direction: DirectionID, path: string, search: string, more: Record<string, string | undefined> = {}): string {
+/** address is a look's screen as a full address, with what is kept. */
+export function address(look: LookID, path: string, search: string, more: Record<string, string | undefined> = {}): string {
   const [pathname, own] = path.split("?")
   const q = new URLSearchParams(own)
   const here = new URLSearchParams(search)
@@ -82,27 +83,27 @@ export function address(direction: DirectionID, path: string, search: string, mo
     else q.set(k, v)
   }
   const s = q.toString()
-  return `/${direction}${pathname === "/" ? "" : pathname}${s ? `?${s}` : ""}`
+  return `/${look}${pathname === "/" ? "" : pathname}${s ? `?${s}` : ""}`
 }
 
 export function useRoute() {
   const pathname = usePath()
   const search = useSearch()
-  const { direction, path } = split(pathname)
+  const { look, path } = split(pathname)
   const params = React.useMemo(() => new URLSearchParams(search), [search])
-  return { direction, path, search, params }
+  return { look, path, search, params }
 }
 
-/** useGo opens one of `to`'s paths in the current direction. */
+/** useGo opens one of `to`'s paths in the current look. */
 export function useGo() {
-  const { direction = "a", search } = useRoute()
-  return React.useCallback((path: string, opts?: { replace?: boolean }) => navigate(address(direction, path, search), opts), [direction, search])
+  const { look = "ledger", search } = useRoute()
+  return React.useCallback((path: string, opts?: { replace?: boolean }) => navigate(address(look, path, search), opts), [look, search])
 }
 
-/** Go is a link to one of `to`'s paths in the current direction. */
+/** Go is a link to one of `to`'s paths in the current look. */
 export function Go({ to: path, onClick, ...props }: Omit<React.ComponentProps<"a">, "href"> & { to: string }) {
-  const { direction = "a", search } = useRoute()
-  const href = address(direction, path, search)
+  const { look = "ledger", search } = useRoute()
+  const href = address(look, path, search)
   return (
     <a
       href={href}

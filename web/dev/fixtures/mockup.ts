@@ -5,6 +5,7 @@
 
 import type { HostStatus, Notification } from "../../src/lib/api"
 import type { MockupHistory, Span, SpanState } from "../../src/mockup/history"
+import { exampleStorage } from "../../src/mockup/proposed/model"
 import base, { keyList } from "./default"
 import empty from "./empty"
 import { pullJob, push, run, schedule, snapshot, tagOf, type Leaf, type MockPull, type MockRun, type MockSync } from "./sync-data"
@@ -40,25 +41,51 @@ function spans(now: number, start: number, parts: [SpanState, number?][]): Span[
   })
 }
 
-// wave is a week of answer times, one every 2 hours, that looks measured:
-// the same each time.
-const wave = (ms: number, rough: number, end: number[] = []) =>
-  [...Array.from({ length: 84 - end.length }, (_, i) => Math.round(ms * (1 + rough * (Math.sin(i * 1.7) * 0.5 + Math.sin(i * 0.52) * 0.5)))), ...end]
+// times is answer times that look measured, and are the same each time:
+// they swell in the day, wander, and now and then jump. Nothing is
+// measured while a host is down or not checked.
+function times(now: number, long: number, n: number, ms: number, states: Span[], seed: number, slow = 1840): (number | null)[] {
+  let drift = 0
+  return Array.from({ length: n }, (_, i) => {
+    const at = now - long + ((i + 1) * long) / n
+    const state = states.find((s) => Date.parse(s.from) <= at && (!s.to || Date.parse(s.to) > at))?.state
+    const r = uneven(seed * 131 + i)
+    drift = drift * 0.82 + (r - 0.5) * 0.16
+    if (state === "down" || state === "unknown" || !state) return null
+    const daily = 0.11 * Math.sin((2 * Math.PI * (at / day)) + seed)
+    const jump = uneven(seed * 57 + i * 3) > 0.975 ? 0.55 + r * 0.6 : 0
+    if (state === "slow") return Math.round(slow * (0.86 + 0.14 * r))
+    return Math.max(1, Math.round(ms * (1 + daily + drift + jump)))
+  })
+}
+const measured = (now: number, ms: number, states: Span[], seed: number) => {
+  const h = { spans: states, week: times(now, 7 * day, 168, ms, states, seed), day: times(now, day, 144, ms, states, seed + 40) }
+  return h
+}
+
+// The last value is what the host's row says now.
+const ends = <T extends { week: (number | null)[]; day: (number | null)[] }>(ms: number, h: T): T => ({ ...h, week: [...h.week.slice(0, -1), ms], day: [...h.day.slice(0, -1), ms] })
+
+const stored = (now: number): MockupHistory["storage"] => {
+  const s = exampleStorage(now)
+  return { disk: s.disk, free: s.free, apps: Object.fromEntries(s.apps.map((a) => [a.app, a.points.slice(-30).map((p) => p.bytes)])) }
+}
 
 function history(now: number): MockupHistory {
   const week = 7 * day
   const night = (n: number) => now - lastAt(now, 3) + n * day
   return {
     hosts: {
-      "web-prod": { spans: spans(now, week, [["up", 3 * day + 5 * hour], ["down", 3 * day + 5 * hour - 9 * min], ["up"]]), latency: wave(38, 0.12) },
-      "db-prod": { spans: spans(now, week, [["up", 4 * day], ["slow", 4 * day - 2 * hour], ["up", 2 * hour + 10 * min], ["slow"]]), latency: wave(61, 0.2, [420, 1840]) },
-      mail: { spans: spans(now, week, [["up"]]), latency: wave(44, 0.1) },
+      "web-prod": ends(38, measured(now, 38, spans(now, week, [["up", 3 * day + 5 * hour], ["down", 3 * day + 5 * hour - 9 * min], ["up"]]), 1)),
+      "db-prod": ends(1840, measured(now, 61, spans(now, week, [["up", 4 * day], ["slow", 4 * day - 2 * hour], ["up", 2 * hour + 10 * min], ["slow"]]), 2)),
+      mail: ends(44, measured(now, 44, spans(now, week, [["up"]]), 3)),
       // It restarts at 03:00, which is when its backup runs.
-      staging: { spans: spans(now, week, [["up", night(2) + 10 * min], ["down", night(2) - 20 * min], ["up", night(1) + 10 * min], ["down", night(1) - 20 * min], ["up", night(0) + 10 * min], ["down", night(0) - 20 * min], ["up", 25 * min], ["down"]]), latency: wave(52, 0.25) },
-      homelab: { spans: spans(now, week, [["up", 6 * hour + 40 * min], ["down", 6 * hour], ["up"]]), latency: wave(3, 0.3) },
-      pi: { spans: spans(now, week, [["up", 2 * day], ["unknown"]]), latency: [] },
-      "github.com": { spans: spans(now, week, [["up"]]), latency: wave(112, 0.15) },
+      staging: measured(now, 52, spans(now, week, [["up", night(2) + 10 * min], ["down", night(2) - 20 * min], ["up", night(1) + 10 * min], ["down", night(1) - 20 * min], ["up", night(0) + 10 * min], ["down", night(0) - 20 * min], ["up", 25 * min], ["down"]]), 4),
+      homelab: ends(3, measured(now, 3.4, spans(now, week, [["up", 6 * hour + 40 * min], ["down", 6 * hour], ["up"]]), 5)),
+      pi: measured(now, 9, spans(now, week, [["up", 2 * day], ["unknown"]]), 6),
+      "github.com": ends(112, measured(now, 112, spans(now, week, [["up"]]), 7)),
     },
+    storage: stored(now),
     signIns: {
       work: [
         { from: iso(now - 7 * hour - 20 * min) },
@@ -131,7 +158,7 @@ const ago = (now: number, at: number) => (now - at) / hour
 
 const plansAt = (now: number): Plan[] => [
   {
-    app: "shop", job: "database", newest: 3, every: 6, count: 100, size: 412, grow: 1.1,
+    app: "shop", job: "database", newest: 3, every: 6, count: 122, size: 412, grow: 1.1,
     failed: { 13: { code: "disk_full", error: "this Mac's disk is too full: 1.2 GB free, 2 GB kept free" } },
     leaves: [["main/shop.dump", 398 * MB], ["main/globals.sql", 14_200], ["cache/dump.rdb", 14 * MB]],
   },
@@ -142,7 +169,7 @@ const plansAt = (now: number): Plan[] => [
   },
   { app: "shop-staging", job: "database", newest: ago(now, lastAt(now, 3)), every: 24, count: 30, size: 96, grow: 0.2, failed: { 0: unreachable, 1: unreachable, 2: unreachable, 17: unreachable }, leaves: [["main/shop.dump", 95 * MB]] },
   { app: "photos", job: "library", newest: ago(now, lastAt(now, 3, 0)), every: 168, count: 9, size: 184_300, grow: 1_260, leaves: [["library/2026/11/IMG_4410.HEIC", 3_100_000], ["library/2026/12/IMG_4523.HEIC", 2_900_000], ["library/2026/12/IMG_4524.MOV", 148 * MB], ["library/albums.sqlite", 61 * MB]] },
-  { app: "notes", job: "vault", newest: 0.4, every: 1, count: 200, size: 214, grow: 0.05, leaves: [["vault/Projects/ferry timetable.md", 4_200], ["vault/Recipes/bread.md", 1_900], ["vault/attachments/scan-0142.pdf", 2_100_000]] },
+  { app: "notes", job: "vault", newest: 5.4, every: 6, count: 122, size: 214, grow: 0.05, leaves: [["vault/Projects/ferry timetable.md", 4_200], ["vault/Recipes/bread.md", 1_900], ["vault/attachments/scan-0142.pdf", 2_100_000]] },
   { app: "mailbox", job: "nightly", newest: 58, every: 24, count: 24, size: 3_260, grow: 9, pushed: true, leaves: [["mail/you/cur/1734900000.M1", 48_000], ["mail/you/cur/1734900411.M2", 7_400], ["mail/sieve/filters.sieve", 2_100]] },
   { app: "wiki", job: "nightly", newest: ago(now, lastAt(now, 4)), every: 24, count: 30, size: 540, grow: 0.8, leaves: [["data/pages/home.txt", 3_100], ["data/media/logo.svg", 5_200], ["conf/local.php", 1_800, 0o600]] },
   { app: "old-blog", job: "files", newest: 40 * 24, every: 168, count: 2, size: 122, grow: 0, leaves: [["site/index.html", 9_100]] },
@@ -205,7 +232,7 @@ function backups(now: number): MockSync {
       schedule("shop", "uploads", { next: iso(at3 + day), lastGood: iso(at3) }),
       schedule("shop-staging", "database", { next: iso(at3 + day), failing: true, failingSince: iso(at3 - 2 * day), late: true, lateSince: iso(at3 - day), lastGood: iso(at3 - 3 * day) }),
       schedule("photos", "library", { kind: "weekly", weekday: "sun", alertAfterSeconds: 8 * 86_400, next: iso(sunday + 7 * day), lastGood: iso(sunday) }),
-      schedule("notes", "vault", { kind: "hours", hours: 1, at: undefined, next: iso(now + 36 * min), lastGood: iso(now - 24 * min) }),
+      schedule("notes", "vault", { kind: "hours", hours: 6, at: undefined, next: iso(now + 36 * min), lastGood: iso(now - 5.4 * hour) }),
       schedule("wiki", "nightly", { at: "04:00", next: iso(at4 + day), lastGood: iso(at4) }),
       schedule("mailbox", "nightly", { kind: "none", at: undefined, state: "none", alertAfter: 2 * 86_400, late: true, lateSince: iso(now - 10 * hour), lastGood: iso(now - 58 * hour) }),
       schedule("old-blog", "files", { kind: "weekly", weekday: "mon", state: "disabled" }),
@@ -286,7 +313,8 @@ const small: FixtureFn = (now) => {
       schedules: [schedule("wiki", "nightly", { next: iso(at + day), lastGood: iso(at) })],
     },
   }
-  f.mockupHistory = { hosts: { homelab: { spans: [{ from: made, state: "up" }], latency: [5, 4, 4, 6, 4, 3, 4, 4, 5, 4] } }, signIns: {}, tunnels: {} }
+  const since: Span[] = [{ from: made, state: "up" }]
+  f.mockupHistory = { hosts: { homelab: ends(4, measured(now, 4, since, 5)) }, signIns: {}, tunnels: {}, storage: { disk: 494e9, free: 308e9, apps: { wiki: [42 * MB * 1.3] } } }
   return f satisfies Fixture
 }
 

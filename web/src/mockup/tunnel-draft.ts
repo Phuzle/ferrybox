@@ -1,4 +1,4 @@
-// The new tunnel's rules, the same in both directions: today's checks from
+// The new tunnel's rules, the same in every look: today's checks from
 // lib/forwards, and a port on this Mac picked for you until you type one.
 
 import * as React from "react"

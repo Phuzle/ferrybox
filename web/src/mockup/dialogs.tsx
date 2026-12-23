@@ -1,7 +1,6 @@
 // The dialogs any screen may open: one place, so that a screen says
 // open.signIn("work") and does not carry the dialog around. The sign-in,
-// restore, schedule and server dialogs are today's; the new tunnel's is the
-// direction's own (the form each direction shows).
+// restore, schedule and server dialogs are today's.
 
 import * as React from "react"
 

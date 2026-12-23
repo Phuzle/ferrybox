@@ -5,7 +5,7 @@ import type * as React from "react"
 export type Area = "home" | "servers" | "tunnels" | "aws" | "backups" | "keys" | "settings"
 
 export type ProposedFeature = {
-  /** Its address: /a/proposed/<id> and /b/proposed/<id>. */
+  /** Its address: /ledger/proposed/<id>, and the same in the other looks. */
   id: string
   /** What the navigation and the page's heading call it: two or three words. */
   title: string

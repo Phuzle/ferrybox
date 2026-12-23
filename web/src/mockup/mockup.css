@@ -1,89 +1,222 @@
 @import "../index.css";
 
-/* The redesign's tokens (T-93), over the ones in index.css. Both directions
-   use the same colours, so that the choice is about how they work. The
-   neutrals lean to the brand's teal. Colour in the content means a state:
-   teal is working, amber needs a look, red is broken. */
+/* The redesign's tokens (T-93), over the ones in index.css, one set for each
+   look: <html data-look="ledger">. Dialogs and menus are drawn at the end of
+   the page, so the tokens are on the root. In every look, green or teal is
+   "works", amber "needs a look", red "broken", and nothing else has those. */
 
 @theme inline {
-  --color-hull: var(--hull);
-  --color-hull-foreground: var(--hull-foreground);
-  --color-hull-muted: var(--hull-muted);
-  --color-hull-line: var(--hull-line);
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --color-rail: var(--rail);
+  --color-rail-text: var(--rail-text);
+  --color-rail-quiet: var(--rail-quiet);
+  --color-rail-line: var(--rail-line);
+  --color-rail-on: var(--rail-on);
+  --color-rail-on-text: var(--rail-on-text);
   --color-ok: var(--ok);
   --color-warn: var(--warn);
   --color-bad: var(--bad);
   --color-ok-text: var(--ok-text);
   --color-warn-text: var(--warn-text);
   --color-bad-text: var(--bad-text);
-  --color-grid: var(--grid);
+  --color-ok-soft: color-mix(in oklab, var(--ok) var(--soft, 12%), var(--card));
+  --color-warn-soft: color-mix(in oklab, var(--warn) var(--soft, 14%), var(--card));
+  --color-bad-soft: color-mix(in oklab, var(--bad) var(--soft, 11%), var(--card));
   --color-idle: var(--idle);
+  --color-grid: var(--chart-grid);
 }
 
 :root {
-  --radius: 0.4rem;
-  --background: oklch(0.975 0.006 205);
-  --foreground: oklch(0.235 0.03 220);
-  --card: oklch(0.998 0.002 205);
-  --card-foreground: var(--foreground);
-  --popover: oklch(0.998 0.002 205);
-  --popover-foreground: var(--foreground);
-  --primary: oklch(0.49 0.088 190);
-  --primary-foreground: oklch(0.99 0.008 190);
-  --secondary: oklch(0.935 0.012 205);
-  --secondary-foreground: var(--foreground);
-  --muted: oklch(0.945 0.01 205);
-  --muted-foreground: oklch(0.46 0.028 215);
-  --accent: oklch(0.935 0.018 195);
-  --accent-foreground: var(--foreground);
-  --destructive: oklch(0.52 0.2 27);
-  --border: oklch(0.875 0.014 210);
-  --input: oklch(0.8 0.018 210);
-  --ring: oklch(0.55 0.1 190);
-  --hull: oklch(0.285 0.048 215);
-  --hull-foreground: oklch(0.975 0.008 200);
-  --hull-muted: oklch(0.82 0.03 205);
-  --hull-line: oklch(0.42 0.05 212);
-  --ok: oklch(0.62 0.105 188);
-  --warn: oklch(0.72 0.155 66);
-  --bad: oklch(0.57 0.205 27);
-  --ok-text: oklch(0.45 0.082 190);
-  --warn-text: oklch(0.485 0.115 58);
-  --bad-text: oklch(0.505 0.195 27);
-  --idle: oklch(0.8 0.018 210);
-  --grid: oklch(0.905 0.012 208);
+  /* How high the strip above the mockup is; 0 in a preview. */
+  --strip: 2rem;
+  --tip: #1d1c1a;
+  --tip-text: #fff;
+  --ok: #2f8f5b;
+  --warn: #c08a1e;
+  --bad: #cc3347;
+  --ok-text: #22744a;
+  --warn-text: #855a08;
+  --bad-text: #b3243a;
+  --idle: #c9c6be;
+  --pick: var(--muted);
+  --chart-line: var(--foreground);
+  --chart-fill: var(--foreground);
+  --chart-grid: var(--border);
+  --chart-rest: var(--border);
   --status-up: var(--ok);
   --status-slow: var(--warn);
   --status-down: var(--bad);
 }
-
+:root[data-bare] { --strip: 0rem; }
 .dark {
-  --background: oklch(0.205 0.022 218);
-  --foreground: oklch(0.95 0.008 200);
-  --card: oklch(0.245 0.025 217);
-  --popover: oklch(0.265 0.027 217);
-  --primary: oklch(0.78 0.115 186);
-  --primary-foreground: oklch(0.22 0.04 200);
-  --secondary: oklch(0.32 0.028 215);
-  --muted: oklch(0.295 0.026 216);
-  --muted-foreground: oklch(0.75 0.022 208);
-  --accent: oklch(0.32 0.036 205);
-  --destructive: oklch(0.74 0.155 22);
-  --border: oklch(0.355 0.026 215);
-  --input: oklch(0.46 0.03 213);
-  --ring: oklch(0.72 0.11 187);
-  --hull: oklch(0.165 0.026 218);
-  --hull-foreground: oklch(0.96 0.008 200);
-  --hull-muted: oklch(0.77 0.026 205);
-  --hull-line: oklch(0.33 0.035 214);
-  --ok: oklch(0.7 0.108 186);
-  --warn: oklch(0.79 0.145 74);
-  --bad: oklch(0.66 0.19 25);
-  --ok-text: oklch(0.8 0.105 186);
-  --warn-text: oklch(0.84 0.13 78);
-  --bad-text: oklch(0.78 0.135 22);
-  --idle: oklch(0.45 0.028 213);
-  --grid: oklch(0.305 0.024 216);
+  --tip: #f3f1ea;
+  --tip-text: #1b1a18;
+  --ok: #4db07c;
+  --warn: #dca63a;
+  --bad: #ec5f6f;
+  --ok-text: #6fca99;
+  --warn-text: #e5b551;
+  --bad-text: #f58694;
+  --idle: #56534c;
+  --soft: 16%;
+}
+
+/* 1 Ledger: warm paper, white panels that share one hairline, ink. */
+:root[data-look="ledger"] {
+  --radius: 0.375rem;
+  --background: #faf9f4;
+  --foreground: #1b1a17;
+  --card: #fffefc;
+  --card-foreground: var(--foreground);
+  --popover: #fffefc;
+  --popover-foreground: var(--foreground);
+  --primary: #1b1a17;
+  --primary-foreground: #fffefc;
+  --secondary: #f1efe7;
+  --secondary-foreground: var(--foreground);
+  --muted: #f4f2eb;
+  --muted-foreground: #6b675d;
+  --accent: #f1efe7;
+  --accent-foreground: var(--foreground);
+  --destructive: #b3243a;
+  --border: #e6e3d9;
+  --input: #dbd7cb;
+  --ring: #6f6a5c;
+  --rail: #faf9f4;
+  --chart-grid: #eeebe2;
+  --chart-rest: #dcd9cf;
+  --spark: #1b1a17;
+}
+:root[data-look="ledger"].dark {
+  --background: #141311;
+  --foreground: #f1eee5;
+  --card: #1a1917;
+  --popover: #201f1c;
+  --primary: #f1eee5;
+  --primary-foreground: #1a1917;
+  --secondary: #282622;
+  --muted: #24221f;
+  --muted-foreground: #a29d91;
+  --accent: #282622;
+  --destructive: #f58694;
+  --border: #2f2d28;
+  --input: #3b3833;
+  --ring: #8f897b;
+  --rail: #141311;
+  --chart-grid: #282621;
+  --chart-rest: #3b3832;
+  --spark: #f1eee5;
+}
+
+/* 2 Night: near black, panels one step lighter, one teal light. */
+:root[data-look="night"] {
+  --radius: 0.625rem;
+  --background: #f3f5f6;
+  --foreground: #10161a;
+  --card: #ffffff;
+  --card-foreground: var(--foreground);
+  --popover: #ffffff;
+  --popover-foreground: var(--foreground);
+  --primary: #0b7568;
+  --primary-foreground: #ffffff;
+  --secondary: #ebeff0;
+  --secondary-foreground: var(--foreground);
+  --muted: #f1f4f5;
+  --muted-foreground: #5b666d;
+  --accent: #e9eef0;
+  --accent-foreground: var(--foreground);
+  --destructive: #b3243a;
+  --border: #e1e6e8;
+  --input: #d3dadd;
+  --ring: #12907f;
+  --rail: #fafbfb;
+  --ok: #12a08c;
+  --ok-text: #0b7568;
+  --chart-line: #0f9482;
+  --chart-fill: #12a08c;
+  --chart-grid: #e8ecee;
+  --chart-rest: #dbe1e4;
+}
+:root[data-look="night"].dark {
+  --background: #07090b;
+  --foreground: #eef1f2;
+  --card: #0d1013;
+  --popover: #14181c;
+  --primary: #45d6bf;
+  --primary-foreground: #04211d;
+  --secondary: #191e22;
+  --muted: #14181c;
+  --muted-foreground: #8b959b;
+  --accent: #181d21;
+  --destructive: #f58694;
+  --border: #1c2125;
+  --input: #2a3136;
+  --ring: #45d6bf;
+  --rail: #090b0d;
+  --ok: #38c9b2;
+  --ok-text: #4fd8c2;
+  --chart-line: #45d6bf;
+  --chart-fill: #2fc4ad;
+  --chart-grid: #171c20;
+  --chart-rest: #22282d;
+  --tip: #232a2f;
+  --tip-text: #eef1f2;
+}
+
+/* 3 Workspace: a black rail in both themes, one strong blue. */
+:root[data-look="workspace"] {
+  --radius: 0.25rem;
+  --background: #f4f5f4;
+  --foreground: #121614;
+  --card: #ffffff;
+  --card-foreground: var(--foreground);
+  --popover: #ffffff;
+  --popover-foreground: var(--foreground);
+  --primary: #2450f0;
+  --primary-foreground: #ffffff;
+  --secondary: #edefee;
+  --secondary-foreground: var(--foreground);
+  --muted: #f2f4f3;
+  --muted-foreground: #5d6662;
+  --accent: #edefee;
+  --accent-foreground: var(--foreground);
+  --destructive: #b3243a;
+  --border: #e2e5e3;
+  --input: #d3d8d5;
+  --ring: #2450f0;
+  --rail: #0a0d0c;
+  --rail-text: #eef1ef;
+  --rail-quiet: #98a19d;
+  --rail-line: #222826;
+  --rail-on: #2450f0;
+  --rail-on-text: #ffffff;
+  --chart-line: #22332e;
+  --chart-fill: #22332e;
+  --chart-grid: #e9eceb;
+  --chart-rest: #dfe3e1;
+}
+:root[data-look="workspace"].dark {
+  --background: #101413;
+  --foreground: #edf0ee;
+  --card: #151a18;
+  --popover: #1c2220;
+  --primary: #3c66ff;
+  --primary-foreground: #ffffff;
+  --secondary: #232a27;
+  --muted: #1c2220;
+  --muted-foreground: #949e99;
+  --accent: #232a27;
+  --destructive: #f58694;
+  --border: #252c29;
+  --input: #353e3a;
+  --ring: #7d99ff;
+  --rail: #070908;
+  --rail-line: #1d2321;
+  --rail-on: #3159f0;
+  --chart-line: #b9c9c2;
+  --chart-fill: #b9c9c2;
+  --chart-grid: #222926;
+  --chart-rest: #303834;
 }
 
 @layer base {
@@ -97,3 +230,9 @@
     }
   }
 }
+
+@keyframes arrive {
+  from { opacity: 0; }
+}
+.arrive { animation: arrive 0.18s ease-out; }
+.quiet-scroll { scrollbar-width: thin; scrollbar-color: var(--input) transparent; }

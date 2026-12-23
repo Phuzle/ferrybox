@@ -4,19 +4,16 @@ import { matchPath } from "@/lib/paths"
 
 import type { Area } from "./proposed/types"
 
-/** The screens both directions have; the address says which one. */
+/** The screens every look has; the address says which one. */
 export type Screens = {
   home: React.ComponentType
   servers: React.ComponentType
   server: React.ComponentType<{ name: string }>
   tunnels: React.ComponentType
-  aws: React.ComponentType
-  signIn: React.ComponentType<{ name: string }>
   backups: React.ComponentType
   backup: React.ComponentType<{ name: string }>
-  keys: React.ComponentType
 }
-export type ScreenID = keyof Screens | "settings" | "proposed"
+export type ScreenID = keyof Screens | "aws" | "keys" | "settings" | "proposed" | "proposals"
 
 const patterns: [string, ScreenID][] = [
   ["/", "home"],
@@ -24,11 +21,12 @@ const patterns: [string, ScreenID][] = [
   ["/servers/:name", "server"],
   ["/tunnels", "tunnels"],
   ["/aws", "aws"],
-  ["/aws/:name", "signIn"],
+  ["/aws/:name", "aws"],
   ["/backups", "backups"],
   ["/backups/:name", "backup"],
   ["/keys", "keys"],
   ["/settings", "settings"],
+  ["/proposed", "proposals"],
   ["/proposed/:name", "proposed"],
 ]
 
@@ -41,4 +39,4 @@ export function screenOf(path: string): { id: ScreenID; name: string } | undefin
 }
 
 /** areaOf is the part of ferrybox a screen belongs to: what the navigation marks. */
-export const areaOf = (id: ScreenID | undefined): Area | "proposed" | undefined => (id === "server" ? "servers" : id === "signIn" ? "aws" : id === "backup" ? "backups" : id)
+export const areaOf = (id: ScreenID | undefined): Area | "proposed" | undefined => (id === "server" ? "servers" : id === "backup" ? "backups" : id === "proposals" ? "proposed" : id)

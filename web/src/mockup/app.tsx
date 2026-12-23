@@ -12,20 +12,18 @@ import { queryCache } from "@/lib/query"
 import { changeInvalidations } from "@/lib/query-events"
 import { navigate, usePath, useSearch } from "@/lib/router"
 
-import * as a from "./a"
-import * as b from "./b"
+import { AboutPage } from "./about"
 import { Nothing, Proposed } from "./bits"
 import { Dialogs, useOpen } from "./dialogs"
-import { DirectionsPage } from "./directions"
 import { Finder } from "./finder"
+import { looks, lookNames, useLook } from "./looks"
+import { NewTunnel } from "./new-tunnel"
 import { useParts } from "./parts"
+import { NotDrawn, Proposals } from "./plain"
 import { proposed } from "./proposed"
-import { address, directionsPath, split, translate, useRoute, type DirectionID } from "./route"
+import { aboutPath, address, split, to, translate, useRoute, type LookID } from "./route"
 import { screenOf } from "./screens"
-import { SettingsPage } from "./settings"
-import { directions, Switcher } from "./switcher"
-
-const all = { a, b }
+import { Switcher } from "./switcher"
 
 function showToast(n: Notification) {
   if (n.dismissed) return
@@ -37,14 +35,18 @@ export function App() {
   const pathname = usePath()
   const search = useSearch()
   const { theme } = useTheme()
-  const last = React.useRef<DirectionID>("a")
-  const { direction } = split(pathname)
+  const last = React.useRef<LookID>("ledger")
+  const asked = split(pathname).look
+  const look = asked && looks[asked] ? asked : undefined
   React.useEffect(() => {
-    if (direction) last.current = direction
-  }, [direction])
+    if (look) last.current = look
+  }, [look])
+  React.useLayoutEffect(() => {
+    document.documentElement.dataset.look = look ?? "ledger"
+  }, [look])
 
   // A dialog or a toast of today's opened one of today's paths.
-  const foreign = !direction && pathname !== directionsPath
+  const foreign = !look && pathname !== aboutPath
   React.useEffect(() => {
     if (foreign) navigate(address(last.current, translate(pathname, search) ?? "/", window.location.search), { replace: true })
   }, [foreign, pathname, search])
@@ -61,21 +63,24 @@ export function App() {
 
   return (
     <NotificationsProvider onEvent={showToast} onChange={(c) => queryCache.invalidate(changeInvalidations(c))}>
-      <a href="#content" className="sr-only z-50 rounded bg-foreground px-3 py-2 text-background focus:not-sr-only focus:fixed focus:top-12 focus:left-2">
+      <a href="#content" className="sr-only z-50 rounded bg-foreground px-3 py-2 text-background focus:not-sr-only focus:fixed focus:top-10 focus:left-2">
         Skip to the content
       </a>
-      <Switcher />
+      {!bare && <Switcher />}
       <Toaster position="bottom-right" mobileOffset={{ bottom: 80 }} />
-      {direction ? <Direction key={direction} id={direction} /> : <DirectionsPage />}
+      {look ? <InLook key={look} id={look} /> : <AboutPage />}
     </NotificationsProvider>
   )
 }
 
+// The previews on the about page are the looks themselves, without the strip.
+const bare = new URLSearchParams(window.location.search).has("bare")
+
 // The example data the page was opened with; changing it loads the page anew.
 const fixture = new URLSearchParams(window.location.search).get("fixture") ?? "mockup-busy"
 
-function Direction({ id }: { id: DirectionID }) {
-  const { Shell, NewTunnel } = all[id]
+function InLook({ id }: { id: LookID }) {
+  const { Shell } = useLook()
   return (
     <Dialogs newTunnel={NewTunnel} find={(onClose, open) => <Finder open={open} onClose={onClose} />}>
       <Shortcut />
@@ -92,15 +97,15 @@ function Shortcut() {
   return null
 }
 
-function Screen({ id }: { id: DirectionID }) {
+function Screen({ id }: { id: LookID }) {
   const { path } = useRoute()
   const screen = screenOf(path)
   const { Page } = useParts()
-  const s = all[id].screens
+  const s = useLook().screens
   const feature = screen?.id === "proposed" ? proposed.find((p) => p.id === screen.name) : undefined
   const named = screen && (feature?.title ?? (screen.name || screen.id))
   React.useEffect(() => {
-    document.title = `${named ?? "Nothing here"} · ${directions[id].name} · ferrybox mockup`
+    document.title = `${named ?? "Nothing here"} · ${lookNames[id]} · ferrybox mockup`
   }, [named, id])
 
   // On another screen, whoever uses the keyboard goes on from its top, not
@@ -125,23 +130,22 @@ function Screen({ id }: { id: DirectionID }) {
       return <s.server key={screen.name} name={screen.name} />
     case "tunnels":
       return <s.tunnels />
-    case "aws":
-      return <s.aws />
-    case "signIn":
-      return <s.signIn key={screen.name} name={screen.name} />
     case "backups":
       return <s.backups />
     case "backup":
       return <s.backup key={screen.name} name={screen.name} />
+    case "aws":
     case "keys":
-      return <s.keys />
     case "settings":
-      return <SettingsPage />
+      return <NotDrawn id={screen.id} />
+    case "proposals":
+      return <Proposals />
   }
   if (feature)
     return (
       <Page
         title={feature.title}
+        up={{ to: to.proposals, label: "Proposed" }}
         lead={
           <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <Proposed />

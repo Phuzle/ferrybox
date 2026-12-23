@@ -7,13 +7,11 @@ import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { useParts } from "@/mockup/parts"
 import { useRoute } from "@/mockup/route"
 
-/** Pad is free content in a Section: Places draws a card around it, Timetable does not. */
+/** Pad is free content in a Section. */
 export function Pad({ className, children }: { className?: string; children: React.ReactNode }) {
-  const { id } = useParts()
-  return <div className={cn("flex flex-col gap-4 py-4", id === "b" && "px-4", className)}>{children}</div>
+  return <div className={cn("flex flex-col gap-4 p-4", className)}>{children}</div>
 }
 
 /** Choice picks one of a few: arrow keys move, and one is always picked. */

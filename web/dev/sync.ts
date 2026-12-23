@@ -29,7 +29,7 @@ function jobOut(s: MockSync, { snapshots, ...j }: MockJob): SyncJob {
   return { ...j, snapshots: snapshots.length, ...(n && { newest: n.tag, newestAt: n.committed }), ...lateOr(s, j.tenant, health(snapshots), j.name) }
 }
 
-function appOut(s: MockSync, name: string): SyncApp {
+export function appOut(s: MockSync, name: string): SyncApp {
   const app = need(s.apps.find((a) => a.name === name), "tenant_unknown", `no app "${name}"`)
   const jobs = s.jobs.filter((j) => j.tenant === name)
   const snaps = jobs.flatMap((j) => j.snapshots)
