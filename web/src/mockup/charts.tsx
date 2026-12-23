@@ -70,7 +70,7 @@ function thin(values: Values, most: number): Values {
 function steps(from: number, to: number, whole?: boolean): number[] {
   const rough = (to - from) / 4 || 1
   const p = 10 ** Math.floor(Math.log10(rough))
-  const step = whole ? Math.max(1, Math.ceil(rough)) : ([1, 2, 2.5, 5, 10].find((k) => k * p >= rough) ?? 10) * p
+  const step = whole ? Math.max(1, Math.ceil(rough)) : ((rough >= 10 ? [1, 2, 2.5, 5, 10] : [1, 2, 5, 10]).find((k) => k * p >= rough) ?? 10) * p
   const out = [Math.floor(from / step) * step]
   while (out[out.length - 1] < to) out.push(out[out.length - 1] + step)
   return out
@@ -188,7 +188,7 @@ export function LineChart({ values, from, to, format, label, height = 180, smoot
         {lines.map((l, i) => (
           <g key={i}>
             <path d={`${path(l, !!smooth, stepped)}L${n1(l[l.length - 1][0])},${pad.t + h}L${n1(l[0][0])},${pad.t + h}Z`} fill={`url(#${id})`} />
-            <path d={path(l, !!smooth, stepped)} fill="none" stroke="var(--chart-line)" strokeWidth="var(--chart-width, 1.75)" strokeLinejoin="round" strokeLinecap="round" />
+            <path className="chart-line" d={path(l, !!smooth, stepped)} fill="none" stroke="var(--chart-line)" strokeWidth="var(--chart-width, 1.75)" strokeLinejoin="round" strokeLinecap="round" />
           </g>
         ))}
         {picked !== undefined && (
@@ -208,7 +208,7 @@ export function LineChart({ values, from, to, format, label, height = 180, smoot
   )
 }
 
-const toneLine: Record<Tone, string> = { ok: "var(--spark, var(--chart-line))", warn: "var(--warn)", bad: "var(--bad)", idle: "var(--idle)" }
+export const toneLine: Record<Tone, string> = { ok: "var(--spark, var(--chart-line))", warn: "var(--warn)", bad: "var(--bad)", idle: "var(--idle)" }
 
 /** Spark is a trend in a row: no scale, the figure beside it has the number. */
 export function Spark({ values, tone = "ok", width = 84, height = 24, smooth, label, className, points = 28, fill = true }: { values: Values; tone?: Tone; width?: number; height?: number; smooth?: boolean; label: string; className?: string; points?: number; fill?: boolean }) {
@@ -222,7 +222,7 @@ export function Spark({ values, tone = "ok", width = 84, height = 24, smooth, la
   const pts = v.map((n, i): P | null => (n === null ? null : [1 + ((width - 2) * i) / (v.length - 1), 2 + (height - 5) * (1 - (n - lo) / room)]))
   const lines = runsOf(pts)
   return (
-    <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height} role="img" aria-label={label} className={cn("shrink-0 align-middle", className)}>
+    <svg viewBox={`0 0 ${width} ${height}`} width={width} height={height} role="img" aria-label={label} className={cn("inline-block shrink-0 align-middle", className)}>
       <defs>
         <linearGradient id={id} x1="0" x2="0" y1="0" y2="1">
           <stop offset="0" stopColor={toneLine[tone]} stopOpacity="0.28" />
@@ -304,12 +304,32 @@ export function Split({ parts, label, className, gap = 2 }: { parts: { name: str
 const word: Record<Tone, string> = { ok: "up", warn: "slow", bad: "down", idle: "not checked" }
 
 /** Strip is a stretch of time in equal parts, each in its worst state. */
-export function Strip({ cells, now, label, className, gap = 2, words = word, radius = 2, ok }: { cells: { from: number; to: number; tone: Tone }[]; now: number; label: string; className?: string; gap?: number; words?: Record<Tone, string>; radius?: number; ok?: string }) {
+export function Strip({ cells, now, label, className, gap = 2, words = word, radius = 2, ok }: { cells: { from: number; tone: Tone; title?: string }[]; now?: number; label: string; className?: string; gap?: number; words?: Record<Tone, string>; radius?: number; ok?: string }) {
   return (
     <div role="img" aria-label={label} className={cn("flex h-6 w-full min-w-0 items-stretch", className)} style={{ gap }}>
       {cells.map((c, i) => (
-        <span key={i} title={`${clock(c.from, now)}: ${words[c.tone]}`} className={cn("min-w-0 flex-1 transition-opacity hover:opacity-60", c.tone === "ok" && ok ? ok : c.tone === "idle" ? "bg-[var(--chart-rest)]" : toneBg[c.tone])} style={{ borderRadius: radius }} />
+        <span key={i} title={c.title ?? `${now === undefined ? "" : `${clock(c.from, now)}: `}${words[c.tone]}`} className={cn("min-w-0 flex-1 transition-opacity hover:opacity-60", c.tone === "ok" && ok ? ok : c.tone === "idle" ? "bg-[var(--chart-rest)]" : toneBg[c.tone])} style={{ borderRadius: radius }} />
       ))}
+    </div>
+  )
+}
+
+/** AnswerBars is answer time as a row of rounded bars: taller is slower, a red one had no answer. */
+export function AnswerBars({ values, cells, n = 40, label, className }: { values: Values; cells: { tone: Tone }[]; n?: number; label: string; className?: string }) {
+  const k = values.length / n
+  const groups = Array.from({ length: n }, (_, i) => {
+    const part = values.slice(Math.floor(i * k), Math.max(Math.floor(i * k) + 1, Math.floor((i + 1) * k))).filter((v): v is number => v !== null)
+    return part.length ? part.reduce((a, b) => a + b, 0) / part.length : null
+  })
+  const sorted = groups.filter((v): v is number => v !== null).sort((a, b) => a - b)
+  const usual = sorted[Math.floor(sorted.length / 2)] ?? 1
+  return (
+    <div role="img" aria-label={label} className={cn("flex h-10 w-full items-end gap-[3px]", className)}>
+      {groups.map((v, i) => {
+        const tone = cells[Math.min(cells.length - 1, Math.floor((i * cells.length) / n))]?.tone ?? "idle"
+        const high = v === null ? (tone === "bad" ? 100 : 18) : Math.min(100, Math.max(24, 46 * (v / usual) ** 1.6))
+        return <span key={i} className={cn("min-w-0 flex-1 rounded-full", tone === "idle" ? "bg-[var(--chart-rest)]" : tone === "ok" ? "bg-ok" : toneBg[tone])} style={{ height: `${high}%`, opacity: tone === "ok" ? 0.55 + 0.45 * (i / n) : 1 }} />
+      })}
     </div>
   )
 }
@@ -319,12 +339,12 @@ export function RunBars({ bars, n = 14, label, className, color = "var(--chart-l
   const high = Math.max(1, ...bars.map((b) => b.value))
   const empty = Math.max(0, n - bars.length)
   return (
-    <svg role="img" aria-label={label} width={n * 6 - 2} height="22" className={cn("shrink-0 align-middle", className)}>
+    <svg role="img" aria-label={label} width={n * 6 - 2} height="22" className={cn("inline-block shrink-0 align-middle", className)}>
       {Array.from({ length: empty }, (_, i) => <rect key={i} x={i * 6} y="20" width="4" height="2" fill="var(--chart-rest)" />)}
       {bars.map((b, i) => {
-        const h = b.tone === "bad" ? 22 : Math.max(3, Math.round((20 * b.value) / high))
+        const h = b.tone === "bad" ? 22 : b.value === 0 ? 2 : Math.max(3, Math.round((20 * b.value) / high))
         return (
-          <rect key={b.id} x={(empty + i) * 6} y={22 - h} width="4" height={h} rx="1" fill={b.tone === "bad" ? "var(--bad)" : color}>
+          <rect key={b.id} x={(empty + i) * 6} y={22 - h} width="4" height={h} rx="1" fill={b.tone === "bad" ? "var(--bad)" : b.value === 0 ? "var(--chart-rest)" : color}>
             <title>{`${dayName(b.at)}${b.tone === "bad" ? ": failed" : ""}`}</title>
           </rect>
         )
@@ -352,8 +372,8 @@ export function PickBars({ bars, picked, onPick, label, height = 148, now, forma
     <div className="relative w-full" style={{ height }}>
       <div aria-hidden className="absolute inset-x-0 top-0" style={{ height: plot }}>
         {[0, 1, 2].map((i) => (
-          <div key={i} className="absolute right-0 left-0 flex items-center" style={{ top: `${i * 50}%` }}>
-            <span className="w-12 -translate-y-1/2 pr-2 text-right text-[11px] whitespace-nowrap text-muted-foreground tabular-nums">{i === 2 ? "0" : format((top * (2 - i)) / 2)}</span>
+          <div key={i} className="absolute right-0 left-0 flex -translate-y-1/2 items-center" style={{ top: `${i * 50}%` }}>
+            <span className="w-12 pr-2 text-right text-[11px] whitespace-nowrap text-muted-foreground tabular-nums">{i === 2 ? "0" : format((top * (2 - i)) / 2)}</span>
             <span className="h-px flex-1 bg-[var(--chart-grid)]" />
           </div>
         ))}

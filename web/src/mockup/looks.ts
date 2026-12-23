@@ -3,6 +3,7 @@
 import type * as React from "react"
 
 import * as ledger from "./ledger"
+import * as night from "./night"
 import type { PageProps } from "./parts"
 import { useRoute, type LookID } from "./route"
 import type { Screens } from "./screens"
@@ -15,6 +16,6 @@ export type Look = {
   screens: Screens
 }
 
-export const looks: Partial<Record<LookID, Look>> = { ledger }
+export const looks: Partial<Record<LookID, Look>> = { ledger, night }
 export const lookNames: Record<LookID, string> = { ledger: "Ledger", night: "Night", workspace: "Workspace" }
 export const useLook = (): Look => looks[useRoute().look ?? "ledger"] ?? ledger

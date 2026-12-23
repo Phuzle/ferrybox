@@ -5,6 +5,7 @@
 import * as React from "react"
 import { ArchiveIcon, CableIcon, CloudIcon, FlaskConicalIcon, HouseIcon, KeyRoundIcon, ServerIcon, SettingsIcon, type LucideIcon } from "lucide-react"
 
+import { timingText } from "@/lib/pulls"
 import { setSearchParams } from "@/lib/router"
 
 import { useBackups, type Backup } from "./backup-history"
@@ -13,7 +14,15 @@ import { sizeText } from "./metrics"
 import { proposed } from "./proposed"
 import { to, useRoute } from "./route"
 import { areaOf, screenOf } from "./screens"
-import { backupApps, backupJobs, needs, recent, servers, signIns, tunnelList, type Moment, type World } from "./world"
+import { backupApps, backupJobs, needs, recent, servers, signIns, span, tunnelList, type BackupJob, type Moment, type World } from "./world"
+
+export const stateWord = { up: "Healthy", slow: "Slow", down: "Down", unknown: "Not checked" } as const
+export const kindIcon: Record<string, LucideIcon> = { server: ServerIcon, aws: CloudIcon, backup: ArchiveIcon, key: KeyRoundIcon, tunnel: CableIcon }
+export const kindWord: Record<string, string> = { server: "Server", tunnel: "Tunnel", aws: "AWS", backup: "Backup", key: "Key" }
+export const scheduleWords = (j: BackupJob) => (j.schedule && j.schedule.kind !== "none" ? timingText(j.schedule) : j.host === undefined ? "Sent by the app" : "By hand")
+export const took = (ms: number) => (ms < 90_000 ? `${Math.round(ms / 1000)} s` : span(ms))
+export const inTime = (at: number, now: number) => (at - now < 60_000 ? "now" : `in ${span(at - now)}`)
+export const fromWord = (j: BackupJob) => (j.host === undefined ? "itself" : j.host || "this Mac")
 
 export type NavItem = { id: string; label: string; icon: LucideIcon; to: string; count?: number; alert?: number }
 

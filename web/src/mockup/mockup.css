@@ -236,3 +236,7 @@
 }
 .arrive { animation: arrive 0.18s ease-out; }
 .quiet-scroll { scrollbar-width: thin; scrollbar-color: var(--input) transparent; }
+
+/* Night: the line gives off a little light. */
+:root[data-look="night"].dark .chart-line { filter: drop-shadow(0 0 5px color-mix(in oklab, var(--chart-line) 55%, transparent)); }
+.night-panel { background: linear-gradient(180deg, color-mix(in oklab, var(--card), #fff 2.2%), var(--card) 90px); box-shadow: 0 1px 2px rgb(16 22 26 / 0.04); }

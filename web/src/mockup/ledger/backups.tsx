@@ -10,13 +10,11 @@ import { LineChart, PickBars, Split, Ticks } from "../charts"
 import { useOpen } from "../dialogs"
 import { backupStats, DAY, pct, runStats, size, sizeText, storage } from "../metrics"
 import { Go, to, useGo } from "../route"
-import { useBackupView, type BackupView } from "../views"
+import { inTime, scheduleWords, took, useBackupView, type BackupView } from "../views"
 import { anyLoading, backupJobs, byTone, firstError, jobID, span, useWorld, type World } from "../world"
 import { btn, Chip, Dot, Figure, Grid, Loading, mono, Panel, RowLink, Status, Table, Td, Tr } from "./parts"
-import { Blank, JobBars, scheduleWords } from "./servers"
+import { Blank, JobBars } from "./servers"
 import { Frame } from "./shell"
-
-const inTime = (at: number, now: number) => (at - now < 60_000 ? "now" : `in ${span(at - now)}`)
 
 export function BackupsScreen() {
   const w = useWorld()
@@ -197,8 +195,6 @@ export function BackupScreen({ name }: { name: string }) {
     </Frame>
   )
 }
-
-export const took = (ms: number) => (ms < 90_000 ? `${Math.round(ms / 1000)} s` : span(ms))
 
 function Jobs({ v }: { v: BackupView }) {
   return (

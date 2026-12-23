@@ -72,6 +72,28 @@ export function cells(spans: Span[] | undefined, from: number, until: number, n:
   })
 }
 
+/** worstCells is the worst state any server was in, for each slice of the time. */
+export function worstCells(w: World, from: number, n: number): { from: number; to: number; tone: Tone }[] {
+  const all = servers(w).map((h) => cells(w.history.data?.hosts[h.name]?.spans, from, w.now, n))
+  const worst = (i: number): Tone => (["bad", "warn", "ok"] as const).find((t) => all.some((c) => c[i].tone === t)) ?? "idle"
+  return (all[0] ?? []).map((c, i) => ({ ...c, tone: worst(i) }))
+}
+
+/** perDay counts moments on each of the last n days, as bars. */
+export function perDay(at: number[], now: number, n = 7): { id: string; at: number; tone: Tone; value: number }[] {
+  const today = new Date(now).setHours(0, 0, 0, 0)
+  return Array.from({ length: n }, (_, i) => {
+    const from = today - (n - 1 - i) * DAY
+    return { id: String(from), at: from, tone: "ok" as Tone, value: at.filter((t) => t >= from && t < from + DAY).length }
+  })
+}
+
+/** shareUp is how much of the known cells was not down, in %. */
+export function shareUp(c: { tone: Tone }[]): number | undefined {
+  const known = c.filter((x) => x.tone !== "idle")
+  return known.length ? (100 * known.filter((x) => x.tone !== "bad").length) / known.length : undefined
+}
+
 export function runStats(w: World, hours: number) {
   const runs = (w.runs.data?.runs ?? []).filter((r) => r.state !== "running" && Date.parse(r.started) > w.now - hours * HOUR)
   const failed = runs.filter((r) => runProblem(r)).length

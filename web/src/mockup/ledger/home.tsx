@@ -1,5 +1,5 @@
 import * as React from "react"
-import { ActivityIcon, ArchiveIcon, CableIcon, CircleAlertIcon, CloudIcon, GaugeIcon, HardDriveIcon, HouseIcon, KeyRoundIcon, ServerIcon, TimerIcon, type LucideIcon } from "lucide-react"
+import { ActivityIcon, CircleAlertIcon, CloudIcon, GaugeIcon, HardDriveIcon, HouseIcon, ServerIcon, TimerIcon } from "lucide-react"
 import { cn } from "cn"
 
 import { timeAgo } from "@/lib/format"
@@ -10,7 +10,7 @@ import { Dial, LineChart, Split, Ticks } from "../charts"
 import { useOpen } from "../dialogs"
 import { answerText, answerTime, backupStats, DAY, fleet, pct, runStats, signed, signInLeft, signInStats, size, sizeText, storage, timesOf, tunnelStats } from "../metrics"
 import { Go, to } from "../route"
-import { activity } from "../views"
+import { activity, kindIcon, kindWord } from "../views"
 import { anyLoading, needs, servers, unread, useWorld, type Moment, type World } from "../world"
 import { btn, Figure, Grid, Loading, mono, Panel, Pick, softTone, Tag } from "./parts"
 import { ServerTable } from "./servers"
@@ -102,8 +102,6 @@ function AnswerDial({ w }: { w: World }) {
     </Panel>
   )
 }
-
-const kindIcon: Record<string, LucideIcon> = { server: ServerIcon, aws: CloudIcon, backup: ArchiveIcon, key: KeyRoundIcon, tunnel: CableIcon }
 
 function Needs({ w }: { w: World }) {
   const list = needs(w)
@@ -221,7 +219,6 @@ export function Answers({ w, name: fixed, className, height = 188 }: { w: World;
 }
 
 const when = (at: number, now: number) => timeAgo(new Date(at).toISOString(), now)
-const verb: Record<string, string> = { server: "Server", tunnel: "Tunnel", aws: "AWS", backup: "Backup", key: "Key" }
 
 export function Activity({ w, className, only, hours = 24, most = 6, title = "Activity" }: { w: World; className?: string; only?: (m: Moment) => boolean; hours?: number; most?: number; title?: string }) {
   const list = activity(w, hours, 60).filter(only ?? (() => true)).slice(0, most)
@@ -240,7 +237,7 @@ export function Activity({ w, className, only, hours = 24, most = 6, title = "Ac
                 <div className="min-w-0 leading-tight">
                   <Go to={m.to} className="block truncate text-[12.5px] font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">{m.what}</Go>
                   <div className="mt-1 flex items-center gap-2 text-[11px] text-muted-foreground">
-                    <Tag tone={m.tone}>{verb[m.kind]}</Tag>
+                    <Tag tone={m.tone}>{kindWord[m.kind]}</Tag>
                     <span className="truncate font-mono">{when(m.at, w.now)}{m.detail && ` [${m.detail}]`}{m.times > 1 && ` ×${m.times}`}</span>
                   </div>
                 </div>

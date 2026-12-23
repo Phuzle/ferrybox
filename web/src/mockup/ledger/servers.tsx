@@ -4,21 +4,18 @@ import { cn } from "cn"
 
 import { Button } from "@/components/ui/button"
 import { timeAgo } from "@/lib/format"
-import { timingText } from "@/lib/pulls"
 
 import { CheckButton, CopyButton, TunnelSwitch } from "../actions"
 import { clock, Failed } from "../bits"
 import { Dial, Hours, RunBars, Spark, Strip, Ticks } from "../charts"
 import { useOpen } from "../dialogs"
-import { answerText, answerTime, cells, DAY, fleet, hostFigures, HOUR, jobBars, pct, signed, timesOf } from "../metrics"
+import { answerText, answerTime, cells, DAY, fleet, hostFigures, HOUR, jobBars, pct, shareUp, signed, timesOf } from "../metrics"
 import { Go, to } from "../route"
-import { serverView } from "../views"
+import { serverView, stateWord } from "../views"
 import { anyLoading, byTone, firstError, hostTone, jobID, servers, span, tunnelTone, tunnelWords, useWorld, type BackupJob, type World } from "../world"
 import { Activity, AddServer, Answers } from "./home"
 import { btn, Chip, Figure, Grid, Loading, mono, Panel, RowLink, Status, Table, Td, Tr } from "./parts"
 import { Frame } from "./shell"
-
-const word = { up: "Healthy", slow: "Slow", down: "Down", unknown: "Not checked" } as const
 
 export function ServerTable({ w, full }: { w: World; full?: boolean }) {
   const list = servers(w).map((h) => ({ h, tone: hostTone(h) })).sort(byTone)
@@ -53,7 +50,7 @@ export function ServerTable({ w, full }: { w: World; full?: boolean }) {
             {full && <Td className={cn(mono, "hidden xl:table-cell")}>{v.tunnels.length || "-"}</Td>}
             {full && <Td className={cn(mono, "hidden xl:table-cell")}>{v.backups.length || "-"}</Td>}
             <Td className="hidden md:table-cell"><Spark smooth values={timesOf(w, "day", h.name)} tone={tone === "idle" ? "ok" : tone} label={`Answer time of ${h.name}, 24 hours`} /></Td>
-            <Td><Status tone={tone}>{word[h.health.state]}</Status></Td>
+            <Td><Status tone={tone}>{stateWord[h.health.state]}</Status></Td>
           </Tr>
         )
       })}
@@ -147,7 +144,7 @@ export function ServerScreen({ name }: { name: string }) {
     ["Through", h.proxy_jump ? <Go key="t" to={to.server(h.proxy_jump)} className="underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring">{h.proxy_jump}</Go> : "direct"],
   ]
   return (
-    <Frame title={name} icon={ServerIcon} up={up} state={<Status tone={tone} className="ml-1 max-sm:hidden">{word[h.health.state]}</Status>} actions={<CheckButton host={name} variant="outline" className="h-8 rounded-[6px] bg-card px-2.5 text-[12.5px] dark:bg-card" />}>
+    <Frame title={name} icon={ServerIcon} up={up} state={<Status tone={tone} className="ml-1 max-sm:hidden">{stateWord[h.health.state]}</Status>} actions={<CheckButton host={name} variant="outline" className="h-8 rounded-[6px] bg-card px-2.5 text-[12.5px] dark:bg-card" />}>
       <Grid rows={3}>
         <Panel className="lg:col-span-7 xl:col-span-6">
           <div className="grid grid-cols-3 gap-4">
@@ -156,7 +153,7 @@ export function ServerScreen({ name }: { name: string }) {
             <Figure label="Outages" value={f.outages} tone={tone === "bad" ? "bad" : undefined} sub={f.last ? (f.last.to ? `Last ${timeAgo(f.last.from, w.now)}` : `Down ${span(w.now - Date.parse(f.last.from))}`) : "None in 7 days"} subTone={f.last && !f.last.to ? "bad" : undefined} />
           </div>
           <div className="mt-auto pt-6">
-            <div className="flex items-baseline justify-between text-[13px] font-medium">Last 24 hours<span className={cn(mono, "text-muted-foreground")}>{pct(f.uptime === undefined ? undefined : cellsUp(cells(spans, w.now - DAY, w.now, 72)))}</span></div>
+            <div className="flex items-baseline justify-between text-[13px] font-medium">Last 24 hours<span className={cn(mono, "text-muted-foreground")}>{pct(f.uptime === undefined ? undefined : shareUp(cells(spans, w.now - DAY, w.now, 72)))}</span></div>
             <Strip className="mt-2.5 h-7" gap={2} radius={1} now={w.now} ok="bg-[var(--chart-line)]" label={`${name} in the last 24 hours`} cells={cells(spans, w.now - DAY, w.now, 72)} />
             <div className={cn(mono, "mt-1.5 flex justify-between text-[11px] text-muted-foreground")}><span>{clock(w.now - DAY, w.now)}</span><span>now</span></div>
           </div>
@@ -213,10 +210,6 @@ export function ServerScreen({ name }: { name: string }) {
   )
 }
 
-const cellsUp = (c: { tone: string }[]) => {
-  const known = c.filter((x) => x.tone !== "idle")
-  return known.length ? (100 * known.filter((x) => x.tone !== "bad").length) / known.length : undefined
-}
 export const Quiet = ({ children }: { children: React.ReactNode }) => <div className="grid flex-1 place-items-center py-6 text-[13px] text-muted-foreground">{children}</div>
 
 export function JobBars({ j, n = 14 }: { j: BackupJob; n?: number }) {
@@ -225,4 +218,3 @@ export function JobBars({ j, n = 14 }: { j: BackupJob; n?: number }) {
   return <RunBars n={n} bars={bars} label={`${jobID(j)}: ${bars.length} runs, ${failed} failed`} />
 }
 
-export const scheduleWords = (j: BackupJob) => (j.schedule && j.schedule.kind !== "none" ? timingText(j.schedule) : j.host === undefined ? "sent by the app" : "by hand")
