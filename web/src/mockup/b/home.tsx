@@ -10,7 +10,7 @@ import { clock, Failed, Nothing, State, toneIcon, toneText, Waiting } from "../b
 import { useOpen } from "../dialogs"
 import { ProposedLinks } from "../proposed/links"
 import { Go, to } from "../route"
-import { backupJobs, firstError, hostTone, hostWords, list, needs, recent, servers, signIns, span, tunnelList, tunnelTone, upcoming, useWorld, type Need, type Tone, type World } from "../world"
+import { backupJobs, firstError, hostTone, hostWords, list, needs, recent, servers, signIns, span, tunnelList, tunnelTone, unread, upcoming, useWorld, type Need, type Tone, type World } from "../world"
 import { bParts } from "./parts"
 import { legText, Line } from "./route-line"
 
@@ -21,12 +21,14 @@ export function Home() {
   const open = useOpen()
   const all = needs(w)
   const loading = w.hosts.loading || w.signIns.loading
-  const error = firstError(w.hosts, w.signIns)
-  const bare = !loading && !error && servers(w).length === 0 && signIns(w).length === 0
+  const failed = unread(w)
+  // Without these there is no map.
+  const noMap = firstError(w.hosts, w.signIns)
+  const bare = !loading && !failed && servers(w).length === 0 && signIns(w).length === 0
   return (
     <Page
       title="All places"
-      lead={loading ? "Reading where this Mac can go." : bare ? "This Mac reaches nothing yet." : all.length ? `${plural(all.length, "of them needs", "things need")} you.` : "Every place can be reached."}
+      lead={loading ? "Reading where this Mac can go." : bare ? "This Mac reaches nothing yet." : all.length ? `${plural(all.length, "of them needs", "things need")} you.` : failed ? "ferrybox could not read everything." : "Every place can be reached."}
       actions={
         <>
           <Button variant="outline" onClick={() => open({ kind: "tunnel" })} disabled={bare}>
@@ -47,8 +49,9 @@ export function Home() {
           ))}
         </ul>
       )}
-      {error ? <Failed what="your servers and sign-ins" error={error} /> : loading ? <Waiting rows={6} what="places" /> : bare ? <Nothing title="No way out of this Mac yet">Add a server you log in to with ssh. Its tunnels and backups will be on its own page.</Nothing> : <PlaceMap w={w} />}
-      {!loading && !bare && <Days w={w} />}
+      {failed && <Failed what={failed.what} error={failed.error} />}
+      {noMap ? null : loading ? <Waiting rows={6} what="places" /> : bare ? <Nothing title="No way out of this Mac yet">Add a server you log in to with ssh. Its tunnels and backups will be on its own page.</Nothing> : <PlaceMap w={w} />}
+      {!loading && !bare && !noMap && <Days w={w} />}
       <ProposedLinks area="home" />
     </Page>
   )
@@ -115,9 +118,9 @@ export function PlaceMap({ w, only }: { w: World; only?: "servers" | "aws" }) {
         </span>
         <span className="text-lg font-semibold">This Mac</span>
         <span className="flex flex-wrap gap-x-4 text-sm">
-          <Here to={to.tunnels}>{plural(tunnels.filter((f) => tunnelTone(f) === "ok").length, "open port")}</Here>
-          <Here to={to.backups}>{formatBytes(size)} of backups</Here>
-          <Here to={to.keys}>{plural(w.keys.data?.keys.length ?? 0, "key")}</Here>
+          {w.tunnels.data && <Here to={to.tunnels}>{plural(tunnels.filter((f) => tunnelTone(f) === "ok").length, "open port")}</Here>}
+          {w.apps.data && <Here to={to.backups}>{formatBytes(size)} of backups</Here>}
+          {w.keys.data && <Here to={to.keys}>{plural(w.keys.data.keys.length, "key")}</Here>}
         </span>
       </div>
       <Branches list={branches} />
@@ -140,18 +143,19 @@ function Branches({ list: all, nested }: { list: Branch[]; nested?: boolean }) {
     <ul className={nested ? "ml-[19px]" : "ml-[19px] pt-1"}>
       {all.map((b, i) => (
         <li key={b.id} className="relative pl-9 md:pl-16">
-          <span aria-hidden className={cn("absolute left-0 w-0.5 bg-foreground", nested && i === 0 ? "-top-3" : "top-0", i < all.length - 1 ? "bottom-0" : nested && i === 0 ? "h-[42px]" : "h-[30px]")} />
+          <span aria-hidden className={cn("absolute left-0 w-0.5 bg-foreground", "top-0", i < all.length - 1 ? "bottom-0" : "h-[30px]")} />
           <Line tone={b.tone} className={cn("absolute left-0.5 w-8 md:w-14", b.tone === "bad" ? "top-[21px]" : "top-[27px]")} />
-          <div className="grid min-h-14 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 md:grid-cols-[auto_calc(11rem-var(--in,0px))_10rem_minmax(0,1fr)]">
-            <span className="grid size-8 place-items-center rounded-full border-2 border-foreground bg-card">
+          <div className="relative grid min-h-14 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 pb-2.5 md:pb-0 md:grid-cols-[auto_calc(11rem-var(--in,0px))_10rem_minmax(0,1fr)]">
+            {b.under.length > 0 && <span aria-hidden className="absolute top-11 bottom-0 left-[15px] w-0.5 bg-foreground" />}
+            <span className="mt-3 mb-1 grid size-8 md:m-0 place-items-center rounded-full border-2 border-foreground bg-card">
               <b.icon className="size-4" aria-hidden />
             </span>
-            <Go to={b.to} className="truncate font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">
+            <Go to={b.to} className="mt-2 font-medium break-words underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring md:mt-0">
               {b.name}
               <span className="sr-only">: the way there {legText[b.tone]}</span>
             </Go>
-            <State tone={b.tone}>{b.words}</State>
-            {b.has && <span className="col-span-2 col-start-2 -mt-2 pb-2 text-sm text-muted-foreground md:col-span-1 md:col-start-auto md:mt-0 md:truncate md:pb-0">{b.has[0].toUpperCase() + b.has.slice(1)}</span>}
+            <State tone={b.tone} className="col-start-2 md:col-start-auto">{b.words}</State>
+            {b.has && <span className="col-start-2 text-sm text-muted-foreground md:col-start-auto">{b.has[0].toUpperCase() + b.has.slice(1)}</span>}
           </div>
           {b.under.length > 0 && <div className="-ml-1 [--in:79px]"><Branches list={b.under} nested /></div>}
         </li>

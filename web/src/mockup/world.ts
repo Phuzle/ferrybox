@@ -55,6 +55,12 @@ export const ms = (iso: string | undefined) => (iso ? Date.parse(iso) : undefine
 export function firstError(...qs: Query<unknown>[]): Error | undefined {
   return qs.find((q) => q.error && q.data === undefined)?.error
 }
+/** unread is what could not be read, by name: a screen must not say "all is well" over it. */
+export function unread(w: World): { what: string; error: Error } | undefined {
+  const parts: [string, Query<unknown>[]][] = [["servers", [w.hosts]], ["AWS sign-ins", [w.signIns, w.aws]], ["tunnels", [w.tunnels]], ["backups", [w.apps, w.pulls, w.schedules, w.runs]]]
+  const bad = parts.filter(([, qs]) => firstError(...qs))
+  return bad.length ? { what: list(bad.map(([name]) => name)), error: firstError(...bad.flatMap(([, qs]) => qs))! } : undefined
+}
 export const anyLoading = (...qs: Query<unknown>[]) => qs.some((q) => q.loading)
 
 // ---- servers

@@ -103,6 +103,19 @@ function Screen({ id }: { id: DirectionID }) {
     document.title = `${named ?? "Nothing here"} · ${directions[id].name} · ferrybox mockup`
   }, [named, id])
 
+  // On another screen, whoever uses the keyboard goes on from its top, not
+  // from the start of the page. A link in the navigation keeps the focus.
+  const from = React.useRef(path)
+  React.useEffect(() => {
+    if (from.current === path) return
+    from.current = path
+    const t = window.setTimeout(() => {
+      const on = document.activeElement
+      if (!on || on === document.body) document.getElementById("content")?.focus({ preventScroll: true })
+    }, 50)
+    return () => window.clearTimeout(t)
+  }, [path])
+
   switch (screen?.id) {
     case "home":
       return <s.home />

@@ -10,7 +10,7 @@ import { useOpen } from "../dialogs"
 import { ProposedLinks } from "../proposed/links"
 import { Go, to } from "../route"
 import {
-  backupJobs, byTone, firstError, hostTone, hostWords, jobID, list, needs, recent, servers, signIns, span, tunnelList, tunnelTarget, tunnelTone, tunnelWords, upcoming, useWorld,
+  backupJobs, byTone, hostTone, hostWords, jobID, list, needs, recent, servers, signIns, span, tunnelList, tunnelTarget, tunnelTone, tunnelWords, unread, upcoming, useWorld,
   type Moment, type Need, type World,
 } from "../world"
 import { aParts, laneCell, rowGrid } from "./parts"
@@ -23,14 +23,14 @@ export function Now() {
   const all = needs(w)
   const next = upcoming(w)
   const loading = w.hosts.loading || w.aws.loading || w.schedules.loading
-  const error = firstError(w.hosts, w.aws, w.schedules)
-  const bare = !loading && !error && servers(w).length === 0 && signIns(w).length === 0 && (w.apps.data?.tenants.length ?? 0) === 0
+  const failed = unread(w)
+  const bare = !loading && !failed && servers(w).length === 0 && signIns(w).length === 0 && (w.apps.data?.tenants.length ?? 0) === 0
   if (bare) return <Start />
   return (
-    <Page title={loading ? "Reading what is going on" : error ? "ferrybox could not read everything" : all.length ? `${plural(all.length, "thing needs", "things need")} you` : "Nothing needs you"}>
+    <Page title={loading ? "Reading what is going on" : all.length ? `${plural(all.length, "thing needs", "things need")} you` : failed ? "ferrybox could not read everything" : "Nothing needs you"}>
       <div className="grid gap-x-10 gap-y-8 lg:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="min-w-0">
-          {error && <Failed what="servers, sign-ins and backups" error={error} />}
+          {failed && <Failed what={failed.what} error={failed.error} />}
           {loading && <Waiting rows={3} what="what needs you" />}
           {all.length > 0 && (
             <ul className="border-t-2 border-foreground">
@@ -39,13 +39,13 @@ export function Now() {
               ))}
             </ul>
           )}
-          {!loading && !error && all.length === 0 && <p className="max-w-[60ch] text-muted-foreground">Every server answers and every backup came in on time.</p>}
+          {!loading && !failed && all.length === 0 && <p className="max-w-[60ch] text-muted-foreground">Every server answers and every backup came in on time.</p>}
         </div>
         <section aria-labelledby="next" className="border-t-2 border-foreground">
           <h2 id="next" className="border-b border-border py-2.5 font-semibold">
             Next
           </h2>
-          {loading ? <Waiting rows={3} what="what comes next" /> : next.length === 0 ? <p className="py-3 text-sm text-muted-foreground">Nothing is planned.</p> : <ol>{next.slice(0, 5).map((m) => <NextRow key={m.id} m={m} now={w.now} />)}</ol>}
+          {loading ? <Waiting rows={3} what="what comes next" /> : next.length === 0 ? <p className="py-3 text-sm text-muted-foreground">{failed ? "Not known: part of it could not be read." : "Nothing is planned."}</p> : <ol>{next.slice(0, 5).map((m) => <NextRow key={m.id} m={m} now={w.now} />)}</ol>}
         </section>
       </div>
       <Timetable w={w} />
@@ -65,12 +65,15 @@ function NeedRow({ need: n, now, first }: { need: Need; now: number; first: bool
           {n.title}
         </Go>
         <p className="text-sm text-muted-foreground">
+          {n.since && <span className="tabular-nums sm:hidden">For {span(now - n.since)}. </span>}
           {n.why}
           {n.also.length > 0 && <> {n.tone === "bad" ? "Waiting for it" : "Stops with it"}: {list(n.also)}.</>}
         </p>
       </div>
-      {n.since && <span className="text-sm text-muted-foreground tabular-nums">for {span(now - n.since)}</span>}
-      <NeedAction need={n} variant={first ? "default" : "outline"} />
+      {n.since && <span className="text-sm text-muted-foreground tabular-nums max-sm:hidden">for {span(now - n.since)}</span>}
+      <span className="max-sm:w-full max-sm:pl-9">
+        <NeedAction need={n} variant={first ? "default" : "outline"} />
+      </span>
     </li>
   )
 }

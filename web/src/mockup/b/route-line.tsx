@@ -33,7 +33,7 @@ export function RouteLine({ stops, label, small }: { stops: Stop[]; label: strin
       {stops.map((s, i) => (
         <li key={i} className={cn("flex min-w-0 flex-col sm:flex-row sm:items-center", i > 0 && "sm:flex-1")}>
           {s.leg && (
-            <span className={cn("flex min-w-0 items-center gap-3 sm:min-w-8 sm:flex-1 sm:flex-col sm:gap-0.5 sm:px-2", small ? "h-5 pl-[12.5px] sm:h-auto sm:pl-2" : "h-9 pl-[18.5px] sm:h-auto sm:pl-2")}>
+            <span className={cn("flex min-w-0 items-center gap-3 sm:min-w-8 sm:flex-1 sm:flex-col sm:gap-0.5 sm:px-2", small ? "h-7 pl-[12.5px] sm:h-auto sm:pl-2" : "h-9 pl-[18.5px] sm:h-auto sm:pl-2")}>
               {s.leg.label && <span className="order-2 max-w-full truncate text-xs text-muted-foreground sm:order-none">{s.leg.label}</span>}
               <Line tone={s.leg.tone} upright className="h-full sm:hidden" />
               <Line tone={s.leg.tone} className="hidden w-full sm:flex" />

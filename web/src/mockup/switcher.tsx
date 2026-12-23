@@ -30,7 +30,7 @@ export function openWith(params: Record<string, string>) {
   window.location.assign(`${window.location.pathname}?${q}`)
 }
 
-const option = "flex h-7 cursor-pointer items-center gap-1.5 rounded-[3px] px-2.5 text-[13px] font-medium whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-white"
+const option = "flex h-7 cursor-pointer items-center gap-1.5 rounded-[3px] px-1.5 text-[13px] sm:px-2.5 font-medium whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-white"
 const on = "bg-white text-black"
 const off = "text-white hover:bg-white/15"
 
@@ -54,7 +54,7 @@ export function Switcher() {
     </a>
   )
   return (
-    <div role="region" aria-label="Mockup: what to look at" className="sticky top-0 z-40 flex h-10 items-center gap-1 overflow-x-auto bg-black px-2 text-white [scrollbar-width:none]">
+    <div role="region" aria-label="Mockup: what to look at" className="sticky top-0 z-40 flex h-10 items-center gap-0.5 overflow-x-auto bg-black px-1.5 sm:gap-1 sm:px-2 text-white [scrollbar-width:none]">
       {link(directionsPath + search, !direction, <>About</>)}
       {(["a", "b"] as const).map((d) => (
         <span key={d}>
@@ -75,7 +75,7 @@ export function Switcher() {
       <span className="min-w-2 flex-1" />
       <label className="flex items-center gap-1.5 text-[13px]">
         <span className="hidden text-white/75 sm:inline">Example data</span>
-        <select aria-label="Example data" value={fixture} onChange={(e) => openWith({ fixture: e.target.value })} className={cn("h-7 rounded-[3px] border border-white/40 bg-black px-1.5 text-[13px] text-white outline-none focus-visible:ring-2 focus-visible:ring-white")}>
+        <select aria-label="Example data" value={fixture} onChange={(e) => openWith({ fixture: e.target.value })} className={cn("h-7 max-w-16 rounded-[3px] sm:max-w-none border border-white/40 bg-black px-1.5 text-[13px] text-white outline-none focus-visible:ring-2 focus-visible:ring-white")}>
           {datas.map((d) => (
             <option key={d.id} value={d.id}>
               {d.name}

@@ -264,14 +264,14 @@ const busy: FixtureFn = (now) => {
 // small: the day after setup: one server, one key, one backup so far.
 const small: FixtureFn = (now) => {
   const f = empty(now)
-  const made = iso(now - 20 * hour)
+  const at = lastAt(now, 3)
+  const made = iso(at - 11 * hour)
   f.secretStore = "keychain"
   f.hosts = {
     hosts: [{ ...ours, name: "homelab", line: 1, hostname: "192.0.2.20", user: "you", identity_files: deployKey, health: { state: "up", latency_ms: 4, checked_at: iso(now - 20_000) } }],
     link: { linked: true, file: "/Users/you/.ssh/config", line: 1, at_top: true },
   }
   f.keys = keyList(now).slice(0, 1).map((k) => ({ ...k, name: "homelab-ed25519", comment: "you@homelab", created: made, hosts: ["homelab"] }))
-  const at = now - 9 * hour
   f.sync = {
     push: push(now),
     apps: [{ name: "wiki", created: made, disabled: false, createJobs: true }],
@@ -283,7 +283,7 @@ const small: FixtureFn = (now) => {
       connections: [{ name: "home", host: "homelab", created: made }],
       apps: [{ tenant: "wiki", connection: "home", runtime: "host", created: made, jobs: [pullJob("nightly", made, [{ kind: "folder", name: "data", path: "/srv/wiki/data" }])] }],
       runs: [run(1, "wiki", "nightly", at, { files: 318, bytes: 42 * MB, stored: 39 * MB })],
-      schedules: [schedule("wiki", "nightly", { next: iso(now + 15 * hour), lastGood: iso(at) })],
+      schedules: [schedule("wiki", "nightly", { next: iso(at + day), lastGood: iso(at) })],
     },
   }
   f.mockupHistory = { hosts: { homelab: { spans: [{ from: made, state: "up" }], latency: [5, 4, 4, 6, 4, 3, 4, 4, 5, 4] } }, signIns: {}, tunnels: {} }
