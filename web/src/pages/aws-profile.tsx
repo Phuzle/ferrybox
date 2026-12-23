@@ -1,36 +1,15 @@
 import * as React from "react"
-import {
-  ArrowLeftIcon,
-  CircleXIcon,
-  CloudIcon,
-  DatabaseIcon,
-  KeyRoundIcon,
-  LogInIcon,
-  RefreshCwIcon,
-  StarIcon,
-  UndoIcon,
-} from "lucide-react"
+import { DatabaseIcon, KeyRoundIcon, LogInIcon, RefreshCwIcon, StarIcon, UndoIcon } from "lucide-react"
 
-import { Countdown, OwnerBadge, ProfileState, SignInText, useNow } from "@/components/aws-bits"
+import { Countdown, ProfileState, SignInText, useNow } from "@/components/aws-bits"
 import { KeysDialog } from "@/components/aws-keys-dialog"
 import { AWSSignInDialog } from "@/components/aws-sign-in"
-import { Field, Section } from "@/components/page"
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Badge } from "@/components/ui/badge"
+import { Details, Facts, Failed, Field, Nothing, PageHeader, Reading, Section } from "@/components/page"
 import { Button } from "@/components/ui/button"
-import {
-  Empty,
-  EmptyContent,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@/components/ui/empty"
-import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import type { AWSStatus } from "@/lib/api"
 import { databasesPath } from "@/lib/aws-databases"
-import { awsKeys, profilesPath, ssoPath, type AWSProfiles } from "@/lib/aws"
+import { awsKeys, ssoPath, type AWSProfiles } from "@/lib/aws"
 import { keysLabel, keysState, type KeysAction } from "@/lib/aws-keys"
 import { sentence, timeAgo } from "@/lib/format"
 import { Link } from "@/lib/router"
@@ -55,39 +34,18 @@ export function AWSProfilePage({ profile }: { profile: string }) {
   const session = p?.sso_session ? sso.data?.sessions.find((s) => s.name === p.sso_session) : undefined
   const warnMs = (status.data?.warn_minutes_effective ?? 15) * 60_000
 
-  if (!status.data) {
-    return status.error ? (
-      <Alert variant="destructive">
-        <CircleXIcon />
-        <AlertTitle>Could not read the AWS profiles</AlertTitle>
-        <AlertDescription>{sentence(status.error.message)}</AlertDescription>
-      </Alert>
-    ) : (
-      <div className="flex max-w-4xl flex-col gap-4">
-        <Skeleton className="h-10 w-64" />
-        <Skeleton className="h-40" />
-      </div>
-    )
-  }
   if (!p) {
     return (
-      <Empty className="flex-1">
-        <EmptyHeader>
-          <EmptyMedia variant="icon">
-            <CloudIcon />
-          </EmptyMedia>
-          <EmptyTitle>No AWS profile {profile}</EmptyTitle>
-          <EmptyDescription>~/.aws/config and ~/.aws/credentials have no profile by that name.</EmptyDescription>
-        </EmptyHeader>
-        <EmptyContent>
-          <Button variant="outline" asChild>
-            <Link href={profilesPath()}>
-              <ArrowLeftIcon data-icon="inline-start" />
-              AWS sessions
-            </Link>
-          </Button>
-        </EmptyContent>
-      </Empty>
+      <>
+        <PageHeader title={profile} />
+        {status.data ? (
+          <Nothing>~/.aws has no profile with this name</Nothing>
+        ) : status.error ? (
+          <Failed title="Could not read the AWS profiles" error={status.error} onRetry={() => void status.refresh()} />
+        ) : (
+          <Reading what="it" />
+        )}
+      </>
     )
   }
 
@@ -99,95 +57,73 @@ export function AWSProfilePage({ profile }: { profile: string }) {
   const region = conf?.region ?? conf?.settings?.find((s) => s.key === "region")?.value
 
   return (
-    <div className="flex max-w-4xl flex-col gap-8">
-      <header className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex min-w-0 flex-col gap-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="truncate page-title">{p.profile}</h1>
-            <Badge variant="outline">{p.kind}</Badge>
-            {p.default && <Badge>default</Badge>}
-            <OwnerBadge owner={conf?.owner} />
-          </div>
-          <div className="text-muted-foreground">
+    <>
+      <PageHeader
+        title={p.profile}
+        summary={
+          <span>
             <ProfileState p={p} />
-          </div>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {p.needs_sign_in && p.sso_session && (
-            <Button onClick={() => setSignIn(p.sso_session)}>
-              <LogInIcon data-icon="inline-start" />
-              Sign in to {p.sso_session}
-            </Button>
-          )}
-          {p.kind !== "other" && (
-            <Button variant="outline" disabled={busy !== null} onClick={() => run("check", () => checkProfile(p.profile))}>
-              {busy === "check" ? <Spinner data-icon="inline-start" /> : <RefreshCwIcon data-icon="inline-start" />}
-              Check now
-            </Button>
-          )}
-          {!p.default && p.kind !== "other" && (
-            <Button
-              variant="outline"
-              disabled={busy !== null}
-              onClick={() => run("default", () => setDefaultProfile(p.profile))}
-            >
-              {busy === "default" ? <Spinner data-icon="inline-start" /> : <StarIcon data-icon="inline-start" />}
-              Make default
-            </Button>
-          )}
-          <Button variant="outline" asChild>
-            <Link href={databasesPath(p.profile)}>
-              <DatabaseIcon data-icon="inline-start" />
-              Databases
-            </Link>
-          </Button>
-        </div>
-      </header>
-
-      <Section title="Identity">
-        <Field label="Account">
-          {p.account ? <span className="tabular-nums">{p.account}</span> : <span className="text-muted-foreground">not known yet</span>}
-        </Field>
-        <Field label="Role">{p.role ?? <span className="text-muted-foreground">not known yet</span>}</Field>
-        <Field label="Checked">
-          {p.checked_at ? (
-            <span title={new Date(p.checked_at).toLocaleString()}>
-              {timeAgo(p.checked_at, now)} (aws sts get-caller-identity)
-            </span>
-          ) : (
-            <span className="text-muted-foreground">not checked yet</span>
-          )}
-        </Field>
-        {p.error && (
-          <Field label="Last error">
-            <span className="text-destructive">{sentence(p.error)}</span>
-          </Field>
-        )}
-      </Section>
-
-      <Section title="Credentials">
-        <Field label="State">
-          <ProfileState p={p} />
-        </Field>
-        {p.sso_session && (
-          <Field label="SSO sign-in">
-            {session ? (
-              <SignInText session={session} now={now} warnMs={warnMs} />
-            ) : (
-              <Countdown iso={p.sign_in_expires} now={now} warnMs={warnMs} />
+            {p.default && <span className="ml-3">Default for new shells</span>}
+          </span>
+        }
+        actions={
+          <>
+            {p.kind !== "other" && !p.default && (
+              <Button variant="ghost" disabled={busy !== null} onClick={() => run("default", () => setDefaultProfile(p.profile))}>
+                {busy === "default" ? <Spinner data-icon="inline-start" /> : <StarIcon data-icon="inline-start" />}
+                Make default
+              </Button>
             )}
-          </Field>
-        )}
-        <Field label="Role session">
-          {p.role_expires ? (
-            <Countdown iso={p.role_expires} now={now} warnMs={warnMs} />
-          ) : (
-            <span className="text-muted-foreground">none cached</span>
-          )}
-        </Field>
-        <Field label="Keys">
-          {keysState(conf) ? (
-            <span className="flex flex-wrap items-center gap-2">
+            {p.kind !== "other" && (
+              <Button variant="outline" disabled={busy !== null} onClick={() => run("check", () => checkProfile(p.profile))}>
+                {busy === "check" ? <Spinner data-icon="inline-start" /> : <RefreshCwIcon data-icon="inline-start" />}
+                Check now
+              </Button>
+            )}
+            {p.needs_sign_in && p.sso_session ? (
+              <Button onClick={() => setSignIn(p.sso_session)}>
+                <LogInIcon data-icon="inline-start" />
+                Sign in
+              </Button>
+            ) : (
+              <Button asChild>
+                <Link href={databasesPath(p.profile)}>
+                  <DatabaseIcon data-icon="inline-start" />
+                  Databases
+                </Link>
+              </Button>
+            )}
+          </>
+        }
+      />
+
+      {p.error && !p.healthy && <Failed title={p.needs_sign_in ? "The sign-in has ended" : "AWS refused it"} error={new Error(p.error)} />}
+
+      <Facts
+        items={[
+          ["Account", p.account ?? "Not known yet"],
+          ["Role", p.role ?? "Not known yet"],
+          ...(p.sso_session
+            ? ([
+                [
+                  "Sign-in",
+                  <span key="s" className="inline-flex gap-3">
+                    <Link href={ssoPath(p.sso_session)} className="underline underline-offset-4">
+                      {p.sso_session}
+                    </Link>
+                    {session && <SignInText session={session} now={now} warnMs={warnMs} />}
+                  </span>,
+                ],
+              ] as [string, React.ReactNode][])
+            : []),
+          ["Checked", p.checked_at ? timeAgo(p.checked_at, now) : "Not yet"],
+        ]}
+      />
+
+      {keysState(conf) && (
+        <Section title="Keys">
+        <Field label="Kept in">
+          <span className="flex flex-wrap items-center gap-2">
               <span className={keysState(conf) === "plaintext" ? "text-warn-text" : undefined}>
                 {keysLabel(conf)}
               </span>
@@ -203,72 +139,49 @@ export function AWSProfilePage({ profile }: { profile: string }) {
                 </Button>
               )}
             </span>
-          ) : (
-            <span className="text-muted-foreground">Stay with the AWS CLI; ferrybox shows only their state.</span>
-          )}
         </Field>
-      </Section>
+        </Section>
+      )}
 
-      <Section title="Configuration">
-        <Field label="Kind">{p.kind}</Field>
-        <Field label="SSO session">
-          {p.sso_session ? (
-            <Link href={ssoPath(p.sso_session)} className="underline underline-offset-4">
-              {p.sso_session}
-            </Link>
-          ) : (
-            <span className="text-muted-foreground">none</span>
+      <Details>
+        <Section title="Profile">
+          <Field label="Kind">{p.kind}</Field>
+          <Field label="Role session">{p.role_expires ? <Countdown iso={p.role_expires} now={now} warnMs={warnMs} /> : "None kept"}</Field>
+          <Field label="Region">{region ?? <span className="text-muted-foreground">not set</span>}</Field>
+          {conf?.role_arn && (
+            <Field label="Role ARN">
+              <span className="break-all font-mono text-xs">{conf.role_arn}</span>
+            </Field>
           )}
-        </Field>
-        <Field label="Region">{region ?? <span className="text-muted-foreground">not set</span>}</Field>
-        {conf?.role_arn && (
-          <Field label="Role ARN">
-            <span className="break-all font-mono text-xs">{conf.role_arn}</span>
+          <Field label="Defined in">
+            {conf?.files.length ? (
+              <span className="flex flex-col font-mono text-xs">
+                {conf.files.map((f) => (
+                  <span key={f}>{f}</span>
+                ))}
+              </span>
+            ) : (
+              <span className="text-muted-foreground">{config.error ? sentence(config.error.message) : "…"}</span>
+            )}
           </Field>
-        )}
-        <Field label="Defined in">
-          {conf?.files.length ? (
-            <span className="flex flex-col font-mono text-xs">
-              {conf.files.map((f) => (
-                <span key={f}>{f}</span>
-              ))}
-            </span>
-          ) : (
-            <span className="text-muted-foreground">{config.error ? sentence(config.error.message) : "…"}</span>
+          {conf?.settings && conf.settings.length > 0 && (
+            <Field label="Settings">
+              <span className="flex flex-col gap-0.5 font-mono text-xs">
+                {conf.settings.map((s) => (
+                  <span key={`${s.line}:${s.key}`} className="break-all">
+                    {s.key} = {s.value}
+                  </span>
+                ))}
+              </span>
+            </Field>
           )}
-        </Field>
-        {conf?.settings && conf.settings.length > 0 && (
-          <Field label="Settings">
-            <span className="flex flex-col gap-0.5 font-mono text-xs">
-              {conf.settings.map((s) => (
-                <span key={`${s.line}:${s.key}`} className="break-all">
-                  {s.key} = {s.value}
-                </span>
-              ))}
-            </span>
-          </Field>
-        )}
-      </Section>
-
-      <Section title="Links">
-        <Field label="Databases">
-          <Link href={databasesPath(p.profile)} className="underline underline-offset-4">
-            Databases of {p.profile}
-          </Link>
-        </Field>
-        {p.sso_session && (
-          <Field label="Same sign-in">
-            <Link href={profilesPath(p.sso_session)} className="underline underline-offset-4">
-              Every profile of {p.sso_session}
-            </Link>
-          </Field>
-        )}
-      </Section>
+        </Section>
+      </Details>
 
       {keysDialog && <KeysDialog profile={p.profile} action={keysDialog} onClose={() => setKeysDialog(undefined)} />}
       {signIn && (
         <AWSSignInDialog session={signIn} onClose={() => setSignIn(undefined)} onDone={() => setSignIn(undefined)} />
       )}
-    </div>
+    </>
   )
 }

@@ -11,7 +11,7 @@ import { toast } from "sonner"
 import { AWSSignInDialog } from "@/components/aws-sign-in"
 import { HistorySection, LogSection } from "@/components/forward-sections"
 import { HealthDot } from "@/components/health-dot"
-import { Field, Section } from "@/components/page"
+import { Field, Reading, Section } from "@/components/page"
 import { ProfileLink, TunnelActions, TunnelFacts, TunnelNeedsTool } from "@/components/tunnel-panels"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -41,7 +41,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import {
@@ -140,12 +139,7 @@ export function AWSClusterPage({ name }: { name: string }) {
   )
 
   if (status.loading || (!load.data && !load.error && profileName)) {
-    return (
-      <div className="flex flex-col gap-4">
-        <Skeleton className="h-10 w-64" />
-        <Skeleton className="h-48 w-full" />
-      </div>
-    )
+    return <Reading what="it" />
   }
   if (!profileName) {
     return (
@@ -187,7 +181,7 @@ export function AWSClusterPage({ name }: { name: string }) {
     // any are kept, still have their state, history and log to show.
     const signedOut = !!profile?.needs_sign_in || awsSignedOut(load.error)
     return (
-      <div className="flex max-w-4xl flex-col gap-8">
+      <>
         {signedOut ? (
           <SignedOut profile={profileName} session={profile?.sso_session} what="clusters" onSignIn={setSignIn} />
         ) : (
@@ -218,12 +212,12 @@ export function AWSClusterPage({ name }: { name: string }) {
         {(fwds.length > 0 || context) && forwardsPart}
         {openDialog}
         {signInDialog}
-      </div>
+      </>
     )
   }
 
   return (
-    <div className="flex max-w-4xl flex-col gap-8">
+    <>
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex min-w-0 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -316,7 +310,7 @@ export function AWSClusterPage({ name }: { name: string }) {
       {openDialog}
       {add.dialog}
       {signInDialog}
-    </div>
+    </>
   )
 }
 
@@ -422,28 +416,26 @@ function ForwardsPart({
               : "No port-forwards yet. Add the cluster to the kubeconfig, then open one."}
           </p>
         ) : (
-          <div className="min-w-0">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="w-12">On</TableHead>
-                  <TableHead>Local</TableHead>
-                  <TableHead>Goes to</TableHead>
-                  <TableHead className="hidden sm:table-cell">State</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {forwards.map((f) => (
-                  <ForwardRow
-                    key={f.id}
-                    f={f}
-                    selected={f.id === selected?.id}
-                    href={withSearch(page.split("?")[0], { forward: String(f.id) }, page.split("?")[1])}
-                  />
-                ))}
-              </TableBody>
-            </Table>
-          </div>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-12">On</TableHead>
+                <TableHead>Local</TableHead>
+                <TableHead>Goes to</TableHead>
+                <TableHead className="hidden sm:table-cell">State</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {forwards.map((f) => (
+                <ForwardRow
+                  key={f.id}
+                  f={f}
+                  selected={f.id === selected?.id}
+                  href={withSearch(page.split("?")[0], { forward: String(f.id) }, page.split("?")[1])}
+                />
+              ))}
+            </TableBody>
+          </Table>
         )}
       </Section>
       {selected && (

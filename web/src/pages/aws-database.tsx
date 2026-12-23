@@ -15,7 +15,7 @@ import {
 import { AWSSignInDialog } from "@/components/aws-sign-in"
 import { HistorySection, LogSection, nextTry } from "@/components/forward-sections"
 import { HealthDot } from "@/components/health-dot"
-import { Field, Section } from "@/components/page"
+import { Field, Reading, Section } from "@/components/page"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -27,7 +27,6 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
-import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import {
   awsDBKeys,
@@ -78,12 +77,7 @@ export function AWSDatabasePage({ id }: { id: string }) {
     all.find((x) => x.id === id)
 
   if (status.loading || (!dbs.data && !dbs.error && profileName)) {
-    return (
-      <div className="flex flex-col gap-4">
-        <Skeleton className="h-10 w-64" />
-        <Skeleton className="h-48 w-full" />
-      </div>
-    )
+    return <Reading what="it" />
   }
   if (!profileName) {
     return (
@@ -140,7 +134,7 @@ export function AWSDatabasePage({ id }: { id: string }) {
     )
     if (profile?.needs_sign_in) {
       return (
-        <div className="flex flex-col gap-8">
+        <>
           <SignedOut
             profile={profileName}
             session={profile.sso_session}
@@ -161,11 +155,11 @@ export function AWSDatabasePage({ id }: { id: string }) {
             />
           )}
           {tunnel}
-        </div>
+        </>
       )
     }
     return (
-      <div className="flex flex-col gap-8">
+      <>
         <Empty className={tunnel ? undefined : "flex-1"}>
           <EmptyHeader>
             <EmptyMedia variant="icon">
@@ -190,7 +184,7 @@ export function AWSDatabasePage({ id }: { id: string }) {
           </EmptyContent>
         </Empty>
         {tunnel}
-      </div>
+      </>
     )
   }
 
@@ -212,7 +206,7 @@ export function AWSDatabasePage({ id }: { id: string }) {
   }
 
   return (
-    <div className="flex max-w-4xl flex-col gap-8">
+    <>
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex min-w-0 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -410,7 +404,7 @@ export function AWSDatabasePage({ id }: { id: string }) {
           onDone={afterSignIn}
         />
       )}
-    </div>
+    </>
   )
 }
 

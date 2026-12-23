@@ -1,31 +1,13 @@
 import * as React from "react"
-import {
-  CircleXIcon,
-  HistoryIcon,
-  LogInIcon,
-  LogOutIcon,
-  PlusIcon,
-  ShieldCheckIcon,
-  Trash2Icon,
-  UserPlusIcon,
-} from "lucide-react"
+import { EllipsisIcon, HistoryIcon, LogOutIcon, PlusIcon, Trash2Icon, UserPlusIcon } from "lucide-react"
 
-import { ExpiryBanner, OwnerBadge, SignInText, useNow } from "@/components/aws-bits"
+import { SignInText, signInTone, useNow } from "@/components/aws-bits"
 import { DeleteSSODialog } from "@/components/aws-config-history"
 import { AWSSignInDialog, useFollowSignIns } from "@/components/aws-sign-in"
 import { AddSessionDialog, PickRolesDialog, SignOutDialog } from "@/components/aws-sso-dialogs"
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { Failed, Nothing, PageHeader, Reading } from "@/components/page"
 import { Button } from "@/components/ui/button"
-import {
-  Empty,
-  EmptyContent,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@/components/ui/empty"
-import { Skeleton } from "@/components/ui/skeleton"
-import { Spinner } from "@/components/ui/spinner"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import {
   Table,
   TableBody,
@@ -34,12 +16,12 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type { AWSSSOSession, AWSStatus } from "@/lib/api"
 import { historyPath } from "@/lib/aws-history"
-import { awsKeys, lastSignInError, profilesOf, profilesPath, signingIn, signInState, ssoPath } from "@/lib/aws"
-import { plural, sentence } from "@/lib/format"
+import { awsKeys, lastSignInError, profilesOf, signingIn, signInState, ssoPath } from "@/lib/aws"
+import { countdown } from "@/lib/format"
 import { Link, rowLink } from "@/lib/router"
+import { byTone } from "@/lib/tone"
 import { useQuery } from "@/lib/use-query"
 
 export type SSOList = { sessions: AWSSSOSession[] }
@@ -58,189 +40,113 @@ export function AWSSSOPage() {
   const [deleting, setDeleting] = React.useState<string>()
 
   const warnMs = (status.data?.warn_minutes_effective ?? 15) * 60_000
-  const sessions = sso.data?.sessions ?? []
+  // The sign-ins that ended or end soon come first.
+  const sessions = [...(sso.data?.sessions ?? [])].sort((a, b) => byTone(signInTone[signInState(a, now, warnMs)], signInTone[signInState(b, now, warnMs)]))
   const profiles = status.data?.profiles
   useFollowSignIns(sso.data?.sessions)
 
   return (
-    <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="page-title">SSO sessions</h1>
-          <p className="text-muted-foreground">
-            Your organizations' AWS access portals, their sign-ins and the profiles they serve. Tokens stay in the AWS
-            CLI's cache.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="outline" asChild>
-            <Link href={historyPath}>
-              <HistoryIcon data-icon="inline-start" />
-              History
-            </Link>
-          </Button>
-          <Button onClick={() => setAdding(true)}>
-            <PlusIcon data-icon="inline-start" />
-            Add SSO session
-          </Button>
-        </div>
-      </div>
-
-      {sso.error && (
-        <Alert variant="destructive">
-          <CircleXIcon />
-          <AlertTitle>Could not read the SSO sessions</AlertTitle>
-          <AlertDescription>{sentence(sso.error.message)}</AlertDescription>
-        </Alert>
-      )}
-
-      <ExpiryBanner sessions={sessions} now={now} warnMs={warnMs} onSignIn={setSignIn} />
-
-      {!sso.data ? (
-        sso.error ? null : <Skeleton className="h-40" />
-      ) : sessions.length === 0 ? (
-        <Empty className="border border-dashed">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <ShieldCheckIcon />
-            </EmptyMedia>
-            <EmptyTitle>No SSO sessions yet</EmptyTitle>
-            <EmptyDescription>
-              Add your organization's AWS access portal; ferrybox signs you in and turns accounts and roles into
-              profiles.
-            </EmptyDescription>
-          </EmptyHeader>
-          <EmptyContent>
+    <>
+      <PageHeader
+        title="SSO"
+        actions={
+          <>
+            <Button variant="ghost" className="text-muted-foreground" asChild>
+              <Link href={historyPath}>
+                <HistoryIcon data-icon="inline-start" />
+                Changes
+              </Link>
+            </Button>
             <Button onClick={() => setAdding(true)}>
               <PlusIcon data-icon="inline-start" />
-              Add SSO session
+              Add session
             </Button>
-          </EmptyContent>
-        </Empty>
+          </>
+        }
+      />
+
+      {sso.error && <Failed title="Could not read the sign-ins" error={sso.error} onRetry={() => void sso.refresh()} />}
+
+      {!sso.data ? (
+        sso.error ? null : <Reading what="the sign-ins" />
+      ) : sessions.length === 0 ? (
+        <Nothing>No sign-ins yet. Add your organization&apos;s AWS access portal, then pick accounts and roles.</Nothing>
       ) : (
-        <div className="min-w-0">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Name</TableHead>
-                <TableHead className="hidden xl:table-cell">Start URL</TableHead>
-                <TableHead className="hidden md:table-cell">Region</TableHead>
-                <TableHead>Sign-in</TableHead>
-                <TableHead className="hidden sm:table-cell">Profiles</TableHead>
-                <TableHead className="text-right">
-                  <span className="sr-only">Actions</span>
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {sessions.map((s) => {
-                const mine = profilesOf(profiles, s.name)
-                const state = signInState(s, now, warnMs)
-                const signedIn = state === "signed-in" || state === "expiring"
-                return (
-                  <TableRow key={s.name} {...rowLink(ssoPath(s.name))}>
-                    <TableCell className="font-medium">
-                      <span className="flex items-center gap-2">
-                        <Link href={ssoPath(s.name)} className="hover:underline">
-                          {s.name}
-                        </Link>
-                        <OwnerBadge owner={s.owner} />
-                      </span>
-                      <span className="block max-w-56 truncate text-xs font-normal text-muted-foreground xl:hidden">
-                        {s.start_url}
-                      </span>
-                    </TableCell>
-                    <TableCell className="hidden max-w-72 truncate xl:table-cell" title={s.start_url}>
-                      {s.start_url}
-                    </TableCell>
-                    <TableCell className="hidden md:table-cell">{s.region}</TableCell>
-                    <TableCell>
-                      <SignInText session={s} now={now} warnMs={warnMs} />
-                      {lastSignInError(s) && (
-                        <span className="block max-w-56 truncate text-xs text-destructive" title={lastSignInError(s)}>
-                          Last sign-in failed
-                        </span>
-                      )}
-                    </TableCell>
-                    <TableCell className="hidden sm:table-cell">
-                      {profiles ? (
-                        <Link href={profilesPath(s.name)} className="underline underline-offset-4">
-                          {plural(mine.length, "profile")}
-                        </Link>
+        <Table aria-label="Sign-ins">
+          <TableHeader>
+            <TableRow>
+              <TableHead>State</TableHead>
+              <TableHead>Name</TableHead>
+              <TableHead className="hidden sm:table-cell">Left</TableHead>
+              <TableHead className="hidden md:table-cell">Profiles</TableHead>
+              <TableHead className="w-0">
+                <span className="sr-only">Actions</span>
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {sessions.map((s) => {
+              const mine = profilesOf(profiles, s.name)
+              const state = signInState(s, now, warnMs)
+              const signedIn = state === "signed-in" || state === "expiring"
+              return (
+                <TableRow key={s.name} {...rowLink(ssoPath(s.name))}>
+                  <TableCell title={lastSignInError(s)}>
+                    <SignInText session={s} now={now} warnMs={warnMs} />
+                  </TableCell>
+                  <TableCell>
+                    <Link href={ssoPath(s.name)} className="font-medium underline-offset-4 hover:underline">
+                      {s.name}
+                    </Link>
+                  </TableCell>
+                  <TableCell className="hidden tabular-nums sm:table-cell">{signedIn && s.token.expires_at && countdown((Date.parse(s.token.expires_at) - now) / 1000)}</TableCell>
+                  <TableCell className="hidden text-muted-foreground md:table-cell">
+                    <span className="block max-w-96 truncate">{mine.map((p) => p.profile).join(", ")}</span>
+                  </TableCell>
+                  <TableCell className="py-1.5">
+                    <div className="flex items-center justify-end gap-2">
+                      {signingIn(s) ? (
+                        <Button size="sm" variant="outline" onClick={() => setSignIn(s.name)}>
+                          Show the code
+                        </Button>
                       ) : (
-                        <span className="text-muted-foreground">-</span>
+                        state !== "signed-in" && (
+                          <Button size="sm" variant="outline" onClick={() => setSignIn(s.name)}>
+                            {state === "expiring" ? "Renew" : "Sign in"}
+                          </Button>
+                        )
                       )}
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex justify-end gap-1">
-                        {signedIn ? (
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button
-                                size="icon-sm"
-                                variant="ghost"
-                                onClick={() => setSignOut(s.name)}
-                                aria-label={`Sign out of ${s.name}`}
-                              >
-                                <LogOutIcon />
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent>Sign out</TooltipContent>
-                          </Tooltip>
-                        ) : null}
-                        {signingIn(s) ? (
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <Button size="sm" variant="outline" onClick={() => setSignIn(s.name)}>
-                                <Spinner data-icon="inline-start" />
-                                Signing in…
-                              </Button>
-                            </TooltipTrigger>
-                            <TooltipContent>Show the sign-in (code, link, cancel)</TooltipContent>
-                          </Tooltip>
-                        ) : (
-                          state !== "signed-in" && (
-                            <Button size="sm" variant="outline" onClick={() => setSignIn(s.name)}>
-                              <LogInIcon data-icon="inline-start" />
-                              {state === "signed-out" ? "Sign in" : "Sign in again"}
-                            </Button>
-                          )
-                        )}
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <Button
-                              size="icon-sm"
-                              variant="ghost"
-                              onClick={() => setPickFor(s.name)}
-                              aria-label={`Add profiles from ${s.name}`}
-                            >
-                              <UserPlusIcon />
-                            </Button>
-                          </TooltipTrigger>
-                          <TooltipContent>Add profiles (accounts and roles)</TooltipContent>
-                        </Tooltip>
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <Button
-                              size="icon-sm"
-                              variant="ghost"
-                              className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                              onClick={() => setDeleting(s.name)}
-                              aria-label={`Delete ${s.name}`}
-                            >
-                              <Trash2Icon />
-                            </Button>
-                          </TooltipTrigger>
-                          <TooltipContent>Delete the SSO session and its profiles</TooltipContent>
-                        </Tooltip>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                )
-              })}
-            </TableBody>
-          </Table>
-        </div>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button variant="ghost" size="icon-sm" aria-label={`More for ${s.name}`}>
+                            <EllipsisIcon />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-auto min-w-44">
+                          <DropdownMenuItem onSelect={() => setPickFor(s.name)}>
+                            <UserPlusIcon />
+                            Add profiles
+                          </DropdownMenuItem>
+                          {signedIn && (
+                            <DropdownMenuItem onSelect={() => setSignOut(s.name)}>
+                              <LogOutIcon />
+                              Sign out
+                            </DropdownMenuItem>
+                          )}
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem variant="destructive" onSelect={() => setDeleting(s.name)}>
+                            <Trash2Icon />
+                            Delete
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </div>
+                  </TableCell>
+                </TableRow>
+              )
+            })}
+          </TableBody>
+        </Table>
       )}
 
       {signIn && (
@@ -261,6 +167,6 @@ export function AWSSSOPage() {
           }}
         />
       )}
-    </div>
+    </>
   )
 }

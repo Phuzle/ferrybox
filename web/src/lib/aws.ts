@@ -129,9 +129,9 @@ export function lastSignInError(s: Pick<AWSSSOSession, "login" | "token">): stri
 
 export const signInWords: Record<SignInState, string> = {
   "signed-in": "Signed in",
-  expiring: "Signs out soon",
-  expired: "Expired",
-  "signed-out": "Not signed in",
+  expiring: "Ends soon",
+  expired: "Ended",
+  "signed-out": "Signed out",
 }
 
 // profilesOf are the profiles that use SSO session name.

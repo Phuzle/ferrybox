@@ -530,7 +530,7 @@ export function AWSDatabasesPage() {
   }
 
   return (
-    <div className="flex flex-col gap-6">
+    <>
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex flex-col gap-1">
           <h1 className="page-title">Databases</h1>
@@ -641,7 +641,7 @@ export function AWSDatabasesPage() {
       {cliHint && (
         <CLIHintDialog {...cliHint} onClose={() => setCliHint(undefined)} />
       )}
-    </div>
+    </>
   )
 }
 
@@ -815,49 +815,47 @@ function DatabasesTable({
           </EmptyHeader>
         </Empty>
       ) : (
-        <div className="min-w-0">
-          <Table>
-            <TableHeader>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Database</TableHead>
+              <TableHead className="hidden 2xl:table-cell">Engine</TableHead>
+              <TableHead className="hidden 2xl:table-cell">
+                Endpoint
+              </TableHead>
+              <TableHead className="hidden 2xl:table-cell">Status</TableHead>
+              <TableHead className="hidden lg:table-cell">Tunnel</TableHead>
+              <TableHead className="hidden text-right lg:table-cell">
+                IAM token
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {shown.length === 0 && (
               <TableRow>
-                <TableHead>Database</TableHead>
-                <TableHead className="hidden 2xl:table-cell">Engine</TableHead>
-                <TableHead className="hidden 2xl:table-cell">
-                  Endpoint
-                </TableHead>
-                <TableHead className="hidden 2xl:table-cell">Status</TableHead>
-                <TableHead className="hidden lg:table-cell">Tunnel</TableHead>
-                <TableHead className="hidden text-right lg:table-cell">
-                  IAM token
-                </TableHead>
+                <TableCell
+                  colSpan={6}
+                  className="text-center text-muted-foreground"
+                >
+                  Nothing matches.
+                </TableCell>
               </TableRow>
-            </TableHeader>
-            <TableBody>
-              {shown.length === 0 && (
-                <TableRow>
-                  <TableCell
-                    colSpan={6}
-                    className="text-center text-muted-foreground"
-                  >
-                    Nothing matches.
-                  </TableCell>
-                </TableRow>
-              )}
-              {shown.map((d) => (
-                <DatabaseRow
-                  key={`${d.kind}/${d.id}`}
-                  profile={profile}
-                  d={d}
-                  forward={tunnelFor(forwards, profile, d)}
-                  forwardsMissing={forwardsMissing}
-                  onTunnel={() => onTunnel(d)}
-                  onRunAs={(f) => onRunAs(f, d)}
-                  onCopyToken={() => onCopyToken(d)}
-                  onSignIn={onSignIn}
-                />
-              ))}
-            </TableBody>
-          </Table>
-        </div>
+            )}
+            {shown.map((d) => (
+              <DatabaseRow
+                key={`${d.kind}/${d.id}`}
+                profile={profile}
+                d={d}
+                forward={tunnelFor(forwards, profile, d)}
+                forwardsMissing={forwardsMissing}
+                onTunnel={() => onTunnel(d)}
+                onRunAs={(f) => onRunAs(f, d)}
+                onCopyToken={() => onCopyToken(d)}
+                onSignIn={onSignIn}
+              />
+            ))}
+          </TableBody>
+        </Table>
       )}
     </section>
   )

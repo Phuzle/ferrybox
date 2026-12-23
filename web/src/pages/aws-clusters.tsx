@@ -573,81 +573,79 @@ function ClustersTable({
           onChange={(e) => setSearch(e.target.value)}
         />
       </div>
-      <div className="min-w-0">
-        <Table>
-          <TableHeader>
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Cluster</TableHead>
+            <TableHead className="hidden md:table-cell">Version</TableHead>
+            <TableHead className="hidden md:table-cell">Status</TableHead>
+            <TableHead className="hidden lg:table-cell">Region</TableHead>
+            <TableHead>In kubeconfig</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {shown.length === 0 && (
             <TableRow>
-              <TableHead>Cluster</TableHead>
-              <TableHead className="hidden md:table-cell">Version</TableHead>
-              <TableHead className="hidden md:table-cell">Status</TableHead>
-              <TableHead className="hidden lg:table-cell">Region</TableHead>
-              <TableHead>In kubeconfig</TableHead>
+              <TableCell colSpan={5} className="text-center text-muted-foreground">
+                Nothing matches.
+              </TableCell>
             </TableRow>
-          </TableHeader>
-          <TableBody>
-            {shown.length === 0 && (
-              <TableRow>
-                <TableCell colSpan={5} className="text-center text-muted-foreground">
-                  Nothing matches.
+          )}
+          {shown.map((c) => {
+            const href = clusterPath(profile, c.name, load.data?.region)
+            const ctx = contextFor(contexts, c, profile)
+            const on = clusterForwards(forwards, { name: c.name, context: c.context ?? ctx?.name }, profile).filter(
+              (f) => f.enabled
+            ).length
+            return (
+              <TableRow key={`${c.region}/${c.name}`} {...rowLink(href)}>
+                <TableCell>
+                  <Link href={href} className="font-medium underline-offset-4 hover:underline">
+                    {c.name}
+                  </Link>
+                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground md:hidden">
+                    <HealthDot state={clusterHealth(c.status)} />
+                    {c.status} · {c.version}
+                  </div>
+                  {on > 0 && (
+                    <div className="text-xs text-muted-foreground">{plural(on, "port-forward")} on</div>
+                  )}
+                </TableCell>
+                <TableCell className="hidden md:table-cell">{c.version}</TableCell>
+                <TableCell className="hidden md:table-cell">
+                  <span className="flex items-center gap-2">
+                    <HealthDot state={clusterHealth(c.status)} />
+                    {c.status}
+                  </span>
+                </TableCell>
+                <TableCell className="hidden lg:table-cell">{c.region}</TableCell>
+                <TableCell>
+                  {c.context || ctx ? (
+                    <span className="flex items-center gap-2">
+                      {ctx ? (
+                        contextHealth(ctx.health.state).spinning ? (
+                          <Spinner className="size-3" />
+                        ) : (
+                          <HealthDot state={contextHealth(ctx.health.state).dot} />
+                        )
+                      ) : null}
+                      <ContextLink name={c.context ?? ctx!.name} />
+                      {ctx?.current && <Badge variant="secondary">current</Badge>}
+                    </span>
+                  ) : (
+                    <AddToKubeconfigButton
+                      cluster={c}
+                      size="xs"
+                      busy={adding === c.name}
+                      onAdd={() => onAdd(c)}
+                    />
+                  )}
                 </TableCell>
               </TableRow>
-            )}
-            {shown.map((c) => {
-              const href = clusterPath(profile, c.name, load.data?.region)
-              const ctx = contextFor(contexts, c, profile)
-              const on = clusterForwards(forwards, { name: c.name, context: c.context ?? ctx?.name }, profile).filter(
-                (f) => f.enabled
-              ).length
-              return (
-                <TableRow key={`${c.region}/${c.name}`} {...rowLink(href)}>
-                  <TableCell>
-                    <Link href={href} className="font-medium underline-offset-4 hover:underline">
-                      {c.name}
-                    </Link>
-                    <div className="flex items-center gap-1.5 text-xs text-muted-foreground md:hidden">
-                      <HealthDot state={clusterHealth(c.status)} />
-                      {c.status} · {c.version}
-                    </div>
-                    {on > 0 && (
-                      <div className="text-xs text-muted-foreground">{plural(on, "port-forward")} on</div>
-                    )}
-                  </TableCell>
-                  <TableCell className="hidden md:table-cell">{c.version}</TableCell>
-                  <TableCell className="hidden md:table-cell">
-                    <span className="flex items-center gap-2">
-                      <HealthDot state={clusterHealth(c.status)} />
-                      {c.status}
-                    </span>
-                  </TableCell>
-                  <TableCell className="hidden lg:table-cell">{c.region}</TableCell>
-                  <TableCell>
-                    {c.context || ctx ? (
-                      <span className="flex items-center gap-2">
-                        {ctx ? (
-                          contextHealth(ctx.health.state).spinning ? (
-                            <Spinner className="size-3" />
-                          ) : (
-                            <HealthDot state={contextHealth(ctx.health.state).dot} />
-                          )
-                        ) : null}
-                        <ContextLink name={c.context ?? ctx!.name} />
-                        {ctx?.current && <Badge variant="secondary">current</Badge>}
-                      </span>
-                    ) : (
-                      <AddToKubeconfigButton
-                        cluster={c}
-                        size="xs"
-                        busy={adding === c.name}
-                        onAdd={() => onAdd(c)}
-                      />
-                    )}
-                  </TableCell>
-                </TableRow>
-              )
-            })}
-          </TableBody>
-        </Table>
-      </div>
+            )
+          })}
+        </TableBody>
+      </Table>
       <p className="text-xs text-muted-foreground">
         Add to kubeconfig writes {load.data.kubeconfig}, after a backup.
       </p>
@@ -737,25 +735,23 @@ function ContextsTab() {
           </EmptyContent>
         </Empty>
       ) : (
-        <div className="min-w-0">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Health</TableHead>
-                <TableHead>Context</TableHead>
-                <TableHead className="hidden 2xl:table-cell">Cluster</TableHead>
-                <TableHead className="hidden xl:table-cell">Namespace</TableHead>
-                <TableHead className="hidden xl:table-cell">AWS profile</TableHead>
-                <TableHead className="text-right">kubectl</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {data.contexts.map((c) => (
-                <ContextRow key={c.name} c={c} busy={busy === c.name} onUse={() => use(c)} />
-              ))}
-            </TableBody>
-          </Table>
-        </div>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Health</TableHead>
+              <TableHead>Context</TableHead>
+              <TableHead className="hidden 2xl:table-cell">Cluster</TableHead>
+              <TableHead className="hidden xl:table-cell">Namespace</TableHead>
+              <TableHead className="hidden xl:table-cell">AWS profile</TableHead>
+              <TableHead className="text-right">kubectl</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {data.contexts.map((c) => (
+              <ContextRow key={c.name} c={c} busy={busy === c.name} onUse={() => use(c)} />
+            ))}
+          </TableBody>
+        </Table>
       )}
     </section>
   )
