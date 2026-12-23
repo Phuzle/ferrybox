@@ -510,7 +510,17 @@ func (m *Manager) Signer(k Key) (ssh.Signer, error) {
 // The secrets go first on purpose: if a step fails, the key is still listed
 // and `ferrybox keys rm` can be run again (missing secrets are skipped),
 // rather than leaving a secret in the store that nothing lists.
+//
+// A key in an active rotation is refused with ErrRotating before anything is
+// deleted: a server may still let the user in with that key only.
 func (m *Manager) Remove(k Key) error {
+	other, err := m.Repo.Rotating(k.ID)
+	if err != nil {
+		return err
+	}
+	if other != "" {
+		return fmt.Errorf("%w: %q and %q are in a rotation that is not finished; finish it, or cancel it if you no longer need it", ErrRotating, k.Name, other)
+	}
 	for _, id := range []string{privateID(k.ID), passphraseID(k.ID)} {
 		if err := m.Store.Delete(id); err != nil && !errors.Is(err, store.ErrNotFound) {
 			return fmt.Errorf("keys: remove %q from the store: %w", k.Name, err)

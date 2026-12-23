@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -29,6 +30,8 @@ func TestMain(m *testing.M) {
 	os.Unsetenv(daemon.WorkspaceEnv)
 	serviceRunner = &fakeRunner{}
 	serviceWait = 0
+	almLookPath = func() (string, error) { return "", exec.ErrNotFound } // never the real alm
+	almRunner = &fakeRunner{}
 	checkBinary = func(string, bool) (setup.CheckResult, error) { return setup.CheckResult{}, nil } // test binaries live in temp folders
 	setup.RetryDelay = 0
 	code := m.Run()

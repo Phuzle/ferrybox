@@ -57,6 +57,29 @@ export function providedCommands(cache: QueryCache): CommandItem[] {
   return out
 }
 
+// What is on screen can hold the command box closed: a token shown once
+// would be lost by going to another page. holdCommandBox holds it until
+// the returned function is called.
+const holds = new Set<symbol>()
+const holdListeners = new Set<() => void>()
+const holdsChanged = () => holdListeners.forEach((f) => f())
+
+export function holdCommandBox(): () => void {
+  const hold = Symbol()
+  holds.add(hold)
+  holdsChanged()
+  return () => {
+    if (holds.delete(hold)) holdsChanged()
+  }
+}
+
+export const commandBoxHeld = () => holds.size > 0
+
+export function onCommandBoxHold(f: () => void): () => void {
+  holdListeners.add(f)
+  return () => void holdListeners.delete(f)
+}
+
 // scoreText is how well one query word w matches text s (both lower
 // case): 0 for no match.
 export function scoreText(w: string, s: string): number {

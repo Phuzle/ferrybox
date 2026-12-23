@@ -125,43 +125,16 @@ var resultRe = regexp.MustCompile(`(?m)^ferrybox:([a-z]+)\s*$`)
 // run runs the remote script for mode on host with k's public key on stdin
 // and returns the script's answer.
 func (r Remote) run(ctx context.Context, host, mode string, k Key) (InstallResult, error) {
-	if host == "" || strings.HasPrefix(host, "-") || strings.ContainsAny(host, " \t\r\n") {
-		return "", fmt.Errorf("%w: %q", ErrBadDestination, host)
+	if err := checkDestination(host); err != nil {
+		return "", err
 	}
 	line := strings.TrimSpace(k.PublicKey)
 	if line == "" || strings.ContainsAny(line, "\r\n") {
 		return "", fmt.Errorf("keys: %q has no usable public key", k.Name)
 	}
-	bin := firstNonEmpty(r.SSH, "ssh")
-	args := []string{"-T", "-o", "RequestTTY=no", "-o", "LogLevel=ERROR"}
-	if looseHostKeys(r.sshConfig(ctx, host)["stricthostkeychecking"]) {
-		// Only ever tighten: a user's "yes" stays yes.
-		args = append(args, "-o", "StrictHostKeyChecking=ask")
-	}
-	args = append(append(args, r.Args...), "--", host, remoteCommand(mode))
-	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, bin, args...)
-	cmd.Stdin = strings.NewReader(line + "\n")
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if r.Stderr != nil {
-		cmd.Stderr = io.MultiWriter(&stderr, r.Stderr)
-	}
-	if len(r.Env) > 0 {
-		cmd.Env = append(os.Environ(), r.Env...)
-	}
-	runErr := cmd.Start()
-	if runErr == nil {
-		if r.Started != nil {
-			r.Started(cmd.Process.Pid)
-		}
-		runErr = cmd.Wait()
-		if r.Exited != nil {
-			r.Exited()
-		}
-	}
+	stdout, stderr, runErr := r.ssh(ctx, host, remoteCommand(mode), line+"\n")
 	answer := ""
-	if all := resultRe.FindAllStringSubmatch(stdout.String(), -1); len(all) > 0 {
+	if all := resultRe.FindAllStringSubmatch(stdout, -1); len(all) > 0 {
 		answer = all[len(all)-1][1]
 	}
 	switch answer {
@@ -176,14 +149,70 @@ func (r Remote) run(ctx context.Context, host, mode string, k Key) (InstallResul
 	case "badkey":
 		return "", fmt.Errorf("keys: the server did not accept %q's public key line", k.Name)
 	}
-	if hk := r.hostKeyChanged(ctx, host, stderr.String()); hk != nil {
+	if hk := r.hostKeyChanged(ctx, host, stderr); hk != nil {
 		return "", hk
 	}
-	msg := lastLines(stderr.String(), 3)
+	msg := lastLines(stderr, 3)
 	if runErr == nil {
 		return "", fmt.Errorf("keys: %s: no answer from the server's script (is sh there?)%s", host, msg)
 	}
 	return "", fmt.Errorf("keys: ssh %s: %v%s", host, runErr, msg)
+}
+
+func checkDestination(host string) error {
+	if host == "" || strings.HasPrefix(host, "-") || strings.ContainsAny(host, " \t\r\n") {
+		return fmt.Errorf("%w: %q", ErrBadDestination, host)
+	}
+	return nil
+}
+
+// command is the ssh that runs remote on host, with r's options, prompts
+// and a host key check at least as strict as the user's.
+func (r Remote) command(ctx context.Context, host, remote string) *exec.Cmd {
+	args := []string{"-T", "-o", "RequestTTY=no", "-o", "LogLevel=ERROR"}
+	if looseHostKeys(r.sshConfig(ctx, host)["stricthostkeychecking"]) {
+		// Only ever tighten: a user's "yes" stays yes.
+		args = append(args, "-o", "StrictHostKeyChecking=ask")
+	}
+	args = append(append(args, r.Args...), "--", host, remote)
+	cmd := exec.CommandContext(ctx, firstNonEmpty(r.SSH, "ssh"), args...)
+	if len(r.Env) > 0 {
+		cmd.Env = append(os.Environ(), r.Env...)
+	}
+	return cmd
+}
+
+// start starts cmd and tells r.Started; the func it returns waits for it
+// and tells r.Exited.
+func (r Remote) start(cmd *exec.Cmd) (wait func() error, err error) {
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	if r.Started != nil {
+		r.Started(cmd.Process.Pid)
+	}
+	return func() error {
+		err := cmd.Wait()
+		if r.Exited != nil {
+			r.Exited()
+		}
+		return err
+	}, nil
+}
+
+// ssh runs remote on host with stdin and returns what it wrote.
+func (r Remote) ssh(ctx context.Context, host, remote, stdin string) (stdout, stderr string, err error) {
+	var outb, errb bytes.Buffer
+	cmd := r.command(ctx, host, remote)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(stdin), &outb, &errb
+	if r.Stderr != nil {
+		cmd.Stderr = io.MultiWriter(&errb, r.Stderr)
+	}
+	wait, err := r.start(cmd)
+	if err == nil {
+		err = wait()
+	}
+	return outb.String(), errb.String(), err
 }
 
 func lastLines(s string, n int) string {

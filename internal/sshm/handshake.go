@@ -61,6 +61,10 @@ func Handshake(ctx context.Context, sshBin, host string) HandshakeResult {
 	return res
 }
 
+// Classify says what ssh's messages mean: auth_failed, host_key, unreachable
+// or error (HandshakeResult.Result).
+func Classify(stderr string) string { return classify(stderr) }
+
 func classify(stderr string) string {
 	s := strings.ToLower(stderr)
 	has := func(subs ...string) bool {

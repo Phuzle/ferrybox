@@ -8,7 +8,9 @@ import (
 	"io/fs"
 	"log/slog"
 	"net"
+	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -40,6 +42,12 @@ type Config struct {
 	// (e.g. "ferrybox.localhost" behind a local proxy) or loopback IPs. Exact
 	// names, no wildcards.
 	AllowedHosts []string `json:"allowed_hosts"`
+	// DashboardURL is where the dashboard is reached through a local HTTPS
+	// proxy: https://<a name under .localhost>, with a port if not 443. The
+	// dashboard answers to that name too, and desktop alerts link there.
+	// ferrybox setup --https sets it, --remove-https clears it; "" means
+	// http://<http_addr>, which works either way.
+	DashboardURL string `json:"dashboard_url,omitempty"`
 	// LogLevel is debug, info, warn or error.
 	LogLevel string `json:"log_level"`
 	// PushAddr is where the Sync push API listens: its own listener, with
@@ -73,6 +81,9 @@ var hostRE = regexp.MustCompile(`^(?i)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([
 // listener at addr answers to.
 func (c Config) HTTPHosts(addr string) []string {
 	hosts := append([]string(nil), c.AllowedHosts...)
+	if u, err := url.Parse(c.DashboardURL); err == nil && u.Hostname() != "" {
+		hosts = append(hosts, u.Hostname())
+	}
 	if h, _, err := net.SplitHostPort(addr); err == nil {
 		hosts = append(hosts, h)
 	}
@@ -82,13 +93,23 @@ func (c Config) HTTPHosts(addr string) []string {
 // LoadConfig reads path, writing DefaultConfig there (0600) if it does not
 // exist. Fields missing from the file keep their defaults.
 func LoadConfig(path string) (Config, error) {
-	cfg := DefaultConfig()
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+		cfg := DefaultConfig()
 		out, _ := json.MarshalIndent(cfg, "", "  ")
 		if err := os.WriteFile(path, append(out, '\n'), 0o600); err != nil {
 			return cfg, fmt.Errorf("config: %w", err)
 		}
+		return cfg, nil
+	}
+	return ReadConfig(path)
+}
+
+// ReadConfig is LoadConfig without creating anything: a missing file reads
+// as DefaultConfig.
+func ReadConfig(path string) (Config, error) {
+	cfg := DefaultConfig()
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
 		return cfg, nil
 	}
 	if err != nil {
@@ -103,6 +124,68 @@ func LoadConfig(path string) (Config, error) {
 		return cfg, fmt.Errorf("config %s: %w", path, err)
 	}
 	return cfg, nil
+}
+
+// EditConfig changes the workspace's config.json with edit (creating the
+// workspace, and the file with the defaults, if missing), and writes it back
+// whole or not at all. It writes nothing when edit changes nothing or the
+// result is not valid. The daemon reads config.json when it starts, so it
+// needs a restart to see the change.
+func (w Workspace) EditConfig(edit func(*Config)) error {
+	if _, err := w.ensure(); err != nil {
+		return err
+	}
+	path := w.ConfigPath()
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		return err
+	}
+	before, _ := json.Marshal(cfg)
+	edit(&cfg)
+	if after, _ := json.Marshal(cfg); bytes.Equal(before, after) {
+		return nil
+	}
+	if err := cfg.Validate(); err != nil {
+		return fmt.Errorf("config %s: %w", path, err)
+	}
+	// Through a symlink (a dotfiles folder), keep the link.
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(real), ".config.json.*") // 0600
+	if err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	defer os.Remove(tmp.Name())
+	out, _ := json.MarshalIndent(cfg, "", "  ")
+	_, err = tmp.Write(append(out, '\n'))
+	if err = errors.Join(err, tmp.Close()); err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	if err := os.Rename(tmp.Name(), real); err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	return nil
+}
+
+// checkDashboardURL accepts https://<name>.localhost, with an optional port.
+func checkDashboardURL(s string) error {
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme != "https" || !hostRE.MatchString(u.Hostname()) || !strings.HasSuffix(u.Hostname(), ".localhost") ||
+		u.Hostname() != strings.ToLower(u.Hostname()) || s != "https://"+u.Host || !validPort(u) {
+		return fmt.Errorf("dashboard_url: %q must be https:// and a lowercase name under .localhost, such as https://ferrybox.localhost", s)
+	}
+	return nil
+}
+
+// validPort accepts a URL without a port, or with one from 1 to 65535.
+func validPort(u *url.URL) bool {
+	if u.Host == u.Hostname() {
+		return true
+	}
+	n, err := strconv.Atoi(u.Port())
+	return err == nil && n > 0 && n <= 65535
 }
 
 // Validate checks the values.
@@ -120,6 +203,11 @@ func (c Config) Validate() error {
 		lh := strings.ToLower(strings.TrimSuffix(h, "."))
 		if !hostRE.MatchString(lh) || (lh != "localhost" && !strings.HasSuffix(lh, ".localhost")) {
 			return fmt.Errorf("allowed_hosts: %q must be a name under .localhost or a loopback IP (no ports, schemes or wildcards)", h)
+		}
+	}
+	if c.DashboardURL != "" {
+		if err := checkDashboardURL(c.DashboardURL); err != nil {
+			return err
 		}
 	}
 	if _, err := c.slogLevel(); err != nil {

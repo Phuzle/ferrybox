@@ -100,8 +100,11 @@ func currentBinary() (string, error) {
 
 func runSetup(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("setup", stderr)
-	serviceOnly := fs.Bool("service-only", false, "install and start the background service (launchd on macOS, systemd user unit on Linux); the same as "+prog+" setup with no mode")
+	serviceOnly := fs.Bool("service-only", false, "install and start the background service (launchd on macOS, systemd user unit on Linux); the same as "+prog+" setup with no mode, without its HTTPS question")
 	uninstall := fs.Bool("uninstall-service", false, "stop the background service and remove its file")
+	https := fs.Bool("https", false, "serve the dashboard at https://"+httpsHost()+" through alm proxy (asks first, never replaces a link)")
+	noHTTPS := fs.Bool("remove-https", false, "undo --https: remove the alm proxy link and go back to plain http://127.0.0.1")
+	yes := fs.Bool("y", false, "with --https: do not ask")
 	dryRun := fs.Bool("dry-run", false, "print the service file and commands without changing anything")
 	wsFlag := fs.String("workspace", "", "workspace folder (default $"+daemon.WorkspaceEnv+", else "+daemon.DefaultWorkspace+")")
 	binFlag := fs.String("binary", "", "ferrybox executable the service runs (default: this one)")
@@ -110,9 +113,10 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 	allowGroup := fs.Bool(strings.TrimPrefix(setup.AllowGroupWritableFlag, "--"), false, "accept a binary in folders its group can write to, with a warning (never folders anyone can write to, or another user's). On macOS, folders you own with the group admin, as Homebrew makes them, are accepted without it")
 	fs.Usage = func() {
 		fmt.Fprintf(stderr, "Usage of %s setup:\n\n", prog)
-		fmt.Fprintf(stderr, "With no mode flag, setup installs and starts the background service (the same as --service-only);\n")
-		fmt.Fprintf(stderr, "the rest of the setup (address, HTTPS) is not built yet. After brew upgrade the daemon restarts itself into\n")
-		fmt.Fprintf(stderr, "the new version once idle, so setup is only needed for the first install or when ferrybox asks for it.\n\n")
+		fmt.Fprintf(stderr, "With no mode flag, setup installs and starts the background service (the same as --service-only)\n")
+		fmt.Fprintf(stderr, "and, when alm is installed, asks whether to serve the dashboard at https://%s too. After brew\n", httpsHost())
+		fmt.Fprintf(stderr, "upgrade the daemon restarts itself into the new version once idle, so setup is only needed for the first\n")
+		fmt.Fprintf(stderr, "install or when ferrybox asks for it.\n\n")
 		fs.PrintDefaults()
 	}
 	if code, ok := parse(fs, args); !ok {
@@ -123,7 +127,7 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	modes := 0
-	for _, on := range []bool{*serviceOnly, *uninstall, *linkFbx} {
+	for _, on := range []bool{*serviceOnly, *uninstall, *linkFbx, *https, *noHTTPS} {
 		if on {
 			modes++
 		}
@@ -133,6 +137,8 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "  "+prog+" setup                       install and start the background service (also --service-only)")
 		fmt.Fprintln(stderr, "  "+prog+" setup --uninstall-service   remove it")
 		fmt.Fprintln(stderr, "  "+prog+" setup --link-fbx            add the short name "+setup.ShortName+" next to the binary")
+		fmt.Fprintln(stderr, "  "+prog+" setup --https               serve the dashboard at https://"+httpsHost()+" through alm proxy")
+		fmt.Fprintln(stderr, "  "+prog+" setup --remove-https        undo that")
 		return exitUsage
 	}
 	fail := func(err error) int {
@@ -149,6 +155,12 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 	ws, err := daemon.ResolveWorkspace(*wsFlag)
 	if err != nil {
 		return fail(err)
+	}
+	if *https {
+		return setupHTTPS(ws, *yes, *dryRun, stdout, stderr)
+	}
+	if *noHTTPS {
+		return removeHTTPS(ws, *dryRun, stdout, stderr)
 	}
 	binary := *binFlag
 	if binary == "" {
@@ -208,7 +220,20 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintf(stdout, "Stopped and removed the %s service %s (%s).\n", svc.Manager(), svc.Name(), svc.Path())
 		fmt.Fprintf(stdout, "The workspace %s is untouched.\n", ws.Dir)
+		if cfg, err := readConfig(ws); err == nil && cfg.DashboardURL != "" {
+			fmt.Fprintf(stdout, "To remove %s too: %s setup --remove-https\n", cfg.DashboardURL, prog)
+		}
 		return exitOK
+	}
+
+	// Before the service starts, so it starts with the new config. A failure
+	// here does not keep the service from being installed.
+	code := exitOK
+	if !*serviceOnly {
+		if err := offerHTTPS(ctx, ws, *dryRun, stdout, stderr); err != nil {
+			fmt.Fprintf(stderr, prog+" setup: HTTPS: %v\n", err)
+			code = exitError
+		}
 	}
 
 	if *dryRun {
@@ -225,7 +250,7 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "Loaded the %s service %s: %s %s\n", svc.Manager(), svc.Name(), binary, strings.Join(svc.Spec.Args(), " "))
 
 	if st, err := waitForDaemon(ctx, ws); err == nil {
-		fmt.Fprintf(stdout, "ferrybox %s is running (pid %d). Dashboard: http://%s\n", st.Version, st.PID, st.HTTPAddr)
+		fmt.Fprintf(stdout, "ferrybox %s is running (pid %d). Dashboard: %s\n", st.Version, st.PID, dashboardAt(st.DashboardURL, st.HTTPAddr))
 	} else {
 		fmt.Fprintf(stderr, "The service is loaded but the daemon is not answering yet (%v).\nSee %s and run: "+prog+" doctor\n", err, svc.Spec.ServiceLogPath())
 	}
@@ -237,7 +262,7 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stdout, "Note: user services stop when %s logs out. On a server, keep it running with:\n  %s\n", svc.Spec.User, setup.LingerHint(svc.Spec.User))
 		}
 	}
-	return exitOK
+	return code
 }
 
 // waitForDaemon polls the socket until the daemon answers or serviceWait

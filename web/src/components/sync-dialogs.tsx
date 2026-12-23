@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { errorMessage, runAction } from "@/lib/actions"
+import { holdCommandBox } from "@/lib/commands"
 import { plural } from "@/lib/format"
 import { queryCache } from "@/lib/query"
 import { navigate } from "@/lib/router"
@@ -78,6 +79,7 @@ export function ClientSnippet({ app, push, token }: { app: string; push: SyncPus
 // TokenView shows a token the one time the daemon gives it. It lives in the
 // dialog's state only and is gone when the dialog closes.
 function TokenView({ made, onDone }: { made: SyncToken; onDone: () => void }) {
+  React.useEffect(() => holdCommandBox(), [])
   return (
     <>
       <Alert>

@@ -137,6 +137,7 @@ var compArgs = map[string][]string{
 	"keys import":       {"file..."},
 	"keys install":      {"keys", "hosts"},
 	"keys uninstall":    {"keys", "hosts"},
+	"keys rotate":       {"keys"},
 	"keys hide":         {"keys..."},
 	"keys unhide":       {"keys..."},
 	"hosts show":        {"hosts"},
@@ -197,6 +198,11 @@ var (
 	}
 	compFlagPaths = map[string]string{
 		"keys new -t":         "=ed25519,rsa,ecdsa,ed25519-sk,ecdsa-sk",
+		"keys rotate -type":   "=ed25519,rsa,ecdsa",
+		"keys rotate -to":     "keys",
+		"keys rotate -on":     "hosts",
+		"keys rotate -skip":   "hosts",
+		"keys rotate -undo":   "hosts",
 		"ssh -key":            "keys", // elsewhere -key is a receipt key
 		"hosts add -key":      "keys",
 		"hosts edit -key":     "keys",
