@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +27,16 @@ func TestTimelineCLI(t *testing.T) {
 	}
 	if code, out, errOut := cli(); code != exitOK || out != "Nothing yet.\n" {
 		t.Fatalf("empty: %d %q %q", code, out, errOut)
+	}
+	for _, path := range []string{"/v1/timeline", "/v1/history/hosts", "/v1/history/tunnels", "/v1/history/storage"} {
+		resp, err := http.Get("http://" + d.HTTPAddr() + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Errorf("%s without a session: %d", path, resp.StatusCode)
+		}
 	}
 	for range 2 {
 		h.Record(history.Event{Kind: history.Host, Object: "web", Result: history.Failed, Text: "Host went down", Detail: "timed out"})

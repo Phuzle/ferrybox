@@ -82,6 +82,31 @@ func run(t *testing.T, s *Service, d *db.DB) func() {
 	return end
 }
 
+// A database from before the history gets its tables, and keeps its rows.
+func TestMigratesAnExistingDatabase(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "meta.db")
+	r := db.NewRegistry()
+	notify.RegisterMigrations(r)
+	old, err := db.OpenFile(context.Background(), path, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.Exec(`INSERT INTO notify_prefs (kind, mode) VALUES ('x', 'off')`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	RegisterMigrations(r)
+	d, err := db.OpenFile(context.Background(), path, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	var n int
+	if err := d.QueryRow(`SELECT (SELECT COUNT(*) FROM notify_prefs) + (SELECT COUNT(*) FROM history_events)`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("%d rows, %v", n, err)
+	}
+}
+
 func newClock() *clock { return &clock{t: time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)} }
 
 // settled waits until everything handed over is written.

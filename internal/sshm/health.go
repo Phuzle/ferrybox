@@ -340,7 +340,7 @@ func (hc *HealthChecker) record(plan map[string]target, began time.Time, offline
 			continue
 		}
 		c := history.HostCheck{Host: name, State: string(h.State), LatencyMS: h.LatencyMS, Reason: h.Error}
-		if h.silent && unknown {
+		if h.State == Down && (asleep || h.silent && unknown) {
 			c.State, c.Reason = history.HostUnknown, ""
 		}
 		checks = append(checks, c)
