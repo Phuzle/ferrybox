@@ -46,7 +46,7 @@ import {
   type AWSSectionChange,
   type SSODeletePreview,
 } from "@/lib/aws-history"
-import { sentence } from "@/lib/format"
+import { dateTime, sentence } from "@/lib/format"
 import { navigate } from "@/lib/router"
 
 // Deleting an SSO session and reverting a change to ~/.aws/config
@@ -339,7 +339,7 @@ export function RevertDialog({ id, onClose }: { id: string; onClose: () => void 
         <DialogHeader>
           <DialogTitle>Revert this change?</DialogTitle>
           <DialogDescription>
-            {preview ? `“${preview.entry.summary}”, ${new Date(preview.entry.time).toLocaleString()}.` : "Loading…"}
+            {preview ? `“${preview.entry.summary}”, ${dateTime(preview.entry.time)}.` : "Loading…"}
           </DialogDescription>
         </DialogHeader>
         {loadError ? (

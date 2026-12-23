@@ -291,10 +291,10 @@ export function SyncTestPage({ id }: { id: string }) {
         items={[
           ["Backup", <Link key="b" href={snapshotPath({ app: t.tenant, job: t.job, tag: t.tag })} className="underline underline-offset-4">{t.tag}</Link>],
           ["Tested", <When key="w" at={t.started} />],
-          ...(t.ended ? ([["Took", elapsed(Date.parse(t.ended) - Date.parse(t.started))]] as [string, React.ReactNode][]) : []),
+          ...(t.ended && t.ended !== t.started ? ([["Took", elapsed(Date.parse(t.ended) - Date.parse(t.started))]] as [string, React.ReactNode][]) : []),
           ...(running && t.progress
             ? ([["Restored", t.progress.waiting ? "Waiting for a backup to finish" : `${formatBytes(t.progress.doneBytes)} of ${formatBytes(t.progress.totalBytes)}`]] as [string, React.ReactNode][])
-            : t.state !== "done"
+            : t.state !== "done" || !t.files
               ? []
               : ([["Restored", `${rowsText(t.files)} files, ${formatBytes(t.bytes)}`]] as [string, React.ReactNode][])),
         ]}
@@ -349,7 +349,7 @@ export function SyncTestPage({ id }: { id: string }) {
           </Table>
         </Section>
       )}
-      {!running && t.steps.length > 0 && <Details title="What it did">{steps}</Details>}
+      {!running && t.steps.some((s) => s.result) && <Details title="What it did">{steps}</Details>}
     </>
   )
 }
@@ -358,7 +358,7 @@ function Steps({ t }: { t: RestoreTest }) {
   return (
     <ol className="border-t" aria-label="Steps">
       {t.steps.map((s) => {
-        const w = stepState(s.result)
+        const w = stepState(s.result, t.state === "running")
         return (
           <li key={s.id} className="flex flex-wrap gap-x-4 gap-y-1 border-b py-2.5">
             <State tone={w.tone} spin={w.spin} className="w-28">
@@ -413,7 +413,7 @@ function Database({ t, d }: { t: RestoreTest; d: TestDatabase }) {
       <ShowRest rest={tables.length - shown.length} what="tables" onShow={() => setAll(true)} />
       {d.tableCount > d.tables.length && (
         <p className="text-muted-foreground">
-          Showing {d.tables.length} of {d.tableCount} tables.
+          {d.tables.length ? `Showing ${d.tables.length} of ${d.tableCount} tables.` : `Its ${plural(d.tableCount, "table")} are not listed: the backup has too many.`}
         </p>
       )}
     </Section>

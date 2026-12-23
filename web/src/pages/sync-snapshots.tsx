@@ -8,9 +8,10 @@ import { RetentionDialog } from "@/components/sync-dialogs"
 import { SyncJobsTable } from "@/components/sync-jobs"
 import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { dateTime } from "@/lib/format"
 import { withSearch } from "@/lib/paths"
 import { Link, navigate, rowLink, useSearchParam } from "@/lib/router"
-import { dateTime, errorCode, formatBytes, jobPath, retentionText, snapshotPath, snapshotsPath, syncKeys, type SnapshotList, type SyncJob } from "@/lib/sync"
+import { errorCode, formatBytes, jobPath, retentionText, snapshotPath, snapshotsPath, syncKeys, type SnapshotList, type SyncJob } from "@/lib/sync"
 import { useQuery } from "@/lib/use-query"
 
 // SyncSnapshotsPage (/sync/snapshots) lists every backup job, or with

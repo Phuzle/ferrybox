@@ -21,7 +21,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { runAction } from "@/lib/actions"
 import { ApiError, head } from "@/lib/api"
-import { timeAgo } from "@/lib/format"
+import { dateTime, timeAgo } from "@/lib/format"
 import { queryCache, type KeyMatch } from "@/lib/query"
 import { Link, rowLink } from "@/lib/router"
 import {
@@ -80,7 +80,7 @@ export function When({ at }: { at: string }) {
           {timeAgo(at)}
         </time>
       </TooltipTrigger>
-      <TooltipContent>{new Date(at).toLocaleString()}</TooltipContent>
+      <TooltipContent>{dateTime(at)}</TooltipContent>
     </Tooltip>
   )
 }

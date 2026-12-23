@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/tooltip"
 import { runAction } from "@/lib/actions"
 import type { Status } from "@/lib/api"
+import { dateTime } from "@/lib/format"
 import { queryCache } from "@/lib/query"
 import {
   badgeShown,
@@ -131,7 +132,7 @@ function UpgradeBody({ onClose }: { onClose: () => void }) {
         <p className="text-sm text-muted-foreground">
           ferrybox is up to date
           {update.checked_at
-            ? ` (checked ${new Date(update.checked_at).toLocaleString()})`
+            ? ` (checked ${dateTime(update.checked_at)})`
             : ""}
           .{update.error ? ` The last check failed: ${update.error}.` : ""}
         </p>

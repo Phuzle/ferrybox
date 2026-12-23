@@ -20,7 +20,7 @@ import {
 import { runAction } from "@/lib/actions"
 import type { AWSStatus } from "@/lib/api"
 import { awsApi, awsKeys, lastSignInError, profilePath, profilesOf, signingIn, signInState, ssoListPath } from "@/lib/aws"
-import { countdown, plural, timeAgo } from "@/lib/format"
+import { countdown, dateTime, plural, timeAgo } from "@/lib/format"
 import { Link, navigate, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
 import { useQuery } from "@/lib/use-query"
 import type { SSOList } from "@/pages/aws-sso"
@@ -140,7 +140,7 @@ export function AWSSSOSessionPage({ name }: { name: string }) {
           [
             signedIn ? "Ends" : "Ended",
             s.token.expires_at ? (
-              <span key="e" title={new Date(s.token.expires_at).toLocaleString()}>
+              <span key="e" title={dateTime(s.token.expires_at)}>
                 {signedIn ? `in ${countdown((Date.parse(s.token.expires_at) - now) / 1000)}` : timeAgo(s.token.expires_at, now)}
               </span>
             ) : (

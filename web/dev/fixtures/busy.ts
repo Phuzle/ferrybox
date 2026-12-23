@@ -7,7 +7,7 @@ import type { HostStatus, Notification } from "../../src/lib/api"
 import type { RestoreTest } from "../../src/lib/restore-tests"
 import { spanWords } from "../../src/lib/history"
 import { uneven, type MockPast, type MockSpan, type MockState } from "../history"
-import { ended, newTest, type MockTests } from "../restore-tests"
+import { ended, newTest, waiting, type MockTests } from "../restore-tests"
 import base, { keyList } from "./default"
 import { pullJob, push, run, schedule, snapshot, tagOf, type Leaf, type MockPull, type MockRun, type MockSync } from "./sync-data"
 import { day, hour, iso, min, type Fixture, type FixtureFn } from "./types"
@@ -80,10 +80,12 @@ function history(now: number, sync: MockSync): MockPast {
   const add = (ago: number, kind: string, object: string, result: "ok" | "failed" | "info", text: string, more: { detail?: string; link?: string; first?: number; count?: number } = {}) => events.push({ at: now - ago, kind, object, result, text, ...more })
   for (const [name, h] of Object.entries(hosts))
     h.spans.forEach((s, i) => {
-      if (i === 0 || s.state === "unknown") return
+      if (i === 0) return
       const before = h.spans[i - 1]
-      const back = s.state === "up"
-      add(now - s.from, "host", name, back ? "ok" : "failed", back ? (before.state === "slow" ? "Fast again" : "Host is back up") : s.state === "slow" ? "Slow" : "Host went down", { detail: back && before.state === "down" ? `down for ${spanWords(s.from - before.from)}` : undefined, link: `/ssh/hosts/${name}` })
+      const back = before.state === "down" && s.state !== "unknown"
+      // As the daemon: only down and back. A slow host is no event.
+      if (!back && s.state !== "down") return
+      add(now - s.from, "host", name, back ? "ok" : "failed", back ? "Host is back up" : "Host went down", { detail: back ? `It was down for ${spanWords(s.from - before.from)}` : undefined, link: `/ssh/hosts/${name}` })
     })
   // A tunnel's name in the timeline is its title in Activity.
   const titles: Record<number, string> = { 1: "Tunnel to orders-db via dev", 6: "Tunnel to playground via sandbox-admin", 4: "Forward 3000:localhost:3000 through homelab", 5: "Forward 9229:localhost:9229 through staging", 20: "Forward 18080 to svc/web in shop on orders-eks" }
@@ -281,6 +283,14 @@ function restoreTests(now: number, sync: MockSync): MockTests {
   add(6 * day, "shop-staging", "database", 4, 11, undefined, { state: "error", result: "", code: "no_space", error: "there was not enough room on this Mac for a copy: it needs 192 MB", summary: "Not enough room for a copy", steps: [], parts: [], files: 0, bytes: 0 })
   add(8 * day, "mailbox", "nightly", 6, 52, undefined, { trigger: "manual", result: "failed", summary: "2 files are not complete", problems: [{ path: "mail/you/cur/1734900411.M2", text: "It is shorter than it was when it was backed up" }, { path: "mail/sieve/filters.sieve", text: "Its data does not match its digest" }] })
   add(now - lastAt(now, 3, 0) + 7 * day - 40 * min, "photos", "library", 1, 1_244, albums(1_204, 1_198))
+  add(7 * day, "wiki", "nightly", 6, 10, undefined, {
+    result: "odd",
+    summary: "conf has no files",
+    odd: [{ code: "no_files", text: "conf has no files" }],
+    parts: [{ source: "data", kind: "folder", result: "passed", detail: "All its files are complete" }, { source: "conf", kind: "folder", result: "odd", detail: "0 files" }],
+  })
+  // A scheduled test of a backup whose file list cannot be read ends at once.
+  add(30 * hour, "mailbox", "nightly", 1, 0, undefined, { result: "failed", summary: "Its file list is damaged", problems: [{ path: "", text: "Its file list is damaged" }], files: 0, bytes: 0, step: 0, steps: waiting(), parts: [] })
   return { tests: tests.sort((a, b) => Date.parse(b.started) - Date.parse(a.started)).map((t, i, all) => ({ ...t, id: all.length + 20 - i })), often: { shop: "each", photos: "each", wiki: "week", "shop-staging": "month" } }
 }
 

@@ -55,3 +55,9 @@ export function countdown(seconds: number): string {
   if (h < 48) return m % 60 ? `${h} h ${m % 60} min` : `${h} h`
   return `${Math.floor(h / 24)} d`
 }
+
+// dayText is "Dec 23, 2026", and clockText "21:00": the dashboard writes days
+// and times one way, whatever the browser's language would do.
+export const dayText = (iso: string): string => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })
+export const clockText = (iso: string, seconds = false): string => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", ...(seconds && { second: "2-digit" }) })
+export const dateTime = (iso: string): string => `${dayText(iso)}, ${clockText(iso)}`

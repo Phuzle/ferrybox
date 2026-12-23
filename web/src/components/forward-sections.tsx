@@ -28,7 +28,7 @@ import {
   type TunnelHistory,
   type TunnelLog,
 } from "@/lib/aws-databases"
-import { countdown, plural, sentence, timeAgo } from "@/lib/format"
+import { clockText, countdown, plural, sentence, timeAgo } from "@/lib/format"
 import { queryCache } from "@/lib/query"
 import { useQuery } from "@/lib/use-query"
 
@@ -62,14 +62,10 @@ const eventHealth: Record<HistoryEvent, HealthState> = {
 export function when(iso: string, seconds = false) {
   const d = new Date(iso)
   const today = new Date().toDateString() === d.toDateString()
-  const time = d.toLocaleTimeString(undefined, {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: seconds ? "2-digit" : undefined,
-  })
+  const time = clockText(iso, seconds)
   return today
     ? time
-    : `${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })} ${time}`
+    : `${d.toLocaleDateString("en-US", { month: "short", day: "numeric" })} ${time}`
 }
 
 // nextTry is when a retrying tunnel starts again: "next try in 40 s".

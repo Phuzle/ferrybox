@@ -1,7 +1,7 @@
 import { Section } from "@/components/page"
 import { State } from "@/components/state"
 import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table"
-import { timeAgo } from "@/lib/format"
+import { dateTime, timeAgo } from "@/lib/format"
 import { historyKeys, type Timeline } from "@/lib/history"
 import { useQuery } from "@/lib/use-query"
 
@@ -25,7 +25,7 @@ export function Changes({ kind, object }: { kind: string; object: string }) {
                 </State>
                 {e.detail && <span className="ml-2 text-muted-foreground">{e.detail}</span>}
               </TableCell>
-              <TableCell className="text-right text-muted-foreground" title={new Date(e.at).toLocaleString()}>
+              <TableCell className="text-right text-muted-foreground" title={dateTime(e.at)}>
                 {timeAgo(e.at)}
               </TableCell>
             </TableRow>

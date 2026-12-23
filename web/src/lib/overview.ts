@@ -1,6 +1,6 @@
 // What the Overview counts, without React.
 
-import type { HealthState, HostsResponse, HostStatus } from "@/lib/api"
+import type { Health, HealthState, HostsResponse, HostStatus } from "@/lib/api"
 import type { Forward } from "@/lib/aws-databases"
 import { needsALook, resting, runProblem, trouble, type PullApp, type Run, type Schedule } from "@/lib/pulls"
 import type { SyncApp } from "@/lib/sync"
@@ -13,8 +13,12 @@ const order: Record<HealthState, number> = { down: 0, slow: 1, unknown: 2, up: 3
 export const visible = (data: HostsResponse): HostStatus[] => data.hosts.filter((h) => !h.shadowed)
 
 // shownHealth is the state a host shows: one that is reached through another
-// has the state of that one, which is what ferrybox checks.
-export const shownHealth = (h: HostStatus) => (h.health.via && h.health.jump ? h.health.jump : h.health)
+// has trouble when that one has. When that one is well it is "Not checked":
+// ferrybox checks only the way to it, never the host itself.
+export const shownHealth = (h: HostStatus): Health => {
+  const { via, jump } = h.health
+  return via && jump && (jump.state === "down" || jump.state === "slow") ? jump : h.health
+}
 
 // byHealth sorts hosts with trouble first, then by name.
 export const byHealth = (a: HostStatus, b: HostStatus) => order[shownHealth(a).state] - order[shownHealth(b).state] || a.name.localeCompare(b.name)

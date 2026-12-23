@@ -61,7 +61,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useSSHFolder } from "@/hooks/use-ssh-folder"
 import { runAction } from "@/lib/actions"
 import { ApiError, type HostsResponse } from "@/lib/api"
-import { plural, sentence, timeAgo } from "@/lib/format"
+import { dateTime, plural, sentence, timeAgo } from "@/lib/format"
 import { baseName, hiddenCount, hideKey, hostsUsing, keyPath, keysKeys, setShowHiddenKeys, showHiddenKeys, subscribeShowHidden, typeLabel, typeText } from "@/lib/keys"
 import {
   keysApi,
@@ -1266,7 +1266,7 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
                             <TooltipTrigger asChild>
                               <span className="cursor-default">{timeAgo(r.created).replace(/ ago$/, "")}</span>
                             </TooltipTrigger>
-                            <TooltipContent>Added {new Date(r.created).toLocaleString()}</TooltipContent>
+                            <TooltipContent>Added {dateTime(r.created)}</TooltipContent>
                           </Tooltip>
                         ) : (
                           ""

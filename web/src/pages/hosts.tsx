@@ -914,9 +914,10 @@ export function HostsPage() {
   }
   const filtered = !!keyFilter || !!groupFilter || !!query.trim() || source !== "all"
 
-  // Many hosts, in the order of their health: the healthy ones fold.
+  // Many hosts, in the order of their health: the healthy ones fold, and
+  // those behind a healthy one.
   const [open, setOpen] = React.useState(false)
-  const { shown, rest } = folded(rows, (h) => shownHealth(h).state === "up", open || filtered || sort.key !== "state")
+  const { shown, rest } = folded(rows, (h) => (h.health.jump ?? h.health).state === "up", open || filtered || sort.key !== "state")
 
   const onSort = (k: SortKey) => setSort((s) => ({ key: k, desc: s.key === k ? !s.desc : false }))
   const openAdd = () => setDialog((d) => ({ open: true, n: d.n + 1 }))
@@ -1146,7 +1147,7 @@ export function HostsPage() {
             </TableBody>
           </Table>
         )}
-      <ShowRest rest={rest} what="healthy hosts" onShow={() => setOpen(true)} />
+      <ShowRest rest={rest} what="hosts without trouble" onShow={() => setOpen(true)} />
 
       <HostDialog key={dialog.n} open={dialog.open} editing={dialog.editing} onOpenChange={(open) => setDialog((d) => ({ ...d, open }))} />
       {confirmDialog}

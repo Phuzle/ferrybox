@@ -95,6 +95,7 @@ export function HomePage(p: Parts) {
   const [range, setRange] = React.useState<Range>("24h")
   const list = p.hosts.data ? visible(p.hosts.data) : []
   const counts = hostCounts(list)
+  const checked = list.length - counts.unknown
   const urgent = p.needs.filter((n) => n.level === "error").length
   const reading = p.hosts.loading || p.backups.loading || p.forwards.loading
   // Nothing set up: no host, tunnel, app or AWS profile, and all of that read.
@@ -109,8 +110,10 @@ export function HomePage(p: Parts) {
             <>
               {p.hosts.data && (
                 <>
-                  <span className={counts.down ? undefined : toneInk.ok}>
-                    {counts.up + counts.slow} of {list.length} hosts up
+                  <span className={counts.down || !checked ? undefined : toneInk.ok}>
+                    {checked > 0 && `${counts.up + counts.slow} of ${checked} hosts up`}
+                    {checked > 0 && counts.unknown > 0 && ", "}
+                    {(counts.unknown > 0 || !checked) && `${counts.unknown} not checked`}
                   </span>
                   <span aria-hidden> · </span>
                 </>
@@ -402,7 +405,7 @@ function HostRows({ list, past, forwards, pulls }: { list: HostsResponse["hosts"
               <TableCell className="hidden text-right md:table-cell">
                 <Spark values={answerTimes(was)} tone={tone === "idle" ? "ok" : tone} width={92} height={24} label={`Answer time of ${h.name}`} />
               </TableCell>
-              <TableCell className="text-right" title={h.health.error}>
+              <TableCell className="text-right" title={h.health.error ?? (h.health.via && `It is reached through ${h.health.via}`)}>
                 <Pill tone={tone}>{healthLabel[state]}</Pill>
               </TableCell>
             </TableRow>

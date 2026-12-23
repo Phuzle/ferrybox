@@ -40,7 +40,7 @@ import { runAction } from "@/lib/actions"
 import { awsSignedOut } from "@/lib/api"
 import { awsClusters, checkPortForward, clusterForwards, clusterHealth, clusterKeys, clusterPath, contextFor, contextShortName, forwardTarget, parsePortSpec, type AWSCluster, type KubeContext, type ResourceKind } from "@/lib/aws-clusters"
 import { awsDBKeys, tunnelLocal, type Forward } from "@/lib/aws-databases"
-import { sentence, timeAgo } from "@/lib/format"
+import { dayText, sentence, timeAgo } from "@/lib/format"
 import { queryCache } from "@/lib/query"
 import { Link, rowLink, useSearchParam, withSearch } from "@/lib/router"
 import {
@@ -220,7 +220,7 @@ export function AWSClusterPage({ name }: { name: string }) {
           </Field>
           {c.created && (
             <Field label="Created">
-              <span title={c.created}>{new Date(c.created).toLocaleDateString()}</span>
+              <span title={c.created}>{dayText(c.created)}</span>
               <span className="text-muted-foreground"> · {timeAgo(c.created)}</span>
             </Field>
           )}

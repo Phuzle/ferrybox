@@ -7,7 +7,8 @@ import { When } from "@/components/sync-bits"
 import { AddAppDialog } from "@/components/sync-dialogs"
 import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { newBackupPath } from "@/lib/drafts"
+import { routeMissing } from "@/lib/aws-databases"
+import { draftKeys, newBackupPath } from "@/lib/drafts"
 import { backupApps, backupJobs } from "@/lib/overview"
 import { pullKeys, type PullApp, type Schedule } from "@/lib/pulls"
 import { Link, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
@@ -32,17 +33,21 @@ export function SyncAppsPage() {
     if (asked) setSearchParams({ new: undefined }, { replace: true })
   }, [asked])
 
+  // A daemon without drafts cannot set one up from here.
+  const drafts = !routeMissing(useQuery<unknown>(draftKeys.list).error)
   const add = (
     <>
-      <Button variant="outline" onClick={() => setAdding(true)}>
+      <Button variant={drafts ? "outline" : "default"} onClick={() => setAdding(true)}>
         Add app
       </Button>
-      <Button asChild>
-        <Link href={newBackupPath}>
-          <PlusIcon data-icon="inline-start" />
-          New backup
-        </Link>
-      </Button>
+      {drafts && (
+        <Button asChild>
+          <Link href={newBackupPath}>
+            <PlusIcon data-icon="inline-start" />
+            New backup
+          </Link>
+        </Button>
+      )}
     </>
   )
   // An app shows the state of its worst job; apps with trouble first.
@@ -58,7 +63,7 @@ export function SyncAppsPage() {
       {!apps.data ? (
         apps.error ? null : <Reading what="the list" />
       ) : list.length === 0 ? (
-        <Nothing>No apps yet. Set up a new backup, or add an app that sends its own.</Nothing>
+        <Nothing>{drafts ? "No apps yet. Set up a new backup, or add an app that sends its own." : "No apps yet. Add one: its backups show here."}</Nothing>
       ) : (
         <Table aria-label="Apps">
           <TableHeader>

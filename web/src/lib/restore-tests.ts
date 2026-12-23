@@ -93,8 +93,9 @@ export function lastTest(a: TestApp): RestoreTest | undefined {
 // oddTable: the test says this table is not as it should be.
 export const oddTable = (t: Pick<RestoreTest, "odd">, database: string, table: string) => t.odd.some((o) => o.database === database && o.table === table)
 
-// stepState is a step's word; "" has not begun.
-export function stepState(result: string): { tone: Tone; words: string; spin?: boolean } {
+// stepState is a step's word; "" has not begun, and in a test that ended
+// never did.
+export function stepState(result: string, running = true): { tone: Tone; words: string; spin?: boolean } {
   switch (result) {
     case "ok":
       return { tone: "ok", words: "Done" }
@@ -107,7 +108,7 @@ export function stepState(result: string): { tone: Tone; words: string; spin?: b
     case "running":
       return { tone: "ok", words: "Running", spin: true }
   }
-  return { tone: "idle", words: "Waiting" }
+  return { tone: "idle", words: running ? "Waiting" : "Not done" }
 }
 
 export const rowsText = (n: number | null | undefined): string => (n === null || n === undefined ? "Not counted" : n.toLocaleString("en-US"))

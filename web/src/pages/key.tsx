@@ -12,7 +12,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useSSHFolder } from "@/hooks/use-ssh-folder"
 import { copyText, runAction } from "@/lib/actions"
 import type { HostsResponse } from "@/lib/api"
-import { timeAgo } from "@/lib/format"
+import { dateTime, timeAgo } from "@/lib/format"
 import { baseName, findAnyKey, hideKey, hostPath, hostsUsing, keysKeys, typeText, type AnyKey } from "@/lib/keys"
 import { keysApi, type KeyDetail, type KeyList, type Prompt } from "@/lib/keys-api"
 import { shownHealth } from "@/lib/overview"
@@ -81,7 +81,7 @@ export function KeyPage({ id, hosts, prompts }: { id: string; hosts: Poll<HostsR
     ["Type", typeText(v.type, v.bits)],
     ["Kept in", <span key="w" title={v.whereHelp}>{v.where}</span>],
   ]
-  if (k.kind === "key") facts.push(["Made", <span key="m" title={new Date(k.key.created).toLocaleString()}>{timeAgo(k.key.created)}</span>])
+  if (k.kind === "key") facts.push(["Made", <span key="m" title={dateTime(k.key.created)}>{timeAgo(k.key.created)}</span>])
   if (v.passphrase) facts.push(["Passphrase", v.passphrase])
 
   return (

@@ -144,7 +144,7 @@ export function HostPage({ name }: { name: string }) {
               {healthLabel[health.state]}
               {health.state !== "down" && health.latency_ms !== undefined && `, ${answerText(health.latency_ms)}`}
               {health.error && <span className="whitespace-normal text-muted-foreground"> {sentence(health.error)}</span>}
-              {h.health.via && <span className="whitespace-normal text-muted-foreground"> This is {h.health.via}, which it is reached through.</span>}
+              {h.health.via && <span className="whitespace-normal text-muted-foreground">{health === h.health ? `: ferrybox checks only ${h.health.via}, which it is reached through.` : ` This is ${h.health.via}, which it is reached through.`}</span>}
             </span>
           </State>
         }

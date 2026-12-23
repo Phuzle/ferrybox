@@ -12,10 +12,10 @@ import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { UntrustedText } from "@/components/untrusted-text"
 import { request } from "@/lib/api"
-import { plural } from "@/lib/format"
+import { dateTime, plural } from "@/lib/format"
 import { lastGoodBefore, localInput } from "@/lib/restore"
 import { Link, setSearchParams, useSearchParam } from "@/lib/router"
-import { appsPath, dateTime, errorCode, formatBytes, snapshotPath, syncKeys, type FileList, type Snapshot, type SnapshotDetail, type SnapshotList, type SyncAppDetail } from "@/lib/sync"
+import { appsPath, errorCode, formatBytes, snapshotPath, syncKeys, type FileList, type Snapshot, type SnapshotDetail, type SnapshotList, type SyncAppDetail } from "@/lib/sync"
 import { useQuery } from "@/lib/use-query"
 
 // How many backups the bars show at once.

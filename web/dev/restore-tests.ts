@@ -17,7 +17,7 @@ const titles = [
   ["dumps", "Check the dumps' bytes"],
   ["delete", "Delete the copy"],
 ] as const
-const waiting = () => titles.map(([id, title]) => ({ id, title, result: "", detail: "" }))
+export const waiting = () => titles.map(([id, title]) => ({ id, title, result: "", detail: "" }))
 const size = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`)
 const n0 = (n: number) => n.toLocaleString("en-US")
 
@@ -95,7 +95,7 @@ function start(c: SyncCtx, tenant: string, wanted: string, tag: string, trigger 
   const job = need(wanted ? jobs.find((j) => j.name === wanted) : jobs[0], "not_found", `${tenant} has no backup to test yet`)
   const snap = need(tag ? job.snapshots.find((x) => x.detail.tag === tag) : job.snapshots[0], "not_found", "that backup is gone")
   const now = running(m)
-  if (now) throw json(409, { error: `a test of ${now.tenant}/${now.job} is running: one at a time`, code: "test_running", running: inList(now) })
+  if (now) throw json(409, { error: `a test of ${now.tenant}/${now.job} is running: one at a time`, code: "test_running", running: Date.now() - Date.parse(now.started) < 1000 ? null : inList(now) })
   if (snap.unreadable) throw fail(422, "snapshot_damaged", "the backup's file list cannot be read")
   const before = m.tests.find((t) => t.tenant === tenant && t.job === job.name && t.databases?.length)
   const t = newTest((m.tests[0]?.id ?? 0) + 1, snap, Date.now(), trigger)

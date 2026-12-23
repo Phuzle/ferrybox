@@ -502,9 +502,3 @@ export function forgetApp(app: string, cache: QueryCache = queryCache) {
   if (!cache.state<SyncApps>(syncKeys.apps).data) return
   cache.set<SyncApps>(syncKeys.apps, (old) => ({ ...old!, tenants: old!.tenants.filter((t) => t.name !== app) }))
 }
-
-// dateTime is a snapshot's time in words, the same in titles, lists and
-// dialogs.
-export function dateTime(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })
-}

@@ -12,7 +12,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { actionLabel, historyKeys, type AWSHistoryList } from "@/lib/aws-history"
-import { timeAgo } from "@/lib/format"
+import { dateTime, timeAgo } from "@/lib/format"
 import { setSearchParams, useSearchParam } from "@/lib/router"
 import { useQuery } from "@/lib/use-query"
 
@@ -53,7 +53,7 @@ export function AWSHistoryPage() {
           <TableBody>
             {entries.map((e) => (
               <TableRow key={e.id}>
-                <TableCell className="whitespace-nowrap" title={new Date(e.time).toLocaleString()}>
+                <TableCell className="whitespace-nowrap" title={dateTime(e.time)}>
                   {timeAgo(e.time)}
                 </TableCell>
                 <TableCell className="w-full max-w-0">
