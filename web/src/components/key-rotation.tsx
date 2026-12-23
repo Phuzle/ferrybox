@@ -484,9 +484,10 @@ function Detail({ text, warn }: { text: string; warn?: boolean }) {
   const words = lines.filter((l) => !l.startsWith("  "))
   const after = code.length > 0 ? words.slice(1) : []
   return (
-    <div className={`mt-1 flex min-w-0 flex-col gap-1 text-xs break-words ${warn ? "text-status-slow" : "text-muted-foreground"}`}>
+    <div className={`mt-1 flex min-w-0 flex-col gap-1 text-xs wrap-anywhere ${warn ? "text-status-slow" : "text-muted-foreground"}`}>
       <p>{sentence((code.length > 0 ? words.slice(0, 1) : words).join(" "))}</p>
-      {code.length > 0 && <pre className="overflow-x-auto rounded-md bg-muted p-2 font-mono">{code.map((l) => l.trim()).join("\n")}</pre>}
+      {/* w-0 min-w-full: a long line scrolls in here, and does not widen the table. */}
+      {code.length > 0 && <pre className="w-0 min-w-full overflow-x-auto rounded-md bg-muted p-2 font-mono">{code.map((l) => l.trim()).join("\n")}</pre>}
       {after.map((l) => (
         <p key={l}>{sentence(l)}</p>
       ))}
