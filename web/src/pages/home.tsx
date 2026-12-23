@@ -67,7 +67,7 @@ import {
 import type { Need } from "@/lib/needs"
 import { useNotifications } from "@/lib/notifications"
 import { Link, rowLink } from "@/lib/router"
-import type { Schedule } from "@/lib/pulls"
+import { trouble, type Schedule } from "@/lib/pulls"
 import { appCounts, appPath, appsPath, type SyncApp, type SyncApps } from "@/lib/sync"
 import { type Poll } from "@/lib/use-poll"
 import { useQuery } from "@/lib/use-query"
@@ -421,7 +421,7 @@ function BackupsCard({ backups, schedules }: { backups: Poll<SyncApps>; schedule
     )
   }
   const apps = backups.data.tenants
-  const failing = new Set(schedules?.filter((s) => s.failing).map((s) => s.tenant))
+  const failing = new Set(schedules?.filter((s) => trouble(s).failing).map((s) => s.tenant))
   const n = appCounts(apps, failing)
   // What is wrong with an app, worst first; "" when nothing is.
   const wrong = (a: SyncApp) => (a.health === "damaged" ? "damaged" : a.disabled ? "" : failing.has(a.name) ? "failing" : a.health === "late" ? "late" : "")

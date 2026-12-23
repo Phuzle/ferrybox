@@ -16,6 +16,8 @@ import { Spinner } from "@/components/ui/spinner"
 import { runAction } from "@/lib/actions"
 import { plural } from "@/lib/format"
 import {
+  canPause,
+  canResume,
   connectionPath,
   connectionsPath,
   hostName,
@@ -28,7 +30,7 @@ import {
   runProblem,
   runsAs,
   runsPath,
-  runsPerPage,
+  runsPage,
   runTitle,
   scheduleData,
   sizeText,
@@ -36,6 +38,7 @@ import {
   sourceWhat,
   spanText,
   timingText,
+  trouble,
   tries,
   type PullApp,
   type PullJob,
@@ -61,8 +64,7 @@ export function SyncRunsPage() {
   const one = app && job ? `${app}/${job}` : undefined
   const pulled = pulls.data?.apps.find((a) => a.tenant === app)
   const pulledJob = pulled?.jobs.find((j) => j.job === job)
-  const runs = q.data?.runs ?? []
-  const older = runs.length === runsPerPage ? String(runs[runs.length - 1].id) : undefined
+  const { runs, before: older } = runsPage(q.data?.runs ?? [])
   const pageHref = (b?: string) => {
     const p = new URLSearchParams(Object.entries({ app, job, before: b }).filter((e): e is [string, string] => !!e[1]))
     return p.size ? `${runsPath}?${p}` : runsPath
@@ -170,6 +172,7 @@ function JobPage({ app, job: j, children }: { app: PullApp; job: PullJob; childr
     setPausing(false)
   }
   const next = s && nextText(s)
+  const { late, failing } = trouble(s)
   const problem = j.lastRun && runProblem(j.lastRun)
   return (
     <div className="flex max-w-5xl flex-col gap-8">
@@ -199,7 +202,7 @@ function JobPage({ app, job: j, children }: { app: PullApp; job: PullJob; childr
               <CalendarClockIcon data-icon="inline-start" />
               Schedule
             </Button>
-            {s && s.kind !== "none" && (
+            {s && (canPause(s) || canResume(s)) && (
               <Button variant="outline" onClick={() => void pause(!s.paused)} disabled={pausing}>
                 {pausing ? <Spinner data-icon="inline-start" /> : s.paused ? <PlayIcon data-icon="inline-start" /> : <PauseIcon data-icon="inline-start" />}
                 {s.paused ? "Resume" : "Pause"}
@@ -216,13 +219,13 @@ function JobPage({ app, job: j, children }: { app: PullApp; job: PullJob; childr
           </>
         }
       />
-      {(s?.failing || (problem && !running)) && (
+      {(failing || (problem && !running)) && (
         <Alert variant="destructive">
           <CircleXIcon />
           <AlertTitle>{problem ?? "Its scheduled backups fail"}</AlertTitle>
           <AlertDescription>
             {problem && j.lastRun?.error && <UntrustedText text={j.lastRun.error} className="block break-words" />}
-            {s?.failing && s.failingSince && (
+            {failing && s?.failingSince && (
               <span className="block">
                 No scheduled backup has worked since <When at={s.failingSince} />.
               </span>
@@ -230,7 +233,7 @@ function JobPage({ app, job: j, children }: { app: PullApp; job: PullJob; childr
           </AlertDescription>
         </Alert>
       )}
-      {s?.late && (
+      {s && late && (
         <Alert>
           <TriangleAlertIcon className="text-status-slow" />
           <AlertTitle>Its backup is late</AlertTitle>

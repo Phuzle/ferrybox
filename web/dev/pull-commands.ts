@@ -25,7 +25,7 @@ const commands = [
       { kind: "mongodb", name: "events", what: "" },
       { kind: "redis", name: "cache", what: "" },
     ],
-    login: { container: "db", host: "10.0.0.5", port: "5433", user: "backup", passwordEnv: "PGPASSWORD" },
+    login: { container: "db", host: "10.0.0.5", port: "05433", user: "backup", passwordEnv: "PGPASSWORD" },
     maxSize: "200G",
   }),
   pullCommands.setJob({ app: "shop", job: "small", sources: [{ kind: "folder", name: "files", what: "/srv" }], login: noLogin, maxSize: "" }),

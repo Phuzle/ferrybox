@@ -36,6 +36,8 @@ export function changeInvalidations(c: DaemonChange): KeyMatch {
   }
   switch (c.kind) {
     case "sync.tenants":
+      // A disabled app's jobs stop, and a removed one's are gone.
+      return ["/v1/sync/tenants", "/v1/sync/jobs", ...runData]
     case "sync.snapshots":
       return ["/v1/sync/tenants", "/v1/sync/jobs"]
     case "sync.tasks":

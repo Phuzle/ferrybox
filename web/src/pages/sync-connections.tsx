@@ -13,9 +13,9 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import type { HostsResponse } from "@/lib/api"
 import { plural } from "@/lib/format"
 import { hostHref } from "@/lib/links"
-import { connectionPath, connectionsPath, hostName, pullCommands, pullKeys, runPath, runProblem, runsAs, type Connection, type PullApp, type Run } from "@/lib/pulls"
+import { connectionPath, connectionsPath, hostName, needsALook, pullCommands, pullKeys, runPath, runProblem, runsAs, trouble, type Connection, type PullApp, type Run } from "@/lib/pulls"
 import { Link, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
-import { appPath } from "@/lib/sync"
+import { appPath, syncKeys, type SyncApps } from "@/lib/sync"
 import { useQuery } from "@/lib/use-query"
 
 // newestRun is the last run of apps' jobs.
@@ -47,6 +47,7 @@ export function SyncConnectionsPage() {
   const q = useQuery<{ connections: Connection[] }>(pullKeys.connections, { pollMs: 30_000 })
   const pulls = useQuery<{ apps: PullApp[] }>(pullKeys.pulls, { pollMs: 30_000 })
   const hosts = useQuery<HostsResponse>("/v1/hosts")
+  const disabled = new Set(useQuery<SyncApps>(syncKeys.apps).data?.tenants.filter((t) => t.disabled).map((t) => t.name))
   const [adding, setAdding] = React.useState(false)
   // ?new=connection opens the dialog (the command box), then leaves the
   // address.
@@ -101,7 +102,7 @@ export function SyncConnectionsPage() {
                 const apps = pulls.data?.apps.filter((a) => a.connection === c.name) ?? []
                 const last = newestRun(apps)
                 // A newer run of another job must not hide one that fails.
-                const bad = apps.flatMap((a) => a.jobs).filter((j) => j.schedule?.failing || j.schedule?.late || (j.lastRun && runProblem(j.lastRun) && j.lastRun !== last)).length
+                const bad = apps.flatMap((a) => a.jobs.filter((j) => needsALook(j, disabled.has(a.tenant)) && (trouble(j.schedule).late || trouble(j.schedule).failing || j.lastRun !== last))).length
                 return (
                   <TableRow key={c.name} {...rowLink(connectionPath(c.name))}>
                     <TableCell className="font-medium">

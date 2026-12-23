@@ -4,6 +4,8 @@ import { itemLink } from "@/lib/activity"
 import { routeFor } from "@/lib/nav"
 import { needsFrom } from "@/lib/needs"
 import {
+  canPause,
+  canResume,
   connectionNameFor,
   connectionNameProblem,
   defaultLate,
@@ -13,6 +15,7 @@ import {
   lateProblem,
   loginProblem,
   mergeRunLog,
+  needsALook,
   nextText,
   noLogin,
   parseSize,
@@ -25,6 +28,7 @@ import {
   runData,
   runPath,
   runProblem,
+  runsPage,
   scheduleData,
   shellWord,
   sizeFlag,
@@ -97,6 +101,12 @@ describe("commands to copy", () => {
     expect(pullCommands.look("web-1", "host")).toBeUndefined()
   })
 
+  test("a port has no leading zeros, which would make it octal", () => {
+    const form = { app: "shop", job: "data", sources: [{ kind: "postgres" as const, name: "main", what: "shop" }], login: { ...noLogin, port: "05432" }, maxSize: "" }
+    expect(pullCommands.setJob(form)).toBe("ferrybox sync jobs add shop/data -postgres main=shop -port 5432")
+    expect(pullCommands.setJob({ ...form, login: noLogin })).not.toContain("-port")
+  })
+
   test("a job goes into the form and back to the same command", () => {
     const job: PullJob = {
       job: "data",
@@ -134,6 +144,9 @@ describe("what the forms check", () => {
     expect(sourceProblem({ kind: "mysql", name: "main", what: "db password=x" })).toContain("connection string")
     expect(loginProblem({ ...noLogin, passwordEnv: "hunter2!" })).toContain("never the password")
     expect(loginProblem({ ...noLogin, port: "70000" })).not.toBeUndefined()
+    for (const user of ["backup:s3cret@tcp(10.0.0.5:3306)", "backup:s3cret", "backup@db"]) expect(loginProblem({ ...noLogin, user })).toContain("plain name")
+    expect(loginProblem({ ...noLogin, host: "backup:s3cret@10.0.0.5" })).toContain("plain name")
+    expect(loginProblem({ ...noLogin, host: "fd00::5", user: "backup" })).toBeUndefined()
     expect(loginProblem({ ...noLogin, passwordEnv: "PGPASSWORD", port: "5432" })).toBeUndefined()
   })
 
@@ -200,6 +213,33 @@ describe("states", () => {
       ["warning", "The backup of shop/b is late", "/sync/apps/shop"],
     ])
     expect(needs[1].description).toContain("not be older than 2 days")
+  })
+
+  test("a paused job, or one of a disabled app, is no trouble", () => {
+    for (const s of [schedule({ state: "disabled", late: true, failing: true }), schedule({ state: "paused", paused: true, late: true, failing: true }), schedule({ state: "running", paused: true, failing: true })]) {
+      expect(needsFrom({ schedules: [s] })).toEqual([])
+      expect(needsALook({ schedule: s, lastRun: run({ state: "failed" }) })).toBe(false)
+      expect(jobFlags({ schedule: s, lastRun: run() }).filter((f) => f === "late" || f === "failing")).toEqual([])
+    }
+    expect(needsALook({ schedule: schedule({ failing: true }) })).toBe(true)
+    expect(needsALook({ lastRun: run({ state: "failed" }) })).toBe(true)
+    expect(needsALook({ lastRun: run({ state: "failed" }) }, true)).toBe(false)
+    expect(needsALook({ lastRun: run() })).toBe(false)
+  })
+
+  test("a paused job without times can be resumed", () => {
+    expect(canResume(schedule({ kind: "none", at: undefined, state: "paused", paused: true }))).toBe(true)
+    expect(canResume(schedule())).toBe(false)
+    expect([canPause(schedule()), canPause(schedule({ kind: "none", state: "none" })), canPause(schedule({ paused: true }))]).toEqual([true, false, false])
+  })
+
+  test("Older is there only when older runs are", () => {
+    const list = (n: number) => Array.from({ length: n }, (_, i) => run({ id: 100 - i }))
+    expect(pullKeys.runs()).toBe("/v1/sync/runs?limit=51")
+    expect(runsPage(list(50)).before).toBeUndefined()
+    const page = runsPage(list(51))
+    expect([page.runs.length, page.before]).toEqual([50, "51"])
+    expect(runsPage([])).toEqual({ runs: [], before: undefined })
   })
 
   test("a log grows, and a line never comes twice", () => {

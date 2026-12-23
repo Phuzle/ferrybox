@@ -112,8 +112,16 @@ export const pullKeys = {
   pulls: "/v1/sync/pulls",
   schedules: "/v1/sync/schedules",
   runs: (q: { app?: string; job?: string; before?: string } = {}) =>
-    withSearch("/v1/sync/runs", { tenant: q.app, job: q.job, before: q.before, limit: String(runsPerPage) }),
+    withSearch("/v1/sync/runs", { tenant: q.app, job: q.job, before: q.before, limit: String(runsPerPage + 1) }),
   log: (id: number | string) => `${runURL(id)}/log`,
+}
+
+// runsPage is a page of what pullKeys.runs answers. One more run than the
+// page holds is asked for, which says that there are older ones: before is
+// the id they come before.
+export function runsPage(list: Run[]): { runs: Run[]; before?: string } {
+  const runs = list.slice(0, runsPerPage)
+  return { runs, before: list.length > runsPerPage ? String(runs[runs.length - 1].id) : undefined }
 }
 
 // What a run or a schedule changing makes stale.
@@ -230,6 +238,30 @@ export function runProblem(r: Pick<Run, "state" | "code">): string | undefined {
   return problems[r.code ?? ""] ?? "The backup failed"
 }
 
+// resting: a paused job, or one of a disabled app, gets no backup. That is
+// what the user chose, so it is neither late nor failing.
+export const resting = (s: Pick<Schedule, "paused" | "state">) => s.paused || s.state === "paused" || s.state === "disabled"
+
+// trouble is what is wrong with a job's scheduled backups.
+export function trouble(s: Pick<Schedule, "paused" | "state" | "late" | "failing"> | undefined): { late: boolean; failing: boolean } {
+  return s && !resting(s) ? { late: s.late, failing: s.failing } : { late: false, failing: false }
+}
+
+// needsALook: the job's schedule is in trouble, or its last run failed.
+// disabled is its app's: a job without a schedule does not say it.
+export function needsALook(j: Pick<PullJob, "lastRun" | "schedule">, disabled = false): boolean {
+  if (disabled) return false
+  if (j.schedule && resting(j.schedule)) return false
+  const { late, failing } = trouble(j.schedule)
+  return late || failing || (!!j.lastRun && !!runProblem(j.lastRun))
+}
+
+// canResume and canPause: a job that ferrybox does not start by itself can
+// be paused too (it was, before its times were taken away), and gives no
+// late alert until it is resumed.
+export const canResume = (s: Schedule | undefined) => !!s?.paused
+export const canPause = (s: Schedule | undefined) => !!s && !s.paused && s.kind !== "none"
+
 export type JobFlag =
   | "waiting-for-you"
   | "running"
@@ -248,14 +280,15 @@ export type JobFlag =
 // is wrong; "ok" or "never" only when there is nothing else to say.
 export function jobFlags(j: Pick<PullJob, "lastRun" | "schedule">): JobFlag[] {
   const { lastRun: run, schedule: s } = j
+  const { late, failing } = trouble(s)
   const out: JobFlag[] = []
   if (run?.state === "running") out.push(run.waiting ? "waiting-for-you" : "running")
   else if (s?.state === "queued" || s?.state === "retrying" || s?.state === "paused" || s?.state === "disabled") out.push(s.state)
-  if (s?.failing) out.push("failing")
+  if (failing) out.push("failing")
   else if ((run?.state === "failed" || run?.state === "interrupted") && s?.state !== "retrying") out.push("failed")
   else if (run?.state === "cancelled") out.push("cancelled")
-  if (s?.late) out.push("late")
-  if (!run && !s?.late) out.push("never")
+  if (late) out.push("late")
+  if (!run && !late) out.push("never")
   if (out.length === 0) out.push("ok")
   return out
 }
@@ -405,7 +438,8 @@ export const pullCommands = {
     for (const s of f.sources) words.push(`-${s.kind}`, s.kind === "redis" || !s.what ? s.name : `${s.name}=${s.what}`)
     if (f.sources.some((s) => isDatabase(s.kind))) {
       const l = f.login
-      for (const [flag, v] of [["-container", l.container], ["-host", l.host], ["-port", l.port], ["-user", l.user], ["-password-env", l.passwordEnv]]) if (v) words.push(flag, v)
+      // Without leading zeros: the command line reads 05432 as octal.
+      for (const [flag, v] of [["-container", l.container], ["-host", l.host], ["-port", l.port && String(Number(l.port))], ["-user", l.user], ["-password-env", l.passwordEnv]]) if (v) words.push(flag, v)
     }
     const size = sizeFlag(parseSize(f.maxSize))
     if (size) words.push("-max-size", size)
@@ -459,12 +493,20 @@ export function targetProblem(runtime: Runtime, target: string): string | undefi
   return targets[runtime].test(target) ? undefined : "Letters, digits, _ . and - only, starting with a letter or digit."
 }
 
-// databaseProblem: the plain name of a database, host or user. A
+// plainProblem: the plain name of a database, host or user. A
 // connection string or password must not end up in a command.
 function plainProblem(what: string, v: string): string | undefined {
   if (control.test(v)) return `The ${what} has a control character.`
   if (v.includes("://") || /\bpassword\s*=/i.test(v)) return `The ${what} looks like a connection string: give the plain name.`
   return v.startsWith("-") ? `The ${what} cannot start with a dash.` : undefined
+}
+
+// A login such as "backup:s3cret@tcp(10.0.0.5:3306)" has a password in it.
+// A host may have a ":" (IPv6), a user neither.
+function serverProblem(l: DatabaseLogin): string | undefined {
+  if (l.host.includes("@")) return "The host has an @: give the plain name, without a user or password."
+  if (/[:@]/.test(l.user)) return "The user has a : or an @: give the plain name, without a password or host."
+  return undefined
 }
 
 export function sourceProblem(s: PullJobForm["sources"][number], names: string[] = []): string | undefined {
@@ -478,7 +520,7 @@ export function sourceProblem(s: PullJobForm["sources"][number], names: string[]
 
 export function loginProblem(l: DatabaseLogin): string | undefined {
   if (l.container && !targets.docker.test(l.container)) return "That is not a container's name."
-  const p = plainProblem("host", l.host) ?? plainProblem("user", l.user)
+  const p = plainProblem("host", l.host) ?? plainProblem("user", l.user) ?? serverProblem(l)
   if (p) return p
   if (l.port && !(/^\d{1,5}$/.test(l.port) && Number(l.port) >= 1 && Number(l.port) <= 65_535)) return "The port is a number from 1 to 65535."
   if (l.passwordEnv && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(l.passwordEnv)) return "Give the name of an environment variable, never the password itself."

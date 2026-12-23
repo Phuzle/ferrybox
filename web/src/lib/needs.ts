@@ -2,7 +2,7 @@ import type { AWSProfile, AWSStatus, HostsResponse } from "@/lib/api"
 import { countdown, plural, sentence, timeAgo } from "@/lib/format"
 import type { Prompt } from "@/lib/keys-api"
 import { hostHref, profileHref, ssoHref } from "@/lib/links"
-import { spanText, type Schedule } from "@/lib/pulls"
+import { spanText, trouble, type Schedule } from "@/lib/pulls"
 import { appPath, type SyncApp } from "@/lib/sync"
 
 export type Need = {
@@ -152,18 +152,20 @@ function backupNeeds(apps: SyncApp[]): Need[] {
 }
 
 // scheduleNeeds: jobs whose scheduled backups fail, or that have no good
-// backup for too long. One that does both is one need.
+// backup for too long. One that does both is one need; paused jobs and
+// disabled apps are none.
 function scheduleNeeds(schedules: Schedule[], now: number): Need[] {
   const out: Need[] = []
   for (const s of schedules) {
-    if (!s.late && !s.failing) continue
+    const { late, failing } = trouble(s)
+    if (!late && !failing) continue
     const id = `${s.tenant}/${s.job}`
     const last = s.lastGood ? `The last good backup was ${timeAgo(s.lastGood, now)}` : "There is no good backup yet"
     out.push({
       key: `backup-schedule-${id}`,
-      level: s.failing ? "error" : "warning",
-      title: s.failing ? `Backups of ${id} fail` : `The backup of ${id} is late`,
-      description: s.late && s.alertAfterSeconds > 0 ? `${last}; it should not be older than ${spanText(s.alertAfterSeconds)}.` : `${last}.`,
+      level: failing ? "error" : "warning",
+      title: failing ? `Backups of ${id} fail` : `The backup of ${id} is late`,
+      description: late && s.alertAfterSeconds > 0 ? `${last}; it should not be older than ${spanText(s.alertAfterSeconds)}.` : `${last}.`,
       href: appPath(s.tenant),
     })
   }

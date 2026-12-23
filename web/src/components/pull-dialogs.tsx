@@ -193,6 +193,14 @@ export function AddConnectionDialog({ onClose }: { onClose: () => void }) {
   const theName = name ?? (target ? connectionNameFor(target) : "this-mac")
   const problem = connectionNameProblem(theName, list.map((c) => c.name))
   const down = all.find((h) => h.name === target)?.health.state === "down"
+  const go = () => {
+    if (problem) return setTried(true)
+    // What was suggested is now chosen: the list of hosts may still change,
+    // and the command on screen must not.
+    setHost(picked)
+    setName(theName)
+    setAsked(true)
+  }
 
   if (asked)
     return (
@@ -214,7 +222,7 @@ export function AddConnectionDialog({ onClose }: { onClose: () => void }) {
     )
   return (
     <Shell title="Add a connection" description="A server that ferrybox logs in to and backs up from. Nothing is installed there." onClose={onClose}>
-      <form className="contents" onSubmit={submitTo(() => (problem ? setTried(true) : setAsked(true)))}>
+      <form className="contents" onSubmit={submitTo(go)}>
         <FieldGroup>
           <Field>
             <FieldLabel htmlFor="connection-host">Host</FieldLabel>

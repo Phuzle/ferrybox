@@ -197,6 +197,7 @@ const secret = () => `fbx_${crypto.randomUUID().replaceAll("-", "")}`
 function setDisabled(c: SyncCtx, disabled: boolean): Response {
   appOut(c.sync, c.p.tenant)
   c.sync.apps.find((a) => a.name === c.p.tenant)!.disabled = disabled
+  for (const p of c.sync.pull.schedules.filter((x) => x.tenant === c.p.tenant)) p.state = p.paused ? "paused" : disabled ? "disabled" : p.kind === "none" ? "none" : "waiting"
   c.changed("sync.tenants")
   return json(200, { tenant: appOut(c.sync, c.p.tenant) })
 }

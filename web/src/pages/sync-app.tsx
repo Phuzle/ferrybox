@@ -14,7 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { runAction } from "@/lib/actions"
 import { plural } from "@/lib/format"
-import { connectionPath, hostName, pullCommands, pullKeys, runsAs, spanText, type PullApp, type Schedule } from "@/lib/pulls"
+import { connectionPath, hostName, pullCommands, pullKeys, runData, runsAs, spanText, trouble, type PullApp, type Schedule } from "@/lib/pulls"
 import { Link, navigate, setSearchParams, useSearchParam } from "@/lib/router"
 import {
   appsPath,
@@ -60,7 +60,7 @@ export function SyncAppPage({ app }: { app: string }) {
     action: "Remove app and backups",
     success: `Removed ${app}`,
     error: `${app} was not removed`,
-    invalidate: syncData,
+    invalidate: [...syncData, ...runData],
     onDone: () => {
       navigate(appsPath)
       forgetApp(app)
@@ -85,13 +85,13 @@ export function SyncAppPage({ app }: { app: string }) {
 
   const { tenant: t, jobs, push } = q.data
   // A pulled job's own page and badge say it; this is for the rest.
-  const late = (schedules ?? []).filter((s) => s.tenant === app && s.late && !pulled?.jobs.some((j) => j.job === s.job))
+  const late = (schedules ?? []).filter((s) => s.tenant === app && trouble(s).late && !pulled?.jobs.some((j) => j.job === s.job))
   const setDisabled = async (disabled: boolean) => {
     setSwitching(true)
     await runAction(() => syncApi.setDisabled(app, disabled), {
       success: disabled ? { title: `Disabled ${app}`, description: "Its backups are refused; its snapshots stay." } : `Enabled ${app}`,
       error: `${app} was not ${disabled ? "disabled" : "enabled"}`,
-      invalidate: syncData,
+      invalidate: [...syncData, ...runData],
     })
     setSwitching(false)
   }
