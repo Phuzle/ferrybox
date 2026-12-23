@@ -288,6 +288,10 @@ type Tester struct {
 	// they wait after ferrybox starts (DefaultStartDelay).
 	NoSchedules bool
 	StartDelay  time.Duration
+	// MaxTime is the longest a test of so many bytes may take, waiting
+	// included; nil means maxTime. A test holds up removing its app, and an
+	// upgrade.
+	MaxTime func(bytes int64) time.Duration
 
 	mu       sync.Mutex
 	st       *testStore
@@ -339,7 +343,7 @@ func (r *Tester) Start(ctx context.Context, h daemon.Host) (func(context.Context
 		// Not a reason to go without ferrybox.
 		log.Error("sync: copies of old test restores could not be deleted", "err", err)
 	}
-	if n, err := st.interrupt(ctx, stampOf(r.now())); err != nil {
+	if n, err := st.interrupt(ctx, stampOf(r.now()), interruptedText); err != nil {
 		return nil, fmt.Errorf("sync tests: %w", err)
 	} else if n > 0 {
 		log.Warn("a test restore was cut off when ferrybox last stopped")
@@ -365,6 +369,11 @@ func (r *Tester) Start(ctx context.Context, h daemon.Host) (func(context.Context
 			return ctx.Err()
 		}
 	}, nil
+}
+
+// maxTime is half an hour, and more for a big backup on a slow disk.
+func maxTime(bytes int64) time.Duration {
+	return min(30*time.Minute+time.Duration(bytes/(10<<20))*time.Second, 12*time.Hour)
 }
 
 // sweep deletes the copies that a crash left in dir. It takes only what a
@@ -523,6 +532,13 @@ func (r *Tester) StartTest(ctx context.Context, tenant, job, tag, trigger string
 	t.Started = stampOf(r.now())
 	t.Progress = &Progress{TotalBytes: bytes}
 	t.fill()
+	// None runs, so one that seems to could not be saved when it ended. It
+	// must not keep others from starting.
+	if n, err := st.interrupt(ctx, t.Started, unsavedText); err != nil {
+		return Test{}, err
+	} else if n > 0 {
+		r.log.Warn("sync: how an earlier test restore ended is not known")
+	}
 	if err := st.begin(ctx, t); err != nil {
 		return Test{}, err
 	}
@@ -653,6 +669,12 @@ func (r *Tester) carryOut(ctx context.Context, st *testStore, sync *store.Store,
 	w.src.wait = func(ctx context.Context) error { return r.yield(ctx, t) }
 	w.src.read = func(n int) { r.read(a, n) }
 
+	limit := maxTime
+	if r.MaxTime != nil {
+		limit = r.MaxTime
+	}
+	timer := time.AfterFunc(limit(t.Bytes), func() { a.cancel(errTooLong) })
+	defer timer.Stop()
 	watched := make(chan struct{})
 	go func() {
 		defer close(watched)
@@ -673,8 +695,12 @@ func (r *Tester) carryOut(ctx context.Context, st *testStore, sync *store.Store,
 	if bad {
 		// So that the backup's page and the app's health say it too.
 		slices.Sort(w.src.bad)
-		for _, d := range slices.Compact(w.src.bad) {
-			if _, err := sync.RecheckBlob(bg, t.Tenant, d); err != nil {
+		list := slices.Compact(w.src.bad)
+		for _, d := range list[:min(len(list), maxRecheck)] {
+			if ctx.Err() != nil {
+				break
+			}
+			if _, err := sync.RecheckBlob(ctx, t.Tenant, d); err != nil {
 				r.log.Warn("sync: test restore: a damaged blob could not be marked", "test", t.ID, "digest", d)
 			}
 		}
@@ -731,7 +757,10 @@ func (r *Tester) carryOut(ctx context.Context, st *testStore, sync *store.Store,
 	}
 }
 
-const interruptedText = "ferrybox stopped while it ran"
+const (
+	interruptedText = "ferrybox stopped while it ran"
+	unsavedText     = "Its result could not be saved"
+)
 
 // makeDir makes the folder for w's copy, readable by this user only.
 func (r *Tester) makeDir(w *work) error {
@@ -752,7 +781,8 @@ func (r *Tester) makeDir(w *work) error {
 	return err
 }
 
-// watchDisk stops the test when the disk fills up, whoever fills it.
+// watchDisk stops the test when the disk fills up, whoever fills it, and
+// before a backup is refused for it: a test that waits for one keeps its copy.
 func (r *Tester) watchDisk(ctx context.Context, a *running) {
 	tick := time.NewTicker(watchEvery)
 	defer tick.Stop()
@@ -761,7 +791,7 @@ func (r *Tester) watchDisk(ctx context.Context, a *running) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			if free, err := r.Free(filepath.Dir(r.dir)); err == nil && free < r.MinFree {
+			if free, err := r.Free(filepath.Dir(r.dir)); err == nil && free < r.floor() {
 				a.cancel(noSpaceError{r.floor(), free})
 				return
 			}
@@ -774,7 +804,7 @@ func codeOf(err error) string {
 	switch {
 	case errors.As(err, &space), diskFull(err):
 		return CodeNoSpace
-	case errors.Is(err, sqlitecheck.ErrTooSlow):
+	case errors.Is(err, sqlitecheck.ErrTooSlow), errors.Is(err, errTooLong):
 		return CodeTooSlow
 	case errors.Is(err, sqlitecheck.ErrTooBig):
 		return CodeTooBig

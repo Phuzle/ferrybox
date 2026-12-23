@@ -341,47 +341,17 @@ func TestStopAndCrash(t *testing.T) {
 func TestBackupsGoFirst(t *testing.T) {
 	r := newRig(t)
 	r.commit("app", "data", src{"files", "folder", map[string][]byte{"a": []byte("a")}})
-	backup := func(on bool) {
-		t.Helper()
-		q := `DELETE FROM sync_runs`
-		if on {
-			q = `INSERT INTO sync_runs (tenant, job, trigger, attempt, mode, state, started_at) VALUES ('app', 'data', 'manual', 1, 'client', 'running', '2026-01-01T00:00:00Z')`
-		}
-		if _, err := r.d.DB().Exec(q); err != nil {
-			t.Fatal(err)
-		}
-	}
-	backup(true)
+	r.backup(true)
 	if _, err := r.StartTest(r.ctx, "app", "data", "", Manual); !errors.Is(err, errBackup) {
 		t.Fatalf("during a backup: %v", err)
 	}
-	backup(false)
+	r.backup(false)
 	r.Checker = nil // no database: not needed
-	first := func() Test {
-		t.Helper()
-		for {
-			// The backup has to begin before the first file is read.
-			got, err := r.StartTest(r.ctx, "app", "data", "", Manual)
-			if err != nil {
-				t.Fatal(err)
-			}
-			backup(true)
-			for range 40 {
-				if run := r.Running(); run == nil {
-					break
-				} else if run.Progress != nil && run.Progress.Waiting {
-					return got
-				}
-				time.Sleep(25 * time.Millisecond)
-			}
-			backup(false)
-			r.ended(got.ID)
-		}
-	}()
+	first := r.startWaiting("app", "data")
 	if items := r.Activity(); items[len(items)-1].Detail != "Waiting for a backup to finish" {
 		t.Errorf("activity: %+v", items)
 	}
-	backup(false)
+	r.backup(false)
 	if got := r.ended(first.ID); got.Result != Passed {
 		t.Errorf("%+v", got)
 	}

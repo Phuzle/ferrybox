@@ -52,7 +52,10 @@ const (
 
 // Checks of a Report.
 const (
-	Full  = "full"  // PRAGMA integrity_check
+	// Full is PRAGMA integrity_check: the structure, and that indexes match
+	// their tables. SQLite does not look at CHECK constraints in a file it
+	// opens read-only.
+	Full  = "full"
 	Quick = "quick" // PRAGMA quick_check: indexes were not compared
 )
 

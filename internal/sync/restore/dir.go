@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"strings"
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/sync/protocol"
@@ -20,9 +21,19 @@ type Options struct {
 	// deleted: symlinks are not made (they are counted), files are 0600 and
 	// folders 0700 whatever their entries say.
 	Plain bool
+	// MaxDepth and MaxImplied, when not 0, limit how many names a path may
+	// have, and how many folders are made that no entry names. What is over
+	// them is a Problem with ErrTooDeep or ErrTooManyFolders.
+	MaxDepth, MaxImplied int
 	// Now is the time for entries without an mtime; zero means time.Now.
 	Now time.Time
 }
+
+// Reasons of Problems, from Options' limits.
+var (
+	ErrTooDeep        = errors.New("it is in too many folders")
+	ErrTooManyFolders = errors.New("the snapshot has too many folders")
+)
 
 func (o Options) now() time.Time {
 	if o.Now.IsZero() {
@@ -91,7 +102,16 @@ func (s *Snapshot) ToDir(ctx context.Context, dir string, opt Options) (*Result,
 		if err := ctx.Err(); err != nil {
 			return w.res, err
 		}
-		if !w.parents(e.Path) {
+		if opt.MaxDepth > 0 && strings.Count(e.Path, "/") >= opt.MaxDepth {
+			w.problem(e.Path, ErrTooDeep)
+			if e.Type == "dir" {
+				w.failed[e.Path] = 0
+			}
+			continue
+		}
+		if ok, err := w.parents(ctx, e.Path); err != nil {
+			return w.res, err
+		} else if !ok {
 			continue
 		}
 		switch e.Type {
@@ -111,7 +131,9 @@ func (s *Snapshot) ToDir(ctx context.Context, dir string, opt Options) (*Result,
 		return w.res, nil
 	}
 	for _, e := range links {
-		if !w.parents(e.Path) {
+		if ok, err := w.parents(ctx, e.Path); err != nil {
+			return w.res, err
+		} else if !ok {
 			continue
 		}
 		if err := root.Symlink(*e.Target, e.Path); err != nil {
@@ -162,6 +184,8 @@ type dirWriter struct {
 	made   map[string]bool
 	failed map[string]int
 	dirs   []madeDir
+	// implied counts the folders made that no entry names.
+	implied int
 }
 
 func (w *dirWriter) problem(p string, err error) {
@@ -189,8 +213,12 @@ func reason(err error) string {
 
 // parents makes sure every folder above p was created by this restore,
 // creating the ones the manifest leaves out. It reports false, counting a
-// skip, when one of them could not be.
-func (w *dirWriter) parents(p string) bool {
+// skip, when one of them could not be. The error is for a context cancelled:
+// a path can name thousands of folders.
+func (w *dirWriter) parents(ctx context.Context, p string) (bool, error) {
+	if i := strings.LastIndexByte(p, '/'); i < 0 || w.made[p[:i]] {
+		return true, nil
+	}
 	for i := 0; i < len(p); i++ {
 		if p[i] != '/' {
 			continue
@@ -201,14 +229,22 @@ func (w *dirWriter) parents(p string) bool {
 		}
 		if _, bad := w.failed[a]; bad {
 			w.failed[a]++
-			return false
+			return false, nil
+		}
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		if w.implied++; w.opt.MaxImplied > 0 && w.implied > w.opt.MaxImplied {
+			w.problem(a, ErrTooManyFolders)
+			w.failed[a] = 1
+			return false, nil
 		}
 		if !w.mkdir(a, nil) {
 			w.failed[a]++
-			return false
+			return false, nil
 		}
 	}
-	return true
+	return true, nil
 }
 
 func (w *dirWriter) mkdir(p string, e *protocol.Entry) bool {
