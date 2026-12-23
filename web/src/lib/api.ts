@@ -132,6 +132,7 @@ export type NotificationKind =
   | "sync.backup.failed"
   | "sync.backup.late"
   | "sync.backup.recovered"
+  | "sync.test.failed"
   | "ferrybox.update"
 
 export type Severity = "info" | "success" | "warning" | "error"

@@ -27,6 +27,8 @@ var syncCommands = []command{
 	{"check", "log in and check that an app can be backed up; copies nothing", syncCheck},
 	{"run", "back up a job now, and follow it", syncRun},
 	{"runs", "list runs, read a run's log, cancel one", syncGroup("runs", &syncRunsCommands)},
+	{"test", "restore a backup to a private folder, look whether it works, and delete it", syncTest},
+	{"tests", "how test restores went, and how often apps are tested", syncGroup("tests", &syncTestsCommands)},
 }
 
 var (
@@ -69,6 +71,7 @@ func runSync(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "  "+prog+" sync check shop")
 		fmt.Fprintln(stderr, "  "+prog+" sync run shop/data")
 		fmt.Fprintln(stderr, "  "+prog+" sync schedule set shop/data -daily 03:00")
+		fmt.Fprintln(stderr, "  "+prog+" sync test shop/data")
 		fmt.Fprintln(stderr)
 		writeCommands(stderr, syncCommands)
 	}

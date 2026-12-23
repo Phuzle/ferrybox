@@ -18,6 +18,7 @@ import (
 	"github.com/Phuzle/ferrybox/internal/notify/notifier"
 	"github.com/Phuzle/ferrybox/internal/ns"
 	"github.com/Phuzle/ferrybox/internal/setup"
+	"github.com/Phuzle/ferrybox/internal/sync/drill/sqlitecheck"
 )
 
 // Set at release time with -ldflags "-X main.version=... -X main.commit=... -X main.date=...".
@@ -90,6 +91,10 @@ func main() {
 		// The copy of ferrybox in the macOS notifier app: the daemon posts
 		// through it, and macOS starts it, without arguments, for a click.
 		os.Exit(notifier.Main(os.Args[1:], os.Stdin, os.Stderr))
+	}
+	if len(os.Args) == 2 && os.Args[1] == sqlitecheck.Command {
+		// The daemon started ferrybox to open one database of a backup.
+		os.Exit(sqlitecheck.Main(os.Stdin, os.Stdout))
 	}
 	prog = progName(os.Args[0])
 	if err := ns.Check(); err != nil {

@@ -1038,6 +1038,15 @@ upload replaces it, and `ferrybox snapshots scrub` lists it with the snapshots t
     `.tar` instead keeps every name;
   - setuid and setgid (`0o6000`) are dropped unless the user asks to keep them; sticky and permission bits are kept;
   - no file is written outside the destination.
+- **Test restores** (`internal/sync/drill`) look into a backup without trusting it:
+  - the copy goes into a folder only the user can open, without symlinks, setuid bits or the modes the manifest asks
+    for, and is deleted when the test ends; what a crash left is deleted when ferrybox starts;
+  - each SQLite database is opened in a process of its own with an empty environment, which may use little memory, CPU
+    time and few files, cannot write to any file, and is killed when it takes too long. SQLite opens the file
+    read-only, with `trusted_schema` off, without extensions or attached databases, and compiles nothing but reads;
+  - names are cleaned of control and direction characters before they are kept, shown or logged, and results hold names
+    and numbers only, never a value or a file's content;
+  - dumps of other databases are not loaded. Only their bytes are checked, and the result says so.
 - **Receipts** are signed with a key that never leaves the daemon's secret store. A client clears its outbox only
   after verifying a receipt from a trusted key that names exactly what it committed.
 - **Not in v1**: encryption at rest for backups (plan, section 12). Blobs are compressed, not encrypted.

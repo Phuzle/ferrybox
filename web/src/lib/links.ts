@@ -86,6 +86,7 @@ const kindPages: Record<string, string> = {
   "sync.backup.failed": "/sync/apps",
   "sync.backup.late": "/sync/apps",
   "sync.backup.recovered": "/sync/apps",
+  "sync.test.failed": "/sync/apps",
   "ferrybox.update": "/settings/updates",
   // prompt.waiting: Home lists waiting prompts.
 }

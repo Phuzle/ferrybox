@@ -226,6 +226,8 @@ describe("the rest of the dashboard", () => {
     expect(kindInfo("sync-restore").label).toBe("Restore")
     expect(kindInfo("sync-verify").label).toBe("Backup check")
     expect(activityInvalidations({ kind: "sync-verify" })).toContain("/v1/sync/tasks")
+    expect(kindInfo("sync-test").label).toBe("Test restore")
+    expect(activityInvalidations({ kind: "sync-test" })).toContain("/v1/sync/tests")
   })
 
   test("a damaged app needs you", () => {

@@ -149,6 +149,7 @@ const kinds: NotificationKind[] = [
   "sync.backup.failed",
   "sync.backup.late",
   "sync.backup.recovered",
+  "sync.test.failed",
   "ferrybox.update",
 ]
 
@@ -165,6 +166,7 @@ const defaultMode: Record<NotificationKind, NotifyMode> = {
   "sync.backup.failed": "alert",
   "sync.backup.late": "alert",
   "sync.backup.recovered": "in-app",
+  "sync.test.failed": "alert",
   "ferrybox.update": "alert",
 }
 

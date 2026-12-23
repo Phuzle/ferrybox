@@ -9,6 +9,7 @@ import (
 	"github.com/Phuzle/ferrybox/internal/selfupdate"
 	"github.com/Phuzle/ferrybox/internal/sshm"
 	syncapi "github.com/Phuzle/ferrybox/internal/sync/api"
+	"github.com/Phuzle/ferrybox/internal/sync/drill"
 	"github.com/Phuzle/ferrybox/internal/sync/pull"
 )
 
@@ -32,6 +33,8 @@ func withNotifications(services []daemon.Service) []daemon.Service {
 		case *syncapi.Service:
 			s.Changes = n
 		case *pull.Puller:
+			s.Notify, s.Changes = n, n
+		case *drill.Tester:
 			s.Notify, s.Changes = n, n
 		case *selfupdate.Updater:
 			s.Notify = n
