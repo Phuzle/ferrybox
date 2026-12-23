@@ -165,8 +165,10 @@ func (s *Service) Timeline(ctx context.Context, f Filter) (Timeline, error) {
 		}
 		and("(at < ? OR (at = ? AND id < ?))", at, at, id)
 	}
+	// When the history began, not its oldest line: an imported change is
+	// older, and a repeat moves its line up.
 	var since sql.NullInt64
-	if err := conn.QueryRowContext(ctx, `SELECT MIN(at) FROM history_events`).Scan(&since); err != nil {
+	if err := conn.QueryRowContext(ctx, `SELECT MAX(at, ?) FROM history_start`, s.now().Add(-keepEvents).UnixMilli()).Scan(&since); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return out, err
 	}
 	out.Since = msPtr(since)

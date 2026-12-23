@@ -26,6 +26,8 @@ const (
 	growthWindow   = 45 * 24 * time.Hour
 	// Less than steadyBelow a day is noise.
 	steadyBelow = 1_000_000
+	// An app with more than a bigShare-th of everything is a big one.
+	bigShare = 10
 	// maxForecast is as far as a forecast goes, in days.
 	maxForecast = 3650
 )
@@ -203,7 +205,7 @@ func (s *Service) Storage(ctx context.Context, days int) (Storage, error) {
 	if err := rows.Err(); err != nil {
 		return out, err
 	}
-	var perDay int64
+	var perDay, left int64 // left: the bytes of apps without a growth yet
 	known := false
 	for _, a := range sizes {
 		all := points[a.App]
@@ -222,6 +224,8 @@ func (s *Service) Storage(ctx context.Context, days int) (Storage, error) {
 		if app.PerDay != nil {
 			known = true
 			perDay += *app.PerDay
+		} else {
+			left += a.Bytes
 		}
 		out.Now.Bytes += a.Bytes
 		out.Apps = append(out.Apps, app)
@@ -229,6 +233,10 @@ func (s *Service) Storage(ctx context.Context, days int) (Storage, error) {
 	slices.SortFunc(out.Apps, func(a, b AppStorage) int { return cmp.Or(cmp.Compare(b.Bytes, a.Bytes), cmp.Compare(a.App, b.App)) })
 	if known {
 		out.Forecast = forecast(perDay, out.Now, now)
+	}
+	// "Steady" would be a guess with a big new app left out.
+	if out.Forecast.State == ForecastSteady && left > out.Now.Bytes/bigShare {
+		out.Forecast = Forecast{State: ForecastUnknown}
 	}
 	return out, nil
 }

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Phuzle/ferrybox/internal/db"
 	"github.com/Phuzle/ferrybox/internal/history"
 )
 
@@ -43,7 +44,11 @@ func (f *fakeHistory) TunnelOpened(id int64, name string) { f.add("open %d", id)
 func (f *fakeHistory) TunnelClosed(id int64, how string)  { f.add("%s %d", how, id) }
 func (f *fakeHistory) HostChecks(_ time.Time, checks []history.HostCheck) {
 	for _, c := range checks {
-		f.add("%s %s %s", c.Host, c.State, c.Reason)
+		silent := ""
+		if c.Silent {
+			silent = " silent"
+		}
+		f.add("%s %s %s%s", c.Host, c.State, c.Reason, silent)
 	}
 }
 
@@ -72,7 +77,7 @@ func TestHealthRoundsGoToHistory(t *testing.T) {
 	}{
 		{"up", "en0", up, up, "a up ; b up "},
 		{"one down", "en0", up, silent, "a up ; b down no route to host"},
-		{"nothing answers", "en0", silent, silent, "a unknown ; b unknown "},
+		{"nothing answers", "en0", silent, silent, "a down no route to host silent; b down no route to host silent"},
 		{"a refusal is an answer", "en0", refused, silent, "a down " + refusal + "; b down no route to host"},
 		{"offline", "", silent, up, "a unknown ; b up "},
 	} {
@@ -142,4 +147,53 @@ func TestHostChangesGoToTheTimeline(t *testing.T) {
 	if got := texts(nil, many); got != "SSH config: 6 hosts added, changed or removed" {
 		t.Errorf("many: %q", got)
 	}
+}
+
+type historyHost struct {
+	fakeHost
+	d *db.DB
+}
+
+func (h historyHost) DB() *db.DB { return h.d }
+
+// An old host that never answers must not hide that another one goes down.
+func TestDeadHostHidesNoOutage(t *testing.T) {
+	p := tempHome(t)
+	write(t, p.UserConfig(), "Host prod\n  HostName 192.0.2.1\nHost stale\n  HostName 192.0.2.2\n")
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := db.Open(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	hist := &history.Service{}
+	stop, err := hist.Start(context.Background(), historyHost{fakeHost{slog.New(slog.DiscardHandler)}, d})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop(context.Background())
+	up := true
+	hc := &HealthChecker{History: hist, Network: func() string { return "en0" }, log: slog.New(slog.DiscardHandler),
+		results: map[string]Health{}, Dial: func(_ context.Context, _, addr string) (net.Conn, error) {
+			if !up || strings.HasPrefix(addr, "192.0.2.2:") {
+				return nil, errors.New("no route to host")
+			}
+			ours, theirs := net.Pipe()
+			go func() {
+				go io.Copy(io.Discard, theirs)
+				io.WriteString(theirs, "SSH-2.0-fake\r\n")
+			}()
+			return ours, nil
+		}}
+	hc.round(context.Background(), c)
+	up = false
+	time.Sleep(2 * time.Millisecond) // checks are kept by the millisecond
+	hc.round(context.Background(), c)
+	eventually(t, "the line that prod went down", func() bool {
+		tl, err := hist.Timeline(context.Background(), history.Filter{Limit: 10})
+		return err == nil && len(tl.Events) == 1 && tl.Events[0].Object == "prod" && tl.Events[0].Text == "Host went down"
+	})
 }
