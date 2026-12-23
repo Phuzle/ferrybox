@@ -184,6 +184,19 @@ export function forwardLocal(f: Pick<Forward, "kind" | "bindAddr" | "bindPort">)
   return `${bracket(a)}:${f.bindPort}`
 }
 
+// leadsTo is a tunnel's far end in a list: what it reaches, and its port.
+export function leadsTo(f: Pick<Forward, "host" | "kind" | "targetHost" | "targetPort" | "via" | "resource">): { name: string; port?: number } {
+  if (isKubectl(f)) return { name: f.resource?.replace(/^(svc|service)\//, "") ?? "service", port: f.targetPort }
+  if (isSSM(f)) return { name: ssmDatabase(f) ?? f.targetHost ?? "database", port: f.targetPort }
+  if (f.kind === "D") return { name: "anywhere (SOCKS)" }
+  if (f.kind === "R") return { name: isLoopback(f.targetHost) ? "this Mac" : f.targetHost!, port: f.targetPort }
+  return { name: isLoopback(f.targetHost) ? f.host : f.targetHost!, port: f.targetPort }
+}
+
+// listensAt is where a tunnel is reached: "localhost:5432", or on the host
+// for -R.
+export const listensAt = (f: Pick<Forward, "host" | "kind" | "bindAddr" | "bindPort">): string => forwardLocal(f) ?? `${f.host}:${f.bindPort || "any"}`
+
 // switchOnRefusal is why the dashboard may not switch f on (the daemon
 // answers 403, sshm dashboardForward): -R listens on the server, and a
 // public bind address is the CLI's to open. Switching off is always
