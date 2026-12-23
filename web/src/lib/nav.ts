@@ -1,4 +1,4 @@
-import { ActivityIcon, ArchiveIcon, BellIcon, BoxesIcon, CableIcon, CircleArrowUpIcon, CloudIcon, ContainerIcon, DatabaseIcon, FlaskConicalIcon, HardDriveIcon, HeartPulseIcon, HistoryIcon, KeyRoundIcon, LayoutDashboardIcon, LifeBuoyIcon, ListChecksIcon, type LucideIcon, ScrollTextIcon, ServerIcon, Settings2Icon, ShieldCheckIcon, ShipWheelIcon, SlidersHorizontalIcon, TerminalIcon } from "lucide-react"
+import { ActivityIcon, ArchiveIcon, BellIcon, BoxesIcon, CableIcon, CircleArrowUpIcon, CloudIcon, ContainerIcon, DatabaseIcon, FlaskConicalIcon, HardDriveIcon, HeartPulseIcon, HistoryIcon, KeyRoundIcon, LayoutDashboardIcon, LifeBuoyIcon, ListChecksIcon, type LucideIcon, PlusIcon, ScrollTextIcon, ServerIcon, Settings2Icon, ShieldCheckIcon, ShipWheelIcon, SlidersHorizontalIcon, TerminalIcon } from "lucide-react"
 
 import type { Forward } from "@/lib/aws-databases"
 import { findForward, forwardsKeys, forwardTitle } from "@/lib/forwards"
@@ -219,6 +219,16 @@ export const contextsPage: Page = {
   keywords: ["kubeconfig", "kubectl", "kubernetes", "k8s", "use-context", "current context"],
 }
 
+// newBackupPage sets a backup up; the Apps page links it.
+export const newBackupPage: Page = {
+  title: "New backup",
+  path: "/sync/new",
+  icon: PlusIcon,
+  section: "Sync",
+  parent: "/sync/apps",
+  keywords: ["add", "set up", "schedule", "pull", "database", "folder"],
+}
+
 // settingsPage is the sidebar's Settings item; its path redirects to the
 // first of its tabs (redirects below).
 export const settingsPage: Page = {
@@ -293,6 +303,7 @@ export const allPages: Page[] = [
   aboutPage,
   awsHistoryPage,
   contextsPage,
+  newBackupPage,
   // Last: the command box shows the first few pages with an empty query.
   ...settingsTabs,
 ]

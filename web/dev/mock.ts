@@ -83,6 +83,7 @@ import { noSync } from "./fixtures/sync-data"
 import { iso, type Fixture, type MockHistory, type MockKube } from "./fixtures/types"
 import { pullCLI, type PullChange } from "./pulls"
 import { answeredRotation, cancelRotation, rotating, rotationActivity, rotationRoutes } from "./rotation"
+import { answerDraft } from "./drafts"
 import { appOut, syncAct, syncActivity, syncRoutes } from "./sync"
 import type { KubeconfigConfirm, KubeconfigResult, KubeContext, KubeContexts } from "../src/lib/aws-clusters"
 
@@ -2402,6 +2403,12 @@ async function control(req: Request, url: URL, name: string): Promise<Response> 
     case "POST /__mock/pulls":
       pullCLI(syncOf(state(pick)), (await req.json()) as PullChange)
       return json(200, {})
+    // What "ferrybox approve" would do with the newest draft that waits.
+    case "POST /__mock/draft": {
+      const s = state(pick)
+      const d = answerDraft(syncOf(s), url.searchParams.get("answer") ?? "approved", (kind) => syncChange(s, kind))
+      return d ? json(200, d) : fail(404, "no draft waits")
+    }
     case "POST /__mock/event": {
       let ev: {
         kind?: NotificationKind

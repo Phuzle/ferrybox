@@ -294,7 +294,7 @@ export function SyncTestPage({ id }: { id: string }) {
           ...(t.ended ? ([["Took", elapsed(Date.parse(t.ended) - Date.parse(t.started))]] as [string, React.ReactNode][]) : []),
           ...(running && t.progress
             ? ([["Restored", t.progress.waiting ? "Waiting for a backup to finish" : `${formatBytes(t.progress.doneBytes)} of ${formatBytes(t.progress.totalBytes)}`]] as [string, React.ReactNode][])
-            : t.state === "error"
+            : t.state !== "done"
               ? []
               : ([["Restored", `${rowsText(t.files)} files, ${formatBytes(t.bytes)}`]] as [string, React.ReactNode][])),
         ]}

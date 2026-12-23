@@ -7,6 +7,7 @@ import { When } from "@/components/sync-bits"
 import { AddAppDialog } from "@/components/sync-dialogs"
 import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { newBackupPath } from "@/lib/drafts"
 import { backupApps, backupJobs } from "@/lib/overview"
 import { pullKeys, type PullApp, type Schedule } from "@/lib/pulls"
 import { Link, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
@@ -32,10 +33,17 @@ export function SyncAppsPage() {
   }, [asked])
 
   const add = (
-    <Button onClick={() => setAdding(true)}>
-      <PlusIcon data-icon="inline-start" />
-      Add app
-    </Button>
+    <>
+      <Button variant="outline" onClick={() => setAdding(true)}>
+        Add app
+      </Button>
+      <Button asChild>
+        <Link href={newBackupPath}>
+          <PlusIcon data-icon="inline-start" />
+          New backup
+        </Link>
+      </Button>
+    </>
   )
   // An app shows the state of its worst job; apps with trouble first.
   const pulls = useQuery<{ apps: PullApp[] }>(pullKeys.pulls, { pollMs: 30_000 }).data?.apps
@@ -50,7 +58,7 @@ export function SyncAppsPage() {
       {!apps.data ? (
         apps.error ? null : <Reading what="the list" />
       ) : list.length === 0 ? (
-        <Nothing>No apps yet. Add one to back it up to this Mac.</Nothing>
+        <Nothing>No apps yet. Set up a new backup, or add an app that sends its own.</Nothing>
       ) : (
         <Table aria-label="Apps">
           <TableHeader>

@@ -6,6 +6,7 @@ import type { ActivityItem } from "../src/lib/activity"
 import type { DiffChange, FileEntry, Scrub, Snapshot, SnapshotDetail, SyncApp, SyncHealth, SyncJob, SyncTask } from "../src/lib/sync"
 import type { MockJob, MockSnapshot, MockSync } from "./fixtures/sync-data"
 import { cancelRun, pullActivity, pullRoutes, startRun } from "./pulls"
+import { draftRoutes } from "./drafts"
 import { iso } from "./fixtures/types"
 import { cancelTest, testActivity, testRoutes } from "./restore-tests"
 import { fail, json, need, num, type SyncCtx, type SyncRoute } from "./sync-route"
@@ -443,7 +444,7 @@ const table: SyncRoute[] = [
   },
 ]
 
-export const syncRoutes: SyncRoute[] = [...table, ...pullRoutes, ...testRoutes].map((r) => ({
+export const syncRoutes: SyncRoute[] = [...table, ...pullRoutes, ...testRoutes, ...draftRoutes].map((r) => ({
   ...r,
   handle: async (c) => {
     try {

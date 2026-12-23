@@ -341,6 +341,6 @@ const many: FixtureFn = (now) => {
 }
 
 const missing = { status: 404, error: "404 page not found" }
-const nohistory: FixtureFn = (now) => ({ ...busy(now), sync: { ...backups(now), tests: null }, past: undefined, errors: { "GET /v1/timeline": missing, "GET /v1/history/hosts": missing, "GET /v1/history/tunnels": missing, "GET /v1/history/storage": missing } })
+const nohistory: FixtureFn = (now) => ({ ...busy(now), sync: { ...backups(now), tests: null, drafts: null }, past: undefined, errors: { "GET /v1/timeline": missing, "GET /v1/history/hosts": missing, "GET /v1/history/tunnels": missing, "GET /v1/history/storage": missing } })
 
 export { busy, many, nohistory }

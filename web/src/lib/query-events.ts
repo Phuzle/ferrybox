@@ -50,6 +50,8 @@ export function changeInvalidations(c: DaemonChange): KeyMatch {
       return ["/v1/sync/tenants", "/v1/sync/jobs"]
     case "sync.tasks":
       return ["/v1/sync/tasks", "/v1/activity"]
+    case "sync.drafts":
+      return ["/v1/sync/drafts"]
     case "sync.tests":
       return testData
     case "sync.runs":

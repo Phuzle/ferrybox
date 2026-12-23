@@ -91,6 +91,7 @@ import { AWSSSOSessionPage } from "@/pages/aws-sso-session"
 import { AWSProfilePage } from "@/pages/aws-profile"
 import { SyncStoragePage } from "@/pages/sync-storage"
 import { SyncTestPage, SyncTestsPage } from "@/pages/sync-tests"
+import { SyncNewPage } from "@/pages/sync-new"
 import { TimelinePage } from "@/pages/timeline"
 import { SyncRestorePage } from "@/pages/sync-restore"
 import { SyncAppPage } from "@/pages/sync-app"
@@ -426,6 +427,8 @@ function Dashboard({
             <SyncSnapshotsPage />
           ) : page.path === "/sync/tasks" ? (
             <SyncTasksPage />
+          ) : page.path === "/sync/new" ? (
+            <SyncNewPage />
           ) : page.path === "/sync/tests" ? (
             <SyncTestsPage />
           ) : page.path === "/sync/storage" ? (
