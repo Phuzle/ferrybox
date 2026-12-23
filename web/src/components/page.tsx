@@ -38,7 +38,7 @@ export function Section({ title, note, actions, plain, children }: { title: stri
           {title}
           {note && <span className="ml-2 font-normal text-muted-foreground">{note}</span>}
         </h2>
-        {actions}
+        {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
       </div>
       {plain ? children : <dl className="grid grid-cols-1 gap-x-8 gap-y-1 border-t pt-3 sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-y-3">{children}</dl>}
     </section>

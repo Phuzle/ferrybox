@@ -121,7 +121,7 @@ function outcome(f: Forward, e: Expectation): TunnelToast | undefined {
         id: f.id,
         kind: "warning",
         title: `${lead} waits for you`,
-        description: "ssh asked a question (a password, a host key): answer it on Home.",
+        description: "ssh asked a question (a password, a host key): answer it on Keys.",
       }
     case "retrying":
     case "port-in-use":

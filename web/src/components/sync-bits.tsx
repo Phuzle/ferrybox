@@ -326,7 +326,7 @@ export function TaskTable({ tasks }: { tasks: SyncTask[] }) {
         <TableRow>
           <TableHead>State</TableHead>
           <TableHead>What</TableHead>
-          <TableHead>Progress</TableHead>
+          <TableHead className="hidden sm:table-cell">Progress</TableHead>
           <TableHead className="hidden md:table-cell">Snapshot</TableHead>
           <TableHead className="hidden sm:table-cell">Started</TableHead>
         </TableRow>
@@ -337,7 +337,7 @@ export function TaskTable({ tasks }: { tasks: SyncTask[] }) {
             <TableCell>
               <TaskStateBadge state={t.state} />
             </TableCell>
-            <TableCell className="font-medium">
+            <TableCell className="font-medium wrap-anywhere whitespace-normal">
               <Link href={taskPath(t.id)} className="hover:underline">
                 {taskTitle(t)}
               </Link>
@@ -347,7 +347,7 @@ export function TaskTable({ tasks }: { tasks: SyncTask[] }) {
                 </span>
               )}
             </TableCell>
-            <TableCell className="text-muted-foreground">
+            <TableCell className="hidden text-muted-foreground sm:table-cell">
               {t.state === "running" ? (
                 <TaskProgress task={t} />
               ) : t.problemCount > 0 ? (

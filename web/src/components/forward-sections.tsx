@@ -138,10 +138,11 @@ export function HistorySection({
                   <TableCell className="align-top">
                     <State tone={healthTone[eventHealth[e.event] ?? "unknown"]}>{e.event === "needs-tool" && f.via === "kubectl" ? "kubectl not installed" : (eventLabel[e.event] ?? e.event)}</State>
                   </TableCell>
-                  <TableCell className="min-w-40 align-top break-words whitespace-normal text-muted-foreground">
+                  <TableCell className="align-top wrap-anywhere whitespace-normal text-muted-foreground">
+                    <span className="block text-xs sm:hidden">{when(e.at)}</span>
                     {[e.reason && sentence(e.reason), detail(e), duration(e.durationMs) && `up ${duration(e.durationMs)}`].filter(Boolean).join(" · ")}
                   </TableCell>
-                  <TableCell className="text-right align-top text-muted-foreground" title={e.at}>
+                  <TableCell className="hidden text-right align-top text-muted-foreground sm:table-cell" title={e.at}>
                     {when(e.at)}
                   </TableCell>
                 </TableRow>

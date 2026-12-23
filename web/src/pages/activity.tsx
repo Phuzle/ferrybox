@@ -28,7 +28,7 @@ function ActivityTable({
         <Table aria-label={title}>
           <TableHeader>
             <TableRow>
-              <TableHead>State</TableHead>
+              <TableHead className="hidden sm:table-cell">State</TableHead>
               <TableHead>What</TableHead>
               <TableHead className="hidden sm:table-cell">When</TableHead>
               <TableHead className="w-0">
@@ -39,10 +39,13 @@ function ActivityTable({
           <TableBody>
             {items.map((i) => (
               <TableRow key={i.id} {...(itemLink(i) ? rowLink(itemLink(i)!) : {})}>
-                <TableCell className="align-top">
+                <TableCell className="hidden align-top sm:table-cell">
                   <ActivityStateBadge state={i.state} />
                 </TableCell>
                 <TableCell className="font-medium whitespace-normal">
+                  <span className="block font-normal sm:hidden">
+                    <ActivityStateBadge state={i.state} />
+                  </span>
                                       {itemLink(i) ? (
                       <Link href={itemLink(i)!} className="hover:underline">
                         {itemText(i, i.title)}
