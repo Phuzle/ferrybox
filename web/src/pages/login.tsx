@@ -44,7 +44,7 @@ export function LoginPage({
   }
 
   return (
-    <div className="flex min-h-svh items-center justify-center bg-muted p-6">
+    <div className="flex min-h-svh items-center justify-center bg-background p-6">
       <Card className="w-full max-w-sm">
         <CardHeader className="items-center text-center">
           <BrandMark className="mx-auto size-12" />

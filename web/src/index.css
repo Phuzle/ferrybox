@@ -224,5 +224,5 @@
 .top-bar button > [data-slot="badge"] { top: 0; right: 0; height: 1rem; min-width: 1rem; padding-inline: 0.25rem; font-size: 10px; }
 
 /* Pages not yet moved to the plain parts: their cards lose the box. Goes away with the last of them (T-95 b). */
-.plain [data-slot="card"] { background: none; box-shadow: none; --tw-ring-shadow: 0 0 #0000; border-radius: 0; }
+.plain [data-slot="card"] { overflow: visible; border-width: 0; border-radius: 0; background: none; box-shadow: none; }
 .plain :is([data-slot="card-header"], [data-slot="card-content"], [data-slot="card-footer"]) { padding-inline: 0; }
