@@ -4,7 +4,7 @@
 
 import { request } from "@/lib/api"
 import { withSearch } from "@/lib/paths"
-import { connectionNameFor, isDatabase, loginProblem, newSource, noLogin, sourceProblem, targetProblem, timingProblem, type Connection, type DatabaseLogin, type PullJobForm, type PullSource, type Runtime, type SourceKind, type Timing } from "@/lib/pulls"
+import { connectionNameFor, isDatabase, loginProblem, newSource, noLogin, sourceProblem, targetProblem, timingProblem, type Connection, type DatabaseLogin, type PullJobForm, type PullSource, type Runtime, type Timing } from "@/lib/pulls"
 import { appNameProblem, wholeNumber } from "@/lib/sync"
 
 export type Draft = {
@@ -44,6 +44,10 @@ export const draftPath = (id: string) => withSearch(newBackupPath, { draft: id }
 // draftIs is what a draft is now: one that waits past its time has ended,
 // which no event says.
 export const draftIs = (d: Pick<DraftState, "state" | "expires">, now: number): string => (d.state === "waiting" && Date.parse(d.expires) <= now ? "ended" : d.state)
+
+// draftNow is that for a page whose draft may be gone: "gone" when nobody can
+// say how it ended, as after a restart. It may have been approved.
+export const draftNow = (d: Pick<DraftState, "state" | "expires"> | undefined, gone: boolean, now: number): string => (!d || (gone && d.state === "waiting") ? "gone" : draftIs(d, now))
 
 // ---- the form
 
@@ -97,7 +101,9 @@ export function connectionFor(host: string, list: Pick<Connection, "name" | "hos
 
 export function draftOf(f: SetupForm, connections: Pick<Connection, "name" | "host">[]): Draft {
   const l = f.login
-  const login = { ...(l.container && { container: l.container }), ...(l.host && { host: l.host }), ...(l.port && { port: Number(l.port) }), ...(l.user && { user: l.user }), ...(l.passwordEnv && { passwordEnv: l.passwordEnv }) }
+  // In Docker the tools run in the app's own container: the field is hidden,
+  // but may hold what was typed before.
+  const login = { ...(l.container && f.runtime !== "docker" && { container: l.container }), ...(l.host && { host: l.host }), ...(l.port && { port: Number(l.port) }), ...(l.user && { user: l.user }), ...(l.passwordEnv && { passwordEnv: l.passwordEnv }) }
   return {
     connection: connectionFor(f.host ?? "", connections),
     app: f.app,

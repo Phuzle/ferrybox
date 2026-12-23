@@ -34,6 +34,10 @@ export function State({ tone, spin, className, children }: { tone: Tone; spin?: 
   )
 }
 
+// Why is the reason of a state, under a row's name: a tooltip is out of reach
+// on a phone and with the keyboard. All of it is on the row's page.
+export const Why = ({ text }: { text?: string }) => (text ? <span className="mt-0.5 line-clamp-4 max-w-96 sm:line-clamp-2 text-xs font-normal whitespace-normal wrap-anywhere text-muted-foreground">{text}</span> : null)
+
 // Pill is a state that has to stand out: on the Overview.
 export function Pill({ tone, className, children }: { tone: Tone; className?: string; children: React.ReactNode }) {
   return (

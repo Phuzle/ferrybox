@@ -341,6 +341,10 @@ export function wholeNumber(s: string, min: number, max: number): number | undef
   return n >= min && n <= max ? n : undefined
 }
 
+// newJob is a job without a backup yet: how long it will keep them can be
+// changed already. The numbers are the daemon's.
+export const newJob = (tenant: string, name: string): SyncJob => ({ tenant, name, created: "", keepDays: 30, keepLast: 7, snapshots: 0, health: "empty", damagedSnapshots: 0 })
+
 export function retentionText(j: Pick<SyncJob, "keepDays" | "keepLast">): string {
   const last = j.keepLast === 1 ? "the newest" : `the newest ${j.keepLast}`
   return j.keepDays === 0 ? `Keeps ${last}` : `Keeps ${plural(j.keepDays, "day")}, and always ${last}`

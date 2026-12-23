@@ -52,7 +52,7 @@ export function TimelinePage() {
             <Switch id={`${id}p`} checked={problems} onCheckedChange={(v) => show({ problems: v ? "1" : undefined })} />
             <Label htmlFor={`${id}p`}>Problems only</Label>
           </div>
-          <SearchField key={q ? "on" : "off"} value={q} onSearch={(v) => show({ q: v || undefined })} />
+          <SearchField value={q} onSearch={(v) => show({ q: v || undefined })} />
         </div>
       )}
       {object && (
@@ -146,9 +146,19 @@ function EventRow({ e }: { e: TimelineEvent }) {
   )
 }
 
-// SearchField asks once the typing stops.
+// SearchField asks once the typing stops. A search that changes elsewhere
+// ("Show everything", Back) shows here too, but never over what is typed.
 function SearchField({ value, onSearch }: { value: string; onSearch: (v: string) => void }) {
   const [text, setText] = React.useState(value)
+  const [seen, setSeen] = React.useState(value)
+  const [asked, setAsked] = React.useState(value)
+  if (value !== seen) {
+    setSeen(value)
+    if (value !== asked) {
+      setAsked(value)
+      setText(value)
+    }
+  }
   const timer = React.useRef<ReturnType<typeof setTimeout>>(undefined)
   React.useEffect(() => () => clearTimeout(timer.current), [])
   return (
@@ -164,7 +174,10 @@ function SearchField({ value, onSearch }: { value: string; onSearch: (v: string)
           const v = e.target.value
           setText(v)
           clearTimeout(timer.current)
-          timer.current = setTimeout(() => onSearch(v.trim()), 300)
+          timer.current = setTimeout(() => {
+            setAsked(v.trim())
+            onSearch(v.trim())
+          }, 300)
         }}
       />
     </div>

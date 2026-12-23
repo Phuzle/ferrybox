@@ -36,7 +36,8 @@ export type LineChartProps = {
   // Shown instead of a line that nobody measured (convention 11).
   empty?: string
   // What a moment without a value was: "No answer".
-  gap?: string
+  // gap is what a place without a value says; at is 0 to 1.
+  gap?: string | ((at: number) => string)
   smooth?: boolean
   // For counts: flat until it changes.
   stepped?: boolean
@@ -76,7 +77,8 @@ export function LineChart({ values, from, to, format, tick = format, label, heig
   const when = (i: number) => from + ((to - from) * i) / (v.length - 1)
   const picked = at !== undefined && at < v.length ? at : undefined
   const value = picked !== undefined ? v[picked] : undefined
-  const words = (i: number) => `${clock(when(i), now)}: ${v[i] === null ? gap.toLowerCase() : format(v[i]!)}`
+  const words = (i: number) => `${clock(when(i), now)}: ${v[i] === null ? gapAt(i).toLowerCase() : format(v[i]!)}`
+  const gapAt = (i: number) => (typeof gap === "string" ? gap : gap(i / (v.length - 1)))
   const move = (to: number) => setAt(Math.max(0, Math.min(v.length - 1, to)))
   return (
     <div
@@ -133,7 +135,7 @@ export function LineChart({ values, from, to, format, tick = format, label, heig
       {picked !== undefined && (
         <div className="pointer-events-none absolute z-10 rounded-[6px] bg-[var(--tip)] px-2.5 py-1.5 text-[12px] whitespace-nowrap text-[var(--tip-text)] tabular-nums shadow-lg" style={{ top: pad.t, ...(x(picked) > width / 2 ? { right: width - x(picked) + 10 } : { left: x(picked) + 10 }) }}>
           <div className="opacity-75">{clock(when(picked), now)}</div>
-          <div className="font-medium">{v[picked] === null ? gap : format(v[picked]!)}</div>
+          <div className="font-medium">{v[picked] === null ? gapAt(picked) : format(v[picked]!)}</div>
         </div>
       )}
     </div>

@@ -5,6 +5,7 @@ import type { Prompt } from "@/lib/keys-api"
 import { hostHref, profileHref, ssoHref } from "@/lib/links"
 import { resting, spanText, trouble, type PullApp, type Schedule } from "@/lib/pulls"
 import { appPath, type SyncApp } from "@/lib/sync"
+import type { Tone } from "@/lib/tone"
 
 export type Need = {
   key: string
@@ -248,4 +249,28 @@ export function needsFrom({ hosts, aws, prompts, apps, schedules, pulls = [], fo
   ]
   // Errors first; the order within a level is kept.
   return [...all.filter((n) => n.level === "error"), ...all.filter((n) => n.level === "warning")]
+}
+
+// NeedPart is one thing the needs are read from: "nothing needs you" is only
+// true once all of them are read.
+export type NeedPart = { name: string; read: boolean; failed: boolean }
+
+export const stillReading = (parts: NeedPart[]): boolean => parts.some((p) => !p.read && !p.failed)
+
+// unreadText names what could not be read, so that "nothing needs you" does
+// not cover it.
+export function unreadText(parts: NeedPart[]): string {
+  const names = parts.filter((p) => p.failed && !p.read).map((p) => p.name)
+  if (!names.length) return ""
+  const all = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`
+  return `${sentence(all)} could not be read, so they are not checked here.`
+}
+
+// needsSummary is all of it in two or three words.
+export function needsSummary(needs: Pick<Need, "level">[], parts: NeedPart[]): { tone: Tone; words: string } {
+  const urgent = needs.filter((n) => n.level === "error").length
+  if (urgent) return { tone: "bad", words: `${urgent} urgent` }
+  if (needs.length) return { tone: "idle", words: `${needs.length} to look at` }
+  if (stillReading(parts)) return { tone: "idle", words: "Reading the rest" }
+  return { tone: "idle", words: unreadText(parts) ? "Not all could be read" : "Nothing urgent" }
 }

@@ -3,7 +3,7 @@ import { AlertTriangleIcon, CopyIcon, DatabaseIcon, EllipsisIcon, HistoryIcon, P
 import { toast } from "sonner"
 
 import { Failed, Nothing, PageHeader, Reading, Section, ShowRest } from "@/components/page"
-import { State } from "@/components/state"
+import { State, Why } from "@/components/state"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
   AlertDialog,
@@ -429,7 +429,7 @@ function ForwardRow({ f }: { f: Forward }) {
   const to = leadsTo(f)
   return (
     <TableRow {...rowLink(href)}>
-      <TableCell className="align-top" title={forwardReason(f)}>
+      <TableCell className="align-top">
         <ForwardStateBadge f={f} />
       </TableCell>
       <TableCell className="align-top whitespace-normal" title={forwardInWords(f)}>
@@ -438,7 +438,7 @@ function ForwardRow({ f }: { f: Forward }) {
           {to.port !== undefined && <span className="font-normal text-muted-foreground">:{to.port}</span>}
         </Link>
         <span className="block text-xs text-muted-foreground sm:hidden">{listensAt(f)}</span>
-        {forwardReason(f) && <span className="mt-0.5 block max-w-80 truncate text-xs max-sm:hidden text-muted-foreground">{forwardReason(f)}</span>}
+        <Why text={forwardReason(f)} />
       </TableCell>
       <TableCell className="hidden align-top sm:table-cell">{listensAt(f)}</TableCell>
       <TableCell className="hidden align-top text-muted-foreground lg:table-cell">
@@ -819,12 +819,13 @@ function HostForwardRow({ f }: { f: Forward }) {
         <Link href={href} className="font-medium underline-offset-4 hover:underline">
           {listensAt(f)}
         </Link>
+        <Why text={forwardReason(f)} />
       </TableCell>
       <TableCell className="hidden text-muted-foreground sm:table-cell">
         {to.name}
         {to.port !== undefined && `:${to.port}`}
       </TableCell>
-      <TableCell title={forwardReason(f)}>
+      <TableCell>
         <ForwardStateBadge f={f} />
       </TableCell>
       <TableCell className="text-right">

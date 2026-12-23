@@ -4,7 +4,7 @@ import { LineChart } from "@/components/line-chart"
 import { Failed, Section } from "@/components/page"
 import { Segments } from "@/components/segments"
 import { Skeleton } from "@/components/ui/skeleton"
-import { type HostsHistory, type Range, answerText, answerTick, answerTimes, historyFailed, historyKeys, median, percent, ranges, uptime } from "@/lib/history"
+import { type HostsHistory, type Range, answerText, answerTick, answerTimes, gapWords, historyFailed, historyKeys, median, percent, ranges, uptime } from "@/lib/history"
 import { useQuery } from "@/lib/use-query"
 
 // AnswerChart is one host's answer time: when it got slow, or stopped.
@@ -33,7 +33,7 @@ export function AnswerChart({ host, slow }: { host: string; slow?: boolean }) {
             to={past.data ? Date.parse(past.data.to) : 1}
             format={answerText}
             tick={answerTick}
-            gap="No answer"
+            gap={(at) => gapWords(past.data?.hosts ?? [], at)}
             label={`Answer time of ${host}`}
           />
         </div>

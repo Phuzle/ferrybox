@@ -6,6 +6,7 @@ import { DeleteSSODialog } from "@/components/aws-config-history"
 import { AWSSignInDialog, useFollowSignIns } from "@/components/aws-sign-in"
 import { PickRolesDialog, SignOutDialog } from "@/components/aws-sso-dialogs"
 import { Details, Facts, Failed, Field, Nothing, PageHeader, Reading, Section } from "@/components/page"
+import { Why } from "@/components/state"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Spinner } from "@/components/ui/spinner"
@@ -20,7 +21,7 @@ import {
 import { runAction } from "@/lib/actions"
 import type { AWSStatus } from "@/lib/api"
 import { awsApi, awsKeys, lastSignInError, profilePath, profilesOf, signingIn, signInState, ssoListPath } from "@/lib/aws"
-import { countdown, dateTime, plural, timeAgo } from "@/lib/format"
+import { countdown, dateTime, plural, sentence, timeAgo } from "@/lib/format"
 import { Link, navigate, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
 import { useQuery } from "@/lib/use-query"
 import type { SSOList } from "@/pages/aws-sso"
@@ -193,6 +194,7 @@ export function AWSSSOSessionPage({ name }: { name: string }) {
                       </Link>
                       {p.default && <span className="text-xs font-normal text-muted-foreground">Default</span>}
                     </span>
+                    {!p.healthy && !p.needs_sign_in && <Why text={p.error && sentence(p.error)} />}
                     <span className="block text-xs text-muted-foreground md:hidden">
                       {[p.account, p.role].filter(Boolean).join(" · ")}
                     </span>

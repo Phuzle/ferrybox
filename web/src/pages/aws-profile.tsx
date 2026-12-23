@@ -97,7 +97,7 @@ export function AWSProfilePage({ profile }: { profile: string }) {
         }
       />
 
-      {p.error && !p.healthy && <Failed title={p.needs_sign_in ? "The sign-in has ended" : "AWS refused it"} error={new Error(p.error)} />}
+      {p.error && !p.healthy && <Failed title={p.needs_sign_in ? "The sign-in has ended" : "The check failed"} error={new Error(p.error)} />}
 
       <Facts
         items={[

@@ -2,6 +2,7 @@
 // opens what it can and keeps the result. Types, calls and words.
 
 import { request } from "@/lib/api"
+import { plural } from "@/lib/format"
 import { buildPath, withSearch } from "@/lib/paths"
 import type { Tone } from "@/lib/tone"
 
@@ -88,6 +89,15 @@ const rank = (t: RestoreTest) => ranks.indexOf(testState(t).tone)
 export function lastTest(a: TestApp): RestoreTest | undefined {
   const all = a.jobs.flatMap((j) => j.last ?? [])
   return all.sort((x, y) => rank(x) - rank(y) || y.id - x.id)[0] ?? a.last ?? undefined
+}
+
+// testsSummary is how the apps' last tests came out. Only a test that opened
+// something says that nothing was found.
+export function testsSummary(lasts: RestoreTest[]): { tone: Tone; words: string } {
+  const count = (tone: Tone) => lasts.filter((t) => testState(t).tone === tone).length
+  if (count("bad")) return { tone: "bad", words: `${plural(count("bad"), "app")} failed` }
+  if (count("warn")) return { tone: "warn", words: `Look at ${plural(count("warn"), "app")}` }
+  return count("ok") ? { tone: "ok", words: "No test found a problem" } : { tone: "idle", words: "Nothing tested yet" }
 }
 
 // oddTable: the test says this table is not as it should be.

@@ -2,7 +2,7 @@ import * as React from "react"
 
 import { State } from "@/components/state"
 import type { AWSProfile, AWSSSOSession } from "@/lib/api"
-import { signingIn, signInState, signInWords, type SignInState } from "@/lib/aws"
+import { type SignInState, profileWords, signInState, signInWords, signingIn } from "@/lib/aws"
 import { countdown } from "@/lib/format"
 import type { Tone } from "@/lib/tone"
 
@@ -36,12 +36,7 @@ export function profileTone(p: AWSProfile): Tone {
 }
 
 export function ProfileState({ p }: { p: AWSProfile }) {
-  const words = p.healthy ? "Signed in" : p.needs_sign_in ? "Sign in" : !p.checked_at && !p.error ? "Not checked" : p.kind === "other" ? "No credentials" : "Refused"
-  return (
-    <span title={p.healthy ? undefined : p.error}>
-      <State tone={profileTone(p)}>{words}</State>
-    </span>
-  )
+  return <State tone={profileTone(p)}>{profileWords(p)}</State>
 }
 
 export function Countdown({ iso, now, warnMs }: { iso?: string; now: number; warnMs: number }) {

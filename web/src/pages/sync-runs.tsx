@@ -44,7 +44,7 @@ import {
 } from "@/lib/pulls"
 import { queryCache } from "@/lib/query"
 import { Link, navigate, useSearchParam } from "@/lib/router"
-import { appPath, errorCode, formatBytes, jobPath, retentionText, snapshotPath, syncKeys, type SyncJob } from "@/lib/sync"
+import { type SyncJob, appPath, errorCode, formatBytes, jobPath, newJob, retentionText, snapshotPath, syncKeys } from "@/lib/sync"
 import { useQuery } from "@/lib/use-query"
 
 // SyncRunsPage lists the backups that ferrybox fetched (/sync/runs), newest
@@ -148,6 +148,7 @@ function JobPage({ app, job: j, children }: { app: PullApp; job: PullJob; childr
   // Asked more often while a command to remove it is on screen.
   useQuery(pullKeys.pulls, { pollMs: open === "remove" ? watchMs : undefined })
   const stored = useQuery<{ jobs: SyncJob[] }>(syncKeys.jobs).data?.jobs.find((x) => x.tenant === app.tenant && x.name === j.job)
+  const kept = stored ?? newJob(app.tenant, j.job)
   const next = s && nextText(s)
   const { late, failing } = trouble(s)
   const problem = j.lastRun && runProblem(j.lastRun)
@@ -180,7 +181,7 @@ function JobPage({ app, job: j, children }: { app: PullApp; job: PullJob; childr
                     {s.paused ? "Resume" : "Pause"}
                   </DropdownMenuItem>
                 )}
-                <DropdownMenuItem disabled={!stored} onSelect={() => setOpen("retention")}>
+                <DropdownMenuItem onSelect={() => setOpen("retention")}>
                   <ArchiveIcon />
                   How long to keep
                 </DropdownMenuItem>
@@ -280,13 +281,13 @@ function JobPage({ app, job: j, children }: { app: PullApp; job: PullJob; childr
           ))}
           <Field label="Size limit">{sizeText(j.maxBytes)} of new data a run</Field>
           <Field label="Late alert">{!s || s.alertAfterSeconds === 0 ? "Never" : `After ${spanText(s.alertAfterSeconds)} without a good backup`}</Field>
-          <Field label="Kept">{stored ? retentionText(stored) : "You can change it after the first backup"}</Field>
+          <Field label="Kept">{retentionText(kept)}</Field>
         </Section>
       </Details>
 
       {open === "schedule" && <ScheduleDialog app={app.tenant} job={j.job} schedule={s} onClose={() => setOpen(undefined)} />}
       {open === "edit" && <PullJobDialog app={app} old={j} onClose={() => setOpen(undefined)} />}
-      {open === "retention" && stored && <RetentionDialog job={stored} onClose={() => setOpen(undefined)} />}
+      {open === "retention" && <RetentionDialog job={kept} onClose={() => setOpen(undefined)} />}
       {open === "remove" && (
         <CommandDialog
           title={`Remove the job ${id}?`}

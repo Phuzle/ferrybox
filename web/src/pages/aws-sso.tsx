@@ -6,6 +6,7 @@ import { DeleteSSODialog } from "@/components/aws-config-history"
 import { AWSSignInDialog, useFollowSignIns } from "@/components/aws-sign-in"
 import { AddSessionDialog, PickRolesDialog, SignOutDialog } from "@/components/aws-sso-dialogs"
 import { Failed, Nothing, PageHeader, Reading } from "@/components/page"
+import { Why } from "@/components/state"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import {
@@ -91,13 +92,14 @@ export function AWSSSOPage() {
               const signedIn = state === "signed-in" || state === "expiring"
               return (
                 <TableRow key={s.name} {...rowLink(ssoPath(s.name))}>
-                  <TableCell title={lastSignInError(s)}>
+                  <TableCell>
                     <SignInText session={s} now={now} warnMs={warnMs} />
                   </TableCell>
                   <TableCell>
                     <Link href={ssoPath(s.name)} className="font-medium underline-offset-4 hover:underline">
                       {s.name}
                     </Link>
+                    <Why text={lastSignInError(s)} />
                   </TableCell>
                   <TableCell className="hidden tabular-nums sm:table-cell">{signedIn && s.token.expires_at && countdown((Date.parse(s.token.expires_at) - now) / 1000)}</TableCell>
                   <TableCell className="hidden text-muted-foreground md:table-cell">

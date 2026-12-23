@@ -19,7 +19,7 @@ import {
 import { toast } from "sonner"
 
 import { Failed, Nothing, PageHeader, Reading, ShowRest } from "@/components/page"
-import { healthLabel, healthTone, State } from "@/components/state"
+import { State, Why, healthLabel, healthTone } from "@/components/state"
 import { answerText } from "@/lib/history"
 import { answerMs, byHealth, shownHealth } from "@/lib/overview"
 import { folded } from "@/lib/tone"
@@ -1066,6 +1066,7 @@ export function HostsPage() {
                       <Link href={href} className="block max-w-[40vw] truncate font-medium underline-offset-4 hover:underline lg:max-w-none">
                         {h.name}
                       </Link>
+                      <Why text={h.health.error && sentence(h.health.error)} />
                     </TableCell>
                     <TableCell className="hidden text-muted-foreground md:table-cell">{address(h)}</TableCell>
                     <TableCell className="text-right">{h.health.via ? <span className="text-muted-foreground">through {h.health.via}</span> : answerMs(health) !== undefined && answerText(answerMs(health))}</TableCell>

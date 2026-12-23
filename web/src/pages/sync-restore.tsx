@@ -73,6 +73,9 @@ export function SyncRestorePage({ app }: { app: string }) {
   )
 }
 
+// A disabled button would lose the focus.
+const offButton = "aria-disabled:cursor-default aria-disabled:opacity-50"
+
 function PickBackup({ app, job }: { app: string; job: string }) {
   // The tags the pages of older backups start after: the last is shown.
   const [afters, setAfters] = React.useState<string[]>([])
@@ -85,7 +88,12 @@ function PickBackup({ app, job }: { app: string; job: string }) {
   // Now, once: the field's limit does not move while someone picks.
   const [now] = React.useState(() => Date.now())
 
-  const rows = list.data?.snapshots
+  // While another page loads the one before stays, so that the button that
+  // was pressed keeps the focus.
+  const [shown, setShown] = React.useState<SnapshotList>()
+  if (list.data && list.data !== shown) setShown(list.data)
+  const turning = !list.data
+  const rows = (list.data ?? shown)?.snapshots
   if (!rows) return list.error ? <Failed title="Could not read the backups" error={list.error} onRetry={() => void list.refresh()} /> : <Reading what="its backups" />
   // Without a choice: the newest that is not damaged.
   const picked = rows.find((s) => s.tag === tag) ?? rows.find((s) => !s.damaged) ?? rows[0]
@@ -131,6 +139,7 @@ function PickBackup({ app, job }: { app: string; job: string }) {
     setAfters([...afters, next])
   }
   const newer = () => {
+    if (!afters.length) return
     pick("")
     setAfters(afters.slice(0, -1))
   }
@@ -139,7 +148,8 @@ function PickBackup({ app, job }: { app: string; job: string }) {
   return (
     <>
       <Section title="Go back to" plain>
-        <div className="flex flex-col gap-4">
+        {list.error && !list.data && <Failed title="Could not read these backups" error={list.error} onRetry={() => void list.refresh()} />}
+        <div className="flex flex-col gap-4" aria-busy={turning}>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <Label htmlFor={`${id}at`}>It still worked at</Label>
             <Input id={`${id}at`} type="datetime-local" className="w-56 dark:scheme-dark" max={localInput(now)} value={before} onChange={(e) => void find(e.target.value)} aria-describedby={`${id}hint`} />
@@ -153,13 +163,13 @@ function PickBackup({ app, job }: { app: string; job: string }) {
             onPick={pick}
             bars={[...rows].reverse().map((s) => ({ id: s.tag, tone: s.damaged ? "bad" : "ok", value: s.bytes, title: words(s) }))}
           />
-          {(list.data?.next || afters.length > 0) && (
+          {((list.data ?? shown)?.next || afters.length > 0) && (
             <div className="flex justify-between">
-              <Button variant="ghost" size="sm" disabled={!list.data?.next} onClick={older}>
+              <Button variant="ghost" size="sm" className={offButton} aria-disabled={!list.data?.next} onClick={older}>
                 <ChevronLeftIcon data-icon="inline-start" />
                 Older backups
               </Button>
-              <Button variant="ghost" size="sm" disabled={afters.length === 0} onClick={newer}>
+              <Button variant="ghost" size="sm" className={offButton} aria-disabled={afters.length === 0} onClick={newer}>
                 Newer backups
                 <ChevronRightIcon data-icon="inline-end" />
               </Button>
@@ -173,10 +183,10 @@ function PickBackup({ app, job }: { app: string; job: string }) {
                   <Link href={snapshotPath({ app, job, tag: picked.tag })} className="underline underline-offset-4">
                     {dateTime(picked.committed)}
                   </Link>
-                  <Button variant="ghost" size="icon-sm" aria-label="One backup older" title="One backup older" disabled={at === rows.length - 1} onClick={() => pick(rows[at + 1].tag)}>
+                  <Button variant="ghost" size="icon-sm" aria-label="One backup older" title="One backup older" className={offButton} aria-disabled={at === rows.length - 1} onClick={() => rows[at + 1] && pick(rows[at + 1].tag)}>
                     <ChevronLeftIcon />
                   </Button>
-                  <Button variant="ghost" size="icon-sm" aria-label="One backup newer" title="One backup newer" disabled={at === 0} onClick={() => pick(rows[at - 1].tag)}>
+                  <Button variant="ghost" size="icon-sm" aria-label="One backup newer" title="One backup newer" className={offButton} aria-disabled={at === 0} onClick={() => rows[at - 1] && pick(rows[at - 1].tag)}>
                     <ChevronRightIcon />
                   </Button>
                 </span>,
@@ -193,7 +203,7 @@ function PickBackup({ app, job }: { app: string; job: string }) {
           {picked.damaged && <p className="text-muted-foreground">Some of its data is damaged. A restore brings back what is intact and lists the rest.</p>}
         </div>
       </Section>
-      <TakeOut key={picked.tag} app={app} job={job} snapshot={picked} />
+      {turning ? !list.error && <Reading what="these backups" /> : <TakeOut key={picked.tag} app={app} job={job} snapshot={picked} />}
     </>
   )
 }

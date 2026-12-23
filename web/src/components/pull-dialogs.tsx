@@ -499,6 +499,7 @@ export function PullJobDialog({ app, old, onClose }: { app: PullApp; old?: PullJ
               <SourceFields
                 key={i}
                 n={i}
+                inContainer={app.runtime === "docker"}
                 source={s}
                 problem={tried ? sourceProblem(s, names) : undefined}
                 onChange={(x) => setSource(i, x)}
@@ -523,7 +524,7 @@ export function PullJobDialog({ app, old, onClose }: { app: PullApp; old?: PullJ
             onChange={(e) => set({ maxSize: e.target.value })}
           />
           {!old && <WhenFields when={when} onChange={setWhen} />}
-          {!old && <p className="text-sm text-muted-foreground">Backups are kept for 30 days unless you change it. You can, on the app's page, after the first backup.</p>}
+          {!old && <p className="text-sm text-muted-foreground">Backups are kept for 30 days unless you change it, on the job's page.</p>}
         </FieldGroup>
         <FormFooter onClose={onClose} submit="Continue" />
       </form>

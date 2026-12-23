@@ -14,11 +14,11 @@ import { UntrustedText } from "@/components/untrusted-text"
 import { errorMessage, runAction } from "@/lib/actions"
 import type { HostsResponse } from "@/lib/api"
 import { routeMissing } from "@/lib/aws-databases"
-import { draftIs, draftKeys, draftOf, draftPath, draftsApi, emptySetup, formOfDraft, hasProblems, newBackupPath, setupProblems, type Draft, type DraftState, type Every, type SetupForm, type SetupProblems } from "@/lib/drafts"
+import { type Draft, type DraftState, type Every, type SetupForm, type SetupProblems, draftIs, draftKeys, draftNow, draftOf, draftPath, draftsApi, emptySetup, formOfDraft, hasProblems, newBackupPath, setupProblems } from "@/lib/drafts"
 import { plural } from "@/lib/format"
 import { hostsKeys } from "@/lib/hosts"
 import { visible } from "@/lib/overview"
-import { hostName, isDatabase, pullJobPath, pullKeys, runsAs, runtimes, sourceKinds, sourceWhat, timingText, weekdays, withKind, type Connection, type PullApp, type Runtime } from "@/lib/pulls"
+import { hostName, isDatabase, newSource, pullJobPath, pullKeys, runsAs, runtimes, sourceKinds, sourceWhat, timingText, weekdays, withKind, type Connection, type PullApp, type Runtime } from "@/lib/pulls"
 import { queryCache } from "@/lib/query"
 import { Link, navigate, useSearchParam } from "@/lib/router"
 import { appsPath, errorCode } from "@/lib/sync"
@@ -179,6 +179,7 @@ function Setup({ form: f, setForm, waiting, onSent }: { form: SetupForm; setForm
               <SourceFields
                 key={i}
                 n={i}
+                inContainer={f.runtime === "docker"}
                 source={s}
                 problem={p.sources[i]}
                 onChange={(x) => setSource(i, x)}
@@ -233,8 +234,7 @@ function Sent({ id, last, onEdit, onNew }: { id: string; last?: DraftState; onEd
   const gone = errorCode(q.error) === "not_found"
   const d = q.data ?? last
   if (!d && !gone) return q.error ? <Failed title="Could not read the request" error={q.error} onRetry={() => void q.refresh()} /> : <Reading what="the request" />
-  // One that was taken back, or lost in a restart, has ended too.
-  const is = d && !(gone && d.state === "waiting") ? draftIs(d, now) : "ended"
+  const is = draftNow(d, gone, now)
   const name = d ? `${d.draft.app}/${d.draft.job}` : "New backup"
   const takeBack = async () => {
     setBusy(true)
@@ -298,12 +298,13 @@ function Sent({ id, last, onEdit, onNew }: { id: string; last?: DraftState; onEd
     <>
       <PageHeader
         title={name}
-        summary={<State tone={is === "failed" ? "bad" : "idle"}>{is === "refused" ? "You said no in the terminal" : is === "failed" ? "It could not be set up" : is === "ended" ? "The request has ended" : "Not known"}</State>}
+        summary={<State tone={is === "failed" ? "bad" : "idle"}>{is === "refused" ? "You said no in the terminal" : is === "failed" ? "It could not be set up" : is === "ended" || is === "gone" ? "The request has ended" : "Not known"}</State>}
         actions={<Button onClick={() => onEdit(d?.draft)}>{d ? "Change it and ask again" : "Start again"}</Button>}
       />
       {is === "failed" && d?.error && <Failed title="ferrybox could not make it" error={new Error(d.error)} />}
       <p className="text-muted-foreground">
-        Nothing was set up.{is === "ended" && " A request ends after 15 minutes, or when ferrybox restarts."} <Link href={appsPath} className="underline underline-offset-4">All apps</Link>
+        {is === "gone" ? "If you approved it, the job is under Apps." : "Nothing was set up."}
+        {(is === "ended" || is === "gone") && " A request ends after 15 minutes, or when ferrybox restarts."} <Link href={appsPath} className="underline underline-offset-4">All apps</Link>
       </p>
       {facts}
     </>

@@ -7,14 +7,14 @@ import { When } from "@/components/sync-bits"
 import { AddAppDialog } from "@/components/sync-dialogs"
 import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { routeMissing } from "@/lib/aws-databases"
-import { draftKeys, newBackupPath } from "@/lib/drafts"
+import { newBackupPath } from "@/lib/drafts"
 import { backupApps, backupJobs } from "@/lib/overview"
 import { pullKeys, type PullApp, type Schedule } from "@/lib/pulls"
 import { Link, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
 import { appPath, formatBytes, syncKeys, type SyncApps } from "@/lib/sync"
 import { folded } from "@/lib/tone"
 import { useQuery } from "@/lib/use-query"
+import { useTakesDrafts } from "@/lib/use-takes-drafts"
 
 // SyncAppsPage lists the apps that send backups (/sync/apps); a row opens
 // the app's page. Adding one shows its token once.
@@ -34,7 +34,7 @@ export function SyncAppsPage() {
   }, [asked])
 
   // A daemon without drafts cannot set one up from here.
-  const drafts = !routeMissing(useQuery<unknown>(draftKeys.list).error)
+  const drafts = useTakesDrafts()
   const add = (
     <>
       <Button variant={drafts ? "outline" : "default"} onClick={() => setAdding(true)}>
