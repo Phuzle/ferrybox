@@ -2,7 +2,7 @@
 // TestDashboardCommands (cmd/ferrybox): it runs them in a shell and
 // compares what is saved with `sources`.
 
-const { noLogin, pullCommands } = await import("../src/lib/pulls")
+const { loginProblem, noLogin, pullCommands } = await import("../src/lib/pulls")
 
 const what = "/srv/it's a $(touch x) `y` \"z\" \\ ü;&|*"
 const commands = [
@@ -35,6 +35,15 @@ const commands = [
   pullCommands.removeJob("shop", "small"),
 ]
 const undo = [pullCommands.removeJob("shop", "data"), pullCommands.removeApp("shop"), pullCommands.removeConnection("here"), pullCommands.removeConnection("vps")]
-console.log(JSON.stringify({ commands, undo, what }))
+// Logins the form takes or refuses: the daemon must say the same.
+const values = ["backup", "backup_user-1.x", "10.0.0.5", "db.internal", "fd00::5", "a:b", "a@b", "backup:s3cret@tcp(10.0.0.5:3306)", "postgres://h", "password=x", "-x", "a b"]
+const logins = (["user", "host"] as const).flatMap((k) =>
+  values.map((v) => {
+    const login = { ...noLogin, [k]: v }
+    const command = pullCommands.setJob({ app: "shop", job: "data", sources: [{ kind: "mysql", name: "main", what: "shop" }], login, maxSize: "" })
+    return { command, refused: !!loginProblem(login) }
+  })
+)
+console.log(JSON.stringify({ commands, logins, undo, what }))
 
 export {}

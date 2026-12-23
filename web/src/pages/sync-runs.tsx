@@ -2,7 +2,7 @@ import * as React from "react"
 import { CalendarClockIcon, CircleXIcon, HistoryIcon, InfoIcon, PauseIcon, PencilIcon, PlayIcon, ShieldQuestionIcon, Trash2Icon, TriangleAlertIcon, XIcon } from "lucide-react"
 
 import { Field, Section } from "@/components/forward-sections"
-import { Command, JobFlags, RunBadge, RunLogSection, runTook, RunsTable, SentInFull, useRunActions } from "@/components/pull-bits"
+import { Command, JobFlags, RunBadge, RunLogSection, runTook, RunsTable, SentInFull, usePause, useRunActions } from "@/components/pull-bits"
 import { CommandDialog, PullJobDialog, ScheduleDialog, watchMs } from "@/components/pull-dialogs"
 import { LoadError, NotHere, PageButton, PageTitle, When } from "@/components/sync-bits"
 import { RetentionDialog } from "@/components/sync-dialogs"
@@ -13,7 +13,6 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTi
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
-import { runAction } from "@/lib/actions"
 import { plural } from "@/lib/format"
 import {
   canPause,
@@ -32,7 +31,6 @@ import {
   runsPath,
   runsPage,
   runTitle,
-  scheduleData,
   sizeText,
   sourceKinds,
   sourceWhat,
@@ -158,19 +156,10 @@ function JobPage({ app, job: j, children }: { app: PullApp; job: PullJob; childr
   const running = j.lastRun?.state === "running" ? j.lastRun : undefined
   const { busy, start, cancel } = useRunActions()
   const [open, setOpen] = React.useState<"schedule" | "edit" | "remove" | "retention">()
-  const [pausing, setPausing] = React.useState(false)
+  const { pausing, pause } = usePause()
   // Asked more often while a command to remove it is on screen.
   useQuery(pullKeys.pulls, { pollMs: open === "remove" ? watchMs : undefined })
   const stored = useQuery<{ jobs: SyncJob[] }>(syncKeys.jobs).data?.jobs.find((x) => x.tenant === app.tenant && x.name === j.job)
-  const pause = async (paused: boolean) => {
-    setPausing(true)
-    await runAction(() => pullApi.pause(app.tenant, j.job, paused), {
-      success: paused ? { title: `Paused ${id}`, description: "It does not run by itself, and gives no late alert." } : `Resumed ${id}`,
-      error: `${id} was not ${paused ? "paused" : "resumed"}`,
-      invalidate: scheduleData,
-    })
-    setPausing(false)
-  }
   const next = s && nextText(s)
   const { late, failing } = trouble(s)
   const problem = j.lastRun && runProblem(j.lastRun)
@@ -203,7 +192,7 @@ function JobPage({ app, job: j, children }: { app: PullApp; job: PullJob; childr
               Schedule
             </Button>
             {s && (canPause(s) || canResume(s)) && (
-              <Button variant="outline" onClick={() => void pause(!s.paused)} disabled={pausing}>
+              <Button variant="outline" onClick={() => void pause(app.tenant, j.job, !s.paused)} disabled={!!pausing}>
                 {pausing ? <Spinner data-icon="inline-start" /> : s.paused ? <PlayIcon data-icon="inline-start" /> : <PauseIcon data-icon="inline-start" />}
                 {s.paused ? "Resume" : "Pause"}
               </Button>

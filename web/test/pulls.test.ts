@@ -19,6 +19,7 @@ import {
   nextText,
   noLogin,
   parseSize,
+  pausedAlerts,
   pathProblem,
   program,
   pullCommandItems,
@@ -39,6 +40,7 @@ import {
   targetProblem,
   timingProblem,
   timingText,
+  type PullApp,
   type PullJob,
   type Run,
   type Schedule,
@@ -231,6 +233,14 @@ describe("states", () => {
     expect(canResume(schedule({ kind: "none", at: undefined, state: "paused", paused: true }))).toBe(true)
     expect(canResume(schedule())).toBe(false)
     expect([canPause(schedule()), canPause(schedule({ kind: "none", state: "none" })), canPause(schedule({ paused: true }))]).toEqual([true, false, false])
+  })
+
+  test("a paused job that its app sends is resumed on the app's page", () => {
+    const paused = [schedule({ paused: true }), schedule({ job: "own", kind: "none", paused: true }), schedule({ job: "on" }), schedule({ tenant: "other", paused: true })]
+    const pulls: PullApp[] = [{ tenant: "shop", connection: "vps", host: "", runtime: "host", created: "", jobs: [{ job: "data", sources: [], maxBytes: 1, created: "" }] }]
+    expect(pausedAlerts(paused, pulls, "shop").map((s) => s.job)).toEqual(["own"])
+    expect(pausedAlerts(paused, [], "shop").map((s) => s.job)).toEqual(["data", "own"])
+    expect(pausedAlerts(paused, undefined, "shop")).toEqual([])
   })
 
   test("Older is there only when older runs are", () => {

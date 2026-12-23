@@ -2,19 +2,19 @@ import * as React from "react"
 import { BoxesIcon, KeyRoundIcon, PauseIcon, PencilIcon, PlayIcon, PlusIcon, StethoscopeIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
 
 import { Field, Section } from "@/components/forward-sections"
-import { PullJobsTable, type PulledJob } from "@/components/pull-bits"
+import { PullJobsTable, usePause, type PulledJob } from "@/components/pull-bits"
 import { CommandDialog, PullAppDialog, PullJobDialog, ScheduleDialog, watchMs } from "@/components/pull-dialogs"
 import { LoadError, NotHere, PageTitle, SyncHealthBadge, useConfirm, When } from "@/components/sync-bits"
 import { ClientSnippet, RetentionDialog, RotateTokenDialog } from "@/components/sync-dialogs"
 import { SyncJobsTable } from "@/components/sync-jobs"
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { runAction } from "@/lib/actions"
 import { plural } from "@/lib/format"
-import { connectionPath, hostName, pullCommands, pullKeys, runData, runsAs, spanText, trouble, type PullApp, type Schedule } from "@/lib/pulls"
+import { connectionPath, hostName, pausedAlerts, pullCommands, pullKeys, runData, runsAs, spanText, trouble, type PullApp, type Schedule } from "@/lib/pulls"
 import { Link, navigate, setSearchParams, useSearchParam } from "@/lib/router"
 import {
   appsPath,
@@ -41,6 +41,7 @@ export function SyncAppPage({ app }: { app: string }) {
   const pulls = useQuery<{ apps: PullApp[] }>(pullKeys.pulls, { pollMs: 30_000 })
   const schedules = useQuery<{ schedules: Schedule[] }>(pullKeys.schedules, { pollMs: 60_000 }).data?.schedules
   const pulled = pulls.data?.apps.find((a) => a.tenant === app)
+  const { pausing, pause } = usePause()
   const [alerting, setAlerting] = React.useState<SyncJob>()
   const scheduleOf = (j: SyncJob) => schedules?.find((s) => s.tenant === j.tenant && s.job === j.name)
   const remove = useConfirm<RemoveAppAsk>({
@@ -167,6 +168,22 @@ export function SyncAppPage({ app }: { app: string }) {
               )}
             </span>
           </AlertDescription>
+        </Alert>
+      ))}
+
+      {pausedAlerts(schedules, pulls.data?.apps, app).map((s) => (
+        <Alert key={s.job}>
+          <PauseIcon />
+          <AlertTitle>
+            The late alert of {s.tenant}/{s.job} is paused
+          </AlertTitle>
+          <AlertDescription>Its app can still send backups, but ferrybox does not tell you when they stop coming.</AlertDescription>
+          <AlertAction>
+            <Button size="sm" variant="outline" onClick={() => void pause(s.tenant, s.job, false)} disabled={!!pausing}>
+              {pausing === `${s.tenant}/${s.job}` && <Spinner data-icon="inline-start" />}
+              Resume
+            </Button>
+          </AlertAction>
         </Alert>
       ))}
 

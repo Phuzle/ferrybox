@@ -43,6 +43,10 @@ func TestDashboardCommands(t *testing.T) {
 	var in struct {
 		Commands, Undo []string
 		What           string
+		Logins         []struct {
+			Command string
+			Refused bool
+		}
 	}
 	if err := json.Unmarshal(out, &in); err != nil {
 		t.Fatal(err)
@@ -57,7 +61,7 @@ func TestDashboardCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Shutdown(context.Background())
-	run := func(line string) {
+	run := func(line string, want int) {
 		t.Helper()
 		// The shell runs a function in place of ferrybox, in an empty folder.
 		sh := exec.CommandContext(t.Context(), "/bin/sh", "-c", "ferrybox() { printf '%s\\0' \"$@\"; }\n"+line)
@@ -70,15 +74,15 @@ func TestDashboardCommands(t *testing.T) {
 		if len(args) < 2 || args[0] != "sync" {
 			t.Fatalf("%s: %q", line, args)
 		}
-		if code, out, errOut := runCLI(append([]string{"sync", "-workspace", ws}, args[1:]...)...); code != exitOK {
-			t.Errorf("%s: %d\n%s%s", line, code, out, errOut)
+		if code, out, errOut := runCLI(append([]string{"sync", "-workspace", ws}, args[1:]...)...); code != want {
+			t.Errorf("%s: %d, want %d\n%s%s", line, code, want, out, errOut)
 		}
 		if left, _ := os.ReadDir(sh.Dir); len(left) != 0 {
 			t.Errorf("%s: made %s", line, left[0].Name())
 		}
 	}
 	for _, line := range in.Commands {
-		run(line)
+		run(line, exitOK)
 	}
 
 	var got struct{ Apps []pull.App }
@@ -108,7 +112,18 @@ func TestDashboardCommands(t *testing.T) {
 	if s := j.Schedule; s == nil || s.Kind != pull.Weekly || s.At != "23:30" || s.Weekday != "sun" || s.AlertAfterSeconds != 200*3600 {
 		t.Errorf("schedule %+v", s)
 	}
+	// The form refuses the logins that the daemon does.
+	if len(in.Logins) == 0 {
+		t.Error("no logins")
+	}
+	for _, l := range in.Logins {
+		want := exitOK
+		if l.Refused {
+			want = exitError
+		}
+		run(l.Command, want)
+	}
 	for _, line := range in.Undo {
-		run(line)
+		run(line, exitOK)
 	}
 }

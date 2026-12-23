@@ -20,6 +20,7 @@ import {
   pullJobPath,
   pullKeys,
   runData,
+  scheduleData,
   runPath,
   runProblem,
   sourceWhat,
@@ -148,6 +149,22 @@ export function useRunActions() {
     setBusy(undefined)
   }
   return { busy, start, cancel }
+}
+
+// usePause pauses a job's schedule or late alert, or resumes it.
+export function usePause() {
+  const [pausing, setPausing] = React.useState<string>()
+  const pause = async (tenant: string, job: string, paused: boolean) => {
+    const id = name({ tenant, job })
+    setPausing(id)
+    await runAction(() => pullApi.pause(tenant, job, paused), {
+      success: paused ? { title: `Paused ${id}`, description: "It does not run by itself, and gives no late alert." } : `Resumed ${id}`,
+      error: `${id} was not ${paused ? "paused" : "resumed"}`,
+      invalidate: scheduleData,
+    })
+    setPausing(undefined)
+  }
+  return { pausing, pause }
 }
 
 function IconButton({ label, children, ...props }: React.ComponentProps<typeof Button> & { label: string }) {

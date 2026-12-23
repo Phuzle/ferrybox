@@ -262,6 +262,12 @@ export function needsALook(j: Pick<PullJob, "lastRun" | "schedule">, disabled = 
 export const canResume = (s: Schedule | undefined) => !!s?.paused
 export const canPause = (s: Schedule | undefined) => !!s && !s.paused && s.kind !== "none"
 
+// pausedAlerts: the paused jobs that app sends itself (the command line
+// pauses them). A pulled job has a page with Resume; these do not.
+// Nothing until the pulled apps are known.
+export const pausedAlerts = (schedules: Schedule[] | undefined, pulls: PullApp[] | undefined, app: string): Schedule[] =>
+  pulls && schedules ? schedules.filter((s) => s.tenant === app && s.paused && !pulls.some((a) => a.tenant === app && a.jobs.some((j) => j.job === s.job))) : []
+
 export type JobFlag =
   | "waiting-for-you"
   | "running"
