@@ -3,7 +3,7 @@
 // real daemon, as sync-check.ts is for the rest of Sync.
 // TestDashboardPulls (internal/sync/pull) starts the daemon and runs this:
 // BASE is the management API. It has the apps ok, bad and held with one job
-// each of the same name: a run of ok works, of bad cannot reach the server,
+// each of the same name: a run of ok works, of bad cannot reach the host,
 // of held goes on until it is cancelled.
 
 import type { Connection, PullApp, Run, RunLog, Schedule } from "../src/lib/pulls"
@@ -56,7 +56,7 @@ ok("whole log", (await pullApi.log(done.run.id)).lines.length === done.lines.len
 ok("ok", jobFlags(await jobOf("ok")).join() === "ok", await jobOf("ok"))
 
 const bad = await ended((await pullApi.run("bad", "bad")).id)
-ok("failed", bad.run.state === "failed" && runProblem(bad.run) === "The server could not be reached" && bad.run.error, bad.run)
+ok("failed", bad.run.state === "failed" && runProblem(bad.run) === "The host could not be reached" && bad.run.error, bad.run)
 ok("failed flag", jobFlags(await jobOf("bad")).join() === "failed", await jobOf("bad"))
 
 const held = await pullApi.run("held", "held")
