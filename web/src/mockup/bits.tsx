@@ -1,4 +1,4 @@
-// Small parts that every look uses.
+// Small parts.
 
 import * as React from "react"
 import { cn } from "cn"

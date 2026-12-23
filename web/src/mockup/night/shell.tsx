@@ -1,144 +1,114 @@
-import * as React from "react"
-import { cn } from "cn"
-import { ChevronRightIcon, MenuIcon, SearchIcon } from "lucide-react"
+// The shell: today's side panel (components/app-sidebar) and today's header
+// tools as they are. Their colours, type and spacing are in mockup.css.
 
-import { BrandMark } from "@/components/brand-mark"
-import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
+import * as React from "react"
+import { toast } from "sonner"
+
+import { ActivityButton } from "@/components/activity"
+import { AppSidebar } from "@/components/app-sidebar"
+import { CommandHint, RefreshButton } from "@/components/header-actions"
+import { NotificationBell } from "@/components/notification-bell"
+import { Breadcrumbs, crumbsFor, type Crumb } from "@/components/page-breadcrumbs"
+import { Separator } from "@/components/ui/separator"
+import { SidebarProvider, SidebarTrigger, useSidebar } from "@/components/ui/sidebar"
+import type { Status } from "@/lib/api"
+import { navPath, routeFor } from "@/lib/nav"
+import { useQuery } from "@/lib/use-query"
 
 import { useOpen } from "../dialogs"
-import { pct, sizeText, storage } from "../metrics"
-import type { PageProps } from "../parts"
-import { Go } from "../route"
-import { useNav } from "../views"
-import { useWorld } from "../world"
-
-function Nav({ onPick }: { onPick?: () => void }) {
-  const { groups, current } = useNav(useWorld())
-  return (
-    <nav aria-label="Main" className="flex min-h-0 flex-1 flex-col overflow-y-auto quiet-scroll">
-      {groups.map((g, n) => (
-        <div key={g.title} className={cn("px-3 py-3", n > 0 && "border-t border-border")}>
-          {n > 0 && <div className="px-2.5 pb-1.5 text-[11.5px] tracking-[0.05em] text-muted-foreground uppercase">{g.title}</div>}
-          <ul className="flex flex-col gap-0.5">
-            {g.items.map((i) => {
-              const on = i.id === current
-              return (
-                <li key={i.id}>
-                  <Go
-                    to={i.to}
-                    onClick={onPick}
-                    aria-current={on ? "page" : undefined}
-                    className={cn("flex h-9 items-center gap-3 rounded-lg border border-transparent px-2.5 text-[13.5px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring", on ? "border-border bg-secondary/70 font-medium text-primary" : "text-foreground/80 hover:bg-secondary/50 hover:text-foreground")}
-                  >
-                    <i.icon className="size-4 shrink-0" strokeWidth={1.6} aria-hidden />
-                    <span className="flex-1">{i.label}</span>
-                    {i.alert ? (
-                      <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-bad-soft px-1.5 text-[11.5px] font-medium text-bad-text tabular-nums">{i.alert}<span className="sr-only"> need you</span></span>
-                    ) : (
-                      i.count !== undefined && <span className="min-w-5 text-center text-[12px] text-muted-foreground tabular-nums">{i.count}</span>
-                    )}
-                  </Go>
-                </li>
-              )
-            })}
-          </ul>
-        </div>
-      ))}
-    </nav>
-  )
-}
-
-function Disk() {
-  const s = storage(useWorld())
-  const used = s.disk ? (s.disk - (s.free ?? 0)) / s.disk : undefined
-  return (
-    <div className="m-3 rounded-xl border border-border bg-card p-3.5 text-[12.5px]">
-      <div className="flex items-center gap-2 font-medium"><span aria-hidden className="size-2 rounded-full bg-ok ring-3 ring-ok-soft" />This Mac<span className="ml-auto font-normal text-muted-foreground">v0.1</span></div>
-      {used !== undefined && (
-        <>
-          <div className="mt-2.5 flex justify-between"><span className="text-muted-foreground">Disk</span><span className="tabular-nums">{pct(100 * used, 0)}</span></div>
-          <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[var(--chart-rest)]"><div className={cn("h-full rounded-full", used > 0.85 ? "bg-warn" : "bg-ok")} style={{ width: `${100 * used}%` }} /></div>
-          <div className="mt-1.5 text-muted-foreground">{sizeText(s.free)} free</div>
-        </>
-      )}
-    </div>
-  )
-}
-
-const Brand = () => (
-  <Go to="/" className="flex items-center gap-2.5 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring">
-    <BrandMark className="size-7.5" />
-    <span className="text-[15px] font-medium tracking-[-0.01em]">ferrybox</span>
-  </Go>
-)
-
-const Menu = React.createContext<() => void>(() => {})
+import { useRoute } from "../route"
+import { needs, servers, useWorld } from "../world"
 
 export function Shell({ children }: { children: React.ReactNode }) {
-  const [menu, setMenu] = React.useState(false)
+  const w = useWorld()
+  const { path } = useRoute()
+  const status = useQuery<Status>("/v1/status", { pollMs: 30_000 })
+  const waiting = needs(w).length
+  const badges: Record<string, React.ReactNode> = {}
+  if (waiting) badges["/"] = waiting
+  if (w.hosts.data) badges["/ssh/hosts"] = servers(w).length
   return (
-    <Menu.Provider value={() => setMenu(true)}>
-      <div className="flex min-h-[calc(100svh-var(--strip))] bg-background">
-        <aside className="sticky top-[var(--strip)] hidden h-[calc(100svh-var(--strip))] w-54 shrink-0 flex-col border-r border-border bg-rail lg:flex xl:w-60">
-          <div className="flex h-17 shrink-0 items-center border-b border-border px-5"><Brand /></div>
-          <Nav />
-          <Disk />
-        </aside>
-        <div className="flex min-w-0 flex-1 flex-col">{children}</div>
-      </div>
-      <Sheet open={menu} onOpenChange={setMenu}>
-        <SheetContent side="left" className="w-72 gap-0 bg-rail p-0">
-          <SheetTitle className="flex h-17 items-center border-b border-border px-5"><Brand /></SheetTitle>
-          <SheetDescription className="sr-only">All pages</SheetDescription>
-          <Nav onPick={() => setMenu(false)} />
-          <Disk />
-        </SheetContent>
-      </Sheet>
-    </Menu.Provider>
+    <SidebarProvider defaultOpen={!document.cookie.includes("sidebar_state=false")} style={{ "--sidebar-width": "14.5rem" } as React.CSSProperties}>
+      <CloseOnPick path={path} />
+      <AppSidebar variant="sidebar" current={navPath(routeFor(path))} badges={badges} status={status} onSignOut={() => toast.info("The mockup has no password")} />
+      <div className="flex min-w-0 flex-1 flex-col bg-background">{children}</div>
+    </SidebarProvider>
   )
 }
 
-export function Frame({ title, note, line, up, actions, children }: { title: React.ReactNode; note?: string; line?: React.ReactNode; up?: { to: string; label: string }; actions?: React.ReactNode; children: React.ReactNode }) {
+/** On a phone the panel lies over the page: picking a page closes it. */
+function CloseOnPick({ path }: { path: string }) {
+  const { setOpenMobile } = useSidebar()
+  React.useEffect(() => setOpenMobile(false), [path, setOpenMobile])
+  return null
+}
+
+/** Bar is the header: the panel's button, where you are, and today's tools. */
+export function Bar({ children, actions }: { children: React.ReactNode; actions?: React.ReactNode }) {
   const open = useOpen()
-  const menu = React.useContext(Menu)
+  const [activity, setActivity] = React.useState(false)
+  const [bell, setBell] = React.useState(false)
+  return (
+    <header className="night-bar sticky top-[var(--strip)] z-20 flex h-14 shrink-0 items-center gap-2 border-b border-border bg-background/90 px-3 backdrop-blur-md lg:px-4">
+      <SidebarTrigger />
+      <Separator orientation="vertical" className="mr-2 data-vertical:h-4 data-vertical:self-center" />
+      <div className="min-w-0 flex-1">{children}</div>
+      <div className="flex shrink-0 items-center gap-1">
+        {actions && <div className="mr-2 max-sm:hidden">{actions}</div>}
+        <CommandHint onOpen={() => open({ kind: "find" })} />
+        <RefreshButton />
+        <ActivityButton open={activity} onOpenChange={setActivity} />
+        <NotificationBell open={bell} onOpenChange={setBell} />
+      </div>
+    </header>
+  )
+}
+
+export function Crumbs({ crumbs }: { crumbs?: Crumb[] }) {
+  const { path, search } = useRoute()
+  return <Breadcrumbs crumbs={crumbs ?? crumbsFor(routeFor(path), search)} />
+}
+
+/** Frame is the overview's page: its title is in the header, its panels use the whole width. */
+export function Frame({ title, note, line, actions, children }: { title: string; note?: string; line?: React.ReactNode; actions?: React.ReactNode; children: React.ReactNode }) {
   return (
     <>
-      <header className="sticky top-[var(--strip)] z-20 flex h-17 shrink-0 items-center gap-3 border-b border-border bg-background/90 px-4 backdrop-blur-md lg:px-5">
-        <button type="button" onClick={menu} aria-label="Menu" className="-ml-1.5 grid size-9 shrink-0 place-items-center rounded-lg outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring lg:hidden"><MenuIcon className="size-4.5" /></button>
-        <div className="min-w-0">
-          <div className="flex items-center gap-1.5 text-[16px]">
-            {up && (
-              <span className="flex items-center gap-1.5 text-muted-foreground max-sm:hidden">
-                <Go to={up.to} className="rounded outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">{up.label}</Go>
-                <ChevronRightIcon className="size-3.5" aria-hidden />
-              </span>
-            )}
-            <h1 className="truncate font-medium tracking-[-0.01em]">{title}</h1>
-            {note && <span className="text-muted-foreground max-md:hidden">{note}</span>}
-          </div>
-          {line && <div className="truncate text-[12.5px] text-muted-foreground">{line}</div>}
+      <Bar actions={actions}>
+        <div className="flex items-baseline gap-2">
+          <h1 className="text-[15px] font-medium tracking-[-0.01em]">{title}</h1>
+          {note && <span className="text-[13px] whitespace-nowrap text-muted-foreground max-lg:hidden">{note}</span>}
+          {line && <span className="ml-2 truncate text-[12.5px] text-muted-foreground max-md:hidden">{line}</span>}
         </div>
-        <div className="ml-auto flex shrink-0 items-center gap-2">
-          {actions}
-          <button type="button" onClick={() => open({ kind: "find" })} aria-label="Search" aria-keyshortcuts="Meta+K" className="flex h-9 items-center gap-2 rounded-[10px] border border-border bg-card px-2.5 text-[12.5px] text-muted-foreground outline-none transition-colors hover:border-input hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring xl:w-48">
-            <SearchIcon className="size-4" aria-hidden />
-            <span className="hidden flex-1 text-left xl:inline">Search</span>
-            <kbd className="hidden font-sans xl:inline">⌘K</kbd>
-          </button>
-        </div>
-      </header>
+      </Bar>
       <main id="content" tabIndex={-1} className="arrive flex flex-1 flex-col gap-4 p-4 outline-none lg:p-5">{children}</main>
     </>
   )
 }
 
-export function Page({ title, lead, actions, up, children }: PageProps) {
+export type PageProps = {
+  title: React.ReactNode
+  /** One line under the title. */
+  lead?: React.ReactNode
+  actions?: React.ReactNode
+  crumbs?: Crumb[]
+  children: React.ReactNode
+}
+
+/** Page is every other page: a title, one line, and free space. */
+export function Page({ title, lead, actions, crumbs, children }: PageProps) {
   return (
-    <Frame title={title} up={up} actions={actions}>
-      <div className="flex max-w-6xl flex-col gap-6">
-        {lead && <div className="text-[13px] text-muted-foreground">{lead}</div>}
+    <>
+      <Bar><Crumbs crumbs={crumbs} /></Bar>
+      <main id="content" tabIndex={-1} className="arrive mx-auto flex w-full max-w-[72rem] flex-1 flex-col gap-8 px-4 py-6 outline-none lg:px-10 lg:py-9">
+        <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-4">
+          <div className="min-w-0">
+            <h1 className="truncate text-[22px] leading-8 font-medium tracking-[-0.02em]">{title}</h1>
+            {lead && <div className="mt-0.5 text-[13px] text-muted-foreground">{lead}</div>}
+          </div>
+          {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+        </div>
         {children}
-      </div>
-    </Frame>
+      </main>
+    </>
   )
 }

@@ -3,27 +3,27 @@ import { toast } from "sonner"
 
 import { useCommandShortcut } from "@/components/command-box"
 import { notificationTitle } from "@/components/notification-bell"
-import { Toaster } from "@/components/ui/sonner"
 import { useTheme } from "@/components/theme-provider"
+import { Toaster } from "@/components/ui/sonner"
 import type { Notification } from "@/lib/api"
 import { notificationPage } from "@/lib/links"
+import { pageTitle, redirectFor, routeFor } from "@/lib/nav"
 import { NotificationsProvider } from "@/lib/notifications"
+import { matchPath } from "@/lib/paths"
 import { queryCache } from "@/lib/query"
 import { changeInvalidations } from "@/lib/query-events"
-import { navigate, usePath, useSearch } from "@/lib/router"
+import { navigate } from "@/lib/router"
 
-import { AboutPage } from "./about"
-import { Nothing, Proposed } from "./bits"
 import { Dialogs, useOpen } from "./dialogs"
 import { Finder } from "./finder"
-import { looks, lookNames, useLook } from "./looks"
 import { NewTunnel } from "./new-tunnel"
-import { useParts } from "./parts"
-import { NotDrawn, Proposals } from "./plain"
+import { screens } from "./night"
+import { Shell } from "./night/shell"
 import { proposed } from "./proposed"
-import { aboutPath, address, split, to, translate, useRoute, type LookID } from "./route"
-import { screenOf } from "./screens"
+import { Feature, Proposals } from "./proposed/pages"
+import { address, useRoute } from "./route"
 import { Switcher } from "./switcher"
+import { TodaysPage } from "./today"
 
 function showToast(n: Notification) {
   if (n.dismissed) return
@@ -31,35 +31,25 @@ function showToast(n: Notification) {
   show(notificationTitle(n), { id: n.id, description: n.body, action: { label: "Open", onClick: () => navigate(notificationPage(n)) } })
 }
 
-export function App() {
-  const pathname = usePath()
-  const search = useSearch()
-  const { theme } = useTheme()
-  const last = React.useRef<LookID>("ledger")
-  const asked = split(pathname).look
-  const look = asked && looks[asked] ? asked : undefined
-  React.useEffect(() => {
-    if (look) last.current = look
-  }, [look])
-  React.useLayoutEffect(() => {
-    document.documentElement.dataset.look = look ?? "ledger"
-  }, [look])
+const start = new URLSearchParams(window.location.search)
+const bare = start.has("bare")
+// The example data the page was opened with; changing it loads the page anew.
+const fixture = start.get("fixture") ?? "mockup-busy"
 
-  // A dialog or a toast of today's opened one of today's paths.
-  const foreign = !look && pathname !== aboutPath
-  React.useEffect(() => {
-    if (foreign) navigate(address(last.current, translate(pathname, search) ?? "/", window.location.search), { replace: true })
-  }, [foreign, pathname, search])
+export function App() {
+  const { path, search } = useRoute()
+  const { theme } = useTheme()
 
   // The address always has the data and the theme, so that it can be sent.
+  const redirect = redirectFor(path)
   React.useEffect(() => {
     const q = new URLSearchParams(search)
     const shown = theme === "system" ? (document.documentElement.classList.contains("dark") ? "dark" : "light") : theme
-    if (q.get("theme") === shown && q.get("fixture") === fixture) return
+    if (!redirect && q.get("theme") === shown && q.get("fixture") === fixture) return
     q.set("theme", shown)
     q.set("fixture", fixture)
-    navigate(`${pathname}?${q}`, { replace: true })
-  }, [search, pathname, theme])
+    navigate(address(`${redirect ?? path}?${q}`, ""), { replace: true })
+  }, [search, path, redirect, theme])
 
   return (
     <NotificationsProvider onEvent={showToast} onChange={(c) => queryCache.invalidate(changeInvalidations(c))}>
@@ -68,26 +58,13 @@ export function App() {
       </a>
       {!bare && <Switcher />}
       <Toaster position="bottom-right" mobileOffset={{ bottom: 80 }} />
-      {look ? <InLook key={look} id={look} /> : <AboutPage />}
+      <Dialogs newTunnel={NewTunnel} find={(onClose, open) => <Finder open={open} onClose={onClose} />}>
+        <Shortcut />
+        <Shell>
+          <Screen path={redirect ?? path} />
+        </Shell>
+      </Dialogs>
     </NotificationsProvider>
-  )
-}
-
-// The previews on the about page are the looks themselves, without the strip.
-const bare = new URLSearchParams(window.location.search).has("bare")
-
-// The example data the page was opened with; changing it loads the page anew.
-const fixture = new URLSearchParams(window.location.search).get("fixture") ?? "mockup-busy"
-
-function InLook({ id }: { id: LookID }) {
-  const { Shell } = useLook()
-  return (
-    <Dialogs newTunnel={NewTunnel} find={(onClose, open) => <Finder open={open} onClose={onClose} />}>
-      <Shortcut />
-      <Shell>
-        <Screen id={id} />
-      </Shell>
-    </Dialogs>
   )
 }
 
@@ -97,16 +74,14 @@ function Shortcut() {
   return null
 }
 
-function Screen({ id }: { id: LookID }) {
-  const { path } = useRoute()
-  const screen = screenOf(path)
-  const { Page } = useParts()
-  const s = useLook().screens
-  const feature = screen?.id === "proposed" ? proposed.find((p) => p.id === screen.name) : undefined
-  const named = screen && (feature?.title ?? (screen.name || screen.id))
+/** Screen is the new design's screen for a path, else today's page. */
+function Screen({ path }: { path: string }) {
+  const route = routeFor(path)
+  const feature = proposed.find((p) => p.id === matchPath("/proposed/:id", path)?.id)
+  const title = feature?.title ?? (path === "/proposed" ? "Proposed" : pageTitle(route) || "Overview")
   React.useEffect(() => {
-    document.title = `${named ?? "Nothing here"} · ${lookNames[id]} · ferrybox mockup`
-  }, [named, id])
+    document.title = `${title} · ferrybox mockup`
+  }, [title])
 
   // On another screen, whoever uses the keyboard goes on from its top, not
   // from the start of the page. A link in the navigation keeps the focus.
@@ -121,44 +96,11 @@ function Screen({ id }: { id: LookID }) {
     return () => window.clearTimeout(t)
   }, [path])
 
-  switch (screen?.id) {
-    case "home":
-      return <s.home />
-    case "servers":
-      return <s.servers />
-    case "server":
-      return <s.server key={screen.name} name={screen.name} />
-    case "tunnels":
-      return <s.tunnels />
-    case "backups":
-      return <s.backups />
-    case "backup":
-      return <s.backup key={screen.name} name={screen.name} />
-    case "aws":
-    case "keys":
-    case "settings":
-      return <NotDrawn id={screen.id} />
-    case "proposals":
-      return <Proposals />
+  if (feature) return <Feature key={feature.id} feature={feature} />
+  if (path === "/proposed") return <Proposals />
+  for (const [pattern, Drawn] of screens) {
+    const p = matchPath(pattern, path)
+    if (p) return <Drawn key={path} name={Object.values(p)[0] ?? ""} />
   }
-  if (feature)
-    return (
-      <Page
-        title={feature.title}
-        up={{ to: to.proposals, label: "Proposed" }}
-        lead={
-          <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <Proposed />
-            {feature.summary}
-          </span>
-        }
-      >
-        <feature.component />
-      </Page>
-    )
-  return (
-    <Page title="Nothing here">
-      <Nothing title="The mockup has no such screen">Pick one from the navigation, or search with Cmd-K.</Nothing>
-    </Page>
-  )
+  return <TodaysPage key={path} path={path} />
 }

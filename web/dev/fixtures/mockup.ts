@@ -244,7 +244,7 @@ function backups(now: number): MockSync {
     apps: [app("mailbox", { tokenCreated: made }), app("notes"), app("old-blog", { disabled: true }), app("photos"), app("shop"), app("shop-staging"), app("wiki")],
     jobs,
     tasks: [],
-    scrub: { last: { id: 1, started: iso(now - 2 * day), finished: iso(now - 2 * day + 41_000), blobs: 41_212, bytes: 201_000 * MB, bad: 0 }, bad: [] },
+    scrub: { last: { id: 1, started: iso(now - 2 * day), finished: iso(now - 2 * day + 41_000), blobs: 41_212, bytes: 254_000 * MB, bad: 0 }, bad: [] },
     taken: [],
     pull,
   }

@@ -1,76 +1,42 @@
-// The mockup's addresses: /ledger/servers/web-prod and /night/servers/web-prod
-// are the same screen in two looks, so the switcher keeps you where you are. ?fixture= (which example data) and ?theme= stay in the address
-// through every click, so any screen can be sent as a link.
-//
-// Today's dialogs and toasts are reused, and they open today's paths
-// (/ssh/hosts/web-prod). translate() turns those into the mockup's.
+// The mockup's addresses: /night, then today's path. /night/ssh/hosts is
+// the new design's hosts, /ssh/hosts is today's, so the side panel, the
+// breadcrumbs and the dialogs of today's dashboard work in here as they are
+// (router.tsx puts them under /night). ?fixture= (which example data) and
+// ?theme= stay in the address through every click, so any screen can be sent
+// as a link.
 
 import * as React from "react"
 
-import { matchPath } from "@/lib/paths"
-import { navigate, plainClick, usePath, useSearch } from "@/lib/router"
+import { buildPath } from "@/lib/paths"
 
-export const lookIDs = ["ledger", "night", "workspace"] as const
-export type LookID = (typeof lookIDs)[number]
-export const isLook = (s: string | undefined): s is LookID => (lookIDs as readonly string[]).includes(s ?? "")
+import { navigate, plainClick, usePath, useSearch } from "../lib/router"
 
-export const aboutPath = "/about"
+export const base = "/night"
 export const kept = ["fixture", "theme", "bare"] as const
 
-/** split reads "/ledger/servers/x" as look ledger and path "/servers/x". */
-export function split(pathname: string): { look?: LookID; path: string } {
-  const [, first, ...rest] = pathname.split("/")
-  return isLook(first) ? { look: first, path: "/" + rest.join("/") } : { path: pathname }
-}
+export const isInside = (pathname: string) => pathname === base || pathname.startsWith(`${base}/`)
+/** inner is the path without /night, as today's dashboard knows it. */
+export const inner = (pathname: string) => (isInside(pathname) ? pathname.slice(base.length) || "/" : pathname)
 
-const enc = encodeURIComponent
 export const to = {
   home: "/",
-  servers: "/servers",
-  server: (name: string) => `/servers/${enc(name)}`,
+  servers: "/ssh/hosts",
+  server: (name: string) => buildPath("/ssh/hosts/:name", { name }),
   tunnels: "/tunnels",
-  aws: "/aws",
-  signIn: (name: string) => `/aws/${enc(name)}`,
-  backups: "/backups",
-  backup: (app: string) => `/backups/${enc(app)}`,
+  aws: "/aws/sso",
+  signIn: (name: string) => buildPath("/aws/sso/:name", { name }),
+  backups: "/sync/apps",
+  backup: (app: string) => buildPath("/sync/apps/:app", { app }),
+  run: (id: string) => buildPath("/sync/runs/:id", { id }),
+  snapshot: (tag: string, app: string, job: string) => `${buildPath("/sync/snapshots/:tag", { tag })}?${new URLSearchParams({ app, job })}`,
   keys: "/keys",
-  settings: "/settings",
+  key: (id: string) => buildPath("/keys/:id", { id }),
   proposals: "/proposed",
-  proposed: (id: string) => `/proposed/${enc(id)}`,
+  proposed: (id: string) => buildPath("/proposed/:id", { id }),
 }
 
-// Today's paths, and the mockup's screen for each.
-const old: [pattern: string, path: (p: Record<string, string>, q: URLSearchParams) => string][] = [
-  ["/", () => to.home],
-  ["/ssh/hosts", () => to.servers],
-  ["/ssh/hosts/:name", (p) => to.server(p.name)],
-  ["/tunnels", () => to.tunnels],
-  ["/tunnels/:id", () => to.tunnels],
-  ["/aws/sso/:name", (p) => to.signIn(p.name)],
-  ["/aws/databases/:id", () => to.tunnels],
-  ["/aws/clusters/:name", () => to.tunnels],
-  ["/aws/:page", () => to.aws],
-  ["/aws/:page/:name", () => to.aws],
-  ["/sync/apps/:app", (p) => to.backup(p.app)],
-  ["/sync/:page", (_, q) => (q.get("app") ? to.backup(q.get("app")!) : to.backups)],
-  ["/sync/:page/:id", (_, q) => (q.get("app") ? to.backup(q.get("app")!) : to.backups)],
-  ["/keys", () => to.keys],
-  ["/keys/:id", () => to.keys],
-  ["/settings", () => to.settings],
-  ["/settings/:tab", () => to.settings],
-]
-
-/** translate is the mockup's path for one of today's, or undefined. */
-export function translate(path: string, search = ""): string | undefined {
-  for (const [pattern, target] of old) {
-    const p = matchPath(pattern, path)
-    if (p) return target(p, new URLSearchParams(search))
-  }
-  return undefined
-}
-
-/** address is a look's screen as a full address, with what is kept. */
-export function address(look: LookID, path: string, search: string, more: Record<string, string | undefined> = {}): string {
+/** address is a screen as a full address, with what is kept. */
+export function address(path: string, search: string): string {
   const [pathname, own] = path.split("?")
   const q = new URLSearchParams(own)
   const here = new URLSearchParams(search)
@@ -78,32 +44,25 @@ export function address(look: LookID, path: string, search: string, more: Record
     const v = here.get(k)
     if (v && !q.has(k)) q.set(k, v)
   }
-  for (const [k, v] of Object.entries(more)) {
-    if (v === undefined) q.delete(k)
-    else q.set(k, v)
-  }
   const s = q.toString()
-  return `/${look}${pathname === "/" ? "" : pathname}${s ? `?${s}` : ""}`
+  return `${base}${pathname === "/" ? "" : pathname}${s ? `?${s}` : ""}`
 }
 
 export function useRoute() {
   const pathname = usePath()
   const search = useSearch()
-  const { look, path } = split(pathname)
   const params = React.useMemo(() => new URLSearchParams(search), [search])
-  return { look, path, search, params }
+  return { path: inner(pathname), search, params }
 }
 
-/** useGo opens one of `to`'s paths in the current look. */
+/** useGo opens one of `to`'s paths. */
 export function useGo() {
-  const { look = "ledger", search } = useRoute()
-  return React.useCallback((path: string, opts?: { replace?: boolean }) => navigate(address(look, path, search), opts), [look, search])
+  return React.useCallback((path: string, opts?: { replace?: boolean }) => navigate(address(path, window.location.search), opts), [])
 }
 
-/** Go is a link to one of `to`'s paths in the current look. */
+/** Go is a link to one of `to`'s paths. */
 export function Go({ to: path, onClick, ...props }: Omit<React.ComponentProps<"a">, "href"> & { to: string }) {
-  const { look = "ledger", search } = useRoute()
-  const href = address(look, path, search)
+  const href = address(path, useSearch())
   return (
     <a
       href={href}

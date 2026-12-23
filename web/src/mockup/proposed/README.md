@@ -17,22 +17,21 @@ A feature that ferrybox does not have, shown as if it did. Work only in this fol
    ]
    ```
 
-That is all. It gets an address in every look (`/ledger/proposed/restore`), a place under
-"Proposed", a link on the screen of its `area`, an entry in the search box, and the "Proposed" mark.
+That is all. It gets an address (`/night/proposed/restore`), a place under "Proposed" in the strip above the
+mockup, an entry in the search box, and the "Proposed" mark.
 The heading and summary are drawn for you, so start your page with its first section.
 
 ## What to build it from
 
 ```ts
 import { useParts } from "@/mockup/parts"      // the shared, plain Section, Row, Facts
-import { State, Ago, Lane, DayBars } from "@/mockup/bits"   // shared by every look
+import { State, Ago, Lane, DayBars } from "@/mockup/bits"   // shared
 import { useWorld } from "@/mockup/world"      // the example data: hosts, tunnels, backups, sign-ins
-import { Go, to } from "@/mockup/route"        // links that stay in the current look
+import { Go, to } from "@/mockup/route"        // links that stay in the mockup
 import { Button } from "@/components/ui/button" // shadcn/ui, as everywhere
 ```
 
-`const { Section, Row, Facts } = useParts()` gives plain parts in the colours of the look being looked at, so one component looks
-right in all of them.
+`const { Section, Row, Facts } = useParts()` gives plain parts.
 
 Example data of your own goes in this folder as a constant. Times must be relative to `useWorld().now`. No real names,
 companies, hosts or accounts. Colours: `text-ok`, `text-warn`, `text-bad` and `bg-ok`, `bg-warn`, `bg-bad` mean a state and

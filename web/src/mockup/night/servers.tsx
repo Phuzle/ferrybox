@@ -1,141 +1,142 @@
 import * as React from "react"
-import { cn } from "cn"
-import { PlusIcon, ServerIcon } from "lucide-react"
+import { PlusIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
-import { timeAgo } from "@/lib/format"
+import { plural, timeAgo } from "@/lib/format"
+import { keyOf } from "@/lib/keys"
+import { forwardHref } from "@/lib/links"
 
 import { CheckButton, CopyButton, TunnelSwitch } from "../actions"
 import { Failed } from "../bits"
-import { AnswerBars, Hours, RunBars, Spark, Strip } from "../charts"
+import { LineChart, toneLine } from "../charts"
 import { useOpen } from "../dialogs"
-import { answerText, answerTime, cells, DAY, fleet, hostFigures, HOUR, jobBars, pct, perDay, signed, timesOf, worstCells } from "../metrics"
+import { answerText, DAY, hostFigures, pct, timesOf } from "../metrics"
 import { Go, to } from "../route"
-import { serverView, stateWord } from "../views"
-import { anyLoading, byTone, firstError, hostTone, jobID, lastSpan, ms, servers, span, tunnelTone, tunnelWords, useWorld, type World } from "../world"
-import { AnswerPanel, Feed, longs, Start, type Long } from "./home"
-import { btn, Light, Loading, Panel, Pill, Quiet, RowLink, Segments, Stat, toneInk } from "./parts"
-import { Frame } from "./shell"
-
-const main = "h-9 rounded-[10px] px-3 text-[13px]"
+import { activity, inTime, serverView, stateWord } from "../views"
+import { anyLoading, byTone, firstError, hostTone, jobID, lastSpan, ms, reason, servers, span, tunnelTarget, tunnelTone, tunnelWords, useWorld, type World } from "../world"
+import { longs, type Long } from "./home"
+import { act, Cell, Facts, Line, List, more, Nothing, Quiet, Reading, RowLink, Section, Segments, toneInk, wide, Word } from "./parts"
+import { Page } from "./shell"
 
 export function ServersScreen() {
   const w = useWorld()
   const open = useOpen()
-  const [long, setLong] = React.useState<Long>("day")
   const list = servers(w).map((h) => ({ h, tone: hostTone(h) })).sort(byTone)
-  const f = fleet(w)
   const error = firstError(w.hosts)
-  const waiting = anyLoading(w.hosts, w.history)
-  const ready = !error && !waiting && list.length > 0
-  const [answer, unit] = answerTime(f.answer)
-  const outages = list.flatMap(({ h }) => (w.history.data?.hosts[h.name]?.spans ?? []).filter((s) => s.state === "down").map((s) => ({ name: h.name, at: Date.parse(s.from) }))).sort((a, b) => b.at - a.at)
   return (
-    <Frame title="Servers" line={ready && <><span className="text-ok-text">{f.up} up</span>{f.down > 0 && <> · <span className="text-bad-text">{f.down} down</span></>}{f.slow > 0 && <> · <span className="text-warn-text">{f.slow} slow</span></>}</>} actions={<Button className={main} onClick={() => open({ kind: "server" })}><PlusIcon data-icon="inline-start" /><span>Add<span className="max-sm:hidden"> server</span></span></Button>}>
-      {error ? <Failed what="servers" error={error} /> : waiting ? <Loading what="servers" /> : list.length === 0 ? <Start /> : (
-        <>
-          <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
-            <Stat label="Up" value={<>{f.up}<span className="text-muted-foreground">/{f.all}</span></>} foot={f.down ? <span className="text-bad-text">{f.down} down</span> : "All that are checked"} chart={<Strip className="h-9 w-20" gap={3} radius={9} label="Servers by state" cells={[...list].reverse().map((x, i) => ({ from: i, tone: x.tone, title: `${x.h.name}: ${stateWord[x.h.health.state]}` }))} />} />
-            <Stat label="Answer time" value={answer} unit={unit} foot="Median, now" chart={<Spark values={timesOf(w, "day")} width={104} height={40} points={36} label="Answer time, 24 hours" />} />
-            <Stat label="Uptime" value={pct(f.uptime)} foot={f.uptimeChange !== undefined && f.uptimeChange < -0.05 ? <span className="text-bad-text">{signed(f.uptimeChange, " pts")} today</span> : "7 days"} chart={<Strip className="h-9 w-24" gap={2} radius={9} now={w.now} label="Any server down, 7 days" cells={worstCells(w, w.now - 7 * DAY, 21)} />} />
-            <Stat label="Outages" value={outages.length} foot={outages[0] ? `${outages[0].name}, ${timeAgo(new Date(outages[0].at).toISOString(), w.now)}` : "None in 7 days"} chart={<RunBars n={7} color="var(--bad)" label="Outages by day" bars={perDay(outages.map((o) => o.at), w.now)} />} />
-          </div>
-          <ul className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {list.map(({ h, tone }) => <li key={h.name}><Card w={w} name={h.name} /><span className="sr-only">{tone}</span></li>)}
-            <li className={["xl:col-span-3 md:col-span-2", "xl:col-span-2 md:col-span-1", "xl:col-span-1 md:col-span-2"][list.length % 3]}><AnswerPanel className="h-full" w={w} long={long} height={list.length % 3 ? 118 : 220} tools={<Segments label="Time" value={long} options={longs} onPick={setLong} />} /></li>
-          </ul>
-        </>
+    <Page title="Hosts" actions={<Button className={act} onClick={() => open({ kind: "server" })}><PlusIcon data-icon="inline-start" />Add host</Button>}>
+      {error ? <Failed what="hosts" error={error} /> : anyLoading(w.hosts) ? <Reading what="hosts" /> : list.length === 0 ? <Nothing>No hosts yet</Nothing> : (
+        <List label="Hosts" head={[{ name: "State" }, { name: "Name" }, { name: "Address", className: "max-md:hidden" }, { name: "Answer", className: "text-right" }, { name: "Carries", className: "max-lg:hidden" }, { name: "Checked", className: "text-right max-sm:hidden" }]}>
+          {list.map(({ h, tone }) => {
+            const { tunnels, backups } = serverView(w, h.name)
+            const checked = ms(h.health.checked_at)
+            return (
+              <Line key={h.name}>
+                <Cell><Word tone={tone}>{stateWord[h.health.state]}</Word></Cell>
+                <Cell><RowLink to={to.server(h.name)}>{h.name}</RowLink></Cell>
+                <Cell className={wide.md}>{h.hostname}</Cell>
+                <Cell className="text-right">{tone !== "bad" && h.health.latency_ms !== undefined && answerText(h.health.latency_ms)}</Cell>
+                <Cell className={wide.lg}>{[tunnels.length && plural(tunnels.length, "tunnel"), backups.length && plural(backups.length, "backup")].filter(Boolean).join(", ")}</Cell>
+                <Cell className={`text-right ${wide.sm}`}>{checked && timeAgo(new Date(checked).toISOString(), w.now)}</Cell>
+              </Line>
+            )
+          })}
+        </List>
       )}
-    </Frame>
-  )
-}
-
-/** Card is one server at a glance: its state, its answer, its last day as bars. */
-function Card({ w, name }: { w: World; name: string }) {
-  const { host: h, tunnels, backups } = serverView(w, name)
-  if (!h) return null
-  const tone = hostTone(h)
-  const f = hostFigures(w, name)
-  const [answer, unit] = answerTime(h.health.latency_ms)
-  const spans = w.history.data?.hosts[name]?.spans
-  const down = lastSpan(spans)
-  const carries = [tunnels.length && `${tunnels.length} tunnel${tunnels.length > 1 ? "s" : ""}`, backups.length && `${backups.length} backup${backups.length > 1 ? "s" : ""}`].filter(Boolean).join(", ")
-  return (
-    <Panel className={cn("relative h-full gap-3 transition-colors hover:border-input", tone === "bad" && "border-bad/40")}>
-      <div className="flex items-center gap-2.5">
-        <span className="grid size-8 place-items-center rounded-lg border border-border bg-background"><ServerIcon className="size-4 text-muted-foreground" strokeWidth={1.6} aria-hidden /></span>
-        <div className="min-w-0 leading-tight">
-          <Go to={to.server(name)} className="block truncate text-[14px] font-medium outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring">{name}</Go>
-          <span className="block truncate text-[12px] text-muted-foreground">{h.hostname}</span>
-        </div>
-        <Pill tone={tone} className="ml-auto">{stateWord[h.health.state]}</Pill>
-      </div>
-      <div className="flex items-end justify-between">
-        <span className={cn("text-[24px] leading-7 font-medium tracking-[-0.03em] tabular-nums", tone === "bad" && toneInk.bad, tone === "warn" && toneInk.warn)}>
-          {tone === "bad" ? (down ? span(w.now - Date.parse(down.from)) : "Down") : answer}
-          <span className="ml-1 text-[14px] tracking-normal text-muted-foreground">{tone === "bad" ? "down" : unit}</span>
-        </span>
-        <span className="text-right text-[12px] leading-tight text-muted-foreground">7 days<span className={cn("block text-[13px] font-medium text-foreground tabular-nums", f.uptime !== undefined && f.uptime < 99 && "text-warn-text")}>{pct(f.uptime)}</span></span>
-      </div>
-      <AnswerBars values={timesOf(w, "day", name)} cells={cells(spans, w.now - DAY, w.now, 40)} label={`${name}, 24 hours`} />
-      <div className="flex justify-between text-[12px] text-muted-foreground"><span>{carries || "Carries nothing"}</span><span>24h</span></div>
-    </Panel>
+    </Page>
   )
 }
 
 export function ServerScreen({ name }: { name: string }) {
   const w = useWorld()
   const open = useOpen()
-  const [long, setLong] = React.useState<Long>("day")
   const { host: h, tunnels, backups } = serverView(w, name)
   const error = firstError(w.hosts)
-  const up = { to: to.servers, label: "Servers" }
   if (!h || w.history.loading)
-    return <Frame title={name} up={up}>{error ? <Failed what="servers" error={error} /> : h || w.hosts.loading ? <Loading what={name} /> : <Quiet>No server {name}</Quiet>}</Frame>
+    return <Page title={name}>{error ? <Failed what="this host" error={error} /> : h || w.hosts.loading ? <Reading what={name} /> : <Quiet>No host {name}</Quiet>}</Page>
   const tone = hostTone(h)
-  const f = hostFigures(w, name)
-  const spans = w.history.data?.hosts[name]?.spans
-  const last = lastSpan(spans)
-  const lasting = last ? w.now - Date.parse(last.from) : 0
-  const whole = spans?.length === 1 && lasting > 6.9 * DAY
-  const [time, ...rest] = span(lasting).split(" ")
-  const [answer, unit] = answerTime(h.health.latency_ms)
-  const start = new Date(w.now).setHours(0, 0, 0, 0) - 6 * DAY
-  const checked = ms(h.health.checked_at)
-  const ssh = `ssh ${name}`
+  const last = lastSpan(w.history.data?.hosts[name]?.spans)
+  const why = tone === "bad" ? reason(h.health.error)?.replace(/\.$/, "") : undefined
+  const key = keyOf(h, w.keys.data?.keys ?? [])
+  const changes = activity(w, 7 * 24, 200).filter((m) => m.kind === "server" && m.to === to.server(name)).slice(0, 5)
+  const facts: [string, React.ReactNode][] = [["Address", `${h.user}@${h.hostname}`]]
+  if (h.proxy_jump) facts.push(["Through", <Go key="t" to={to.server(h.proxy_jump)} className="outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">{h.proxy_jump}</Go>])
+  if (key) facts.push(["Key", <Go key="k" to={to.key(key.id)} className="outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">{key.name}</Go>])
+  facts.push(["Up, 7 days", pct(hostFigures(w, name).uptime)])
   return (
-    <Frame
-      title={<span className="inline-flex items-center gap-2.5"><Light tone={tone} className={cn(tone === "ok" && "ring-3 ring-ok-soft")} />{name}</span>}
-      up={up}
-      line={<><span className={toneInk[tone]}>{stateWord[h.health.state]}</span>{checked && <> · checked {timeAgo(new Date(checked).toISOString(), w.now)}</>}</>}
+    <Page
+      title={name}
+      lead={<Word tone={tone}><span className={toneInk[tone]}>{stateWord[h.health.state]}{last && (tone === "bad" || tone === "warn") && ` for ${span(w.now - Date.parse(last.from))}`}</span>{why && <span className="text-muted-foreground">{why}</span>}</Word>}
       actions={
         <>
-          <CopyButton text={ssh} label="the command" size="default" variant="outline" className={cn(main, "border-border bg-card font-mono text-[12.5px] max-md:hidden dark:border-border dark:bg-card")}>{ssh}</CopyButton>
-          <CheckButton host={name} className={main} />
+          <CopyButton text={`ssh ${name}`} label="the command" size="default" variant="outline" className={more}>Copy ssh</CopyButton>
+          <CheckButton host={name} className={act} />
         </>
       }
     >
-      <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
-        <Stat label={tone === "bad" ? "Down for" : tone === "warn" ? "Slow for" : "Up for"} tone={tone} value={tone === "idle" ? "-" : whole ? "7+" : time} unit={tone === "idle" ? "" : whole ? "days" : rest.join(" ")} foot={h.group ? `In ${h.group}` : "No group"} />
-        <Stat label="Answer time" tone={tone} value={tone === "bad" ? "none" : answer} unit={tone === "bad" ? "" : unit} foot={f.usual === undefined ? "Not measured" : `Usually ${answerText(f.usual)}`} chart={f.usual !== undefined && <Spark values={timesOf(w, "week", name)} tone={tone === "idle" ? "ok" : tone} width={104} height={40} points={42} label="Answer time, 7 days" />} />
-        <Stat label="Uptime" value={pct(f.uptime)} foot="7 days" chart={<Strip className="h-9 w-24" gap={2} radius={9} now={w.now} label="Uptime, 7 days" cells={cells(spans, w.now - 7 * DAY, w.now, 21)} />} />
-        <Stat label="Outages" value={f.outages} foot={f.outages ? `${span(f.down)} in all` : "None in 7 days"} chart={<RunBars n={7} color="var(--bad)" label="Outages by day" bars={perDay((spans ?? []).filter((s) => s.state === "down").map((s) => Date.parse(s.from)), w.now)} />} />
+      <Facts items={facts} />
+      <Answers w={w} name={name} />
+      <Section title="Tunnels" action={<Button variant="ghost" size="sm" className="-mr-2 text-[12.5px] text-muted-foreground" onClick={() => open({ kind: "tunnel", server: name })}><PlusIcon data-icon="inline-start" />New</Button>}>
+        {tunnels.length === 0 ? <Nothing>None</Nothing> : (
+          <List label="Tunnels">
+            {tunnels.map((t) => (
+              <Line key={t.id}>
+                <Cell><RowLink to={forwardHref(t)}>localhost:{t.bindPort}</RowLink></Cell>
+                <Cell className={wide.sm}>{tunnelTarget(t).name}:{t.targetPort}</Cell>
+                <Cell><Word tone={tunnelTone(t)}>{tunnelWords(t, w.now)}</Word></Cell>
+                <Cell className="w-12 text-right"><span className="relative z-[1] inline-flex align-middle"><TunnelSwitch f={t} /></span></Cell>
+              </Line>
+            ))}
+          </List>
+        )}
+      </Section>
+      {backups.length > 0 && (
+        <Section title="Backups">
+          <List label="Backups">
+            {backups.map((j) => (
+              <Line key={jobID(j)}>
+                <Cell><RowLink to={to.backup(j.app)}>{jobID(j)}</RowLink></Cell>
+                <Cell><Word tone={j.tone}>{j.words}</Word></Cell>
+                <Cell className={`text-right ${wide.sm}`}>{j.next ? `Next ${inTime(j.next, w.now)}` : ""}</Cell>
+              </Line>
+            ))}
+          </List>
+        </Section>
+      )}
+      {changes.length > 0 && (
+        <Section title="Changes">
+          <List label="Changes">
+            {changes.map((m) => (
+              <Line key={m.id}>
+                <Cell><Word tone={m.tone}>{m.what.replace(`${name} `, "").replace(/^./, (c) => c.toUpperCase())}{m.detail && ` ${m.detail}`}{m.times > 1 && `, ${m.times} times`}</Word></Cell>
+                <Cell className="text-right text-muted-foreground">{timeAgo(new Date(m.at).toISOString(), w.now)}</Cell>
+              </Line>
+            ))}
+          </List>
+        </Section>
+      )}
+    </Page>
+  )
+}
+
+/** Answers is the one graph outside the overview: when it got slow, or stopped. */
+function Answers({ w, name }: { w: World; name: string }) {
+  const [long, setLong] = React.useState<Long>("day")
+  const values = timesOf(w, long, name)
+  const tone = hostTone(servers(w).find((h) => h.name === name)!)
+  const { usual } = hostFigures(w, name)
+  if (usual === undefined) return null
+  const tint = tone === "warn" ? ({ "--chart-line": toneLine.warn, "--chart-fill": toneLine.warn } as React.CSSProperties) : undefined
+  return (
+    <section>
+      <div className="mb-3 flex items-center gap-2.5">
+        <h2 className="text-[13.5px] font-medium">Answer time</h2>
+        <span className="text-[13px] text-muted-foreground tabular-nums">usually {answerText(usual)}</span>
+        <div className="ml-auto"><Segments label="Time" value={long} options={longs} onPick={setLong} /></div>
       </div>
-      <AnswerPanel w={w} long={long} name={name} height={250} tone={tone} tools={<Segments label="Time" value={long} options={longs} onPick={setLong} />} />
-      <div className="grid gap-4 xl:grid-cols-3">
-        <Panel title="By hour" note={<span className="text-[12px] text-muted-foreground">7 days</span>}>
-          <div className="my-auto"><Hours ok="bg-ok/45" now={w.now} label={`${name} by hour, 7 days`} cells={cells(spans, start, start + 7 * DAY, 168).map((c) => (c.from > w.now - HOUR / 2 ? { ...c, from: Math.max(c.from, w.now + 1), tone: "idle" } : c))} /></div>
-        </Panel>
-        <Panel title="Carries" tools={<Button variant="outline" size="sm" className={btn} onClick={() => open({ kind: "tunnel", server: name })}><PlusIcon data-icon="inline-start" />Tunnel</Button>}>
-          {tunnels.length + backups.length === 0 ? <Quiet>Nothing yet</Quiet> : (
-            <ul className="flex flex-col text-[13px]">
-              {tunnels.map((t) => <li key={t.id} className="flex h-11 items-center gap-3 border-b border-dashed border-border last:border-0"><TunnelSwitch f={t} /><span className="font-medium tabular-nums">localhost:{t.bindPort}</span><Pill tone={tunnelTone(t)} className="ml-auto">{tunnelWords(t, w.now)}</Pill></li>)}
-              {backups.map((j) => <li key={jobID(j)} className="relative flex h-11 items-center gap-3 border-b border-dashed border-border last:border-0"><RowLink to={to.backup(j.app)}>{jobID(j)}</RowLink><RunBars n={8} color="var(--ok)" bars={jobBars(j, 8)} label={`Runs of ${jobID(j)}`} className="ml-auto" /><Pill tone={j.tone}>{j.words}</Pill></li>)}
-            </ul>
-          )}
-        </Panel>
-        <Feed w={w} title="Changes" hours={7 * 24} most={3} only={(m) => m.kind === "server" && m.to === to.server(name)} />
+      <div style={tint}>
+        <LineChart grid="rows" height={200} points={long === "day" ? 144 : 168} values={values} from={w.now - (long === "day" ? 1 : 7) * DAY} to={w.now} format={answerText} label={`Answer time of ${name}`} />
       </div>
-    </Frame>
+    </section>
   )
 }

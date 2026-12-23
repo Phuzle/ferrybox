@@ -1,11 +1,11 @@
 // The figures the screens open with, worked out in one place so that every
-// page and every look says the same number.
+// page says the same number.
 
 import { runProblem, type Run } from "@/lib/pulls"
 
 import type { Span } from "./history"
 import { forecast } from "./proposed/model"
-import { backupApps, backupJobs, ms, servers, signIns, tunnelList, tunnelTone, uptime, type BackupJob, type Tone, type World } from "./world"
+import { backupApps, backupJobs, ms, servers, tunnelList, tunnelTone, uptime, type BackupJob, type Tone, type World } from "./world"
 
 export const HOUR = 3_600_000
 export const DAY = 24 * HOUR
@@ -79,27 +79,6 @@ export function worstCells(w: World, from: number, n: number): { from: number; t
   return (all[0] ?? []).map((c, i) => ({ ...c, tone: worst(i) }))
 }
 
-/** perDay counts moments on each of the last n days, as bars. */
-export function perDay(at: number[], now: number, n = 7): { id: string; at: number; tone: Tone; value: number }[] {
-  const today = new Date(now).setHours(0, 0, 0, 0)
-  return Array.from({ length: n }, (_, i) => {
-    const from = today - (n - 1 - i) * DAY
-    return { id: String(from), at: from, tone: "ok" as Tone, value: at.filter((t) => t >= from && t < from + DAY).length }
-  })
-}
-
-/** shareUp is how much of the known cells was not down, in %. */
-export function shareUp(c: { tone: Tone }[]): number | undefined {
-  const known = c.filter((x) => x.tone !== "idle")
-  return known.length ? (100 * known.filter((x) => x.tone !== "bad").length) / known.length : undefined
-}
-
-export function runStats(w: World, hours: number) {
-  const runs = (w.runs.data?.runs ?? []).filter((r) => r.state !== "running" && Date.parse(r.started) > w.now - hours * HOUR)
-  const failed = runs.filter((r) => runProblem(r)).length
-  return { all: runs.length, failed, good: runs.length - failed }
-}
-
 export function backupStats(w: World) {
   const jobs = backupJobs(w)
   const on = jobs.filter((j) => j.tone !== "idle")
@@ -137,13 +116,6 @@ export function openTunnels(w: World): number[] {
     const at = w.now - DAY + (i * DAY) / 96
     return all.filter((spans) => spans.some((s) => s.state === "up" && Date.parse(s.from) <= at && (ms(s.to) ?? Infinity) > at)).length
   })
-}
-
-/** signInLeft is how much of a sign-in's usual 8 hours is left, 0 to 1. */
-export const signInLeft = (ends: number | undefined, now: number) => (ends === undefined ? 0 : Math.max(0, Math.min(1, (ends - now) / (8 * HOUR))))
-export const signInStats = (w: World) => {
-  const all = signIns(w)
-  return { all, live: all.filter((s) => s.tone === "ok" || s.tone === "warn").length }
 }
 
 export type Bar = { id: string; at: number; tone: Tone; value: number }

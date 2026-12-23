@@ -76,11 +76,6 @@ function steps(from: number, to: number, whole?: boolean): number[] {
   return out
 }
 
-function niceTop(v: number): number {
-  const p = 10 ** Math.floor(Math.log10(Math.max(v, 1)))
-  return ([1, 1.2, 1.6, 2, 2.4, 3, 4, 5, 6, 8, 10].find((k) => k * p >= v) ?? 10) * p
-}
-
 const HOUR = 3_600_000
 export function timeTicks(from: number, to: number, n: number): { at: number; label: string }[] {
   const long = to - from
@@ -239,68 +234,6 @@ export function Spark({ values, tone = "ok", width = 84, height = 24, smooth, la
   )
 }
 
-/** Ticks is a share, 0 to 1, as a row of small marks. */
-export function Ticks({ part, tone, n = 48, label, className }: { part: number; tone?: Tone; n?: number; label?: string; className?: string }) {
-  const [ref, width] = useWidth<HTMLDivElement>(200)
-  const count = Math.min(n * 2, Math.max(12, Math.floor(width / 4)))
-  const on = Math.round(count * Math.min(1, Math.max(0, part)))
-  return (
-    <div ref={ref} role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true} className={cn("h-2 w-full", className)}>
-      <svg width={width} height="100%" className="block">
-        {Array.from({ length: count }, (_, i) => (
-          <rect key={i} x={i * 4} y="0" width="2" height="100%" fill={i < on ? (tone && tone !== "ok" ? toneLine[tone] : "var(--chart-line)") : "var(--chart-rest)"} />
-        ))}
-      </svg>
-    </div>
-  )
-}
-
-/** Dial is a value on a half-open round scale of marks. */
-export function Dial({ part, size = 176, tone, label, children, className }: { part: number; size?: number; tone?: Tone; label: string; children: React.ReactNode; className?: string }) {
-  const n = 61
-  const sweep = 236
-  const r = size / 2 - 2
-  const on = Math.round((n - 1) * Math.min(1, Math.max(0, part)))
-  const height = size * 0.76
-  return (
-    <div role="img" aria-label={label} className={cn("relative mx-auto", className)} style={{ width: size, height }}>
-      <svg width={size} height={height} aria-hidden>
-        {Array.from({ length: n }, (_, i) => {
-          const a = ((-90 - sweep / 2 + (sweep * i) / (n - 1)) * Math.PI) / 180
-          const len = i <= on ? 14 : 11
-          return <line key={i} x1={size / 2 + r * Math.cos(a)} y1={size / 2 + r * Math.sin(a)} x2={size / 2 + (r - len) * Math.cos(a)} y2={size / 2 + (r - len) * Math.sin(a)} stroke={i <= on ? (tone && tone !== "ok" ? toneLine[tone] : "var(--chart-line)") : "var(--chart-rest)"} strokeWidth="2.25" />
-        })}
-      </svg>
-      <div className="absolute inset-x-0 top-[44%] flex flex-col items-center text-center">{children}</div>
-    </div>
-  )
-}
-
-/** Ring is a share as a closed round line. */
-export function Ring({ part, size = 132, width = 10, tone, label, children }: { part: number; size?: number; width?: number; tone?: Tone; label: string; children?: React.ReactNode }) {
-  const r = (size - width) / 2
-  const round = 2 * Math.PI * r
-  return (
-    <div role="img" aria-label={label} className="relative shrink-0" style={{ width: size, height: size }}>
-      <svg width={size} height={size} aria-hidden className="-rotate-90">
-        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--chart-rest)" strokeWidth={width} />
-        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={tone && tone !== "ok" ? toneLine[tone] : "var(--chart-line)"} strokeWidth={width} strokeDasharray={`${round * Math.min(1, Math.max(0.004, part))} ${round}`} />
-      </svg>
-      <div className="absolute inset-0 flex flex-col items-center justify-center text-center">{children}</div>
-    </div>
-  )
-}
-
-/** Split is what a whole is made of. */
-export function Split({ parts, label, className, gap = 2 }: { parts: { name: string; value: number; color: string }[]; label: string; className?: string; gap?: number }) {
-  const all = parts.reduce((n, p) => n + p.value, 0) || 1
-  return (
-    <div role="img" aria-label={label} className={cn("flex h-2 w-full overflow-hidden rounded-full", className)} style={{ gap }}>
-      {parts.map((p) => p.value > 0 && <span key={p.name} title={p.name} className="h-full min-w-1 rounded-[2px]" style={{ width: `${(100 * p.value) / all}%`, background: p.color }} />)}
-    </div>
-  )
-}
-
 const word: Record<Tone, string> = { ok: "up", warn: "slow", bad: "down", idle: "not checked" }
 
 /** Strip is a stretch of time in equal parts, each in its worst state. */
@@ -310,26 +243,6 @@ export function Strip({ cells, now, label, className, gap = 2, words = word, rad
       {cells.map((c, i) => (
         <span key={i} title={c.title ?? `${now === undefined ? "" : `${clock(c.from, now)}: `}${words[c.tone]}`} className={cn("min-w-0 flex-1 transition-opacity hover:opacity-60", c.tone === "ok" && ok ? ok : c.tone === "idle" ? "bg-[var(--chart-rest)]" : toneBg[c.tone])} style={{ borderRadius: radius }} />
       ))}
-    </div>
-  )
-}
-
-/** AnswerBars is answer time as a row of rounded bars: taller is slower, a red one had no answer. */
-export function AnswerBars({ values, cells, n = 40, label, className }: { values: Values; cells: { tone: Tone }[]; n?: number; label: string; className?: string }) {
-  const k = values.length / n
-  const groups = Array.from({ length: n }, (_, i) => {
-    const part = values.slice(Math.floor(i * k), Math.max(Math.floor(i * k) + 1, Math.floor((i + 1) * k))).filter((v): v is number => v !== null)
-    return part.length ? part.reduce((a, b) => a + b, 0) / part.length : null
-  })
-  const sorted = groups.filter((v): v is number => v !== null).sort((a, b) => a - b)
-  const usual = sorted[Math.floor(sorted.length / 2)] ?? 1
-  return (
-    <div role="img" aria-label={label} className={cn("flex h-10 w-full items-end gap-[3px]", className)}>
-      {groups.map((v, i) => {
-        const tone = cells[Math.min(cells.length - 1, Math.floor((i * cells.length) / n))]?.tone ?? "idle"
-        const high = v === null ? (tone === "bad" ? 100 : 18) : Math.min(100, Math.max(24, 46 * (v / usual) ** 1.6))
-        return <span key={i} className={cn("min-w-0 flex-1 rounded-full", tone === "idle" ? "bg-[var(--chart-rest)]" : tone === "ok" ? "bg-ok" : toneBg[tone])} style={{ height: `${high}%`, opacity: tone === "ok" ? 0.55 + 0.45 * (i / n) : 1 }} />
-      })}
     </div>
   )
 }
@@ -353,87 +266,3 @@ export function RunBars({ bars, n = 14, label, className, color = "var(--chart-l
   )
 }
 
-export type PickBar = { id: string; at: number; tone: Tone; value: number; title: string }
-/** PickBars is a row of runs to pick one from; the arrow keys move. */
-export function PickBars({ bars, picked, onPick, label, height = 148, now, format, color = "var(--chart-line)", radius = 2 }: { bars: PickBar[]; picked?: string; onPick: (id: string) => void; label: string; height?: number; now: number; format: (v: number) => string; color?: string; radius?: number }) {
-  const ref = React.useRef<HTMLDivElement>(null)
-  const top = niceTop((Math.max(1, ...bars.map((b) => b.value)) / 1e6) * 1.02) * 1e6
-  const at = Math.max(0, bars.findIndex((b) => b.id === picked))
-  const move = (i: number) => {
-    const next = bars[Math.min(bars.length - 1, Math.max(0, i))]
-    if (!next) return
-    onPick(next.id)
-    ref.current?.querySelector<HTMLElement>(`[data-bar="${next.id}"]`)?.focus()
-  }
-  const plot = height - 24
-  const days = bars.length > 1 && bars[bars.length - 1].at - bars[0].at > 3 * 24 * HOUR
-  const every = Math.max(1, Math.ceil(bars.length / 6))
-  return (
-    <div className="relative w-full" style={{ height }}>
-      <div aria-hidden className="absolute inset-x-0 top-0" style={{ height: plot }}>
-        {[0, 1, 2].map((i) => (
-          <div key={i} className="absolute right-0 left-0 flex -translate-y-1/2 items-center" style={{ top: `${i * 50}%` }}>
-            <span className="w-12 pr-2 text-right text-[11px] whitespace-nowrap text-muted-foreground tabular-nums">{i === 2 ? "0" : format((top * (2 - i)) / 2)}</span>
-            <span className="h-px flex-1 bg-[var(--chart-grid)]" />
-          </div>
-        ))}
-      </div>
-      <div
-        ref={ref}
-        role="radiogroup"
-        aria-label={label}
-        className="absolute top-0 right-0 left-12 flex items-stretch"
-        style={{ height: plot, gap: bars.length > 40 ? 1 : 3 }}
-        onKeyDown={(e) => {
-          const to = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: bars.length - 1 }[e.key]
-          if (to === undefined) return
-          e.preventDefault()
-          move(to)
-        }}
-      >
-        {bars.map((b, i) => (
-          <button
-            key={b.id}
-            type="button"
-            role="radio"
-            data-bar={b.id}
-            aria-checked={b.id === picked}
-            aria-label={b.title}
-            title={b.title}
-            tabIndex={i === at ? 0 : -1}
-            onClick={() => onPick(b.id)}
-            className={cn("group relative flex max-w-10 min-w-0 flex-1 items-end rounded-[3px] outline-none focus-visible:ring-2 focus-visible:ring-ring", b.id === picked ? "bg-[var(--pick)]" : "hover:bg-[var(--pick)]")}
-          >
-            <span className={cn("w-full transition-opacity", b.id !== picked && "opacity-80 group-hover:opacity-100")} style={{ height: b.tone === "bad" ? "100%" : `max(3px, ${(100 * b.value) / top}%)`, background: b.tone === "bad" ? "var(--bad)" : color, borderRadius: `${radius}px ${radius}px 0 0` }} />
-          </button>
-        ))}
-      </div>
-      <div aria-hidden className="absolute right-0 bottom-0 left-12 flex text-[11px] text-muted-foreground tabular-nums" style={{ gap: bars.length > 40 ? 1 : 3 }}>
-        {bars.map((b, i) => (
-          <span key={b.id} className="relative h-4 max-w-10 min-w-0 flex-1">
-            {i % every === Math.floor(every / 2) && <span className="absolute left-1/2 -translate-x-1/2 whitespace-nowrap">{days ? new Date(b.at).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : clock(b.at, now).split(" ").at(-1)}</span>}
-          </span>
-        ))}
-      </div>
-    </div>
-  )
-}
-
-/** Hours is a week as 7 rows of 24 hours. */
-export function Hours({ cells, now, label, ok, gap = 2 }: { cells: { from: number; to: number; tone: Tone }[]; now: number; label: string; ok?: string; gap?: number }) {
-  const rows = Array.from({ length: Math.ceil(cells.length / 24) }, (_, i) => cells.slice(i * 24, i * 24 + 24))
-  return (
-    <div role="img" aria-label={label} className="flex w-full flex-col" style={{ gap }}>
-      {rows.map((r) => (
-        <div key={r[0].from} className="flex items-center gap-2">
-          <span className="w-8 shrink-0 text-[11px] text-muted-foreground">{new Date(r[0].from).toLocaleDateString("en-GB", { weekday: "short" })}</span>
-          <span className="flex h-4 min-w-0 flex-1" style={{ gap }}>
-            {r.map((c) => (
-              <span key={c.from} title={c.from > now ? undefined : `${clock(c.from, now)}: ${word[c.tone]}`} className={cn("flex-1 rounded-[2px]", c.from > now ? "border border-[var(--chart-rest)]" : c.tone === "ok" ? (ok ?? "bg-ok") : c.tone === "idle" ? "bg-[var(--chart-rest)]" : toneBg[c.tone])} />
-            ))}
-          </span>
-        </div>
-      ))}
-    </div>
-  )
-}

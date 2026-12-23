@@ -1,22 +1,11 @@
-// The plain parts the proposed features are built from, in the colours of
-// the look being looked at. The proposed pages are not restyled until a look
-// is picked; Page is the look's own.
+// The plain parts the proposed features are built from.
 
 import * as React from "react"
 import { cn } from "cn"
 
-import { useLook } from "./looks"
+import { Page } from "./night/shell"
 import { Go } from "./route"
 
-export type PageProps = {
-  title: React.ReactNode
-  /** One line under the title. */
-  lead?: React.ReactNode
-  actions?: React.ReactNode
-  /** The screen above this one. */
-  up?: { to: string; label: string }
-  children: React.ReactNode
-}
 type SectionProps = { title: React.ReactNode; note?: React.ReactNode; action?: React.ReactNode; children: React.ReactNode; className?: string }
 type RowProps = { to?: string; title: React.ReactNode; detail?: React.ReactNode; middle?: React.ReactNode; state?: React.ReactNode; actions?: React.ReactNode }
 
@@ -60,6 +49,5 @@ function Facts({ items }: { items: [label: string, value: React.ReactNode][] }) 
   )
 }
 
-export function useParts() {
-  return { Page: useLook().Page, Section, Row, Facts }
-}
+const parts = { Page, Section, Row, Facts }
+export const useParts = () => parts

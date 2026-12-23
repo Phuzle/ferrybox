@@ -1,4 +1,4 @@
-// Night's parts: soft panels on near black, one teal light, states as pills.
+// The parts: the overview's panels, and the plain lists of every other page.
 
 import * as React from "react"
 import { cn } from "cn"
@@ -99,7 +99,7 @@ export function RowLink({ to, tone, children }: { to: string; tone?: Tone; child
   )
 }
 
-export const Quiet = ({ children }: { children: React.ReactNode }) => <div className="grid flex-1 place-items-center py-6 text-[13px] text-muted-foreground">{children}</div>
+export const Quiet = ({ children }: { children: React.ReactNode }) => <div className="py-6 text-[13px] text-muted-foreground">{children}</div>
 export const Skel = ({ className }: { className?: string }) => <span aria-hidden className={cn("block animate-pulse rounded-md bg-secondary", className)} />
 
 export function Loading({ what }: { what: string }) {
@@ -116,3 +116,84 @@ export function Loading({ what }: { what: string }) {
     </div>
   )
 }
+
+// ---- the plain pages
+
+/** act is the page's one main action; more is any other. */
+export const act = "h-8 rounded-lg px-3 text-[13px]"
+export const more = cn(act, "border-border bg-transparent shadow-none hover:bg-secondary dark:border-border dark:bg-transparent dark:hover:bg-secondary")
+
+/** Word is a state in a list: a light and a word. Only trouble has a colour. */
+export function Word({ tone, children }: { tone: Tone; children: React.ReactNode }) {
+  return (
+    <span className={cn("inline-flex items-center gap-2.5 whitespace-nowrap", tone !== "ok" && toneInk[tone])}>
+      <Light tone={tone} className="size-1.75" />
+      {children}
+    </span>
+  )
+}
+
+export function Section({ title, action, children }: { title: string; action?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <section className="flex min-w-0 flex-col">
+      <div className="flex h-9 items-center justify-between gap-3">
+        <h2 className="text-[13.5px] font-medium">{title}</h2>
+        {action}
+      </div>
+      {children}
+    </section>
+  )
+}
+
+/** Facts is one thing's properties, in a short row. */
+export function Facts({ items }: { items: [label: string, value: React.ReactNode][] }) {
+  return (
+    <dl className="flex flex-wrap gap-x-10 gap-y-4 text-[13px]">
+      {items.map(([k, v]) => (
+        <div key={k} className="min-w-0">
+          <dt className="text-muted-foreground">{k}</dt>
+          <dd className="mt-0.5 tabular-nums">{v}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
+type Column = { name: string; className?: string; hidden?: boolean }
+/** List is a table without a box. A column's class is on its cells too (cell). */
+export function List({ label, head, children }: { label: string; head?: Column[]; children: React.ReactNode }) {
+  return (
+    <div className="-mx-2 overflow-x-auto quiet-scroll sm:-mx-3">
+      <table aria-label={label} className="w-full border-separate border-spacing-0 text-[13px]">
+        {head && (
+          <thead>
+            <tr>
+              {head.map((h) => (
+                <th key={h.name} scope="col" className={cn("h-8 border-b border-border px-2 text-left text-[12px] font-normal whitespace-nowrap text-muted-foreground sm:px-3", h.className)}>{h.hidden ? <span className="sr-only">{h.name}</span> : h.name}</th>
+              ))}
+            </tr>
+          </thead>
+        )}
+        <tbody className={cn(!head && "[&>tr:first-child>td]:border-t")}>{children}</tbody>
+      </table>
+    </div>
+  )
+}
+export const Line = ({ children }: { children: React.ReactNode }) => <tr className="relative transition-colors hover:bg-secondary/40">{children}</tr>
+export const Cell = ({ children, className }: { children?: React.ReactNode; className?: string }) => <td className={cn("h-11 border-b border-border px-2 whitespace-nowrap tabular-nums sm:px-3", className)}>{children}</td>
+/** quiet, and gone on small screens. */
+export const wide = { sm: "text-muted-foreground max-sm:hidden", md: "text-muted-foreground max-md:hidden", lg: "text-muted-foreground max-lg:hidden" }
+
+export function Reading({ what }: { what: string }) {
+  return (
+    <div role="status" className="flex flex-col">
+      <span className="sr-only">Reading {what}</span>
+      {[0, 1, 2, 3, 4].map((i) => (
+        <div key={i} className="flex h-11 items-center gap-10 border-b border-border"><Skel className="h-3 w-16" /><Skel className="h-3 w-40" /><Skel className="ml-auto h-3 w-24" /></div>
+      ))}
+    </div>
+  )
+}
+
+/** Nothing is a page without anything in it yet: what goes there, in one line. */
+export const Nothing = ({ children }: { children: React.ReactNode }) => <p className="-mx-2 border-t border-border px-2 pt-4 text-[13px] text-muted-foreground sm:-mx-3 sm:px-3">{children}</p>

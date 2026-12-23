@@ -1,4 +1,4 @@
-// What every look shows, read once: the daemon's own routes through
+// What the pages show, read once: the daemon's own routes through
 // today's query cache, and the questions a screen asks of them ("what needs
 // me", "what comes next"). No screen in here talks to the API by itself.
 
@@ -108,8 +108,6 @@ export function uptime(spans: Span[] | undefined, from: number, now: number): nu
   }
   return known ? (100 * up) / known : undefined
 }
-export const percent = (n: number) => (n >= 99.95 ? "100%" : `${n.toFixed(1)}%`)
-
 // ---- tunnels
 
 export const tunnelList = (w: World) => w.tunnels.data?.forwards ?? []
@@ -331,15 +329,6 @@ export function list(names: string[]): string {
 // ---- what comes next, and what just happened
 
 export type Moment = { id: string; at: number; tone: Tone; what: string; detail: string; to: string; kind: "server" | "tunnel" | "aws" | "backup" | "key" }
-
-export function upcoming(w: World): Moment[] {
-  const out: Moment[] = []
-  for (const j of backupJobs(w))
-    if (j.next && j.next > w.now) out.push({ id: `next-${jobID(j)}`, at: j.next, tone: "idle", what: `Back up ${jobID(j)}`, detail: j.host ? `from ${j.host}` : "from this Mac", to: to.backup(j.app), kind: "backup" })
-  for (const s of signIns(w))
-    if (s.ends && s.ends > w.now) out.push({ id: `ends-${s.session.name}`, at: s.ends, tone: s.tone, what: `AWS sign-in ${s.session.name} ends`, detail: plural(s.profiles.length, "profile"), to: to.signIn(s.session.name), kind: "aws" })
-  return out.sort((a, b) => a.at - b.at)
-}
 
 export function recent(w: World, hours = 24): Moment[] {
   const from = w.now - hours * 3_600_000

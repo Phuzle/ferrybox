@@ -7,12 +7,12 @@ import { timeAgo } from "@/lib/format"
 
 import { NeedAction } from "../actions"
 import { Failed } from "../bits"
-import { LineChart, RunBars, Spark, Strip, toneLine } from "../charts"
+import { LineChart, RunBars, Spark, Strip } from "../charts"
 import { useOpen } from "../dialogs"
 import { answerText, answerTime, backupStats, DAY, fleet, hostFigures, jobBars, median, openTunnels, pct, signed, sizeText, timesOf, tunnelStats, worstCells } from "../metrics"
 import { Go, to, useGo } from "../route"
-import { activity, kindIcon, kindWord, serverView, stateWord } from "../views"
-import { anyLoading, backupApps, byTone, hostTone, needs, servers, unread, useWorld, type Moment, type Tone, type World } from "../world"
+import { activity, kindIcon, serverView, stateWord } from "../views"
+import { anyLoading, backupApps, byTone, hostTone, needs, servers, unread, useWorld, type World } from "../world"
 import { btn, Light, linkBtn, Loading, Panel, Pill, Quiet, RowLink, Segments, Stat, Table, Td, toneInk, Tr } from "./parts"
 import { Frame } from "./shell"
 
@@ -76,15 +76,13 @@ function Board({ w, long }: { w: World; long: Long }) {
       </div>
       <Needs w={w} />
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1.9fr)_minmax(0,1fr)]">
-        <div className="flex min-w-0 flex-col gap-4">
         <Panel title="Servers by health" className="pb-1.5" tools={<Go to={to.servers} className="rounded text-[12.5px] font-medium text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">All</Go>}><ServerRows w={w} long={long} /></Panel>
-        <Apps w={w} />
-        </div>
         <div className="flex min-w-0 flex-col gap-4">
-          <AnswerPanel w={w} long={long} height={176} />
-          <Feed w={w} most={6} className="flex-1" />
+          <AnswerPanel w={w} long={long} height={132} />
+          <Feed w={w} most={4} />
         </div>
       </div>
+      <Apps w={w} />
     </>
   )
 }
@@ -142,33 +140,26 @@ function ServerRows({ w, long }: { w: World; long: Long }) {
   )
 }
 
-export function AnswerPanel({ w, long, name, height = 200, tone = "ok", className, tools }: { tone?: Tone; w: World; long: Long; name?: string; height?: number; className?: string; tools?: React.ReactNode }) {
-  const values = timesOf(w, long, name)
-  const usual = name ? hostFigures(w, name).usual : median(values)
-  const tint = tone === "warn" ? ({ "--chart-line": toneLine.warn, "--chart-fill": toneLine.warn } as React.CSSProperties) : undefined
+function AnswerPanel({ w, long, height }: { w: World; long: Long; height: number }) {
+  const values = timesOf(w, long)
   return (
-    <Panel title="Answer time" className={className} note={<span className="text-[12px] text-muted-foreground tabular-nums">usually {answerText(usual)}</span>} tools={tools}>
-      <div style={tint}>
-      <LineChart grid="rows" height={height} points={long === "day" ? 144 : 168} values={values} from={w.now - lasts[long]} to={w.now} format={answerText} label={`Answer time of ${name ?? "all servers"}`} className="-ml-2 w-[calc(100%+0.5rem)]" />
-      </div>
+    <Panel title="Answer time" note={<span className="text-[12px] text-muted-foreground tabular-nums">usually {answerText(median(values))}</span>}>
+      <LineChart grid="rows" height={height} points={long === "day" ? 144 : 168} values={values} from={w.now - lasts[long]} to={w.now} format={answerText} label="Answer time of all servers" className="-ml-2 w-[calc(100%+0.5rem)]" />
     </Panel>
   )
 }
 
-export function Feed({ w, title = "Activity", most = 5, hours = 24, only, className }: { w: World; title?: string; most?: number; hours?: number; only?: (m: Moment) => boolean; className?: string }) {
-  const list = activity(w, hours, 60).filter(only ?? (() => true)).slice(0, most)
+function Feed({ w, most }: { w: World; most: number }) {
+  const list = activity(w, 24, most)
   return (
-    <Panel title={title} className={className}>
+    <Panel title="Activity" className="flex-1">
       {list.length === 0 ? <Quiet>Quiet</Quiet> : (
-        <ol className="flex flex-col gap-2">
+        <ol className="-my-1 flex flex-1 flex-col justify-between">
           {list.map((m) => (
-            <li key={m.id} className="rounded-[10px] border border-border bg-background/60 px-3 py-2">
-              <div className="flex items-center gap-2 text-[13px]">
-                <Light tone={m.tone} className="size-1.5" />
-                <Go to={m.to} className="min-w-0 truncate font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">{m.what}</Go>
-                <span className="ml-auto shrink-0 text-[12px] text-muted-foreground tabular-nums">{timeAgo(new Date(m.at).toISOString(), w.now)}</span>
-              </div>
-              <div className="pl-3.5 text-[12px] text-muted-foreground">{kindWord[m.kind]}{m.detail && `, ${m.detail}`}{m.times > 1 && `, ${m.times} times`}</div>
+            <li key={m.id} className="flex items-center gap-2.5 py-1 text-[13px]">
+              <Light tone={m.tone} className="size-1.5" />
+              <Go to={m.to} className="min-w-0 truncate outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">{m.what}</Go>
+              <span className="ml-auto shrink-0 text-[12px] text-muted-foreground tabular-nums">{timeAgo(new Date(m.at).toISOString(), w.now)}</span>
             </li>
           ))}
         </ol>
@@ -177,12 +168,12 @@ export function Feed({ w, title = "Activity", most = 5, hours = 24, only, classN
   )
 }
 
-export function Apps({ w }: { w: World }) {
+function Apps({ w }: { w: World }) {
   const apps = backupApps(w)
   if (!apps.length) return null
   return (
-    <Panel title="Backups" className="flex-1" tools={<Go to={to.backups} className="rounded text-[12.5px] font-medium text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">All</Go>}>
-      <ul className="grid gap-3 sm:grid-cols-2">
+    <Panel title="Backups" tools={<Go to={to.backups} className="rounded text-[12.5px] font-medium text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">All</Go>}>
+      <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {apps.slice(0, 4).map((a) => (
           <li key={a.name} className="relative flex flex-col rounded-[10px] border border-border bg-background/60 p-3 transition-colors hover:border-input">
             <div className="flex items-center gap-2"><Go to={to.backup(a.name)} className="truncate text-[13.5px] font-medium outline-none after:absolute after:inset-0 after:rounded-[10px] focus-visible:after:ring-2 focus-visible:after:ring-ring">{a.name}</Go><Pill tone={a.tone} className="ml-auto">{a.words}</Pill></div>
@@ -197,7 +188,7 @@ export function Apps({ w }: { w: World }) {
   )
 }
 
-export function Start() {
+function Start() {
   const open = useOpen()
   const go = useGo()
   const steps = [

@@ -1,7 +1,7 @@
 // What the mockup draws over time and the daemon does not keep yet: today it
 // knows how a host is now, not how it was yesterday. The mock serves it at
 // GET /v1/mockup/history. T-95 needs a real route for it (see the
-// "/about" page).
+// T-93 notes).
 
 export type SpanState = "up" | "slow" | "down" | "unknown"
 

@@ -219,7 +219,7 @@ function SortHead({
 
 const bitsFor: Partial<Record<KeyType, number[]>> = { rsa: [3072, 4096], ecdsa: [256, 384, 521] }
 
-function GenerateDialog({
+export function GenerateDialog({
   open,
   onOpenChange,
   onDone,
@@ -399,7 +399,7 @@ async function readDrop(files: File[]): Promise<Dropped> {
   return { data: await pubs[0].text(), filename: pubs[0].name }
 }
 
-function ImportDialog({
+export function ImportDialog({
   open,
   onOpenChange,
   onDone,

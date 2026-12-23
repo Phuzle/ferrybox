@@ -1,5 +1,5 @@
-// The search box (Cmd-K), the same in every look: every server,
-// tunnel, sign-in, backup and key by name, the screens, and the actions.
+// The search box (Cmd-K): every host, tunnel, sign-in, backup and key by
+// name, the pages, and the actions.
 
 import * as React from "react"
 import { cn } from "cn"
@@ -7,6 +7,8 @@ import { ArchiveIcon, CableIcon, CloudIcon, FlaskConicalIcon, KeyRoundIcon, Plus
 
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { rankCommands, type CommandItem } from "@/lib/commands"
+import { forwardHref } from "@/lib/links"
+import { allPages, pageFor } from "@/lib/nav"
 
 import { State } from "./bits"
 import { useOpen } from "./dialogs"
@@ -38,17 +40,18 @@ function Results({ onClose }: { onClose: () => void }) {
 
   const item = (group: string, icon: LucideIcon, label: string, run: () => void, more: Partial<Found> = {}): Found => ({ id: `${group}:${label}`, group, icon, label, run, ...more })
   const items: Found[] = [
-    ...servers(w).map((h) => item("Servers", ServerIcon, h.name, () => go(to.server(h.name)), { tone: hostTone(h), words: hostWords(h, w), keywords: [h.hostname, h.user, h.group ?? ""] })),
-    ...signIns(w).map((s) => item("AWS", CloudIcon, s.session.name, () => go(to.aws), { tone: s.tone, words: s.words, keywords: ["sign in", ...s.profiles.map((p) => p.profile)] })),
+    ...servers(w).map((h) => item("Hosts", ServerIcon, h.name, () => go(to.server(h.name)), { tone: hostTone(h), words: hostWords(h, w), keywords: [h.hostname, h.user, h.group ?? ""] })),
+    ...signIns(w).map((s) => item("AWS", CloudIcon, s.session.name, () => go(to.signIn(s.session.name)), { tone: s.tone, words: s.words, keywords: ["sign in", ...s.profiles.map((p) => p.profile)] })),
     ...backupApps(w).map((a) => item("Backups", ArchiveIcon, a.name, () => go(to.backup(a.name)), { tone: a.tone, words: a.words, keywords: ["backup", "restore"] })),
-    ...tunnelList(w).map((f) => item("Tunnels", CableIcon, `${f.bindPort} to ${tunnelTarget(f).name}`, () => go(to.tunnels), { id: `tunnel:${f.id}`, tone: tunnelTone(f), words: tunnelWords(f, w.now), keywords: ["port"] })),
-    ...(w.keys.data?.keys ?? []).map((k) => item("Keys", KeyRoundIcon, k.name, () => go(to.keys))),
+    ...tunnelList(w).map((f) => item("Tunnels", CableIcon, `${f.bindPort} to ${tunnelTarget(f).name}`, () => go(forwardHref(f)), { id: `tunnel:${f.id}`, tone: tunnelTone(f), words: tunnelWords(f, w.now), keywords: ["port"] })),
+    ...(w.keys.data?.keys ?? []).map((k) => item("Keys", KeyRoundIcon, k.name, () => go(to.key(k.id)))),
     item("Do", PlusIcon, "New tunnel", () => dialog({ kind: "tunnel" }), { keywords: ["forward", "port"] }),
-    item("Do", PlusIcon, "Add a server", () => dialog({ kind: "server" }), { keywords: ["host", "ssh"] }),
+    item("Do", PlusIcon, "Add a host", () => dialog({ kind: "server" }), { keywords: ["server", "ssh"] }),
     ...signIns(w).map((s) => item("Do", CloudIcon, `Sign in to AWS ${s.session.name}`, () => dialog({ kind: "sign-in", session: s.session.name }), { keywords: ["sso", "login"] })),
+    ...allPages.map((p) => item("Pages", p.icon, p.parent ? `${pageFor(p.parent)?.title}: ${p.title}` : p.title, () => go(p.path), { id: `page:${p.path}`, keywords: p.keywords })),
     ...proposed.map((p) => item("Proposed", FlaskConicalIcon, p.title, () => go(to.proposed(p.id)), { id: `proposed:${p.id}` })),
   ]
-  const groups = rankCommands(items, query, { limit: 30, emptyLimit: 40 }) as { group: string; items: Found[] }[]
+  const groups = rankCommands(items, query, { limit: 30, emptyLimit: 60 }) as { group: string; items: Found[] }[]
   const flat = groups.flatMap((g) => g.items)
   const at = Math.min(active, Math.max(0, flat.length - 1))
   React.useEffect(() => {
@@ -69,8 +72,8 @@ function Results({ onClose }: { onClose: () => void }) {
           aria-expanded
           aria-controls="finder-list"
           aria-activedescendant={flat[at] ? `finder-${at}` : undefined}
-          aria-label="Search servers, tunnels, sign-ins, backups and keys"
-          placeholder="A server, a port, an app, or something to do"
+          aria-label="Search hosts, tunnels, sign-ins, backups and keys"
+          placeholder="Search"
           className="h-12 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground"
           value={query}
           onChange={(e) => {

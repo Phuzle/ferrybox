@@ -1,14 +1,11 @@
-// The strip above the mockup: which look, light or dark, which example data.
-// It is plain on purpose, in the system's own font, so that nobody takes it
-// for a part of a look. All of it is in the address.
+// The strip above the mockup: the new design or today's, light or dark, which
+// example data. It is plain on purpose, in the system's own font, so that
+// nobody takes it for a part of the design. All of it is in the address.
 
 import { cn } from "cn"
 
 import { useTheme } from "@/components/theme-provider"
-import { navigate, plainClick } from "@/lib/router"
-
-import { lookNames, looks } from "./looks"
-import { aboutPath, address, lookIDs, to, useRoute } from "./route"
+import { Go, to, useRoute } from "./route"
 
 export const datas = [
   { id: "mockup-busy", name: "Busy" },
@@ -30,31 +27,18 @@ const option = "max-sm:px-1 flex h-6 cursor-pointer items-center rounded-[3px] p
 const off = "text-white hover:bg-white/15"
 
 export function Switcher() {
-  const { look, path, search, params } = useRoute()
+  const { path, params } = useRoute()
   const { theme, setTheme } = useTheme()
   const dark = theme === "dark"
   const fixture = params.get("fixture") ?? datas[0].id
-  const link = (href: string, current: boolean, label: string) => (
-    <a
-      key={label}
-      href={href}
-      aria-current={current ? "page" : undefined}
-      onClick={(e) => {
-        if (!plainClick(e)) return
-        e.preventDefault()
-        navigate(href)
-      }}
-      className={cn(option, current ? "bg-white text-black" : off)}
-    >
-      {label}
-    </a>
-  )
+  const ideas = path.startsWith(to.proposals)
+  // The same page of today's dashboard; these two have none.
+  const todays = path === "/" || path === "/about" || ideas ? "/today" : path
   return (
     <div role="region" aria-label="Mockup: what to look at" className="sticky top-0 z-40 flex h-8 items-center gap-0.5 overflow-x-auto bg-[#4b4b52] px-1.5 max-sm:gap-0 max-sm:px-1 text-[12px] text-white [font-family:system-ui] [scrollbar-width:none]">
-      {link(aboutPath + search, !look, "Mockup")}
-      <span aria-hidden className="mx-1 h-4 w-px bg-white/30 max-sm:hidden" />
-      {lookIDs.filter((d) => looks[d]).map((d) => link(address(d, look ? path : to.home, search), look === d, lookNames[d]))}
-      <a href={`/today?fixture=${fixture}`} className={cn(option, off)}>Today's</a>
+      <Go to={ideas ? to.home : path} aria-current={ideas ? undefined : "page"} className={cn(option, ideas ? off : "bg-white text-black")}>Night</Go>
+      <a href={`${todays}?fixture=${fixture}`} className={cn(option, off)}>Today's</a>
+      <Go to={to.proposals} aria-current={ideas ? "page" : undefined} className={cn(option, ideas ? "bg-white text-black" : off)}>Proposed</Go>
       <span className="min-w-2 flex-1" />
       <select aria-label="Example data" value={fixture} onChange={(e) => openWith({ fixture: e.target.value })} className="h-6 max-w-13 cursor-pointer rounded-[3px] border border-white/40 bg-[#4b4b52] px-1 outline-none focus-visible:outline-2 focus-visible:outline-white sm:max-w-none">
         {datas.map((d) => (
