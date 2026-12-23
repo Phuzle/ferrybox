@@ -4,6 +4,7 @@
 // keys-api.ts, aws-databases.ts), so a change there that the fixtures no
 // longer match fails `bun run typecheck`.
 
+import type { Rotation } from "../../src/lib/key-rotation"
 import type { ActivityItem } from "../../src/lib/activity"
 import type { AWSHistoryEntry } from "../../src/lib/aws-history"
 import type {
@@ -51,6 +52,8 @@ export type Fixture = {
   secretStore: SecretStore
   jobs: KeyJob[]
   prompts: Prompt[]
+  // Key rotations, newest first (GET /v1/key-rotations; T-90). Absent: none.
+  rotations?: Rotation[]
   notifications: Notification[]
   prefs: NotifyPref[]
   aws: {

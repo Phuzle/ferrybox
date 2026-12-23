@@ -81,6 +81,7 @@ import { noPluginMessage } from "./fixtures/tunnel-log"
 import { noSync } from "./fixtures/sync-data"
 import { iso, type Fixture, type MockHistory, type MockKube } from "./fixtures/types"
 import { pullCLI, type PullChange } from "./pulls"
+import { answeredRotation, cancelRotation, rotating, rotationActivity, rotationRoutes } from "./rotation"
 import { syncAct, syncActivity, syncRoutes } from "./sync"
 import type { KubeconfigConfirm, KubeconfigResult, KubeContext, KubeContexts } from "../src/lib/aws-clusters"
 
@@ -352,7 +353,7 @@ function activityItems(s: State): ActivityItem[] {
       actions: state === "up" || state === "running" || f.state === "waiting-for-you" ? ["stop"] : ["retry", "stop"],
     })
   }
-  out.push(...(s.activity ?? []), ...syncActivity(syncOf(s)))
+  out.push(...(s.activity ?? []), ...syncActivity(syncOf(s)), ...rotationActivity(s))
   return out
 }
 
@@ -431,6 +432,8 @@ function activityAct(s: State, id: string, action: ActivityAction): Response {
         if (f.enabled && f.state === "starting") Object.assign(f, { state: "connected", since: iso(Date.now()), retries: 0 })
       }, 1500)
     }
+  } else if (it.kind === "key-rotation") {
+    cancelRotation(s, it.ref)
   } else if (it.kind.startsWith("sync-")) {
     syncAct(syncOf(s), it.id, it.ref, action, (kind) => syncChange(s, kind))
     syncChange(s, "sync.tasks")
@@ -1609,6 +1612,7 @@ const routes: Route[] = [
     handle: (c) => {
       const k = findKey(c.s, c.p.ref)
       if (!k) return fail(404, `no such ferrybox key: ${c.p.ref}`)
+      if (rotating(c.s, k.id)) return fail(409, "that key is being rotated: finish or cancel the rotation first")
       const asked = confirmed(c, `key:${k.id}`, (confirm, expires) =>
         json(409, {
           error: `this removes the key ${k.name} (used on ${k.hosts?.length ?? 0} hosts). Send the request again with ?confirm=<token>.`,
@@ -1692,6 +1696,7 @@ const routes: Route[] = [
       if (held.prompt.kind !== "password") return fail(403, "answer this question with `fbx prompts answer` in a terminal")
       if (!answer) return fail(400, "bad request: answer is empty")
       held.prompt.state = "answered"
+      answeredRotation(c.s, held.prompt)
       const job = c.s.jobs.find((j) => j.host === held.prompt.host && `key ${j.action} ${j.key}` === held.prompt.job)
       if (job) {
         job.state = "running"
@@ -2276,6 +2281,14 @@ const routes: Route[] = [
     },
   },
 ]
+
+// Key rotations (dev/rotation.ts).
+for (const r of rotationRoutes)
+  routes.push({
+    method: r.method,
+    pattern: r.pattern,
+    handle: (c) => r.handle({ ...c, confirm: (target, ask) => confirmed(c, target, ask) }),
+  })
 
 // The Sync routes (dev/sync.ts), on the scenario's backups.
 for (const r of syncRoutes)

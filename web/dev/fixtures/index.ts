@@ -14,6 +14,7 @@ import forwards from "./forwards"
 import nokubectl from "./nokubectl"
 import noplugin from "./noplugin"
 import pulls from "./pulls"
+import rotation from "./rotation"
 import slow from "./slow"
 import ssodelete from "./ssodelete"
 import sync from "./sync"
@@ -41,4 +42,5 @@ export const fixtures: Record<string, FixtureFn> = {
   nokubectl,
   sync,
   pulls,
+  rotation,
 }

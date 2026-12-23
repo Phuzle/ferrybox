@@ -234,6 +234,10 @@ func (c *rotateClient) print(rot rotate.Rotation) {
 	left := rot.Left()
 	fmt.Fprintf(c.out, "%s to %s: %s, %d of %d servers done\n", rot.OldName, rot.NewName, rot.State, len(rot.Servers)-left, len(rot.Servers))
 	for _, s := range rot.Servers {
+		if s.Edited {
+			fmt.Fprintf(c.out, "  %s: ready to finish, your ssh config no longer names the old key\n", serverName(s))
+			continue
+		}
 		fmt.Fprintf(c.out, "  %s: %s\n", serverName(s), s.State)
 		for _, t := range []string{s.Detail, s.Warning} {
 			if t != "" {

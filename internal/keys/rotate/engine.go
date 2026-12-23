@@ -427,6 +427,10 @@ func (r *run) usingOld(sv *Server) (own, users []HostRef, err error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	return usingOld(r.ctx, f, hosts, sv)
+}
+
+func usingOld(ctx context.Context, f *finder, hosts []sshm.Host, sv *Server) (own, users []HostRef, err error) {
 	var dests []string
 	refs := map[string]HostRef{}
 	for _, h := range hosts {
@@ -440,7 +444,7 @@ func (r *run) usingOld(sv *Server) (own, users []HostRef, err error) {
 			dests = append(dests, h.Name)
 		}
 	}
-	all := f.resolveAll(r.ctx, dests)
+	all := f.resolveAll(ctx, dests)
 	for _, d := range dests {
 		x := all[d]
 		if x == nil {

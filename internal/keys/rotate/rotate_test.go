@@ -235,7 +235,34 @@ func TestWaitsForTheUsersConfig(t *testing.T) {
 	if !e.keyWorks(e.old, srv) {
 		t.Error("the old key is out before the edit")
 	}
+	edited := func() bool {
+		t.Helper()
+		var got Rotation
+		for range 50 { // a slow check is in a later answer
+			var err error
+			if got, err = e.s.Get(rot.ID); err != nil {
+				t.Fatal(err)
+			}
+			if got.Servers[0].Edited {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if !got.Servers[0].CanUndo {
+			t.Error("can_undo is not set")
+		}
+		return got.Servers[0].Edited
+	}
+	if edited() {
+		t.Error("ready to finish before the edit")
+	}
 	e.config(mine(newFile))
+	if !edited() {
+		t.Error("not ready to finish after the edit")
+	}
+	if !e.keyWorks(e.old, srv) {
+		t.Error("the edit alone took the old key out")
+	}
 	rot = e.resume(rot.ID)
 	e.want(rot, Finished, rot.Servers[0].Dest+"=done")
 	rotated(t, e, srv, rot, "mine")

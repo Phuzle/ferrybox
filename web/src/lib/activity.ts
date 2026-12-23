@@ -13,6 +13,7 @@ import {
   CloudIcon,
   ContainerIcon,
   FolderUpIcon,
+  KeyRoundIcon,
   LogInIcon,
   PlugZapIcon,
   ShieldCheckIcon,
@@ -31,7 +32,7 @@ export type ActivityState = "running" | "waiting" | "retrying" | "up" | "failed"
 
 export type ActivityAction = "cancel" | "stop" | "retry" | "dismiss"
 
-export type ActivityKind = "sso-login" | "forward" | "host-check" | "aws-check" | "drop" | "upgrade" | "sync-restore" | "sync-verify" | "sync-pull"
+export type ActivityKind = "sso-login" | "forward" | "host-check" | "aws-check" | "drop" | "upgrade" | "sync-restore" | "sync-verify" | "sync-pull" | "key-rotation"
 
 // An activity.Item.
 export type ActivityItem = {
@@ -179,6 +180,8 @@ export function kindInfo(kind: string): { label: string; icon: LucideIcon } {
       return { label: "AWS profile check", icon: CloudIcon }
     case "drop":
       return { label: "File drop", icon: FolderUpIcon }
+    case "key-rotation":
+      return { label: "Key rotation", icon: KeyRoundIcon }
     case "upgrade":
       return { label: "ferrybox upgrade", icon: CircleArrowUpIcon }
     case "sync-restore":
@@ -234,6 +237,9 @@ export function activityInvalidations(item: Pick<ActivityItem, "kind">): KeyMatc
       break
     case "upgrade":
       keys.push("/v1/status", "/v1/update")
+      break
+    case "key-rotation":
+      keys.push("/v1/key-rotations", "/v1/keys", "/v1/hosts")
       break
     case "sync-restore":
     case "sync-verify":
