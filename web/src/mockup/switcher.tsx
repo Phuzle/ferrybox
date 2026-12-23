@@ -26,7 +26,7 @@ function openWith(params: Record<string, string>) {
   window.location.assign(`${window.location.pathname}?${q}`)
 }
 
-const option = "flex h-6 cursor-pointer items-center rounded-[3px] px-1.5 whitespace-nowrap outline-none focus-visible:outline-2 focus-visible:outline-white sm:px-2"
+const option = "max-sm:px-1 flex h-6 cursor-pointer items-center rounded-[3px] px-1.5 whitespace-nowrap outline-none focus-visible:outline-2 focus-visible:outline-white sm:px-2"
 const off = "text-white hover:bg-white/15"
 
 export function Switcher() {
@@ -50,13 +50,13 @@ export function Switcher() {
     </a>
   )
   return (
-    <div role="region" aria-label="Mockup: what to look at" className="sticky top-0 z-40 flex h-8 items-center gap-0.5 overflow-x-auto bg-[#4b4b52] px-1.5 text-[12px] text-white [font-family:system-ui] [scrollbar-width:none]">
+    <div role="region" aria-label="Mockup: what to look at" className="sticky top-0 z-40 flex h-8 items-center gap-0.5 overflow-x-auto bg-[#4b4b52] px-1.5 max-sm:gap-0 max-sm:px-1 text-[12px] text-white [font-family:system-ui] [scrollbar-width:none]">
       {link(aboutPath + search, !look, "Mockup")}
-      <span aria-hidden className="mx-1 h-4 w-px bg-white/30" />
+      <span aria-hidden className="mx-1 h-4 w-px bg-white/30 max-sm:hidden" />
       {lookIDs.filter((d) => looks[d]).map((d) => link(address(d, look ? path : to.home, search), look === d, lookNames[d]))}
       <a href={`/today?fixture=${fixture}`} className={cn(option, off)}>Today's</a>
       <span className="min-w-2 flex-1" />
-      <select aria-label="Example data" value={fixture} onChange={(e) => openWith({ fixture: e.target.value })} className="h-6 max-w-17 cursor-pointer rounded-[3px] border border-white/40 bg-[#4b4b52] px-1 outline-none focus-visible:outline-2 focus-visible:outline-white sm:max-w-none">
+      <select aria-label="Example data" value={fixture} onChange={(e) => openWith({ fixture: e.target.value })} className="h-6 max-w-13 cursor-pointer rounded-[3px] border border-white/40 bg-[#4b4b52] px-1 outline-none focus-visible:outline-2 focus-visible:outline-white sm:max-w-none">
         {datas.map((d) => (
           <option key={d.id} value={d.id}>{d.name}</option>
         ))}

@@ -181,7 +181,9 @@ function load(name: string): State {
 
 function state(name: string): State {
   let s = states.get(name)
-  if (!s) {
+  // The mockup stays open for days (T-93): its times start again every 15
+  // minutes, so that "39 min left" does not become "ended yesterday".
+  if (!s || (name.startsWith("mockup-") && Date.now() - s.startedAt > 15 * 60_000)) {
     s = load(name)
     states.set(name, s)
   }
