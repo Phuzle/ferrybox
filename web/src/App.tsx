@@ -89,6 +89,8 @@ import { AWSSSOPage } from "@/pages/aws-sso"
 import { AWSHistoryPage } from "@/pages/aws-history"
 import { AWSSSOSessionPage } from "@/pages/aws-sso-session"
 import { AWSProfilePage } from "@/pages/aws-profile"
+import { SyncStoragePage } from "@/pages/sync-storage"
+import { TimelinePage } from "@/pages/timeline"
 import { SyncRestorePage } from "@/pages/sync-restore"
 import { SyncAppPage } from "@/pages/sync-app"
 import { SyncAppsPage } from "@/pages/sync-apps"
@@ -421,6 +423,10 @@ function Dashboard({
             <SyncSnapshotsPage />
           ) : page.path === "/sync/tasks" ? (
             <SyncTasksPage />
+          ) : page.path === "/sync/storage" ? (
+            <SyncStoragePage />
+          ) : page.path === "/timeline" ? (
+            <TimelinePage />
           ) : page.path === "/sync/integrity" ? (
             <SyncIntegrityPage />
           ) : page.path === "/activity" ? (

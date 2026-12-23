@@ -428,7 +428,7 @@ function Latest({ now }: { now: number }) {
     ? line.data.events.map((e) => ({ id: e.id, tone: eventTone[e.result] ?? "idle", what: `${e.object}: ${lower(e.text)}${e.count > 1 ? `, ${e.count} times` : ""}`, at: e.at, href: linkPage(e.link) }))
     : (notes?.notifications ?? []).filter((n) => !n.dismissed).slice(0, 5).map((n) => ({ id: n.id, tone: severityTone[n.severity] ?? "idle", what: notificationTitle(n), at: n.updatedAt, href: notificationPage(n) }))
   return (
-    <Panel title="Latest" className="flex-1">
+    <Panel title="Latest" className="flex-1" tools={!!line.data?.events.length && <Link href="/timeline" className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">Timeline</Link>}>
       {!rows.length ? (
         <Quiet>{line.loading ? "Reading" : "Nothing yet"}</Quiet>
       ) : (

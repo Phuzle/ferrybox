@@ -96,10 +96,10 @@ function growth(points: { at: number; bytes: number }[]): number | null {
   return last.reduce((a, p, i) => a + (x[i] - mx) * (p.bytes - my), 0) / x.reduce((a, v) => a + (v - mx) ** 2, 0)
 }
 
-export function storageHistory(m: MockPast | undefined, days: number, now: number, bytesNow = 0): StorageHistory {
+export function storageHistory(m: MockPast | undefined, days: number, now: number, stored: { app: string; bytes: number }[] = []): StorageHistory {
   const s = m?.storage
   const none: Forecast = { state: "unknown", perDay: null, days: null, at: null }
-  if (!s) return { since: null, now: { bytes: bytesNow, freeBytes: 308e9, diskBytes: 494e9, floorBytes: 5 * 1024 ** 3 }, points: [], apps: [], forecast: none }
+  if (!s) return { since: null, now: { bytes: stored.reduce((n, a) => n + a.bytes, 0), freeBytes: 308e9, diskBytes: 494e9, floorBytes: 5 * 1024 ** 3 }, points: [], apps: stored.map((a) => ({ ...a, perDay: null, change30: null, points: [] })), forecast: none }
   const last = (p: { bytes: number }[]) => p[p.length - 1]?.bytes ?? 0
   const apps = s.apps
     .map((a): AppStorage => {

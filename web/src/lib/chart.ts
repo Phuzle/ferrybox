@@ -55,7 +55,7 @@ export function steps(from: number, to: number, whole?: boolean): number[] {
 const HOUR = 3_600_000
 export function timeTicks(from: number, to: number, n: number): { at: number; label: string }[] {
   const long = to - from
-  const step = ([2, 3, 4, 6, 12, 24, 48, 168].find((h) => long / (h * HOUR) <= n) ?? 168) * HOUR
+  const step = ([2, 3, 4, 6, 12, 24, 48, 168, 336, 672, 1344].find((h) => long / (h * HOUR) <= n) ?? 2688) * HOUR
   const out: { at: number; label: string }[] = []
   const d = new Date(from)
   d.setHours(0, 0, 0, 0)

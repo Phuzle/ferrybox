@@ -1,5 +1,5 @@
 import * as React from "react"
-import { CheckIcon, CopyIcon, EllipsisIcon, PencilIcon, PlugZapIcon, TerminalIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
+import { CheckIcon, CopyIcon, EllipsisIcon, PencilIcon, PlugZapIcon, ScrollTextIcon, TerminalIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { AnswerChart } from "@/components/answer-chart"
@@ -24,6 +24,7 @@ import { address, findHost, hostPath, hostsApi, hostsKeys, loginLabel, sshComman
 import { keyOf, keyPath, keysKeys } from "@/lib/keys"
 import type { KeyList } from "@/lib/keys-api"
 import { backupJobs, shownHealth } from "@/lib/overview"
+import { withSearch } from "@/lib/paths"
 import { pullJobPath, pullKeys, type PullApp, type Schedule, until } from "@/lib/pulls"
 import { Link, navigate, rowLink } from "@/lib/router"
 import { useQuery } from "@/lib/use-query"
@@ -159,6 +160,12 @@ export function HostPage({ name }: { name: string }) {
                 <DropdownMenuItem onSelect={() => void copyText(openCommand, openCommand)}>
                   <TerminalIcon />
                   Copy {openCommand}
+                </DropdownMenuItem>
+                <DropdownMenuItem asChild>
+                  <Link href={withSearch("/timeline", { object: h.name })}>
+                    <ScrollTextIcon />
+                    What happened
+                  </Link>
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem disabled={!ours} onSelect={() => setEditing((e) => ({ open: true, n: e.n + 1 }))}>

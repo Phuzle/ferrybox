@@ -3,7 +3,7 @@ import { expect, test } from "bun:test"
 import { busy, many } from "../dev/fixtures/busy"
 import { hostsHistory, storageHistory, timeline, tunnelsHistory } from "../dev/history"
 import { appOut } from "../dev/sync"
-import { allAnswerTimes, answerText, hostCells, percent, spanWords, uptime, worstCells, type HostBucket } from "../src/lib/history"
+import { allAnswerTimes, answerText, eventWhen, forecastText, hostCells, percent, signedBytes, spanWords, storageDays, timelineDays, uptime, worstCells, type HostBucket, type TimelineEvent } from "../src/lib/history"
 import { changeInvalidations } from "../src/lib/query-events"
 
 const now = new Date(2026, 11, 23, 12).getTime()
@@ -67,4 +67,29 @@ test("the timeline goes on where the last page ended", () => {
 test("a change of the history asks for it again", () => {
   expect(changeInvalidations({ kind: "history.hosts" })).toEqual(["/v1/history/hosts"])
   expect(changeInvalidations({ kind: "timeline" })).toEqual(["/v1/timeline"])
+})
+
+test("the timeline is by day, and a repeat says from when to when", () => {
+  const at = (d: number, h: number) => new Date(2026, 11, d, h).toISOString()
+  const e = (d: number, h: number, more: Partial<TimelineEvent> = {}): TimelineEvent => ({ id: d * 100 + h, at: at(d, h), first: at(d, h), count: 1, kind: "host", object: "web-prod", result: "ok", text: "Host is back up", ...more })
+  expect(timelineDays([e(23, 9), e(23, 1), e(22, 23), e(20, 8)], now).map((d) => [d.label, d.events.length])).toEqual([["Today", 2], ["Yesterday", 1], ["Sunday, December 20", 1]])
+  expect(eventWhen(e(23, 9))).toBe("09:00")
+  expect(eventWhen(e(23, 9, { count: 3, first: at(23, 7) }))).toBe("07:00 to 09:00")
+  expect(eventWhen(e(23, 1, { count: 3, first: at(22, 23) }))).toBe("Dec 22, 23:00 to 01:00")
+})
+
+test("a day without a size is a gap", () => {
+  const p = (d: number, bytes: number) => ({ at: new Date(2026, 11, d, 8).toISOString(), bytes })
+  expect(storageDays([p(1, 5), p(2, 6), p(5, 9)]).values).toEqual([5, 6, null, null, 9])
+  expect(storageDays([]).values).toEqual([])
+})
+
+test("when the disk is full, in words", () => {
+  const f = { state: "full" as const, perDay: 1e9, at: "2027-04-21T12:00:00Z" }
+  expect(forecastText({ ...f, days: 119.6 })).toEqual({ tone: "ok", words: "Full in 3 months", date: "April 21, 2027" })
+  expect(forecastText({ ...f, days: 30 }).tone).toBe("warn")
+  expect(forecastText({ ...f, days: 0.4 }).words).toBe("Full in less than a day")
+  expect(forecastText({ ...f, days: 3650 }).words).toBe("Room for more than 10 years")
+  expect(forecastText({ state: "unknown", perDay: null, days: null, at: null })).toEqual({ tone: "idle", words: "Not enough data yet to say when the disk is full" })
+  expect([signedBytes(2e6), signedBytes(-3e9), signedBytes(0)]).toEqual(["+2 MB", "-3 GB", "No change"])
 })

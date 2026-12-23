@@ -8,12 +8,14 @@ import {
   CloudIcon,
   ContainerIcon,
   DatabaseIcon,
+  HardDriveIcon,
   HeartPulseIcon,
   HistoryIcon,
   KeyRoundIcon,
   LayoutDashboardIcon,
   LifeBuoyIcon,
   ListChecksIcon,
+  ScrollTextIcon,
   ServerIcon,
   Settings2Icon,
   ShieldCheckIcon,
@@ -75,6 +77,15 @@ export const homePage: Page = {
   title: "Home",
   path: "/",
   icon: LayoutDashboardIcon,
+}
+
+// timelinePage is everything that happened, under Home in the side panel.
+export const timelinePage: Page = {
+  title: "Timeline",
+  path: "/timeline",
+  icon: ScrollTextIcon,
+  cli: "ferrybox timeline",
+  keywords: ["history", "events", "what happened", "audit"],
 }
 
 // The dashboard's areas (plan 12a).
@@ -163,6 +174,13 @@ export const sections: { label: string; pages: Page[] }[] = [
         icon: HeartPulseIcon,
         section: "Sync",
         keywords: ["scrub", "verify", "damaged", "backups"],
+      },
+      {
+        title: "Storage",
+        path: "/sync/storage",
+        icon: HardDriveIcon,
+        section: "Sync",
+        keywords: ["disk", "size", "space", "full", "growth", "backups"],
       },
     ],
   },
@@ -279,6 +297,7 @@ export const awsHistoryPage: Page = {
 
 export const allPages: Page[] = [
   homePage,
+  timelinePage,
   ...sections.flatMap((s) => s.pages),
   settingsPage,
   activityPage,

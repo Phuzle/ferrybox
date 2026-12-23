@@ -83,7 +83,7 @@ import { noSync } from "./fixtures/sync-data"
 import { iso, type Fixture, type MockHistory, type MockKube } from "./fixtures/types"
 import { pullCLI, type PullChange } from "./pulls"
 import { answeredRotation, cancelRotation, rotating, rotationActivity, rotationRoutes } from "./rotation"
-import { syncAct, syncActivity, syncRoutes } from "./sync"
+import { appOut, syncAct, syncActivity, syncRoutes } from "./sync"
 import type { KubeconfigConfirm, KubeconfigResult, KubeContext, KubeContexts } from "../src/lib/aws-clusters"
 
 const port = Number(Bun.env.MOCK_PORT ?? 7499)
@@ -1149,7 +1149,7 @@ const pastRoutes: Route[] = [
       return isRange(range) ? json(200, tunnelsHistory(c.s.past, range, Date.now())) : badRange()
     },
   },
-  { method: "GET", pattern: "/v1/history/storage", handle: (c) => json(200, storageHistory(c.s.past, Number(c.url.searchParams.get("days") ?? 90), Date.now())) },
+  { method: "GET", pattern: "/v1/history/storage", handle: (c) => json(200, storageHistory(c.s.past, Number(c.url.searchParams.get("days") ?? 90), Date.now(), syncOf(c.s).apps.map((a) => ({ app: a.name, bytes: appOut(syncOf(c.s), a.name).storedBytes })))) },
 ]
 
 const historyRoutes: Route[] = [

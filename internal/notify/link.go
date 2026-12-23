@@ -32,6 +32,7 @@ var pages = map[string]bool{
 	"/activity": true, "/about": true, "/aws/history": true, "/tunnels": true,
 	"/aws/clusters": true, "/aws/contexts": true,
 	"/sync/apps": true, "/sync/connections": true, "/sync/runs": true, "/sync/snapshots": true, "/sync/tasks": true, "/sync/integrity": true,
+	"/sync/storage": true, "/timeline": true,
 }
 
 // details are the dashboard's detail pages (detailRoutes in

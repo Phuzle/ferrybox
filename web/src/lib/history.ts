@@ -5,7 +5,9 @@
 
 import { routeMissing } from "@/lib/aws-databases"
 import type { Values } from "@/lib/chart"
+import { plural } from "@/lib/format"
 import { withSearch } from "@/lib/paths"
+import { formatBytes } from "@/lib/sync"
 import type { Tone } from "@/lib/tone"
 
 export type Range = "24h" | "7d" | "30d"
@@ -130,4 +132,81 @@ export function spanWords(ms: number): string {
   const h = Math.floor(m / 60)
   if (h < 10 && m % 60 >= 5) return `${h} h ${m % 60} min`
   return h < 48 ? `${h} h` : `${Math.round(h / 24)} d`
+}
+
+// ---- the timeline
+
+// eventKinds are the kinds the timeline can be narrowed to.
+export const eventKinds = [
+  { id: "backup", name: "Backups" },
+  { id: "restore", name: "Restores" },
+  { id: "tunnel", name: "Tunnels" },
+  { id: "host", name: "Hosts" },
+  { id: "sign-in", name: "Sign-ins" },
+  { id: "key", name: "Keys" },
+  { id: "change", name: "Changes" },
+]
+
+const resultTone: Record<string, Tone> = { ok: "ok", failed: "bad", info: "idle" }
+export const eventTone = (result: string): Tone => resultTone[result] ?? "idle"
+
+// eventWhen is the time of an event, or for a repeated one from its first
+// to its last; the first has its day when that is another one.
+export function eventWhen(e: Pick<TimelineEvent, "at" | "first" | "count">): string {
+  const time = (d: Date) => d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })
+  const last = new Date(e.at)
+  if (e.count < 2) return time(last)
+  const first = new Date(e.first)
+  const day = first.toDateString() === last.toDateString() ? "" : `${first.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, `
+  return `${day}${time(first)} to ${time(last)}`
+}
+
+// timelineDays groups events, newest first, by the day they happened here.
+export function timelineDays(events: TimelineEvent[], now: number): { label: string; events: TimelineEvent[] }[] {
+  const today = new Date(now)
+  const yesterday = new Date(now)
+  yesterday.setDate(yesterday.getDate() - 1)
+  const out: { label: string; events: TimelineEvent[] }[] = []
+  for (const e of events) {
+    const d = new Date(e.at)
+    const label =
+      d.toDateString() === today.toDateString()
+        ? "Today"
+        : d.toDateString() === yesterday.toDateString()
+          ? "Yesterday"
+          : d.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", ...(d.getFullYear() !== today.getFullYear() && { year: "numeric" }) })
+    if (out.at(-1)?.label === label) out.at(-1)!.events.push(e)
+    else out.push({ label, events: [e] })
+  }
+  return out
+}
+
+// ---- storage
+
+export const signedBytes = (n: number): string => (Math.abs(n) < 1 ? "No change" : `${n > 0 ? "+" : "-"}${formatBytes(Math.abs(Math.round(n)))}`)
+
+// storageDays puts the daily points on their days: a day without one (the
+// Mac was off) is a gap, not a line drawn across.
+export function storageDays(points: StoragePoint[]): { from: number; to: number; values: Values } {
+  const DAY = 86_400_000
+  if (points.length === 0) return { from: 0, to: 0, values: [] }
+  const from = Date.parse(points[0].at)
+  const at = (p: StoragePoint) => Math.round((Date.parse(p.at) - from) / DAY)
+  const values: Values = Array.from({ length: at(points[points.length - 1]) + 1 }, () => null)
+  for (const p of points) values[at(p)] = p.bytes
+  return { from, to: from + (values.length - 1) * DAY, values }
+}
+
+// forecastText is when the disk is full, in words.
+export function forecastText(f: Forecast): { tone: Tone; words: string; date?: string } {
+  if (f.state === "steady") return { tone: "ok", words: "Not growing" }
+  if (f.state !== "full" || f.days === null) return { tone: "idle", words: "Not enough data yet to say when the disk is full" }
+  if (f.days >= 3650) return { tone: "ok", words: "Room for more than 10 years" }
+  const d = Math.floor(f.days)
+  const left = d < 1 ? "less than a day" : d < 60 ? plural(d, "day") : d < 730 ? plural(Math.floor(d / 30.4), "month") : plural(Math.floor(d / 365), "year")
+  return {
+    tone: d < 14 ? "bad" : d < 60 ? "warn" : "ok",
+    words: `Full in ${left}`,
+    ...(f.at && { date: new Date(f.at).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }) }),
+  }
 }
