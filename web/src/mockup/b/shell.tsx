@@ -13,7 +13,7 @@ import { toneIcon, toneText } from "../bits"
 import { useOpen } from "../dialogs"
 import { proposed } from "../proposed"
 import { Go, to, useRoute } from "../route"
-import { hostTone, hostWords, needs, servers, signIns, tunnelList, useWorld, type Tone } from "../world"
+import { hostTone, hostWords, needs, servers, signIns, tunnelList, tunnelTone, useWorld, type Tone } from "../world"
 
 export function Shell({ children }: { children: React.ReactNode }) {
   const open = useOpen()
@@ -63,7 +63,7 @@ function Places() {
   const groups = new Map<string, ReturnType<typeof servers>>()
   for (const h of servers(w)) groups.set(h.group ?? "Other", [...(groups.get(h.group ?? "Other") ?? []), h])
   const count = needs(w).length
-  const on = tunnelList(w).filter((f) => f.enabled).length
+  const on = tunnelList(w).filter((f) => tunnelTone(f) === "ok").length
   return (
     <nav aria-label="Places" className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-2 pt-1 pb-4">
       <ul>
@@ -80,8 +80,8 @@ function Places() {
         {w.hosts.data && groups.size === 0 && <Note>None yet</Note>}
         {[...groups].flatMap(([group, hosts]) => [
           groups.size > 1 && (
-            <li key={`g-${group}`} className="px-2 pt-2 pb-0.5 text-xs text-muted-foreground first:pt-0">
-              {group}
+            <li key={`g-${group}`} className="px-2 pt-2.5 pb-1 text-xs text-muted-foreground first:pt-1.5">
+              {group[0].toUpperCase() + group.slice(1)}
             </li>
           ),
           ...hosts.map((h) => <Item key={h.name} to={to.server(h.name)} tone={hostTone(h)} label={h.name} end={hostWords(h, w).replace(/^(Up|Slow), /, "").replace(/^Down for /, "down ").toLowerCase()} />),
