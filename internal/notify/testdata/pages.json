@@ -1,7 +1,7 @@
 {
   "comment": "Where a notification opens: notify.Page (internal/notify/link.go) and notificationPage (web/src/lib/links.ts) both run these cases, so the desktop alerts and the dashboard's bell agree. pages are the dashboard's pages (web/src/lib/nav.ts) and details the paths its detail pages sit under (detailRoutes); both sides check they match.",
-  "pages": ["/", "/about", "/activity", "/aws/clusters", "/aws/contexts", "/aws/databases", "/aws/history", "/aws/sessions", "/aws/sso", "/keys", "/settings", "/settings/general", "/settings/notifications", "/settings/updates", "/ssh/hosts", "/sync/apps", "/sync/connections", "/sync/integrity", "/sync/runs", "/sync/snapshots", "/sync/storage", "/sync/tasks", "/timeline", "/tunnels"],
-  "details": ["/aws/clusters/", "/aws/databases/", "/aws/sessions/", "/aws/sso/", "/keys/", "/ssh/hosts/", "/sync/apps/", "/sync/connections/", "/sync/runs/", "/sync/snapshots/", "/sync/tasks/", "/tunnels/"],
+  "pages": ["/", "/about", "/activity", "/aws/clusters", "/aws/contexts", "/aws/databases", "/aws/history", "/aws/sessions", "/aws/sso", "/keys", "/settings", "/settings/general", "/settings/notifications", "/settings/updates", "/ssh/hosts", "/sync/apps", "/sync/connections", "/sync/integrity", "/sync/runs", "/sync/snapshots", "/sync/storage", "/sync/tasks", "/sync/tests", "/timeline", "/tunnels"],
+  "details": ["/aws/clusters/", "/aws/databases/", "/aws/sessions/", "/aws/sso/", "/keys/", "/ssh/hosts/", "/sync/apps/", "/sync/connections/", "/sync/runs/", "/sync/snapshots/", "/sync/tasks/", "/sync/tests/", "/tunnels/"],
   "cases": [
     { "kind": "host.down", "link": "/ssh/hosts", "want": "/ssh/hosts" },
     { "kind": "host.up", "link": "", "want": "/ssh/hosts" },

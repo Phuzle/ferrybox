@@ -1,5 +1,5 @@
 import * as React from "react"
-import { ArchiveRestoreIcon, EllipsisIcon, FileIcon, FileSymlinkIcon, FolderIcon, GitCompareIcon, ShieldCheckIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
+import { ArchiveRestoreIcon, EllipsisIcon, FileIcon, FileSymlinkIcon, FlaskConicalIcon, FolderIcon, GitCompareIcon, ShieldCheckIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
 
 import { Details, Failed, Field, Nothing, PageHeader, Reading, Section } from "@/components/page"
 import { State } from "@/components/state"
@@ -17,6 +17,7 @@ import { errorMessage, runAction } from "@/lib/actions"
 import { plural } from "@/lib/format"
 import { buildPath, withSearch } from "@/lib/paths"
 import { Link, navigate, rowLink, useSearchParam } from "@/lib/router"
+import { startTest } from "@/lib/start-test"
 import {
   appPath,
   dateTime,
@@ -188,6 +189,10 @@ function SnapshotView({ r }: { r: SnapshotRef }) {
                 <DropdownMenuItem disabled={checking || verifying} onSelect={() => void verify()}>
                   <ShieldCheckIcon />
                   {verifying ? "Checking" : "Check"}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void startTest(r.app, r.job, r.tag)}>
+                  <FlaskConicalIcon />
+                  Test restore
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem variant="destructive" disabled={remove.busy} onSelect={() => remove.open()}>

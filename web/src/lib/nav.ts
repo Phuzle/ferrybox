@@ -1,29 +1,4 @@
-import {
-  ActivityIcon,
-  ArchiveIcon,
-  BellIcon,
-  BoxesIcon,
-  CableIcon,
-  CircleArrowUpIcon,
-  CloudIcon,
-  ContainerIcon,
-  DatabaseIcon,
-  HardDriveIcon,
-  HeartPulseIcon,
-  HistoryIcon,
-  KeyRoundIcon,
-  LayoutDashboardIcon,
-  LifeBuoyIcon,
-  ListChecksIcon,
-  ScrollTextIcon,
-  ServerIcon,
-  Settings2Icon,
-  ShieldCheckIcon,
-  ShipWheelIcon,
-  SlidersHorizontalIcon,
-  TerminalIcon,
-  type LucideIcon,
-} from "lucide-react"
+import { ActivityIcon, ArchiveIcon, BellIcon, BoxesIcon, CableIcon, CircleArrowUpIcon, CloudIcon, ContainerIcon, DatabaseIcon, FlaskConicalIcon, HardDriveIcon, HeartPulseIcon, HistoryIcon, KeyRoundIcon, LayoutDashboardIcon, LifeBuoyIcon, ListChecksIcon, type LucideIcon, ScrollTextIcon, ServerIcon, Settings2Icon, ShieldCheckIcon, ShipWheelIcon, SlidersHorizontalIcon, TerminalIcon } from "lucide-react"
 
 import type { Forward } from "@/lib/aws-databases"
 import { findForward, forwardsKeys, forwardTitle } from "@/lib/forwards"
@@ -32,6 +7,7 @@ import type { KeyList } from "@/lib/keys-api"
 import { matchPath } from "@/lib/paths"
 import { knownRunTitle } from "@/lib/pulls"
 import { queryCache } from "@/lib/query"
+import { testKeys, testName, type RestoreTest } from "@/lib/restore-tests"
 import { syncKeys, taskTitle, type SyncTask } from "@/lib/sync"
 
 // keyTitle names a key's page from the cached list (its ID until loaded).
@@ -54,6 +30,11 @@ function syncTaskTitle(id: string) {
     queryCache.state<{ tasks: SyncTask[] }>(syncKeys.tasks).data?.tasks.find((x) => x.id === id) ??
     queryCache.state<{ task: SyncTask }>(syncKeys.task(id)).data?.task
   return t ? taskTitle(t) : "Task"
+}
+
+function restoreTestTitle(id: string) {
+  const t = queryCache.state<{ test: RestoreTest }>(testKeys.test(id)).data?.test
+  return t ? testName(t) : "Test"
 }
 
 export type Page = {
@@ -174,6 +155,14 @@ export const sections: { label: string; pages: Page[] }[] = [
         icon: HeartPulseIcon,
         section: "Sync",
         keywords: ["scrub", "verify", "damaged", "backups"],
+      },
+      {
+        title: "Test restores",
+        path: "/sync/tests",
+        icon: FlaskConicalIcon,
+        section: "Sync",
+        cli: "ferrybox sync tests ls",
+        keywords: ["verify", "does it work", "drill", "backups"],
       },
       {
         title: "Storage",
@@ -381,6 +370,7 @@ export const detailRoutes: DetailRoute[] = [
   { pattern: "/sync/runs/:id", parent: "/sync/runs", title: (p) => knownRunTitle(p.id) },
   { pattern: "/sync/snapshots/:tag", parent: "/sync/snapshots", title: (p) => p.tag, listParams: ["app", "job"] },
   { pattern: "/sync/tasks/:id", parent: "/sync/tasks", title: (p) => syncTaskTitle(p.id) },
+  { pattern: "/sync/tests/:id", parent: "/sync/tests", title: (p) => restoreTestTitle(p.id) },
   { pattern: "/aws/sso/:name", parent: "/aws/sso", title: (p) => p.name },
   { pattern: "/aws/sessions/:profile", parent: "/aws/sessions", title: (p) => p.profile },
 ]

@@ -139,13 +139,15 @@ function Board({ range, ...p }: Parts & { range: Range }) {
   const failing = watched.filter((j) => j.tone === "bad").length
   const late = watched.filter((j) => j.tone === "warn").length
   const t = tunnelCounts(p.forwards.data?.forwards ?? [])
-  const up = uptime(past.data)
+  // A host that was taken out keeps its history for a while: not counted here.
+  const kept = p.hosts.data && past.data ? { ...past.data, hosts: past.data.hosts.filter((h) => list.some((x) => x.name === h.host)) } : past.data
+  const up = uptime(kept)
   const latency = median(list.map((h) => h.health.latency_ms ?? null))
   const [answer, unit] = answerParts(latency)
-  const times = allAnswerTimes(past.data)
+  const times = allAnswerTimes(kept)
   const usual = median(times)
   const words = ranges.find((r) => r.id === range)!.words
-  const cells = worstCells((past.data?.hosts ?? []).map(hostCells), 24)
+  const cells = worstCells((kept?.hosts ?? []).map(hostCells), 24)
   const open = (tunnelsPast.data?.buckets ?? []).map((b) => b.open)
   const lost = <span className={toneInk.bad}>Could not be read</span>
   const pastNote = past.loading ? "Reading" : historyFailed(past.error) ? lost : undefined

@@ -16,6 +16,7 @@ import { runAction } from "@/lib/actions"
 import { plural } from "@/lib/format"
 import { backupApps, backupJobs } from "@/lib/overview"
 import { connectionPath, pausedAlerts, pullCommands, pullKeys, runData, runsAs, spanText, trouble, type PullApp, type Schedule } from "@/lib/pulls"
+import { lastTest, testKeys, testPath, testState, testsPath, type TestSchedules } from "@/lib/restore-tests"
 import { Link, navigate, setSearchParams, useSearchParam } from "@/lib/router"
 import {
   appsPath,
@@ -42,6 +43,7 @@ export function SyncAppPage({ app }: { app: string }) {
   const [switching, setSwitching] = React.useState(false)
   const pulls = useQuery<{ apps: PullApp[] }>(pullKeys.pulls, { pollMs: 30_000 })
   const schedules = useQuery<{ schedules: Schedule[] }>(pullKeys.schedules, { pollMs: 60_000 }).data?.schedules
+  const tests = useQuery<TestSchedules>(testKeys.schedules, { pollMs: 60_000 }).data?.apps.find((a) => a.tenant === app)
   const pulled = pulls.data?.apps.find((a) => a.tenant === app)
   const { pausing, pause } = usePause()
   const [alerting, setAlerting] = React.useState<SyncJob>()
@@ -83,6 +85,7 @@ export function SyncAppPage({ app }: { app: string }) {
 
   const { tenant: t, jobs, push } = q.data
   const [{ tone, words }] = backupApps([t], backupJobs(pulls.data?.apps ?? [], schedules ?? []))
+  const test = tests && lastTest(tests)
   const sends = !pulled || !!t.tokenCreated
   // A pulled job's own page and badge say it; this is for the rest.
   const late = (schedules ?? []).filter((s) => s.tenant === app && trouble(s).late && !pulled?.jobs.some((j) => j.job === s.job))
@@ -148,6 +151,16 @@ export function SyncAppPage({ app }: { app: string }) {
           ["Last backup", t.lastBackup ? <When key="l" at={t.lastBackup} /> : "Never"],
           ["Snapshots", String(t.snapshots)],
           ["On disk", formatBytes(t.storedBytes)],
+          ...(tests
+            ? ([
+                [
+                  "Test restore",
+                  <Link key="t" href={test ? testPath(test.id) : testsPath} className="underline-offset-4 hover:underline">
+                    {test ? <State tone={testState(test).tone}>{testState(test).words}</State> : "Never"}
+                  </Link>,
+                ],
+              ] as [string, React.ReactNode][])
+            : []),
         ]}
       />
       {t.disabled && (

@@ -7,6 +7,7 @@ import type { DiffChange, FileEntry, Scrub, Snapshot, SnapshotDetail, SyncApp, S
 import type { MockJob, MockSnapshot, MockSync } from "./fixtures/sync-data"
 import { cancelRun, pullActivity, pullRoutes, startRun } from "./pulls"
 import { iso } from "./fixtures/types"
+import { cancelTest, testActivity, testRoutes } from "./restore-tests"
 import { fail, json, need, num, type SyncCtx, type SyncRoute } from "./sync-route"
 
 const home = "/Users/you"
@@ -131,7 +132,7 @@ function startTask(c: SyncCtx, snap: MockSnapshot, extra: Pick<SyncTask, "kind">
 // syncActivity is the tasks as activity items (kinds sync-restore and
 // sync-verify).
 export function syncActivity(s: MockSync): ActivityItem[] {
-  return [...pullActivity(s), ...s.tasks.map((x): ActivityItem => {
+  return [...pullActivity(s), ...testActivity(s), ...s.tasks.map((x): ActivityItem => {
     const t = taskOut(x)
     const pct = t.totalBytes ? Math.floor((100 * t.doneBytes) / t.totalBytes) : 0
     return {
@@ -152,6 +153,10 @@ export function syncActivity(s: MockSync): ActivityItem[] {
 // syncAct is an action on a Sync activity item: a pull's id is its run's.
 export function syncAct(s: MockSync, item: string, id: string, action: string, changed: (kind: string) => void) {
   const pull = /^sync-pull:(\d+)$/.exec(item)
+  if (item.startsWith("sync-test:")) {
+    cancelTest(s, id)
+    return changed("sync.tests")
+  }
   if (!pull) return cancelTask(s, id)
   const r = s.pull.runs.find((x) => x.id === Number(pull[1]))
   if (r && action === "cancel") cancelRun(s, r)
@@ -438,7 +443,7 @@ const table: SyncRoute[] = [
   },
 ]
 
-export const syncRoutes: SyncRoute[] = [...table, ...pullRoutes].map((r) => ({
+export const syncRoutes: SyncRoute[] = [...table, ...pullRoutes, ...testRoutes].map((r) => ({
   ...r,
   handle: async (c) => {
     try {

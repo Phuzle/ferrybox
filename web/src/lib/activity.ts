@@ -4,21 +4,7 @@
 // this file has the types, the API calls and the pure helpers (grouping,
 // labels, elapsed time) that bun test drives.
 
-import {
-  ActivityIcon,
-  ArchiveIcon,
-  ArchiveRestoreIcon,
-  CableIcon,
-  CircleArrowUpIcon,
-  CloudIcon,
-  ContainerIcon,
-  FolderUpIcon,
-  KeyRoundIcon,
-  LogInIcon,
-  PlugZapIcon,
-  ShieldCheckIcon,
-  type LucideIcon,
-} from "lucide-react"
+import { ActivityIcon, ArchiveIcon, ArchiveRestoreIcon, CableIcon, CircleArrowUpIcon, CloudIcon, ContainerIcon, FlaskConicalIcon, FolderUpIcon, KeyRoundIcon, LogInIcon, type LucideIcon, PlugZapIcon, ShieldCheckIcon } from "lucide-react"
 
 import { request } from "@/lib/api"
 import type { KeyMatch } from "@/lib/query"
@@ -33,7 +19,7 @@ export type ActivityState = "running" | "waiting" | "retrying" | "up" | "failed"
 
 export type ActivityAction = "cancel" | "stop" | "retry" | "dismiss"
 
-export type ActivityKind = "sso-login" | "forward" | "host-check" | "aws-check" | "drop" | "upgrade" | "sync-restore" | "sync-verify" | "sync-pull" | "key-rotation"
+export type ActivityKind = "sso-login" | "forward" | "host-check" | "aws-check" | "drop" | "upgrade" | "sync-restore" | "sync-verify" | "sync-pull" | "sync-test" | "key-rotation"
 
 // An activity.Item.
 export type ActivityItem = {
@@ -188,6 +174,8 @@ export function kindInfo(kind: string): { label: string; icon: LucideIcon } {
       return { label: "Backup check", icon: ShieldCheckIcon }
     case "sync-pull":
       return { label: "Backup", icon: ArchiveIcon }
+    case "sync-test":
+      return { label: "Test restore", icon: FlaskConicalIcon }
   }
   const w = words(kind)
   if (/forward$/i.test(w)) return { label: w.charAt(0).toUpperCase() + w.slice(1), icon: CableIcon }
@@ -242,6 +230,9 @@ export function activityInvalidations(item: Pick<ActivityItem, "kind">): KeyMatc
     case "sync-restore":
     case "sync-verify":
       keys.push("/v1/sync/tasks")
+      break
+    case "sync-test":
+      keys.push("/v1/sync/tests", "/v1/sync/test-schedules")
       break
     case "sync-pull":
       keys.push("/v1/sync/runs", "/v1/sync/pulls", "/v1/sync/schedules")

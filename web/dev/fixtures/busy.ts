@@ -4,8 +4,10 @@
 // (addresses from the documentation ranges).
 
 import type { HostStatus, Notification } from "../../src/lib/api"
+import type { RestoreTest } from "../../src/lib/restore-tests"
 import { spanWords } from "../../src/lib/history"
 import { uneven, type MockPast, type MockSpan, type MockState } from "../history"
+import { ended, newTest, type MockTests } from "../restore-tests"
 import base, { keyList } from "./default"
 import { pullJob, push, run, schedule, snapshot, tagOf, type Leaf, type MockPull, type MockRun, type MockSync } from "./sync-data"
 import { day, hour, iso, min, type Fixture, type FixtureFn } from "./types"
@@ -81,15 +83,19 @@ function history(now: number, sync: MockSync): MockPast {
       if (i === 0 || s.state === "unknown") return
       const before = h.spans[i - 1]
       const back = s.state === "up"
-      add(now - s.from, "host", name, back ? "ok" : "failed", back ? (before.state === "slow" ? "Fast again" : "Back up") : s.state === "slow" ? "Slow" : "Down", { detail: back && before.state === "down" ? `down for ${spanWords(s.from - before.from)}` : undefined, link: `/ssh/hosts/${name}` })
+      add(now - s.from, "host", name, back ? "ok" : "failed", back ? (before.state === "slow" ? "Fast again" : "Host is back up") : s.state === "slow" ? "Slow" : "Host went down", { detail: back && before.state === "down" ? `down for ${spanWords(s.from - before.from)}` : undefined, link: `/ssh/hosts/${name}` })
     })
+  // A tunnel's name in the timeline is its title in Activity.
+  const titles: Record<number, string> = { 1: "Tunnel to orders-db via dev", 6: "Tunnel to playground via sandbox-admin", 4: "Forward 3000:localhost:3000 through homelab", 5: "Forward 9229:localhost:9229 through staging", 20: "Forward 18080 to svc/web in shop on orders-eks" }
   for (const t of tunnels) {
+    const title = titles[t.id] ?? t.name
     const link = t.id === 1 || t.id === 3 || t.id === 6 ? "/tunnels" : `/tunnels/${t.id}`
     const lost = t.spans.filter((s) => s.ended === "dropped").sort((a, b) => b.to! - a.to!)
-    if (t.id === 1) add(now - lost[0].to!, "tunnel", t.name, "failed", "Tunnel dropped", { count: lost.length, first: lost[lost.length - 1].to, link })
-    else for (const s of lost) add(now - s.to!, "tunnel", t.name, "failed", "Tunnel dropped", { link })
+    if (t.id === 1) add(now - lost[0].to!, "tunnel", title, "failed", "Tunnel dropped", { count: lost.length, first: lost[lost.length - 1].to, link })
+    else for (const s of lost) add(now - s.to!, "tunnel", title, "failed", "Tunnel dropped", { link })
+    // It says when a tunnel is back after a problem, not each time one opens.
     const last = t.spans.find((s) => s.to === undefined)
-    if (last) add(now - last.from, "tunnel", t.name, "ok", "Tunnel connected", { link })
+    if (last && lost.length) add(now - last.from, "tunnel", title, "ok", "Tunnel is back", { link })
   }
   for (const r of sync.pull!.runs) {
     if (r.state === "running") continue
@@ -197,7 +203,7 @@ function backups(now: number): MockSync {
       // What changed since the run before: some days more than others.
       const stored = Math.round((p.grow * (0.35 + 1.7 * uneven(i + p.count)) + p.size * 0.001) * MB)
       const files = p.leaves.length * 400 - i * 3
-      if (!failed) snaps.push(snapshot(p.app, p.job, at, p.leaves, { bytes, files, tag: tagOf(at) }))
+      if (!failed) snaps.push(snapshot(p.app, p.job, at, p.leaves, { bytes, files, tag: tagOf(at), ...(p.job === "database" && { sources: [{ name: "main", kind: "postgres" }, ...(p.app === "shop" ? [{ name: "cache", kind: "redis" }] : [])] }) }))
       if (p.pushed) continue
       runs.push(
         run(id--, p.app, p.job, at, {
@@ -254,6 +260,30 @@ function backups(now: number): MockSync {
   }
 }
 
+// Every way a test can end, a few days of them.
+function restoreTests(now: number, sync: MockSync): MockTests {
+  let id = 40
+  const tests: MockTests["tests"] = []
+  const add = (ago: number, app: string, job: string, back: number, took: number, tables?: [name: string, rows: number | null, before: number | null, note?: string][], more: Partial<RestoreTest> = {}) => {
+    const snap = sync.jobs.find((j) => j.tenant === app && j.name === job)!.snapshots[back]
+    const at = now - ago
+    const oddOnes = (tables ?? []).filter(([, rows, before]) => rows === 0 && !!before)
+    const db = tables && { path: "library/albums.sqlite", source: "library", bytes: 61 * MB, result: oddOnes.length ? "odd" : "passed", check: "full", detail: "", tableCount: tables.length, rows: tables.reduce((n, t) => n + (t[1] ?? 0), 0), beforeAt: iso(at - 7 * day), tables: tables.map(([name, rows, before, note]) => ({ name, rows, before, ...(note && { note }) })) }
+    const odd = oddOnes.map(([table, , before]) => ({ code: "table_empty", database: "library/albums.sqlite", table, before, beforeAt: iso(at - 7 * day), text: `${table} has 0 rows, ${before!.toLocaleString("en-US")} before` }))
+    const t = ended(newTest(id--, snap, at, more.trigger ?? "schedule"), snap, at + took * 1000, db ? [db] : [], { odd, ...(odd.length && { summary: `albums.sqlite: ${odd[0].text}` }), ...more })
+    tests.push(t)
+  }
+  const albums = (now: number, before: number): [string, number | null, number | null, string?][] => [["albums", 214, 212], ["people", 38, 38], ["photos", 48_210, 47_904], ["shares", now, before], ["photos_search", null, null, "a virtual table: not counted"]]
+  add(3 * hour - 5 * min, "shop", "database", 0, 14)
+  add(26 * hour, "shop", "uploads", 1, 71)
+  add(lastAt(now, 4) ? now - lastAt(now, 4) - 4 * min : 0, "wiki", "nightly", 0, 9)
+  add(now - lastAt(now, 3, 0) - 40 * min, "photos", "library", 0, 1_260, albums(0, 1_204))
+  add(6 * day, "shop-staging", "database", 4, 11, undefined, { state: "error", result: "", code: "no_space", error: "there was not enough room on this Mac for a copy: it needs 192 MB", summary: "Not enough room for a copy", steps: [], parts: [], files: 0, bytes: 0 })
+  add(8 * day, "mailbox", "nightly", 6, 52, undefined, { trigger: "manual", result: "failed", summary: "2 files are not complete", problems: [{ path: "mail/you/cur/1734900411.M2", text: "It is shorter than it was when it was backed up" }, { path: "mail/sieve/filters.sieve", text: "Its data does not match its digest" }] })
+  add(now - lastAt(now, 3, 0) + 7 * day - 40 * min, "photos", "library", 1, 1_244, albums(1_204, 1_198))
+  return { tests: tests.sort((a, b) => Date.parse(b.started) - Date.parse(a.started)).map((t, i, all) => ({ ...t, id: all.length + 20 - i })), often: { shop: "each", photos: "each", wiki: "week", "shop-staging": "month" } }
+}
+
 function notes(now: number): Notification[] {
   const n = (id: number, ago: number, x: Pick<Notification, "kind" | "severity" | "title" | "body" | "link">): Notification => ({ id, count: 1, read: ago > 3 * hour, dismissed: false, createdAt: iso(now - ago), updatedAt: iso(now - ago), ...x })
   return [
@@ -288,6 +318,7 @@ const busy: FixtureFn = (now) => {
   f.aws.sso = [sso("work", work), { ...sso("sandbox"), token: { session: "sandbox", signed_in: false, expires_at: iso(now - 2 * hour) } }, sso("personal", personal)]
   f.forwards = tunnels(now)
   f.sync = backups(now)
+  f.sync.tests = restoreTests(now, f.sync)
   f.past = history(now, f.sync)
   return f satisfies Fixture
 }
@@ -310,6 +341,6 @@ const many: FixtureFn = (now) => {
 }
 
 const missing = { status: 404, error: "404 page not found" }
-const nohistory: FixtureFn = (now) => ({ ...busy(now), past: undefined, errors: { "GET /v1/timeline": missing, "GET /v1/history/hosts": missing, "GET /v1/history/tunnels": missing, "GET /v1/history/storage": missing } })
+const nohistory: FixtureFn = (now) => ({ ...busy(now), sync: { ...backups(now), tests: null }, past: undefined, errors: { "GET /v1/timeline": missing, "GET /v1/history/hosts": missing, "GET /v1/history/tunnels": missing, "GET /v1/history/storage": missing } })
 
 export { busy, many, nohistory }

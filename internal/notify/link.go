@@ -32,7 +32,7 @@ var pages = map[string]bool{
 	"/activity": true, "/about": true, "/aws/history": true, "/tunnels": true,
 	"/aws/clusters": true, "/aws/contexts": true,
 	"/sync/apps": true, "/sync/connections": true, "/sync/runs": true, "/sync/snapshots": true, "/sync/tasks": true, "/sync/integrity": true,
-	"/sync/storage": true, "/timeline": true,
+	"/sync/storage": true, "/sync/tests": true, "/timeline": true,
 }
 
 // details are the dashboard's detail pages (detailRoutes in
@@ -41,11 +41,12 @@ var pages = map[string]bool{
 // forward's, "/aws/sso/<name>" an SSO session's,
 // "/aws/sessions/<profile>" a profile's, "/sync/apps/<app>" an app's,
 // "/sync/connections/<name>" a connection's, "/sync/runs/<id>" a run's,
-// "/sync/snapshots/<tag>?app=<app>&job=<job>" a snapshot's and
-// "/sync/tasks/<id>" a restore's or backup check's.
+// "/sync/snapshots/<tag>?app=<app>&job=<job>" a snapshot's,
+// "/sync/tasks/<id>" a restore's or backup check's and "/sync/tests/<id>" a
+// test restore's.
 var details = []string{
 	"/keys/", "/ssh/hosts/", "/tunnels/", "/aws/sso/", "/aws/sessions/", "/aws/databases/", "/aws/clusters/",
-	"/sync/apps/", "/sync/connections/", "/sync/runs/", "/sync/snapshots/", "/sync/tasks/",
+	"/sync/apps/", "/sync/connections/", "/sync/runs/", "/sync/snapshots/", "/sync/tasks/", "/sync/tests/",
 }
 
 // detailSegment matches one escaped path segment (url.PathEscape's output).

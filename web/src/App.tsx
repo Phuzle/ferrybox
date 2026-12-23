@@ -90,6 +90,7 @@ import { AWSHistoryPage } from "@/pages/aws-history"
 import { AWSSSOSessionPage } from "@/pages/aws-sso-session"
 import { AWSProfilePage } from "@/pages/aws-profile"
 import { SyncStoragePage } from "@/pages/sync-storage"
+import { SyncTestPage, SyncTestsPage } from "@/pages/sync-tests"
 import { TimelinePage } from "@/pages/timeline"
 import { SyncRestorePage } from "@/pages/sync-restore"
 import { SyncAppPage } from "@/pages/sync-app"
@@ -374,6 +375,8 @@ function Dashboard({
             <SyncSnapshotPage tag={route.params.tag} />
           ) : route?.detail?.pattern === "/sync/tasks/:id" ? (
             <SyncTaskPage key={route.params.id} id={route.params.id} />
+          ) : route?.detail?.pattern === "/sync/tests/:id" ? (
+            <SyncTestPage key={route.params.id} id={route.params.id} />
           ) : !page || route?.detail ? (
             <Empty className="flex-1">
               <EmptyHeader>
@@ -423,6 +426,8 @@ function Dashboard({
             <SyncSnapshotsPage />
           ) : page.path === "/sync/tasks" ? (
             <SyncTasksPage />
+          ) : page.path === "/sync/tests" ? (
+            <SyncTestsPage />
           ) : page.path === "/sync/storage" ? (
             <SyncStoragePage />
           ) : page.path === "/timeline" ? (
