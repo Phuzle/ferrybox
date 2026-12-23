@@ -85,10 +85,19 @@ type Server struct {
 	Updated  time.Time `json:"updated"`
 	// Added: ferrybox added the new key's line, so an undo may remove it.
 	Added bool `json:"added"`
+	// Edited: the server waits for the user's edit, and the ssh configuration
+	// no longer names the old key for it, so a resume can finish it.
+	Edited bool `json:"edited,omitempty"`
+	// CanUndo: something was changed here that can still be put back.
+	CanUndo bool `json:"can_undo,omitempty"`
 
 	touched bool
 	fileID  string
 	saved   map[string]savedLines // by host name
+}
+
+func (s *Server) canUndo() bool {
+	return s.touched && s.Kind != KindElsewhere && s.State != Undone && !closed(s.State)
 }
 
 // savedLines are a ferrybox host's lines before it was switched, and after.
