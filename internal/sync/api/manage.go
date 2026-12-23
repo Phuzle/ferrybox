@@ -294,12 +294,15 @@ const (
 	HealthOK      = "ok"
 	HealthEmpty   = "empty"   // no snapshot yet
 	HealthDamaged = "damaged" // a snapshot cannot be fully restored
+	HealthLate    = "late"    // no good backup for too long (Service.Late)
 )
 
-func health(snapshots, damaged int) string {
+func health(snapshots, damaged int, late bool) string {
 	switch {
 	case damaged > 0:
 		return HealthDamaged
+	case late:
+		return HealthLate
 	case snapshots == 0:
 		return HealthEmpty
 	}
@@ -378,7 +381,7 @@ func damage(c *call) (map[string]map[string]bool, error) {
 }
 
 // jobs lists tenant's jobs, or every one when tenant is "".
-func jobs(c *call, tenant string) ([]JobView, error) {
+func (s *Service) jobs(c *call, tenant string) ([]JobView, error) {
 	list, err := c.st.Jobs(c.ctx(), tenant)
 	if err != nil {
 		return nil, err
@@ -387,15 +390,30 @@ func jobs(c *call, tenant string) ([]JobView, error) {
 	if err != nil {
 		return nil, err
 	}
+	late, err := s.late(c.ctx())
+	if err != nil {
+		return nil, err
+	}
 	out := make([]JobView, len(list))
 	for i, j := range list {
-		n := len(bad[j.Tenant+"/"+j.Name])
-		out[i] = JobView{JobInfo: j, Health: health(j.Snapshots, n), DamagedSnapshots: n}
+		k := j.Tenant + "/" + j.Name
+		n := len(bad[k])
+		out[i] = JobView{JobInfo: j, Health: health(j.Snapshots, n, late[k]), DamagedSnapshots: n}
 	}
 	return out, nil
 }
 
-func tenantView(t store.Tenant, jobs []JobView) TenantView {
+// late is the late jobs, as "tenant/job".
+func (s *Service) late(ctx context.Context) (map[string]bool, error) {
+	if s.Late == nil {
+		return nil, nil
+	}
+	return s.Late(ctx)
+}
+
+// tenantView is t for the dashboard. late may name jobs that jobs lacks:
+// ones with no backup yet.
+func tenantView(t store.Tenant, jobs []JobView, late map[string]bool) TenantView {
 	v := TenantView{Tenant: t}
 	var last time.Time
 	for _, j := range jobs {
@@ -408,7 +426,11 @@ func tenantView(t store.Tenant, jobs []JobView) TenantView {
 			last, v.LastBackup = at, j.NewestAt
 		}
 	}
-	v.Health = health(int(t.Snapshots), v.DamagedSnapshots)
+	isLate := false
+	for k := range late {
+		isLate = isLate || strings.HasPrefix(k, t.Name+"/")
+	}
+	v.Health = health(int(t.Snapshots), v.DamagedSnapshots, isLate)
 	return v
 }
 
@@ -418,8 +440,12 @@ func (s *Service) tenant(c *call) (TenantView, []JobView, error) {
 	if err != nil {
 		return TenantView{}, nil, err
 	}
-	js, err := jobs(c, t.Name)
-	return tenantView(t, js), js, err
+	js, err := s.jobs(c, t.Name)
+	if err != nil {
+		return TenantView{}, nil, err
+	}
+	late, err := s.late(c.ctx())
+	return tenantView(t, js, late), js, err
 }
 
 func (s *Service) serveTenants(c *call) error {
@@ -427,7 +453,11 @@ func (s *Service) serveTenants(c *call) error {
 	if err != nil {
 		return err
 	}
-	js, err := jobs(c, "")
+	js, err := s.jobs(c, "")
+	if err != nil {
+		return err
+	}
+	late, err := s.late(c.ctx())
 	if err != nil {
 		return err
 	}
@@ -440,7 +470,7 @@ func (s *Service) serveTenants(c *call) error {
 		Push    PushInfo     `json:"push"`
 	}{make([]TenantView, len(list)), push}
 	for i, t := range list {
-		out.Tenants[i] = tenantView(t, js)
+		out.Tenants[i] = tenantView(t, js, late)
 	}
 	return c.json(http.StatusOK, out)
 }
@@ -558,7 +588,7 @@ func (s *Service) serveJobs(c *call) error {
 			return err
 		}
 	}
-	js, err := jobs(c, tenant)
+	js, err := s.jobs(c, tenant)
 	if err != nil {
 		return err
 	}

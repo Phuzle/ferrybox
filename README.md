@@ -265,6 +265,8 @@ ferrybox sync jobs add shop/data -folder uploads=/app/uploads -sqlite db=/app/ap
 ferrybox sync apps add shop-db -on vps -docker shop-db-1
 ferrybox sync jobs add shop-db/data -postgres main=shop
 ferrybox sync run shop/data
+ferrybox sync schedule set shop/data -daily 03:00    # or -every 6h, -weekly sun@03:00; missed while asleep: runs once after
+ferrybox sync schedule ls                            # next runs, and jobs without a good backup for too long
 ```
 
 Every command explains itself with `-h`. `ferrybox doctor` checks your machine and says what's wrong.
@@ -301,7 +303,7 @@ flowchart LR
 | AWS | SSO sessions (sign-in, delete with undo), accounts and roles to profiles, whoami, expiry alerts, default profile; RDS list, SSM tunnels, IAM tokens, a Connect section; EKS clusters, kubeconfig contexts and kubectl port-forwards; plaintext keys into the Keychain; History with revert; Sessions, Databases and Clusters screens | |
 | Activity and upgrades | Background jobs with cancel, stop and retry; `brew upgrade` is enough: ferrybox restarts itself on the new version; Upgrade available in the header | |
 | Notifications | In the dashboard and as system alerts, set per event in Settings | Menu bar app |
-| Sync | Store, push API, signed receipts, retention, scrub, restore, TypeScript client, pull over SSH on demand: CLI only | Sync screens, schedules, database presets, npm release |
+| Sync | Store, push API, signed receipts, retention, scrub, restore, TypeScript client, pull over SSH on demand and on schedules, alerts for failed and late backups: CLI only | Sync screens, npm release |
 | Dashboard | Sign-in, Home, Keys, Hosts, Tunnels, AWS (SSO, Sessions, Databases, Clusters, History), Activity, Settings (General, Notifications, Updates), About; `https://ferrybox.localhost` through alm proxy | HTTPS without alm |
 | Releases | v0.3.0: Homebrew tap, macOS and Linux binaries (signed ad hoc), shell completions | Developer ID signing and notarization, container image, npm |
 

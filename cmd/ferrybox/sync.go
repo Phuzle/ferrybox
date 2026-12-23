@@ -22,6 +22,7 @@ var syncCommands = []command{
 	{"connections", "the servers backups are pulled from", syncGroup("connections", &syncConnectionsCommands)},
 	{"apps", "the apps that are pulled, and how each runs on its server", syncGroup("apps", &syncAppsCommands)},
 	{"jobs", "what is backed up of an app: folders, files, databases", syncGroup("jobs", &syncJobsCommands)},
+	{"schedule", "when jobs run by themselves, and when a missing backup is late", syncGroup("schedule", &syncScheduleCommands)},
 	{"check", "log in and check that an app can be backed up; copies nothing", syncCheck},
 	{"run", "back up a job now, and follow it", syncRun},
 	{"runs", "list runs, read a run's log, cancel one", syncGroup("runs", &syncRunsCommands)},
@@ -66,6 +67,7 @@ func runSync(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "  "+prog+" sync jobs add shop/data -folder uploads=/app/uploads -sqlite db=/app/data/app.db")
 		fmt.Fprintln(stderr, "  "+prog+" sync check shop")
 		fmt.Fprintln(stderr, "  "+prog+" sync run shop/data")
+		fmt.Fprintln(stderr, "  "+prog+" sync schedule set shop/data -daily 03:00")
 		fmt.Fprintln(stderr)
 		writeCommands(stderr, syncCommands)
 	}

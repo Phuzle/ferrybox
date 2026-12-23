@@ -30,8 +30,16 @@ import (
 //	GET    /v1/sync/runs/{id}                 one
 //	GET    /v1/sync/runs/{id}/log             ?since=<line id>
 //	POST   /v1/sync/runs/{id}/cancel          answers when it has ended
+//	GET    /v1/sync/schedules                 every Schedule
+//	PUT    /v1/sync/schedules/{tenant}/{job}  Timing; answers the Schedule
+//	DELETE /v1/sync/schedules/{tenant}/{job}
+//	POST   …/schedules/{tenant}/{job}/pause, …/resume
+//
+// A schedule only decides when a job that is set up runs, as Run now does,
+// so the dashboard can change it.
 func (p *Puller) Routes() []api.Route {
 	const app = "/v1/sync/pulls/{tenant}"
+	const schedule = "/v1/sync/schedules/{tenant}/{job}"
 	route := func(pattern string, socketOnly bool, h func(*pullStore, *http.Request) (int, any, error)) api.Route {
 		return api.Route{Pattern: pattern, SocketOnly: socketOnly, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			st, err := p.store()
@@ -64,8 +72,17 @@ func (p *Puller) Routes() []api.Route {
 		}),
 		route("GET /v1/sync/pulls", false, func(st *pullStore, r *http.Request) (int, any, error) {
 			list, err := st.Apps(r.Context())
+			if err != nil {
+				return 0, nil, err
+			}
+			plans, err := p.Schedules(r.Context())
+			byJob := map[string]*Schedule{}
+			for i := range plans {
+				byJob[plans[i].Tenant+"/"+plans[i].Job] = &plans[i]
+			}
 			for i := range list {
 				for k := range list[i].Jobs {
+					list[i].Jobs[k].Schedule = byJob[list[i].Tenant+"/"+list[i].Jobs[k].Job]
 					if run := list[i].Jobs[k].LastRun; run != nil {
 						p.live(run)
 					}
@@ -160,6 +177,33 @@ func (p *Puller) Routes() []api.Route {
 			}
 			run, err = runOf(st, r)
 			return http.StatusOK, run, err
+		}),
+		route("GET /v1/sync/schedules", false, func(_ *pullStore, r *http.Request) (int, any, error) {
+			list, err := p.Schedules(r.Context())
+			return http.StatusOK, map[string]any{"schedules": list}, err
+		}),
+		route("PUT "+schedule, false, func(_ *pullStore, r *http.Request) (int, any, error) {
+			var t Timing
+			if err := decode(r, &t); err != nil {
+				return 0, nil, err
+			}
+			s, err := p.SetSchedule(r.Context(), r.PathValue("tenant"), r.PathValue("job"), t)
+			return http.StatusOK, s, err
+		}),
+		route("DELETE "+schedule, false, func(st *pullStore, r *http.Request) (int, any, error) {
+			err := st.RemoveSchedule(r.Context(), r.PathValue("tenant"), r.PathValue("job"))
+			if err == nil {
+				p.emitSchedules()
+			}
+			return ok(err)
+		}),
+		route("POST "+schedule+"/pause", false, func(_ *pullStore, r *http.Request) (int, any, error) {
+			s, err := p.Pause(r.Context(), r.PathValue("tenant"), r.PathValue("job"), true)
+			return http.StatusOK, s, err
+		}),
+		route("POST "+schedule+"/resume", false, func(_ *pullStore, r *http.Request) (int, any, error) {
+			s, err := p.Pause(r.Context(), r.PathValue("tenant"), r.PathValue("job"), false)
+			return http.StatusOK, s, err
 		}),
 	}
 }

@@ -28,11 +28,15 @@ const (
 	ForwardDropped     Kind = "forward.dropped" // a saved forward or SSM tunnel went down
 	ForwardBack        Kind = "forward.back"
 	Update             Kind = "ferrybox.update" // a new version installed, restarting, or updated
+
+	SyncBackupFailed    Kind = "sync.backup.failed"    // a scheduled backup failed, and is not tried again before its next time
+	SyncBackupLate      Kind = "sync.backup.late"      // no good backup of a job for too long
+	SyncBackupRecovered Kind = "sync.backup.recovered" // a failing or late job has a new backup
 )
 
 // Kinds lists every kind, in the order settings show them.
 var Kinds = []Kind{PromptWaiting, HostDown, HostUp, ForwardDropped, ForwardBack, AWSSessionExpiring,
-	AWSSessionExpired, KeyInstalled, KeyInstallFailed, Update}
+	AWSSessionExpired, KeyInstalled, KeyInstallFailed, SyncBackupFailed, SyncBackupLate, SyncBackupRecovered, Update}
 
 // Severity is how much an event matters.
 type Severity string
@@ -58,7 +62,7 @@ const (
 var DefaultModes = map[Kind]Mode{
 	PromptWaiting: Alert, HostDown: Alert, HostUp: InApp, ForwardDropped: Alert, ForwardBack: InApp,
 	AWSSessionExpiring: Alert, AWSSessionExpired: Alert, KeyInstalled: InApp, KeyInstallFailed: Alert,
-	Update: Alert,
+	Update: Alert, SyncBackupFailed: Alert, SyncBackupLate: Alert, SyncBackupRecovered: InApp,
 }
 
 // Event is what a caller posts.

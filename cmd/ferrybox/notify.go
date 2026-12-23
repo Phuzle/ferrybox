@@ -31,7 +31,7 @@ func withNotifications(services []daemon.Service) []daemon.Service {
 		case *syncapi.Service:
 			s.Changes = n
 		case *pull.Puller:
-			s.Changes = n
+			s.Notify, s.Changes = n, n
 		case *selfupdate.Updater:
 			s.Notify = n
 		}

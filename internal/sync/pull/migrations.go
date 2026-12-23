@@ -57,6 +57,27 @@ var migrations = []db.Migration{
 			text TEXT NOT NULL
 		) STRICT;
 		CREATE INDEX sync_run_logs_run ON sync_run_logs(run, id)`},
+	// Times are UTC, or '' for none. A job may be one the app pushes, which
+	// has no row in sync_pull_jobs.
+	{Version: 2, Name: "create schedules", SQL: `
+		CREATE TABLE sync_schedules (
+			tenant      TEXT NOT NULL REFERENCES sync_tenants(name) ON DELETE CASCADE,
+			job         TEXT NOT NULL,
+			kind        TEXT NOT NULL CHECK (kind IN ('hours', 'daily', 'weekly', 'none')),
+			hours       INTEGER NOT NULL DEFAULT 0,
+			at          TEXT NOT NULL DEFAULT '', -- HH:MM, local time
+			weekday     TEXT NOT NULL DEFAULT '',
+			alert_after INTEGER NOT NULL,         -- seconds; 0 is the default, -1 never
+			paused      INTEGER NOT NULL DEFAULT 0,
+			since       TEXT NOT NULL DEFAULT '', -- made or resumed: lateness counts from here
+			next_at     TEXT NOT NULL DEFAULT '',
+			retry_at    TEXT NOT NULL DEFAULT '',
+			attempt     INTEGER NOT NULL DEFAULT 0, -- which try the one at retry_at is
+			late_at     TEXT NOT NULL DEFAULT '', -- the user was told
+			failing_at  TEXT NOT NULL DEFAULT '', -- the user was told
+			created_at  TEXT NOT NULL,
+			PRIMARY KEY (tenant, job)
+		) STRICT`},
 }
 
 func init() { db.Register(Domain, migrations...) }

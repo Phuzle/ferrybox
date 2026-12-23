@@ -24,6 +24,7 @@ its own, and its image needs no Node:
 ferrybox sync apps add shop-db -on vps -docker shop-db-1
 ferrybox sync jobs add shop-db/data -postgres main=shop
 ferrybox sync run shop-db/data
+ferrybox sync schedule set shop-db/data -daily 03:00
 ```
 
 The options are `-host`, `-port`, `-user`, `-password-env` and, for an app on the host itself, `-container`. All else on

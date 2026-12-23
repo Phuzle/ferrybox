@@ -45,7 +45,8 @@ var (
 	passwordRE = regexp.MustCompile(`(?i)\bpassword\s*=`)
 )
 
-// checkDatabase is checkOptions in databases.ts. It says which option is
+// checkDatabase is checkOptions in databases.ts, and stricter with user and
+// host, which are shown in commands and pages. It says which option is
 // wrong, never its value: a pasted URL holds a password.
 func checkDatabase(s Source) error {
 	if (s.Kind == KindPostgres || s.Kind == KindMySQL) && s.Database == "" {
@@ -58,6 +59,12 @@ func checkDatabase(s Source) error {
 		if strings.Contains(v, "://") || passwordRE.MatchString(v) {
 			return fmt.Errorf("the %s looks like a connection string; give the plain name, and the password through an environment variable", what)
 		}
+	}
+	if strings.ContainsAny(s.User, ":@") {
+		return errors.New("the user cannot have a : or @; give the plain name, and the password through an environment variable")
+	}
+	if strings.Contains(s.Host, "@") {
+		return errors.New("the host cannot have an @; give the plain name or address, and the user and password on their own")
 	}
 	if strings.HasPrefix(s.Host, "-") || strings.HasPrefix(s.User, "-") {
 		return errors.New("the host or user cannot start with a dash")

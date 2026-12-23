@@ -81,6 +81,18 @@ const kindText: Record<
     title: "Key install failed",
     description: "Adding a key to a server did not work.",
   },
+  "sync.backup.failed": {
+    title: "Backup failed",
+    description: "A scheduled backup failed, and trying again did not help.",
+  },
+  "sync.backup.late": {
+    title: "Backup late",
+    description: "A job has had no good backup for too long.",
+  },
+  "sync.backup.recovered": {
+    title: "Backup works again",
+    description: "A failing or late job has a new backup.",
+  },
   "ferrybox.update": {
     title: "ferrybox updated",
     description: "A new version is installed, ferrybox restarts into it, or the upgrade failed.",
