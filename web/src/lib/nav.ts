@@ -357,6 +357,7 @@ export const detailRoutes: DetailRoute[] = [
   { pattern: "/ssh/hosts/:name", parent: "/ssh/hosts", title: (p) => p.name },
   { pattern: "/tunnels/:id", parent: "/tunnels", title: (p) => forwardPageTitle(p.id) },
   { pattern: "/sync/apps/:app", parent: "/sync/apps", title: (p) => p.app },
+  { pattern: "/sync/apps/:app/restore", parent: "/sync/apps", title: (p) => `Restore ${p.app}`, listParams: [] },
   { pattern: "/sync/connections/:name", parent: "/sync/connections", title: (p) => p.name },
   { pattern: "/sync/runs/:id", parent: "/sync/runs", title: (p) => knownRunTitle(p.id) },
   { pattern: "/sync/snapshots/:tag", parent: "/sync/snapshots", title: (p) => p.tag, listParams: ["app", "job"] },

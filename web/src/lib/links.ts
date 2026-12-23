@@ -92,9 +92,10 @@ const kindPages: Record<string, string> = {
 
 // linkPages are the dashboard's pages, and detailPrefixes the paths its
 // detail pages sit under ("/ssh/hosts/" for /ssh/hosts/:name): the pages
-// and details of notify.Page.
+// and details of notify.Page. A page below an object's own (its Restore)
+// is not one: no alert links there.
 export const linkPages = allPages.map((p) => p.path)
-export const detailPrefixes = detailRoutes.map((d) => d.pattern.replace(/[^/]*$/, ""))
+export const detailPrefixes = detailRoutes.filter((d) => /^[^:]*\/:\w+$/.test(d.pattern)).map((d) => d.pattern.replace(/[^/]*$/, ""))
 
 // detailSegment is one escaped path segment, as notify.Page's.
 const detailSegment = /^[A-Za-z0-9._~%@+-]+$/

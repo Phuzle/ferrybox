@@ -1,5 +1,5 @@
 import * as React from "react"
-import { EllipsisIcon, KeyRoundIcon, PauseIcon, PencilIcon, PlayIcon, PlusIcon, SquareIcon, StethoscopeIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
+import { ArchiveRestoreIcon, EllipsisIcon, KeyRoundIcon, PauseIcon, PencilIcon, PlayIcon, PlusIcon, SquareIcon, StethoscopeIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
 
 import { Details, Facts, Failed, Field, Nothing, PageHeader, Reading, Section } from "@/components/page"
 import { PullJobsTable, usePause, type PulledJob } from "@/components/pull-bits"
@@ -23,6 +23,7 @@ import {
   forgetApp,
   formatBytes,
   integrityPath,
+  restorePath,
   syncApi,
   syncData,
   syncKeys,
@@ -124,6 +125,14 @@ export function SyncAppPage({ app }: { app: string }) {
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
+            {t.snapshots > 0 && (
+              <Button variant="outline" asChild>
+                <Link href={restorePath(t.name)}>
+                  <ArchiveRestoreIcon data-icon="inline-start" />
+                  Restore
+                </Link>
+              </Button>
+            )}
             {pulled && (
               <Button onClick={() => setSearchParams({ new: "job" }, { replace: true })}>
                 <PlusIcon data-icon="inline-start" />

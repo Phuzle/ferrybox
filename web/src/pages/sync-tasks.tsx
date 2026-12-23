@@ -12,10 +12,12 @@ import { copyText, runAction } from "@/lib/actions"
 import { activityKeys, elapsed } from "@/lib/activity"
 import { plural } from "@/lib/format"
 import { queryCache } from "@/lib/query"
+import { loadSteps } from "@/lib/restore"
 import { Link } from "@/lib/router"
-import { errorCode, formatBytes, snapshotPath, syncApi, syncKeys, tasksPath, taskTitle, type SyncTask } from "@/lib/sync"
+import { type FileList, type SnapshotDetail, type SnapshotRef, type SyncTask, errorCode, formatBytes, snapshotPath, syncApi, syncKeys, taskTitle, tasksPath } from "@/lib/sync"
 import { visibleText } from "@/lib/untrusted"
 import { useQuery } from "@/lib/use-query"
+import { CopyButton } from "@/pages/aws-databases"
 
 // SyncTasksPage (/sync/tasks) lists the restores and checks that run now or
 // ended in the last hour.
@@ -107,6 +109,8 @@ export function SyncTaskPage({ id }: { id: string }) {
         <p className="text-sm text-muted-foreground">The snapshot is marked damaged. The next backup sends the damaged data again if the app still has it.</p>
       )}
 
+      {restore && t.state === "done" && t.to && <LoadDatabases task={t} to={t.to} />}
+
       <Section title="Details">
         <Field label="Snapshot">
           <Link href={snapshotPath({ app: t.tenant, job: t.job, tag: t.tag })} className="underline underline-offset-4">
@@ -180,5 +184,34 @@ export function SyncTaskPage({ id }: { id: string }) {
         </Section>
       )}
     </>
+  )
+}
+
+// LoadDatabases says how to look at the databases a restore brought back.
+function LoadDatabases({ task: t, to }: { task: SyncTask; to: string }) {
+  const r = { app: t.tenant, job: t.job, tag: t.tag }
+  const sources = useQuery<SnapshotDetail>(syncKeys.snapshot(r)).data?.sources ?? []
+  const here = sources.filter((s) => s.kind !== "folder" && (!t.path || t.path === s.name || t.path.startsWith(`${s.name}/`)))
+  // A part is restored under its own name, without the folders above it.
+  const cut = t.path ? t.path.lastIndexOf("/") + 1 : 0
+  return here.map((s) => <LoadDatabase key={s.name} r={r} source={s} only={t.path} cut={cut} to={to} />)
+}
+
+function LoadDatabase({ r, source, only, cut, to }: { r: SnapshotRef; source: { name: string; kind: string }; only?: string; cut: number; to: string }) {
+  const files = useQuery<FileList>(syncKeys.files(r, source.name)).data?.entries.filter((e) => e.type === "file") ?? []
+  const file = files.length === 1 && (cut === 0 || files[0].path === only) ? files[0].path.slice(cut) : undefined
+  const steps = file ? loadSteps(source.kind, to, file) : []
+  if (steps.length === 0) return null
+  return (
+    <Section title={`Look at the database ${source.name}`} note={source.kind === "sqlite" ? undefined : "This loads it into a new, empty database on this Mac"} plain>
+      <div className="border-t">
+        {steps.map((c) => (
+          <div key={c} className="flex items-center gap-2 border-b py-2">
+            <code className="min-w-0 flex-1 font-mono text-xs wrap-anywhere">{c}</code>
+            <CopyButton text={c} label={`Copy ${c}`} what="the command" />
+          </div>
+        ))}
+      </div>
+    </Section>
   )
 }

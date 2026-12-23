@@ -6,7 +6,7 @@
 // go to the dialog's own state and nowhere else: never the query cache, the
 // address, a toast or storage.
 
-import { ArchiveIcon, BoxesIcon, PlusIcon, ShieldCheckIcon } from "lucide-react"
+import { ArchiveIcon, ArchiveRestoreIcon, BoxesIcon, PlusIcon, ShieldCheckIcon } from "lucide-react"
 
 import { ApiError, request } from "@/lib/api"
 import type { ActivityList } from "@/lib/activity"
@@ -191,7 +191,7 @@ export const syncKeys = {
   apps: "/v1/sync/tenants",
   app: appURL,
   jobs: "/v1/sync/jobs",
-  snapshots: (app: string, job: string, after?: string) => withSearch(snapshotsURL(app, job), { limit: String(snapshotsPerPage), after }),
+  snapshots: (app: string, job: string, after?: string, limit = snapshotsPerPage) => withSearch(snapshotsURL(app, job), { limit: String(limit), after }),
   snapshot: snapshotURL,
   files: (r: SnapshotRef, path: string, offset = 0) =>
     withSearch(`${snapshotURL(r)}/files`, { path, offset: offset ? String(offset) : undefined, limit: String(pageSize) }),
@@ -284,6 +284,8 @@ export const snapshotsPath = "/sync/snapshots"
 export const tasksPath = "/sync/tasks"
 export const integrityPath = "/sync/integrity"
 export const appPath = (app: string) => buildPath("/sync/apps/:app", { app })
+// restorePath gets the app's data back, from one of its jobs.
+export const restorePath = (app: string, job?: string) => withSearch(buildPath("/sync/apps/:app/restore", { app }), { job })
 export const taskPath = (id: string) => buildPath("/sync/tasks/:id", { id })
 // jobPath is the job's snapshots.
 export const jobPath = (app: string, job: string) => withSearch(snapshotsPath, { app, job })
@@ -468,6 +470,9 @@ export function syncCommands(cache: QueryCache): CommandItem[] {
         icon: BoxesIcon,
         href: appPath(a.name),
       })
+    for (const a of data.tenants)
+      if (a.snapshots > 0)
+        items.push({ id: `restore:${a.name}`, group: "Actions", label: `Restore ${a.name}`, icon: ArchiveRestoreIcon, keywords: ["get back", "recover", "backup"], href: restorePath(a.name) })
   }
   // Jobs, from the jobs list and any app's page, each once.
   const jobs = new Map<string, SyncJob>()

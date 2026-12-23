@@ -89,6 +89,7 @@ import { AWSSSOPage } from "@/pages/aws-sso"
 import { AWSHistoryPage } from "@/pages/aws-history"
 import { AWSSSOSessionPage } from "@/pages/aws-sso-session"
 import { AWSProfilePage } from "@/pages/aws-profile"
+import { SyncRestorePage } from "@/pages/sync-restore"
 import { SyncAppPage } from "@/pages/sync-app"
 import { SyncAppsPage } from "@/pages/sync-apps"
 import { SyncConnectionPage, SyncConnectionsPage } from "@/pages/sync-connections"
@@ -359,6 +360,8 @@ function Dashboard({
             <AWSProfilePage key={route.params.profile} profile={route.params.profile} />
           ) : route?.detail?.pattern === "/keys/:id" ? (
             <KeyPage key={route.params.id} id={route.params.id} hosts={hosts} prompts={prompts} />
+          ) : route?.detail?.pattern === "/sync/apps/:app/restore" ? (
+            <SyncRestorePage key={route.params.app} app={route.params.app} />
           ) : route?.detail?.pattern === "/sync/apps/:app" ? (
             <SyncAppPage key={route.params.app} app={route.params.app} />
           ) : route?.detail?.pattern === "/sync/connections/:name" ? (
