@@ -269,6 +269,10 @@ const table: SyncRoute[] = [
     method: "PUT",
     pattern: "/v1/sync/tenants/{tenant}/jobs/{job}/retention",
     handle: async (c) => {
+      // A pulled job may have no backup yet.
+      const pulled = c.sync.pull.apps.some((a) => a.tenant === c.p.tenant && a.jobs.some((j) => j.job === c.p.job))
+      if (pulled && !c.sync.jobs.some((j) => j.tenant === c.p.tenant && j.name === c.p.job))
+        c.sync.jobs.push({ tenant: c.p.tenant, name: c.p.job, created: new Date().toISOString(), keepDays: 30, keepLast: 7, snapshots: [] })
       const job = findJob(c)
       const { keepDays = job.keepDays, keepLast = job.keepLast } = await c.body<{ keepDays?: number; keepLast?: number }>()
       if (!(keepDays >= 0 && keepDays <= 36500) || !(keepLast >= 1 && keepLast <= 100000)) return fail(400, "bad_request", "keepDays is 0-36500, keepLast 1-100000")

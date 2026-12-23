@@ -344,28 +344,41 @@ func checkApp(a App) error {
 	return nil
 }
 
+// HasJob says whether tenant's job is one ferrybox pulls.
+func (s *pullStore) HasJob(ctx context.Context, tenant, job string) (ok bool, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sync_pull_jobs WHERE tenant = ? AND job = ?)`, tenant, job).Scan(&ok)
+	return ok, err
+}
+
 // RemoveApp and RemoveJob take the schedules too: there is nothing left to
-// run.
+// run. A job without any backup, which exists for its retention only, goes
+// as well.
 func (s *pullStore) RemoveApp(ctx context.Context, tenant string) error {
-	return s.removeWith(ctx, "pulled app "+tenant,
+	return s.removeWith(ctx, "pulled app "+tenant, []string{
 		`DELETE FROM sync_schedules WHERE tenant = ?1 AND job IN (SELECT job FROM sync_pull_jobs WHERE tenant = ?1)`,
-		`DELETE FROM sync_pull_apps WHERE tenant = ?1`, tenant)
+		`DELETE FROM sync_jobs AS j WHERE tenant = ?1 AND name IN (SELECT job FROM sync_pull_jobs WHERE tenant = ?1)` + noSnapshot,
+	}, `DELETE FROM sync_pull_apps WHERE tenant = ?1`, tenant)
 }
 
 func (s *pullStore) RemoveJob(ctx context.Context, tenant, job string) error {
-	return s.removeWith(ctx, "pull job "+tenant+"/"+job,
+	return s.removeWith(ctx, "pull job "+tenant+"/"+job, []string{
 		`DELETE FROM sync_schedules WHERE tenant = ?1 AND job = ?2 AND EXISTS (SELECT 1 FROM sync_pull_jobs WHERE tenant = ?1 AND job = ?2)`,
-		`DELETE FROM sync_pull_jobs WHERE tenant = ?1 AND job = ?2`, tenant, job)
+		`DELETE FROM sync_jobs AS j WHERE tenant = ?1 AND name = ?2 AND EXISTS (SELECT 1 FROM sync_pull_jobs WHERE tenant = ?1 AND job = ?2)` + noSnapshot,
+	}, `DELETE FROM sync_pull_jobs WHERE tenant = ?1 AND job = ?2`, tenant, job)
 }
 
-func (s *pullStore) removeWith(ctx context.Context, what, first, q string, args ...any) error {
+const noSnapshot = ` AND NOT EXISTS (SELECT 1 FROM sync_snapshots n WHERE n.tenant = j.tenant AND n.job = j.name)`
+
+func (s *pullStore) removeWith(ctx context.Context, what string, first []string, q string, args ...any) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, first, args...); err != nil {
-		return err
+	for _, q := range first {
+		if _, err := tx.ExecContext(ctx, q, args...); err != nil {
+			return err
+		}
 	}
 	res, err := tx.ExecContext(ctx, q, args...)
 	if err != nil {

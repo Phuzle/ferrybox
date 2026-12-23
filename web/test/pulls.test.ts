@@ -120,11 +120,24 @@ describe("commands to copy", () => {
       ],
     }
     const form = formOf("shop", job)
-    expect(form.lost).toBe(false)
     expect(pullCommands.setJob(form)).toBe("ferrybox sync jobs add shop/data -folder 'files=/srv/x y' -postgres main=shop -container db -password-env PGPASSWORD -max-size 200G")
     const two = { ...job, sources: [...job.sources, { kind: "mysql" as const, name: "old", database: "old" }] }
-    expect(formOf("shop", two).lost).toBe(true) // each with its own login
-    expect(formOf("shop", { ...job, sources: [{ ...job.sources[1], uriEnv: "URI" }] }).lost).toBe(true)
+    // Each with its own login.
+    expect(pullCommands.setJob(formOf("shop", two))).toBe(
+      "ferrybox sync jobs add shop/data -folder 'files=/srv/x y' -postgres main=shop -mysql old=old -for main -container db -password-env PGPASSWORD -max-size 200G"
+    )
+    // One login, and options that only one database takes.
+    const own: PullJob = {
+      ...job,
+      sources: [
+        { kind: "mysql", name: "old", database: "old", container: "db", tool: "mariadb-dump" },
+        { kind: "mongodb", name: "docs", container: "db", uriEnv: "URI", oplog: true },
+      ],
+    }
+    expect(formOf("shop", own).login.container).toBe("db")
+    expect(pullCommands.setJob(formOf("shop", own))).toBe(
+      "ferrybox sync jobs add shop/data -mysql old=old -mongodb docs -container db -for old -tool mariadb-dump -for docs -uri-env URI -oplog -max-size 200G"
+    )
   })
 })
 

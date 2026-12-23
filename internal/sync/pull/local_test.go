@@ -400,3 +400,65 @@ func TestScheduledBackup(t *testing.T) {
 		t.Errorf("%v", got)
 	}
 }
+
+// How long backups are kept can be said before there is one.
+func TestRetentionBeforeTheFirstBackup(t *testing.T) {
+	node := runtimePath(t)
+	dir := t.TempDir()
+	write(t, dir+"/a.txt", "hello")
+	home(t)
+	r := newRig(t, nil)
+	src := Source{Kind: "folder", Name: "f", Path: dir}
+	r.app("", App{Tenant: "a", Runtime: RuntimeHost, Node: node}, "a", src)
+	mux := http.NewServeMux()
+	for _, x := range r.Sync.Routes() {
+		mux.Handle(x.Pattern, x.Handler)
+	}
+	put := func(job, body string, status int) (days, last, snapshots int) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("PUT", "/v1/sync/tenants/a/jobs/"+job+"/retention", strings.NewReader(body)))
+		var out struct {
+			Job struct{ KeepDays, KeepLast, Snapshots int }
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Code != status {
+			t.Fatalf("%s %s: %d %s", job, body, w.Code, w.Body)
+		}
+		return out.Job.KeepDays, out.Job.KeepLast, out.Job.Snapshots
+	}
+	jobs := func() int {
+		l, err := r.Sync.Store().Jobs(r.ctx, "a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(l)
+	}
+	put("nope", `{"keepDays": 90}`, http.StatusNotFound)
+	put("a", `{"keepDays": -1}`, http.StatusBadRequest)
+	if jobs() != 0 {
+		t.Fatal("a refused request made a job")
+	}
+	if d, l, _ := put("a", `{"keepDays": 90}`, http.StatusOK); d != 90 || l != 7 {
+		t.Errorf("keeps %d days, %d last", d, l)
+	}
+	put("a", `{"keepLast": 3}`, http.StatusOK)
+
+	r.wantState(r.pull("a", "a", TriggerManual), StateDone, "")
+	if d, l, n := put("a", `{"keepLast": 3}`, http.StatusOK); d != 90 || l != 3 || n != 1 {
+		t.Errorf("after a backup: %d days, %d last, %d snapshots", d, l, n)
+	}
+	// Removing the job keeps its backups, but not a job that has none.
+	if err := r.st.SetJob(r.ctx, "a", Job{Job: "b", Sources: []Source{src}}); err != nil {
+		t.Fatal(err)
+	}
+	put("b", `{"keepDays": 1}`, http.StatusOK)
+	if n := jobs(); n != 2 {
+		t.Errorf("%d jobs", n)
+	}
+	if err := r.st.RemoveJob(r.ctx, "a", "b"); err != nil || jobs() != 1 {
+		t.Errorf("%v, %d jobs", err, jobs())
+	}
+	if err := r.st.RemoveApp(r.ctx, "a"); err != nil || jobs() != 1 {
+		t.Errorf("%v, %d jobs", err, jobs())
+	}
+}

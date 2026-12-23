@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"io"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -48,12 +50,21 @@ func TestSyncCLI(t *testing.T) {
 		{"jobs add shop/data", exitUsage, "Usage"},
 		{"jobs add shop/data -folder a=x", exitError, "not a full path"},
 		{"jobs add shop/data -folder a=/x -max-size lots", exitUsage, "not a size"},
-		{"jobs add shop/data -folder a=/x -container db", exitUsage, "Usage"},
+		{"jobs add shop/data -folder a=/x -container db", exitUsage, "-container is for a database"},
 		{"jobs add shop/data -postgres main", exitError, "name the database"},
 		{"jobs add shop/data -postgres main=postgres://u:p@h/db", exitError, "looks like a connection string"},
 		{"jobs add shop/data -mysql main=app -user backup:s3cret@tcp(10.0.0.5:3306)", exitError, "the user cannot have a : or @"},
 		{"jobs add shop/data -postgres main=app -password-env hunter2!", exitError, "name of an environment variable"},
 		{"jobs add shop/data -postgres main=app -redis cache -container db -user u", exitOK, "Saved shop/data"},
+		{"jobs add shop/data -folder a=/x -user u", exitUsage, "-user is for a database"},
+		{"jobs add shop/data -postgres main=app -tool mysqldump", exitUsage, "-tool is for a mysql source"},
+		{"jobs add shop/data -postgres main=app -mysql old=app -for main -tool mysqldump", exitUsage, "-tool is for a mysql source"},
+		{"jobs add shop/data -postgres main=app -for old -user u", exitUsage, "-for old: no database"},
+		{"jobs add shop/data -postgres main=app -port 0", exitUsage, "from 1 to 65535"},
+		{"jobs add shop/data -mysql main=app -tool sh", exitError, "the tool is mysqldump or mariadb-dump"},
+		{"jobs add shop/data -mongodb m=app -oplog", exitError, "leave the database out"},
+		{"jobs add shop/data -mongodb m -uri-env mongodb://u:p@h", exitError, "name of an environment variable"},
+		{"jobs add shop/data -mongodb m -uri-env URI -user u", exitError, "one or the other"},
 		{"jobs add shop/data -folder a=/x -sqlite db=/y -max-size 2G", exitOK, "Saved shop/data"},
 		{"apps ls -json", exitOK, `"maxBytes": 2147483648`},
 		{"apps", exitOK, "a=/x, db=/y"},
@@ -110,5 +121,42 @@ func TestParseSize(t *testing.T) {
 		if n, err := parseSize(bad); err == nil {
 			t.Errorf("%q: %d", bad, n)
 		}
+	}
+}
+
+func TestDatabaseOptions(t *testing.T) {
+	parse := func(args string) ([]pull.Source, error) {
+		var o databaseOptions
+		fs := newFlagSet("x", io.Discard)
+		o.flags(fs)
+		if err := fs.Parse(strings.Fields(args)); err != nil {
+			t.Fatalf("%s: %v", args, err)
+		}
+		srcs := []pull.Source{{Kind: "folder", Name: "f", Path: "/x"}, {Kind: pull.KindPostgres, Name: "main", Database: "shop"},
+			{Kind: pull.KindMySQL, Name: "old", Database: "shop"}, {Kind: pull.KindMongoDB, Name: "docs"}}
+		return srcs, o.apply(srcs)
+	}
+	got, err := parse("-for old -user root -tool mariadb-dump -port 05432 -for docs -uri-env URI -oplog")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []pull.Source{{Kind: "folder", Name: "f", Path: "/x"}, {Kind: pull.KindPostgres, Name: "main", Database: "shop"},
+		{Kind: pull.KindMySQL, Name: "old", Database: "shop", User: "root", Tool: "mariadb-dump", Port: 5432},
+		{Kind: pull.KindMongoDB, Name: "docs", URIEnv: "URI", Oplog: true}}
+	if !slices.Equal(got, want) {
+		t.Errorf("%+v", got)
+	}
+	// What is for all comes first, wherever it stands before the first -for.
+	got, err = parse("-container db -user backup -password-env PW -for main -user admin -for main -port 1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, user := range []string{"", "admin", "backup", "backup"} {
+		if s := got[i]; s.User != user || i > 0 && (s.Container != "db" || s.PasswordEnv != "PW") || (s.Port == 1) != (i == 1) {
+			t.Errorf("%+v", s)
+		}
+	}
+	if got[0] != want[0] {
+		t.Errorf("a folder got database options: %+v", got[0])
 	}
 }

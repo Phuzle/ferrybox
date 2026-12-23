@@ -92,6 +92,7 @@ func (r *rig) start(change func(*Puller)) {
 		}
 		return diskFree(dir)
 	}}
+	svc.Pulled = r.Puller.HasJob
 	services := []daemon.Service{svc}
 	if change != nil {
 		change(r.Puller)

@@ -51,7 +51,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	awsSessions := &aws.Sessions{OnSignIn: forwards.AWSSignedIn}
 	syncSvc := &syncapi.Service{}
 	pulls := &pull.Puller{Sync: syncSvc, Askpass: askpass, Version: version}
-	syncSvc.Late = pulls.LateJobs
+	syncSvc.Late, syncSvc.Pulled = pulls.LateJobs, pulls.HasJob
 	health := &sshm.HealthChecker{Watcher: sshConfig}
 	// The kubeconfig's contexts (T-43): kubectl runs with aws on its PATH,
 	// for EKS contexts. kubectl forwards ask it which AWS profile a

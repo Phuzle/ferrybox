@@ -99,7 +99,7 @@ func (s *Service) storeChanged(c store.Changed) {
 //	POST   /v1/sync/tenants/{tenant}/token     a new token, in this answer only
 //	POST   /v1/sync/tenants/{tenant}/enable    also /disable
 //	GET    /v1/sync/jobs                       every job; ?tenant=
-//	PUT    …/jobs/{job}/retention              {"keepDays", "keepLast"}, ?confirm=
+//	PUT    …/jobs/{job}/retention              {"keepDays", "keepLast"}, ?confirm=; a pulled job may have no backup yet
 //	GET    …/jobs/{job}/snapshots              ?limit=&after=<tag>, newest first
 //	GET    …/snapshots/{tag}                   one; "latest" works for GETs
 //	DELETE …/snapshots/{tag}                   ?confirm=
@@ -624,6 +624,18 @@ func (s *Service) serveRetention(c *call) error {
 	s.retention.Lock()
 	defer s.retention.Unlock()
 	j, err := s.job(c)
+	fresh := false // it has no backup yet, and so no row
+	if e := (*refusal)(nil); errors.As(err, &e) && e.Code == "job_unknown" && s.Pulled != nil {
+		tenant, job := c.r.PathValue("tenant"), c.r.PathValue("job")
+		var perr error
+		if fresh, perr = s.Pulled(c.ctx(), tenant, job); perr != nil {
+			return perr
+		}
+		if fresh {
+			j = JobView{JobInfo: store.JobInfo{Tenant: tenant, Name: job, KeepDays: store.DefaultKeepDays, KeepLast: store.DefaultKeepLast}}
+			err = nil
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -636,6 +648,15 @@ func (s *Service) serveRetention(c *call) error {
 	}
 	if j.KeepDays < 0 || j.KeepDays > maxKeepDays || j.KeepLast < 1 || j.KeepLast > maxKeepLast {
 		return badRequest("keepDays is 0 to %d and keepLast 1 to %d", maxKeepDays, maxKeepLast)
+	}
+	if fresh {
+		if err := c.st.AddJob(c.ctx(), j.Tenant, j.Name, j.KeepDays, j.KeepLast); err != nil {
+			return err
+		}
+		if j, err = s.job(c); err != nil {
+			return err
+		}
+		return c.json(http.StatusOK, map[string]any{"job": j})
 	}
 	drops, err := c.st.RetentionDrops(c.ctx(), j.Tenant, j.Name, j.KeepDays, j.KeepLast)
 	if err != nil {
