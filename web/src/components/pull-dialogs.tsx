@@ -26,6 +26,7 @@ import {
   isDatabase,
   lateProblem,
   loginProblem,
+  newSource,
   noLogin,
   pathProblem,
   pullApi,
@@ -42,6 +43,7 @@ import {
   timingProblem,
   timingText,
   weekdays,
+  withKind,
   type Connection,
   type DatabaseLogin,
   type PullApp,
@@ -487,13 +489,6 @@ export function ScheduleDialog({ app, job, schedule, pushed, onClose }: { app: s
 
 // ---- a job
 
-const newSource = (kind: SourceKind, taken: string[]): PullJobForm["sources"][number] => {
-  const base = kind === "folder" ? "files" : kind === "file" ? "file" : isDatabase(kind) ? kind : "db"
-  let name = base
-  for (let i = 2; taken.includes(name); i++) name = `${base}-${i}`
-  return { kind, name, what: "" }
-}
-
 // PullJobDialog says what a job backs up: a new one with its schedule, or
 // old changed.
 export function PullJobDialog({ app, old, onClose }: { app: PullApp; old?: PullJob; onClose: () => void }) {
@@ -575,7 +570,7 @@ export function PullJobDialog({ app, old, onClose }: { app: PullApp; old?: PullJ
                 source={s}
                 problem={tried ? sourceProblem(s, names) : undefined}
                 onChange={(x) => setSource(i, x)}
-                onKind={(kind) => setSource(i, newSource(kind, names.filter((_, k) => k !== i)))}
+                onKind={(kind) => set({ sources: withKind(form.sources, i, kind) })}
                 onRemove={form.sources.length > 1 ? () => set({ sources: form.sources.filter((_, k) => k !== i) }) : undefined}
               />
             ))}

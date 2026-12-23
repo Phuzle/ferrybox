@@ -165,11 +165,11 @@ func (s *Store) Commit(ctx context.Context, tenant, job, tag, manifest string, s
 		return nil, false, err
 	}
 	err = s.durableTx(ctx, func(tx *sql.Tx) error {
-		if !jobExists {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO sync_jobs (tenant, name, created_at) VALUES (?, ?, ?)`,
-				tenant, job, nowText(t)); err != nil {
-				return err
-			}
+		// Whatever jobExists said: the row may have come since, with the
+		// retention that was saved (AddJob), or gone with a removed pull job.
+		if _, err := tx.ExecContext(ctx, `INSERT INTO sync_jobs (tenant, name, created_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING`,
+			tenant, job, nowText(t)); err != nil {
+			return err
 		}
 		_, err := tx.ExecContext(ctx, `
 			INSERT INTO sync_snapshots (tenant, job, tag, tag_fold, manifest, committed, committed_ns, files, bytes, blobs, receipt)

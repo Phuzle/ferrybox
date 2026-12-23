@@ -418,6 +418,55 @@ func TestCommit(t *testing.T) {
 	}
 }
 
+// A job's row may come or go while its first backup is committed: the
+// retention is saved, or the pull job is removed.
+func TestCommitWhileJobChanges(t *testing.T) {
+	ctx := context.Background()
+	for name, change := range map[string]func(*Store) error{
+		"retention": func(s *Store) error { return s.AddJob(ctx, "acme", "app", 90, 3) },
+		"removed": func(s *Store) error {
+			if err := s.AddJob(ctx, "acme", "app", 90, 3); err != nil {
+				return err
+			}
+			_, err := s.db.Exec(`DELETE FROM sync_jobs`)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.tenant(t, "acme")
+			m, n := f.push(t, "acme", map[string][]byte{"a": []byte("a")})
+			if name == "removed" {
+				if err := f.s.AddJob(ctx, "acme", "app", 30, 7); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Commit asks for the time after it looked for the job, and
+			// before its transaction.
+			now, done := f.s.now, false
+			f.s.now = func() time.Time {
+				if !done {
+					done = true
+					if err := change(f.s); err != nil {
+						t.Error(err)
+					}
+				}
+				return now()
+			}
+			if _, _, err := f.s.Commit(ctx, "acme", "app", "t1", m, n); err != nil || !done {
+				t.Fatalf("%v, changed: %v", err, done)
+			}
+			jobs, err := f.s.Jobs(ctx, "acme")
+			if err != nil || len(jobs) != 1 || jobs[0].Snapshots != 1 {
+				t.Fatalf("%+v %v", jobs, err)
+			}
+			if name == "retention" && (jobs[0].KeepDays != 90 || jobs[0].KeepLast != 3) {
+				t.Errorf("the saved retention is lost: %+v", jobs[0])
+			}
+		})
+	}
+}
+
 func TestSnapshots(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
