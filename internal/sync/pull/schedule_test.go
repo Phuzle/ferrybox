@@ -227,6 +227,22 @@ func (c *clockRig) tick() {
 	})
 }
 
+// ended waits until job has no run that counts: a little after its row says
+// that it ended. (The daemon's loop is woken then.)
+func (c *clockRig) ended(job string) {
+	c.t.Helper()
+	eventually(c.t, "the run of "+job+" ends", func() bool {
+		c.Puller.mu.Lock()
+		defer c.Puller.mu.Unlock()
+		for _, a := range c.active {
+			if a.job == job+"/"+job {
+				return false
+			}
+		}
+		return true
+	})
+}
+
 // pass lets d go by with the daemon awake. It ticks when something is due,
 // a minute after a run, and else every quarter of an hour, as if it had
 // ticked all along: a tick a minute takes minutes with -race.
@@ -433,12 +449,13 @@ func TestScheduleRetryStops(t *testing.T) {
 	// By hand, it works: no more tries.
 	c.with(func() { delete(c.fail, "a") })
 	c.pull("a", "a", TriggerManual)
-	eventually(t, "the retry is dropped", func() bool { return c.get("a").RetryAt == "" })
+	c.ended("a")
 	c.pass(50 * time.Minute)
 	c.wantStarts("a", "1 00:01", "1 00:01")
 	// A run by hand that fails is not tried again, and is no news.
 	c.with(func() { c.fail["a"] = unreachable })
 	c.pull("a", "a", TriggerManual)
+	c.ended("a")
 	c.pass(5 * time.Minute)
 	c.wantStarts("a", "1 00:01", "1 00:01", "1 00:51")
 	c.wantEvents()
@@ -498,7 +515,7 @@ func TestScheduleOverlap(t *testing.T) {
 	}
 	release := func(j string) {
 		c.with(func() { close(c.hold[j]); c.hold[j] = nil })
-		eventually(t, "the run ends", func() bool { return c.get(j).State != ScheduleRunning })
+		c.ended(j)
 		c.tick()
 	}
 	release("c")
@@ -522,7 +539,7 @@ func TestScheduleOverlap(t *testing.T) {
 	}
 	n := len(c.runs("c"))
 	c.with(func() { close(c.hold["c"]); c.hold["c"] = nil })
-	eventually(t, "the run by hand ends", func() bool { return c.get("c").State != ScheduleRunning })
+	c.ended("c")
 	c.tick()
 	if got := len(c.runs("c")); got != n {
 		t.Errorf("a backup that had just been made was made again")
