@@ -17,9 +17,11 @@ import (
 	"strings"
 	"testing"
 
+	clientjs "github.com/Phuzle/ferrybox/clients/js"
 	"github.com/Phuzle/ferrybox/internal/activity"
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	secrets "github.com/Phuzle/ferrybox/internal/keys/store"
+	"github.com/Phuzle/ferrybox/internal/notify"
 	"github.com/Phuzle/ferrybox/internal/sshm"
 	syncapi "github.com/Phuzle/ferrybox/internal/sync/api"
 	"github.com/Phuzle/ferrybox/internal/sync/drill"
@@ -47,6 +49,12 @@ func TestDashboardFeatures(t *testing.T) {
 	web := filepath.Join("..", "..", "web")
 	if _, err := os.Stat(filepath.Join(web, "node_modules", "react")); err != nil {
 		t.Skip("the web packages are not installed: run bun install")
+	}
+	if clientjs.PullClient() == nil {
+		if os.Getenv("FERRYBOX_EXPECT_CLIENT") != "" {
+			t.Fatal("the pull client is not built in")
+		}
+		t.Skip("no pull client: run `bun run --cwd clients/js build` first")
 	}
 	must := func(err error) {
 		t.Helper()
@@ -94,8 +102,11 @@ func TestDashboardFeatures(t *testing.T) {
 	svc.Late, svc.Pulled = pulls.LateJobs, pulls.HasJob
 	tests := &drill.Tester{Sync: svc, Checker: &sqlitecheck.Checker{Program: exe, Args: []string{sqlitecheck.Command}},
 		Free: func(string) (int64, error) { return 1 << 40, nil }}
+	// The changes that make open pages read again. No desktop alerts.
+	events := &notify.Service{Alerter: notify.AlertFunc(func(context.Context, string, string) error { return nil })}
+	svc.Changes, pulls.Changes, tests.Changes = events, events, events
 	d, err := daemon.Start(context.Background(), daemon.Options{Workspace: daemon.Workspace{Dir: ws}, HTTPAddr: "127.0.0.1:0",
-		Services: withHistory([]daemon.Service{svc, sshConfig, health, pulls, tests, &activity.Registry{Sources: []activity.Source{pulls, tests}}})})
+		Services: withHistory([]daemon.Service{events, svc, sshConfig, health, pulls, tests, &activity.Registry{Sources: []activity.Source{pulls, tests}}})})
 	must(err)
 	defer d.Shutdown(context.Background())
 
@@ -119,6 +130,10 @@ func TestDashboardFeatures(t *testing.T) {
 			w.WriteHeader(http.StatusConflict)
 		}
 		fmt.Fprint(w, out, errOut)
+	})
+	mux.HandleFunc("GET /v1/auth/session", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"authenticated": true, "password_set": true}`) // for the pages, with FERRYBOX_HOLD
 	})
 	srv := httptest.NewUnstartedServer(mux)
 	hold := os.Getenv("FERRYBOX_HOLD")
