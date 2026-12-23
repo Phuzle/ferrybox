@@ -59,8 +59,6 @@ export function changeInvalidations(c: DaemonChange): KeyMatch {
     case "sync.schedules":
       // A late job is late in its app's health too.
       return scheduleData
-    case "sync.tests":
-      return ["/v1/sync/tests", "/v1/sync/test-schedules", "/v1/activity"]
     case "sync.scrub":
       // Sent when a scrub starts and when it ends: what it found changes
       // the apps' and jobs' health.
