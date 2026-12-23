@@ -64,6 +64,7 @@ type Service struct {
 	runs     map[string]*run // by rotation
 	last     map[string]time.Time
 	previews map[string]*Preview
+	edits    map[string]*editCheck // by rotation
 	tokens   confirm.Tokens
 
 	// For tests: hook runs between steps, guardSeconds shortens the server's
@@ -119,6 +120,7 @@ func (s *Service) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 	s.ctx, s.stop = context.WithCancel(context.WithoutCancel(ctx))
 	s.gate = newGate()
 	s.runs, s.last, s.previews = map[string]*run{}, map[string]time.Time{}, map[string]*Preview{}
+	s.edits = map[string]*editCheck{}
 	return func(stopCtx context.Context) error {
 		// A removal under way loses its ssh here; its server puts the old
 		// line back.
@@ -599,6 +601,7 @@ func (s *Service) launch(id string, work func(*run)) (Rotation, error) {
 		s.finish(id)
 		s.mu.Lock()
 		delete(s.runs, id)
+		delete(s.edits, id)
 		s.last[id] = s.Now()
 		s.mu.Unlock()
 	})
@@ -630,7 +633,7 @@ func (s *Service) Get(id string) (Rotation, error) {
 	if err != nil {
 		return Rotation{}, err
 	}
-	decorate(&rot, runs[id])
+	s.decorate(&rot, runs[id])
 	return rot, nil
 }
 
@@ -643,8 +646,14 @@ func (s *Service) running() map[string]*run {
 	return maps.Clone(s.runs)
 }
 
-func decorate(rot *Rotation, r *run) {
+func (s *Service) decorate(rot *Rotation, r *run) {
 	if r == nil {
+		if rot.State == Active {
+			for i := range rot.Servers {
+				rot.Servers[i].CanUndo = rot.Servers[i].canUndo()
+			}
+			s.markEdited(rot)
+		}
 		return
 	}
 	rot.Running = true
@@ -662,7 +671,7 @@ func (s *Service) List() ([]Rotation, error) {
 	runs := s.running()
 	list, err := s.repo.list(context.WithoutCancel(s.ctx))
 	for i := range list {
-		decorate(&list[i], runs[list[i].ID])
+		s.decorate(&list[i], runs[list[i].ID])
 	}
 	return list, err
 }
@@ -739,7 +748,7 @@ func (s *Service) change(what, id, ref, token string) (Rotation, *Confirmation, 
 		return Rotation{}, nil, fmt.Errorf("%w: %s is %s", errConflict, sv.Dest, sv.State)
 	}
 	if what == "undo" {
-		if sv.Kind == KindElsewhere || !sv.touched || sv.State == Undone {
+		if !sv.canUndo() {
 			return Rotation{}, nil, fmt.Errorf("%w: nothing was changed on %s", errConflict, sv.Dest)
 		}
 		msg = fmt.Sprintf("this puts %s back on the old key and removes the new one there if ferrybox added it", sv.Dest)
