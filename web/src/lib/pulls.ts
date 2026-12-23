@@ -436,6 +436,20 @@ export type OwnOptions = Partial<DatabaseLogin> & Pick<PullSource, "uriEnv" | "t
 
 export type PullJobForm = { app: string; job: string; sources: { kind: SourceKind; name: string; what: string; own?: OwnOptions }[]; login: DatabaseLogin; maxSize: string }
 
+export const newSource = (kind: SourceKind, taken: string[]): PullJobForm["sources"][number] => {
+  const base = kind === "folder" ? "files" : kind === "file" ? "file" : isDatabase(kind) ? kind : "db"
+  let name = base
+  for (let i = 2; taken.includes(name); i++) name = `${base}-${i}`
+  return { kind, name, what: "" }
+}
+
+// withKind changes the kind of source i. It starts afresh: nothing of the old
+// one stays, least of all its own login, which the form does not show.
+export function withKind(sources: PullJobForm["sources"], i: number, kind: SourceKind): PullJobForm["sources"] {
+  const taken = sources.filter((_, k) => k !== i).map((s) => s.name)
+  return sources.map((s, k) => (k === i ? newSource(kind, taken) : s))
+}
+
 function loginFlags(l: Partial<DatabaseLogin>): string[] {
   const out: string[] = []
   // The port without leading zeros: older command lines read 05432 as octal.

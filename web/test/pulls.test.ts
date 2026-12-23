@@ -44,6 +44,7 @@ import {
   type PullJob,
   type Run,
   type Schedule,
+  withKind,
 } from "@/lib/pulls"
 import { QueryCache } from "@/lib/query"
 import { changeInvalidations } from "@/lib/query-events"
@@ -138,6 +139,27 @@ describe("commands to copy", () => {
     expect(pullCommands.setJob(formOf("shop", own))).toBe(
       "ferrybox sync jobs add shop/data -mysql old=old -mongodb docs -container db -for old -tool mariadb-dump -for docs -uri-env URI -oplog -max-size 200G"
     )
+  })
+
+  test("another kind of source keeps nothing of the old one", () => {
+    const form = formOf("shop", {
+      job: "data",
+      created: "",
+      maxBytes: 200 * 1024 ** 3,
+      sources: [
+        { kind: "postgres", name: "main", database: "shop", host: "db1", user: "shop", passwordEnv: "PW" },
+        { kind: "mysql", name: "old", database: "old", host: "db2", user: "root", passwordEnv: "OLD_PW", tool: "mariadb-dump" },
+      ],
+    })
+    expect(form.sources[1].own?.host).toBe("db2")
+    const sources = withKind(form.sources, 1, "postgres")
+    expect(sources).toEqual([form.sources[0], { kind: "postgres", name: "postgres", what: "" }])
+    sources[1].what = "new"
+    expect(pullCommands.setJob({ ...form, sources })).toBe(
+      "ferrybox sync jobs add shop/data -postgres main=shop -postgres postgres=new -for main -host db1 -user shop -password-env PW -max-size 200G"
+    )
+    // Its name is free again, those of the others are not.
+    expect(withKind(withKind(form.sources, 0, "folder"), 1, "folder").map((x) => x.name)).toEqual(["files", "files-2"])
   })
 })
 

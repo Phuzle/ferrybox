@@ -4,7 +4,7 @@
 
 import { request } from "@/lib/api"
 import { withSearch } from "@/lib/paths"
-import { connectionNameFor, isDatabase, loginProblem, noLogin, sourceProblem, targetProblem, timingProblem, type Connection, type DatabaseLogin, type PullJobForm, type PullSource, type Runtime, type SourceKind, type Timing } from "@/lib/pulls"
+import { connectionNameFor, isDatabase, loginProblem, newSource, noLogin, sourceProblem, targetProblem, timingProblem, type Connection, type DatabaseLogin, type PullJobForm, type PullSource, type Runtime, type SourceKind, type Timing } from "@/lib/pulls"
 import { appNameProblem, wholeNumber } from "@/lib/sync"
 
 export type Draft = {
@@ -61,13 +61,6 @@ export type SetupForm = {
   at: string
   weekday: string
   keepDays: string
-}
-
-export function newSource(kind: SourceKind, taken: string[]): PullJobForm["sources"][number] {
-  const first = kind === "folder" ? "files" : kind === "file" ? "file" : isDatabase(kind) ? kind : "db"
-  let name = first
-  for (let i = 2; taken.includes(name); i++) name = `${first}-${i}`
-  return { kind, name, what: "" }
 }
 
 export const emptySetup = (): SetupForm => ({ runtime: "docker", target: "", app: "", job: "data", sources: [newSource("folder", [])], login: noLogin, every: "daily", at: "03:00", weekday: "sun", keepDays: "30" })

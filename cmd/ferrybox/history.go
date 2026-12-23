@@ -67,7 +67,12 @@ func testEvent(t drill.Test) history.Event {
 	case t.Result == drill.Passed:
 		e.Result, e.Text = history.OK, "Test restore passed"
 	case t.Result == drill.Partial:
-		e.Result, e.Text, e.Detail = history.OK, "Test restore passed", "Dumps were not loaded"
+		e.Result, e.Text, e.Detail = history.OK, "Test restore passed in part", "Dumps were not loaded"
+		for _, p := range t.Parts {
+			if p.Result != drill.Passed && p.Result != drill.NotTested {
+				e.Detail = "Not all of it could be tested"
+			}
+		}
 	case t.Result == drill.OddResult:
 		e.Result, e.Text = history.Info, "Test restore needs a look"
 	case t.Result == drill.NotTested:

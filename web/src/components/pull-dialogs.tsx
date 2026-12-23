@@ -16,8 +16,7 @@ import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { runAction } from "@/lib/actions"
 import type { HostsResponse } from "@/lib/api"
-import { newSource } from "@/lib/drafts"
-import { connectionNameFor, connectionNameProblem, connectionPath, defaultLate, formOf, hostName, isDatabase, lateProblem, loginProblem, noLogin, pathProblem, pullApi, pullCommands, pullJobPath, pullKeys, runtimes, scheduleData, sizeProblem, sourceProblem, spanText, targetProblem, timingProblem, timingText, weekdays, type Connection, type DatabaseLogin, type PullApp, type PullAppForm, type PullJob, type PullJobForm, type Runtime, type Schedule, type Timing, type TimingKind } from "@/lib/pulls"
+import { connectionNameFor, connectionNameProblem, connectionPath, defaultLate, formOf, hostName, isDatabase, lateProblem, loginProblem, newSource, noLogin, pathProblem, pullApi, pullCommands, pullJobPath, pullKeys, runtimes, scheduleData, sizeProblem, sourceProblem, spanText, targetProblem, timingProblem, timingText, weekdays, withKind, type Connection, type DatabaseLogin, type PullApp, type PullAppForm, type PullJob, type PullJobForm, type Runtime, type Schedule, type Timing, type TimingKind } from "@/lib/pulls"
 import { navigate } from "@/lib/router"
 import { appNameProblem, appPath, wholeNumber } from "@/lib/sync"
 import { useQuery } from "@/lib/use-query"
@@ -503,7 +502,7 @@ export function PullJobDialog({ app, old, onClose }: { app: PullApp; old?: PullJ
                 source={s}
                 problem={tried ? sourceProblem(s, names) : undefined}
                 onChange={(x) => setSource(i, x)}
-                onKind={(kind) => setSource(i, newSource(kind, names.filter((_, k) => k !== i)))}
+                onKind={(kind) => set({ sources: withKind(form.sources, i, kind) })}
                 onRemove={form.sources.length > 1 ? () => set({ sources: form.sources.filter((_, k) => k !== i) }) : undefined}
               />
             ))}

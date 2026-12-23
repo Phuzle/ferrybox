@@ -14,7 +14,7 @@ func TestTestRestoresGoToTheTimeline(t *testing.T) {
 		text          string
 	}{
 		{drill.StateDone, drill.Passed, history.OK, "Test restore passed"},
-		{drill.StateDone, drill.Partial, history.OK, "Test restore passed"},
+		{drill.StateDone, drill.Partial, history.OK, "Test restore passed in part"},
 		{drill.StateDone, drill.OddResult, history.Info, "Test restore needs a look"},
 		{drill.StateDone, drill.NotTested, history.Info, "Backup not tested"},
 		{drill.StateDone, drill.Failed, history.Failed, "Test restore failed"},
@@ -29,6 +29,21 @@ func TestTestRestoresGoToTheTimeline(t *testing.T) {
 		}
 		if e.Detail == "secret_table is empty" || e.Detail == "open /private/x" {
 			t.Errorf("%s %s says what was found: %+v", tc.state, tc.result, e)
+		}
+	}
+}
+
+// Only dumps that were not loaded are called that: a database in use, or too
+// many of them, also leave a test partial.
+func TestPartialTestSaysWhy(t *testing.T) {
+	for _, tc := range []struct{ part, want string }{
+		{drill.NotTested, "Dumps were not loaded"},
+		{drill.Partial, "Not all of it could be tested"},
+	} {
+		e := testEvent(drill.Test{State: drill.StateDone, Result: drill.Partial,
+			Parts: []drill.Part{{Source: "files", Result: drill.Passed}, {Source: "db", Result: tc.part}}})
+		if e.Detail != tc.want {
+			t.Errorf("%s: %q, want %q", tc.part, e.Detail, tc.want)
 		}
 	}
 }

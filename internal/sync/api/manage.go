@@ -661,6 +661,7 @@ func (s *Service) serveRetention(c *call) error {
 		if err := c.st.AddJob(c.ctx(), j.Tenant, j.Name, j.KeepDays, j.KeepLast); err != nil {
 			return err
 		}
+		s.recordKept(old, j)
 		if j, err = s.job(c); err != nil {
 			return err
 		}
@@ -689,10 +690,14 @@ func (s *Service) serveRetention(c *call) error {
 	if err := c.st.SetRetention(c.ctx(), j.Tenant, j.Name, j.KeepDays, j.KeepLast); err != nil {
 		return err
 	}
+	s.recordKept(old, j)
+	return c.json(http.StatusOK, map[string]any{"job": j})
+}
+
+func (s *Service) recordKept(old, j JobView) {
 	if j.KeepDays != old.KeepDays || j.KeepLast != old.KeepLast {
 		s.recordChange(j.Tenant+"/"+j.Name, "Now kept for "+keeps(j.KeepDays, j.KeepLast), "It was "+keeps(old.KeepDays, old.KeepLast))
 	}
-	return c.json(http.StatusOK, map[string]any{"job": j})
 }
 
 func (s *Service) serveSnapshots(c *call) error {

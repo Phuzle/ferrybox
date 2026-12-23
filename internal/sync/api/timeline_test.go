@@ -98,3 +98,17 @@ func TestTimelineCommits(t *testing.T) {
 		t.Errorf("%+v", ev)
 	}
 }
+
+// How long to keep the backups can change before the first one, when the job
+// has no row yet. That gets its line, too.
+func TestTimelineRetentionBeforeFirstBackup(t *testing.T) {
+	d := newDash(t)
+	d.svc.Pulled = func(_ context.Context, tenant, job string) (bool, error) { return tenant == "acme" && job == "db", nil }
+	d.want(201, "POST", "/v1/sync/tenants", `{"name":"acme"}`, nil)
+	d.history.Take()
+	d.want(200, "PUT", "/v1/sync/tenants/acme/jobs/db/retention", `{"keepDays":0,"keepLast":5}`, nil)
+	got := d.history.Take()
+	if len(got) != 1 || !strings.HasPrefix(got[0], "change info acme/db: Now kept for the last 5 backups (It was ") {
+		t.Errorf("%q", got)
+	}
+}

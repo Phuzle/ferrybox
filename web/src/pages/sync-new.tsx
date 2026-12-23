@@ -14,11 +14,11 @@ import { UntrustedText } from "@/components/untrusted-text"
 import { errorMessage, runAction } from "@/lib/actions"
 import type { HostsResponse } from "@/lib/api"
 import { routeMissing } from "@/lib/aws-databases"
-import { draftIs, draftKeys, draftOf, draftPath, draftsApi, emptySetup, formOfDraft, hasProblems, newBackupPath, newSource, setupProblems, type Draft, type DraftState, type Every, type SetupForm, type SetupProblems } from "@/lib/drafts"
+import { draftIs, draftKeys, draftOf, draftPath, draftsApi, emptySetup, formOfDraft, hasProblems, newBackupPath, setupProblems, type Draft, type DraftState, type Every, type SetupForm, type SetupProblems } from "@/lib/drafts"
 import { plural } from "@/lib/format"
 import { hostsKeys } from "@/lib/hosts"
 import { visible } from "@/lib/overview"
-import { hostName, isDatabase, pullJobPath, pullKeys, runsAs, runtimes, sourceKinds, sourceWhat, timingText, weekdays, type Connection, type PullApp, type Runtime } from "@/lib/pulls"
+import { hostName, isDatabase, pullJobPath, pullKeys, runsAs, runtimes, sourceKinds, sourceWhat, timingText, weekdays, withKind, type Connection, type PullApp, type Runtime } from "@/lib/pulls"
 import { queryCache } from "@/lib/query"
 import { Link, navigate, useSearchParam } from "@/lib/router"
 import { appsPath, errorCode } from "@/lib/sync"
@@ -182,7 +182,7 @@ function Setup({ form: f, setForm, waiting, onSent }: { form: SetupForm; setForm
                 source={s}
                 problem={p.sources[i]}
                 onChange={(x) => setSource(i, x)}
-                onKind={(kind) => setSource(i, newSource(kind, names.filter((_, k) => k !== i)))}
+                onKind={(kind) => set({ sources: withKind(f.sources, i, kind) })}
                 onRemove={f.sources.length > 1 ? () => set({ sources: f.sources.filter((_, k) => k !== i) }) : undefined}
               />
             ))}
