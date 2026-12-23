@@ -375,3 +375,28 @@ func TestDamagedClient(t *testing.T) {
 		t.Errorf("%v %s", cmd.ProcessState, out)
 	}
 }
+
+// A real backup of this machine, started by its schedule.
+func TestScheduledBackup(t *testing.T) {
+	node := runtimePath(t)
+	dir := t.TempDir()
+	write(t, dir+"/a.txt", "hello")
+	home(t)
+	r := newRig(t, nil)
+	r.app("", App{Tenant: "a", Runtime: RuntimeHost, Node: node}, "a", Source{Kind: "folder", Name: "f", Path: dir})
+	if _, err := r.SetSchedule(r.ctx, "a", "a", Timing{Kind: EveryHours, Hours: 1}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the backup", func() bool {
+		s, err := r.Schedule(r.ctx, "a", "a")
+		return err == nil && s.LastGood != "" && s.State == ScheduleWaiting
+	})
+	l, err := r.st.Runs(r.ctx, "a", "a", 0, 10)
+	if err != nil || len(l) != 1 || l[0].Trigger != TriggerSchedule {
+		t.Fatalf("%+v %v", l, err)
+	}
+	r.wantState(l[0], StateDone, "")
+	if got := tree(t, r.restore("a", "a", l[0].Tag)+"/f"); got["a.txt"] != "hello" {
+		t.Errorf("%v", got)
+	}
+}

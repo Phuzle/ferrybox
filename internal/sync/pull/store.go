@@ -107,6 +107,8 @@ type Job struct {
 	MaxBytes int64  `json:"maxBytes"`
 	Created  string `json:"created"`
 	LastRun  *Run   `json:"lastRun,omitempty"`
+	// Schedule is set where the API lists jobs.
+	Schedule *Schedule `json:"schedule,omitempty"`
 }
 
 // Run states.
@@ -342,12 +344,37 @@ func checkApp(a App) error {
 	return nil
 }
 
+// RemoveApp and RemoveJob take the schedules too: there is nothing left to
+// run.
 func (s *pullStore) RemoveApp(ctx context.Context, tenant string) error {
-	return s.remove(ctx, "pulled app "+tenant, `DELETE FROM sync_pull_apps WHERE tenant = ?`, tenant)
+	return s.removeWith(ctx, "pulled app "+tenant,
+		`DELETE FROM sync_schedules WHERE tenant = ?1 AND job IN (SELECT job FROM sync_pull_jobs WHERE tenant = ?1)`,
+		`DELETE FROM sync_pull_apps WHERE tenant = ?1`, tenant)
 }
 
 func (s *pullStore) RemoveJob(ctx context.Context, tenant, job string) error {
-	return s.remove(ctx, "pull job "+tenant+"/"+job, `DELETE FROM sync_pull_jobs WHERE tenant = ? AND job = ?`, tenant, job)
+	return s.removeWith(ctx, "pull job "+tenant+"/"+job,
+		`DELETE FROM sync_schedules WHERE tenant = ?1 AND job = ?2 AND EXISTS (SELECT 1 FROM sync_pull_jobs WHERE tenant = ?1 AND job = ?2)`,
+		`DELETE FROM sync_pull_jobs WHERE tenant = ?1 AND job = ?2`, tenant, job)
+}
+
+func (s *pullStore) removeWith(ctx context.Context, what, first, q string, args ...any) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, first, args...); err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx, q, args...)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("%s: %w", what, ErrUnknown)
+	}
+	return tx.Commit()
 }
 
 func (s *pullStore) remove(ctx context.Context, what, q string, args ...any) error {
@@ -507,13 +534,18 @@ func (s *pullStore) end(ctx context.Context, r Run) error {
 	return err
 }
 
-// interrupt closes the runs a daemon that is gone left running.
-func (s *pullStore) interrupt(ctx context.Context) (int64, error) {
-	res, err := s.db.ExecContext(ctx, `UPDATE sync_runs SET state = 'interrupted', ended_at = ?, code = 'interrupted', error = 'ferrybox stopped during this backup' WHERE state = 'running'`, s.stamp())
-	if err != nil {
-		return 0, err
+// interrupt closes the runs a daemon that is gone left running, and returns
+// them.
+func (s *pullStore) interrupt(ctx context.Context) ([]Run, error) {
+	runs, err := s.queryRuns(ctx, `WHERE state = 'running'`)
+	for i := range runs {
+		r := &runs[i]
+		r.State, r.Code, r.Error, r.Ended = StateInterrupted, CodeInterrupted, "ferrybox stopped during this backup", s.stamp()
+		if err == nil {
+			err = s.end(ctx, *r)
+		}
 	}
-	return res.RowsAffected()
+	return runs, err
 }
 
 func (s *pullStore) addLog(ctx context.Context, run int64, text string) error {

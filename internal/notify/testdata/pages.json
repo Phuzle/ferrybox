@@ -46,6 +46,9 @@
     { "kind": "forward.back", "link": "/aws/clusters", "want": "/aws/clusters" },
     { "kind": "something.new", "link": "/sync/apps/acme", "want": "/sync/apps/acme" },
     { "kind": "something.new", "link": "/sync/snapshots/20261222T020003Z?app=acme&job=nightly", "want": "/sync/snapshots/20261222T020003Z?app=acme&job=nightly" },
+    { "kind": "sync.backup.late", "link": "/sync/apps/acme", "want": "/sync/apps/acme" },
+    { "kind": "sync.backup.failed", "link": "", "want": "/sync/apps" },
+    { "kind": "sync.backup.recovered", "link": "", "want": "/sync/apps" },
     { "kind": "something.new", "link": "/sync/tasks/9f3c", "want": "/sync/tasks/9f3c" },
     { "kind": "something.new", "link": "/sync/integrity", "want": "/sync/integrity" },
     { "kind": "something.new", "link": "/sync/apps/acme/nightly", "want": "/" }

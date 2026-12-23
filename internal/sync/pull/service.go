@@ -77,6 +77,16 @@ type Puller struct {
 	Version string
 	// OnRunEnd, when set, hears of every run that ended.
 	OnRunEnd func(Run)
+	// Notify hears when a job starts failing, is late, or works again.
+	Notify notify.Poster
+	// Now and Zone are the schedules' clock (tests); nil means the
+	// machine's.
+	Now  func() time.Time
+	Zone *time.Location
+	// NoSchedules leaves the schedules alone (tests).
+	NoSchedules bool
+	// pull stands in for a run's work (tests).
+	pull func(context.Context, *active) error
 
 	mu     sync.Mutex
 	st     *pullStore
@@ -86,6 +96,12 @@ type Puller struct {
 	wg     sync.WaitGroup
 	active map[int64]*active
 	ended  []Run // newest last
+	kick   chan struct{}
+
+	// schedMu is held while a schedule is changed. It is taken before mu.
+	schedMu  sync.Mutex
+	lastTick time.Time
+	awake    time.Time // when the machine last woke, or ferrybox started
 }
 
 var (
@@ -102,6 +118,8 @@ var (
 type active struct {
 	cancel context.CancelCauseFunc
 	done   chan struct{}
+	host   string
+	job    string // app/job
 
 	mu       sync.Mutex
 	run      Run
@@ -143,18 +161,28 @@ func (p *Puller) Start(ctx context.Context, h daemon.Host) (func(context.Context
 	if p.Stall == 0 {
 		p.Stall = DefaultStall
 	}
-	st := &pullStore{db: h.DB().DB, now: time.Now}
+	st := &pullStore{db: h.DB().DB, now: p.now}
 	log := h.Logger().With("service", p.Name())
-	if n, err := st.interrupt(ctx); err != nil {
+	cut, err := st.interrupt(ctx)
+	if err != nil {
 		return nil, fmt.Errorf("sync pulls: %w", err)
-	} else if n > 0 {
-		log.Warn("backups were cut off when ferrybox last stopped", "runs", n)
+	} else if len(cut) > 0 {
+		log.Warn("backups were cut off when ferrybox last stopped", "runs", len(cut))
 	}
 	rctx, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
 	p.mu.Lock()
-	p.st, p.log, p.ctx, p.active = st, log, rctx, map[int64]*active{}
+	p.st, p.log, p.ctx, p.active, p.kick = st, log, rctx, map[int64]*active{}, make(chan struct{}, 1)
 	p.dir = filepath.Join(h.Workspace().Dir, "sync")
 	p.mu.Unlock()
+	for _, run := range cut {
+		if err := p.ranOut(ctx, st, run); err != nil {
+			log.Error("sync: schedules", "err", err)
+		}
+	}
+	if !p.NoSchedules {
+		p.wg.Add(1)
+		go p.loop(rctx)
+	}
 	return func(ctx context.Context) error {
 		p.mu.Lock()
 		cancel(errStopping)
@@ -230,7 +258,7 @@ func (p *Puller) StartRun(ctx context.Context, tenant, job, trigger string, atte
 	}
 	started = true
 	rctx, cancel := context.WithCancelCause(p.ctx)
-	a := &active{run: run, cancel: cancel, done: make(chan struct{})}
+	a := &active{run: run, cancel: cancel, done: make(chan struct{}), host: app.Host, job: tenant + "/" + job}
 	p.active[run.ID] = a
 	p.wg.Add(1)
 	go func() {
@@ -325,7 +353,9 @@ func (p *Puller) work(ctx context.Context, st *pullStore, a *active, app App, j 
 		OnStop:    func() { a.cancel(errors.New("limit")) },
 	}
 	h, err := p.Sync.PullHandler(pull)
-	if err == nil {
+	if err == nil && p.pull != nil {
+		err = p.pull(ctx, a)
+	} else if err == nil {
 		s := &session{p: p, app: app, handler: h, ask: run.Trigger == TriggerManual && p.Askpass != nil,
 			what: "backup " + run.Tenant + "/" + run.Job,
 			log:  func(text string) { say(text, false) },
@@ -358,6 +388,10 @@ func (p *Puller) work(ctx context.Context, st *pullStore, a *active, app App, j 
 		p.log.Error("sync: cannot save how a pull ended", "run", run.ID, "err", err)
 	}
 	p.log.Info("sync: pull ended", "run", run.ID, "tenant", run.Tenant, "job", run.Job, "state", run.State, "code", run.Code, "tag", run.Tag)
+	// While it is still active, so that its schedule starts nothing before.
+	if err := p.ranOut(bg, st, run); err != nil {
+		p.log.Error("sync: schedules", "run", run.ID, "err", err)
+	}
 	p.mu.Lock()
 	delete(p.active, run.ID)
 	p.ended = append(p.ended, run)
@@ -366,6 +400,7 @@ func (p *Puller) work(ctx context.Context, st *pullStore, a *active, app App, j 
 	}
 	p.mu.Unlock()
 	p.emit()
+	p.wakeUp() // there may be room for another
 	if p.OnRunEnd != nil {
 		p.OnRunEnd(run)
 	}

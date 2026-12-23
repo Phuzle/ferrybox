@@ -140,6 +140,9 @@ const kinds: NotificationKind[] = [
   "aws.session.expired",
   "key.installed",
   "key.install_failed",
+  "sync.backup.failed",
+  "sync.backup.late",
+  "sync.backup.recovered",
   "ferrybox.update",
 ]
 
@@ -153,6 +156,9 @@ const defaultMode: Record<NotificationKind, NotifyMode> = {
   "aws.session.expired": "alert",
   "key.installed": "in-app",
   "key.install_failed": "alert",
+  "sync.backup.failed": "alert",
+  "sync.backup.late": "alert",
+  "sync.backup.recovered": "in-app",
   "ferrybox.update": "alert",
 }
 

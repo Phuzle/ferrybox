@@ -129,6 +129,9 @@ export type NotificationKind =
   | "aws.session.expired"
   | "key.installed"
   | "key.install_failed"
+  | "sync.backup.failed"
+  | "sync.backup.late"
+  | "sync.backup.recovered"
   | "ferrybox.update"
 
 export type Severity = "info" | "success" | "warning" | "error"

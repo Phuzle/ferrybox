@@ -39,6 +39,9 @@ type Service struct {
 	// NoMaintenance turns off the daily prune and sweep and the weekly
 	// scrub (tests).
 	NoMaintenance bool
+	// Late says which jobs have had no good backup for too long, as
+	// "tenant/job"; nil means none (pull.Puller.LateJobs).
+	Late func(context.Context) (map[string]bool, error)
 	// ScrubRate caps a scrub's read rate (store.ScrubOptions.Rate).
 	ScrubRate int64
 

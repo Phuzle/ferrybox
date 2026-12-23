@@ -116,6 +116,7 @@ var compSubs = map[string][]command{
 	"sync apps":        syncAppsCommands,
 	"sync jobs":        syncJobsCommands,
 	"sync runs":        syncRunsCommands,
+	"sync schedule":    syncScheduleCommands,
 	"aws db": {
 		{"ls", "list a profile's RDS and Aurora databases", nil},
 		{"tunnels", "list a database's tunnels", nil},
