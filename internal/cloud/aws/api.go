@@ -397,8 +397,12 @@ func (w *Watcher) startLogin(name string) (int, error) {
 		case err != nil:
 			l.Error = err.Error()
 		}
+		cancelled := l.Cancelled
 		w.mu.Unlock()
 		w.accounts.forget(name) // a new sign-in: ask aws again
+		if w.History != nil && !cancelled && base.Err() == nil {
+			w.History.Record(loginLine(name, st, err, errors.Is(ctx.Err(), context.DeadlineExceeded)))
+		}
 	}()
 	return http.StatusAccepted, nil
 }

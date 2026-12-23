@@ -20,6 +20,7 @@ import (
 	clientjs "github.com/Phuzle/ferrybox/clients/js"
 	"github.com/Phuzle/ferrybox/internal/activity"
 	"github.com/Phuzle/ferrybox/internal/daemon"
+	"github.com/Phuzle/ferrybox/internal/history"
 	"github.com/Phuzle/ferrybox/internal/notify"
 	"github.com/Phuzle/ferrybox/internal/sshm"
 	syncapi "github.com/Phuzle/ferrybox/internal/sync/api"
@@ -79,6 +80,8 @@ type Puller struct {
 	OnRunEnd func(Run)
 	// Notify hears when a job starts failing, is late, or works again.
 	Notify notify.Poster
+	// History, when set, gets a timeline line for every run that ended.
+	History history.Recorder
 	// Now and Zone are the schedules' clock (tests); nil means the
 	// machine's.
 	Now  func() time.Time
@@ -175,6 +178,7 @@ func (p *Puller) Start(ctx context.Context, h daemon.Host) (func(context.Context
 	p.dir = filepath.Join(h.Workspace().Dir, "sync")
 	p.mu.Unlock()
 	for _, run := range cut {
+		p.record(run)
 		if err := p.ranOut(ctx, st, run); err != nil {
 			log.Error("sync: schedules", "err", err)
 		}
@@ -400,6 +404,7 @@ func (p *Puller) work(ctx context.Context, st *pullStore, a *active, app App, j 
 	}
 	p.mu.Unlock()
 	p.emit()
+	p.record(run)
 	p.wakeUp() // there may be room for another
 	if p.OnRunEnd != nil {
 		p.OnRunEnd(run)

@@ -15,6 +15,7 @@ import (
 
 	"github.com/Phuzle/ferrybox/internal/api"
 	"github.com/Phuzle/ferrybox/internal/cloud/aws"
+	"github.com/Phuzle/ferrybox/internal/history"
 	"github.com/Phuzle/ferrybox/internal/notify"
 )
 
@@ -339,6 +340,47 @@ func (s *Forwards) note(r *runner, e HistoryEntry, line string) {
 		r.setLast(line)
 	}
 	s.noteID(r.f.ID, e, line)
+	s.record(r, e)
+}
+
+// record hands e to History: when the forward was open, and for the
+// timeline its problems and their end. What the user did, a start and a
+// restart on purpose get no line there.
+func (s *Forwards) record(r *runner, e HistoryEntry) {
+	if s.History == nil {
+		return
+	}
+	line := history.Event{Kind: history.Tunnel, Object: forwardTitle(r.f), Result: history.Failed, Link: r.link()}
+	switch e.Event {
+	case HistStarting:
+		return
+	case HistConnected:
+		s.History.TunnelOpened(r.f.ID, line.Object)
+		line.Result, line.Text = history.OK, "Tunnel is back"
+	case HistDropped:
+		s.History.TunnelClosed(r.f.ID, history.TunnelDropped)
+		line.Text = "Tunnel dropped"
+		if e.DurationMs > 0 {
+			line.Detail = "It was open for " + roundDuration(time.Duration(e.DurationMs)*time.Millisecond)
+		}
+	case HistFailed:
+		line.Text = "Tunnel did not open"
+	case HistNotAllowed:
+		line.Text = "AWS did not allow the tunnel"
+	case HistNeedsTool:
+		line.Text = "A tool the tunnel needs is not installed"
+	default:
+		s.History.TunnelClosed(r.f.ID, history.TunnelStopped)
+		return
+	}
+	r.mu.Lock()
+	had := r.trouble
+	trouble := e.Event != HistConnected
+	r.trouble = trouble
+	r.mu.Unlock()
+	if had || trouble {
+		s.History.Record(line)
+	}
 }
 
 func (s *Forwards) noteID(id int64, e HistoryEntry, line string) {

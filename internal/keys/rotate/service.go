@@ -31,6 +31,7 @@ import (
 	"github.com/Phuzle/ferrybox/internal/activity"
 	"github.com/Phuzle/ferrybox/internal/confirm"
 	"github.com/Phuzle/ferrybox/internal/daemon"
+	"github.com/Phuzle/ferrybox/internal/history"
 	"github.com/Phuzle/ferrybox/internal/keys"
 	"github.com/Phuzle/ferrybox/internal/keys/store"
 	"github.com/Phuzle/ferrybox/internal/sshm"
@@ -50,6 +51,8 @@ type Service struct {
 	// the workspace's).
 	AgentSocket string
 	Now         func() time.Time
+	// History, when set, gets a timeline line when a rotation ends.
+	History history.Recorder
 
 	m      *keys.Manager
 	repo   *repo
@@ -613,11 +616,20 @@ func (s *Service) finish(id string) {
 	ctx := context.WithoutCancel(s.ctx)
 	rot, err := s.repo.get(ctx, id)
 	if err == nil && rot.State == Active && rot.Left() == 0 {
-		err = s.repo.end(ctx, id, Finished)
+		if err = s.repo.end(ctx, id, Finished); err == nil {
+			s.record(rot, history.OK, "Key rotated")
+		}
 		s.log.Info("rotation finished", "rotation", id, "old", rot.OldName, "new", rot.NewName)
 	}
 	if err != nil {
 		s.log.Error("rotation: cannot save the end", "rotation", id, "err", err)
+	}
+}
+
+func (s *Service) record(rot Rotation, result history.Result, text string) {
+	if s.History != nil {
+		s.History.Record(history.Event{Kind: history.Key, Object: rot.OldName, Result: result, Text: text,
+			Detail: "The new key is " + rot.NewName, Link: "/keys/" + rot.New})
 	}
 }
 
@@ -700,6 +712,7 @@ func (s *Service) Cancel(id string) (Rotation, error) {
 	}
 	s.mu.Unlock()
 	s.log.Info("rotation cancelled", "rotation", id)
+	s.record(rot, history.Info, "Key rotation cancelled")
 	return s.Get(id)
 }
 

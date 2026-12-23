@@ -130,6 +130,7 @@ func (s *Service) startTask(t Task, src *source, still func() error, work func(c
 		done := s.endTask(tk, res, err)
 		log.Info("sync: task ended", "task", done.ID, "kind", done.Kind, "snapshot", taskSnapshot(done),
 			"state", done.State, "problems", done.ProblemCount, "err", done.Error)
+		s.recordTask(done)
 		s.emit(ChangeTasks)
 	}()
 	s.emit(ChangeTasks)

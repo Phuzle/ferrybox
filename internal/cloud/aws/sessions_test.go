@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Phuzle/ferrybox/internal/history/historytest"
 	"github.com/Phuzle/ferrybox/internal/notify"
 )
 
@@ -334,7 +335,8 @@ func TestSessionsAlerts(t *testing.T) {
 	writeToken(t, p, "corp", fakeToken(), expires.Format(time.RFC3339))
 	notes := &poster{}
 	var signedIn [][]string
-	s := &Sessions{Paths: p, AWSPath: cli.Path, Now: clk.Now, Notify: notes,
+	hist := &historytest.Log{}
+	s := &Sessions{Paths: p, AWSPath: cli.Path, Now: clk.Now, Notify: notes, History: hist,
 		OnSignIn: func(ps []string) { signedIn = append(signedIn, ps) }}
 	ctx := context.Background()
 	check := func(at time.Duration) {
@@ -403,6 +405,10 @@ func TestSessionsAlerts(t *testing.T) {
 		if strings.Contains(fmt.Sprint(e), fakeToken()) {
 			t.Error("token in an alert")
 		}
+	}
+	// The timeline has each end and the new sign-in, not the renewal.
+	if got := hist.Take(); !slices.Equal(got, []string{"sign-in failed corp: AWS sign-in ended", "sign-in ok corp: Signed in to AWS", "sign-in failed corp: AWS sign-in ended"}) {
+		t.Errorf("timeline: %q", got)
 	}
 }
 

@@ -514,6 +514,7 @@ func (s *Service) serveAddTenant(c *call) error {
 	if err != nil {
 		return err
 	}
+	s.recordChange(req.Name, "App added", "")
 	c.r.SetPathValue("tenant", req.Name)
 	return s.token(c, http.StatusCreated, token)
 }
@@ -523,6 +524,7 @@ func (s *Service) serveNewToken(c *call) error {
 	if err != nil {
 		return err
 	}
+	s.recordChange(c.r.PathValue("tenant"), "New token", "The old one no longer works")
 	return s.token(c, http.StatusOK, token)
 }
 
@@ -541,6 +543,11 @@ func (s *Service) token(c *call, status int, token string) error {
 func (s *Service) serveSwitch(c *call, disabled bool) error {
 	if err := c.st.SetTenantDisabled(c.ctx(), c.r.PathValue("tenant"), disabled); err != nil {
 		return err
+	}
+	if disabled {
+		s.recordChange(c.r.PathValue("tenant"), "App disabled", "")
+	} else {
+		s.recordChange(c.r.PathValue("tenant"), "App enabled", "")
 	}
 	t, _, err := s.tenant(c)
 	if err != nil {
@@ -578,6 +585,7 @@ func (s *Service) serveRemoveTenant(c *call) error {
 	if err := c.st.RemoveTenant(context.WithoutCancel(c.ctx()), t.Name, t.Created); err != nil {
 		return err
 	}
+	s.recordChange(t.Name, "App removed", "With its backups")
 	return c.json(http.StatusOK, struct{}{})
 }
 
@@ -659,6 +667,9 @@ func (s *Service) serveRetention(c *call) error {
 	}
 	if err := c.st.SetRetention(c.ctx(), j.Tenant, j.Name, j.KeepDays, j.KeepLast); err != nil {
 		return err
+	}
+	if j.KeepDays != old.KeepDays || j.KeepLast != old.KeepLast {
+		s.recordChange(j.Tenant+"/"+j.Name, "Now kept for "+keeps(j.KeepDays, j.KeepLast), "It was "+keeps(old.KeepDays, old.KeepLast))
 	}
 	return c.json(http.StatusOK, map[string]any{"job": j})
 }
@@ -891,6 +902,7 @@ func (s *Service) serveRemoveSnapshot(c *call) error {
 	if err := c.st.RemoveSnapshot(c.ctx(), ref.tenant, ref.job, ref.Tag, ref.Manifest); err != nil {
 		return err
 	}
+	s.recordChange(ref.tenant+"/"+ref.job, "Backup removed", ref.Tag)
 	return c.json(http.StatusOK, struct{}{})
 }
 
