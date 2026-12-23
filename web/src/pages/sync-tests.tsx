@@ -14,7 +14,7 @@ import { elapsed } from "@/lib/activity"
 import { routeMissing } from "@/lib/aws-databases"
 import { plural } from "@/lib/format"
 import { queryCache } from "@/lib/query"
-import { lastTest, oddTable, oftens, resultState, rowsText, stepState, testData, testKeys, testName, testPath, testsApi, testsPath, testState, type Often, type RestoreTest, type TestApp, type TestDatabase, type TestSchedules } from "@/lib/restore-tests"
+import { type Often, type RestoreTest, type TestApp, type TestDatabase, type TestSchedules, beforeText, firstTest, lastTest, oddTable, oftens, resultState, rowsText, stepState, testData, testKeys, testName, testPath, testState, testsApi, testsPath } from "@/lib/restore-tests"
 import { Link, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
 import { startTest } from "@/lib/start-test"
 import { appPath, errorCode, formatBytes, restorePath, snapshotPath } from "@/lib/sync"
@@ -378,10 +378,11 @@ const shownTables = 12
 function Database({ t, d }: { t: RestoreTest; d: TestDatabase }) {
   const [all, setAll] = React.useState(false)
   const odd = (name: string) => oddTable(t, d.path, name)
+  const first = d.tables.length > 0 && firstTest(d, t.odd)
   const tables = [...d.tables].sort((a, b) => Number(odd(b.name)) - Number(odd(a.name)))
   const shown = all ? tables : tables.slice(0, shownTables)
   return (
-    <Section title={d.path} note={`${plural(d.tableCount, "table")}, ${formatBytes(d.bytes)}`} plain>
+    <Section title={d.path} note={`${plural(d.tableCount, "table")}, ${formatBytes(d.bytes)}${first ? ". First test: no counts to compare with yet" : ""}`} plain>
       {d.detail && (
         <p className="text-muted-foreground">
           <UntrustedText text={d.detail} />
@@ -393,7 +394,7 @@ function Database({ t, d }: { t: RestoreTest; d: TestDatabase }) {
             <TableRow>
               <TableHead>Table</TableHead>
               <TableHead className="text-right">Rows</TableHead>
-              <TableHead className="text-right">Test before</TableHead>
+              {!first && <TableHead className="text-right">Test before</TableHead>}
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -404,7 +405,7 @@ function Database({ t, d }: { t: RestoreTest; d: TestDatabase }) {
                   {x.note && <span className="block text-xs text-muted-foreground">{x.note}</span>}
                 </TableCell>
                 <TableCell className="text-right">{odd(x.name) ? <State tone="warn">{rowsText(x.rows)}</State> : rowsText(x.rows)}</TableCell>
-                <TableCell className="text-right text-muted-foreground">{rowsText(x.before)}</TableCell>
+                {!first && <TableCell className="text-right text-muted-foreground">{beforeText(x)}</TableCell>}
               </TableRow>
             ))}
           </TableBody>

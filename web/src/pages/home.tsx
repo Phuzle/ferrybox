@@ -19,14 +19,14 @@ import { copyText, runAction } from "@/lib/actions"
 import type { AWSStatus, HostsResponse } from "@/lib/api"
 import type { Forward } from "@/lib/aws-databases"
 import { sentence, timeAgo } from "@/lib/format"
-import { allAnswerTimes, answerParts, answerText, answerTimes, historyFailed, historyKeys, hostCells, median, percent, ranges, uptime, worstCells, type HostsHistory, type Range, type Timeline, type TunnelsHistory } from "@/lib/history"
+import { type HostsHistory, type Range, type Timeline, type TunnelsHistory, allAnswerTimes, answerParts, answerText, answerTick, answerTimes, historyFailed, historyKeys, hostCells, median, percent, ranges, uptime, worstCells } from "@/lib/history"
 import { hostsApi, hostsKeys, loginLabel } from "@/lib/hosts"
 import type { Prompt } from "@/lib/keys-api"
 import { hostHref, hostsHref, linkPage, notificationPage } from "@/lib/links"
 import type { Need } from "@/lib/needs"
 import { notificationTitle } from "@/components/notification-bell"
 import { useNotifications } from "@/lib/notifications"
-import { backupApps, backupJobs, byHealth, carries, hostCounts, runBars, shownHealth, tunnelCounts, visible } from "@/lib/overview"
+import { answerMs, backupApps, backupJobs, byHealth, carries, hostCounts, runBars, shownHealth, tunnelCounts, visible } from "@/lib/overview"
 import { pullApi, runData, type PullApp, type Run, type Schedule } from "@/lib/pulls"
 import { Link, rowLink } from "@/lib/router"
 import { appPath, appsPath, formatBytes, type SyncApps } from "@/lib/sync"
@@ -145,7 +145,7 @@ function Board({ range, ...p }: Parts & { range: Range }) {
   // A host that was taken out keeps its history for a while: not counted here.
   const kept = p.hosts.data && past.data ? { ...past.data, hosts: past.data.hosts.filter((h) => list.some((x) => x.name === h.host)) } : past.data
   const up = uptime(kept)
-  const latency = median(list.map((h) => h.health.latency_ms ?? null))
+  const latency = median(list.map((h) => answerMs(h.health) ?? null))
   const [answer, unit] = answerParts(latency)
   const times = allAnswerTimes(kept)
   const usual = median(times)
@@ -207,7 +207,7 @@ function Board({ range, ...p }: Parts & { range: Range }) {
             ) : historyFailed(past.error) ? (
               <Failed title="Could not read the history" error={past.error} onRetry={() => void past.refresh()} />
             ) : (
-              <LineChart grid="rows" height={132} values={times} from={past.data ? Date.parse(past.data.from) : now - 86_400_000} to={past.data ? Date.parse(past.data.to) : now} format={answerText} gap="No answer" label="Answer time of all hosts" className="-ml-2 w-[calc(100%+0.5rem)]" />
+              <LineChart grid="rows" height={132} values={times} from={past.data ? Date.parse(past.data.from) : now - 86_400_000} to={past.data ? Date.parse(past.data.to) : now} format={answerText} tick={answerTick} gap="No answer" label="Answer time of all hosts" className="-ml-2 w-[calc(100%+0.5rem)]" />
             )}
           </Panel>
           <Latest now={now} />
@@ -399,7 +399,7 @@ function HostRows({ list, past, forwards, pulls }: { list: HostsResponse["hosts"
                 </Link>
               </TableCell>
               <TableCell className={cn("text-right tabular-nums", low && toneInk.bad)}>{percent(was?.upPercent)}</TableCell>
-              <TableCell className={cn("text-right tabular-nums", state === "slow" && toneInk.warn)}>{answerText(h.health.latency_ms)}</TableCell>
+              <TableCell className={cn("text-right tabular-nums", state === "slow" && toneInk.warn)}>{answerText(answerMs(h.health))}</TableCell>
               <TableCell className="hidden text-right text-muted-foreground tabular-nums sm:table-cell">{answerText(was?.latencyMs)}</TableCell>
               <TableCell className="hidden text-right text-muted-foreground tabular-nums lg:table-cell">{carries(h.name, forwards, pulls) || "-"}</TableCell>
               <TableCell className="hidden text-right md:table-cell">

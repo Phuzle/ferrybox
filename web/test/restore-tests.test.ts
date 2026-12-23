@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 
 import { busy } from "../dev/fixtures/busy"
 import { changeInvalidations } from "../src/lib/query-events"
-import { lastTest, oddTable, rowsText, testState, type RestoreTest, type TestApp } from "../src/lib/restore-tests"
+import { beforeText, firstTest, lastTest, oddTable, rowsText, testState, type RestoreTest, type TestApp } from "../src/lib/restore-tests"
 
 const t = (id: number, state: string, result = ""): RestoreTest => ({ id, tenant: "photos", job: `j${id}`, tag: "t", trigger: "manual", state, result, summary: "", started: "2026-12-23T18:00:00Z", files: 0, bytes: 0, step: 5, steps: [], parts: [], odd: [], problems: [], error: "", code: "", progress: null })
 
@@ -29,6 +29,18 @@ test("a count that is not known is never 0", () => {
   expect(rowsText(null)).toBe("Not counted")
   expect(rowsText(0)).toBe("0")
   expect(rowsText(48210)).toBe("48,210")
+})
+
+test("a first test has nothing to compare with, which is not a table that was not counted", () => {
+  const x = (rows: number | null, before: number | null) => ({ name: "t", rows, before })
+  expect(firstTest({ path: "a.db", beforeAt: "", tables: [x(12, null), x(null, null)] })).toBe(true)
+  expect(firstTest({ path: "a.db", tables: [x(12, null)] })).toBe(true)
+  expect(firstTest({ path: "a.db", beforeAt: "2026-12-22T18:00:41Z", tables: [x(12, null)] })).toBe(false)
+  expect(firstTest({ path: "a.db", beforeAt: "", tables: [x(12, 0)] })).toBe(false)
+  expect(firstTest({ path: "a.db", beforeAt: "", tables: [x(12, null)] }, [{ code: "table_gone", database: "a.db", table: "old", beforeAt: "2026-12-22T18:00:41Z", text: "old is gone" }])).toBe(false)
+  expect(beforeText(x(12, null))).toBe("No earlier count")
+  expect(beforeText(x(null, null))).toBe("Not counted")
+  expect(beforeText(x(12, 0))).toBe("0")
 })
 
 test("the example marks the emptied table and asks again on a change", () => {

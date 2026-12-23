@@ -23,7 +23,7 @@ import { answerText } from "@/lib/history"
 import { address, findHost, hostPath, hostsApi, hostsKeys, loginLabel, sshCommand, type HostKnownHosts, type LoginCheck } from "@/lib/hosts"
 import { keyOf, keyPath, keysKeys } from "@/lib/keys"
 import type { KeyList } from "@/lib/keys-api"
-import { backupJobs, shownHealth } from "@/lib/overview"
+import { answerMs, backupJobs, shownHealth } from "@/lib/overview"
 import { withSearch } from "@/lib/paths"
 import { pullJobPath, pullKeys, type PullApp, type Schedule, until } from "@/lib/pulls"
 import { Link, navigate, rowLink } from "@/lib/router"
@@ -142,7 +142,7 @@ export function HostPage({ name }: { name: string }) {
           <State tone={tone}>
             <span>
               {healthLabel[health.state]}
-              {health.state !== "down" && health.latency_ms !== undefined && `, ${answerText(health.latency_ms)}`}
+              {answerMs(health) !== undefined && `, ${answerText(answerMs(health))}`}
               {health.error && <span className="whitespace-normal text-muted-foreground"> {sentence(health.error)}</span>}
               {h.health.via && <span className="whitespace-normal text-muted-foreground">{health === h.health ? `: ferrybox checks only ${h.health.via}, which it is reached through.` : ` This is ${h.health.via}, which it is reached through.`}</span>}
             </span>

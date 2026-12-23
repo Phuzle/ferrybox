@@ -26,7 +26,7 @@ function hosts(now: number): HostStatus[] {
     { ...ours, name: "db-prod", line: 7, hostname: "10.0.4.12", user: "ubuntu", identity_files: deployKey, proxy_jump: "web-prod", group: "production", container: "postgres", health: { state: "unknown", via: "web-prod", jump: up(38) } },
     { ...ours, name: "mail", line: 14, hostname: "203.0.113.25", user: "deploy", identity_files: deployKey, group: "production", health: { state: "slow", latency_ms: 1840, checked_at: iso(now - 20_000) } },
     { ...ours, name: "staging", line: 20, hostname: "staging.example.com", user: "deploy", port: 2222, identity_files: deployKey, group: "staging", health: { state: "down", checked_at: iso(now - 45_000), error: refused } },
-    { ...ours, name: "homelab", line: 27, hostname: "192.0.2.20", user: "you", identity_files: ["/Users/you/.ssh/id_ed25519_sk.pub"], group: "home", health: up(3) },
+    { ...ours, name: "homelab", line: 27, hostname: "192.0.2.20", user: "you", identity_files: ["/Users/you/.ssh/id_ed25519_sk.pub"], group: "home", health: { state: "up", checked_at: iso(now - 20_000) } },
     { name: "pi", source: "config", file: "/Users/you/.ssh/config", line: 12, hostname: "raspberrypi.local", user: "pi", port: 22, group: "home", health: { state: "unknown" } },
     { name: "github.com", source: "config", file: "/Users/you/.ssh/config", line: 3, hostname: "github.com", user: "git", port: 22, identity_files: ["/Users/you/.ssh/id_ed25519"], health: up(112) },
   ]
@@ -61,7 +61,7 @@ function history(now: number, sync: MockSync): MockPast {
     mail: { ms: 44, slowMs: 1840, seed: 3, spans: spans(now, old, [["up", 4 * day], ["slow", 4 * day - 2 * hour], ["up", 2 * hour + 10 * min], ["slow"]]) },
     // It restarts at 03:00, which is when its backup runs.
     staging: { ms: 52, seed: 4, spans: spans(now, old, [["up", night(2) + 10 * min], ["down", night(2) - 20 * min], ["up", night(1) + 10 * min], ["down", night(1) - 20 * min], ["up", night(0) + 10 * min], ["down", night(0) - 20 * min], ["up", 25 * min], ["down"]]) },
-    homelab: { ms: 3.4, seed: 5, spans: spans(now, 20 * day, [["up", 6 * hour + 40 * min], ["down", 6 * hour], ["up"]]) },
+    homelab: { ms: 0.3, seed: 5, spans: spans(now, 20 * day, [["up", 6 * hour + 40 * min], ["down", 6 * hour], ["up"]]) },
     "github.com": { ms: 112, seed: 7, spans: spans(now, old, [["up"]]) },
   }
   const drops = [4, 11, 19, 26, 38, 52].map((m) => now - 5 * hour - m * min)
@@ -270,19 +270,19 @@ function restoreTests(now: number, sync: MockSync): MockTests {
     const snap = sync.jobs.find((j) => j.tenant === app && j.name === job)!.snapshots[back]
     const at = now - ago
     const oddOnes = (tables ?? []).filter(([, rows, before]) => rows === 0 && !!before)
-    const db = tables && { path: "library/albums.sqlite", source: "library", bytes: 61 * MB, result: oddOnes.length ? "odd" : "passed", check: "full", detail: "", tableCount: tables.length, rows: tables.reduce((n, t) => n + (t[1] ?? 0), 0), beforeAt: iso(at - 7 * day), tables: tables.map(([name, rows, before, note]) => ({ name, rows, before, ...(note && { note }) })) }
+    const db = tables && { path: "library/albums.sqlite", source: "library", bytes: 61 * MB, result: oddOnes.length ? "odd" : "passed", check: "full", detail: "", tableCount: tables.length, rows: tables.reduce((n, t) => n + (t[1] ?? 0), 0), beforeAt: tables.some((t) => t[2] !== null) ? iso(at - 7 * day) : "", tables: tables.map(([name, rows, before, note]) => ({ name, rows, before, ...(note && { note }) })) }
     const odd = oddOnes.map(([table, , before]) => ({ code: "table_empty", database: "library/albums.sqlite", table, before, beforeAt: iso(at - 7 * day), text: `${table} has 0 rows, ${before!.toLocaleString("en-US")} before` }))
     const t = ended(newTest(id--, snap, at, more.trigger ?? "schedule"), snap, at + took * 1000, db ? [db] : [], { odd, ...(odd.length && { summary: `albums.sqlite: ${odd[0].text}` }), ...more })
     tests.push(t)
   }
-  const albums = (now: number, before: number): [string, number | null, number | null, string?][] => [["albums", 214, 212], ["people", 38, 38], ["photos", 48_210, 47_904], ["shares", now, before], ["photos_search", null, null, "a virtual table: not counted"]]
+  const albums = (now: number, before: number | null): [string, number | null, number | null, string?][] => [["albums", 214, 212], ["people", 38, 38], ["photos", 48_210, 47_904], ["shares", now, before], ["photos_search", null, null, "a virtual table: not counted"]]
   add(3 * hour - 5 * min, "shop", "database", 0, 14)
   add(26 * hour, "shop", "uploads", 1, 71)
   add(lastAt(now, 4) ? now - lastAt(now, 4) - 4 * min : 0, "wiki", "nightly", 0, 9)
   add(now - lastAt(now, 3, 0) - 40 * min, "photos", "library", 0, 1_260, albums(0, 1_204))
   add(6 * day, "shop-staging", "database", 4, 11, undefined, { state: "error", result: "", code: "no_space", error: "there was not enough room on this Mac for a copy: it needs 192 MB", summary: "Not enough room for a copy", steps: [], parts: [], files: 0, bytes: 0 })
   add(8 * day, "mailbox", "nightly", 6, 52, undefined, { trigger: "manual", result: "failed", summary: "2 files are not complete", problems: [{ path: "mail/you/cur/1734900411.M2", text: "It is shorter than it was when it was backed up" }, { path: "mail/sieve/filters.sieve", text: "Its data does not match its digest" }] })
-  add(now - lastAt(now, 3, 0) + 7 * day - 40 * min, "photos", "library", 1, 1_244, albums(1_204, 1_198))
+  add(now - lastAt(now, 3, 0) + 7 * day - 40 * min, "photos", "library", 1, 1_244, albums(1_204, null).map(([n, rows, , note]) => [n, rows, null, note]))
   add(7 * day, "wiki", "nightly", 6, 10, undefined, {
     result: "odd",
     summary: "conf has no files",

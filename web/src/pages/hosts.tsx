@@ -21,7 +21,7 @@ import { toast } from "sonner"
 import { Failed, Nothing, PageHeader, Reading, ShowRest } from "@/components/page"
 import { healthLabel, healthTone, State } from "@/components/state"
 import { answerText } from "@/lib/history"
-import { byHealth, shownHealth } from "@/lib/overview"
+import { answerMs, byHealth, shownHealth } from "@/lib/overview"
 import { folded } from "@/lib/tone"
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
@@ -854,7 +854,7 @@ function healthTip(h: HostStatus) {
   const s = h.health
   if (s.error) return sentence(s.error)
   if (s.via) return `ferrybox checks ${s.via}, the host it is reached through.`
-  if (s.latency_ms !== undefined) return `The SSH port answered in ${s.latency_ms} ms.`
+  if (answerMs(s) !== undefined) return `The SSH port answered in ${answerText(answerMs(s))}.`
   return "ferrybox has not checked it yet."
 }
 
@@ -1068,7 +1068,7 @@ export function HostsPage() {
                       </Link>
                     </TableCell>
                     <TableCell className="hidden text-muted-foreground md:table-cell">{address(h)}</TableCell>
-                    <TableCell className="text-right">{h.health.via ? <span className="text-muted-foreground">through {h.health.via}</span> : health.state !== "down" && health.latency_ms !== undefined && answerText(health.latency_ms)}</TableCell>
+                    <TableCell className="text-right">{h.health.via ? <span className="text-muted-foreground">through {h.health.via}</span> : answerMs(health) !== undefined && answerText(answerMs(health))}</TableCell>
                     <TableCell className="hidden lg:table-cell">
                       {k ? (
                         <Link href={keyPath(k.id)} className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">

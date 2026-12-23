@@ -20,6 +20,10 @@ export const shownHealth = (h: HostStatus): Health => {
   return via && jump && (jump.state === "down" || jump.state === "slow") ? jump : h.health
 }
 
+// answerMs is how fast a host answered. The daemon leaves 0 out, so a host
+// that is up without a time answered in less than a millisecond.
+export const answerMs = (h: Health): number | undefined => (h.state === "up" || h.state === "slow" ? (h.latency_ms ?? 0) : undefined)
+
 // byHealth sorts hosts with trouble first, then by name.
 export const byHealth = (a: HostStatus, b: HostStatus) => order[shownHealth(a).state] - order[shownHealth(b).state] || a.name.localeCompare(b.name)
 

@@ -53,7 +53,7 @@ function hostHistory(name: string, h: MockPast["hosts"][string], range: Range, n
       const wave = 0.12 * Math.sin((2 * Math.PI * at) / day + h.seed)
       const jump = uneven(k * 3) > 0.985 ? 0.8 : 0
       const ms = state === "slow" ? (h.slowMs ?? 1840) * (0.86 + 0.14 * uneven(k)) : h.ms * (1 + wave + (uneven(Math.floor(k / 5)) - 0.5) * 0.22 + jump)
-      times.push(Math.max(1, Math.round(ms)))
+      times.push(Math.max(0, Math.round(ms)))
     }
     all.push(...times)
     const state = count.down ? "down" : count.slow ? "slow" : count.up ? "up" : "unknown"

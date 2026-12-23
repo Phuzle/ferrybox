@@ -119,11 +119,16 @@ export function worstCells(rows: Cell[][], n: number): Cell[] {
 // percent never rounds an outage away: 99.97 is "99.9%", only 100 is "100%".
 export const percent = (n: number | null | undefined): string => (n === null || n === undefined ? "-" : n >= 100 ? "100%" : `${(Math.floor(n * 10) / 10).toFixed(1)}%`)
 
+// answerParts: 0 is an answer too, one that took less than a millisecond;
+// "-" is only for none.
 export function answerParts(ms: number | null | undefined): [string, string] {
   if (ms === null || ms === undefined) return ["-", ""]
+  if (ms < 1) return ["under 1", "ms"]
   return ms >= 1000 ? [(ms / 1000).toFixed(1), "s"] : [String(Math.round(ms)), "ms"]
 }
 export const answerText = (ms: number | null | undefined): string => answerParts(ms).filter(Boolean).join(" ")
+// answerTick is an answer time on a chart's scale.
+export const answerTick = (ms: number): string => (ms < 1 ? String(Number(ms.toFixed(1))) : answerText(ms).replace(/ ms$/, ""))
 
 // spanWords is a length of time in round words: "25 min", "3 h 5 min", "5 d".
 export function spanWords(ms: number): string {
