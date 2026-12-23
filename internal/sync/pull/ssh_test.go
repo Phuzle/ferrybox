@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -583,5 +585,129 @@ adduser -D www; mkdir -p /opt/real; mv /usr/bin/node /opt/real/node`)
 	}
 	if got := s.sh("cat /tmp/ran"); got != "" {
 		t.Errorf("root ran the app user's files: %s", got)
+	}
+}
+
+// away stops the server; back starts it again, with its files and host keys
+// but, as docker does, another port here.
+func (s *server) away() {
+	s.t.Helper()
+	if out, err := exec.Command("docker", "kill", s.Name).CombinedOutput(); err != nil {
+		s.t.Fatalf("%v %s", err, out)
+	}
+}
+
+func (s *server) back() {
+	s.t.Helper()
+	if out, err := exec.Command("docker", "start", s.Name).CombinedOutput(); err != nil {
+		s.t.Fatalf("%v %s", err, out)
+	}
+	var port string
+	eventually(s.t, "the server is back", func() bool {
+		out, _ := exec.Command("docker", "port", s.Name, "22/tcp").Output()
+		line, _, _ := strings.Cut(string(out), "\n")
+		_, port, _ = strings.Cut(line, ":")
+		if port == "" {
+			return false
+		}
+		c, err := net.DialTimeout("tcp", "127.0.0.1:"+port, time.Second)
+		if err != nil {
+			return false
+		}
+		defer c.Close()
+		c.SetDeadline(time.Now().Add(time.Second))
+		b := make([]byte, 4)
+		_, err = io.ReadFull(c, b)
+		return err == nil && string(b) == "SSH-"
+	})
+	for _, f := range []struct{ path, old, new string }{
+		{s.config, "Port " + s.Port + "\n", "Port " + port + "\n"},
+		{s.known, "[127.0.0.1]:" + s.Port + " ", "[127.0.0.1]:" + port + " "},
+	} {
+		b, err := os.ReadFile(f.path)
+		if err != nil || !strings.Contains(string(b), f.old) {
+			s.t.Fatalf("no %q in %s: %v", f.old, f.path, err)
+		}
+		write(s.t, f.path, strings.ReplaceAll(string(b), f.old, f.new))
+	}
+	s.Port = port
+}
+
+// A schedule's backups over ssh, end to end: only the clock is moved, and
+// notifications go to a recorder.
+func TestScheduleOverSSH(t *testing.T) {
+	s := newServer(t)
+	s.put("/srv/f/a", "one")
+	c := &clockRig{at: time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, 1)} // the next midnight
+	day := c.at
+	c.rig = newRig(t, func(p *Puller) {
+		c.change(p)
+		p.Client, p.pull, p.SSHArgs = nil, nil, []string{"-F", s.config}
+	})
+	// runAt moves the clock, and returns what was started then.
+	n := 0
+	runAt := func(at time.Time) []Run {
+		t.Helper()
+		c.sleep(at.Sub(c.now()))
+		l := c.runs("shop")[n:]
+		n += len(l)
+		return l
+	}
+	one := func(at time.Time, attempt int, state, code string) Run {
+		t.Helper()
+		l := runAt(at)
+		if len(l) != 1 || l[0].Trigger != TriggerSchedule || l[0].Attempt != attempt {
+			t.Fatalf("at %s: %+v", at, l)
+		}
+		c.wantState(l[0], state, code)
+		return l[0]
+	}
+	saved := func(run Run, want string) {
+		t.Helper()
+		if got := tree(t, filepath.Join(c.restore("shop", "shop", run.Tag), "f")); len(got) != 1 || got["a"] != want {
+			t.Errorf("restored %v, want %q", got, want)
+		}
+	}
+	c.app("vps", App{Tenant: "shop", Runtime: RuntimeHost}, "shop", Source{Kind: "folder", Name: "f", Path: "/srv/f"})
+	c.set("shop", Timing{Kind: Daily, At: "03:00"})
+	if l := runAt(day.Add(3*time.Hour - time.Minute)); len(l) != 0 {
+		t.Fatalf("before its time: %+v", l)
+	}
+	saved(one(day.Add(3*time.Hour), 1, StateDone, ""), "one")
+	c.wantEvents()
+
+	// The next night the server is away, for all five tries.
+	s.put("/srv/f/a", "two")
+	s.away()
+	at := day.Add(27 * time.Hour)
+	for i := range len(retryAfter) + 1 {
+		if i > 0 {
+			c.wantEvents()
+			if g := c.get("shop"); g.State != ScheduleRetrying || g.RetryAt != stampOf(at.Add(retryAfter[i-1])) {
+				t.Fatalf("after try %d: %+v", i, g)
+			}
+			at = at.Add(retryAfter[i-1])
+		}
+		one(at, i+1, StateFailed, CodeUnreachable)
+	}
+	c.wantEvents(notify.SyncBackupFailed)
+	if g := c.get("shop"); !g.Failing || g.Next != stampOf(day.Add(51*time.Hour)) {
+		t.Errorf("%+v", g)
+	}
+
+	// It is back for the night after.
+	s.back()
+	saved(one(day.Add(51*time.Hour), 1, StateDone, ""), "two")
+	c.wantEvents(notify.SyncBackupFailed, notify.SyncBackupRecovered)
+
+	// Away for one try only: the next one makes the backup, and it is no news.
+	s.away()
+	at = day.Add(75 * time.Hour)
+	one(at, 1, StateFailed, CodeUnreachable)
+	s.back()
+	saved(one(at.Add(retryAfter[0]), 2, StateDone, ""), "two")
+	c.wantEvents(notify.SyncBackupFailed, notify.SyncBackupRecovered)
+	if left := s.clients() + s.sh("ls -d /tmp/ferrybox-pull-* 2>/dev/null || true"); left != "" {
+		t.Errorf("left on the server: %s", left)
 	}
 }
