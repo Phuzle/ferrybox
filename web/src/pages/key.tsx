@@ -6,6 +6,7 @@ import {
   EyeIcon,
   EyeOffIcon,
   KeyRoundIcon,
+  RefreshCcwDotIcon,
   ServerIcon,
   Trash2Icon,
   TriangleAlertIcon,
@@ -13,6 +14,7 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 
+import { RotateDialog, RotationSection, useRotation } from "@/components/key-rotation"
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -60,7 +62,9 @@ export function KeyPage({ id, hosts, prompts }: { id: string; hosts: Poll<HostsR
   const list = useQuery<KeyList>(keysKeys.list, { pollMs: 30_000 })
   const [installing, setInstalling] = React.useState<{ key?: KeyDetail; n: number }>({ n: 0 })
   const [removal, setRemoval] = React.useState<Removal>()
+  const [rotating, setRotating] = React.useState(false)
   const k = findAnyKey(list.data, id)
+  const rotation = useRotation(k?.kind === "key" ? k.key.id : undefined)
   const store = storeWords(list.data?.secret_store, useSSHFolder())
   const allHosts = React.useMemo(() => hosts.data?.hosts ?? [], [hosts.data])
   const hostNames = React.useMemo(
@@ -145,6 +149,12 @@ export function KeyPage({ id, hosts, prompts }: { id: string; hosts: Poll<HostsR
               </Link>
             </Button>
           )}
+          {k.kind === "key" && rotation?.state !== "active" && (
+            <Button variant="outline" onClick={() => setRotating(true)}>
+              <RefreshCcwDotIcon data-icon="inline-start" />
+              Rotate
+            </Button>
+          )}
           <Button variant="outline" onClick={() => void hideKey(k, !v.hidden)}>
             {v.hidden ? <EyeIcon data-icon="inline-start" /> : <EyeOffIcon data-icon="inline-start" />}
             {v.hidden ? "Unhide" : "Hide"}
@@ -173,6 +183,8 @@ export function KeyPage({ id, hosts, prompts }: { id: string; hosts: Poll<HostsR
 
       {/* The install dialog shows its own job's question. */}
       {!installing.key && <WaitingPrompts prompts={prompts} />}
+
+      {rotation && <RotationSection keyID={v.id} rotation={rotation} />}
 
       <Section title="Key">
         <Field label="Name">{v.name}</Field>
@@ -260,6 +272,7 @@ export function KeyPage({ id, hosts, prompts }: { id: string; hosts: Poll<HostsR
         )}
       </Section>
 
+      {rotating && k.kind === "key" && <RotateDialog target={k.key} keys={list.data.keys} onClose={() => setRotating(false)} />}
       <InstallDialog
         key={`s${installing.n}`}
         target={installing.key}
