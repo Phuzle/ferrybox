@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -71,9 +72,8 @@ type task struct {
 	cancel context.CancelFunc
 }
 
-// taskLink is the dashboard page of a task's snapshot; "" until the Sync
-// screens exist (T-82).
-func taskLink(Task) string { return "" }
+// taskLink is the task's own page in the dashboard.
+func taskLink(t Task) string { return "/sync/tasks/" + url.PathEscape(t.ID) }
 
 var errTooManyTasks = refuse(http.StatusTooManyRequests, "too_many_tasks",
 	"%d restores and verifies are running already: wait for one or cancel it", MaxTasks)
