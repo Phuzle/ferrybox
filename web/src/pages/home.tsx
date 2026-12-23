@@ -175,7 +175,7 @@ function Board({ range, ...p }: Parts & { range: Range }) {
           label="Backups good"
           href={appsPath}
           value={p.pulls.data && p.schedules.data ? watched.length ? <Of n={watched.length - failing - late} all={watched.length} /> : 0 : "-"}
-          foot={!p.pulls.data || !p.schedules.data ? lost : failing || late ? <span className={failing ? toneInk.bad : toneInk.warn}>{[failing && `${failing} failing`, late && `${late} late`].filter(Boolean).join(", ")}</span> : watched.length ? "All good" : "None yet"}
+          foot={p.pulls.loading || p.schedules.loading ? "Reading" : !p.pulls.data || !p.schedules.data ? lost : failing || late ? <span className={failing ? toneInk.bad : toneInk.warn}>{[failing && `${failing} failing`, late && `${late} late`].filter(Boolean).join(", ")}</span> : watched.length ? "All good" : "None yet"}
           chart={!!runs.data?.runs.length && <RunBars n={16} now={now} label="The newest backups" bars={runBars(runs.data.runs, 16)} />}
         />
       </div>
