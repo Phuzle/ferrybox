@@ -60,7 +60,9 @@ type Daemon struct {
 	routes         []api.Route
 	// terminal and holdFor are config.json's, for Status.
 	terminal, holdFor string
-	update            func() *api.Update
+	// dashboardURL is config.json's, "" when unset (DashboardURL).
+	dashboardURL string
+	update       func() *api.Update
 
 	stdlog       *stdlogWriter
 	prevLogOut   io.Writer
@@ -124,9 +126,13 @@ func Start(ctx context.Context, opts Options) (_ *Daemon, err error) {
 	if err != nil {
 		return nil, err
 	}
+	d.dashboardURL = cfg.DashboardURL
 	if opts.HTTPAddr != "" {
 		if err := checkLoopback(opts.HTTPAddr); err != nil {
 			return nil, fmt.Errorf("http address: %w", err)
+		}
+		if opts.HTTPAddr != cfg.HTTPAddr {
+			d.dashboardURL = "" // the proxy points at the configured port
 		}
 		cfg.HTTPAddr = opts.HTTPAddr
 	}
@@ -222,6 +228,15 @@ func (d *Daemon) serve(srv *http.Server, ln net.Listener) {
 // HTTPAddr is the address the dashboard API is listening on.
 func (d *Daemon) HTTPAddr() string { return d.httpLn.Addr().String() }
 
+// DashboardURL is where to open the dashboard: config.json's dashboard_url,
+// or the HTTP address itself. Alerts link there.
+func (d *Daemon) DashboardURL() string {
+	if d.dashboardURL != "" {
+		return d.dashboardURL
+	}
+	return "http://" + d.HTTPAddr()
+}
+
 // SocketPath is the API socket.
 func (d *Daemon) SocketPath() string { return d.ws.SocketPath() }
 
@@ -259,6 +274,7 @@ func (d *Daemon) Status(ctx context.Context) (api.Status, error) {
 		Workspace:     d.ws.Dir,
 		Socket:        d.ws.SocketPath(),
 		HTTPAddr:      d.HTTPAddr(),
+		DashboardURL:  d.DashboardURL(),
 		Schema:        schema,
 		Terminal:      d.terminal,
 		HoldFor:       d.holdFor,

@@ -111,7 +111,7 @@ type addrHost struct {
 	ws string
 }
 
-func (h addrHost) HTTPAddr() string                         { return "127.0.0.1:7419" }
+func (h addrHost) DashboardURL() string                     { return "http://127.0.0.1:7419" }
 func (h addrHost) Workspace() daemon.Workspace              { return daemon.Workspace{Dir: h.ws} }
 func (addrHost) Status(context.Context) (api.Status, error) { return api.Status{}, nil }
 

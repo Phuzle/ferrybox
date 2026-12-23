@@ -39,6 +39,7 @@ never touches a ferrybox you installed with Homebrew. Release builds set the nam
 | Keychain service | `dev.phuzle.ferrybox` | `dev.phuzle.ferrybox-dev` |
 | launchd label / systemd unit | `dev.phuzle.ferrybox` / `ferrybox.service` | `dev.phuzle.ferrybox-dev` / `ferrybox-dev.service` |
 | Dashboard and push ports | 7319, 7320 | 7419, 7420 |
+| Dashboard through alm proxy (`setup --https`) | `https://ferrybox.localhost` | `https://ferrybox-dev.localhost` |
 | Dashboard session cookie | `ferrybox_session` | `ferrybox-dev_session` |
 | Desktop alerts, dashboard | "ferrybox" | "ferrybox (dev)", a `dev` badge |
 

@@ -94,7 +94,7 @@ soon, a menu bar app. Nothing it writes locks you in: plain `ssh <host>` keeps w
 ### Dashboard and CLI
 
 - One CLI, `ferrybox`, or `fbx` for short, for everything
-- A local dashboard at `http://127.0.0.1:7319`, behind a password
+- A local dashboard at `http://127.0.0.1:7319`, behind a password, and at `https://ferrybox.localhost` if you like
 - Runs as a background service (launchd or systemd), and **upgrades itself** after `brew upgrade`
 - An **Activity** view (and `ferrybox activity`) of sign-ins, tunnels, login checks and upgrades, with cancel, stop and retry
 - Coming: a macOS menu bar app with **Touch ID** and **Secure Enclave** keys
@@ -123,6 +123,25 @@ The formula installs `ferrybox`, the short name `fbx` next to it, and bash, zsh 
 > Start the service with `ferrybox setup`, not `brew services`. The formula has no `brew services` entry on purpose:
 > `ferrybox setup` installs ferrybox's own launchd agent (systemd user unit on Linux), and a second one from
 > `brew services` would run another copy of the daemon. `ferrybox setup --uninstall-service` removes it again.
+
+### HTTPS at ferrybox.localhost
+
+With [alm](https://github.com/shivamdevs/alm) installed, `ferrybox setup` asks whether to serve the dashboard at
+`https://ferrybox.localhost` too, through `alm proxy`. To do it later, and to undo it:
+
+```bash
+ferrybox setup --https             # asks, links the name, and restarts the background service
+ferrybox setup --remove-https      # removes the link and goes back to http://127.0.0.1:7319 alone
+```
+
+`http://127.0.0.1:7319` keeps working either way (each address has its own sign-in), and notifications open the HTTPS
+address while it is set up. ferrybox never runs alm without your yes, and never replaces a link that is already there.
+The first time you use `alm proxy`, alm itself makes a local certificate authority and macOS asks for your password to
+trust it. Run `--remove-https` before you change `http_addr` or uninstall ferrybox, so no link is left behind.
+
+Without alm, any local HTTPS proxy works if it keeps the `Host` header and sets `X-Forwarded-Proto: https` itself: put
+`"dashboard_url": "https://ferrybox.localhost"` in `~/ferrybox/config.json` and run `ferrybox setup` to restart. The
+name must end in `.localhost`. ferrybox does not make certificates of its own.
 
 ### Upgrading
 
@@ -258,7 +277,8 @@ flowchart LR
 ```
 
 - **One daemon** holds the keys, runs the agent, supervises forwards, checks health and stores backups.
-- **The CLI** talks to it over a unix socket; **the dashboard** over loopback HTTP with a password.
+- **The CLI** talks to it over a unix socket; **the dashboard** over loopback HTTP with a password, or HTTPS
+  through a local proxy.
 - **Sync** follows an open, documented protocol: [`docs/protocol.md`](docs/protocol.md), with test vectors in
   [`testdata/vectors`](testdata/vectors) so any client can be checked against the reference.
 
@@ -273,7 +293,7 @@ flowchart LR
 | Activity and upgrades | Background jobs with cancel, stop and retry; `brew upgrade` is enough: ferrybox restarts itself on the new version; Upgrade available in the header | |
 | Notifications | In the dashboard and as system alerts, set per event in Settings | Menu bar app |
 | Sync | Store, push API, signed receipts, retention, scrub, restore, TypeScript client: CLI only | Sync screens, pull over SSH, database presets, npm release |
-| Dashboard | Sign-in, Home, Keys, Hosts, Tunnels, AWS (SSO, Sessions, Databases, Clusters, History), Activity, Settings (General, Notifications, Updates), About | `ferrybox.localhost` with HTTPS |
+| Dashboard | Sign-in, Home, Keys, Hosts, Tunnels, AWS (SSO, Sessions, Databases, Clusters, History), Activity, Settings (General, Notifications, Updates), About; `https://ferrybox.localhost` through alm proxy | HTTPS without alm |
 | Releases | v0.3.0: Homebrew tap, macOS and Linux binaries (signed ad hoc), shell completions | Developer ID signing and notarization, container image, npm |
 
 ## Documentation
