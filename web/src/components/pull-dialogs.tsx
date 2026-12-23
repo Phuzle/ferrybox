@@ -4,7 +4,7 @@
 // what the command makes, and says when it is there.
 
 import * as React from "react"
-import { CircleCheckIcon, PlusIcon, TriangleAlertIcon } from "lucide-react"
+import { CircleCheckIcon, InfoIcon, PlusIcon } from "lucide-react"
 
 import { Command } from "@/components/pull-bits"
 import { LoginFields, PickOne, SourceFields, TextField } from "@/components/pull-fields"
@@ -452,7 +452,7 @@ export function PullJobDialog({ app, old, onClose }: { app: PullApp; old?: PullJ
   const bad = !!job || !!login || !!size || form.sources.some((s) => sourceProblem(s, names)) || (!old && !!(w.time || w.late))
   const id = `${app.tenant}/${form.job}`
   const command = bad ? "" : pullCommands.setJob(form)
-  const saved = jobs.some((j) => j.job === form.job && pullCommands.setJob(formOf(app.tenant, j)) === command && !formOf(app.tenant, j).lost)
+  const saved = jobs.some((j) => j.job === form.job && pullCommands.setJob(formOf(app.tenant, j)) === command)
   // same: nothing was changed, so there is nothing to wait for.
   const [same, setSame] = React.useState(false)
   const ask = () => {
@@ -485,11 +485,11 @@ export function PullJobDialog({ app, old, onClose }: { app: PullApp; old?: PullJ
   return (
     <Shell title={old ? `Change ${id}` : `Add a job to ${app.tenant}`} description="A job is one backup: its folders and databases are saved together, as one snapshot." onClose={onClose}>
       <form className="contents" onSubmit={submitTo(() => (bad ? setTried(true) : ask()))}>
-        {start?.lost && (
+        {form.sources.some((s) => s.own) && (
           <Alert>
-            <TriangleAlertIcon className="text-status-slow" />
-            <AlertTitle>Saving this drops some settings</AlertTitle>
-            <AlertDescription>This job has database settings that the command line cannot give, such as a login for each database. The new command replaces them.</AlertDescription>
+            <InfoIcon />
+            <AlertTitle>Some databases have settings of their own</AlertTitle>
+            <AlertDescription>Such as a login for one of them. This form does not show them; the command keeps them.</AlertDescription>
           </Alert>
         )}
         <FieldGroup>

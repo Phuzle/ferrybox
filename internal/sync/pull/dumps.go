@@ -45,9 +45,9 @@ var (
 	passwordRE = regexp.MustCompile(`(?i)\bpassword\s*=`)
 )
 
-// checkDatabase is checkOptions in databases.ts, and stricter with user and
-// host, which are shown in commands and pages. It says which option is
-// wrong, never its value: a pasted URL holds a password.
+// checkDatabase is checkOptions in databases.ts. The values are shown in
+// commands and pages. It says which option is wrong, never its value: a
+// pasted URL holds a password.
 func checkDatabase(s Source) error {
 	if (s.Kind == KindPostgres || s.Kind == KindMySQL) && s.Database == "" {
 		return errors.New("name the database to dump")

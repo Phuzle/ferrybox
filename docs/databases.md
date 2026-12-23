@@ -27,8 +27,16 @@ ferrybox sync run shop-db/data
 ferrybox sync schedule set shop-db/data -daily 03:00
 ```
 
-The options are `-host`, `-port`, `-user`, `-password-env` and, for an app on the host itself, `-container`. All else on
-this page holds for these dumps too.
+The options are `-host`, `-port`, `-user`, `-password-env` and, for an app on the host itself, `-container`; `-uri-env` and
+`-oplog` for MongoDB; and `-tool` for MySQL and MariaDB. They are for every database of the job that takes them. After
+`-for <name>` they are for that one only, such as a login of its own:
+
+```
+ferrybox sync jobs add shop/data -postgres main=shop -mysql old=shop -container shop-db-1 \
+  -for old -container shop-old-1 -user backup -password-env OLD_PW -tool mariadb-dump
+```
+
+All else on this page holds for these dumps too.
 
 ## Making a backup
 
@@ -71,6 +79,7 @@ read from that file, as with Docker secrets. Without `passwordEnv` these are tri
 | `mongodb` | `MONGO_INITDB_ROOT_USERNAME` | `MONGO_INITDB_ROOT_PASSWORD` |
 | `redis` | the default user | `REDISCLI_AUTH`, `REDIS_PASSWORD` |
 
+- **A user** cannot have a `:` or `@`, nor a host an `@`: a pasted login would put its password in commands and logs.
 - **MongoDB** users are looked up in the `admin` database. For another one, or for TLS, put a `mongodb://` URI in a
   variable and name it with `uriEnv` (`--uri-env`).
 - **Redis** in the official image has no password variable. If yours needs a password, add a variable that holds it to the

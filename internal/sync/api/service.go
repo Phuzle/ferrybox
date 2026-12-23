@@ -43,6 +43,10 @@ type Service struct {
 	// Late says which jobs have had no good backup for too long, as
 	// "tenant/job"; nil means none (pull.Puller.LateJobs).
 	Late func(context.Context) (map[string]bool, error)
+	// Pulled says whether a job is one ferrybox pulls: such a job's retention
+	// can be set before its first backup; nil means none
+	// (pull.Puller.HasJob).
+	Pulled func(ctx context.Context, tenant, job string) (bool, error)
 	// ScrubRate caps a scrub's read rate (store.ScrubOptions.Rate).
 	ScrubRate int64
 

@@ -172,7 +172,7 @@ func (c *clockRig) pushed(tag string) {
 		if !strings.Contains(q, "?") {
 			args = nil
 		}
-		if _, err := c.st.db.Exec(q, args...); err != nil {
+		if _, err := c.st.db.ExecContext(c.ctx, q, args...); err != nil {
 			c.t.Fatal(err)
 		}
 	}
@@ -687,7 +687,7 @@ func TestSchedulePausedOrDisabledIsNotFailing(t *testing.T) {
 
 	// Failing alone, for both.
 	for _, off := range []struct{ set, state string }{{"paused = 0", ScheduleDisabled}, {"paused = 1", SchedulePaused}} {
-		if _, err := c.st.db.Exec(`UPDATE sync_schedules SET late_at = '', failing_at = ?, `+off.set, stampOf(c.now())); err != nil {
+		if _, err := c.st.db.ExecContext(c.ctx, `UPDATE sync_schedules SET late_at = '', failing_at = ?, `+off.set, stampOf(c.now())); err != nil {
 			t.Fatal(err)
 		}
 		disable(off.state == ScheduleDisabled)

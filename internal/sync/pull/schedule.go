@@ -607,6 +607,15 @@ func (p *Puller) change(ctx context.Context, tenant, job string, add func(*pullS
 	return pl.view(now), nil
 }
 
+// HasJob says whether ferrybox pulls tenant's job (syncapi.Service.Pulled).
+func (p *Puller) HasJob(ctx context.Context, tenant, job string) (bool, error) {
+	st, err := p.store()
+	if err != nil {
+		return false, nil // not running: none is
+	}
+	return st.HasJob(ctx, tenant, job)
+}
+
 // LateJobs is the late jobs as "app/job" (syncapi.Service.Late).
 func (p *Puller) LateJobs(ctx context.Context) (map[string]bool, error) {
 	st, err := p.store()

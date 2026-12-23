@@ -177,6 +177,8 @@ function checkOptions(s: DatabaseSource): void {
     if (typeof v !== "string" || v === "" || /[\0\r\n]/.test(v)) bad(what, "is empty or has characters it cannot have");
     if (v.includes("://") || /\bpassword\s*=/i.test(v)) bad(what, "looks like a connection string; give the plain name, and the password through an environment variable");
   }
+  if (s.user !== undefined && /[:@]/.test(s.user)) bad("user", "cannot have a : or @; give the plain name, and the password through an environment variable");
+  if (s.host?.includes("@")) bad("host", "cannot have an @; give the plain name or address, and the user and password on their own");
   if (s.host?.startsWith("-") || s.user?.startsWith("-")) bad("host or user", "cannot start with a dash");
   if (s.port !== undefined && !(Number.isInteger(s.port) && s.port > 0 && s.port < 65536)) bad("port", "is not a port number");
   const uriEnv = s.kind === "mongodb" ? s.uriEnv : undefined;

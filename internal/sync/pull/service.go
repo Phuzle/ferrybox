@@ -78,6 +78,12 @@ type Puller struct {
 	Version string
 	// OnRunEnd, when set, hears of every run that ended.
 	OnRunEnd func(Run)
+	// SSHHost finds a host of the ssh config and the address it stands
+	// for. A draft may name no other hosts, except those of connections.
+	SSHHost func(name string) (address string, ok bool)
+	// ApproveCommand is what the user runs to approve a draft in this
+	// daemon.
+	ApproveCommand func(code string) string
 	// Notify hears when a job starts failing, is late, or works again.
 	Notify notify.Poster
 	// History, when set, gets a timeline line for every run that ended.
@@ -100,6 +106,8 @@ type Puller struct {
 	active map[int64]*active
 	ended  []Run // newest last
 	kick   chan struct{}
+
+	drafts drafts
 
 	// schedMu is held while a schedule is changed. It is taken before mu.
 	schedMu  sync.Mutex

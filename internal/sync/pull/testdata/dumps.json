@@ -206,6 +206,22 @@
   {
    "source": {
     "kind": "postgres",
+    "name": "db",
+    "database": "app",
+    "host": "fd00::5"
+   },
+   "args": [
+    "app",
+    "",
+    "fd00::5",
+    "",
+    ""
+   ],
+   "file": "app.sql"
+  },
+  {
+   "source": {
+    "kind": "postgres",
     "name": "db"
    },
    "refused": true
@@ -223,6 +239,40 @@
     "kind": "postgres",
     "name": "db",
     "database": "a\nb"
+   },
+   "refused": true
+  },
+  {
+   "source": {
+    "kind": "mysql",
+    "name": "db",
+    "database": "app",
+    "user": "backup:s3cret@tcp(10.0.0.5:3306)"
+   },
+   "refused": true
+  },
+  {
+   "source": {
+    "kind": "redis",
+    "name": "db",
+    "user": "u:p"
+   },
+   "refused": true
+  },
+  {
+   "source": {
+    "kind": "mongodb",
+    "name": "db",
+    "user": "u@h"
+   },
+   "refused": true
+  },
+  {
+   "source": {
+    "kind": "postgres",
+    "name": "db",
+    "database": "app",
+    "host": "u:p@h"
    },
    "refused": true
   },

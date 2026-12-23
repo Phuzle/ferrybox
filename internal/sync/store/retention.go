@@ -41,6 +41,27 @@ func (s *Store) SetRetention(ctx context.Context, tenant, job string, keepDays, 
 	return nil
 }
 
+// AddJob makes a job that has no snapshot yet, so that its retention is set
+// before the first one. If there is one already, only its retention changes.
+func (s *Store) AddJob(ctx context.Context, tenant, job string, keepDays, keepLast int) error {
+	if !protocol.ValidName(job) {
+		return errorf(http.StatusBadRequest, "NAME_INVALID", "%q is not a valid job name", job)
+	}
+	if keepDays < 0 || keepLast < 1 {
+		return errors.New("keep_days must be 0 or more and keep_last 1 or more")
+	}
+	if _, err := s.Tenant(ctx, tenant); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO sync_jobs (tenant, name, created_at, keep_days, keep_last) VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT (tenant, name) DO UPDATE SET keep_days = excluded.keep_days, keep_last = excluded.keep_last`,
+		tenant, job, nowText(s.now()), keepDays, keepLast); err != nil {
+		return err
+	}
+	s.changed(ChangedSnapshots)
+	return nil
+}
+
 // Prune deletes the snapshots retention no longer keeps, and returns how many
 // it deleted. Blobs are left to Sweep.
 func (s *Store) Prune(ctx context.Context) (int, error) {

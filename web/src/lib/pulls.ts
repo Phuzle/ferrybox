@@ -426,12 +426,22 @@ const sync = (...words: string[]) => shellLine([program(), "sync", ...words])
 
 export type PullAppForm = { app: string; connection: string; runtime: Runtime; target: string; node: string }
 
-// DatabaseLogin is how the dump tools log in. The command line takes one
-// for all databases of a job.
+// DatabaseLogin is how the dump tools log in: for all databases of a job.
 export type DatabaseLogin = { container: string; host: string; port: string; user: string; passwordEnv: string }
 export const noLogin: DatabaseLogin = { container: "", host: "", port: "", user: "", passwordEnv: "" }
 
-export type PullJobForm = { app: string; job: string; sources: { kind: SourceKind; name: string; what: string }[]; login: DatabaseLogin; maxSize: string }
+// OwnOptions are what one database has of its own (after -for on the command
+// line). The form does not show them, and keeps them.
+export type OwnOptions = Partial<DatabaseLogin> & Pick<PullSource, "uriEnv" | "tool" | "oplog">
+
+export type PullJobForm = { app: string; job: string; sources: { kind: SourceKind; name: string; what: string; own?: OwnOptions }[]; login: DatabaseLogin; maxSize: string }
+
+function loginFlags(l: Partial<DatabaseLogin>): string[] {
+  const out: string[] = []
+  // The port without leading zeros: older command lines read 05432 as octal.
+  for (const [flag, v] of [["-container", l.container], ["-host", l.host], ["-port", l.port && String(Number(l.port))], ["-user", l.user], ["-password-env", l.passwordEnv]] as const) if (v) out.push(flag, v)
+  return out
+}
 
 export const pullCommands = {
   addConnection: (name: string, host: string) => (host ? sync("connections", "add", name, host) : sync("connections", "add", name, "-here")),
@@ -442,10 +452,11 @@ export const pullCommands = {
   setJob: (f: PullJobForm) => {
     const words = ["jobs", "add", `${f.app}/${f.job}`]
     for (const s of f.sources) words.push(`-${s.kind}`, s.kind === "redis" || !s.what ? s.name : `${s.name}=${s.what}`)
-    if (f.sources.some((s) => isDatabase(s.kind))) {
-      const l = f.login
-      // Without leading zeros: the command line reads 05432 as octal.
-      for (const [flag, v] of [["-container", l.container], ["-host", l.host], ["-port", l.port && String(Number(l.port))], ["-user", l.user], ["-password-env", l.passwordEnv]]) if (v) words.push(flag, v)
+    if (f.sources.some((s) => isDatabase(s.kind))) words.push(...loginFlags(f.login))
+    for (const { name, own } of f.sources) {
+      if (!own) continue
+      const flags = [...loginFlags(own), ...(own.uriEnv ? ["-uri-env", own.uriEnv] : []), ...(own.tool ? ["-tool", own.tool] : []), ...(own.oplog ? ["-oplog"] : [])]
+      if (flags.length) words.push("-for", name, ...flags)
     }
     const size = sizeFlag(parseSize(f.maxSize))
     if (size) words.push("-max-size", size)
@@ -537,9 +548,9 @@ export function sizeProblem(s: string): string | undefined {
   return !s.trim() || /^[1-9]\d{0,5}[MGT]$/i.test(s.trim()) ? undefined : "A size such as 500M, 200G or 1T."
 }
 
-// formOf reads a job into the form. lost says that the job has something
-// the command line cannot say, which saving it again would drop.
-export function formOf(app: string, j: PullJob): PullJobForm & { lost: boolean } {
+// formOf reads a job into the form. A login that all its databases share is
+// the form's; else each database keeps its own.
+export function formOf(app: string, j: PullJob): PullJobForm {
   const dbs = j.sources.filter((s) => isDatabase(s.kind))
   const login = (s: PullSource): DatabaseLogin => ({
     container: s.container ?? "",
@@ -549,13 +560,21 @@ export function formOf(app: string, j: PullJob): PullJobForm & { lost: boolean }
     passwordEnv: s.passwordEnv ?? "",
   })
   const first = dbs[0] ? login(dbs[0]) : noLogin
+  const shared = dbs.every((s) => JSON.stringify(login(s)) === JSON.stringify(first))
+  const own = (s: PullSource): { own?: OwnOptions } => {
+    if (!isDatabase(s.kind)) return {}
+    const o: OwnOptions = shared ? {} : Object.fromEntries(Object.entries(login(s)).filter(([, v]) => v))
+    if (s.uriEnv) o.uriEnv = s.uriEnv
+    if (s.tool) o.tool = s.tool
+    if (s.oplog) o.oplog = true
+    return Object.keys(o).length ? { own: o } : {}
+  }
   return {
     app,
     job: j.job,
-    sources: j.sources.map((s) => ({ kind: s.kind, name: s.name, what: (isDatabase(s.kind) ? s.database : s.path) ?? "" })),
-    login: first,
+    sources: j.sources.map((s) => ({ kind: s.kind, name: s.name, what: (isDatabase(s.kind) ? s.database : s.path) ?? "", ...own(s) })),
+    login: shared ? first : noLogin,
     maxSize: sizeFlag(j.maxBytes),
-    lost: dbs.some((s) => s.uriEnv || s.tool || s.oplog || JSON.stringify(login(s)) !== JSON.stringify(first)),
   }
 }
 
