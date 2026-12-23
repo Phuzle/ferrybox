@@ -55,7 +55,9 @@ const guardSeconds = 60
 //
 // The watcher ends its own sleep and is waited for, so nothing is left
 // running, or left for PID 1 of a container. It sleeps a second at a time:
-// told to end before its trap is set, it leaves no more than that.
+// told to end before its trap is set, it leaves no more than that. It keeps
+// the sleep's pid itself: $! before the first sleep is 0 in zsh, and "kill 0"
+// ends the whole group, this shell too, before its last answer.
 //
 // While "removed" is written, a signal is only noted, and acted on right
 // after. zsh runs a trap inside its own write, before it has emptied its
@@ -170,14 +172,15 @@ end_watch() {
 watch() {
 	(
 		trap '' HUP TERM INT PIPE
-		trap 'kill -USR1 $! 2>/dev/null; wait; exit 0' USR1
+		s=
+		trap '[ -z "$s" ] || kill -USR1 "$s" 2>/dev/null; wait; exit 0' USR1
 		mv -f "$r" "$f" || { rm -f "$r"; exit 1; }
 		i=0
-		while [ $i -lt @SECS@ ]; do sleep 1 & wait $!; i=$((i + 1)); done
+		while [ $i -lt @SECS@ ]; do sleep 1 & s=$!; wait $s; s=; i=$((i + 1)); done
 		i=0
 		while [ $i -lt 10 ] && kill -TERM $$ 2>/dev/null; do
 			[ $i -ne 5 ] || put
-			sleep 1 & wait $!
+			sleep 1 & s=$!; wait $s; s=
 			i=$((i + 1))
 		done
 		put

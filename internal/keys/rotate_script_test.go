@@ -366,6 +366,58 @@ func TestRotateScriptNoWatcher(t *testing.T) {
 	}
 }
 
+// TestRotateScriptEndsEarlyWatcher ends the watcher before its first sleep: it
+// is still in its mv when the shell is done. With no sleep to end, it once
+// signalled the whole process group, and the shell died without its answer.
+func TestRotateScriptEndsEarlyWatcher(t *testing.T) {
+	mv, err := exec.LookPath("mv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	// The mv is the watcher's.
+	writeFile(t, filepath.Join(bin, "mv"), []byte("#!/bin/sh\n"+mv+" \"$@\"\nsleep 1\n"), 0o755)
+	before := oldKey + " me\n" + newLine + "\n"
+	for _, sh := range rotateShells(t) {
+		for _, end := range []string{"keep", "eof", "term"} {
+			t.Run(filepath.Base(sh)+"/"+end, func(t *testing.T) {
+				t.Parallel()
+				home, file := rotateHome(t, before)
+				c := rotateSh(sh, home, "remove", 30)
+				c.Env = []string{"HOME=" + home, "PATH=" + bin + ":" + os.Getenv("PATH")}
+				c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+				in, _ := c.StdinPipe()
+				out, _ := c.StdoutPipe()
+				if err := c.Start(); err != nil {
+					t.Fatal(err)
+				}
+				defer syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
+				io.WriteString(in, oldKey+"\n"+newLine+"\ngo\n")
+				sc := bufio.NewScanner(out)
+				for sc.Scan() && sc.Text() != "ferrybox:removed" {
+				}
+				answer, want := "ferrybox:restored", newLine+"\n"+oldKey+" me\n"
+				switch end {
+				case "keep":
+					io.WriteString(in, "keep\n")
+					answer, want = "ferrybox:kept", newLine+"\n"
+				case "eof":
+					in.Close()
+				case "term":
+					c.Process.Signal(syscall.SIGTERM)
+				}
+				if sc.Scan(); sc.Text() != answer {
+					t.Errorf("answer %q, want %q", sc.Text(), answer)
+				}
+				c.Wait()
+				if got := readFile(t, file); got != want {
+					t.Errorf("file\n%s\nwant\n%s", got, want)
+				}
+			})
+		}
+	}
+}
+
 // TestRotateScriptCountFails breaks the count of the old line while it is put
 // back: once by a failure, once by a second signal. "restored" must still mean
 // that the line is there. A count that never works must not be called
