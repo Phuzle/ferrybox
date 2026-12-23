@@ -39,10 +39,10 @@ function keyTitle(id: string) {
 }
 
 // forwardPageTitle names a forward's page from the cached list ("web-prod
-// -L 5432"; "Forward <id>" until loaded).
+// -L 5432"; "Tunnel <id>" until loaded).
 function forwardPageTitle(id: string) {
   const f = findForward(queryCache.state<{ forwards: Forward[] }>(forwardsKeys.list).data?.forwards, id)
-  return f ? forwardTitle(f) : `Forward ${id}`
+  return f ? forwardTitle(f) : `Tunnel ${id}`
 }
 
 // syncTaskTitle names a restore's or check's page from the cached tasks

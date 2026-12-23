@@ -342,7 +342,7 @@ function Dashboard({
         <div
           className={cn(
             "flex w-full flex-1 flex-col",
-            page?.path === "/" && !route?.detail ? "gap-4 p-4 lg:p-5" : "plain mx-auto max-w-[72rem] gap-6 px-4 py-6 lg:px-10 lg:py-9"
+            page?.path === "/" && !route?.detail ? "gap-4 p-4 lg:p-5" : "mx-auto max-w-[72rem] gap-6 px-4 py-6 lg:px-10 lg:py-9"
           )}
         >
           {route?.detail?.pattern === "/aws/databases/:id" ? (

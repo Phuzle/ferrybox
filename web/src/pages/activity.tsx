@@ -1,12 +1,9 @@
 import * as React from "react"
-import { ActivityIcon, CircleXIcon } from "lucide-react"
 
-import { ActivityActions, ActivityStateBadge, KindIcon, useActivityList } from "@/components/activity"
+import { ActivityActions, ActivityStateBadge, useActivityList } from "@/components/activity"
 import { AWSSignInDialog } from "@/components/aws-sign-in"
 import { useNow } from "@/components/aws-bits"
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
-import { Skeleton } from "@/components/ui/skeleton"
+import { Failed, Nothing, PageHeader, Reading } from "@/components/page"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { activityKeys, groupActivity, itemLink, itemText, itemTime, type ActivityItem } from "@/lib/activity"
 import { sentence } from "@/lib/format"
@@ -28,14 +25,13 @@ function ActivityTable({
     <section className="flex flex-col gap-2">
       <h2 className="section-title">{title}</h2>
       <div className="min-w-0">
-        <Table>
+        <Table aria-label={title}>
           <TableHeader>
             <TableRow>
-              <TableHead>What</TableHead>
               <TableHead>State</TableHead>
-              <TableHead className="hidden md:table-cell">Detail</TableHead>
+              <TableHead>What</TableHead>
               <TableHead className="hidden sm:table-cell">When</TableHead>
-              <TableHead className="text-right">
+              <TableHead className="w-0">
                 <span className="sr-only">Actions</span>
               </TableHead>
             </TableRow>
@@ -43,32 +39,24 @@ function ActivityTable({
           <TableBody>
             {items.map((i) => (
               <TableRow key={i.id} {...(itemLink(i) ? rowLink(itemLink(i)!) : {})}>
-                <TableCell className="max-w-64 min-w-40 font-medium whitespace-normal">
-                  <span className="flex items-start gap-2">
-                    <KindIcon kind={i.kind} className="mt-0.5" />
-                    {itemLink(i) ? (
+                <TableCell className="align-top">
+                  <ActivityStateBadge state={i.state} />
+                </TableCell>
+                <TableCell className="font-medium whitespace-normal">
+                                      {itemLink(i) ? (
                       <Link href={itemLink(i)!} className="hover:underline">
                         {itemText(i, i.title)}
                       </Link>
                     ) : (
                       itemText(i, i.title)
                     )}
-                  </span>
                   {i.detail && (
-                    <span className="block truncate text-xs font-normal text-muted-foreground md:hidden">
+                    <span className="line-clamp-2 text-xs font-normal wrap-anywhere text-muted-foreground">
                       {sentence(itemText(i, i.detail))}
                     </span>
                   )}
                 </TableCell>
-                <TableCell>
-                  <ActivityStateBadge state={i.state} />
-                </TableCell>
-                <TableCell className="hidden max-w-md text-muted-foreground md:table-cell">
-                  <span className="line-clamp-2 whitespace-normal break-words" title={i.detail && itemText(i, i.detail)}>
-                    {i.detail ? sentence(itemText(i, i.detail)) : "-"}
-                  </span>
-                </TableCell>
-                <TableCell className="hidden whitespace-nowrap text-muted-foreground sm:table-cell">
+                <TableCell className="hidden align-top whitespace-nowrap text-muted-foreground sm:table-cell">
                   {itemTime(i, now)}
                 </TableCell>
                 <TableCell>
@@ -92,35 +80,13 @@ export function ActivityPage() {
   const [signIn, setSignIn] = React.useState<string>()
   const { running, recent } = groupActivity(list.data?.items ?? [])
   return (
-    <div className="flex flex-col gap-6">
-      <div>
-        <h1 className="page-title">Activity</h1>
-        <p className="text-muted-foreground">
-          What ferrybox is doing in the background: AWS sign-ins, tunnels and forwards, login checks, AWS profile
-          checks, restores and backup checks. What ended stays here for 10 minutes. Also with fbx activity.
-        </p>
-      </div>
-      {list.error && (
-        <Alert variant="destructive">
-          <CircleXIcon />
-          <AlertTitle>Could not read the activity</AlertTitle>
-          <AlertDescription>{sentence(list.error.message)}</AlertDescription>
-        </Alert>
-      )}
+    <>
+      <PageHeader title="Activity" />
+      {list.error && <Failed title="Could not read the activity" error={list.error} onRetry={() => void list.refresh()} />}
       {!list.data ? (
-        list.error ? null : <Skeleton className="h-40" />
+        list.error ? null : <Reading what="the activity" />
       ) : running.length === 0 && recent.length === 0 ? (
-        <Empty className="border border-dashed">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <ActivityIcon />
-            </EmptyMedia>
-            <EmptyTitle>Nothing in the background</EmptyTitle>
-            <EmptyDescription>
-              AWS sign-ins, tunnels starting or retrying, login checks and restores show here while they run.
-            </EmptyDescription>
-          </EmptyHeader>
-        </Empty>
+        <Nothing>Nothing runs in the background now</Nothing>
       ) : (
         <>
           {running.length > 0 && (
@@ -139,6 +105,6 @@ export function ActivityPage() {
           }}
         />
       )}
-    </div>
+    </>
   )
 }

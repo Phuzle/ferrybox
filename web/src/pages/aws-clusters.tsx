@@ -1,21 +1,10 @@
 import * as React from "react"
-import {
-  AlertTriangleIcon,
-  CheckIcon,
-  ContainerIcon,
-  FilePlus2Icon,
-  LogInIcon,
-  RefreshCwIcon,
-  SearchIcon,
-  ShipWheelIcon,
-  TerminalIcon,
-} from "lucide-react"
+import { CheckIcon, ContainerIcon, FilePlus2Icon, RefreshCwIcon, SearchIcon, ShipWheelIcon, TerminalIcon } from "lucide-react"
 
 import { AWSSignInDialog } from "@/components/aws-sign-in"
-import { HealthDot } from "@/components/health-dot"
 import { NavTabs, type NavTab } from "@/components/nav-tabs"
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Badge } from "@/components/ui/badge"
+import { Failed, Nothing, PageHeader, Reading } from "@/components/page"
+import { State, healthTone } from "@/components/state"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -25,16 +14,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import {
-  Empty,
-  EmptyContent,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
-import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import {
   Table,
@@ -73,14 +53,9 @@ import { awsDBKeys, sessionPath, type Forward } from "@/lib/aws-databases"
 import { plural, sentence, timeAgo } from "@/lib/format"
 import { queryCache } from "@/lib/query"
 import { Link, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
+import { byTone } from "@/lib/tone"
 import { useQuery } from "@/lib/use-query"
-import {
-  CopyButton,
-  errorText,
-  ProfilePicker,
-  SignedOut,
-  useAWSProfile,
-} from "@/pages/aws-databases"
+import { CopyButton, NoProfiles, ProfilePicker, SignedOut, errorText, statusWord, useAWSProfile } from "@/pages/aws-databases"
 
 // ---- data
 
@@ -159,19 +134,26 @@ export function useContextAction() {
 
 // ---- small parts the cluster screens share
 
+const contextTone = (c: KubeContext) => healthTone[contextHealth(c.health.state).dot]
+
+function ContextState({ c }: { c: KubeContext }) {
+  const look = contextHealth(c.health.state)
+  return (
+    <State tone={look.spinning ? "idle" : healthTone[look.dot]} spin={look.spinning}>
+      {look.label}
+    </State>
+  )
+}
+
 // ContextHealth is a context's health: a dot (a spinner while it is
 // checked) and what it means; with detail, the error below, and for a
 // gone AWS sign-in a link to the profile's page.
 export function ContextHealth({ c, detail }: { c: KubeContext; detail?: boolean }) {
-  const look = contextHealth(c.health.state)
   return (
     <span className="flex min-w-0 flex-col gap-0.5">
-      <span className="flex items-center gap-2 whitespace-nowrap">
-        {look.spinning ? <Spinner className="size-3" /> : <HealthDot state={look.dot} />}
-        {look.label}
-        {c.health.checked && !look.spinning && c.health.state !== "unknown" && detail && (
-          <span className="text-xs text-muted-foreground">· {timeAgo(c.health.checked)}</span>
-        )}
+      <span>
+        <ContextState c={c} />
+        {detail && c.health.checked && c.health.state !== "unknown" && <span className="ml-3 text-muted-foreground">{timeAgo(c.health.checked)}</span>}
       </span>
       {c.health.state === "aws-signed-out" && (
         <span className="text-xs text-muted-foreground">
@@ -388,89 +370,54 @@ export function ClustersPage({ path }: { path: string }) {
   ]
   const contexts = path === contextsPath()
   return (
-    <div className="flex min-w-0 flex-col gap-6">
-      <header className="flex flex-col gap-4">
-        <div className="flex flex-col gap-1">
-          <h1 className="page-title">Clusters</h1>
-          <p className="text-muted-foreground">
-            EKS clusters of your AWS profiles, the kubeconfig contexts kubectl uses, and kubectl port-forwards ferrybox
-            keeps running.
-          </p>
-        </div>
-        <NavTabs tabs={tabs} path={path} label="Clusters" />
-      </header>
+    <>
+      <PageHeader title="Clusters" actions={contexts ? <CheckContexts /> : <PickCluster />} />
+      <NavTabs tabs={tabs} path={path} label="Clusters" />
       {contexts ? <ContextsTab /> : <ClustersTab />}
-    </div>
+    </>
+  )
+}
+
+// PickCluster picks the AWS profile and asks AWS again.
+function PickCluster() {
+  const { profiles, profileName } = useAWSProfile()
+  const load = useClusters(profileName)
+  if (!profileName) return null
+  return (
+    <>
+      <ProfilePicker profiles={profiles} value={profileName} onChange={(p) => setSearchParams({ profile: p })} />
+      <Button variant="outline" size="icon" aria-label="Ask AWS again" title="Ask AWS again" disabled={load.loading} onClick={() => askAgain(profileName)}>
+        {load.loading ? <Spinner /> : <RefreshCwIcon />}
+      </Button>
+    </>
+  )
+}
+
+function CheckContexts() {
+  const q = useKubeContexts()
+  const busy = q.fetching || anyChecking(q.data)
+  return (
+    <Button variant="outline" disabled={busy} onClick={refreshContexts}>
+      {busy ? <Spinner data-icon="inline-start" /> : <RefreshCwIcon data-icon="inline-start" />}
+      Check now
+    </Button>
   )
 }
 
 function ClustersTab() {
-  const { status, forwards, profiles, profileName, profile } = useAWSProfile()
+  const { status, forwards, profileName, profile } = useAWSProfile()
   const load = useClusters(profileName)
   const contexts = useKubeContexts()
   const add = useAddToKubeconfig()
   const [signIn, setSignIn] = React.useState<string>()
   const signedOut = !!profile?.needs_sign_in || awsSignedOut(load.error)
 
-  if (status.loading) return <Skeleton className="h-64 w-full" />
-  if (status.error && !status.data) {
-    return (
-      <Alert variant="destructive">
-        <AlertTriangleIcon />
-        <AlertTitle>Could not read the AWS profiles</AlertTitle>
-        <AlertDescription>{errorText(status.error)}</AlertDescription>
-      </Alert>
-    )
-  }
-  if (profiles.length === 0 || !profileName) {
-    return (
-      <Empty className="flex-1">
-        <EmptyHeader>
-          <EmptyMedia variant="icon">
-            <ShipWheelIcon />
-          </EmptyMedia>
-          <EmptyTitle>No AWS profiles yet</EmptyTitle>
-          <EmptyDescription>
-            Add an SSO session and pick accounts and roles on the Sessions page; their EKS clusters show here. The
-            Contexts tab lists your kubeconfig either way.
-          </EmptyDescription>
-        </EmptyHeader>
-        <EmptyContent>
-          <Button variant="outline" asChild>
-            <Link href="/aws/sessions">Open AWS Sessions</Link>
-          </Button>
-        </EmptyContent>
-      </Empty>
-    )
-  }
+  if (status.error && !status.data) return <Failed title="Could not read the AWS profiles" error={status.error} onRetry={() => void status.refresh()} />
+  if (status.loading) return <Reading what="the clusters" />
+  if (!profileName) return <NoProfiles />
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <p className="mr-auto text-sm text-muted-foreground">
-          {load.data
-            ? `${plural(load.data.clusters.length, "cluster")} in ${profileName}${load.data.region ? ` (${load.data.region})` : ""}`
-            : signedOut
-              ? ""
-              : `Asking AWS about ${profileName}…`}
-        </p>
-        <ProfilePicker profiles={profiles} value={profileName} onChange={(p) => setSearchParams({ profile: p })} />
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              variant="outline"
-              size="icon"
-              aria-label="Ask AWS again"
-              disabled={load.loading}
-              onClick={() => askAgain(profileName)}
-            >
-              {load.loading ? <Spinner /> : <RefreshCwIcon />}
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>Ask AWS again (answers are kept for a minute)</TooltipContent>
-        </Tooltip>
-      </div>
-
+    <>
       {signedOut ? (
         <SignedOut
           profile={profileName}
@@ -484,11 +431,7 @@ function ClustersTab() {
           onSignIn={setSignIn}
         />
       ) : load.error && !load.data ? (
-        <Alert variant="destructive">
-          <AlertTriangleIcon />
-          <AlertTitle>Could not list the clusters of {profileName}</AlertTitle>
-          <AlertDescription>{errorText(load.error)}</AlertDescription>
-        </Alert>
+        <Failed title={`Could not list the clusters of ${profileName}`} error={load.error} onRetry={() => void askAgain(profileName)} />
       ) : (
         <ClustersTable
           profile={profileName}
@@ -510,7 +453,7 @@ function ClustersTab() {
           }}
         />
       )}
-    </div>
+    </>
   )
 }
 
@@ -538,59 +481,29 @@ function ClustersTable({
       .sort((a, b) => a.name.localeCompare(b.name))
   }, [all, search])
 
-  if (!load.data) {
-    return (
-      <div className="flex flex-col gap-2">
-        <Skeleton className="h-8 w-full" />
-        <Skeleton className="h-8 w-full" />
-        <Skeleton className="h-8 w-full" />
-      </div>
-    )
-  }
-  if (all.length === 0) {
-    return (
-      <Empty>
-        <EmptyHeader>
-          <EmptyMedia variant="icon">
-            <ShipWheelIcon />
-          </EmptyMedia>
-          <EmptyTitle>No EKS clusters in {profile}</EmptyTitle>
-          <EmptyDescription>AWS lists no EKS clusters for this profile in its region.</EmptyDescription>
-        </EmptyHeader>
-      </Empty>
-    )
-  }
-  // A table, no card around it (convention 7).
+  if (!load.data) return <Reading what="the clusters" />
+  if (all.length === 0) return <Nothing>No clusters in {profile}</Nothing>
   return (
-    <section className="flex flex-col gap-3" aria-label="EKS clusters">
-      <div className="relative max-w-sm">
-        <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-        <Input
-          className="pl-8"
-          placeholder="Search"
-          aria-label="Search clusters"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
-      </div>
-      <Table>
+    <section className="flex flex-col gap-4" aria-label="Clusters">
+      {(all.length > 8 || !!search) && (
+        <div className="relative max-w-sm">
+          <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input className="pl-8" placeholder="Search" aria-label="Search clusters" value={search} onChange={(e) => setSearch(e.target.value)} />
+        </div>
+      )}
+      {shown.length === 0 && <Nothing>No cluster matches</Nothing>}
+      <Table aria-label="Clusters" className={shown.length === 0 ? "hidden" : undefined}>
         <TableHeader>
           <TableRow>
-            <TableHead>Cluster</TableHead>
+            <TableHead>State</TableHead>
+            <TableHead>Name</TableHead>
             <TableHead className="hidden md:table-cell">Version</TableHead>
-            <TableHead className="hidden md:table-cell">Status</TableHead>
             <TableHead className="hidden lg:table-cell">Region</TableHead>
-            <TableHead>In kubeconfig</TableHead>
+            <TableHead className="hidden md:table-cell">Tunnels</TableHead>
+            <TableHead>kubectl context</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
-          {shown.length === 0 && (
-            <TableRow>
-              <TableCell colSpan={5} className="text-center text-muted-foreground">
-                Nothing matches.
-              </TableCell>
-            </TableRow>
-          )}
           {shown.map((c) => {
             const href = clusterPath(profile, c.name, load.data?.region)
             const ctx = contextFor(contexts, c, profile)
@@ -600,37 +513,21 @@ function ClustersTable({
             return (
               <TableRow key={`${c.region}/${c.name}`} {...rowLink(href)}>
                 <TableCell>
+                  <State tone={healthTone[clusterHealth(c.status)]}>{statusWord(c.status)}</State>
+                </TableCell>
+                <TableCell>
                   <Link href={href} className="font-medium underline-offset-4 hover:underline">
                     {c.name}
                   </Link>
-                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground md:hidden">
-                    <HealthDot state={clusterHealth(c.status)} />
-                    {c.status} · {c.version}
-                  </div>
-                  {on > 0 && (
-                    <div className="text-xs text-muted-foreground">{plural(on, "port-forward")} on</div>
-                  )}
                 </TableCell>
                 <TableCell className="hidden md:table-cell">{c.version}</TableCell>
-                <TableCell className="hidden md:table-cell">
-                  <span className="flex items-center gap-2">
-                    <HealthDot state={clusterHealth(c.status)} />
-                    {c.status}
-                  </span>
-                </TableCell>
-                <TableCell className="hidden lg:table-cell">{c.region}</TableCell>
+                <TableCell className="hidden text-muted-foreground lg:table-cell">{c.region}</TableCell>
+                <TableCell className="hidden md:table-cell">{on > 0 && `${on} on`}</TableCell>
                 <TableCell>
                   {c.context || ctx ? (
                     <span className="flex items-center gap-2">
-                      {ctx ? (
-                        contextHealth(ctx.health.state).spinning ? (
-                          <Spinner className="size-3" />
-                        ) : (
-                          <HealthDot state={contextHealth(ctx.health.state).dot} />
-                        )
-                      ) : null}
                       <ContextLink name={c.context ?? ctx!.name} />
-                      {ctx?.current && <Badge variant="secondary">current</Badge>}
+                      {ctx?.current && <span className="text-xs text-muted-foreground">Current</span>}
                     </span>
                   ) : (
                     <AddToKubeconfigButton
@@ -646,9 +543,6 @@ function ClustersTable({
           })}
         </TableBody>
       </Table>
-      <p className="text-xs text-muted-foreground">
-        Add to kubeconfig writes {load.data.kubeconfig}, after a backup.
-      </p>
     </section>
   )
 }
@@ -658,96 +552,39 @@ function ClustersTable({
 function ContextsTab() {
   const q = useKubeContexts()
   const { busy, use } = useContextAction()
-  const checking = anyChecking(q.data)
 
-  const refresh = (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button variant="outline" size="icon" aria-label="Check the contexts again" disabled={q.fetching} onClick={refreshContexts}>
-          {q.fetching ? <Spinner /> : <RefreshCwIcon />}
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent>Read the kubeconfig and check every context again</TooltipContent>
-    </Tooltip>
-  )
-
-  if (q.loading) return <Skeleton className="h-64 w-full" />
-  if (q.error && !q.data) {
-    return (
-      <Alert variant="destructive">
-        <AlertTriangleIcon />
-        <AlertTitle>Could not read the kubeconfig</AlertTitle>
-        <AlertDescription>{errorText(q.error)}</AlertDescription>
-      </Alert>
-    )
-  }
-  const data = q.data!
+  if (q.error && !q.data) return <Failed title="Could not read the kubeconfig" error={q.error} onRetry={refreshContexts} />
+  if (!q.data) return <Reading what="the contexts" />
+  const data = q.data
   if (!data.kubectl) {
     const cmd = data.install || "brew install kubectl"
     return (
-      <Empty className="border">
-        <EmptyHeader>
-          <EmptyMedia variant="icon">
-            <TerminalIcon />
-          </EmptyMedia>
-          <EmptyTitle>kubectl is not installed</EmptyTitle>
-          <EmptyDescription>
-            ferrybox reads the kubeconfig, checks its contexts and runs port-forwards with kubectl. Install it, then
-            check again:
-          </EmptyDescription>
-        </EmptyHeader>
-        <EmptyContent>
-          <div className="flex items-center gap-1">
-            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{cmd}</code>
-            <CopyButton text={cmd} label="Copy the install command" what="the install command" />
-          </div>
-          {refresh}
-        </EmptyContent>
-      </Empty>
+      <Nothing>
+        <span className="text-foreground">kubectl is not installed.</span> ferrybox checks contexts and runs their tunnels with it. Install it, then check again:{" "}
+        <code className="font-mono text-xs text-foreground">{cmd}</code> <CopyButton text={cmd} label="Copy the install command" what="the install command" />
+      </Nothing>
     )
   }
   return (
-    <section className="flex flex-col gap-3" aria-label="Kubeconfig contexts">
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <p className="mr-auto text-sm text-muted-foreground">
-          {plural(data.contexts.length, "context")} in <span className="font-mono text-xs">{data.file}</span>
-          {checking && (
-            <span className="ml-2 inline-flex items-center gap-1">
-              <Spinner className="size-3" /> checking
-            </span>
-          )}
-        </p>
-        {refresh}
-      </div>
+    <section className="flex flex-col gap-3" aria-label="kubectl contexts">
       {data.contexts.length === 0 ? (
-        <Empty>
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <ContainerIcon />
-            </EmptyMedia>
-            <EmptyTitle>No contexts in the kubeconfig</EmptyTitle>
-            <EmptyDescription>Add an EKS cluster from the Clusters tab: Add to kubeconfig.</EmptyDescription>
-          </EmptyHeader>
-          <EmptyContent>
-            <Button variant="outline" asChild>
-              <Link href={clustersPath()}>Open Clusters</Link>
-            </Button>
-          </EmptyContent>
-        </Empty>
+        <Nothing>No contexts yet. Add a cluster to the kubeconfig from the Clusters tab.</Nothing>
       ) : (
-        <Table>
+        <Table aria-label="Contexts">
           <TableHeader>
             <TableRow>
-              <TableHead>Health</TableHead>
+              <TableHead>State</TableHead>
               <TableHead>Context</TableHead>
-              <TableHead className="hidden 2xl:table-cell">Cluster</TableHead>
+              <TableHead className="hidden lg:table-cell">Cluster</TableHead>
               <TableHead className="hidden xl:table-cell">Namespace</TableHead>
-              <TableHead className="hidden xl:table-cell">AWS profile</TableHead>
-              <TableHead className="text-right">kubectl</TableHead>
+              <TableHead className="hidden md:table-cell">AWS profile</TableHead>
+              <TableHead className="w-0">
+                <span className="sr-only">Use it</span>
+              </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {data.contexts.map((c) => (
+            {[...data.contexts].sort((a, b) => byTone(contextTone(a), contextTone(b))).map((c) => (
               <ContextRow key={c.name} c={c} busy={busy === c.name} onUse={() => use(c)} />
             ))}
           </TableBody>
@@ -762,64 +599,38 @@ function ContextRow({ c, busy, onUse }: { c: KubeContext; busy: boolean; onUse: 
   const page = c.eks_cluster && c.profile ? clusterPath(c.profile, c.eks_cluster) : undefined
   return (
     <TableRow>
-      <TableCell className="w-60 max-w-72 align-top whitespace-normal">
-        <ContextHealth c={c} detail />
+      <TableCell title={c.health.error && sentence(c.health.error)}>
+        <ContextState c={c} />
       </TableCell>
-      <TableCell className="align-top">
-        <div className="flex flex-wrap items-center gap-2">
-          {page ? (
-            <Link href={page} className="font-medium underline-offset-4 hover:underline" title={c.name}>
-              {short}
-            </Link>
-          ) : (
-            <span className="font-medium" title={c.name}>
-              {short}
-            </span>
-          )}
-          {c.current && <Badge variant="secondary">current</Badge>}
-        </div>
-        {short !== c.name && (
-          <div className="max-w-56 truncate font-mono text-xs text-muted-foreground 2xl:max-w-72" title={c.name}>
-            {c.name}
-          </div>
-        )}
-        <div className="text-xs text-muted-foreground xl:hidden">
-          {[`namespace ${c.namespace ?? "default"}`, c.profile && `as ${c.profile}`, c.region].filter(Boolean).join(" · ")}
-        </div>
-      </TableCell>
-      <TableCell className="hidden align-top 2xl:table-cell">
+      <TableCell title={c.name}>
         {page ? (
-          <Link href={page} className="underline-offset-4 hover:underline">
-            {c.eks_cluster}
+          <Link href={page} className="font-medium underline-offset-4 hover:underline">
+            {short}
           </Link>
         ) : (
-          <span title={c.cluster}>{contextShortName(c.cluster)}</span>
+          <span className="font-medium">{short}</span>
         )}
-        {c.region && <div className="text-xs text-muted-foreground">{c.region}</div>}
+        {c.current && <span className="ml-2 text-xs text-muted-foreground">Current</span>}
       </TableCell>
-      <TableCell className="hidden align-top xl:table-cell">
-        {c.namespace ?? <span className="text-muted-foreground">default</span>}
+      <TableCell className="hidden text-muted-foreground lg:table-cell" title={c.cluster}>
+        {c.eks_cluster ?? contextShortName(c.cluster)}
       </TableCell>
-      <TableCell className="hidden align-top xl:table-cell">
-        {c.profile ? (
-          <Link href={sessionPath(c.profile)} className="underline-offset-4 hover:underline">
+      <TableCell className="hidden text-muted-foreground xl:table-cell">{c.namespace ?? "default"}</TableCell>
+      <TableCell className="hidden md:table-cell">
+        {c.profile && (
+          <Link href={sessionPath(c.profile)} className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
             {c.profile}
           </Link>
-        ) : (
-          <span className="text-muted-foreground">-</span>
         )}
       </TableCell>
-      <TableCell className="text-right align-top">
-        <span className="inline-flex flex-wrap items-center justify-end gap-2">
+      <TableCell className="py-1.5 text-right">
+        <span className="inline-flex items-center gap-2">
           {c.health.state === "aws-signed-out" && c.profile && (
-            <Button size="xs" variant="ghost" asChild>
-              <Link href={sessionPath(c.profile)}>
-                <LogInIcon data-icon="inline-start" />
-                Sign in
-              </Link>
+            <Button size="sm" variant="outline" className="max-sm:hidden" asChild>
+              <Link href={sessionPath(c.profile)}>Sign in</Link>
             </Button>
           )}
-          <UseContextButton c={c} busy={busy} onUse={onUse} size="xs" />
+          {!c.current && <UseContextButton c={c} busy={busy} onUse={onUse} />}
         </span>
       </TableCell>
     </TableRow>
