@@ -494,3 +494,42 @@ func TestDiff(t *testing.T) {
 		t.Errorf("self diff %v", d)
 	}
 }
+
+// lateCtx is cancelled after it has been asked n times.
+type lateCtx struct {
+	context.Context
+	n int
+}
+
+func (c *lateCtx) Err() error {
+	if c.n--; c.n < 0 {
+		return context.Canceled
+	}
+	return nil
+}
+
+// One path can name very many folders: cancelling works in the middle.
+func TestToDirCancelInAPath(t *testing.T) {
+	snap, _ := openSample(t, []file{{path: "src/" + strings.Repeat("d/", 200) + "x", data: "x"}})
+	res, err := snap.ToDir(&lateCtx{context.Background(), 20}, filepath.Join(t.TempDir(), "out"), Options{})
+	if !errors.Is(err, context.Canceled) || res.Dirs > 30 {
+		t.Errorf("%d folders made, %v", res.Dirs, err)
+	}
+}
+
+func TestToDirLimits(t *testing.T) {
+	snap, _ := openSample(t, []file{
+		{path: "src/a/b/c", data: "ok"}, {path: "src/d/e/f/g", data: "deep"}, {path: "src/h", dir: true},
+		{path: "src/h/x", data: "ok"}, {path: "src/i/x", data: "one folder too many"}, {path: "src/i/y", data: "so too"}})
+	dir := filepath.Join(t.TempDir(), "out")
+	res, err := snap.ToDir(context.Background(), dir, Options{Plain: true, MaxDepth: 4, MaxImplied: 3})
+	if err != nil || res.Files != 2 || len(res.Problems) != 2 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if p := res.Problems[0]; p.Path != "src/d/e/f/g" || !errors.Is(p.Err, ErrTooDeep) {
+		t.Errorf("deep: %+v", p)
+	}
+	if p := res.Problems[1]; p.Path != "src/i" || !errors.Is(p.Err, ErrTooManyFolders) || p.Skipped != 2 {
+		t.Errorf("many: %+v", p)
+	}
+}

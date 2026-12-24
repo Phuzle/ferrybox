@@ -3,11 +3,13 @@ package main
 import (
 	"github.com/Phuzle/ferrybox/internal/cloud/aws"
 	"github.com/Phuzle/ferrybox/internal/daemon"
+	"github.com/Phuzle/ferrybox/internal/history"
 	"github.com/Phuzle/ferrybox/internal/keys/keysapi"
 	"github.com/Phuzle/ferrybox/internal/notify"
 	"github.com/Phuzle/ferrybox/internal/selfupdate"
 	"github.com/Phuzle/ferrybox/internal/sshm"
 	syncapi "github.com/Phuzle/ferrybox/internal/sync/api"
+	"github.com/Phuzle/ferrybox/internal/sync/drill"
 	"github.com/Phuzle/ferrybox/internal/sync/pull"
 )
 
@@ -32,8 +34,12 @@ func withNotifications(services []daemon.Service) []daemon.Service {
 			s.Changes = n
 		case *pull.Puller:
 			s.Notify, s.Changes = n, n
+		case *drill.Tester:
+			s.Notify, s.Changes = n, n
 		case *selfupdate.Updater:
 			s.Notify = n
+		case *history.Service:
+			s.Changes = n
 		}
 	}
 	return append([]daemon.Service{n}, services...)

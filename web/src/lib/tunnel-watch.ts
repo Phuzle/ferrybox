@@ -8,7 +8,7 @@
 //
 // No React here, so bun test drives it.
 
-import { forwardNoun, toolInstall, type Forward } from "@/lib/aws-databases"
+import { toolInstall, type Forward } from "@/lib/aws-databases"
 import { sentence } from "@/lib/format"
 import { forwardInWords } from "@/lib/forwards"
 
@@ -69,16 +69,15 @@ const after = (iso: string | undefined, at: number) =>
 
 // outcome is the toast for f's state, if it is one the action led to
 // (newer than the action), else undefined (still starting).
-// An ssh forward (T-80) is "Forward <local>" (e.local is its title, from
+// An ssh forward (T-80) is "Tunnel <local>" (e.local is its title, from
 // the forwards screens) and says what it does in words.
 function outcome(f: Forward, e: Expectation): TunnelToast | undefined {
   const ssm = f.via === "ssm"
   const kubectl = f.via === "kubectl"
   const as = ssm ? ` as ${f.host}` : ""
-  // "Tunnel on <local>" (SSM), "Port-forward on <local>" (kubectl),
-  // "Forward <local>" (ssh: e.local is its title).
-  const noun = forwardNoun(f)
-  const lead = ssm || kubectl ? `${noun[0].toUpperCase()}${noun.slice(1)} on ${e.local}` : `Forward ${e.local}`
+  // "Tunnel on <local>" (SSM, kubectl), "Tunnel <local>" (ssh: e.local is
+  // its title).
+  const lead = ssm || kubectl ? `Tunnel on ${e.local}` : `Tunnel ${e.local}`
   switch (f.state) {
     case "connected":
       if (!after(f.since, e.at)) return undefined
@@ -97,7 +96,7 @@ function outcome(f: Forward, e: Expectation): TunnelToast | undefined {
       return {
         id: f.id,
         kind: "error",
-        title: `AWS did not allow the ${noun} on ${e.local}`,
+        title: `AWS did not allow the tunnel on ${e.local}`,
         description: f.lastError && sentence(f.lastError),
       }
     case "needs-tool": {
@@ -115,14 +114,14 @@ function outcome(f: Forward, e: Expectation): TunnelToast | undefined {
         id: f.id,
         kind: "warning",
         title: `${lead} needs an AWS sign-in`,
-        description: `Sign in to ${kubectl ? (f.awsProfile ?? "its AWS profile") : f.host} again; the ${noun} starts by itself then.`,
+        description: `Sign in to ${kubectl ? (f.awsProfile ?? "its AWS profile") : f.host} again; the tunnel starts by itself then.`,
       }
     case "waiting-for-you":
       return {
         id: f.id,
         kind: "warning",
         title: `${lead} waits for you`,
-        description: "ssh asked a question (a password, a host key): answer it on Home, or with fbx prompts.",
+        description: "ssh asked a question (a password, a host key): answer it on Keys.",
       }
     case "retrying":
     case "port-in-use":

@@ -4,16 +4,15 @@
 import * as React from "react"
 import { PlayIcon, SearchIcon, SquareIcon, TriangleAlertIcon } from "lucide-react"
 
+import { State } from "@/components/state"
 import { useConfirm } from "@/components/sync-bits"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Separator } from "@/components/ui/separator"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { errorMessage, runAction } from "@/lib/actions"
@@ -46,15 +45,13 @@ import { useQuery } from "@/lib/use-query"
 
 const touched = [rotationKeys.list, keysKeys.list, "/v1/hosts", "/v1/prompts", "/v1/activity"]
 
+const stateTone = { bad: "bad", busy: "idle", good: "ok", you: "warn", plain: "idle" } as const
+
 function ToneBadge({ label, tone }: { label: string; tone: Tone }) {
   return (
-    <Badge
-      variant={tone === "bad" ? "destructive" : tone === "busy" ? "secondary" : "outline"}
-      className={tone === "good" ? "text-status-up" : tone === "you" ? "text-status-slow" : tone === "plain" ? "text-muted-foreground" : undefined}
-    >
-      {tone === "busy" && <Spinner className="size-3" />}
+    <State tone={stateTone[tone]} spin={tone === "busy"}>
       {label}
-    </Badge>
+    </State>
   )
 }
 
@@ -116,7 +113,7 @@ export function RotateDialog({ target, keys, onClose }: { target: KeyDetail; key
         if (p.state === "failed") throw new Error(p.error || "the preview failed")
         return p
       },
-      { error: "Could not look at the servers", quiet: true }
+      { error: "Could not look at the hosts", quiet: true }
     )
     if (mine !== turn.current) return
     setBusy(false)
@@ -147,8 +144,8 @@ export function RotateDialog({ target, keys, onClose }: { target: KeyDetail; key
           <DialogTitle>{preview ? `Rotate ${target.name} to ${newName}?` : `Rotate ${target.name}`}</DialogTitle>
           <DialogDescription>
             {preview
-              ? "Nothing has changed yet. The old key keeps working on a server until a login with only the new key has worked there."
-              : "Replaces this key on every server that uses it. First ferrybox looks at the servers and shows you what it would do."}
+              ? "Nothing has changed yet. The old key keeps working on a host until a login with only the new key has worked there."
+              : "Replaces this key on every host that uses it. ferrybox looks at the hosts first and shows you what it would do."}
           </DialogDescription>
         </DialogHeader>
         {preview ? (
@@ -200,7 +197,7 @@ export function RotateDialog({ target, keys, onClose }: { target: KeyDetail; key
                 )}
               </div>
               <Field>
-                <FieldLabel htmlFor="rotate-on">Other servers (optional)</FieldLabel>
+                <FieldLabel htmlFor="rotate-on">Other hosts (optional)</FieldLabel>
                 <Input id="rotate-on" value={on} onChange={(e) => setOn(e.target.value)} placeholder="me@203.0.113.20 backup" autoComplete="off" spellCheck={false} disabled={busy} />
                 <FieldDescription>ferrybox already includes where it installed the key and every host in your SSH config that names it.</FieldDescription>
               </Field>
@@ -216,7 +213,7 @@ export function RotateDialog({ target, keys, onClose }: { target: KeyDetail; key
         {error && (
           <Alert variant="destructive">
             <TriangleAlertIcon />
-            <AlertTitle>{preview ? "Not started" : "Could not look at the servers"}</AlertTitle>
+            <AlertTitle>{preview ? "Not started" : "Could not look at the hosts"}</AlertTitle>
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         )}
@@ -233,7 +230,7 @@ export function RotateDialog({ target, keys, onClose }: { target: KeyDetail; key
               ) : (
                 <Button onClick={() => void start()} disabled={busy}>
                   {busy && <Spinner data-icon="inline-start" />}
-                  Rotate on {plural(preview.servers.length, "server")}
+                  Rotate on {plural(preview.servers.length, "host")}
                 </Button>
               )}
             </>
@@ -244,7 +241,7 @@ export function RotateDialog({ target, keys, onClose }: { target: KeyDetail; key
               </Button>
               <Button type="submit" form="rotate-key" disabled={busy}>
                 {busy ? <Spinner data-icon="inline-start" /> : <SearchIcon data-icon="inline-start" />}
-                {busy ? "Looking at the servers" : "Look at the servers"}
+                {busy ? "Looking at the hosts" : "Look at the hosts"}
               </Button>
             </>
           )}
@@ -258,7 +255,7 @@ function PreviewView({ preview }: { preview: RotationPreview }) {
   return (
     <div className="flex min-w-0 flex-col gap-4">
       {preview.servers.length === 0 ? (
-        <p className="text-sm">ferrybox knows no server that uses this key. Go back to name one, or to look on every host.</p>
+        <p className="text-sm">ferrybox knows no host that uses this key. Go back to name one, or to look on every host.</p>
       ) : (
         <ServerTable>
           {preview.servers.map((s) => (
@@ -307,7 +304,7 @@ export function RotationSection({ keyID, rotation: r }: { keyID: string; rotatio
     ask: async () => ({ confirm: "" }),
     run: () => rotationApi.cancel(r.id),
     title: "Cancel this rotation?",
-    body: () => <p>Finished servers stay on {r.new_name}. The others keep the old key; some may have both. A server being worked on is finished first.</p>,
+    body: () => <p>Finished hosts stay on {r.new_name}. The others keep the old key; some may have both. A host being worked on is finished first.</p>,
     action: "Cancel rotation",
     success: "Cancelled the rotation",
     error: "The rotation was not cancelled",
@@ -317,7 +314,7 @@ export function RotationSection({ keyID, rotation: r }: { keyID: string; rotatio
   return (
     <section className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-lg font-semibold tracking-tight">Rotation</h2>
+        <h2 className="section-title">Rotation</h2>
         {r.state === "active" && (
           <div className="flex gap-2">
             {!r.running && (
@@ -333,7 +330,6 @@ export function RotationSection({ keyID, rotation: r }: { keyID: string; rotatio
           </div>
         )}
       </div>
-      <Separator />
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm" aria-live="polite">
         {r.running ? (
           <ToneBadge label={r.waiting ? "Waiting for you" : "Working"} tone={r.waiting ? "you" : "busy"} />
@@ -348,7 +344,7 @@ export function RotationSection({ keyID, rotation: r }: { keyID: string; rotatio
           <Link href={keyPath(old ? r.new : r.old)} className="font-medium underline-offset-4 hover:underline">
             {old ? r.new_name : r.old_name}
           </Link>
-          , {done} of {plural(total, "server")} done
+          , {done} of {plural(total, "host")} done
           {r.ended ? `, ${timeAgo(r.ended)}` : ""}
         </span>
       </p>
@@ -426,12 +422,12 @@ const stacked = "max-sm:flex max-sm:flex-col"
 
 function ServerTable({ actions, children }: { actions?: boolean; children: React.ReactNode }) {
   return (
-    <div className="min-w-0 rounded-lg border">
+    <div className="min-w-0">
       <Table className="max-sm:block">
         <TableHeader className="max-sm:hidden">
           <TableRow>
-            <TableHead>Server</TableHead>
-            <TableHead className="w-full">Status</TableHead>
+            <TableHead>Host</TableHead>
+            <TableHead className="w-full">State</TableHead>
             {actions && (
               <TableHead>
                 <span className="sr-only">Actions</span>

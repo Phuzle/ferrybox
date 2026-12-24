@@ -1,14 +1,17 @@
 import * as React from "react"
-import { ArrowLeftIcon, CheckIcon, CopyIcon, PencilIcon, PlugZapIcon, TerminalIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
+import { CheckIcon, CopyIcon, EllipsisIcon, PencilIcon, PlugZapIcon, ScrollTextIcon, TerminalIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
 import { toast } from "sonner"
 
+import { AnswerChart } from "@/components/answer-chart"
+import { Changes } from "@/components/changes"
 import { HostDrop } from "@/components/host-drop"
-import { HealthDot, healthLabel } from "@/components/health-dot"
+import { healthLabel } from "@/components/health-dot"
+import { Details, Facts, Failed, Field, Nothing, PageHeader, Reading, Section } from "@/components/page"
+import { State, healthTone } from "@/components/state"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
-import { Separator } from "@/components/ui/separator"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -16,12 +19,16 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { copyText, errorMessage, runAction } from "@/lib/actions"
 import type { HostStatus, HostsResponse } from "@/lib/api"
 import { sentence, timeAgo } from "@/lib/format"
+import { answerText } from "@/lib/history"
 import { address, findHost, hostPath, hostsApi, hostsKeys, loginLabel, sshCommand, type HostKnownHosts, type LoginCheck } from "@/lib/hosts"
-import { keyOf, keyPath, keysKeys, typeText } from "@/lib/keys"
+import { keyOf, keyPath, keysKeys } from "@/lib/keys"
 import type { KeyList } from "@/lib/keys-api"
-import { Link, navigate } from "@/lib/router"
+import { answerMs, backupJobs, shownHealth } from "@/lib/overview"
+import { withSearch } from "@/lib/paths"
+import { pullJobPath, pullKeys, type PullApp, type Schedule, until } from "@/lib/pulls"
+import { Link, navigate, rowLink } from "@/lib/router"
 import { useQuery } from "@/lib/use-query"
-import { HostDialog, healthText, useHostConfirms } from "@/pages/hosts"
+import { HostDialog, useHostConfirms } from "@/pages/hosts"
 import { HostForwards } from "@/pages/ssh-forwards"
 
 // HostPage is one host's own page (/ssh/hosts/:name, convention 2): how
@@ -40,45 +47,24 @@ export function HostPage({ name }: { name: string }) {
     onRemoved: () => navigate("/ssh/hosts"),
   })
 
-  if (!hosts.data) {
-    return hosts.error ? (
-      <Alert variant="destructive">
-        <TriangleAlertIcon />
-        <AlertTitle>Could not read your hosts</AlertTitle>
-        <AlertDescription>{sentence(hosts.error.message)}</AlertDescription>
-      </Alert>
-    ) : (
-      <div className="flex flex-col gap-4">
-        <Skeleton className="h-10 w-64" />
-        <Skeleton className="h-48 w-full" />
-      </div>
-    )
-  }
-  if (!h) {
+  if (!h)
     return (
-      <Empty className="flex-1">
-        <EmptyHeader>
-          <EmptyMedia variant="icon">
-            <TerminalIcon />
-          </EmptyMedia>
-          <EmptyTitle>No host {name}</EmptyTitle>
-          <EmptyDescription>Neither your SSH config nor ferrybox's has a host by that name. It may have been removed.</EmptyDescription>
-        </EmptyHeader>
-        <EmptyContent>
-          <Button variant="outline" asChild>
-            <Link href="/ssh/hosts">
-              <ArrowLeftIcon data-icon="inline-start" />
-              All hosts
-            </Link>
-          </Button>
-        </EmptyContent>
-      </Empty>
+      <>
+        <PageHeader title={name} />
+        {hosts.data ? (
+          <Nothing>No host has this name. It may have been removed.</Nothing>
+        ) : hosts.error ? (
+          <Failed title="Could not read your hosts" error={hosts.error} onRetry={() => void hosts.refresh()} />
+        ) : (
+          <Reading what={name} />
+        )}
+      </>
     )
-  }
 
   const ours = h.source === "ferrybox"
   const k = keyOf(h, keys.data?.keys ?? [])
   const login = newer(check, h.login_check)
+  const openCommand = `ferrybox ssh ${h.name} -open`
   const jump = h.proxy_jump
     ? findHost(
         hosts.data,
@@ -113,50 +99,97 @@ export function HostPage({ name }: { name: string }) {
       })
   }
 
+  const health = shownHealth(h)
+  const tone = healthTone[health.state]
+  const facts: [string, React.ReactNode][] = [["Address", `${h.user ? `${h.user}@` : ""}${address(h)}`]]
+  if (h.proxy_jump)
+    facts.push([
+      "Through",
+      jump ? (
+        <Link key="jump" href={hostPath(jump.name)} className={factLink}>
+          {jump.name}
+        </Link>
+      ) : (
+        h.proxy_jump
+      ),
+    ])
+  facts.push([
+    "Key",
+    k ? (
+      <Link key="key" href={keyPath(k.id)} className={factLink}>
+        {k.name}
+      </Link>
+    ) : h.identity_files?.length ? (
+      h.identity_files.map((f) => f.split("/").pop()).join(", ")
+    ) : (
+      "ssh's default"
+    ),
+  ])
+  if (h.group)
+    facts.push([
+      "Group",
+      <Link key="group" href={`/ssh/hosts?group=${encodeURIComponent(h.group)}`} className={factLink}>
+        {h.group}
+      </Link>,
+    ])
+  if (health.checked_at) facts.push(["Checked", timeAgo(health.checked_at)])
+
   return (
-    <div className="flex max-w-4xl flex-col gap-8">
-      <header className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex min-w-0 flex-col gap-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="truncate text-3xl font-semibold tracking-tight">{h.name}</h1>
-            <Badge variant={ours ? "default" : "secondary"}>{ours ? "ferrybox" : "yours"}</Badge>
-            {h.group && (
-              <Badge variant="outline" asChild>
-                <Link href={`/ssh/hosts?group=${encodeURIComponent(h.group)}`}>{h.group}</Link>
-              </Badge>
-            )}
-          </div>
-          <p className="flex items-center gap-2 text-muted-foreground">
-            <HealthDot state={h.health.via && h.health.jump ? h.health.jump.state : h.health.state} />
-            <span className="truncate">
-              {healthText(h)} · {h.user ? `${h.user}@` : ""}
-              {address(h)}
+    <>
+      <PageHeader
+        title={h.name}
+        summary={
+          <State tone={tone}>
+            <span>
+              {healthLabel[health.state]}
+              {answerMs(health) !== undefined && `, ${answerText(answerMs(health))}`}
+              {health.error && <span className="whitespace-normal text-muted-foreground"> {sentence(health.error)}</span>}
+              {h.health.via && <span className="whitespace-normal text-muted-foreground">{health === h.health ? `: ferrybox checks only ${h.health.via}, which it is reached through.` : ` This is ${h.health.via}, which it is reached through.`}</span>}
             </span>
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="outline" onClick={() => void copyText(sshCommand(h.name), sshCommand(h.name))}>
-            <CopyIcon data-icon="inline-start" />
-            Copy ssh {h.name}
-          </Button>
-          <Button variant="outline" onClick={() => void test()} disabled={checking}>
-            {checking ? <Spinner data-icon="inline-start" /> : <PlugZapIcon data-icon="inline-start" />}
-            Test connection
-          </Button>
-          {ours && (
-            <>
-              <Button variant="outline" onClick={() => setEditing((e) => ({ open: true, n: e.n + 1 }))}>
-                <PencilIcon data-icon="inline-start" />
-                Edit
-              </Button>
-              <Button variant="outline" className="text-destructive" onClick={() => askRemove(h)}>
-                <Trash2Icon data-icon="inline-start" />
-                Remove
-              </Button>
-            </>
-          )}
-        </div>
-      </header>
+          </State>
+        }
+        actions={
+          <>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon" aria-label={`More for ${h.name}`}>
+                  <EllipsisIcon />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-auto min-w-52">
+                <DropdownMenuItem onSelect={() => void copyText(openCommand, openCommand)}>
+                  <TerminalIcon />
+                  Copy {openCommand}
+                </DropdownMenuItem>
+                <DropdownMenuItem asChild>
+                  <Link href={withSearch("/timeline", { object: h.name })}>
+                    <ScrollTextIcon />
+                    What happened
+                  </Link>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem disabled={!ours} onSelect={() => setEditing((e) => ({ open: true, n: e.n + 1 }))}>
+                  <PencilIcon />
+                  Edit
+                </DropdownMenuItem>
+                <DropdownMenuItem variant="destructive" disabled={!ours} onSelect={() => askRemove(h)}>
+                  <Trash2Icon />
+                  Remove
+                </DropdownMenuItem>
+                {!ours && <p className="px-2 py-1.5 text-xs text-muted-foreground">In your own config: edit it there.</p>}
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <Button variant="outline" onClick={() => void copyText(sshCommand(h.name), sshCommand(h.name))}>
+              <CopyIcon data-icon="inline-start" />
+              Copy ssh
+            </Button>
+            <Button onClick={() => void test()} disabled={checking}>
+              {checking ? <Spinner data-icon="inline-start" /> : <PlugZapIcon data-icon="inline-start" />}
+              Test login
+            </Button>
+          </>
+        }
+      />
 
       {h.uncertain && h.uncertain.length > 0 && (
         <Alert>
@@ -166,146 +199,92 @@ export function HostPage({ name }: { name: string }) {
         </Alert>
       )}
 
-      <Section title="Connection">
-        <Field label="Name">
-          <span className="font-mono text-xs">{h.name}</span>
-        </Field>
-        <Field label="Address">
-          <span className="font-mono text-xs">{h.hostname || h.name}</span>
-        </Field>
-        <Field label="User">{h.user || <span className="text-muted-foreground">your login name</span>}</Field>
-        <Field label="Port">{h.port || 22}</Field>
-        {h.proxy_jump && (
-          <Field label="ProxyJump">
-            {jump ? (
-              <Link href={hostPath(jump.name)} className="font-mono text-xs underline-offset-4 hover:underline">
-                {h.proxy_jump}
-              </Link>
-            ) : (
-              <span className="font-mono text-xs">{h.proxy_jump}</span>
-            )}
-          </Field>
-        )}
-        {h.proxy_command && (
-          <Field label="ProxyCommand">
-            <code className="font-mono text-xs break-all">{h.proxy_command}</code>
-          </Field>
-        )}
-        <Field label="Defined in">
-          <span className="flex min-w-0 items-center gap-1">
-            <span className="truncate font-mono text-xs">
-              {h.file}:{h.line}
-            </span>
-            <CopyButton text={h.file} label="Copy the file's path" what="the path" />
-          </span>
-          <span className="block text-xs text-muted-foreground">
-            {ours ? "ferrybox's file: edit it here." : "Your own config: ferrybox only reads it, so edit it there."}
-          </span>
-        </Field>
-        <Field label="Group">
-          {h.group ? (
-            <Link href={`/ssh/hosts?group=${encodeURIComponent(h.group)}`} className="underline-offset-4 hover:underline">
-              {h.group}
-            </Link>
-          ) : (
-            <span className="text-muted-foreground">None</span>
-          )}
-        </Field>
-        {h.container && <Field label="Container">{h.container}</Field>}
-      </Section>
+      <Facts items={facts} />
+      {login && (
+        <div className="-mt-2">
+          <State tone={login.result === "ok" ? "ok" : "bad"}>
+            {loginLabel[login.result]} {timeAgo(login.checked_at)}
+          </State>
+          {login.message && login.result !== "ok" && <p className="mt-0.5 text-muted-foreground">{sentence(login.message)}</p>}
+        </div>
+      )}
 
-      <Section title="Connect">
-        <Field label="Command">
-          <span className="flex min-w-0 items-center gap-1">
-            <code className="rounded-md bg-muted px-2 py-1 font-mono text-xs">{sshCommand(h.name)}</code>
-            <CopyButton text={sshCommand(h.name)} label={`Copy ${sshCommand(h.name)}`} what={sshCommand(h.name)} />
-          </span>
-        </Field>
-        <Field label="In a new window">
-          <span className="flex min-w-0 items-center gap-1">
-            <code className="rounded-md bg-muted px-2 py-1 font-mono text-xs">ferrybox ssh {h.name} -open</code>
-            <CopyButton text={`ferrybox ssh ${h.name} -open`} label="Copy the command" what={`ferrybox ssh ${h.name} -open`} />
-          </span>
-          <span className="block text-xs text-muted-foreground">Opens your terminal app (Settings), with the host's container and login commands.</span>
-        </Field>
-      </Section>
-
-      <HostDrop key={h.name} host={h.name} />
-
-      <Section title="Key">
-        <Field label="Logs in with">
-          {k ? (
-            <span className="flex flex-wrap items-center gap-2">
-              <Link href={keyPath(k.id)} className="font-medium underline-offset-4 hover:underline">
-                {k.name}
-              </Link>
-              <span className="text-muted-foreground">{typeText(k.type, k.bits)}</span>
-            </span>
-          ) : h.identity_files?.length ? (
-            <span className="flex flex-col gap-0.5">
-              {h.identity_files.map((f) => (
-                <span key={f} className="font-mono text-xs break-all">
-                  {f}
-                </span>
-              ))}
-            </span>
-          ) : (
-            <span className="text-muted-foreground">ssh's own choice: your agent's keys and ~/.ssh/id_*</span>
-          )}
-        </Field>
-        {k && (
-          <Field label="On the server">
-            {(k.hosts ?? []).includes(h.name) ? (
-              "Installed by ferrybox"
-            ) : (
-              <span className="text-muted-foreground">
-                Not installed by ferrybox: it may have been added another way. Install it from{" "}
-                <Link href={keyPath(k.id)} className="underline underline-offset-4">
-                  the key's page
-                </Link>
-                .
-              </span>
-            )}
-          </Field>
-        )}
-        {k && (
-          <Field label="Fingerprint">
-            <span className="truncate font-mono text-xs">{k.fingerprint}</span>
-          </Field>
-        )}
-      </Section>
-
-      <Section title="Status">
-        <Field label="SSH port">
-          <HealthLine h={h} />
-        </Field>
-        <Field label="Login">
-          {login ? (
-            <span className="flex flex-col gap-0.5">
-              <span className="flex items-center gap-2">
-                <HealthDot state={login.result === "ok" ? "up" : "down"} />
-                {loginLabel[login.result]}
-                <span className="text-muted-foreground">
-                  · {timeAgo(login.checked_at)} · {(login.duration_ms / 1000).toFixed(1)} s
-                </span>
-              </span>
-              {login.message && login.result !== "ok" && <span className="text-xs text-muted-foreground">{sentence(login.message)}</span>}
-            </span>
-          ) : (
-            <span className="text-muted-foreground">Not tested since ferrybox started. Test connection logs in with ssh, never asking anything.</span>
-          )}
-        </Field>
-      </Section>
-
-      <Section title="known_hosts" plain>
-        <KnownHosts h={h} known={known.data} error={known.error} />
-      </Section>
+      {/* A host behind another is not checked itself, so it has no times. */}
+      {!h.proxy_jump && !h.proxy_command && <AnswerChart host={h.name} slow={health.state === "slow"} />}
 
       <HostForwards host={h.name} />
+      <HostBackups host={h.name} />
+      <HostDrop key={h.name} host={h.name} />
+      <Changes kind="host" object={h.name} />
+
+      <Details>
+        <Section title="Connection">
+          <Field label="Defined in">
+            <span className="flex min-w-0 items-center gap-1">
+              <span className="truncate font-mono text-xs">
+                {h.file}:{h.line}
+              </span>
+              <CopyButton text={h.file} label="Copy the file's path" what="the path" />
+            </span>
+          </Field>
+          <Field label="Port">{h.port || 22}</Field>
+          {h.proxy_command && (
+            <Field label="ProxyCommand">
+              <code className="font-mono text-xs break-all">{h.proxy_command}</code>
+            </Field>
+          )}
+          {h.container && <Field label="Container">{h.container}</Field>}
+          {k && <Field label="Key">{(k.hosts ?? []).includes(h.name) ? "Installed by ferrybox" : "Not installed by ferrybox"}</Field>}
+          {k && (
+            <Field label="Fingerprint">
+              <span className="font-mono text-xs break-all">{k.fingerprint}</span>
+            </Field>
+          )}
+        </Section>
+        <Section title="known_hosts" plain>
+          <KnownHosts h={h} known={known.data} error={known.error} />
+        </Section>
+      </Details>
 
       <HostDialog key={editing.n} open={editing.open} editing={h} onOpenChange={(open) => setEditing((e) => ({ ...e, open }))} />
       {confirmDialog}
-    </div>
+    </>
+  )
+}
+
+const factLink = "underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+
+// HostBackups lists the backups that are pulled from this host.
+function HostBackups({ host }: { host: string }) {
+  const pulls = useQuery<{ apps: PullApp[] }>(pullKeys.pulls, { pollMs: 60_000 })
+  const schedules = useQuery<{ schedules: Schedule[] }>(pullKeys.schedules, { pollMs: 60_000 })
+  const mine = (pulls.data?.apps ?? []).filter((a) => a.host === host)
+  if (!mine.length) return null
+  const all = schedules.data?.schedules ?? []
+  return (
+    <Section plain title="Backups">
+      <Table aria-label="Backups">
+        <TableBody>
+          {backupJobs(mine, all.filter((s) => mine.some((a) => a.tenant === s.tenant))).map((j) => {
+            const next = all.find((s) => s.tenant === j.app && s.job === j.job)?.next
+            const href = pullJobPath(j.app, j.job)
+            return (
+              <TableRow key={`${j.app}/${j.job}`} {...rowLink(href)}>
+                <TableCell>
+                  <Link href={href} className="font-medium underline-offset-4 hover:underline">
+                    {j.app}/{j.job}
+                  </Link>
+                </TableCell>
+                <TableCell>
+                  <State tone={j.tone}>{j.words}</State>
+                </TableCell>
+                <TableCell className="hidden text-right text-muted-foreground sm:table-cell">{next && `Next ${until(next)}`}</TableCell>
+              </TableRow>
+            )
+          })}
+        </TableBody>
+      </Table>
+    </Section>
   )
 }
 
@@ -313,32 +292,6 @@ export function HostPage({ name }: { name: string }) {
 function newer(a?: LoginCheck, b?: LoginCheck): LoginCheck | undefined {
   if (!a || !b) return a ?? b
   return Date.parse(a.checked_at) >= Date.parse(b.checked_at) ? a : b
-}
-
-
-function HealthLine({ h }: { h: HostStatus }) {
-  const s = h.health
-  const shown = s.via && s.jump ? s.jump : s
-  return (
-    <span className="flex flex-col gap-0.5">
-      <span className="flex items-center gap-2">
-        <HealthDot state={shown.state} />
-        {healthLabel[shown.state]}
-        {shown.latency_ms !== undefined && shown.state !== "down" && <span className="text-muted-foreground">· {shown.latency_ms} ms</span>}
-        {shown.checked_at && <span className="text-muted-foreground">· {timeAgo(shown.checked_at)}</span>}
-      </span>
-      {s.via && (
-        <span className="text-xs text-muted-foreground">
-          Checked at{" "}
-          <Link href={hostPath(s.via)} className="underline underline-offset-4">
-            {s.via}
-          </Link>
-          , the host it is reached through.
-        </span>
-      )}
-      {shown.error && <span className="text-xs text-muted-foreground">{sentence(shown.error)}</span>}
-    </span>
-  )
 }
 
 function KnownHosts({ h, known, error }: { h: HostStatus; known?: HostKnownHosts; error?: Error }) {
@@ -423,24 +376,5 @@ function CopyButton({ text, label, what }: { text: string; label: string; what: 
       </TooltipTrigger>
       <TooltipContent>{label}</TooltipContent>
     </Tooltip>
-  )
-}
-
-function Section({ title, plain, children }: { title: string; plain?: boolean; children: React.ReactNode }) {
-  return (
-    <section className="flex flex-col gap-3" aria-label={title}>
-      <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
-      <Separator />
-      {plain ? children : <dl className="grid grid-cols-1 gap-x-8 gap-y-3 text-sm sm:grid-cols-[10rem_minmax(0,1fr)]">{children}</dl>}
-    </section>
-  )
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <>
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="min-w-0">{children}</dd>
-    </>
   )
 }

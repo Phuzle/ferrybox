@@ -1,19 +1,13 @@
 import * as React from "react"
-import {
-  AlertTriangleIcon,
-  ArrowLeftIcon,
-  CableIcon,
-  RefreshCwIcon,
-  ShipWheelIcon,
-} from "lucide-react"
+import { AlertTriangleIcon, CableIcon, RefreshCwIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { AWSSignInDialog } from "@/components/aws-sign-in"
-import { Field, HistorySection, LogSection, Section } from "@/components/forward-sections"
-import { HealthDot } from "@/components/health-dot"
+import { HistorySection, LogSection } from "@/components/forward-sections"
+import { Details, Facts, Failed, Field, Nothing, PageHeader, Reading, Section } from "@/components/page"
+import { State, Why, healthTone } from "@/components/state"
 import { ProfileLink, TunnelActions, TunnelFacts, TunnelNeedsTool } from "@/components/tunnel-panels"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -23,14 +17,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import {
-  Empty,
-  EmptyContent,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
@@ -40,7 +26,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import {
@@ -51,31 +36,11 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip"
 import { runAction } from "@/lib/actions"
 import { awsSignedOut } from "@/lib/api"
-import {
-  awsClusters,
-  checkPortForward,
-  clusterForwards,
-  clusterHealth,
-  clusterKeys,
-  clusterPath,
-  clustersPath,
-  contextFor,
-  contextShortName,
-  forwardTarget,
-  parsePortSpec,
-  type AWSCluster,
-  type KubeContext,
-  type ResourceKind,
-} from "@/lib/aws-clusters"
+import { awsClusters, checkPortForward, clusterForwards, clusterHealth, clusterKeys, clusterPath, contextFor, contextShortName, forwardTarget, parsePortSpec, type AWSCluster, type KubeContext, type ResourceKind } from "@/lib/aws-clusters"
 import { awsDBKeys, tunnelLocal, type Forward } from "@/lib/aws-databases"
-import { sentence, timeAgo } from "@/lib/format"
+import { dayText, sentence, timeAgo } from "@/lib/format"
 import { queryCache } from "@/lib/query"
 import { Link, rowLink, useSearchParam, withSearch } from "@/lib/router"
 import {
@@ -88,16 +53,7 @@ import {
   useKubeContexts,
   UseContextButton,
 } from "@/pages/aws-clusters"
-import {
-  CopyButton,
-  errorText,
-  expectTunnel,
-  SignedOut,
-  TunnelBadge,
-  tunnelReason,
-  useAWSProfile,
-  useTunnelControls,
-} from "@/pages/aws-databases"
+import { CopyButton, NoProfiles, SignedOut, TunnelBadge, errorText, expectTunnel, statusWord, tunnelReason, useAWSProfile, useTunnelControls } from "@/pages/aws-databases"
 
 // AWSClusterPage is one EKS cluster's own page (/aws/clusters/:name
 // ?profile=[&region=], convention 2): its fields, its kubeconfig context
@@ -138,23 +94,18 @@ export function AWSClusterPage({ name }: { name: string }) {
     />
   )
 
-  if (status.loading || (!load.data && !load.error && profileName)) {
+  if (!profileName || (!load.data && !load.error)) {
     return (
-      <div className="flex flex-col gap-4">
-        <Skeleton className="h-10 w-64" />
-        <Skeleton className="h-48 w-full" />
-      </div>
-    )
-  }
-  if (!profileName) {
-    return (
-      <Alert variant="destructive">
-        <AlertTriangleIcon />
-        <AlertTitle>No AWS profile to list clusters with</AlertTitle>
-        <AlertDescription>
-          {status.error ? errorText(status.error) : "Add one on the AWS Sessions page."}
-        </AlertDescription>
-      </Alert>
+      <>
+        <PageHeader title={name} />
+        {status.error && !status.data ? (
+          <Failed title="Could not read the AWS profiles" error={status.error} onRetry={() => void status.refresh()} />
+        ) : status.loading || profileName ? (
+          <Reading what="the cluster" />
+        ) : (
+          <NoProfiles />
+        )}
+      </>
     )
   }
 
@@ -176,7 +127,6 @@ export function AWSClusterPage({ name }: { name: string }) {
       selected={selected}
       page={page}
       canOpen={!!context}
-      onOpen={() => setOpening(true)}
       onSignIn={signInFor}
     />
   )
@@ -186,110 +136,48 @@ export function AWSClusterPage({ name }: { name: string }) {
     // any are kept, still have their state, history and log to show.
     const signedOut = !!profile?.needs_sign_in || awsSignedOut(load.error)
     return (
-      <div className="flex max-w-4xl flex-col gap-8">
+      <>
+        <PageHeader title={name} actions={context && <OpenTunnelButton canOpen onOpen={() => setOpening(true)} />} />
         {signedOut ? (
           <SignedOut profile={profileName} session={profile?.sso_session} what="clusters" onSignIn={setSignIn} />
+        ) : load.error ? (
+          <Failed title={`Could not list the clusters of ${profileName}`} error={load.error} onRetry={() => void askAgain(profileName, region)} />
         ) : (
-          <Empty className={fwds.length ? undefined : "flex-1"}>
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <ShipWheelIcon />
-              </EmptyMedia>
-              <EmptyTitle>
-                No cluster {name} in {profileName}
-              </EmptyTitle>
-              <EmptyDescription>
-                {load.error
-                  ? errorText(load.error)
-                  : "AWS does not list it for this profile: it may be in another account or region, or gone."}
-              </EmptyDescription>
-            </EmptyHeader>
-            <EmptyContent>
-              <Button variant="outline" asChild>
-                <Link href={clustersPath(profileName)}>
-                  <ArrowLeftIcon data-icon="inline-start" />
-                  Clusters of {profileName}
-                </Link>
-              </Button>
-            </EmptyContent>
-          </Empty>
+          <Nothing>AWS lists no such cluster for {profileName}. It may be in another account or region, or gone.</Nothing>
         )}
         {(fwds.length > 0 || context) && forwardsPart}
         {openDialog}
         {signInDialog}
-      </div>
+      </>
     )
   }
 
   return (
-    <div className="flex max-w-4xl flex-col gap-8">
-      <header className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex min-w-0 flex-col gap-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="truncate text-3xl font-semibold tracking-tight">{c.name}</h1>
-            <Badge variant="outline">EKS {c.version}</Badge>
-            {ctx?.current && <Badge variant="secondary">current context</Badge>}
-          </div>
-          <p className="flex items-center gap-2 text-muted-foreground">
-            <HealthDot state={clusterHealth(c.status)} />
-            {c.status} · {profileName} ({c.region})
-          </p>
-        </div>
-        <Button variant="outline" disabled={load.loading} onClick={() => askAgain(profileName, region)}>
-          {load.loading ? <Spinner data-icon="inline-start" /> : <RefreshCwIcon data-icon="inline-start" />}
-          Ask AWS again
-        </Button>
-      </header>
+    <>
+      <PageHeader
+        title={c.name}
+        summary={<State tone={healthTone[clusterHealth(c.status)]}>{statusWord(c.status)}</State>}
+        actions={
+          <>
+            <Button variant="ghost" size="icon" aria-label="Ask AWS again" title="Ask AWS again" disabled={load.loading} onClick={() => askAgain(profileName, region)}>
+              {load.loading ? <Spinner /> : <RefreshCwIcon />}
+            </Button>
+            <OpenTunnelButton canOpen={!!context} onOpen={() => setOpening(true)} />
+          </>
+        }
+      />
 
-      <Section title="Cluster">
-        <Field label="Status">
-          <span className="flex items-center gap-2">
-            <HealthDot state={clusterHealth(c.status)} />
-            {c.status}
-          </span>
-        </Field>
-        <Field label="Kubernetes">
-          {c.version}
-          {c.platform_version && <span className="text-muted-foreground"> · platform {c.platform_version}</span>}
-        </Field>
-        <Field label="Region">{c.region}</Field>
-        <Field label="Endpoint">
-          {c.endpoint ? (
-            <span className="flex min-w-0 items-center gap-1">
-              <span className="truncate font-mono text-xs">{c.endpoint}</span>
-              <CopyButton text={c.endpoint} label="Copy the endpoint" what="the endpoint" />
-            </span>
-          ) : (
-            <span className="text-muted-foreground">none yet (status {c.status})</span>
-          )}
-        </Field>
-        <Field label="ARN">
-          <span className="flex min-w-0 items-center gap-1">
-            <span className="truncate font-mono text-xs">{c.arn}</span>
-            <CopyButton text={c.arn} label="Copy the ARN" what="the ARN" />
-          </span>
-        </Field>
-        {c.created && (
-          <Field label="Created">
-            <span title={c.created}>{new Date(c.created).toLocaleDateString()}</span>
-            <span className="text-muted-foreground"> · {timeAgo(c.created)}</span>
-          </Field>
-        )}
-        <Field label="AWS profile">
-          <ProfileLink profile={profileName} />
-          {profile?.sso_session && <span className="text-muted-foreground"> · SSO {profile.sso_session}</span>}
-          {profile?.role && <span className="text-muted-foreground"> · {profile.role}</span>}
-        </Field>
-        <Field label="Listed with">
-          <Link href={clustersPath(profileName)} className="underline underline-offset-4">
-            Clusters of {profileName}
-          </Link>
-          {profile?.account && <span className="text-muted-foreground"> · account {profile.account}</span>}
-        </Field>
-      </Section>
+      <Facts
+        items={[
+          ["Kubernetes", c.version],
+          ["Region", c.region],
+          ["AWS profile", <ProfileLink key="p" profile={profileName} />],
+          ...(c.created ? ([["Made", timeAgo(c.created)]] as [string, React.ReactNode][]) : []),
+        ]}
+      />
 
       <Section
-        title="Kubeconfig context"
+        title="kubectl"
         actions={
           ctx ? (
             <UseContextButton c={ctx} busy={ctxUse.busy === ctx.name} onUse={() => ctxUse.use(ctx)} />
@@ -312,10 +200,37 @@ export function AWSClusterPage({ name }: { name: string }) {
 
       {forwardsPart}
 
+      <Details>
+        <Section title="Cluster">
+          <Field label="Endpoint">
+            {c.endpoint ? (
+              <span className="flex min-w-0 items-center gap-1">
+                <span className="truncate font-mono text-xs">{c.endpoint}</span>
+                <CopyButton text={c.endpoint} label="Copy the endpoint" what="the endpoint" />
+              </span>
+            ) : (
+              <span className="text-muted-foreground">None yet</span>
+            )}
+          </Field>
+          <Field label="ARN">
+            <span className="flex min-w-0 items-center gap-1">
+              <span className="truncate font-mono text-xs">{c.arn}</span>
+              <CopyButton text={c.arn} label="Copy the ARN" what="the ARN" />
+            </span>
+          </Field>
+          {c.created && (
+            <Field label="Created">
+              <span title={c.created}>{dayText(c.created)}</span>
+              <span className="text-muted-foreground"> · {timeAgo(c.created)}</span>
+            </Field>
+          )}
+        </Section>
+      </Details>
+
       {openDialog}
       {add.dialog}
       {signInDialog}
-    </div>
+    </>
   )
 }
 
@@ -335,8 +250,7 @@ function ContextFields({
     return (
       <Field label="Context">
         <span className="text-muted-foreground">
-          Not in the kubeconfig yet. Add to kubeconfig runs aws eks update-kubeconfig for it, after a backup of{" "}
-          {file ?? "the file"}; port-forwards need it.
+          Not in the kubeconfig yet; tunnels need it. Adding it backs up {file ?? "the file"} first.
         </span>
       </Field>
     )
@@ -352,7 +266,7 @@ function ContextFields({
         )}
       </Field>
       {ctx && (
-        <Field label="Health">
+        <Field label="State">
           <ContextHealth c={ctx} detail />
         </Field>
       )}
@@ -364,13 +278,22 @@ function ContextFields({
         </Field>
       )}
       {ctx && <Field label="Namespace">{ctx.namespace ?? <span className="text-muted-foreground">default</span>}</Field>}
-      {ctx && <Field label="Current">{ctx.current ? "Yes: kubectl uses it" : "No"}</Field>}
       {file && (
         <Field label="Kubeconfig">
           <span className="font-mono text-xs">{file}</span>
         </Field>
       )}
     </>
+  )
+}
+
+// OpenTunnelButton opens a tunnel to a service or pod.
+function OpenTunnelButton({ canOpen, onOpen }: { canOpen: boolean; onOpen: () => void }) {
+  return (
+    <Button disabled={!canOpen} title={canOpen ? undefined : "Add the cluster to the kubeconfig first"} onClick={onOpen}>
+      <CableIcon data-icon="inline-start" />
+      Open tunnel
+    </Button>
   )
 }
 
@@ -381,74 +304,51 @@ function ForwardsPart({
   selected,
   page,
   canOpen,
-  onOpen,
   onSignIn,
 }: {
   forwards: Forward[]
   selected?: Forward
   page: string
   canOpen: boolean
-  onOpen: () => void
   onSignIn: (awsProfile?: string) => void
 }) {
   return (
     <>
       <Section
-        title="Port-forwards"
+        title="Tunnels"
         plain
-        actions={
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span tabIndex={canOpen ? undefined : 0} className="inline-flex">
-                <Button size="sm" disabled={!canOpen} onClick={onOpen}>
-                  <CableIcon data-icon="inline-start" />
-                  Open port-forward
-                </Button>
-              </span>
-            </TooltipTrigger>
-            <TooltipContent className="max-w-72">
-              {canOpen
-                ? "Forward a local port to a service or pod with kubectl; ferrybox keeps it running"
-                : "Add the cluster to the kubeconfig first: kubectl port-forward needs its context"}
-            </TooltipContent>
-          </Tooltip>
-        }
       >
         {forwards.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            {canOpen
-              ? "No port-forwards yet. Open one to reach a service or pod of the cluster from this Mac."
-              : "No port-forwards yet. Add the cluster to the kubeconfig, then open one."}
-          </p>
+          <Nothing>{canOpen ? "None yet. Open one to reach a service of this cluster from this Mac." : "None yet. Add the cluster to the kubeconfig first."}</Nothing>
         ) : (
-          <div className="rounded-lg border">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="w-12">On</TableHead>
-                  <TableHead>Local</TableHead>
-                  <TableHead>Goes to</TableHead>
-                  <TableHead className="hidden sm:table-cell">State</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {forwards.map((f) => (
-                  <ForwardRow
-                    key={f.id}
-                    f={f}
-                    selected={f.id === selected?.id}
-                    href={withSearch(page.split("?")[0], { forward: String(f.id) }, page.split("?")[1])}
-                  />
-                ))}
-              </TableBody>
-            </Table>
-          </div>
+          <Table aria-label="Tunnels">
+            <TableHeader>
+              <TableRow>
+                <TableHead>State</TableHead>
+                <TableHead>Leads to</TableHead>
+                <TableHead className="hidden sm:table-cell">Port</TableHead>
+                <TableHead className="w-0">
+                  <span className="sr-only">On or off</span>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {forwards.map((f) => (
+                <ForwardRow
+                  key={f.id}
+                  f={f}
+                  selected={f.id === selected?.id}
+                  href={withSearch(page.split("?")[0], { forward: String(f.id) }, page.split("?")[1])}
+                />
+              ))}
+            </TableBody>
+          </Table>
         )}
       </Section>
       {selected && (
         <>
           <Section
-            title={`${selected.resource ?? "Port-forward"} on ${tunnelLocal(selected)}`}
+            title={selected.resource ?? "Tunnel"}
             actions={
               <TunnelActions key={selected.id} f={selected} onSignIn={() => onSignIn(selected.awsProfile)} />
             }
@@ -476,15 +376,11 @@ function ForwardsPart({
           <HistorySection
             key={`h${selected.id}`}
             f={selected}
-            empty="Nothing yet: entries come as the port-forward starts, connects or drops."
           />
           <LogSection
             key={`l${selected.id}`}
             f={selected}
-            noun="port-forward"
-            title="Port-forward log"
-            label={`Log of the port-forward on localhost:${selected.bindPort}`}
-            empty="Nothing in the log yet: ferrybox writes here when the port-forward starts, with what kubectl says."
+            label={`Log of the tunnel on localhost:${selected.bindPort}`}
           />
         </>
       )}
@@ -497,33 +393,20 @@ function ForwardRow({ f, selected, href }: { f: Forward; selected: boolean; href
   const reason = tunnelReason(f)
   return (
     <TableRow data-state={selected ? "selected" : undefined} aria-selected={selected} {...rowLink(href)}>
-      <TableCell className="align-top">
-        <Switch
-          checked={f.enabled}
-          disabled={busy}
-          onCheckedChange={flip}
-          aria-label={`Port-forward on ${local} ${f.enabled ? "on" : "off"}`}
-        />
-        {dialog}
+      <TableCell>
+        <TunnelBadge f={f} />
       </TableCell>
-      <TableCell className="align-top">
-        <Link href={href} className="font-mono text-xs underline-offset-4 hover:underline">
-          {local}
+      <TableCell className="whitespace-normal">
+        <Link href={href} className="font-medium underline-offset-4 hover:underline">
+          {forwardTarget(f)}
         </Link>
-        <div className="mt-1 sm:hidden">
-          <TunnelBadge f={f} />
-        </div>
+        <span className="block text-xs text-muted-foreground sm:hidden">{local}</span>
+        <Why text={reason} />
       </TableCell>
-      <TableCell className="min-w-40 align-top text-sm break-words whitespace-normal">{forwardTarget(f)}</TableCell>
-      <TableCell className="hidden align-top sm:table-cell">
-        <div className="flex flex-col gap-1">
-          <TunnelBadge f={f} />
-          {reason && (
-            <span className={`block max-w-48 truncate text-xs ${f.lastError ? "text-destructive" : "text-muted-foreground"}`} title={reason}>
-              {reason}
-            </span>
-          )}
-        </div>
+      <TableCell className="hidden sm:table-cell">{local}</TableCell>
+      <TableCell className="text-right">
+        <Switch checked={f.enabled} disabled={busy} onCheckedChange={flip} aria-label={`Tunnel on ${local}`} />
+        {dialog}
       </TableCell>
     </TableRow>
   )
@@ -577,10 +460,10 @@ function OpenPortForwardDialog({
       () => awsClusters.openPortForward({ host: context, namespace: ns.trim(), resource: check.resource!, spec: check.spec! }),
       {
         success: {
-          title: `Port-forward to ${check.resource} saved: starting`,
+          title: `Tunnel to ${check.resource} saved: starting`,
           description: `localhost:${local} to ${check.resource}:${remote} in ${ns.trim() || "the default namespace"}. It says here when it is connected.`,
         },
-        error: `Could not open the port-forward to ${check.resource}`,
+        error: `Could not open the tunnel to ${check.resource}`,
         invalidate: clusterKeys.forwards,
       }
     )
@@ -598,9 +481,9 @@ function OpenPortForwardDialog({
     <Dialog open onOpenChange={(o) => !o && !saving && onClose()}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Open a port-forward to {clusterName}</DialogTitle>
+          <DialogTitle>Open a tunnel to {clusterName}</DialogTitle>
           <DialogDescription>
-            kubectl port-forward on context {contextShortName(context)} forwards a port on this Mac to a service or pod.
+            A port on this Mac leads to a service or pod, with kubectl port-forward in {contextShortName(context)}.
             ferrybox keeps it running and starts it again when it drops.
           </DialogDescription>
         </DialogHeader>
@@ -696,7 +579,7 @@ function OpenPortForwardDialog({
           {error && (
             <Alert variant="destructive">
               <AlertTriangleIcon />
-              <AlertTitle>Could not save the port-forward</AlertTitle>
+              <AlertTitle>Could not save the tunnel</AlertTitle>
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           )}
@@ -706,7 +589,7 @@ function OpenPortForwardDialog({
             </Button>
             <Button type="submit" disabled={saving || (touched && !check.ok) || !!check.taken || !!check.local || !!check.remote || !!check.namespace}>
               {saving ? <Spinner data-icon="inline-start" /> : <CableIcon data-icon="inline-start" />}
-              Open port-forward
+              Open tunnel
             </Button>
           </DialogFooter>
         </form>

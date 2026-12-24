@@ -132,6 +132,19 @@ func (s *Snapshot) Sub(path string) (*Snapshot, error) {
 	return &Snapshot{Ref: s.Ref, Receipt: s.Receipt, Manifest: &m, src: s.src}, nil
 }
 
+// Filter is the snapshot with only the entries that keep wants, for ToDir
+// and Verify; its Receipt is still the whole snapshot's.
+func (s *Snapshot) Filter(keep func(protocol.Entry) bool) *Snapshot {
+	m := *s.Manifest
+	m.Entries = nil
+	for _, e := range s.Manifest.Entries {
+		if keep(e) {
+			m.Entries = append(m.Entries, e)
+		}
+	}
+	return &Snapshot{Ref: s.Ref, Receipt: s.Receipt, Manifest: &m, src: s.src}
+}
+
 // WriteFile writes the content of the file at path to w. Each blob is
 // checked before any of it is written.
 func (s *Snapshot) WriteFile(ctx context.Context, path string, w io.Writer) error {

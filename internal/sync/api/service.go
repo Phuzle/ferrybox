@@ -13,6 +13,7 @@ import (
 
 	"github.com/Phuzle/ferrybox/internal/api"
 	"github.com/Phuzle/ferrybox/internal/daemon"
+	"github.com/Phuzle/ferrybox/internal/history"
 	"github.com/Phuzle/ferrybox/internal/keys"
 	secrets "github.com/Phuzle/ferrybox/internal/keys/store"
 	"github.com/Phuzle/ferrybox/internal/notify"
@@ -42,12 +43,19 @@ type Service struct {
 	// Late says which jobs have had no good backup for too long, as
 	// "tenant/job"; nil means none (pull.Puller.LateJobs).
 	Late func(context.Context) (map[string]bool, error)
+	// Pulled says whether a job is one ferrybox pulls: such a job's retention
+	// can be set before its first backup; nil means none
+	// (pull.Puller.HasJob).
+	Pulled func(ctx context.Context, tenant, job string) (bool, error)
 	// ScrubRate caps a scrub's read rate (store.ScrubOptions.Rate).
 	ScrubRate int64
 
 	// Changes, when set, hears when something the Sync screens show
 	// changes (the Change* kinds), so an open dashboard asks again.
 	Changes notify.Changer
+	// History, when set, gets a timeline line for each backup pushed here,
+	// each restore and check, and each change of an app.
+	History history.Recorder
 
 	manager
 
@@ -84,13 +92,25 @@ func (s *Service) countPushes(h http.Handler) http.Handler {
 	})
 }
 
+// uploading is Uploading; mu is held.
+func (s *Service) uploading() bool {
+	return s.pushes > 0 || (!s.lastPush.IsZero() && time.Since(s.lastPush) < pushQuiet)
+}
+
+// Uploading says a backup is being pushed.
+func (s *Service) Uploading() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.uploading()
+}
+
 // Busy says a backup is being pushed or downloaded (selfupdate.Busy);
 // restores and verifies are in Activity.
 func (s *Service) Busy() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []string
-	if s.pushes > 0 || (!s.lastPush.IsZero() && time.Since(s.lastPush) < pushQuiet) {
+	if s.uploading() {
 		out = append(out, "a backup upload")
 	}
 	if len(s.downloads) > 0 {
@@ -164,6 +184,7 @@ func (s *Service) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 		return nil, fmt.Errorf("sync: push address %s: %w (set push_addr in %s)", addr, err, ws.ConfigPath())
 	}
 	handler := NewHandler(st, log)
+	handler.history = s.History
 	srv := &http.Server{
 		Handler:           s.countPushes(handler),
 		ReadHeaderTimeout: 10 * time.Second,
@@ -322,6 +343,7 @@ func (s *Service) scrub(ctx context.Context, st *store.Store, onStart func()) er
 		return err
 	}
 	s.emit(ChangeScrub)
+	s.recordScrub(rep, err)
 	if rep.Bad > 0 {
 		s.emit(ChangeSnapshots)
 	}

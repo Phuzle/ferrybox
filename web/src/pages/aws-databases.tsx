@@ -1,25 +1,11 @@
 import * as React from "react"
-import {
-  AlertTriangleIcon,
-  CableIcon,
-  CheckIcon,
-  ChevronDownIcon,
-  CopyIcon,
-  DatabaseIcon,
-  KeyRoundIcon,
-  LinkIcon,
-  LogInIcon,
-  RefreshCwIcon,
-  SearchIcon,
-  ShieldXIcon,
-  TerminalIcon,
-  Trash2Icon,
-  UserRoundCogIcon,
-} from "lucide-react"
+import { AlertTriangleIcon, CableIcon, CheckIcon, ChevronDownIcon, CopyIcon, EllipsisIcon, KeyRoundIcon, LinkIcon, LogInIcon, RefreshCwIcon, SearchIcon, ShieldXIcon, TerminalIcon, Trash2Icon, UserRoundCogIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { AWSSignInDialog } from "@/components/aws-sign-in"
 import { HealthDot } from "@/components/health-dot"
+import { Failed, Nothing, PageHeader, Reading } from "@/components/page"
+import { State, Why, healthTone } from "@/components/state"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
   AlertDialog,
@@ -41,23 +27,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
-import {
-  Empty,
-  EmptyContent,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@/components/ui/empty"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
@@ -70,7 +40,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import {
@@ -98,7 +67,6 @@ import {
   awsDB,
   awsDBKeys,
   databasePath,
-  forwardNoun,
   readOnlyRole,
   rememberedTunnelProfile,
   rememberTunnelProfile,
@@ -112,10 +80,12 @@ import {
   type ForwardState,
   type RemoveForwardConfirm,
 } from "@/lib/aws-databases"
-import { connectInfo, tokenCommand } from "@/lib/db-connect"
+import { connectInfo, tokenCommand, tokenWarning } from "@/lib/db-connect"
 import { plural, sentence } from "@/lib/format"
+import { tunnelTone } from "@/lib/overview"
 import { queryCache } from "@/lib/query"
 import { Link, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
+import { byTone } from "@/lib/tone"
 import { tunnelWatch } from "@/lib/tunnel-watch"
 import { useQuery } from "@/lib/use-query"
 
@@ -206,19 +176,7 @@ export function forwardStateLabel(f: Pick<Forward, "state" | "via" | "needsTool"
 
 // TunnelBadge is a tunnel's state in plain sight (not in a tooltip).
 export function TunnelBadge({ f }: { f: Forward }) {
-  const health = forwardHealth[f.state] ?? "unknown"
-  return (
-    <Badge
-      variant={health === "down" ? "destructive" : "outline"}
-      className="gap-1.5"
-    >
-      <HealthDot state={health} />
-      {forwardStateLabel(f)}
-      {f.retries > 0 && (f.state === "retrying" || f.state === "port-in-use")
-        ? ` (${f.retries})`
-        : ""}
-    </Badge>
-  )
+  return <State tone={tunnelTone(f)}>{forwardStateLabel(f)}</State>
 }
 
 // tunnelReason is why a tunnel is not up, for a short visible line (the
@@ -231,7 +189,7 @@ export function tunnelReason(f: Forward): string | undefined {
   if (tool) return `${tool.tool} is not installed`
   if (f.lastError) return sentence(shortReason(f.lastError))
   if (f.state === "waiting-for-you")
-    return "ssh asked a question: answer it with fbx prompts"
+    return "ssh asked a question: answer it on Keys"
   return f.warning ? sentence(f.warning) : undefined
 }
 
@@ -356,7 +314,7 @@ export function NeedsToolAlert({
       <AlertDescription>
         <p>
           {f.via === "kubectl"
-            ? "Port-forwards run kubectl. ferrybox does not start this one or retry until it is there. Install it, then press Try again:"
+            ? "Tunnels to a cluster run kubectl. ferrybox does not start this one or retry until it is there. Install it, then press Try again:"
             : "Tunnels through AWS Session Manager need it. ferrybox does not run aws or retry until it is there. Install it, then press Try again:"}
         </p>
         <div className="mt-1 flex items-center gap-1">
@@ -495,75 +453,39 @@ export function AWSDatabasesPage() {
     })
   }
 
-  if (status.loading) {
-    return <Skeleton className="h-64 w-full" />
-  }
-  if (status.error && !status.data) {
+  if (!profileName) {
     return (
-      <Alert variant="destructive">
-        <AlertTriangleIcon />
-        <AlertTitle>Could not read the AWS profiles</AlertTitle>
-        <AlertDescription>{errorText(status.error)}</AlertDescription>
-      </Alert>
-    )
-  }
-  if (profiles.length === 0 || !profileName) {
-    return (
-      <Empty className="flex-1">
-        <EmptyHeader>
-          <EmptyMedia variant="icon">
-            <DatabaseIcon />
-          </EmptyMedia>
-          <EmptyTitle>No AWS profiles yet</EmptyTitle>
-          <EmptyDescription>
-            Add an SSO session and pick accounts and roles on the Sessions page;
-            their databases show here.
-          </EmptyDescription>
-        </EmptyHeader>
-        <EmptyContent>
-          <Button variant="outline" asChild>
-            <Link href="/aws/sessions">Open AWS Sessions</Link>
-          </Button>
-        </EmptyContent>
-      </Empty>
+      <>
+        <PageHeader title="Databases" />
+        {status.error && !status.data ? (
+          <Failed title="Could not read the AWS profiles" error={status.error} onRetry={() => void status.refresh()} />
+        ) : status.loading ? (
+          <Reading what="the databases" />
+        ) : (
+          <NoProfiles />
+        )}
+      </>
     )
   }
 
   return (
-    <div className="flex flex-col gap-6">
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-3xl font-semibold tracking-tight">Databases</h1>
-          <p className="text-muted-foreground">
-            RDS and Aurora databases, reached through an SSM tunnel; sign in
-            with an IAM token, no password kept.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <ProfilePicker
-            profiles={profiles}
-            value={profileName}
-            // In the address, so a link (or Back) shows the same profile.
-            onChange={(p) => setSearchParams({ profile: p })}
-          />
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="outline"
-                size="icon"
-                aria-label="Ask AWS again"
-                disabled={dbs.loading}
-                onClick={() => askAWSAgain(profileName)}
-              >
-                {dbs.loading ? <Spinner /> : <RefreshCwIcon />}
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>
-              Ask AWS again (answers are kept for a minute)
-            </TooltipContent>
-          </Tooltip>
-        </div>
-      </header>
+    <>
+      <PageHeader
+        title="Databases"
+        actions={
+          <>
+            <ProfilePicker
+              profiles={profiles}
+              value={profileName}
+              // In the address, so a link (or Back) shows the same profile.
+              onChange={(p) => setSearchParams({ profile: p })}
+            />
+            <Button variant="outline" size="icon" aria-label="Ask AWS again" title="Ask AWS again" disabled={dbs.loading} onClick={() => askAWSAgain(profileName)}>
+              {dbs.loading ? <Spinner /> : <RefreshCwIcon />}
+            </Button>
+          </>
+        }
+      />
 
       {signedOut ? (
         <SignedOut
@@ -578,11 +500,7 @@ export function AWSDatabasesPage() {
           onSignIn={setSignIn}
         />
       ) : dbs.error && !dbs.data ? (
-        <Alert variant="destructive">
-          <AlertTriangleIcon />
-          <AlertTitle>Could not list the databases of {profileName}</AlertTitle>
-          <AlertDescription>{errorText(dbs.error)}</AlertDescription>
-        </Alert>
+        <Failed title={`Could not list the databases of ${profileName}`} error={dbs.error} onRetry={() => void askAWSAgain(profileName)} />
       ) : (
         <>
           {forwardsMissing && (
@@ -641,7 +559,7 @@ export function AWSDatabasesPage() {
       {cliHint && (
         <CLIHintDialog {...cliHint} onClose={() => setCliHint(undefined)} />
       )}
-    </div>
+    </>
   )
 }
 
@@ -701,28 +619,34 @@ export function SignedOut({
   onSignIn: (session: string) => void
 }) {
   return (
-    <Empty className="border">
-      <EmptyHeader>
-        <EmptyMedia variant="icon">
-          <LogInIcon />
-        </EmptyMedia>
-        <EmptyTitle>The AWS sign-in for {profile} has ended</EmptyTitle>
-        <EmptyDescription>
-          {session
-            ? `Sign in to ${session} again to list its ${what} and to start its ${what === "databases" ? "tunnels" : "port-forwards"}.`
-            : "This profile is not an SSO profile: renew its credentials, then ask AWS again."}
-          {detail && <span className="mt-1 block text-xs">{detail}</span>}
-        </EmptyDescription>
-      </EmptyHeader>
+    <div role="alert" className="flex flex-wrap items-center gap-x-4 gap-y-2 border-l-3 border-warn bg-warn-soft px-4 py-3">
+      <div className="min-w-0 flex-1 basis-64">
+        <div className="font-medium">The AWS sign-in for {profile} has ended</div>
+        <div className="wrap-anywhere text-muted-foreground">
+          {session ? `Sign in to ${session} again to see its ${what} and open tunnels.` : "This profile has no SSO session: renew its credentials, then ask AWS again."}
+          {detail && ` ${detail}`}
+        </div>
+      </div>
       {session && (
-        <EmptyContent>
-          <Button onClick={() => onSignIn(session)}>
-            <LogInIcon data-icon="inline-start" />
-            Sign in
-          </Button>
-        </EmptyContent>
+        <Button onClick={() => onSignIn(session)}>
+          <LogInIcon data-icon="inline-start" />
+          Sign in
+        </Button>
       )}
-    </Empty>
+    </div>
+  )
+}
+
+// NoProfiles is what the Databases and Clusters pages say without one.
+export function NoProfiles() {
+  return (
+    <Nothing>
+      No AWS profiles yet.{" "}
+      <Link href="/aws/sso" className="text-foreground underline underline-offset-4">
+        Add an SSO session
+      </Link>
+      , then pick its accounts and roles.
+    </Nothing>
   )
 }
 
@@ -761,118 +685,63 @@ function DatabasesTable({
             v?.toLowerCase().includes(s)
           )
       )
-      .sort((a, b) => a.id.localeCompare(b.id))
+      .sort((a, b) => byTone(healthTone[dbHealth(a.status)], healthTone[dbHealth(b.status)]) || a.id.localeCompare(b.id))
   }, [all, search, kind])
 
-  // A table, no card around it (convention 7).
+  if (!load.data) return <Reading what="the databases" />
+  if (all.length === 0) return <Nothing>No databases in {profile}</Nothing>
   return (
-    <section className="flex flex-col gap-4" aria-label="RDS databases">
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-40 flex-1">
-          <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            className="pl-8"
-            placeholder="Search"
-            aria-label="Search databases"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
+    <section className="flex flex-col gap-4" aria-label="Databases">
+      {(all.length > 8 || !!search || kind !== "all") && (
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative max-w-sm min-w-40 flex-1">
+            <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input className="pl-8" placeholder="Search" aria-label="Search databases" value={search} onChange={(e) => setSearch(e.target.value)} />
+          </div>
+          <ToggleGroup type="single" variant="outline" size="sm" value={kind} onValueChange={(v) => v && setKind(v as KindFilter)} aria-label="Which kind">
+            <ToggleGroupItem value="all">All {all.length}</ToggleGroupItem>
+            <ToggleGroupItem value="instance">Instances</ToggleGroupItem>
+            <ToggleGroupItem value="cluster">Clusters</ToggleGroupItem>
+          </ToggleGroup>
         </div>
-        <ToggleGroup
-          type="single"
-          variant="outline"
-          size="sm"
-          value={kind}
-          onValueChange={(v) => v && setKind(v as KindFilter)}
-        >
-          <ToggleGroupItem value="all">All</ToggleGroupItem>
-          <ToggleGroupItem value="instance">Instances</ToggleGroupItem>
-          <ToggleGroupItem value="cluster">Clusters</ToggleGroupItem>
-        </ToggleGroup>
-        <p className="w-full text-sm text-muted-foreground sm:ml-auto sm:w-auto">
-          {load.data
-            ? `${plural(all.length, "database")} in ${profile}${load.data.region ? ` (${load.data.region})` : ""}`
-            : `Asking AWS about ${profile}…`}
-        </p>
-      </div>
-      {!load.data ? (
-        <div className="flex flex-col gap-2">
-          <Skeleton className="h-8 w-full" />
-          <Skeleton className="h-8 w-full" />
-          <Skeleton className="h-8 w-full" />
-        </div>
-      ) : all.length === 0 ? (
-        <Empty>
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <DatabaseIcon />
-            </EmptyMedia>
-            <EmptyTitle>No databases in {profile}</EmptyTitle>
-            <EmptyDescription>
-              AWS lists no RDS instances or clusters for this profile in its
-              region.
-            </EmptyDescription>
-          </EmptyHeader>
-        </Empty>
+      )}
+      {shown.length === 0 ? (
+        <Nothing>No database matches</Nothing>
       ) : (
-        <div className="rounded-lg border">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Database</TableHead>
-                <TableHead className="hidden 2xl:table-cell">Engine</TableHead>
-                <TableHead className="hidden 2xl:table-cell">
-                  Endpoint
-                </TableHead>
-                <TableHead className="hidden 2xl:table-cell">Status</TableHead>
-                <TableHead className="hidden lg:table-cell">Tunnel</TableHead>
-                <TableHead className="hidden text-right lg:table-cell">
-                  IAM token
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {shown.length === 0 && (
-                <TableRow>
-                  <TableCell
-                    colSpan={6}
-                    className="text-center text-muted-foreground"
-                  >
-                    Nothing matches.
-                  </TableCell>
-                </TableRow>
-              )}
-              {shown.map((d) => (
-                <DatabaseRow
-                  key={`${d.kind}/${d.id}`}
-                  profile={profile}
-                  d={d}
-                  forward={tunnelFor(forwards, profile, d)}
-                  forwardsMissing={forwardsMissing}
-                  onTunnel={() => onTunnel(d)}
-                  onRunAs={(f) => onRunAs(f, d)}
-                  onCopyToken={() => onCopyToken(d)}
-                  onSignIn={onSignIn}
-                />
-              ))}
-            </TableBody>
-          </Table>
-        </div>
+        <Table aria-label="Databases">
+          <TableHeader>
+            <TableRow>
+              <TableHead>State</TableHead>
+              <TableHead>Name</TableHead>
+              <TableHead className="hidden lg:table-cell">Engine</TableHead>
+              <TableHead className="hidden sm:table-cell">Tunnel</TableHead>
+              <TableHead className="w-0">
+                <span className="sr-only">Tunnel and actions</span>
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {shown.map((d) => (
+              <DatabaseRow
+                key={`${d.kind}/${d.id}`}
+                profile={profile}
+                d={d}
+                forward={tunnelFor(forwards, profile, d)}
+                forwardsMissing={forwardsMissing}
+                onTunnel={() => onTunnel(d)}
+                onRunAs={(f) => onRunAs(f, d)}
+                onCopyToken={() => onCopyToken(d)}
+                onSignIn={onSignIn}
+              />
+            ))}
+          </TableBody>
+        </Table>
       )}
     </section>
   )
 }
 
-function DatabaseRow({
-  profile,
-  d,
-  forward,
-  forwardsMissing,
-  onTunnel,
-  onRunAs,
-  onCopyToken,
-  onSignIn,
-}: {
+type RowProps = {
   profile: string
   d: AWSDatabase
   forward?: Forward
@@ -881,181 +750,137 @@ function DatabaseRow({
   onRunAs: (f: Forward) => void
   onCopyToken: () => void
   onSignIn: () => void
-}) {
+}
+
+export const statusWord = (status: string) => {
+  const s = status.toLowerCase().replaceAll(/[-_]/g, " ")
+  return s.charAt(0).toUpperCase() + s.slice(1)
+}
+
+// The whole row opens the database's page (convention 2); the name is a
+// real link for the keyboard and middle-click.
+function DatabaseRow({ profile, d, forward: f, forwardsMissing, onTunnel, onRunAs, onCopyToken, onSignIn }: RowProps) {
   const href = databasePath(profile, d)
-  const endpoint = d.host ? `${d.host}:${d.port}` : ""
-  // The tunnel and token actions sit in their own columns, and below lg
-  // (a phone, or a tablet with the sidebar open) under the database's name.
-  const tunnel = (
-    <>
-      {forward ? (
-        <TunnelCell
-          f={forward}
-          href={href}
-          listing={profile}
-          connectURL={connectInfo(d, forward.bindPort)?.url}
-          onSignIn={onSignIn}
-          onRunAs={() => onRunAs(forward)}
-        />
-      ) : (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span tabIndex={!d.host ? 0 : undefined}>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={!d.host}
-                onClick={onTunnel}
-              >
-                {forwardsMissing ? (
-                  <TerminalIcon data-icon="inline-start" />
-                ) : (
-                  <CableIcon data-icon="inline-start" />
-                )}
-                Open tunnel
-              </Button>
-            </span>
-          </TooltipTrigger>
-          <TooltipContent>
-            {!d.host
-              ? `No endpoint yet (status ${d.status})`
-              : `Forward a local port to ${d.id} through an SSM-managed instance in ${profile}`}
-          </TooltipContent>
-        </Tooltip>
-      )}
-    </>
-  )
-  // DocumentDB and Neptune sign in with their password: no token button.
-  const token = !d.iam_token ? (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <span tabIndex={0} className="text-xs text-muted-foreground">
-          Password only
-        </span>
-      </TooltipTrigger>
-      <TooltipContent className="max-w-64">
-        {`${d.engine} has no IAM tokens: sign in with the database's own password. The tunnel works as for any database.`}
-      </TooltipContent>
-    </Tooltip>
-  ) : (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <span tabIndex={!d.host ? 0 : undefined}>
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={!d.host}
-            onClick={onCopyToken}
-          >
-            <KeyRoundIcon data-icon="inline-start" />
-            IAM token
-            {!d.iam_auth && <AlertTriangleIcon className="text-status-slow" />}
-          </Button>
-        </span>
-      </TooltipTrigger>
-      <TooltipContent className="max-w-64">
-        {d.iam_auth
-          ? `A 15-minute password for ${d.master_user ?? "the master user"}: fbx copies it to the clipboard and never keeps it`
-          : `IAM database authentication is off for ${d.id}: the database will refuse the token until it is turned on`}
-      </TooltipContent>
-    </Tooltip>
-  )
-  // The whole row opens the database's page (convention 2); the name is
-  // a real link for the keyboard and middle-click.
+  const reason = f && (f.profileMissing ? `Its profile ${f.host} is gone: pick another` : tunnelReason(f))
   return (
     <TableRow {...rowLink(href)}>
       <TableCell>
-        <div className="flex items-center gap-2">
-          <Link
-            href={href}
-            className="font-medium underline-offset-4 hover:underline"
-          >
-            {d.id}
-          </Link>
-          <Badge variant="outline">
-            {d.kind === "cluster" ? "cluster" : "instance"}
-          </Badge>
-          {d.public && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Badge variant="secondary">public</Badge>
-              </TooltipTrigger>
-              <TooltipContent>
-                Publicly accessible: reachable without a tunnel too
-              </TooltipContent>
-            </Tooltip>
+        <State tone={healthTone[dbHealth(d.status)]}>{statusWord(d.status)}</State>
+      </TableCell>
+      <TableCell className="whitespace-normal">
+        <Link href={href} className="font-medium underline-offset-4 hover:underline">
+          {d.id}
+        </Link>
+        {d.cluster ? <span className="ml-2 text-xs text-muted-foreground">in {d.cluster}</span> : d.kind === "cluster" && <span className="ml-2 text-xs text-muted-foreground">cluster</span>}
+        {d.public && (
+          <State tone="warn" className="ml-3 text-xs">
+            Public
+          </State>
+        )}
+        {f && <span className="block text-xs text-muted-foreground sm:hidden">localhost:{f.bindPort}</span>}
+        <Why text={f ? (f.enabled && f.state !== "connected" ? reason : undefined) : d.host ? undefined : "AWS has not given it an address yet"} />
+      </TableCell>
+      <TableCell className="hidden text-muted-foreground lg:table-cell">{d.engine}</TableCell>
+      <TableCell className="hidden sm:table-cell">
+        {f && (
+          <span className="flex flex-wrap items-center gap-x-3">
+            localhost:{f.bindPort}
+            {f.enabled && f.state !== "connected" && (
+              <TunnelBadge f={f} />
+            )}
+          </span>
+        )}
+      </TableCell>
+      <TableCell className="py-1.5">
+        <div className="flex items-center justify-end gap-2">
+          {f?.state === "needs-aws-sign-in" && (
+            <Button size="sm" variant="outline" onClick={onSignIn}>
+              Sign in
+            </Button>
+          )}
+          {f ? (
+            <RowTunnel d={d} f={f} onRunAs={() => onRunAs(f)} onCopyToken={onCopyToken} />
+          ) : (
+            <>
+              <Button size="sm" variant="outline" disabled={!d.host} onClick={onTunnel}>
+                {forwardsMissing ? "Show the command" : "Open tunnel"}
+              </Button>
+              <RowMenu d={d} onCopyToken={onCopyToken} />
+            </>
           )}
         </div>
-        {(d.cluster || d.db_name) && (
-          <div className="text-xs text-muted-foreground">
-            {d.cluster ? `in cluster ${d.cluster}` : `database ${d.db_name}`}
-          </div>
-        )}
-        {/* Below 2xl the engine, status and endpoint columns are hidden (the
-            tunnel and token actions must fit): the same facts go here. */}
-        <div className="flex items-center gap-1.5 text-xs text-muted-foreground 2xl:hidden">
-          <HealthDot state={dbHealth(d.status)} />
-          {d.status} · {d.engine}
-        </div>
-        {endpoint && (
-          <div className="flex max-w-[70vw] items-center gap-1 sm:max-w-64 2xl:hidden">
-            <span
-              className="truncate font-mono text-xs text-muted-foreground"
-              title={endpoint}
-            >
-              {endpoint}
-            </span>
-            <CopyButton
-              text={endpoint}
-              label="Copy the endpoint"
-              what="the endpoint"
-            />
-          </div>
-        )}
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 lg:hidden">
-          {tunnel}
-          {token}
-        </div>
       </TableCell>
-      <TableCell className="hidden 2xl:table-cell">
-        {d.engine}
-        {d.engine_version && (
-          <span className="text-muted-foreground"> {d.engine_version}</span>
-        )}
-      </TableCell>
-      <TableCell className="hidden max-w-80 2xl:table-cell">
-        {endpoint ? (
-          <div className="flex items-center gap-1">
-            <span className="truncate font-mono text-xs" title={endpoint}>
-              {endpoint}
-            </span>
-            <CopyButton
-              text={endpoint}
-              label="Copy the endpoint"
-              what="the endpoint"
-            />
-          </div>
-        ) : (
-          <span className="text-muted-foreground">none yet</span>
-        )}
-        {d.reader && (
-          <div
-            className="truncate font-mono text-xs text-muted-foreground"
-            title={d.reader}
-          >
-            reader {d.reader}
-          </div>
-        )}
-      </TableCell>
-      <TableCell className="hidden 2xl:table-cell">
-        <div className="flex items-center gap-2">
-          <HealthDot state={dbHealth(d.status)} />
-          {d.status}
-        </div>
-      </TableCell>
-      <TableCell className="hidden lg:table-cell">{tunnel}</TableCell>
-      <TableCell className="hidden text-right lg:table-cell">{token}</TableCell>
     </TableRow>
+  )
+}
+
+function RowTunnel({ d, f, onRunAs, onCopyToken }: { d: AWSDatabase; f: Forward; onRunAs: () => void; onCopyToken: () => void }) {
+  const { busy, local, flip, askRemove, dialog } = useTunnelControls(f)
+  const url = connectInfo(d, f.bindPort)?.url
+  return (
+    <>
+      <Switch checked={f.enabled} disabled={busy || (f.profileMissing && !f.enabled)} onCheckedChange={flip} aria-label={`Tunnel to ${d.id} on ${local}`} />
+      <RowMenu d={d} onCopyToken={onCopyToken}>
+        <DropdownMenuItem onSelect={() => void copyText(local, "the local address")}>
+          <CopyIcon />
+          Copy {local}
+        </DropdownMenuItem>
+        {url && (
+          <DropdownMenuItem onSelect={() => void copyText(url, "the connection URL")}>
+            <LinkIcon />
+            Copy the connection URL
+          </DropdownMenuItem>
+        )}
+        {(f.profileMissing || f.state === "not-allowed") && (
+          <DropdownMenuItem onSelect={onRunAs}>
+            <UserRoundCogIcon />
+            {f.profileMissing ? "Pick a profile" : "Change profile"}
+          </DropdownMenuItem>
+        )}
+        {(f.state === "needs-tool" || f.state === "not-allowed") && !f.profileMissing && (
+          <DropdownMenuItem disabled={busy} onSelect={() => void flip(true)}>
+            <RefreshCwIcon />
+            Try again
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem variant="destructive" disabled={busy} onSelect={() => void askRemove()}>
+          <Trash2Icon />
+          Remove the tunnel
+        </DropdownMenuItem>
+      </RowMenu>
+      {dialog}
+    </>
+  )
+}
+
+function RowMenu({ d, onCopyToken, children }: { d: AWSDatabase; onCopyToken: () => void; children?: React.ReactNode }) {
+  const off = tokenWarning(d)
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="icon-sm" aria-label={`More for ${d.id}`}>
+          <EllipsisIcon />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-auto min-w-48">
+        <DropdownMenuItem disabled={!d.host} onSelect={() => void copyText(`${d.host}:${d.port}`, "the endpoint")}>
+          <CopyIcon />
+          Copy the AWS address
+        </DropdownMenuItem>
+        {/* DocumentDB and Neptune sign in with their password only. */}
+        {d.iam_token && (
+          <DropdownMenuItem disabled={!d.host} onSelect={onCopyToken}>
+            {off ? <AlertTriangleIcon className="text-status-slow" /> : <KeyRoundIcon />}
+            <span>
+              Get a sign-in token
+              {off && <span className="block max-w-56 text-xs text-muted-foreground">{off}</span>}
+            </span>
+          </DropdownMenuItem>
+        )}
+        {children && <DropdownMenuSeparator />}
+        {children}
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 
@@ -1067,16 +892,14 @@ export function useTunnelControls(f: Forward, onRemoved?: () => void) {
   const [confirm, setConfirm] = React.useState<RemoveForwardConfirm>()
   const local = `localhost:${f.bindPort}`
   // "Tunnel on localhost:15432", "Port-forward on localhost:8080"
-  const noun = forwardNoun(f)
-  const Noun = noun[0].toUpperCase() + noun.slice(1)
   // askRemove gets the daemon's confirm token; the dialog sends it back.
   // (An older daemon removes it at once.)
   const askRemove = async () => {
     setBusy(true)
     const r = await runAction(() => awsDB.removeForward(f.id), {
       // Only an older daemon removes it at once; otherwise a confirm opens.
-      success: (r) => ("done" in r ? `${Noun} on ${local} removed` : undefined),
-      error: `Could not remove the ${noun}`,
+      success: (r) => ("done" in r ? `Tunnel on ${local} removed` : undefined),
+      error: `Could not remove the tunnel`,
       invalidate: awsDBKeys.forwards,
     })
     setBusy(false)
@@ -1085,8 +908,8 @@ export function useTunnelControls(f: Forward, onRemoved?: () => void) {
   }
   const remove = async (token: string) => {
     const r = await runAction(() => awsDB.confirmRemoveForward(f.id, token), {
-      success: `${Noun} on ${local} removed`,
-      error: `Could not remove the ${noun}`,
+      success: `Tunnel on ${local} removed`,
+      error: `Could not remove the tunnel`,
       invalidate: awsDBKeys.forwards,
     })
     tunnelWatch.forget(f.id)
@@ -1097,11 +920,11 @@ export function useTunnelControls(f: Forward, onRemoved?: () => void) {
     const r = await runAction(() => awsDB.switchForward(f.id, on), {
       success: on
         ? {
-            title: `Switching the ${noun} on ${local} on`,
+            title: `Switching the tunnel on ${local} on`,
             description: "It says here when it is connected.",
           }
-        : `${Noun} on ${local} switched off`,
-      error: `Could not switch the ${noun} ${on ? "on" : "off"}`,
+        : `Tunnel on ${local} switched off`,
+      error: `Could not switch the tunnel ${on ? "on" : "off"}`,
       invalidate: [awsDBKeys.forwards, awsDBKeys.history(f.id)],
     })
     if (r.ok && on) expectTunnel(f)
@@ -1117,163 +940,6 @@ export function useTunnelControls(f: Forward, onRemoved?: () => void) {
     />
   )
   return { busy, local, flip, askRemove, dialog }
-}
-
-export function TunnelCell({
-  f,
-  href,
-  listing,
-  connectURL,
-  onSignIn,
-  onRunAs,
-}: {
-  f: Forward
-  // href is the database's page, where the full reason and the log are.
-  href: string
-  listing: string
-  // connectURL is the database's connection URL through this tunnel
-  // (T-79), copied from here; the page has the rest (Docker, commands).
-  connectURL?: string
-  onSignIn: () => void
-  onRunAs: () => void
-}) {
-  const { busy, local, flip, askRemove, dialog } = useTunnelControls(f)
-  const reason = tunnelReason(f)
-  const tool = toolInstall(f)
-  return (
-    <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <span className="pt-0.5">
-            <Switch
-              checked={f.enabled}
-              disabled={busy || (f.profileMissing && !f.enabled)}
-              onCheckedChange={flip}
-              aria-label={`Tunnel to ${local} ${f.enabled ? "on" : "off"}`}
-            />
-          </span>
-        </TooltipTrigger>
-        <TooltipContent>
-          {f.enabled ? "Switch the tunnel off" : "Switch the tunnel on"}
-        </TooltipContent>
-      </Tooltip>
-      <div className="flex min-w-0 flex-col gap-1">
-        <div className="flex items-center gap-1">
-          <span className="font-mono text-xs">{local}</span>
-          <CopyButton
-            text={local}
-            label="Copy the local address"
-            what="the local address"
-          />
-          {connectURL && (
-            <CopyButton
-              text={connectURL}
-              label="Copy the connection URL"
-              what="the connection URL"
-              icon={<LinkIcon />}
-            />
-          )}
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-          <TunnelBadge f={f} />
-          {f.profileMissing ? (
-            <span className="text-destructive">needs a profile ({f.host} is gone)</span>
-          ) : (
-            f.host !== listing && <span>as {f.host}</span>
-          )}
-        </div>
-        {reason && (
-          // The reason in plain sight, cut to one line; the database's
-          // page has all of it, with the tunnel's log.
-          <Link
-            href={href}
-            className={`block max-w-56 truncate text-xs underline-offset-4 hover:underline sm:max-w-44 2xl:max-w-72 ${f.lastError ? "text-destructive" : "text-muted-foreground"}`}
-          >
-            {reason}
-          </Link>
-        )}
-        {tool && (
-          // The command to copy, in plain sight.
-          <div className="flex items-center gap-1">
-            <code className="block max-w-56 truncate font-mono text-xs sm:max-w-44 2xl:max-w-72">
-              {tool.command}
-            </code>
-            <CopyButton
-              text={tool.command}
-              label="Copy the install command"
-              what="the install command"
-            />
-          </div>
-        )}
-      </div>
-      {f.state === "needs-aws-sign-in" && (
-        <Button size="xs" variant="outline" onClick={onSignIn}>
-          <LogInIcon data-icon="inline-start" />
-          Sign in
-        </Button>
-      )}
-      {tool && (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={busy}
-              onClick={() => flip(true)}
-            >
-              <RefreshCwIcon data-icon="inline-start" />
-              Try again
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent className="max-w-72">
-            Once {tool.tool} is installed: ferrybox looks for it again
-          </TooltipContent>
-        </Tooltip>
-      )}
-      {f.profileMissing && (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button size="xs" variant="outline" onClick={onRunAs}>
-              <UserRoundCogIcon data-icon="inline-start" />
-              Pick a profile
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent className="max-w-72">
-            Profile {f.host} is gone from ~/.aws/config: pick another for the tunnel to run as
-          </TooltipContent>
-        </Tooltip>
-      )}
-      {f.state === "not-allowed" && !f.profileMissing && (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button size="xs" variant="outline" onClick={onRunAs}>
-              <UserRoundCogIcon data-icon="inline-start" />
-              Change profile
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent className="max-w-72">
-            AWS refused {f.host}: run the tunnel as a profile whose role may
-            start Session Manager sessions
-          </TooltipContent>
-        </Tooltip>
-      )}
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label={`Remove the tunnel on ${local}`}
-            disabled={busy}
-            onClick={askRemove}
-          >
-            <Trash2Icon />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent>Remove the tunnel</TooltipContent>
-      </Tooltip>
-      {dialog}
-    </div>
-  )
 }
 
 // RemoveTunnelDialog asks before a tunnel goes; yes sends the daemon's
@@ -1300,7 +966,7 @@ function RemoveTunnelDialog({
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>
-            Remove the {kubectl ? "port-forward" : "tunnel"} on {local}?
+            Remove the tunnel on {local}?
           </AlertDialogTitle>
           <AlertDialogDescription>
             {kubectl ? (

@@ -5,19 +5,14 @@
 // components/forward-sections.tsx.
 
 import * as React from "react"
-import {
-  LogInIcon,
-  PowerIcon,
-  PowerOffIcon,
-  RefreshCwIcon,
-  Trash2Icon,
-  UserRoundCogIcon,
-} from "lucide-react"
+import { EllipsisIcon, LogInIcon, PowerIcon, PowerOffIcon, RefreshCwIcon, Trash2Icon, UserRoundCogIcon } from "lucide-react"
 
-import { Field, nextTry } from "@/components/forward-sections"
+import { nextTry } from "@/components/forward-sections"
+import { Field } from "@/components/page"
 import { Button } from "@/components/ui/button"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Spinner } from "@/components/ui/spinner"
-import { forwardNoun, sessionPath, type Forward } from "@/lib/aws-databases"
+import { sessionPath, type Forward } from "@/lib/aws-databases"
 import { sentence, timeAgo } from "@/lib/format"
 import { Link } from "@/lib/router"
 import {
@@ -49,70 +44,42 @@ export function TunnelActions({
   onSignIn?: () => void
 }) {
   const { busy, flip, askRemove, dialog } = useTunnelControls(f)
-  const noun = forwardNoun(f)
-  const kubectl = f.via === "kubectl"
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {f.state === "needs-aws-sign-in" && onSignIn && (
-        <Button size="sm" variant="outline" onClick={onSignIn}>
-          <LogInIcon data-icon="inline-start" />
-          Sign in
-        </Button>
-      )}
-      {f.profileMissing && (
-        <span className="text-sm text-destructive">
-          Needs a profile: {f.host} is gone from ~/.aws/config.
-        </span>
-      )}
-      <Button
-        size="sm"
-        variant={f.enabled ? "outline" : "default"}
-        disabled={busy || (f.profileMissing && !f.enabled)}
-        onClick={() => flip(!f.enabled)}
-      >
-        {busy ? (
-          <Spinner data-icon="inline-start" />
-        ) : f.enabled ? (
-          <PowerOffIcon data-icon="inline-start" />
-        ) : (
-          <PowerIcon data-icon="inline-start" />
-        )}
-        {f.enabled
-          ? f.state === "not-allowed" || f.state === "needs-tool"
-            ? "Switch off"
-            : kubectl
-              ? "Stop port-forward"
-              : "Close tunnel"
-          : kubectl
-            ? "Start port-forward"
-            : "Open tunnel"}
-      </Button>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="icon" aria-label="More for the tunnel">
+            <EllipsisIcon />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-auto min-w-44">
+          {onRunAs && (
+            <DropdownMenuItem onSelect={onRunAs}>
+              <UserRoundCogIcon />
+              {f.profileMissing ? "Pick a profile" : "Change profile"}
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem variant="destructive" disabled={busy} onSelect={() => void askRemove()}>
+            <Trash2Icon />
+            Remove the tunnel
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
       {(f.state === "not-allowed" || f.state === "needs-tool") && (
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={busy}
-          onClick={() => flip(true)}
-        >
+        <Button variant="outline" disabled={busy} onClick={() => flip(true)}>
           <RefreshCwIcon data-icon="inline-start" />
           Try again
         </Button>
       )}
-      {onRunAs && (
-        <Button size="sm" variant="outline" onClick={onRunAs}>
-          <UserRoundCogIcon data-icon="inline-start" />
-          {f.profileMissing ? "Pick a profile" : "Change profile"}
+      {f.state === "needs-aws-sign-in" && onSignIn && (
+        <Button onClick={onSignIn}>
+          <LogInIcon data-icon="inline-start" />
+          Sign in
         </Button>
       )}
-      <Button
-        size="sm"
-        variant="ghost"
-        disabled={busy}
-        onClick={askRemove}
-        aria-label={`Remove the ${noun}`}
-      >
-        <Trash2Icon data-icon="inline-start" />
-        Remove
+      <Button variant={f.enabled ? "outline" : "default"} disabled={busy || (f.profileMissing && !f.enabled)} onClick={() => flip(!f.enabled)}>
+        {busy ? <Spinner data-icon="inline-start" /> : f.enabled ? <PowerOffIcon data-icon="inline-start" /> : <PowerIcon data-icon="inline-start" />}
+        {f.enabled ? "Close tunnel" : "Open tunnel"}
       </Button>
       {dialog}
     </div>
@@ -142,7 +109,7 @@ export function TunnelFacts({
       <Field label="State">
         <span className="flex flex-wrap items-center gap-2">
           <TunnelBadge f={f} />
-          {!f.enabled && f.state !== "off" ? "(switched off)" : ""}
+          {!f.enabled && f.state !== "off" ? "" : ""}
           {f.since && (
             <span className="text-muted-foreground">
               since {timeAgo(f.since)}

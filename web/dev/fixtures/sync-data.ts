@@ -7,6 +7,9 @@ import { day, hour, iso, min } from "./types"
 
 // A mock snapshot: its detail, and every entry of its tree by path.
 // unreadable: its file list does not verify (422 snapshot_damaged).
+import type { DraftState } from "../../src/lib/drafts"
+import type { MockTests } from "../restore-tests"
+
 export type MockSnapshot = { detail: SnapshotDetail; tree: FileEntry[]; unreadable?: boolean }
 
 // A mock app and job keep only what is set; counts, last backup and health
@@ -24,6 +27,9 @@ export type MockSync = {
   // Folders on the mock's Mac that a restore may not use, as they exist.
   taken: string[]
   pull: MockPull
+  // Test restores; null: the daemon has no such routes yet.
+  tests?: MockTests | null
+  drafts?: DraftState[] | null
 }
 
 // A mock run has its log. live: it goes on writing until it is cancelled.

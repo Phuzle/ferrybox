@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/daemon"
+	"github.com/Phuzle/ferrybox/internal/history"
 	"github.com/Phuzle/ferrybox/internal/notify"
 )
 
@@ -107,6 +108,9 @@ type Sessions struct {
 	// AWSPath is the aws binary; empty means "aws" on $PATH.
 	AWSPath string
 	Notify  notify.Poster
+	// History, when set, gets a timeline line when a sign-in begins and
+	// ends; a token aws renewed by itself is no news.
+	History history.Recorder
 	// OnSignIn, if set, is called with the profiles of an SSO token that
 	// became valid (a new sign-in, or a refresh that moved its expiry).
 	OnSignIn func(profiles []string)
@@ -447,6 +451,7 @@ func (s *Sessions) checkToken(ctx context.Context, key string, g *tokenProfiles,
 		t = &tracked{}
 		s.tokens[key] = t
 	}
+	was := t.valid
 	came := st.SignedIn && (!t.valid || st.ExpiresAt.After(t.expires)) && !first
 	if first && !st.SignedIn && !st.ExpiresAt.IsZero() && now.Sub(st.ExpiresAt) > oldExpiry {
 		t.warned, t.expired, t.refreshed = st.ExpiresAt, st.ExpiresAt, st.ExpiresAt
@@ -454,6 +459,9 @@ func (s *Sessions) checkToken(ctx context.Context, key string, g *tokenProfiles,
 	t.valid, t.expires = st.SignedIn, st.ExpiresAt
 	s.mu.Unlock()
 	if came {
+		if s.History != nil && !was {
+			s.History.Record(signedInLine(key, st.ExpiresAt, signInLink(key, g)))
+		}
 		s.signedIn(ctx, key, profiles)
 		return
 	}
@@ -495,6 +503,9 @@ func (s *Sessions) checkToken(ctx context.Context, key string, g *tokenProfiles,
 	}
 	s.mu.Unlock()
 	if due {
+		if s.History != nil {
+			s.History.Record(endedLine(key, st.ExpiresAt, signInLink(key, g)))
+		}
 		// The "expiring" row is out of date now.
 		s.dismissKeys(ctx, ExpiringKey(key))
 		s.post(ctx, notify.Event{Kind: notify.AWSSessionExpired, Severity: notify.Error,

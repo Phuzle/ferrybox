@@ -3,12 +3,12 @@ import { FolderUpIcon, SendIcon, XIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { ActivityActions, ActivityStateBadge, useActivityList } from "@/components/activity"
+import { Section } from "@/components/page"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item"
-import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -38,18 +38,16 @@ import { cn } from "@/lib/utils"
 export function HostDrop({ host }: { host: string }) {
   const info = useQuery<DropInfo>(dropKeys.info(host))
   return (
-    <section className="flex flex-col gap-3" aria-label="Drop files">
-      <h2 className="text-lg font-semibold tracking-tight">Drop files</h2>
-      <Separator />
+    <Section plain title="Send files">
       {info.data ? (
         <DropForm host={host} info={info.data} />
       ) : info.error ? (
         <p className="text-sm text-muted-foreground">The drop folder could not be read: {errorMessage(info.error)}</p>
       ) : (
-        <Skeleton className="h-32 w-full" />
+        <Skeleton className="h-14 w-full" />
       )}
       <HostDrops host={host} />
-    </section>
+    </Section>
   )
 }
 
@@ -117,7 +115,7 @@ function DropForm({ host, info }: { host: string; info: DropInfo }) {
         onDragLeave={() => setOver(false)}
         onDrop={onDrop}
         className={cn(
-          "flex flex-col items-center gap-2 rounded-lg border border-dashed p-6 text-sm text-muted-foreground outline-none hover:bg-muted/50 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50",
+          "flex flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-lg border border-dashed p-4 text-sm text-muted-foreground outline-none hover:bg-muted/50 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50",
           over && "border-primary bg-muted"
         )}
       >
@@ -126,7 +124,7 @@ function DropForm({ host, info }: { host: string; info: DropInfo }) {
           Drag files here, or <span className="font-medium text-foreground underline underline-offset-4">choose files</span>
         </span>
         <span className="text-xs">
-          Up to {info.max_files} files, {sizeText(info.max_bytes)} together. Nothing on {host} is overwritten.
+          Up to {info.max_files}, {sizeText(info.max_bytes)} together. Nothing is overwritten.
         </span>
       </button>
       <input
@@ -177,8 +175,6 @@ function DropForm({ host, info }: { host: string; info: DropInfo }) {
             </TableBody>
           </Table>
           {badFiles && <FieldError>{badFiles}</FieldError>}
-        </>
-      )}
       <Field data-invalid={badFolder ? true : undefined}>
         <FieldLabel htmlFor="drop-folder">Folder on {host}</FieldLabel>
         <Input
@@ -207,6 +203,8 @@ function DropForm({ host, info }: { host: string; info: DropInfo }) {
           {files.length > 0 ? `Send ${plural(files.length, "file")} (${sizeText(totalSize(files))})` : "Send"}
         </Button>
       </div>
+        </>
+      )}
     </form>
   )
 }

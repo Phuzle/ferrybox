@@ -125,6 +125,13 @@ jobs:
           FERRYBOX_TEST_RUNTIME: ${{ matrix.run }}
         run: go test -race -count=1 ./clients/js ./internal/sync/pull
 
+      # Asks for a backup as the dashboard does, approves, runs and tests it.
+      - name: the dashboard's new features against a daemon
+        working-directory: .
+        env:
+          FERRYBOX_EXPECT_CLIENT: "1"
+        run: go test -count=1 -run '^TestDashboardFeatures$' ./cmd/ferrybox
+
   web:
     name: Dashboard
     runs-on: ubuntu-latest

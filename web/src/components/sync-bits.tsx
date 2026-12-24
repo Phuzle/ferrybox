@@ -1,8 +1,9 @@
 import * as React from "react"
-import { ArrowLeftIcon, CheckIcon, ChevronLeftIcon, ChevronRightIcon, CircleXIcon, CopyIcon, DownloadIcon, type LucideIcon } from "lucide-react"
+import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, CopyIcon, DownloadIcon } from "lucide-react"
 import { toast } from "sonner"
 
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { Nothing, PageHeader } from "@/components/page"
+import { State } from "@/components/state"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -13,16 +14,14 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Progress } from "@/components/ui/progress"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { errorMessage, runAction } from "@/lib/actions"
+import { runAction } from "@/lib/actions"
 import { ApiError, head } from "@/lib/api"
-import { timeAgo } from "@/lib/format"
+import { dateTime, timeAgo } from "@/lib/format"
 import { queryCache, type KeyMatch } from "@/lib/query"
 import { Link, rowLink } from "@/lib/router"
 import {
@@ -41,46 +40,34 @@ import {
   type SyncTask,
   type TaskState,
 } from "@/lib/sync"
+import type { Tone } from "@/lib/tone"
 import { visibleText } from "@/lib/untrusted"
 import { useQuery } from "@/lib/use-query"
 
 // ---- small parts
 
+export const syncTone = (h: SyncHealth): Tone => (h === "damaged" ? "bad" : h === "late" ? "warn" : h === "ok" ? "ok" : "idle")
+
 export function SyncHealthBadge({ health, damaged }: { health: SyncHealth; damaged?: number }) {
-  if (health === "damaged") return <Badge variant="destructive">{damaged ? `${damaged} damaged` : "Damaged"}</Badge>
-  if (health === "ok")
-    return (
-      <Badge variant="outline" className="text-status-up">
-        Healthy
-      </Badge>
-    )
-  if (health === "late")
-    return (
-      <Badge variant="outline" className="border-status-slow text-status-slow">
-        Late
-      </Badge>
-    )
-  return (
-    <Badge variant="outline" className="text-muted-foreground">
-      {health === "empty" ? "No backup yet" : health}
-    </Badge>
-  )
+  if (health === "damaged") return <State tone="bad">{damaged ? `${damaged} damaged` : "Damaged"}</State>
+  if (health === "ok") return <State tone="ok">Up to date</State>
+  if (health === "late") return <State tone="warn">Late</State>
+  return <State tone="idle">{health === "empty" ? "No backup yet" : health}</State>
 }
 
-const taskStates: Record<TaskState, { label: string; variant: "secondary" | "destructive" | "outline"; className?: string }> = {
-  running: { label: "Running", variant: "secondary" },
-  done: { label: "Done", variant: "outline", className: "text-status-up" },
-  failed: { label: "Failed", variant: "destructive" },
-  cancelled: { label: "Cancelled", variant: "outline", className: "text-muted-foreground" },
+const taskStates: Record<TaskState, { label: string; tone: Tone }> = {
+  running: { label: "Running", tone: "ok" },
+  done: { label: "Done", tone: "ok" },
+  failed: { label: "Failed", tone: "bad" },
+  cancelled: { label: "Cancelled", tone: "idle" },
 }
 
 export function TaskStateBadge({ state }: { state: TaskState }) {
-  const s = taskStates[state] ?? { label: state, variant: "outline" as const }
+  const s = taskStates[state] ?? { label: state, tone: "idle" }
   return (
-    <Badge variant={s.variant} className={s.className}>
-      {state === "running" && <Spinner className="size-3" />}
+    <State tone={s.tone} spin={state === "running"}>
       {s.label}
-    </Badge>
+    </State>
   )
 }
 
@@ -93,55 +80,22 @@ export function When({ at }: { at: string }) {
           {timeAgo(at)}
         </time>
       </TooltipTrigger>
-      <TooltipContent>{new Date(at).toLocaleString()}</TooltipContent>
+      <TooltipContent>{dateTime(at)}</TooltipContent>
     </Tooltip>
   )
 }
 
-export function PageTitle({ title, badges, summary, actions }: { title: React.ReactNode; badges?: React.ReactNode; summary: React.ReactNode; actions?: React.ReactNode }) {
+export function NotHere({ title, children, back, href }: { title: string; children: React.ReactNode; back: string; href: string }) {
   return (
-    <header className="flex flex-wrap items-start justify-between gap-4">
-      <div className="flex min-w-0 flex-col gap-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <h1 className="min-w-0 text-3xl font-semibold tracking-tight break-words">{title}</h1>
-          {badges}
-        </div>
-        <div className="text-muted-foreground">{summary}</div>
-      </div>
-      {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
-    </header>
-  )
-}
-
-export function LoadError({ title, error }: { title: string; error: unknown }) {
-  return (
-    <Alert variant="destructive">
-      <CircleXIcon />
-      <AlertTitle>{title}</AlertTitle>
-      <AlertDescription>{visibleText(errorMessage(error))}</AlertDescription>
-    </Alert>
-  )
-}
-
-export function NotHere({ icon: Icon, title, children, back, href }: { icon: LucideIcon; title: string; children: React.ReactNode; back: string; href: string }) {
-  return (
-    <Empty className="flex-1">
-      <EmptyHeader>
-        <EmptyMedia variant="icon">
-          <Icon />
-        </EmptyMedia>
-        <EmptyTitle>{title}</EmptyTitle>
-        <EmptyDescription>{children}</EmptyDescription>
-      </EmptyHeader>
-      <EmptyContent>
-        <Button variant="outline" asChild>
-          <Link href={href}>
-            <ArrowLeftIcon data-icon="inline-start" />
-            {back}
-          </Link>
-        </Button>
-      </EmptyContent>
-    </Empty>
+    <>
+      <PageHeader title={title} />
+      <Nothing>
+        {children}{" "}
+        <Link href={href} className="text-foreground underline underline-offset-4">
+          {back}
+        </Link>
+      </Nothing>
+    </>
   )
 }
 
@@ -367,51 +321,49 @@ export function TaskProgress({ task }: { task: SyncTask }) {
 
 export function TaskTable({ tasks }: { tasks: SyncTask[] }) {
   return (
-    <div className="rounded-lg border">
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>What</TableHead>
-            <TableHead>State</TableHead>
-            <TableHead>Progress</TableHead>
-            <TableHead className="hidden md:table-cell">Snapshot</TableHead>
-            <TableHead className="hidden sm:table-cell">Started</TableHead>
+    <Table aria-label="Restores and checks">
+      <TableHeader>
+        <TableRow>
+          <TableHead>State</TableHead>
+          <TableHead>What</TableHead>
+          <TableHead className="hidden sm:table-cell">Progress</TableHead>
+          <TableHead className="hidden md:table-cell">Snapshot</TableHead>
+          <TableHead className="hidden sm:table-cell">Started</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {tasks.map((t) => (
+          <TableRow key={t.id} {...rowLink(taskPath(t.id))}>
+            <TableCell>
+              <TaskStateBadge state={t.state} />
+            </TableCell>
+            <TableCell className="font-medium wrap-anywhere whitespace-normal">
+              <Link href={taskPath(t.id)} className="hover:underline">
+                {taskTitle(t)}
+              </Link>
+              {t.to && (
+                <span className="block max-w-72 truncate font-mono text-xs font-normal text-muted-foreground" title={visibleText(t.to)}>
+                  {visibleText(t.to)}
+                </span>
+              )}
+            </TableCell>
+            <TableCell className="hidden text-muted-foreground sm:table-cell">
+              {t.state === "running" ? (
+                <TaskProgress task={t} />
+              ) : t.problemCount > 0 ? (
+                `${t.problemCount} ${t.problemCount === 1 ? "problem" : "problems"}`
+              ) : (
+                formatBytes(t.doneBytes)
+              )}
+            </TableCell>
+            <TableCell className="hidden font-mono text-xs md:table-cell">{t.tag}</TableCell>
+            <TableCell className="hidden text-muted-foreground sm:table-cell">
+              <When at={t.started} />
+            </TableCell>
           </TableRow>
-        </TableHeader>
-        <TableBody>
-          {tasks.map((t) => (
-            <TableRow key={t.id} {...rowLink(taskPath(t.id))}>
-              <TableCell className="font-medium">
-                <Link href={taskPath(t.id)} className="hover:underline">
-                  {taskTitle(t)}
-                </Link>
-                {t.to && (
-                  <span className="block max-w-72 truncate font-mono text-xs font-normal text-muted-foreground" title={visibleText(t.to)}>
-                    {visibleText(t.to)}
-                  </span>
-                )}
-              </TableCell>
-              <TableCell>
-                <TaskStateBadge state={t.state} />
-              </TableCell>
-              <TableCell className="text-muted-foreground">
-                {t.state === "running" ? (
-                  <TaskProgress task={t} />
-                ) : t.problemCount > 0 ? (
-                  `${t.problemCount} ${t.problemCount === 1 ? "problem" : "problems"}`
-                ) : (
-                  formatBytes(t.doneBytes)
-                )}
-              </TableCell>
-              <TableCell className="hidden font-mono text-xs md:table-cell">{t.tag}</TableCell>
-              <TableCell className="hidden text-muted-foreground sm:table-cell">
-                <When at={t.started} />
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </div>
+        ))}
+      </TableBody>
+    </Table>
   )
 }
 

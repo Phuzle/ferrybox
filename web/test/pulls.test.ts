@@ -44,6 +44,7 @@ import {
   type PullJob,
   type Run,
   type Schedule,
+  withKind,
 } from "@/lib/pulls"
 import { QueryCache } from "@/lib/query"
 import { changeInvalidations } from "@/lib/query-events"
@@ -120,11 +121,45 @@ describe("commands to copy", () => {
       ],
     }
     const form = formOf("shop", job)
-    expect(form.lost).toBe(false)
     expect(pullCommands.setJob(form)).toBe("ferrybox sync jobs add shop/data -folder 'files=/srv/x y' -postgres main=shop -container db -password-env PGPASSWORD -max-size 200G")
     const two = { ...job, sources: [...job.sources, { kind: "mysql" as const, name: "old", database: "old" }] }
-    expect(formOf("shop", two).lost).toBe(true) // each with its own login
-    expect(formOf("shop", { ...job, sources: [{ ...job.sources[1], uriEnv: "URI" }] }).lost).toBe(true)
+    // Each with its own login.
+    expect(pullCommands.setJob(formOf("shop", two))).toBe(
+      "ferrybox sync jobs add shop/data -folder 'files=/srv/x y' -postgres main=shop -mysql old=old -for main -container db -password-env PGPASSWORD -max-size 200G"
+    )
+    // One login, and options that only one database takes.
+    const own: PullJob = {
+      ...job,
+      sources: [
+        { kind: "mysql", name: "old", database: "old", container: "db", tool: "mariadb-dump" },
+        { kind: "mongodb", name: "docs", container: "db", uriEnv: "URI", oplog: true },
+      ],
+    }
+    expect(formOf("shop", own).login.container).toBe("db")
+    expect(pullCommands.setJob(formOf("shop", own))).toBe(
+      "ferrybox sync jobs add shop/data -mysql old=old -mongodb docs -container db -for old -tool mariadb-dump -for docs -uri-env URI -oplog -max-size 200G"
+    )
+  })
+
+  test("another kind of source keeps nothing of the old one", () => {
+    const form = formOf("shop", {
+      job: "data",
+      created: "",
+      maxBytes: 200 * 1024 ** 3,
+      sources: [
+        { kind: "postgres", name: "main", database: "shop", host: "db1", user: "shop", passwordEnv: "PW" },
+        { kind: "mysql", name: "old", database: "old", host: "db2", user: "root", passwordEnv: "OLD_PW", tool: "mariadb-dump" },
+      ],
+    })
+    expect(form.sources[1].own?.host).toBe("db2")
+    const sources = withKind(form.sources, 1, "postgres")
+    expect(sources).toEqual([form.sources[0], { kind: "postgres", name: "postgres", what: "" }])
+    sources[1].what = "new"
+    expect(pullCommands.setJob({ ...form, sources })).toBe(
+      "ferrybox sync jobs add shop/data -postgres main=shop -postgres postgres=new -for main -host db1 -user shop -password-env PW -max-size 200G"
+    )
+    // Its name is free again, those of the others are not.
+    expect(withKind(withKind(form.sources, 0, "folder"), 1, "folder").map((x) => x.name)).toEqual(["files", "files-2"])
   })
 })
 
@@ -192,7 +227,7 @@ describe("states", () => {
   })
 
   test("why a run failed, and what comes next", () => {
-    expect(runProblem(run({ state: "failed", code: "unreachable" }))).toBe("The server could not be reached")
+    expect(runProblem(run({ state: "failed", code: "unreachable" }))).toBe("The host could not be reached")
     expect(runProblem(run({ state: "failed", code: "new_one" }))).toBe("The backup failed")
     expect(runProblem(run({ state: "cancelled", code: "x" }))).toBeUndefined()
     const now = Date.parse("2026-12-23T00:00:00Z")

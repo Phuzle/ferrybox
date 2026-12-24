@@ -4,12 +4,17 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"os/user"
+	"reflect"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/daemon"
+	"github.com/Phuzle/ferrybox/internal/history"
 )
 
 // Changed reports whether any file c read (or a folder an Include globs) was
@@ -37,6 +42,9 @@ type Watcher struct {
 	// OnChange, if set, is called (on the watcher's goroutine) after each
 	// successful reload.
 	OnChange func(*Config)
+	// History, when set, gets a timeline line for each host that was added,
+	// changed or removed, whoever edited the files.
+	History history.Recorder
 
 	mu      sync.Mutex
 	cfg     *Config
@@ -110,7 +118,7 @@ func (w *Watcher) load(log *slog.Logger) {
 		return
 	}
 	w.mu.Lock()
-	prevErr := w.lastErr
+	prevErr, prev := w.lastErr, w.cfg
 	if err != nil {
 		w.lastErr = err
 	} else {
@@ -131,9 +139,56 @@ func (w *Watcher) load(log *slog.Logger) {
 	for _, warn := range c.Warnings {
 		log.Warn("ssh config", "warning", warn)
 	}
+	if w.History != nil && prev != nil {
+		for _, e := range hostChanges(prev.Hosts(LocalUser()), hosts) {
+			w.History.Record(e)
+		}
+	}
 	if w.OnChange != nil {
 		w.OnChange(c)
 	}
+}
+
+// maxHostLines is how many hosts of one edit get a line of their own.
+const maxHostLines = 5
+
+// hostChanges is what an edit did to the hosts, for the timeline.
+func hostChanges(before, after []Host) []history.Event {
+	index := func(hosts []Host) map[string]Host {
+		m := map[string]Host{}
+		for _, h := range hosts {
+			if !h.Shadowed {
+				// Where it is written does not matter.
+				h.File, h.Line, h.Source = "", 0, ""
+				m[h.Name] = h
+			}
+		}
+		return m
+	}
+	was, is := index(before), index(after)
+	var out []history.Event
+	line := func(name, text, link string) {
+		out = append(out, history.Event{Kind: history.Change, Object: name, Result: history.Info, Text: text, Link: link})
+	}
+	for name, h := range is {
+		if old, ok := was[name]; !ok {
+			line(name, "Host added", "/ssh/hosts/"+url.PathEscape(name))
+		} else if !reflect.DeepEqual(old, h) {
+			line(name, "Host changed", "/ssh/hosts/"+url.PathEscape(name))
+		}
+	}
+	for name := range was {
+		if _, ok := is[name]; !ok {
+			line(name, "Host removed", "/ssh/hosts")
+		}
+	}
+	if len(out) > maxHostLines {
+		n := len(out)
+		out = nil
+		line("SSH config", fmt.Sprintf("%d hosts added, changed or removed", n), "/ssh/hosts")
+	}
+	slices.SortFunc(out, func(a, b history.Event) int { return strings.Compare(a.Object, b.Object) })
+	return out
 }
 
 // LocalUser is the login name ssh uses for %u and "Match localuser".

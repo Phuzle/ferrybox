@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/daemon"
+	"github.com/Phuzle/ferrybox/internal/history"
 	"github.com/Phuzle/ferrybox/internal/keys/store"
 )
 
@@ -41,6 +42,9 @@ type Watcher struct {
 	// Self is the ferrybox a credential_process line runs; nil means
 	// StableSelf.
 	Self func() (string, error)
+	// History, when set, gets a timeline line for each change ferrybox made
+	// to the files (the CLI too) and for each sign-in run here.
+	History history.Recorder
 
 	mu      sync.Mutex
 	cfg     *Config
@@ -55,6 +59,7 @@ type Watcher struct {
 
 	editMu sync.Mutex // one API edit at a time
 	loadMu sync.Mutex // one read of the files at a time, stored in order
+	told   string     // the newest change History has; loadMu guards it
 }
 
 // Name implements daemon.Service.
@@ -173,6 +178,7 @@ func (w *Watcher) loadRead(log *slog.Logger) (*Config, error) {
 	for _, warn := range c.Warnings() {
 		log.Warn("AWS config", "warning", warn)
 	}
+	w.tellHistory()
 	if w.OnChange != nil {
 		w.OnChange(c)
 	}

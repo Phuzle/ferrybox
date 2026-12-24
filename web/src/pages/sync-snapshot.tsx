@@ -1,58 +1,25 @@
 import * as React from "react"
-import {
-  ArchiveIcon,
-  ArchiveRestoreIcon,
-  FileIcon,
-  FileSymlinkIcon,
-  FolderIcon,
-  GitCompareIcon,
-  ShieldCheckIcon,
-  Trash2Icon,
-  TriangleAlertIcon,
-} from "lucide-react"
+import { ArchiveRestoreIcon, EllipsisIcon, FileIcon, FileSymlinkIcon, FlaskConicalIcon, FolderIcon, GitCompareIcon, ShieldCheckIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
 
-import { Field, Section } from "@/components/forward-sections"
-import { DownloadButton, LoadError, NotHere, PageTitle, Pager, TaskTable, tooMany, useConfirm, useTasks, When } from "@/components/sync-bits"
+import { Details, Failed, Field, Nothing, PageHeader, Reading, Section } from "@/components/page"
+import { State } from "@/components/state"
+import { DownloadButton, NotHere, Pager, TaskTable, tooMany, useConfirm, useTasks, When } from "@/components/sync-bits"
 import { RestoreDialog } from "@/components/sync-dialogs"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { UntrustedText } from "@/components/untrusted-text"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Skeleton } from "@/components/ui/skeleton"
-import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { errorMessage, runAction } from "@/lib/actions"
-import { plural } from "@/lib/format"
+import { dateTime, plural } from "@/lib/format"
 import { buildPath, withSearch } from "@/lib/paths"
 import { Link, navigate, rowLink, useSearchParam } from "@/lib/router"
-import {
-  appPath,
-  dateTime,
-  errorCode,
-  formatBytes,
-  jobPath,
-  modeText,
-  offsetParam,
-  pathCrumbs,
-  snapshotPath,
-  snapshotsPath,
-  syncApi,
-  syncData,
-  syncKeys,
-  taskOf,
-  tasksPath,
-  type DiffChange,
-  type FileEntry,
-  type FileList,
-  type RemoveSnapshotAsk,
-  type SnapshotDetail,
-  type SnapshotDiff,
-  type SnapshotList,
-  type SnapshotRef,
-} from "@/lib/sync"
+import { startTest } from "@/lib/start-test"
+import { appPath, errorCode, formatBytes, jobPath, modeText, offsetParam, pathCrumbs, snapshotPath, snapshotsPath, syncApi, syncData, syncKeys, taskOf, tasksPath, type DiffChange, type FileEntry, type FileList, type RemoveSnapshotAsk, type SnapshotDetail, type SnapshotDiff, type SnapshotList, type SnapshotRef } from "@/lib/sync"
+import type { Tone } from "@/lib/tone"
 import { visibleText } from "@/lib/untrusted"
 import { useQuery } from "@/lib/use-query"
 
@@ -65,7 +32,7 @@ export function SyncSnapshotPage({ tag }: { tag: string }) {
   const job = useSearchParam("job")
   if (!app || !job)
     return (
-      <NotHere icon={ArchiveIcon} title="Which backup job?" back="All backup jobs" href={snapshotsPath}>
+      <NotHere title="Which backup job?" back="All backup jobs" href={snapshotsPath}>
         The address names a snapshot but not its app and job.
       </NotHere>
     )
@@ -116,7 +83,7 @@ function SnapshotView({ r }: { r: SnapshotRef }) {
   const code = errorCode(q.error)
   if (code && ["snapshot_unknown", "job_unknown", "tenant_unknown", "name_invalid"].includes(code))
     return (
-      <NotHere icon={ArchiveIcon} title={`No snapshot ${r.tag}`} back={`Snapshots of ${r.app}/${r.job}`} href={list}>
+      <NotHere title={`No snapshot ${r.tag}`} back={`Snapshots of ${r.app}/${r.job}`} href={list}>
         {r.app}/{r.job} has no such snapshot. It may have been removed, or pruned by the job's retention.
       </NotHere>
     )
@@ -128,8 +95,17 @@ function SnapshotView({ r }: { r: SnapshotRef }) {
   )
   if (code === "snapshot_damaged")
     return (
-      <div className="flex max-w-5xl flex-col gap-6">
-        <PageTitle title={r.tag} badges={<Badge variant="destructive">Damaged</Badge>} summary={<SnapshotOf r={r} />} actions={removeButton} />
+      <>
+        <PageHeader title={r.tag} summary={
+            <span>
+              <State tone="bad" className="mr-3">
+                Damaged
+              </State>
+              <SnapshotOf r={r} />
+            </span>
+          }
+          actions={removeButton}
+        />
         <Alert variant="destructive">
           <TriangleAlertIcon />
           <AlertTitle>This snapshot cannot be read</AlertTitle>
@@ -138,17 +114,12 @@ function SnapshotView({ r }: { r: SnapshotRef }) {
           </AlertDescription>
         </Alert>
         {remove.dialog}
-      </div>
+      </>
     )
   if (!q.data)
     return q.error ? (
-      <LoadError title="Could not read the snapshot" error={q.error} />
-    ) : (
-      <div className="flex flex-col gap-4">
-        <Skeleton className="h-10 w-80" />
-        <Skeleton className="h-64 w-full" />
-      </div>
-    )
+      <Failed title="Could not read the snapshot" error={q.error} />
+    ) : <Reading what="it" />
 
   const s = q.data
   const labels = Object.entries(s.labels ?? {})
@@ -167,7 +138,7 @@ function SnapshotView({ r }: { r: SnapshotRef }) {
         }
       },
       {
-        success: (ok) => (ok ? { title: "Checking the snapshot", description: "Every blob is read back and compared with its digest." } : undefined),
+        success: (ok) => (ok ? { title: "Checking the snapshot", description: "All of it is read back and compared with its checksum." } : undefined),
         error: "Could not check the snapshot",
         invalidate: [syncKeys.tasks, "/v1/activity"],
       }
@@ -177,34 +148,55 @@ function SnapshotView({ r }: { r: SnapshotRef }) {
   }
 
   return (
-    <div className="flex max-w-5xl flex-col gap-8">
-      <PageTitle
+    <>
+      <PageHeader
         title={dateTime(s.committed)}
-        badges={
-          <>
-            {s.newest && <Badge variant="secondary">newest</Badge>}
-            {s.damaged && <Badge variant="destructive">Damaged</Badge>}
-          </>
+        summary={
+          <span>
+            {s.damaged && (
+              <State tone="bad" className="mr-3">
+                Damaged
+              </State>
+            )}
+            <SnapshotOf r={r} />
+            {s.newest && ", the newest"}
+          </span>
         }
-        summary={<SnapshotOf r={r} />}
         actions={
           <>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon" aria-label="More">
+                  <EllipsisIcon />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-auto min-w-44">
+                <DropdownMenuItem disabled={checking || verifying} onSelect={() => void verify()}>
+                  <ShieldCheckIcon />
+                  {verifying ? "Checking" : "Check"}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void startTest(r.app, r.job, r.tag)}>
+                  <FlaskConicalIcon />
+                  Test restore
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem variant="destructive" disabled={remove.busy} onSelect={() => remove.open()}>
+                  <Trash2Icon />
+                  Remove
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <DownloadButton snapshot={r} name={`${r.app}-${r.job}-${r.tag}.tar`}>
+              Download
+            </DownloadButton>
             <Button onClick={() => setRestoring({ path: "" })}>
               <ArchiveRestoreIcon data-icon="inline-start" />
               Restore
             </Button>
-            <DownloadButton snapshot={r} name={`${r.app}-${r.job}-${r.tag}.tar`}>
-              Download .tar
-            </DownloadButton>
-            <Button variant="outline" onClick={() => void verify()} disabled={checking || verifying}>
-              {checking || verifying ? <Spinner data-icon="inline-start" /> : <ShieldCheckIcon data-icon="inline-start" />}
-              {verifying ? "Checking" : "Check"}
-            </Button>
-            {removeButton}
           </>
         }
       />
-      {q.error && <LoadError title="This may be out of date" error={q.error} />}
+      {q.error && <Failed title="This may be out of date" error={q.error} />}
       {s.damaged && (
         <Alert variant="destructive">
           <TriangleAlertIcon />
@@ -248,51 +240,53 @@ function SnapshotView({ r }: { r: SnapshotRef }) {
         {view === "files" ? <Files r={r} onRestore={(path) => setRestoring({ path })} /> : <Changes r={r} previous={s.previous} />}
       </Section>
 
-      <Section title="About">
-        <Field label="Snapshot">
-          <span className="font-mono text-xs break-all">{s.tag}</span>
-        </Field>
-        <Field label="Contents">
-          {plural(s.files, "file")}, {plural(s.dirs, "folder")}, {plural(s.symlinks, "symlink")} · {formatBytes(s.bytes)}
-        </Field>
-        <Field label="Sources">
-          <span className="flex flex-wrap gap-x-3 gap-y-1">
-            {s.sources.map((x, i) => (
-              <span key={i}>
-                <UntrustedText text={x.name} /> <span className="text-muted-foreground">({visibleText(x.kind)})</span>
-              </span>
-            ))}
-          </span>
-        </Field>
-        <Field label="Sent by">
-          <UntrustedText text={`${s.client.name} ${s.client.version}`} />
-        </Field>
-        {labels.length > 0 && (
-          <Field label="Labels">
-            <span className="flex flex-col gap-1">
-              {labels.map(([k, v]) => (
-                <span key={k} className="break-words">
-                  <UntrustedText text={k} className="text-muted-foreground" />: <UntrustedText text={v} />
+      <Details>
+        <Section title="Snapshot">
+          <Field label="Name">
+            <span className="font-mono text-xs break-all">{s.tag}</span>
+          </Field>
+          <Field label="Contents">
+            {plural(s.files, "file")}, {plural(s.dirs, "folder")}, {plural(s.symlinks, "symlink")} · {formatBytes(s.bytes)}
+          </Field>
+          <Field label="Sources">
+            <span className="flex flex-wrap gap-x-3 gap-y-1">
+              {s.sources.map((x, i) => (
+                <span key={i}>
+                  <UntrustedText text={x.name} /> <span className="text-muted-foreground">({visibleText(x.kind)})</span>
                 </span>
               ))}
             </span>
           </Field>
-        )}
-        <Field label="Manifest">
-          <span className="font-mono text-xs break-all">{s.manifest}</span>
-        </Field>
-      </Section>
+          <Field label="Sent by">
+            <UntrustedText text={`${s.client.name} ${s.client.version}`} />
+          </Field>
+          {labels.length > 0 && (
+            <Field label="Labels">
+              <span className="flex flex-col gap-1">
+                {labels.map(([k, v]) => (
+                  <span key={k} className="break-words">
+                    <UntrustedText text={k} className="text-muted-foreground" />: <UntrustedText text={v} />
+                  </span>
+                ))}
+              </span>
+            </Field>
+          )}
+          <Field label="Manifest">
+            <span className="font-mono text-xs break-all">{s.manifest}</span>
+          </Field>
+        </Section>
+      </Details>
 
       {restoring && <RestoreDialog snapshot={r} committed={s.committed} path={restoring.path} onClose={() => setRestoring(undefined)} />}
       {remove.dialog}
-    </div>
+    </>
   )
 }
 
 function SnapshotOf({ r }: { r: SnapshotRef }) {
   return (
     <>
-      Snapshot of{" "}
+      From{" "}
       <Link href={appPath(r.app)} className="underline underline-offset-4">
         {r.app}
       </Link>
@@ -337,34 +331,32 @@ function Files({ r, onRestore }: { r: SnapshotRef; onRestore: (path: string) => 
         ))}
       </nav>
       {q.error && (
-        <LoadError title="Could not open the folder" error={q.error} />
+        <Failed title="Could not open the folder" error={q.error} />
       )}
       {!q.data ? (
-        q.error ? null : <Skeleton className="h-48" />
+        q.error ? null : <Reading what="the list" />
       ) : q.data.entries.length === 0 ? (
-        <p className="text-sm text-muted-foreground">This folder is empty.</p>
+        <Nothing>This folder is empty</Nothing>
       ) : (
         <>
-          <div className="rounded-lg border">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Name</TableHead>
-                  <TableHead className="text-right">Size</TableHead>
-                  <TableHead className="hidden pl-6 md:table-cell">Modified</TableHead>
-                  <TableHead className="hidden lg:table-cell">Mode</TableHead>
-                  <TableHead>
-                    <span className="sr-only">Actions</span>
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {q.data.entries.map((e) => (
-                  <Entry key={e.path} e={e} r={r} href={e.type === "dir" ? at(e.path) : undefined} onRestore={() => onRestore(e.path)} />
-                ))}
-              </TableBody>
-            </Table>
-          </div>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Name</TableHead>
+                <TableHead className="text-right">Size</TableHead>
+                <TableHead className="hidden pl-6 md:table-cell">Modified</TableHead>
+                <TableHead className="hidden lg:table-cell">Mode</TableHead>
+                <TableHead>
+                  <span className="sr-only">Actions</span>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {q.data.entries.map((e) => (
+                <Entry key={e.path} e={e} r={r} href={e.type === "dir" ? at(e.path) : undefined} onRestore={() => onRestore(e.path)} />
+              ))}
+            </TableBody>
+          </Table>
           <Pager
             offset={offset}
             shown={q.data.entries.length}
@@ -430,10 +422,10 @@ function Entry({ e, r, href, onRestore }: { e: FileEntry; r: SnapshotRef; href?:
   )
 }
 
-const ops: Record<DiffChange["op"], { label: string; className?: string; variant: "outline" | "destructive" }> = {
-  "+": { label: "Added", variant: "outline", className: "text-status-up" },
-  "-": { label: "Removed", variant: "destructive" },
-  "~": { label: "Changed", variant: "outline", className: "text-status-slow" },
+const ops: Record<DiffChange["op"], { label: string; tone: Tone }> = {
+  "+": { label: "Added", tone: "ok" },
+  "-": { label: "Removed", tone: "bad" },
+  "~": { label: "Changed", tone: "warn" },
 }
 
 // Changes is what differs from another snapshot of the job to this one: by
@@ -477,7 +469,7 @@ function Changes({ r, previous }: { r: SnapshotRef; previous?: string }) {
       ) : (
         <>
           {q.error && (
-            <LoadError
+            <Failed
               title={
                 errorCode(q.error) === "snapshot_unknown"
                   ? "That snapshot is gone"
@@ -489,44 +481,40 @@ function Changes({ r, previous }: { r: SnapshotRef; previous?: string }) {
             />
           )}
           {!q.data ? (
-            q.error ? null : <Skeleton className="h-48" />
+            q.error ? null : <Reading what="the list" />
           ) : q.data.total === 0 ? (
-            <p className="text-sm text-muted-foreground">Nothing changed between them.</p>
+            <Nothing>Nothing changed between them</Nothing>
           ) : (
             <>
-              <div className="rounded-lg border">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Change</TableHead>
-                      <TableHead>Path</TableHead>
-                      <TableHead className="hidden sm:table-cell">Detail</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {q.data.changes.map((c) => {
-                      const op = ops[c.op] ?? { label: c.op, variant: "outline" as const }
-                      // Its folder, in the snapshot that has it.
-                      const folder = c.type === "dir" ? c.path : c.path.split("/").slice(0, -1).join("/")
-                      return (
-                        <TableRow key={c.op + c.path}>
-                          <TableCell className="align-top">
-                            <Badge variant={op.variant} className={op.className}>
-                              {op.label}
-                            </Badge>
-                          </TableCell>
-                          <TableCell className="min-w-48 break-all whitespace-normal">
-                            <Link href={snapshotPath(c.op === "-" ? { ...r, tag: q.data!.from } : r, { path: folder })} className="hover:underline">
-                              <UntrustedText text={c.path} />
-                            </Link>
-                          </TableCell>
-                          <TableCell className="hidden text-muted-foreground sm:table-cell">{c.detail ? <UntrustedText text={c.detail} /> : ""}</TableCell>
-                        </TableRow>
-                      )
-                    })}
-                  </TableBody>
-                </Table>
-              </div>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Change</TableHead>
+                    <TableHead>Path</TableHead>
+                    <TableHead className="hidden sm:table-cell">Detail</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {q.data.changes.map((c) => {
+                    const op = ops[c.op] ?? { label: c.op, tone: "idle" as const }
+                    // Its folder, in the snapshot that has it.
+                    const folder = c.type === "dir" ? c.path : c.path.split("/").slice(0, -1).join("/")
+                    return (
+                      <TableRow key={c.op + c.path}>
+                        <TableCell className="align-top">
+                          <State tone={op.tone}>{op.label}</State>
+                        </TableCell>
+                        <TableCell className="min-w-48 break-all whitespace-normal">
+                          <Link href={snapshotPath(c.op === "-" ? { ...r, tag: q.data!.from } : r, { path: folder })} className="hover:underline">
+                            <UntrustedText text={c.path} />
+                          </Link>
+                        </TableCell>
+                        <TableCell className="hidden text-muted-foreground sm:table-cell">{c.detail ? <UntrustedText text={c.detail} /> : ""}</TableCell>
+                      </TableRow>
+                    )
+                  })}
+                </TableBody>
+              </Table>
               <Pager
                 offset={offset}
                 shown={q.data.changes.length}

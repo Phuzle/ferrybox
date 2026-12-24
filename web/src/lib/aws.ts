@@ -129,9 +129,9 @@ export function lastSignInError(s: Pick<AWSSSOSession, "login" | "token">): stri
 
 export const signInWords: Record<SignInState, string> = {
   "signed-in": "Signed in",
-  expiring: "Signs out soon",
-  expired: "Expired",
-  "signed-out": "Not signed in",
+  expiring: "Ends soon",
+  expired: "Ended",
+  "signed-out": "Signed out",
 }
 
 // profilesOf are the profiles that use SSO session name.
@@ -185,3 +185,12 @@ export function profileCommands(cache: QueryCache) {
 
 registerCommandProvider("aws-sso", ssoCommands)
 registerCommandProvider("aws-profiles", profileCommands)
+
+// profileWords is what aws last answered for a profile. A check that failed
+// is not always a refusal: aws may not have been reached.
+export function profileWords(p: Pick<AWSProfile, "healthy" | "needs_sign_in" | "checked_at" | "error" | "kind">): string {
+  if (p.healthy) return "Signed in"
+  if (p.needs_sign_in) return "Sign in"
+  if (!p.checked_at && !p.error) return "Not checked"
+  return p.kind === "other" ? "No credentials" : "Check failed"
+}

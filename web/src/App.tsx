@@ -62,10 +62,14 @@ import { queryCache } from "@/lib/query"
 import { changeInvalidations, invalidationsFor } from "@/lib/query-events"
 import { navigate, usePath, useSearch } from "@/lib/router"
 import { statusUpdate, v, type UpdateInfo } from "@/lib/update"
-import { pullKeys, type Schedule } from "@/lib/pulls"
+import { pullKeys, type PullApp, type Schedule } from "@/lib/pulls"
 import { syncKeys, type SyncApps } from "@/lib/sync"
 import { useQuery } from "@/lib/use-query"
-import { HomePage, visible } from "@/pages/home"
+import { cn } from "@/lib/utils"
+import { HomePage } from "@/pages/home"
+import { visible } from "@/lib/overview"
+import type { Forward } from "@/lib/aws-databases"
+import { forwardsKeys } from "@/lib/forwards"
 import { HostPage } from "@/pages/host"
 import { HostsPage } from "@/pages/hosts"
 import { SSHForwardPage } from "@/pages/ssh-forward"
@@ -85,6 +89,11 @@ import { AWSSSOPage } from "@/pages/aws-sso"
 import { AWSHistoryPage } from "@/pages/aws-history"
 import { AWSSSOSessionPage } from "@/pages/aws-sso-session"
 import { AWSProfilePage } from "@/pages/aws-profile"
+import { SyncStoragePage } from "@/pages/sync-storage"
+import { SyncTestPage, SyncTestsPage } from "@/pages/sync-tests"
+import { SyncNewPage } from "@/pages/sync-new"
+import { TimelinePage } from "@/pages/timeline"
+import { SyncRestorePage } from "@/pages/sync-restore"
 import { SyncAppPage } from "@/pages/sync-app"
 import { SyncAppsPage } from "@/pages/sync-apps"
 import { SyncConnectionPage, SyncConnectionsPage } from "@/pages/sync-connections"
@@ -235,14 +244,6 @@ function Dashboard({
   setBellOpen: (open: boolean) => void
   onSignOut: () => void
 }) {
-  // The header stays at the top; it gets a border once the page scrolls under it.
-  const [scrolled, setScrolled] = React.useState(false)
-  React.useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 0)
-    onScroll()
-    window.addEventListener("scroll", onScroll, { passive: true })
-    return () => window.removeEventListener("scroll", onScroll)
-  }, [])
   const here = usePath()
   const search = useSearch()
   // A redirect (/settings to its first tab) shows its target at once and
@@ -269,6 +270,8 @@ function Dashboard({
   // For Home, what needs you, and the command box's apps.
   const backups = useQuery<SyncApps>(syncKeys.apps, { pollMs: 60_000 })
   const schedules = useQuery<{ schedules: Schedule[] }>(pullKeys.schedules, { pollMs: 60_000 })
+  const pulls = useQuery<{ apps: PullApp[] }>(pullKeys.pulls, { pollMs: 60_000 })
+  const forwards = useQuery<{ forwards: Forward[] }>(forwardsKeys.list, { pollMs: 15_000 })
   // A sign-in's countdown moves on between polls.
   const [now, setNow] = React.useState(() => Date.now())
   React.useEffect(() => {
@@ -276,8 +279,8 @@ function Dashboard({
     return () => window.clearInterval(id)
   }, [])
   const needs = React.useMemo(
-    () => needsFrom({ hosts: hosts.data, aws: aws.data, prompts: prompts.data?.prompts, apps: backups.data?.tenants, schedules: schedules.data?.schedules, now }),
-    [hosts.data, aws.data, prompts.data, backups.data, schedules.data, now]
+    () => needsFrom({ hosts: hosts.data, aws: aws.data, prompts: prompts.data?.prompts, apps: backups.data?.tenants, schedules: schedules.data?.schedules, pulls: pulls.data?.apps, forwards: forwards.data?.forwards, now }),
+    [hosts.data, aws.data, prompts.data, backups.data, schedules.data, pulls.data, forwards.data, now]
   )
   // A host went down or came back, a sign-in runs out, ssh asks for a
   // password: show it now, not at the next poll. The event's kind says
@@ -324,16 +327,10 @@ function Dashboard({
         onSignOut={onSignOut}
       />
       <SidebarInset className="min-w-0">
-        <header
-          data-scrolled={scrolled}
-          className="sticky top-0 z-20 flex h-16 shrink-0 items-center gap-2 border-b border-transparent bg-background/80 pr-4 backdrop-blur-md transition-[border-color] data-[scrolled=true]:border-border md:rounded-t-xl"
-        >
-          <div className="flex min-w-0 flex-1 items-center gap-2 px-4">
-            <SidebarTrigger className="-ml-1" />
-            <Separator
-              orientation="vertical"
-              className="mr-2 data-vertical:h-4 data-vertical:self-center"
-            />
+        <header className="top-bar sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b bg-background/90 px-3 backdrop-blur-md lg:px-4">
+          <SidebarTrigger />
+          <Separator orientation="vertical" className="mr-2 data-vertical:h-4 data-vertical:self-center" />
+          <div className="min-w-0 flex-1">
             <Breadcrumbs crumbs={crumbs} />
           </div>
           <div className="flex items-center gap-1">
@@ -345,7 +342,14 @@ function Dashboard({
             <NotificationBell open={bellOpen} onOpenChange={setBellOpen} />
           </div>
         </header>
-        <div className="flex flex-1 flex-col gap-4 p-4 pt-0 md:px-8">
+        {/* The Overview fills the width; every other page is a column with free
+            space (convention 10). */}
+        <div
+          className={cn(
+            "flex w-full flex-1 flex-col",
+            page?.path === "/" && !route?.detail ? "gap-4 p-4 lg:p-5" : "mx-auto max-w-[72rem] gap-6 px-4 py-6 lg:px-10 lg:py-9"
+          )}
+        >
           {route?.detail?.pattern === "/aws/databases/:id" ? (
             <AWSDatabasePage key={route.params.id} id={route.params.id} />
           ) : route?.detail?.pattern === "/aws/clusters/:name" ? (
@@ -360,6 +364,8 @@ function Dashboard({
             <AWSProfilePage key={route.params.profile} profile={route.params.profile} />
           ) : route?.detail?.pattern === "/keys/:id" ? (
             <KeyPage key={route.params.id} id={route.params.id} hosts={hosts} prompts={prompts} />
+          ) : route?.detail?.pattern === "/sync/apps/:app/restore" ? (
+            <SyncRestorePage key={route.params.app} app={route.params.app} />
           ) : route?.detail?.pattern === "/sync/apps/:app" ? (
             <SyncAppPage key={route.params.app} app={route.params.app} />
           ) : route?.detail?.pattern === "/sync/connections/:name" ? (
@@ -370,6 +376,8 @@ function Dashboard({
             <SyncSnapshotPage tag={route.params.tag} />
           ) : route?.detail?.pattern === "/sync/tasks/:id" ? (
             <SyncTaskPage key={route.params.id} id={route.params.id} />
+          ) : route?.detail?.pattern === "/sync/tests/:id" ? (
+            <SyncTestPage key={route.params.id} id={route.params.id} />
           ) : !page || route?.detail ? (
             <Empty className="flex-1">
               <EmptyHeader>
@@ -386,8 +394,10 @@ function Dashboard({
               prompts={prompts}
               backups={backups}
               schedules={schedules}
+              pulls={pulls}
+              forwards={forwards}
               needs={needs}
-              onOpenNotifications={() => setBellOpen(true)}
+              now={now}
             />
           ) : page.path === "/ssh/hosts" ? (
             <HostsPage />
@@ -417,6 +427,14 @@ function Dashboard({
             <SyncSnapshotsPage />
           ) : page.path === "/sync/tasks" ? (
             <SyncTasksPage />
+          ) : page.path === "/sync/new" ? (
+            <SyncNewPage />
+          ) : page.path === "/sync/tests" ? (
+            <SyncTestsPage />
+          ) : page.path === "/sync/storage" ? (
+            <SyncStoragePage />
+          ) : page.path === "/timeline" ? (
+            <TimelinePage />
           ) : page.path === "/sync/integrity" ? (
             <SyncIntegrityPage />
           ) : page.path === "/activity" ? (

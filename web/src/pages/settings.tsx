@@ -1,28 +1,9 @@
 import * as React from "react"
-import { CircleXIcon, RotateCcwIcon } from "lucide-react"
+import { RotateCcwIcon } from "lucide-react"
 
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Badge } from "@/components/ui/badge"
+import { Failed, PageHeader, Reading, Section } from "@/components/page"
 import { Button } from "@/components/ui/button"
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
-import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemDescription,
-  ItemGroup,
-  ItemSeparator,
-  ItemTitle,
-} from "@/components/ui/item"
 import { NavTabs, type NavTab } from "@/components/nav-tabs"
-import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import {
@@ -33,10 +14,10 @@ import {
   type Status,
 } from "@/lib/api"
 import { runAction } from "@/lib/actions"
-import { sentence } from "@/lib/format"
 import { isActivePath, settingsTabs } from "@/lib/nav"
 import { queryCache } from "@/lib/query"
 import { useQuery, type Query } from "@/lib/use-query"
+import { CopyButton } from "@/pages/aws-databases"
 import { UpdatesSettings } from "@/pages/settings-updates"
 
 // What each kind is, in the order the daemon lists them.
@@ -75,11 +56,11 @@ const kindText: Record<
   },
   "key.installed": {
     title: "Key installed",
-    description: "A key was added to a server's authorized_keys.",
+    description: "A key was added to a host's authorized_keys.",
   },
   "key.install_failed": {
     title: "Key install failed",
-    description: "Adding a key to a server did not work.",
+    description: "Adding a key to a host did not work.",
   },
   "sync.backup.failed": {
     title: "Backup failed",
@@ -92,6 +73,10 @@ const kindText: Record<
   "sync.backup.recovered": {
     title: "Backup works again",
     description: "A failing or late job has a new backup.",
+  },
+  "sync.test.failed": {
+    title: "Test restore failed",
+    description: "A test restore found that a backup does not work, or that something in it looks odd.",
   },
   "ferrybox.update": {
     title: "ferrybox updated",
@@ -128,7 +113,7 @@ export function defaultModes(prefs: NotifyPref[]): Partial<Record<NotificationKi
 
 // The segmented control: the chosen segment filled, the others muted.
 const segment =
-  "px-2.5 text-muted-foreground data-[state=on]:border-primary data-[state=on]:bg-primary data-[state=on]:text-primary-foreground data-[state=on]:hover:bg-primary/90"
+  "px-2.5 text-muted-foreground data-[state=on]:bg-secondary data-[state=on]:text-foreground"
 
 function NotificationsCard() {
   const q = useQuery<{ prefs: NotifyPref[] }>(prefsKey)
@@ -161,40 +146,28 @@ function NotificationsCard() {
     prefs && save(defaultModes(prefs), "Notifications are back to their defaults", "Could not reset the notifications")
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Notifications</CardTitle>
-        <CardDescription>
-          In-app keeps it in the bell; Alert also shows a desktop notification; Off drops it. Repeats are held back,
-          except a waiting prompt.
-        </CardDescription>
-        {custom.length > 1 && (
-          <CardAction>
-            <Button variant="outline" size="sm" onClick={resetAll}>
-              <RotateCcwIcon data-icon="inline-start" />
-              Reset all to defaults
-            </Button>
-          </CardAction>
-        )}
-      </CardHeader>
-      <CardContent className="flex flex-col gap-4">
+    <Section
+      title="Notifications"
+      note="In-app keeps it in the bell. Alert also shows it on the desktop."
+      plain
+      actions={
+        custom.length > 1 && (
+          <Button variant="outline" size="sm" onClick={resetAll}>
+            <RotateCcwIcon data-icon="inline-start" />
+            Reset all
+          </Button>
+        )
+      }
+    >
         {error && (
-          <Alert variant="destructive">
-            <CircleXIcon />
-            <AlertTitle>{prefs ? "Settings may be out of date" : "Could not read the settings"}</AlertTitle>
-            <AlertDescription>{sentence(error)}</AlertDescription>
-          </Alert>
+          <Failed title={prefs ? "Settings may be out of date" : "Could not read the settings"} error={q.error} onRetry={() => void q.refresh()} />
         )}
         {!prefs ? (
           !error && (
-            <div className="flex flex-col gap-2">
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
-            </div>
+            <Reading what="the settings" />
           )
         ) : (
-          <div className="rounded-lg border">
+          <div className="min-w-0">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -213,9 +186,7 @@ function NotificationsCard() {
                           <span className="font-medium">{text.title}</span>
                           {isCustom && (
                             <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-                              <Badge variant="secondary" className="h-4 px-1.5 text-[0.65rem]" title={`Default: ${modeText[p.default]}`}>
-                                Custom
-                              </Badge>
+                              <span title={`Default: ${modeText[p.default]}`}>Changed</span>
                               <Button
                                 variant="link"
                                 size="xs"
@@ -255,44 +226,23 @@ function NotificationsCard() {
             </Table>
           </div>
         )}
-      </CardContent>
-    </Card>
-  )
-}
-
-function Command({ children }: { children: React.ReactNode }) {
-  return (
-    <code className="rounded-md bg-muted px-2 py-1 font-mono text-xs">
-      {children}
-    </code>
+    </Section>
   )
 }
 
 // CLIRow is a setting changed from the command line in v0.1.
-function CLIRow({
-  title,
-  description,
-  value,
-  command,
-}: {
-  title: string
-  description: React.ReactNode
-  value?: React.ReactNode
-  command: string
-}) {
+function CLIRow({ title, description, command }: { title: React.ReactNode; description: React.ReactNode; command: string }) {
   return (
-    <Item size="sm" className="flex-wrap px-0">
-      <ItemContent className="min-w-56">
-        <ItemTitle>
-          {title}
-          {value}
-        </ItemTitle>
-        <ItemDescription>{description}</ItemDescription>
-      </ItemContent>
-      <ItemActions>
-        <Command>{command}</Command>
-      </ItemActions>
-    </Item>
+    <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b py-3">
+      <div className="min-w-0 flex-1 basis-64">
+        <div className="font-medium">{title}</div>
+        <div className="text-muted-foreground">{description}</div>
+      </div>
+      <span className="flex min-w-0 items-center gap-1">
+        <code className="font-mono text-xs wrap-anywhere">{command}</code>
+        <CopyButton text={command} label={`Copy ${command}`} what="the command" />
+      </span>
+    </div>
   )
 }
 
@@ -301,46 +251,17 @@ function CLIRow({
 function GeneralSettings({ status }: { status: Query<Status> }) {
   const st = status.data
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Connections and the dashboard</CardTitle>
-        <CardDescription>
-          In this first release these are set from the command line.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <ItemGroup>
-          <CLIRow
-            title="Terminal app"
-            value={
-              st ? (
-                <Badge variant="secondary">
-                  {terminalText[st.terminal] ?? st.terminal}
-                </Badge>
-              ) : (
-                <Skeleton className="h-5 w-16" />
-              )
-            }
-            description={
-              'Where ferrybox ssh -open starts sessions. Set "terminal" in the workspace\'s config.json, then restart the daemon.'
-            }
-            command="ferrybox ssh -open <host>"
-          />
-          <ItemSeparator />
-          <CLIRow
-            title="Keep-alive"
-            description="Keeps idle sessions open on ferrybox's hosts (ServerAliveInterval 60). With no arguments it shows which have it."
-            command="ferrybox hosts keepalive on"
-          />
-          <ItemSeparator />
-          <CLIRow
-            title="Dashboard password"
-            description="Changes this dashboard's password and signs every browser out, this one too."
-            command="ferrybox password"
-          />
-        </ItemGroup>
-      </CardContent>
-    </Card>
+    <Section title="Set from the command line" plain>
+      <div>
+        <CLIRow
+          title={`Terminal app${st ? `: ${terminalText[st.terminal] ?? st.terminal}` : ""}`}
+          description={'Where sessions open. Set "terminal" in the workspace\'s config.json, then restart the daemon.'}
+          command="ferrybox ssh -open <host>"
+        />
+        <CLIRow title="Keep-alive" description="Keeps idle sessions open on ferrybox's hosts." command="ferrybox hosts keepalive on" />
+        <CLIRow title="Dashboard password" description="Changes it and signs every browser out, this one too." command="ferrybox password" />
+      </div>
+    </Section>
   )
 }
 
@@ -351,16 +272,9 @@ const tabs: NavTab[] = settingsTabs.map((t) => ({ label: t.title, href: t.path, 
 export function SettingsPage({ status, path }: { status: Query<Status>; path: string }) {
   const tab = settingsTabs.find((t) => isActivePath(t.path, path))?.path
   return (
-    <div className="flex max-w-4xl min-w-0 flex-col gap-6">
-      <header className="flex flex-col gap-4">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-3xl font-semibold tracking-tight">Settings</h1>
-          <p className="text-muted-foreground">
-            How ferrybox tells you things, how it opens your sessions, and its updates.
-          </p>
-        </div>
-        <NavTabs tabs={tabs} path={path} label="Settings" />
-      </header>
+    <>
+      <PageHeader title="Settings" />
+      <NavTabs tabs={tabs} path={path} label="Settings" />
       {tab === "/settings/notifications" ? (
         <NotificationsCard />
       ) : tab === "/settings/updates" ? (
@@ -368,6 +282,6 @@ export function SettingsPage({ status, path }: { status: Query<Status>; path: st
       ) : (
         <GeneralSettings status={status} />
       )}
-    </div>
+    </>
   )
 }

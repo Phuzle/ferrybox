@@ -95,6 +95,9 @@ func Open(ctx context.Context, src Source, ref Ref, trusted []ed25519.PublicKey)
 	return &Snapshot{Ref: Ref{ref.Tenant, ref.Job, r.Tag}, Receipt: r, Manifest: m, src: src}, nil
 }
 
+// ErrDamaged: a blob is not what the manifest says.
+var ErrDamaged = errors.New("damaged")
+
 // blob fetches one blob and checks its size and id (section 2.3).
 func (s *Snapshot) blob(ctx context.Context, b protocol.BlobRef) ([]byte, error) {
 	data, err := s.src.Blob(ctx, s.Ref.Tenant, b.Digest)
@@ -102,7 +105,7 @@ func (s *Snapshot) blob(ctx context.Context, b protocol.BlobRef) ([]byte, error)
 		return nil, err
 	}
 	if int64(len(data)) != b.Size || protocol.Digest(data) != b.Digest {
-		return nil, fmt.Errorf("blob %s is damaged: it does not hash to its id or has the wrong size", b.Digest)
+		return nil, fmt.Errorf("blob %s is %w: it does not hash to its id or has the wrong size", b.Digest, ErrDamaged)
 	}
 	return data, nil
 }
@@ -112,6 +115,8 @@ type Problem struct {
 	Path   string `json:"path,omitempty"`
 	Blob   string `json:"blob,omitempty"`
 	Reason string `json:"reason"`
+	// Err is what Reason puts in words.
+	Err error `json:"-"`
 	// Skipped counts the entries under Path that were skipped with it.
 	Skipped int `json:"skipped,omitempty"`
 }
@@ -164,7 +169,7 @@ func (s *Snapshot) Verify(ctx context.Context) (*Result, error) {
 			}
 			res.Blobs++
 			if _, err := s.blob(ctx, b); err != nil {
-				res.Problems = append(res.Problems, Problem{Path: e.Path, Blob: b.Digest, Reason: err.Error()})
+				res.Problems = append(res.Problems, Problem{Path: e.Path, Blob: b.Digest, Reason: err.Error(), Err: err})
 			}
 		}
 	}

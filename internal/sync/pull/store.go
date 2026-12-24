@@ -182,8 +182,15 @@ type LogLine struct {
 }
 
 type pullStore struct {
-	db  *sql.DB
+	db  querier
 	now func() time.Time
+}
+
+// querier is the database, or a transaction in it.
+type querier interface {
+	ExecContext(ctx context.Context, q string, args ...any) (sql.Result, error)
+	QueryContext(ctx context.Context, q string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, q string, args ...any) *sql.Row
 }
 
 func (s *pullStore) stamp() string { return s.now().UTC().Format("2006-01-02T15:04:05.000Z") }
@@ -206,13 +213,8 @@ func (s *pullStore) Connections(ctx context.Context) ([]Connection, error) {
 }
 
 func (s *pullStore) AddConnection(ctx context.Context, name, host string) error {
-	if !protocol.ValidName(name) {
-		return invalid("%q is not a valid connection name: 1 to 63 of a-z, 0-9 and -, starting with a letter or digit", name)
-	}
-	if host != "" {
-		if err := sshm.ValidHost(host); err != nil {
-			return invalid("%w", err)
-		}
+	if err := checkConnection(name, host); err != nil {
+		return err
 	}
 	res, err := s.db.ExecContext(ctx, `INSERT INTO sync_connections (name, host, created_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING`, name, host, s.stamp())
 	if err != nil {
@@ -344,28 +346,41 @@ func checkApp(a App) error {
 	return nil
 }
 
+// HasJob says whether tenant's job is one ferrybox pulls.
+func (s *pullStore) HasJob(ctx context.Context, tenant, job string) (ok bool, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sync_pull_jobs WHERE tenant = ? AND job = ?)`, tenant, job).Scan(&ok)
+	return ok, err
+}
+
 // RemoveApp and RemoveJob take the schedules too: there is nothing left to
-// run.
+// run. A job without any backup, which exists for its retention only, goes
+// as well.
 func (s *pullStore) RemoveApp(ctx context.Context, tenant string) error {
-	return s.removeWith(ctx, "pulled app "+tenant,
+	return s.removeWith(ctx, "pulled app "+tenant, []string{
 		`DELETE FROM sync_schedules WHERE tenant = ?1 AND job IN (SELECT job FROM sync_pull_jobs WHERE tenant = ?1)`,
-		`DELETE FROM sync_pull_apps WHERE tenant = ?1`, tenant)
+		`DELETE FROM sync_jobs AS j WHERE tenant = ?1 AND name IN (SELECT job FROM sync_pull_jobs WHERE tenant = ?1)` + noSnapshot,
+	}, `DELETE FROM sync_pull_apps WHERE tenant = ?1`, tenant)
 }
 
 func (s *pullStore) RemoveJob(ctx context.Context, tenant, job string) error {
-	return s.removeWith(ctx, "pull job "+tenant+"/"+job,
+	return s.removeWith(ctx, "pull job "+tenant+"/"+job, []string{
 		`DELETE FROM sync_schedules WHERE tenant = ?1 AND job = ?2 AND EXISTS (SELECT 1 FROM sync_pull_jobs WHERE tenant = ?1 AND job = ?2)`,
-		`DELETE FROM sync_pull_jobs WHERE tenant = ?1 AND job = ?2`, tenant, job)
+		`DELETE FROM sync_jobs AS j WHERE tenant = ?1 AND name = ?2 AND EXISTS (SELECT 1 FROM sync_pull_jobs WHERE tenant = ?1 AND job = ?2)` + noSnapshot,
+	}, `DELETE FROM sync_pull_jobs WHERE tenant = ?1 AND job = ?2`, tenant, job)
 }
 
-func (s *pullStore) removeWith(ctx context.Context, what, first, q string, args ...any) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+const noSnapshot = ` AND NOT EXISTS (SELECT 1 FROM sync_snapshots n WHERE n.tenant = j.tenant AND n.job = j.name)`
+
+func (s *pullStore) removeWith(ctx context.Context, what string, first []string, q string, args ...any) error {
+	tx, err := s.db.(*sql.DB).BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, first, args...); err != nil {
-		return err
+	for _, q := range first {
+		if _, err := tx.ExecContext(ctx, q, args...); err != nil {
+			return err
+		}
 	}
 	res, err := tx.ExecContext(ctx, q, args...)
 	if err != nil {
@@ -440,7 +455,8 @@ func checkJob(app App, srcs []Source) error {
 	return nil
 }
 
-func (s *pullStore) SetJob(ctx context.Context, tenant string, j Job) error {
+// checkFields checks what of j does not depend on its app.
+func (j *Job) checkFields() error {
 	if !protocol.ValidName(j.Job) {
 		return invalid("%q is not a valid job name: 1 to 63 of a-z, 0-9 and -, starting with a letter or digit", j.Job)
 	}
@@ -452,6 +468,13 @@ func (s *pullStore) SetJob(ctx context.Context, tenant string, j Job) error {
 	}
 	if j.MaxBytes < 1<<20 {
 		return invalid("the size limit is at least 1 MiB")
+	}
+	return nil
+}
+
+func (s *pullStore) SetJob(ctx context.Context, tenant string, j Job) error {
+	if err := j.checkFields(); err != nil {
+		return err
 	}
 	app, err := s.App(ctx, tenant)
 	if err != nil {

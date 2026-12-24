@@ -18,6 +18,7 @@ import (
 	"github.com/Phuzle/ferrybox/internal/notify/notifier"
 	"github.com/Phuzle/ferrybox/internal/ns"
 	"github.com/Phuzle/ferrybox/internal/setup"
+	"github.com/Phuzle/ferrybox/internal/sync/drill/sqlitecheck"
 )
 
 // Set at release time with -ldflags "-X main.version=... -X main.commit=... -X main.date=...".
@@ -51,6 +52,7 @@ var commands = []command{
 	{"forwards", "save port forwards that run in the background", runForwards},
 	{"tenants", "add and list the apps that push backups, and their tokens", runTenants},
 	{"sync", "pull backups from servers over ssh: connections, apps, jobs and runs", runSync},
+	{"approve", "set up a backup that was filled in in the dashboard", runApprove},
 	{"snapshots", "list, show, compare and verify backups, and set how long they are kept", runSnapshots},
 	{"restore", "restore a backup into a folder or a tar stream", runRestore},
 	{"ssh", "connect to a host: like ssh, plus containers, login commands and terminal apps", runSSH},
@@ -61,6 +63,7 @@ var commands = []command{
 	{"drop", "copy files to a host's drop folder", runDrop},
 	{"prompts", "answer the password and host key questions held by the daemon", runPrompts},
 	{"activity", "list and manage what the daemon is doing in the background", runActivity},
+	{"timeline", "show what happened: backups, tunnels, hosts, sign-ins, keys and changes", runTimeline},
 	{"password", "set the dashboard password", runPassword},
 	{"upgrade", "check for a newer ferrybox and upgrade a Homebrew install", runUpgrade},
 	{"version", "print the version", runVersion},
@@ -88,6 +91,10 @@ func main() {
 		// The copy of ferrybox in the macOS notifier app: the daemon posts
 		// through it, and macOS starts it, without arguments, for a click.
 		os.Exit(notifier.Main(os.Args[1:], os.Stdin, os.Stderr))
+	}
+	if len(os.Args) == 2 && os.Args[1] == sqlitecheck.Command {
+		// The daemon started ferrybox to open one database of a backup.
+		os.Exit(sqlitecheck.Main(os.Stdin, os.Stdout))
 	}
 	prog = progName(os.Args[0])
 	if err := ns.Check(); err != nil {

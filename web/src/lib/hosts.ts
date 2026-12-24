@@ -54,7 +54,7 @@ export const hostsApi = {
 
 export const loginLabel: Record<LoginResult, string> = {
   ok: "Logged in",
-  auth_failed: "The server refused every key",
+  auth_failed: "The host refused every key",
   host_key: "The host key is unknown or changed",
   unreachable: "No connection",
   error: "ssh failed",

@@ -1,20 +1,9 @@
 import * as React from "react"
-import {
-  AlertTriangleIcon,
-  CableIcon,
-  CopyIcon,
-  EllipsisIcon,
-  ExternalLinkIcon,
-  HistoryIcon,
-  PlusIcon,
-  ScrollTextIcon,
-  SearchIcon,
-  ShieldAlertIcon,
-  Trash2Icon,
-} from "lucide-react"
+import { AlertTriangleIcon, CopyIcon, DatabaseIcon, EllipsisIcon, HistoryIcon, PlusIcon, ScrollTextIcon, SearchIcon, ServerIcon, ShieldAlertIcon, ShipWheelIcon, Trash2Icon } from "lucide-react"
 import { toast } from "sonner"
 
-import { HealthDot } from "@/components/health-dot"
+import { Failed, Nothing, PageHeader, Reading, Section, ShowRest } from "@/components/page"
+import { State, Why } from "@/components/state"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
   AlertDialog,
@@ -26,7 +15,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -45,14 +33,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import {
-  Empty,
-  EmptyContent,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from "@/components/ui/empty"
-import {
   Field,
   FieldDescription,
   FieldError,
@@ -70,8 +50,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { Separator } from "@/components/ui/separator"
-import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import {
@@ -98,43 +76,15 @@ import {
   type RemoveForwardConfirm,
 } from "@/lib/aws-databases"
 import { sentence, timeAgo } from "@/lib/format"
-import {
-  dashboardRefusal,
-  draftCommand,
-  draftComplete,
-  draftProblems,
-  draftWarning,
-  emptyDraft,
-  forwardHost,
-  forwardInWords,
-  forwardLocal,
-  forwardPath,
-  allTunnels,
-  forwardsApi,
-  forwardsPath,
-  forwardsKeys,
-  forwardSpec,
-  forwardTitle,
-  isKubectl,
-  isSSHForward,
-  isSSM,
-  kindLabel,
-  sshForwards,
-  switchOnRefusal,
-  type ForwardDraft,
-  type ForwardKind,
-} from "@/lib/forwards"
+import { type ForwardDraft, type ForwardKind, allTunnels, dashboardRefusal, draftCommand, draftComplete, draftProblems, draftWarning, emptyDraft, forwardHost, forwardInWords, forwardLocal, forwardPath, forwardSpec, forwardTitle, forwardsApi, forwardsKeys, isKubectl, isSSHForward, isSSM, leadsTo, listensAt, sshForwards, switchOnRefusal } from "@/lib/forwards"
 import { hostPath, hostsKeys } from "@/lib/hosts"
 import { forwardHref, tunnelHref } from "@/lib/links"
+import { tunnelTone } from "@/lib/overview"
 import { Link, navigate, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
+import { byTone, folded } from "@/lib/tone"
 import { tunnelWatch } from "@/lib/tunnel-watch"
 import { useQuery } from "@/lib/use-query"
-import {
-  CopyButton,
-  forwardHealth,
-  forwardLabel,
-  shortReason,
-} from "@/pages/aws-databases"
+import { CopyButton, forwardLabel, shortReason } from "@/pages/aws-databases"
 
 // ---- shared with a forward's page and the host page
 
@@ -163,14 +113,7 @@ export function stateLabel(f: Forward): string {
 
 // ForwardStateBadge is a forward's state in plain sight (as TunnelBadge).
 export function ForwardStateBadge({ f }: { f: Forward }) {
-  const health = forwardHealth[f.state] ?? "unknown"
-  return (
-    <Badge variant={health === "down" ? "destructive" : "outline"} className="gap-1.5">
-      <HealthDot state={health} />
-      {stateLabel(f)}
-      {f.retries > 0 && (f.state === "retrying" || f.state === "port-in-use") ? ` (${f.retries})` : ""}
-    </Badge>
-  )
+  return <State tone={tunnelTone(f)}>{stateLabel(f)}</State>
 }
 
 // forwardReason is why a forward is not up, for a short visible line (its
@@ -179,7 +122,7 @@ export function forwardReason(f: Forward): string | undefined {
   if (f.state === "connected" || f.state === "off" || !f.enabled) return undefined
   const tool = toolInstall(f)
   if (tool && f.needsTool) return `${tool.tool} is not installed: ${tool.command}`
-  if (f.state === "waiting-for-you") return "ssh asked a question: answer it on Home, or with fbx prompts"
+  if (f.state === "waiting-for-you") return "ssh asks a question: answer it on Keys"
   if (f.lastError) return sentence(shortReason(f.lastError))
   return f.warning ? sentence(f.warning) : undefined
 }
@@ -220,8 +163,8 @@ export function useForwardControls(f: Forward, onRemoved?: () => void) {
   const title = forwardTitle(f)
   // A kubectl port-forward says so, and its toasts name its local port as
   // the cluster page's do.
-  const noun = isKubectl(f) ? "port-forward" : isSSM(f) ? "tunnel" : "forward"
-  const Noun = isKubectl(f) ? "Port-forward" : isSSM(f) ? "Tunnel" : "Forward"
+  const noun = "tunnel"
+  const Noun = "Tunnel"
   const askRemove = async () => {
     setBusy(true)
     const r = await runAction(() => awsDB.removeForward(f.id), {
@@ -280,7 +223,7 @@ function RemoveForwardDialog({
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>
-            Remove {isKubectl(f) ? "port-forward" : "forward"} {forwardTitle(f)}?
+            Remove the tunnel {forwardTitle(f)}?
           </AlertDialogTitle>
           <AlertDialogDescription>
             ferrybox stops it and forgets it: {forwardInWords(confirm?.forward ?? f)} ends, with its history and log.
@@ -323,12 +266,12 @@ export function ForwardSwitch({ f, busy, flip }: { f: Forward; busy: boolean; fl
             checked={f.enabled}
             disabled={busy || !!refusal}
             onCheckedChange={flip}
-            aria-label={`Forward ${forwardTitle(f)} ${f.enabled ? "on" : "off"}`}
+            aria-label={`Tunnel ${forwardTitle(f)} ${f.enabled ? "on" : "off"}`}
           />
         </span>
       </TooltipTrigger>
       <TooltipContent className="max-w-72">
-        {refusal ?? (f.enabled ? "Switch the forward off" : "Switch the forward on")}
+        {refusal ?? (f.enabled ? "Switch it off" : "Switch it on")}
       </TooltipContent>
     </Tooltip>
   )
@@ -383,230 +326,156 @@ export function SSHForwardsPage() {
             v.toLowerCase().includes(q)
           )
       )
+      .sort((a, b) => byTone(tunnelTone(a), tunnelTone(b)))
   }, [all, query, kind])
   const count = (k: KindFilter) => all.filter((f) => kindOf(f) === k).length
   const openNew = () => setDialog((d) => ({ open: true, host: undefined, n: d.n + 1 }))
 
-  return (
-    <div className="flex flex-col gap-6">
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-3xl font-semibold tracking-tight">Tunnels</h1>
-          <p className="text-muted-foreground">
-            Every tunnel ferrybox keeps up, reconnecting when it drops: ssh forwards, tunnels to AWS databases through SSM, and kubectl
-            port-forwards. Open a database tunnel from its{" "}
-            <Link href="/aws/databases" className="underline underline-offset-4">
-              database
-            </Link>
-            , a port-forward from its{" "}
-            <Link href="/aws/clusters" className="underline underline-offset-4">
-              cluster
-            </Link>
-            .
-          </p>
-        </div>
-        <Button onClick={openNew}>
-          <PlusIcon data-icon="inline-start" />
-          New forward
-        </Button>
-      </header>
+  // Many tunnels: the open ones fold, unless something is looked for.
+  const [more, setMore] = React.useState(false)
+  const filtered = !!query.trim() || kind !== "all"
+  const { shown, rest } = folded(rows, (f) => tunnelTone(f) === "ok", more || filtered)
 
-      {forwards.data && forwards.error && (
-        <Alert variant="destructive">
-          <AlertTriangleIcon />
-          <AlertTitle>The list may be out of date</AlertTitle>
-          <AlertDescription>{sentence(errorMessage(forwards.error))}</AlertDescription>
-        </Alert>
+  return (
+    <>
+      <PageHeader
+        title="Tunnels"
+        actions={
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button>
+                <PlusIcon data-icon="inline-start" />
+                New tunnel
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-auto min-w-52">
+              <DropdownMenuItem onSelect={openNew}>
+                <ServerIcon />
+                Through a host
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => navigate("/aws/databases")}>
+                <DatabaseIcon />
+                To an AWS database
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => navigate("/aws/clusters")}>
+                <ShipWheelIcon />
+                To a cluster&apos;s service
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        }
+      />
+
+      {forwards.data && forwards.error && <Failed title="The list may be out of date" error={forwards.error} onRetry={() => void forwards.refresh()} />}
+
+      {(all.length > 8 || filtered) && (
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative max-w-sm min-w-48 flex-1">
+            <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search" className="pl-8" aria-label="Search tunnels" />
+          </div>
+          <ToggleGroup type="single" variant="outline" size="sm" value={kind} onValueChange={(v) => v && setKind(v as KindFilter)} aria-label="Which kind">
+            <ToggleGroupItem value="all">All {all.length}</ToggleGroupItem>
+            {kinds.map(([k, name]) => count(k) > 0 && <ToggleGroupItem key={k} value={k}>{name} {count(k)}</ToggleGroupItem>)}
+          </ToggleGroup>
+        </div>
       )}
 
       {!forwards.data ? (
         forwards.error ? (
-          <Alert variant="destructive">
-            <AlertTriangleIcon />
-            <AlertTitle>Could not read the tunnels</AlertTitle>
-            <AlertDescription>
-              {sentence(errorMessage(forwards.error))} fbx forwards ls lists them in a terminal.
-            </AlertDescription>
-          </Alert>
+          <Failed title="Could not read the tunnels" error={forwards.error} onRetry={() => void forwards.refresh()} />
         ) : (
-          <Skeleton className="h-48 w-full" />
+          <Reading what="tunnels" />
         )
       ) : all.length === 0 ? (
-        <Empty className="border border-dashed">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <CableIcon />
-            </EmptyMedia>
-            <EmptyTitle>No tunnels yet</EmptyTitle>
-            <EmptyDescription>
-              A tunnel makes a port on this Mac reach one on a server, an AWS database or a Kubernetes service, and ferrybox
-              keeps it up. Add an ssh forward here (or fbx forwards add web -L 8080:localhost:80), a database tunnel from
-              its database&apos;s page, a port-forward from its cluster&apos;s.
-            </EmptyDescription>
-          </EmptyHeader>
-          <EmptyContent>
-            <Button onClick={openNew}>
-              <PlusIcon data-icon="inline-start" />
-              New forward
-            </Button>
-          </EmptyContent>
-        </Empty>
+        <Nothing>No tunnels yet. One makes a port on this Mac lead to a host, an AWS database or a cluster&apos;s service.</Nothing>
+      ) : rows.length === 0 ? (
+        <Nothing>No tunnel matches</Nothing>
       ) : (
-        <div className="flex flex-col gap-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative min-w-48 flex-1">
-              <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search host, port, address or state"
-                className="pl-8"
-                aria-label="Search tunnels"
-              />
-            </div>
-            <ToggleGroup
-              type="single"
-              variant="outline"
-              size="sm"
-              value={kind}
-              onValueChange={(v) => v && setKind(v as KindFilter)}
-              aria-label="Which kind"
-            >
-              <ToggleGroupItem value="all">All {all.length}</ToggleGroupItem>
-              <ToggleGroupItem value="L">Local {count("L")}</ToggleGroupItem>
-              <ToggleGroupItem value="R">Remote {count("R")}</ToggleGroupItem>
-              <ToggleGroupItem value="D">SOCKS {count("D")}</ToggleGroupItem>
-              {count("ssm") > 0 && <ToggleGroupItem value="ssm">Database {count("ssm")}</ToggleGroupItem>}
-              {count("kubectl") > 0 && <ToggleGroupItem value="kubectl">kubectl {count("kubectl")}</ToggleGroupItem>}
-              {count("other") > 0 && <ToggleGroupItem value="other">Other {count("other")}</ToggleGroupItem>}
-            </ToggleGroup>
-          </div>
-          {rows.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No tunnel matches.</p>
-          ) : (
-            <div className="rounded-lg border">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Tunnel</TableHead>
-                    <TableHead className="hidden xl:table-cell">Host</TableHead>
-                    <TableHead className="hidden sm:table-cell">Kind</TableHead>
-                    <TableHead>State</TableHead>
-                    <TableHead className="hidden xl:table-cell">Since</TableHead>
-                    <TableHead className="hidden 2xl:table-cell">Retries</TableHead>
-                    <TableHead className="hidden 2xl:table-cell">Last error</TableHead>
-                    <TableHead className="text-right">
-                      <span className="sr-only">On, and actions</span>
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {rows.map((f) => (
-                    <ForwardRow key={f.id} f={f} />
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          )}
-        </div>
+        <Table aria-label="Tunnels">
+          <TableHeader>
+            <TableRow>
+              <TableHead>State</TableHead>
+              <TableHead>Leads to</TableHead>
+              <TableHead className="hidden sm:table-cell">Port</TableHead>
+              <TableHead className="hidden lg:table-cell">Through</TableHead>
+              <TableHead className="hidden text-right md:table-cell">Since</TableHead>
+              <TableHead className="w-0">
+                <span className="sr-only">On, and actions</span>
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {shown.map((f) => (
+              <ForwardRow key={f.id} f={f} />
+            ))}
+          </TableBody>
+        </Table>
       )}
+      <ShowRest rest={rest} what="open tunnels" onShow={() => setMore(true)} />
 
-      <NewForwardDialog
-        key={dialog.n}
-        open={dialog.open}
-        host={dialog.host}
-        onOpenChange={(open) => setDialog((d) => ({ ...d, open }))}
-      />
-    </div>
+      <NewForwardDialog key={dialog.n} open={dialog.open} host={dialog.host} onOpenChange={(open) => setDialog((d) => ({ ...d, open }))} />
+    </>
   )
 }
+
+const kinds: [KindFilter, string][] = [["L", "Local"], ["R", "Remote"], ["D", "SOCKS"], ["ssm", "Database"], ["kubectl", "Cluster"], ["other", "Other"]]
 
 function ForwardRow({ f }: { f: Forward }) {
   const { busy, flip, askRemove, dialog } = useForwardControls(f)
   // An SSM tunnel's page is its database's (with its log and history).
   const href = forwardHref(f)
-  const reason = forwardReason(f)
   const local = forwardLocal(f)
+  const to = leadsTo(f)
   return (
     <TableRow {...rowLink(href)}>
-      <TableCell className="max-w-[50vw] min-w-44 whitespace-normal lg:max-w-xs">
-        <Link href={href} className="font-medium underline-offset-4 hover:underline">
-          {forwardInWords(f)}
-        </Link>
-        <span className="block truncate font-mono text-xs text-muted-foreground" title={forwardSpec(f)}>
-          {forwardSpec(f)}
-          <span className="xl:hidden"> · {forwardHost(f)}</span>
-        </span>
+      <TableCell className="align-top">
+        <ForwardStateBadge f={f} />
       </TableCell>
-      <TableCell className="hidden xl:table-cell">
+      <TableCell className="align-top whitespace-normal" title={forwardInWords(f)}>
+        <Link href={href} className="font-medium break-words underline-offset-4 hover:underline">
+          {to.name}
+          {to.port !== undefined && <span className="font-normal text-muted-foreground">:{to.port}</span>}
+        </Link>
+        <span className="block text-xs text-muted-foreground sm:hidden">{listensAt(f)}</span>
+        <Why text={forwardReason(f)} />
+      </TableCell>
+      <TableCell className="hidden align-top sm:table-cell">{listensAt(f)}</TableCell>
+      <TableCell className="hidden align-top text-muted-foreground lg:table-cell">
         <HostCell f={f} />
       </TableCell>
-      <TableCell className="hidden sm:table-cell">
-        <Badge variant={isSSHForward(f) ? "outline" : "secondary"}>{kindLabel(f)}</Badge>
-      </TableCell>
-      <TableCell className="whitespace-normal">
-        <span className="flex flex-col items-start gap-1">
-          <ForwardStateBadge f={f} />
-          {reason && (
-            <span className={`block max-w-56 truncate text-xs 2xl:hidden ${f.lastError ? "text-destructive" : "text-muted-foreground"}`} title={reason}>
-              {reason}
-            </span>
-          )}
-        </span>
-      </TableCell>
-      <TableCell className="hidden whitespace-nowrap text-muted-foreground xl:table-cell">
-        {f.since ? timeAgo(f.since) : "-"}
-      </TableCell>
-      <TableCell className="hidden text-muted-foreground tabular-nums 2xl:table-cell">{f.retries || "-"}</TableCell>
-      <TableCell className="hidden max-w-64 2xl:table-cell">
-        {f.lastError ? (
-          <span
-            className={`block truncate text-xs ${f.state === "connected" || !f.enabled ? "text-muted-foreground" : "text-destructive"}`}
-            title={f.lastError}
-          >
-            {sentence(shortReason(f.lastError))}
-          </span>
-        ) : (
-          <span className="text-muted-foreground">-</span>
-        )}
-      </TableCell>
-      <TableCell>
-        <div className="flex items-center justify-end gap-1">
+      <TableCell className="hidden text-right align-top text-muted-foreground md:table-cell">{f.state === "connected" && f.since ? timeAgo(f.since) : ""}</TableCell>
+      <TableCell className="py-1.5 align-top">
+        <div className="flex items-center justify-end gap-2">
           <ForwardSwitch f={f} busy={busy} flip={flip} />
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon-sm" aria-label={`More for forward ${forwardTitle(f)}`}>
+              <Button variant="ghost" size="icon-sm" aria-label={`More for the tunnel to ${to.name}`}>
                 <EllipsisIcon />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-auto max-w-64 min-w-48">
               <DropdownMenuGroup>
-                <DropdownMenuItem onSelect={() => navigate(href)}>
-                  <ExternalLinkIcon />
-                  Open
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => navigate(`${href}#log`)}>
-                  <ScrollTextIcon />
-                  Log
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => navigate(`${href}#history`)}>
-                  <HistoryIcon />
-                  Connection history
-                </DropdownMenuItem>
                 {local && (
                   <DropdownMenuItem onSelect={() => void copyText(local, "the local address")}>
                     <CopyIcon />
                     Copy {local}
                   </DropdownMenuItem>
                 )}
-              </DropdownMenuGroup>
-              <DropdownMenuSeparator />
-              <DropdownMenuGroup>
-                <DropdownMenuItem variant="destructive" disabled={busy} onSelect={() => void askRemove()}>
-                  <Trash2Icon />
-                  Remove
+                <DropdownMenuItem onSelect={() => navigate(`${href}#history`)}>
+                  <HistoryIcon />
+                  History
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => navigate(`${href}#log`)}>
+                  <ScrollTextIcon />
+                  Log
                 </DropdownMenuItem>
               </DropdownMenuGroup>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem variant="destructive" disabled={busy} onSelect={() => void askRemove()}>
+                <Trash2Icon />
+                Remove
+              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -619,9 +488,9 @@ function ForwardRow({ f }: { f: Forward }) {
 // ---- the New forward dialog
 
 const kindHelp: Record<ForwardKind, string> = {
-  L: "A port on this Mac that reaches an address as the server sees it (ssh -L).",
-  R: "A port on the server that reaches an address as this Mac sees it (ssh -R).",
-  D: "A SOCKS proxy on this Mac whose connections go out from the server (ssh -D).",
+  L: "A port on this Mac that reaches an address as the host sees it (ssh -L).",
+  R: "A port on the host that reaches an address as this Mac sees it (ssh -R).",
+  D: "A SOCKS proxy on this Mac whose connections go out from the host (ssh -D).",
 }
 
 // NewForwardDialog writes a forward (host, kind, ports and addresses),
@@ -672,8 +541,8 @@ export function NewForwardDialog({
       })
     : undefined
   const command = draftCommand(d)
-  const here = d.kind === "R" ? (d.host || "the server") : "this Mac"
-  const there = d.kind === "R" ? "this Mac" : d.host || "the server"
+  const here = d.kind === "R" ? (d.host || "the host") : "this Mac"
+  const there = d.kind === "R" ? "this Mac" : d.host || "the host"
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -797,7 +666,7 @@ export function NewForwardDialog({
               {!problems.bindAddr && !problems.bindPort && (
                 <FieldDescription>
                   {d.kind === "R"
-                    ? "Empty is the server's loopback; 0 lets the server pick the port."
+                    ? "Empty is the host's loopback; 0 lets the host pick the port."
                     : "Empty is localhost: only this Mac can connect."}
                   {clash && ` Forward ${forwardTitle(clash)} already uses ${port}.`}
                 </FieldDescription>
@@ -905,43 +774,24 @@ export function HostForwards({ host }: { host: string }) {
   const [dialog, setDialog] = React.useState({ open: false, n: 0 })
   const mine = sshForwards(forwards.data?.forwards).filter((f) => isSSHForward(f) && f.host === host)
   return (
-    <section className="flex flex-col gap-3" aria-label="Forwards">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-lg font-semibold tracking-tight">Forwards</h2>
-        <div className="flex items-center gap-2">
-          {mine.length > 0 && (
-            <Button size="sm" variant="ghost" asChild>
-              <Link href={forwardsPath}>All forwards</Link>
-            </Button>
-          )}
-          <Button size="sm" variant="outline" onClick={() => setDialog((d) => ({ open: true, n: d.n + 1 }))}>
-            <PlusIcon data-icon="inline-start" />
-            New forward
-          </Button>
-        </div>
-      </div>
-      <Separator />
+    <Section
+      plain
+      title="Tunnels"
+      actions={
+        <Button size="sm" variant="ghost" className="-mr-2 text-muted-foreground" onClick={() => setDialog((d) => ({ open: true, n: d.n + 1 }))}>
+          <PlusIcon data-icon="inline-start" />
+          New
+        </Button>
+      }
+    >
       {forwards.error && !forwards.data ? (
-        <p className="text-sm text-muted-foreground">Forwards could not be read: {errorMessage(forwards.error)}</p>
+        <Failed title="Could not read the tunnels" error={forwards.error} onRetry={() => void forwards.refresh()} />
       ) : !forwards.data ? (
-        <Skeleton className="h-16 w-full" />
+        <Reading what="tunnels" rows={2} />
       ) : mine.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          No forwards through {host}. New forward adds one, or from a terminal:{" "}
-          <code className="font-mono text-xs">fbx forwards add {host} -L 8080:localhost:80</code>.
-        </p>
+        <Nothing>None yet</Nothing>
       ) : (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Forward</TableHead>
-              <TableHead>State</TableHead>
-              <TableHead className="hidden sm:table-cell">Since</TableHead>
-              <TableHead className="text-right">
-                <span className="sr-only">On</span>
-              </TableHead>
-            </TableRow>
-          </TableHeader>
+        <Table aria-label="Tunnels">
           <TableBody>
             {mine.map((f) => (
               <HostForwardRow key={f.id} f={f} />
@@ -955,31 +805,29 @@ export function HostForwards({ host }: { host: string }) {
         host={host}
         onOpenChange={(open) => setDialog((d) => ({ ...d, open }))}
       />
-    </section>
+    </Section>
   )
 }
 
 function HostForwardRow({ f }: { f: Forward }) {
   const { busy, flip } = useForwardControls(f)
   const href = forwardPath(f.id)
-  const reason = forwardReason(f)
+  const to = leadsTo(f)
   return (
     <TableRow {...rowLink(href)}>
-      <TableCell className="whitespace-normal">
-        <Link href={href} className="underline-offset-4 hover:underline">
-          {forwardInWords(f)}
+      <TableCell title={forwardInWords(f)}>
+        <Link href={href} className="font-medium underline-offset-4 hover:underline">
+          {listensAt(f)}
         </Link>
-        <span className="block font-mono text-xs text-muted-foreground">{forwardSpec(f)}</span>
+        <Why text={forwardReason(f)} />
       </TableCell>
-      <TableCell className="whitespace-normal">
+      <TableCell className="hidden text-muted-foreground sm:table-cell">
+        {to.name}
+        {to.port !== undefined && `:${to.port}`}
+      </TableCell>
+      <TableCell>
         <ForwardStateBadge f={f} />
-        {reason && (
-          <span className={`block max-w-64 truncate text-xs ${f.lastError ? "text-destructive" : "text-muted-foreground"}`} title={reason}>
-            {reason}
-          </span>
-        )}
       </TableCell>
-      <TableCell className="hidden text-muted-foreground sm:table-cell">{f.since ? timeAgo(f.since) : ""}</TableCell>
       <TableCell className="text-right">
         <ForwardSwitch f={f} busy={busy} flip={flip} />
       </TableCell>

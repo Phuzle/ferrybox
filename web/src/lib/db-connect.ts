@@ -133,6 +133,10 @@ export type SignIn =
   | { kind: "password"; text: string; why: "no-iam-tokens" | "iam-off" }
   | { kind: "iam"; text: string; command: string }
 
+// tokenWarning: the token can be made, but the database will not take it.
+export const tokenWarning = (d: Pick<AWSDatabase, "iam_auth" | "iam_token">): string | undefined =>
+  d.iam_token && !d.iam_auth ? "IAM sign-in is off for this database: it refuses the token until it is turned on" : undefined
+
 // signIn says plainly how d signs in: its password only, or an IAM token
 // (fbx aws db token) or its password.
 export function signIn(

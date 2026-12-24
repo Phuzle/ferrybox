@@ -62,6 +62,7 @@ const (
 	KindSyncRestore = "sync-restore"
 	KindSyncVerify  = "sync-verify"
 	KindSyncPull    = "sync-pull" // a backup pulled from a server (internal/sync/pull)
+	KindSyncTest    = "sync-test" // a backup restored to see whether it works (internal/sync/drill)
 	// A key replaced on its servers (internal/keys/rotate).
 	KindKeyRotation = "key-rotation"
 )

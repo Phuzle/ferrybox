@@ -20,6 +20,7 @@ import (
 	clientjs "github.com/Phuzle/ferrybox/clients/js"
 	"github.com/Phuzle/ferrybox/internal/activity"
 	"github.com/Phuzle/ferrybox/internal/daemon"
+	"github.com/Phuzle/ferrybox/internal/history"
 	"github.com/Phuzle/ferrybox/internal/notify"
 	"github.com/Phuzle/ferrybox/internal/sshm"
 	syncapi "github.com/Phuzle/ferrybox/internal/sync/api"
@@ -77,8 +78,16 @@ type Puller struct {
 	Version string
 	// OnRunEnd, when set, hears of every run that ended.
 	OnRunEnd func(Run)
+	// SSHHost finds a host of the ssh config and the address it stands
+	// for. A draft may name no other hosts, except those of connections.
+	SSHHost func(name string) (address string, ok bool)
+	// ApproveCommand is what the user runs to approve a draft in this
+	// daemon.
+	ApproveCommand func(code string) string
 	// Notify hears when a job starts failing, is late, or works again.
 	Notify notify.Poster
+	// History, when set, gets a timeline line for every run that ended.
+	History history.Recorder
 	// Now and Zone are the schedules' clock (tests); nil means the
 	// machine's.
 	Now  func() time.Time
@@ -97,6 +106,8 @@ type Puller struct {
 	active map[int64]*active
 	ended  []Run // newest last
 	kick   chan struct{}
+
+	drafts drafts
 
 	// schedMu is held while a schedule is changed. It is taken before mu.
 	schedMu  sync.Mutex
@@ -175,6 +186,7 @@ func (p *Puller) Start(ctx context.Context, h daemon.Host) (func(context.Context
 	p.dir = filepath.Join(h.Workspace().Dir, "sync")
 	p.mu.Unlock()
 	for _, run := range cut {
+		p.record(run)
 		if err := p.ranOut(ctx, st, run); err != nil {
 			log.Error("sync: schedules", "err", err)
 		}
@@ -197,6 +209,9 @@ func (p *Puller) Start(ctx context.Context, h daemon.Host) (func(context.Context
 		}
 	}, nil
 }
+
+// DiskFree is how much of dir's disk this user can still use.
+func DiskFree(dir string) (int64, error) { return diskFree(dir) }
 
 func (p *Puller) store() (*pullStore, error) {
 	p.mu.Lock()
@@ -400,6 +415,7 @@ func (p *Puller) work(ctx context.Context, st *pullStore, a *active, app App, j 
 	}
 	p.mu.Unlock()
 	p.emit()
+	p.record(run)
 	p.wakeUp() // there may be room for another
 	if p.OnRunEnd != nil {
 		p.OnRunEnd(run)

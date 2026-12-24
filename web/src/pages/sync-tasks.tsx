@@ -1,23 +1,23 @@
 import * as React from "react"
-import { InfoIcon, ListChecksIcon, XIcon } from "lucide-react"
+import { InfoIcon, XIcon } from "lucide-react"
 
-import { Field, Section } from "@/components/forward-sections"
-import { LoadError, NotHere, PageTitle, TaskProgress, TaskStateBadge, TaskTable, useTasks, When } from "@/components/sync-bits"
+import { Failed, Field, Nothing, PageHeader, Reading, Section } from "@/components/page"
+import { NotHere, TaskProgress, TaskStateBadge, TaskTable, useTasks, When } from "@/components/sync-bits"
 import { UntrustedText } from "@/components/untrusted-text"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
-import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { copyText, runAction } from "@/lib/actions"
 import { activityKeys, elapsed } from "@/lib/activity"
 import { plural } from "@/lib/format"
 import { queryCache } from "@/lib/query"
+import { loadSteps } from "@/lib/restore"
 import { Link } from "@/lib/router"
-import { errorCode, formatBytes, snapshotPath, syncApi, syncKeys, tasksPath, taskTitle, type SyncTask } from "@/lib/sync"
+import { type FileList, type SnapshotDetail, type SnapshotRef, type SyncTask, errorCode, formatBytes, snapshotPath, syncApi, syncKeys, taskTitle, tasksPath } from "@/lib/sync"
 import { visibleText } from "@/lib/untrusted"
 import { useQuery } from "@/lib/use-query"
+import { CopyButton } from "@/pages/aws-databases"
 
 // SyncTasksPage (/sync/tasks) lists the restores and checks that run now or
 // ended in the last hour.
@@ -25,25 +25,17 @@ export function SyncTasksPage() {
   const q = useTasks()
   const tasks = q.data?.tasks ?? []
   return (
-    <div className="flex flex-col gap-6">
-      <PageTitle title="Tasks" summary="Restores and snapshot checks: what runs now, and what ended in the last hour. Up to 4 run at a time." />
-      {q.error && <LoadError title="Could not read the tasks" error={q.error} />}
+    <>
+      <PageHeader title="Tasks" summary="Restores and checks of the last hour" />
+      {q.error && <Failed title="Could not read the tasks" error={q.error} />}
       {!q.data ? (
-        q.error ? null : <Skeleton className="h-40" />
+        q.error ? null : <Reading what="the list" />
       ) : tasks.length === 0 ? (
-        <Empty className="border border-dashed">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <ListChecksIcon />
-            </EmptyMedia>
-            <EmptyTitle>No restores or checks</EmptyTitle>
-            <EmptyDescription>Start one from a snapshot's page. It stays here for an hour after it ends, or until ferrybox restarts.</EmptyDescription>
-          </EmptyHeader>
-        </Empty>
+        <Nothing>None now. Start one from a snapshot.</Nothing>
       ) : (
         <TaskTable tasks={tasks} />
       )}
-    </div>
+    </>
   )
 }
 
@@ -57,19 +49,14 @@ export function SyncTaskPage({ id }: { id: string }) {
 
   if (errorCode(q.error) === "task_unknown" && q.data?.task.state !== "done")
     return (
-      <NotHere icon={ListChecksIcon} title="This task is gone" back="All tasks" href={tasksPath}>
+      <NotHere title="This task is gone" back="All tasks" href={tasksPath}>
         Restores and checks are remembered for an hour after they end, and not across a restart of ferrybox. What a restore wrote is still in its folder.
       </NotHere>
     )
   if (!q.data)
     return q.error ? (
-      <LoadError title="Could not read the task" error={q.error} />
-    ) : (
-      <div className="flex flex-col gap-4">
-        <Skeleton className="h-10 w-64" />
-        <Skeleton className="h-48 w-full" />
-      </div>
-    )
+      <Failed title="Could not read the task" error={q.error} />
+    ) : <Reading what="it" />
 
   const t = q.data.task
   const restore = t.kind === "restore"
@@ -91,18 +78,10 @@ export function SyncTaskPage({ id }: { id: string }) {
   }
 
   return (
-    <div className="flex max-w-5xl flex-col gap-8">
-      <PageTitle
+    <>
+      <PageHeader
         title={taskTitle(t)}
-        badges={<TaskStateBadge state={t.state} />}
-        summary={
-          <>
-            Snapshot{" "}
-            <Link href={snapshotPath({ app: t.tenant, job: t.job, tag: t.tag })} className="font-mono text-sm underline underline-offset-4">
-              {t.tag}
-            </Link>
-          </>
-        }
+        summary={<TaskStateBadge state={t.state} />}
         actions={
           t.state === "running" && (
             <Button variant="outline" onClick={() => void cancel()} disabled={cancelling}>
@@ -113,7 +92,7 @@ export function SyncTaskPage({ id }: { id: string }) {
         }
       />
       {t.state === "running" && <TaskProgress task={t} />}
-      {t.state === "failed" && <LoadError title={restore ? "Not everything was restored" : "The check found a problem"} error={t.error ?? "It failed."} />}
+      {t.state === "failed" && <Failed title={restore ? "Not everything was restored" : "The check found a problem"} error={t.error ?? "It failed."} />}
       {restore && (t.state === "cancelled" || t.state === "failed") && t.to && (
         <Alert>
           <InfoIcon />
@@ -124,13 +103,20 @@ export function SyncTaskPage({ id }: { id: string }) {
         </Alert>
       )}
       {!restore && t.state === "done" && (
-        <p className="text-sm text-status-up">Every blob was read back and matches its digest.</p>
+        <p className="text-muted-foreground">All of it was read back, and nothing is damaged.</p>
       )}
       {!restore && t.state === "failed" && t.problemCount > 0 && (
         <p className="text-sm text-muted-foreground">The snapshot is marked damaged. The next backup sends the damaged data again if the app still has it.</p>
       )}
 
+      {restore && t.state === "done" && t.to && <LoadDatabases task={t} to={t.to} />}
+
       <Section title="Details">
+        <Field label="Snapshot">
+          <Link href={snapshotPath({ app: t.tenant, job: t.job, tag: t.tag })} className="underline underline-offset-4">
+            {t.tenant}/{t.job} <span className="font-mono text-xs">{t.tag}</span>
+          </Link>
+        </Field>
         {restore && (
           <Field label="What">{t.path ? <UntrustedText text={t.path} className="font-mono text-xs break-all" /> : "Everything in the snapshot"}</Field>
         )}
@@ -168,30 +154,28 @@ export function SyncTaskPage({ id }: { id: string }) {
 
       {problems.length > 0 && (
         <Section title={restore ? "Not restored" : "Damaged"} plain>
-          <div className="rounded-lg border">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{restore ? "Path" : "Data"}</TableHead>
-                  <TableHead>Why</TableHead>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{restore ? "Path" : "Data"}</TableHead>
+                <TableHead>Why</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {problems.map((p, i) => (
+                <TableRow key={i}>
+                  <TableCell className="min-w-48 align-top break-all whitespace-normal">
+                    {p.path && <UntrustedText text={p.path} />}
+                    {p.blob && <span className="block font-mono text-xs text-muted-foreground">{p.blob}</span>}
+                  </TableCell>
+                  <TableCell className="align-top whitespace-normal">
+                    <UntrustedText text={p.reason} />
+                    {!!p.skipped && <span className="block text-xs text-muted-foreground">and {plural(p.skipped, "entry", "entries")} under it</span>}
+                  </TableCell>
                 </TableRow>
-              </TableHeader>
-              <TableBody>
-                {problems.map((p, i) => (
-                  <TableRow key={i}>
-                    <TableCell className="min-w-48 align-top break-all whitespace-normal">
-                      {p.path && <UntrustedText text={p.path} />}
-                      {p.blob && <span className="block font-mono text-xs text-muted-foreground">{p.blob}</span>}
-                    </TableCell>
-                    <TableCell className="align-top whitespace-normal">
-                      <UntrustedText text={p.reason} />
-                      {!!p.skipped && <span className="block text-xs text-muted-foreground">and {plural(p.skipped, "entry", "entries")} under it</span>}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
+              ))}
+            </TableBody>
+          </Table>
           {t.problemCount > problems.length && (
             <p className="text-sm text-muted-foreground">
               Showing {problems.length} of {plural(t.problemCount, "problem")}.
@@ -199,6 +183,35 @@ export function SyncTaskPage({ id }: { id: string }) {
           )}
         </Section>
       )}
-    </div>
+    </>
+  )
+}
+
+// LoadDatabases says how to look at the databases a restore brought back.
+function LoadDatabases({ task: t, to }: { task: SyncTask; to: string }) {
+  const r = { app: t.tenant, job: t.job, tag: t.tag }
+  const sources = useQuery<SnapshotDetail>(syncKeys.snapshot(r)).data?.sources ?? []
+  const here = sources.filter((s) => s.kind !== "folder" && (!t.path || t.path === s.name || t.path.startsWith(`${s.name}/`)))
+  // A part is restored under its own name, without the folders above it.
+  const cut = t.path ? t.path.lastIndexOf("/") + 1 : 0
+  return here.map((s) => <LoadDatabase key={s.name} r={r} source={s} only={t.path} cut={cut} to={to} />)
+}
+
+function LoadDatabase({ r, source, only, cut, to }: { r: SnapshotRef; source: { name: string; kind: string }; only?: string; cut: number; to: string }) {
+  const files = useQuery<FileList>(syncKeys.files(r, source.name)).data?.entries.filter((e) => e.type === "file") ?? []
+  const file = files.length === 1 && (cut === 0 || files[0].path === only) ? files[0].path.slice(cut) : undefined
+  const steps = file ? loadSteps(source.kind, to, file) : []
+  if (steps.length === 0) return null
+  return (
+    <Section title={`Look at the database ${source.name}`} note={source.kind === "sqlite" ? undefined : "This loads it into a new, empty database on this Mac"} plain>
+      <div className="border-t">
+        {steps.map((c) => (
+          <div key={c} className="flex items-center gap-2 border-b py-2">
+            <code className="min-w-0 flex-1 font-mono text-xs wrap-anywhere">{c}</code>
+            <CopyButton text={c} label={`Copy ${c}`} what="the command" />
+          </div>
+        ))}
+      </div>
+    </Section>
   )
 }

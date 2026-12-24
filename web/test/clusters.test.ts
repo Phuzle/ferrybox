@@ -22,7 +22,7 @@ import {
   type KubeContext,
   type KubeContexts,
 } from "@/lib/aws-clusters"
-import { forwardNoun, toolInstall, type Forward } from "@/lib/aws-databases"
+import { toolInstall, type Forward } from "@/lib/aws-databases"
 import { tunnelHref } from "@/lib/links"
 import { routeFor } from "@/lib/nav"
 import { matches } from "@/lib/query"
@@ -192,8 +192,6 @@ describe("paths and links", () => {
 describe("kubectl forwards elsewhere", () => {
   test("needs-tool is kubectl", () => {
     expect(toolInstall(fwd({ state: "needs-tool" }))).toEqual({ tool: "kubectl", command: "brew install kubectl" })
-    expect(forwardNoun(fwd({}))).toBe("port-forward")
-    expect(forwardNoun({ via: "ssm" })).toBe("tunnel")
   })
   test("the toast after starting one", () => {
     let now = 1_000_000
@@ -202,11 +200,11 @@ describe("kubectl forwards elsewhere", () => {
     now += 3_000
     const toasts = w.settle([fwd({ namespace: "shop", since: new Date(now).toISOString() })])
     expect(toasts).toEqual([
-      { id: 1, kind: "success", title: "Port-forward on localhost:8080 connected", description: "svc/web:80 in shop" },
+      { id: 1, kind: "success", title: "Tunnel on localhost:8080 connected", description: "svc/web:80 in shop" },
     ])
     w.expect(1, "localhost:8080")
     expect(w.settle([fwd({ state: "needs-aws-sign-in", awsProfile: "dev" })])[0].description).toBe(
-      "Sign in to dev again; the port-forward starts by itself then."
+      "Sign in to dev again; the tunnel starts by itself then."
     )
   })
 })

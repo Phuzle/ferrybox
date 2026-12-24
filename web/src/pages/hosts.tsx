@@ -12,14 +12,17 @@ import {
   PlusIcon,
   SearchIcon,
   ServerIcon,
-  TerminalIcon,
   Trash2Icon,
   TriangleAlertIcon,
   XIcon,
 } from "lucide-react"
 import { toast } from "sonner"
 
-import { HealthDot, healthLabel } from "@/components/health-dot"
+import { Failed, Nothing, PageHeader, Reading, ShowRest } from "@/components/page"
+import { State, Why, healthLabel, healthTone } from "@/components/state"
+import { answerText } from "@/lib/history"
+import { answerMs, byHealth, shownHealth } from "@/lib/overview"
+import { folded } from "@/lib/tone"
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
   AlertDialog,
@@ -31,7 +34,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import {
@@ -42,11 +44,10 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
@@ -63,7 +64,7 @@ import { Link, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
 import { useQuery } from "@/lib/use-query"
 import { JobStatus, message, storeWords, useKeyJob, type StoreWords } from "@/pages/keys"
 
-type SortKey = "name" | "address" | "user" | "group"
+type SortKey = "state" | "name" | "address"
 type Source = "all" | "config" | "ferrybox"
 
 function SortHead({
@@ -336,7 +337,7 @@ function InstallStep({ host, k }: { host: HostStatus; k: KeyDetail }) {
         <div className="flex flex-col gap-3 rounded-lg border p-3">
           <p className="text-sm">
             ferrybox logs in to <span className="font-medium">{host.name}</span> once more and adds the key to ~/.ssh/authorized_keys there. ssh offers {k.name}{" "}
-            first, which the server does not have yet, so it needs another way in for this login: a password (asked here) or another key in your SSH config.
+            first, which the host does not have yet, so it needs another way in for this login: a password (asked here) or another key in your SSH config.
           </p>
           {job && <JobStatus job={job} prompts={prompts} now={now} onAnswered={clearPrompts} />}
           {error && (
@@ -389,7 +390,7 @@ function InstallStep({ host, k }: { host: HostStatus; k: KeyDetail }) {
             </Button>
           </div>
           <FieldDescription>
-            One line for ~/.ssh/authorized_keys on the server
+            One line for ~/.ssh/authorized_keys on the host
             {host.user ? ` (user ${host.user})` : ""}. The private key stays in ferrybox.
           </FieldDescription>
         </Field>
@@ -501,7 +502,7 @@ export function HostDialog({ open, onOpenChange, editing }: { open: boolean; onO
                 Put {saved.key.name} on {saved.host.name}
               </DialogTitle>
               <DialogDescription>
-                {saved.host.name} is saved and logs in with {saved.key.name}, which the server does not know yet.
+                {saved.host.name} is saved and logs in with {saved.key.name}, which the host does not know yet.
               </DialogDescription>
             </DialogHeader>
             <InstallStep host={saved.host} k={saved.key} />
@@ -631,7 +632,7 @@ export function HostDialog({ open, onOpenChange, editing }: { open: boolean; onO
                       ? `Saving with no ferrybox key removes this host's IdentityFile line (${editing.identity_files!.join(", ")}), if it is in ferrybox's file. `
                       : ""}
                     {made.some((m) => m.id === key)
-                      ? "A new key: once the host is saved, you can put it on the server."
+                      ? "A new key: once the host is saved, you can put it on the host."
                       : keysError
                         ? `Your keys could not be read (${keysError}), so none are listed here.`
                         : usable.length === 0
@@ -842,8 +843,7 @@ function IncludeBanner({ data, onAsk }: { data: HostsResponse; onAsk: () => void
   )
 }
 
-// HealthCell is a host's last port check: a dot and a word, the details in
-// a tooltip.
+// healthText is that state in words.
 export function healthText(h: HostStatus) {
   const s = h.health
   if (s.via && s.jump) return `Through ${s.via}: ${healthLabel[s.jump.state].toLowerCase()}`
@@ -854,30 +854,14 @@ function healthTip(h: HostStatus) {
   const s = h.health
   if (s.error) return sentence(s.error)
   if (s.via) return `ferrybox checks ${s.via}, the host it is reached through.`
-  if (s.latency_ms !== undefined) return `The SSH port answered in ${s.latency_ms} ms.`
+  if (answerMs(s) !== undefined) return `The SSH port answered in ${answerText(answerMs(s))}.`
   return "ferrybox has not checked it yet."
-}
-
-function HealthCell({ h }: { h: HostStatus }) {
-  const state = h.health.via && h.health.jump ? h.health.jump.state : h.health.state
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <span className="flex cursor-default items-center gap-2 text-muted-foreground" data-row-ignore>
-          <HealthDot state={state} />
-          {healthText(h)}
-        </span>
-      </TooltipTrigger>
-      <TooltipContent className="max-w-xs">{healthTip(h)}</TooltipContent>
-    </Tooltip>
-  )
 }
 
 // HostsPage lists every host ssh knows (convention 7: a table; every row
 // opens the host's page, convention 2). The search, the key and group
 // filters are in the address (convention 1).
 export function HostsPage() {
-  const folder = useSSHFolder()
   const hosts = useQuery<HostsResponse>(hostsKeys.list, { pollMs: 15_000 })
   const keysQuery = useQuery<KeyList>(keysKeys.list, { pollMs: 60_000 })
   const keys = React.useMemo(() => keysQuery.data?.keys ?? [], [keysQuery.data])
@@ -889,7 +873,7 @@ export function HostsPage() {
   const filterKeyName = filterKey ? (filterKey.kind === "key" ? filterKey.key.name : fileName(filterKey.found.Path)) : keyFilter
   const [source, setSource] = React.useState<Source>("all")
   const [sort, setSort] = React.useState<{ key: SortKey; desc: boolean }>({
-    key: "name",
+    key: "state",
     desc: false,
   })
   const [dialog, setDialog] = React.useState<{
@@ -914,14 +898,14 @@ export function HostsPage() {
   const all = React.useMemo(() => (hosts.data?.hosts ?? []).filter((h) => !h.shadowed), [hosts.data])
   const rows = React.useMemo(() => {
     const q = query.trim().toLowerCase()
-    const value = (h: HostStatus) => (sort.key === "name" ? h.name : sort.key === "address" ? address(h) : sort.key === "user" ? h.user : (h.group ?? "\uffff"))
+    const by = (a: HostStatus, b: HostStatus) => (sort.key === "state" ? byHealth(a, b) : sort.key === "address" ? address(a).localeCompare(address(b)) : a.name.localeCompare(b.name))
     const usingKey = filterKey ? new Set(hostsUsing(filterKey, all).map((h) => h.name)) : undefined
     return all
       .filter((h) => source === "all" || h.source === source)
       .filter((h) => !keyFilter || (usingKey ? usingKey.has(h.name) : keyIDOf(h) === keyFilter))
       .filter((h) => !groupFilter || h.group === groupFilter)
       .filter((h) => !q || [h.name, h.hostname, h.user, h.group ?? "", keyOf(h, keys)?.name ?? ""].some((v) => v.toLowerCase().includes(q)))
-      .sort((a, b) => value(a).localeCompare(value(b)) * (sort.desc ? -1 : 1))
+      .sort((a, b) => by(a, b) * (sort.desc ? -1 : 1))
   }, [all, query, source, sort, keys, keyFilter, filterKey, groupFilter])
   const counts = {
     all: all.length,
@@ -930,29 +914,29 @@ export function HostsPage() {
   }
   const filtered = !!keyFilter || !!groupFilter || !!query.trim() || source !== "all"
 
+  // Many hosts, in the order of their health: the healthy ones fold, and
+  // those behind a healthy one.
+  const [open, setOpen] = React.useState(false)
+  const { shown, rest } = folded(rows, (h) => (h.health.jump ?? h.health).state === "up", open || filtered || sort.key !== "state")
+
   const onSort = (k: SortKey) => setSort((s) => ({ key: k, desc: s.key === k ? !s.desc : false }))
   const openAdd = () => setDialog((d) => ({ open: true, n: d.n + 1 }))
 
   return (
-    <div className="flex flex-col gap-6">
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-3xl font-semibold tracking-tight">Hosts</h1>
-          <p className="text-muted-foreground">Everything ssh knows: your ~/.ssh/config, and the hosts ferrybox adds.</p>
-        </div>
-        <Button onClick={openAdd}>
-          <PlusIcon data-icon="inline-start" />
-          Add host
-        </Button>
-      </header>
+    <>
+      <PageHeader
+        title="Hosts"
+        actions={
+          <Button onClick={openAdd}>
+            <PlusIcon data-icon="inline-start" />
+            Add host
+          </Button>
+        }
+      />
 
       {hosts.data && <IncludeBanner data={hosts.data} onAsk={() => askInclude()} />}
       {hosts.data && hosts.error && (
-        <Alert variant="destructive">
-          <TriangleAlertIcon />
-          <AlertTitle>The list may be out of date</AlertTitle>
-          <AlertDescription>{sentence(hosts.error.message).replace(/\.?$/, ".")} These are the hosts from the last answer.</AlertDescription>
-        </Alert>
+        <Failed title="The list may be out of date" error={hosts.error} onRetry={() => void hosts.refresh()} />
       )}
       {hosts.data?.config_error && (
         <Alert variant="destructive">
@@ -962,14 +946,14 @@ export function HostsPage() {
         </Alert>
       )}
 
-      <div className="flex flex-col gap-4">
+      {(all.length > 8 || filtered) && (
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative min-w-48 flex-1">
+          <div className="relative max-w-sm min-w-48 flex-1">
             <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search name, address, user, group or key"
+              placeholder="Search"
               className="pl-8"
               aria-label="Search hosts"
             />
@@ -1002,37 +986,16 @@ export function HostsPage() {
             </Button>
           )}
         </div>
+      )}
 
-        {!hosts.data ? (
-          hosts.error ? (
-            <Alert variant="destructive">
-              <TriangleAlertIcon />
-              <AlertTitle>Could not read your hosts</AlertTitle>
-              <AlertDescription>{sentence(hosts.error.message)}</AlertDescription>
-            </Alert>
-          ) : (
-            <div className="flex flex-col gap-2">
-              <Skeleton className="h-9 w-full" />
-              <Skeleton className="h-9 w-full" />
-              <Skeleton className="h-9 w-full" />
-            </div>
-          )
-        ) : all.length === 0 ? (
-          <Empty>
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <TerminalIcon />
-              </EmptyMedia>
-              <EmptyTitle>No hosts yet</EmptyTitle>
-              <EmptyDescription>Add one, and ssh connects to it by name.</EmptyDescription>
-            </EmptyHeader>
-            <EmptyContent>
-              <Button onClick={openAdd}>
-                <PlusIcon data-icon="inline-start" />
-                Add host
-              </Button>
-            </EmptyContent>
-          </Empty>
+      {!hosts.data ? (
+        hosts.error ? (
+          <Failed title="Could not read your hosts" error={hosts.error} onRetry={() => void hosts.refresh()} />
+        ) : (
+          <Reading what="hosts" />
+        )
+      ) : all.length === 0 ? (
+        <Nothing>No hosts yet. Add one, and ssh connects to it by name.</Nothing>
         ) : rows.length === 0 ? (
           <Empty>
             <EmptyHeader>
@@ -1071,89 +1034,59 @@ export function HostsPage() {
           <Table>
             <TableHeader>
               <TableRow>
-                <SortHead k="name" sort={sort} onSort={onSort}>
-                  Host
+                <SortHead k="state" sort={sort} onSort={onSort}>
+                  State
                 </SortHead>
-                <TableHead className="hidden md:table-cell">Status</TableHead>
-                <SortHead k="address" sort={sort} onSort={onSort} className="hidden lg:table-cell">
+                <SortHead k="name" sort={sort} onSort={onSort}>
+                  Name
+                </SortHead>
+                <SortHead k="address" sort={sort} onSort={onSort} className="hidden md:table-cell">
                   Address
                 </SortHead>
-                <SortHead k="user" sort={sort} onSort={onSort} className="hidden xl:table-cell">
-                  User
-                </SortHead>
+                <TableHead className="text-right">Answer</TableHead>
                 <TableHead className="hidden lg:table-cell">Key</TableHead>
-                <SortHead k="group" sort={sort} onSort={onSort} className="hidden 2xl:table-cell">
-                  Group
-                </SortHead>
+                <TableHead className="hidden xl:table-cell">Group</TableHead>
                 <TableHead className="w-0">
                   <span className="sr-only">Actions</span>
                 </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {rows.map((h) => {
+              {shown.map((h) => {
                 const k = keyOf(h, keys)
                 const ours = h.source === "ferrybox"
                 const href = hostPath(h.name)
-                const link = rowLink(href)
+                const health = shownHealth(h)
                 return (
-                  <TableRow key={h.name} {...link}>
-                    <TableCell className="font-medium">
-                      <span className="flex items-center gap-2">
-                        <HealthDot state={h.health.via && h.health.jump ? h.health.jump.state : h.health.state} className="md:hidden" />
-                        <Link href={href} className="max-w-[45vw] truncate underline-offset-4 hover:underline lg:max-w-none">
-                          {h.name}
-                        </Link>
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <Badge variant={ours ? "default" : "secondary"} data-row-ignore>
-                              {ours ? "ferrybox" : "yours"}
-                            </Badge>
-                          </TooltipTrigger>
-                          <TooltipContent>
-                            {ours ? `In ${folder}/config: ferrybox can edit it` : "In your config: ferrybox only reads it"} ({fileName(h.file)}:{h.line})
-                          </TooltipContent>
-                        </Tooltip>
-                      </span>
-                      <span className="block max-w-[55vw] truncate font-mono text-xs font-normal text-muted-foreground lg:hidden">{address(h)}</span>
+                  <TableRow key={h.name} {...rowLink(href)}>
+                    <TableCell title={healthTip(h)}>
+                      <State tone={healthTone[health.state]}>{healthLabel[health.state]}</State>
                     </TableCell>
-                    <TableCell className="hidden md:table-cell">
-                      <HealthCell h={h} />
+                    <TableCell>
+                      <Link href={href} className="block max-w-[40vw] truncate font-medium underline-offset-4 hover:underline lg:max-w-none">
+                        {h.name}
+                      </Link>
+                      <Why text={h.health.error && sentence(h.health.error)} />
                     </TableCell>
-                    <TableCell className="hidden font-mono text-xs lg:table-cell">{address(h)}</TableCell>
-                    <TableCell className="hidden text-muted-foreground xl:table-cell">{h.user}</TableCell>
+                    <TableCell className="hidden text-muted-foreground md:table-cell">{address(h)}</TableCell>
+                    <TableCell className="text-right">{h.health.via ? <span className="text-muted-foreground">through {h.health.via}</span> : answerMs(health) !== undefined && answerText(answerMs(health))}</TableCell>
                     <TableCell className="hidden lg:table-cell">
                       {k ? (
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <Link href={keyPath(k.id)} className="underline-offset-4 hover:underline">
-                              {k.name}
-                            </Link>
-                          </TooltipTrigger>
-                          <TooltipContent>
-                            {k.type} · {k.fingerprint}
-                          </TooltipContent>
-                        </Tooltip>
-                      ) : h.identity_files?.length ? (
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <span className="cursor-default font-mono text-xs text-muted-foreground" data-row-ignore>
-                              {fileName(h.identity_files[0])}
-                              {h.identity_files.length > 1 && ` +${h.identity_files.length - 1}`}
-                            </span>
-                          </TooltipTrigger>
-                          <TooltipContent>{h.identity_files.join(", ")}</TooltipContent>
-                        </Tooltip>
+                        <Link href={keyPath(k.id)} className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
+                          {k.name}
+                        </Link>
                       ) : (
-                        <span className="text-muted-foreground">ssh's default</span>
+                        <span className="text-muted-foreground" title={h.identity_files?.join(", ")}>
+                          {h.identity_files?.length ? fileName(h.identity_files[0]) : "ssh's default"}
+                        </span>
                       )}
                     </TableCell>
-                    <TableCell className="hidden 2xl:table-cell">
-                      {h.group ? (
-                        <Link href={`/ssh/hosts?group=${encodeURIComponent(h.group)}`} className="text-muted-foreground underline-offset-4 hover:underline">
+                    <TableCell className="hidden xl:table-cell">
+                      {h.group && (
+                        <Link href={`/ssh/hosts?group=${encodeURIComponent(h.group)}`} className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
                           {h.group}
                         </Link>
-                      ) : null}
+                      )}
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center justify-end gap-1">
@@ -1215,10 +1148,10 @@ export function HostsPage() {
             </TableBody>
           </Table>
         )}
-      </div>
+      <ShowRest rest={rest} what="hosts without trouble" onShow={() => setOpen(true)} />
 
       <HostDialog key={dialog.n} open={dialog.open} editing={dialog.editing} onOpenChange={(open) => setDialog((d) => ({ ...d, open }))} />
       {confirmDialog}
-    </div>
+    </>
   )
 }

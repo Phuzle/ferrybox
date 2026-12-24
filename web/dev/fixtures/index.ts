@@ -1,4 +1,5 @@
 import activity from "./activity"
+import { busy, many, nohistory } from "./busy"
 import confirm409 from "./confirm409"
 import connect from "./connect"
 import defaults from "./default"
@@ -43,4 +44,7 @@ export const fixtures: Record<string, FixtureFn> = {
   sync,
   pulls,
   rotation,
+  busy,
+  many,
+  nohistory,
 }

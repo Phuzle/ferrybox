@@ -13,8 +13,7 @@ export type NavTab = {
 
 // NavTabs is a page's tab group made of links (Settings' General,
 // Notifications...): each tab is its own address, so a middle click or
-// "open in new tab" works and Back goes to the tab before. It looks like
-// shadcn's Tabs; the current tab has aria-current="page". Tab moves
+// "open in new tab" works and Back goes to the tab before. The current tab has aria-current="page". Tab moves
 // between the links as usual, and the arrow keys, Home and End move along
 // the group. On a narrow screen the group scrolls sideways.
 export function NavTabs({
@@ -58,7 +57,7 @@ export function NavTabs({
       <div
         ref={listRef}
         onKeyDown={onKeyDown}
-        className="inline-flex h-9 w-fit min-w-max items-center justify-center rounded-lg bg-muted p-[3px] text-muted-foreground"
+        className="inline-flex h-8.5 w-fit min-w-max items-center rounded-lg border p-0.5 text-muted-foreground"
       >
         {tabs.map((t) => {
           // A tab's href may keep a filter (?profile=): its path decides.
@@ -70,8 +69,8 @@ export function NavTabs({
               href={t.href}
               aria-current={active ? "page" : undefined}
               className={cn(
-                "inline-flex h-[calc(100%-1px)] flex-1 items-center justify-center gap-1.5 rounded-md border border-transparent px-3 py-1 text-sm font-medium whitespace-nowrap text-foreground transition-[color,box-shadow] outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:text-muted-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
-                "aria-[current=page]:bg-background aria-[current=page]:shadow-sm dark:aria-[current=page]:border-input dark:aria-[current=page]:bg-input/30 dark:aria-[current=page]:text-foreground",
+                "inline-flex h-full items-center justify-center gap-1.5 rounded-md px-3 text-sm font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+                "aria-[current=page]:bg-secondary aria-[current=page]:text-foreground",
                 !active && "hover:text-foreground"
               )}
             >

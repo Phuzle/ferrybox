@@ -103,12 +103,6 @@ export function toolInstall(
   }
 }
 
-// forwardNoun is what the dashboard calls a forward in its toasts and
-// dialogs: a kubectl port-forward, or a tunnel (SSM, ssh).
-export function forwardNoun(f: Pick<Forward, "via">): string {
-  return f.via === "kubectl" ? "port-forward" : "tunnel"
-}
-
 export type Forward = {
   id: number
   // The AWS profile, for an SSM forward; the kubeconfig context, for a

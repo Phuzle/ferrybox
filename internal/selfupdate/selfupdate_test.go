@@ -19,6 +19,7 @@ import (
 	"github.com/Phuzle/ferrybox/internal/api"
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	"github.com/Phuzle/ferrybox/internal/db"
+	"github.com/Phuzle/ferrybox/internal/history/historytest"
 	"github.com/Phuzle/ferrybox/internal/notify"
 	"github.com/Phuzle/ferrybox/internal/ns"
 	"github.com/Phuzle/ferrybox/internal/setup"
@@ -580,8 +581,8 @@ func TestUpgradeRefusals(t *testing.T) {
 func TestAnnounceUpdated(t *testing.T) {
 	ws := t.TempDir()
 	os.WriteFile(filepath.Join(ws, LastVersionFile), []byte("0.9.0\n"), 0o600)
-	p := &posts{}
-	u := &Updater{Version: "1.0.0", Enabled: true, Notify: p, Checker: &Checker{URL: "http://127.0.0.1:1/"},
+	p, hist := &posts{}, &historytest.Log{}
+	u := &Updater{Version: "1.0.0", Enabled: true, Notify: p, History: hist, Checker: &Checker{URL: "http://127.0.0.1:1/"},
 		Executable: func() (string, error) { return "", errors.New("none") }, Interval: time.Hour, CheckDelay: time.Hour}
 	stop, err := u.Start(context.Background(), testHost{ws})
 	if err != nil {
@@ -590,6 +591,9 @@ func TestAnnounceUpdated(t *testing.T) {
 	stop(context.Background())
 	if got := p.titles(); !slices.Equal(got, []string{"ferrybox updated to v1.0.0"}) {
 		t.Errorf("posts = %q", got)
+	}
+	if got := hist.Take(); !slices.Equal(got, []string{"change ok ferrybox: Updated to v1.0.0 (It was v0.9.0)"}) {
+		t.Errorf("timeline = %q", got)
 	}
 	if b, _ := os.ReadFile(filepath.Join(ws, LastVersionFile)); string(b) != "1.0.0\n" {
 		t.Errorf("last-version = %q", b)

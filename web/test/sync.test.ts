@@ -226,6 +226,8 @@ describe("the rest of the dashboard", () => {
     expect(kindInfo("sync-restore").label).toBe("Restore")
     expect(kindInfo("sync-verify").label).toBe("Backup check")
     expect(activityInvalidations({ kind: "sync-verify" })).toContain("/v1/sync/tasks")
+    expect(kindInfo("sync-test").label).toBe("Test restore")
+    expect(activityInvalidations({ kind: "sync-test" })).toContain("/v1/sync/tests")
   })
 
   test("a damaged app needs you", () => {
@@ -242,8 +244,9 @@ describe("the rest of the dashboard", () => {
     cache.set(syncKeys.app("acme"), { tenant: app("acme"), jobs: [job], push })
     cache.set(syncKeys.snapshots("acme", "nightly"), { snapshots: [] })
     const items = syncCommands(cache)
-    expect(items.map((i) => i.id).slice(2)).toEqual(["sync-app:acme", "sync-job:acme/nightly"])
-    expect(items[3].href).toBe("/sync/snapshots?app=acme&job=nightly")
+    expect(items.map((i) => i.id).slice(2)).toEqual(["sync-app:acme", "restore:acme", "sync-job:acme/nightly"])
+    expect(items[3].href).toBe("/sync/apps/acme/restore")
+    expect(items[4].href).toBe("/sync/snapshots?app=acme&job=nightly")
     forgetApp("acme", cache)
     expect(cache.state<{ tenants: SyncApp[] }>(syncKeys.apps).data?.tenants).toEqual([])
   })

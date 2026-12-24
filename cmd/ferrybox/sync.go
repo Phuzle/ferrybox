@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -26,6 +27,8 @@ var syncCommands = []command{
 	{"check", "log in and check that an app can be backed up; copies nothing", syncCheck},
 	{"run", "back up a job now, and follow it", syncRun},
 	{"runs", "list runs, read a run's log, cancel one", syncGroup("runs", &syncRunsCommands)},
+	{"test", "restore a backup to a private folder, look whether it works, and delete it", syncTest},
+	{"tests", "how test restores went, and how often apps are tested", syncGroup("tests", &syncTestsCommands)},
 }
 
 var (
@@ -68,6 +71,7 @@ func runSync(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "  "+prog+" sync check shop")
 		fmt.Fprintln(stderr, "  "+prog+" sync run shop/data")
 		fmt.Fprintln(stderr, "  "+prog+" sync schedule set shop/data -daily 03:00")
+		fmt.Fprintln(stderr, "  "+prog+" sync test shop/data")
 		fmt.Fprintln(stderr)
 		writeCommands(stderr, syncCommands)
 	}
@@ -364,14 +368,10 @@ func syncJobsAdd(args []string, stdout, stderr io.Writer) int {
 			return nil
 		})
 	}
-	var db pull.Source
-	fs.StringVar(&db.Container, "container", "", "databases: run the dump tool in this `container` (an app added with -docker always uses its own)")
-	fs.StringVar(&db.Host, "host", "", "databases: the server's `host`, as seen from where the tool runs")
-	fs.IntVar(&db.Port, "port", 0, "databases: the server's `port`")
-	fs.StringVar(&db.User, "user", "", "databases: the `user` to log in as (default: the one the container's variables name)")
-	fs.StringVar(&db.PasswordEnv, "password-env", "", "databases: the environment `variable` that holds the password where the tool runs; never the password")
+	var opts databaseOptions
+	opts.flags(fs)
 	maxSize := fs.String("max-size", "", "stop a run that stores more new data than this `size`, such as 200G (default 50G)")
-	pos, code, ok := syncArgs(fs, args, "<app>/<job> (-folder | -file | -sqlite) <name>=<path>... (-postgres | -mysql) <name>=<database>... -mongodb <name>... -redis <name>... [-max-size <size>]", 1, 1, stderr)
+	pos, code, ok := syncArgs(fs, args, "<app>/<job> (-folder | -file | -sqlite) <name>=<path>... (-postgres | -mysql) <name>=<database>... -mongodb <name>... -redis <name>... [<database options>] [-for <name> <database options>]... [-max-size <size>]", 1, 1, stderr)
 	if !ok {
 		return code
 	}
@@ -384,16 +384,12 @@ func syncJobsAdd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: %v\n", fs.Name(), err)
 		return exitUsage
 	}
-	databases := false
-	for i, s := range srcs {
-		if s.Path == "" {
-			databases = true
-			s.Container, s.Host, s.Port, s.User, s.PasswordEnv = db.Container, db.Host, db.Port, db.User, db.PasswordEnv
-			srcs[i] = s
-		}
-	}
-	if len(srcs) == 0 || !databases && db != (pull.Source{}) {
+	if len(srcs) == 0 {
 		fs.Usage()
+		return exitUsage
+	}
+	if err := opts.apply(srcs); err != nil {
+		fmt.Fprintf(stderr, "%s: %v\n", fs.Name(), err)
 		return exitUsage
 	}
 	if err := syncCall(http.MethodPut, path, map[string]any{"sources": srcs, "maxBytes": limit}, nil); err != nil {
@@ -402,6 +398,93 @@ func syncJobsAdd(args []string, stdout, stderr io.Writer) int {
 	app, _, _ := strings.Cut(pos[0], "/")
 	fmt.Fprintf(stdout, "Saved %s. Check it: %s sync check %s. Back it up: %s sync run %s\n", pos[0], prog, app, prog, pos[0])
 	return exitOK
+}
+
+// databaseOption is one option of -container and the like. name is the
+// source it is for, or "" for every one that takes it.
+type databaseOption struct {
+	name, flag string
+	kind       string // the only kind that takes it, or ""
+	set        func(*pull.Source)
+}
+
+// databaseOptions are the options of a job's databases, in the order given.
+// After -for they are for one source.
+type databaseOptions struct {
+	name  string
+	named []string
+	list  []databaseOption
+}
+
+func (o *databaseOptions) flags(fs *flag.FlagSet) {
+	text := func(flag, kind, usage string, set func(s *pull.Source, v string)) {
+		fs.Func(flag, usage, func(v string) error {
+			o.list = append(o.list, databaseOption{o.name, flag, kind, func(s *pull.Source) { set(s, v) }})
+			return nil
+		})
+	}
+	text("container", "", "databases: run the dump tool in this `container` (an app added with -docker always uses its own)", func(s *pull.Source, v string) { s.Container = v })
+	text("host", "", "databases: the server's `host`, as seen from where the tool runs", func(s *pull.Source, v string) { s.Host = v })
+	fs.Func("port", "databases: the server's `port`", func(v string) error {
+		n, err := strconv.ParseUint(v, 10, 16)
+		if err != nil || n == 0 {
+			return errors.New("want a number from 1 to 65535")
+		}
+		o.list = append(o.list, databaseOption{o.name, "port", "", func(s *pull.Source) { s.Port = int(n) }})
+		return nil
+	})
+	text("user", "", "databases: the `user` to log in as (default: the one the container's variables name)", func(s *pull.Source, v string) { s.User = v })
+	text("password-env", "", "databases: the environment `variable` that holds the password where the tool runs; never the password.\nIf it is empty there, <variable>_FILE may name a file with it", func(s *pull.Source, v string) { s.PasswordEnv = v })
+	text("uri-env", pull.KindMongoDB, "MongoDB: the environment `variable` that holds a mongodb:// URI where the tool runs, instead of host, port, user and password; never the URI", func(s *pull.Source, v string) { s.URIEnv = v })
+	text("tool", pull.KindMySQL, "MySQL and MariaDB: the dump `tool`, mysqldump or mariadb-dump (default: the one that is there)", func(s *pull.Source, v string) { s.Tool = v })
+	fs.BoolFunc("oplog", "MongoDB: also record writes made during the dump; needs a replica set, and every database", func(v string) error {
+		on, err := strconv.ParseBool(v)
+		if err != nil {
+			return errors.New("want true or false")
+		}
+		o.list = append(o.list, databaseOption{o.name, "oplog", pull.KindMongoDB, func(s *pull.Source) { s.Oplog = on }})
+		return nil
+	})
+	fs.Func("for", "databases: the options after this are for the source of this `name` only, such as a login of its own; may be repeated", func(v string) error {
+		if v == "" {
+			return errors.New("want the name of a database")
+		}
+		o.name, o.named = v, append(o.named, v)
+		return nil
+	})
+}
+
+// apply sets the options on srcs. Those for one source come after those for
+// all, and win.
+func (o *databaseOptions) apply(srcs []pull.Source) error {
+	isDB := func(s pull.Source) bool { return s.Path == "" }
+	for _, name := range o.named {
+		if !slices.ContainsFunc(srcs, func(s pull.Source) bool { return s.Name == name && isDB(s) }) {
+			return fmt.Errorf("-for %s: no database of this job has that name", name)
+		}
+	}
+	for _, all := range []bool{true, false} {
+		for _, d := range o.list {
+			if (d.name == "") != all {
+				continue
+			}
+			used := false
+			for i := range srcs {
+				if s := &srcs[i]; isDB(*s) && (d.name == "" || d.name == s.Name) && (d.kind == "" || d.kind == s.Kind) {
+					d.set(s)
+					used = true
+				}
+			}
+			if !used {
+				what := "a database"
+				if d.kind != "" {
+					what = "a " + d.kind + " source"
+				}
+				return fmt.Errorf("-%s is for %s, and there is none it could be for", d.flag, what)
+			}
+		}
+	}
+	return nil
 }
 
 // parseSize reads "500M", "200G" or "1T" (powers of 1024).

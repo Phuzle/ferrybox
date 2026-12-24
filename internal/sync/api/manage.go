@@ -99,7 +99,7 @@ func (s *Service) storeChanged(c store.Changed) {
 //	POST   /v1/sync/tenants/{tenant}/token     a new token, in this answer only
 //	POST   /v1/sync/tenants/{tenant}/enable    also /disable
 //	GET    /v1/sync/jobs                       every job; ?tenant=
-//	PUT    …/jobs/{job}/retention              {"keepDays", "keepLast"}, ?confirm=
+//	PUT    …/jobs/{job}/retention              {"keepDays", "keepLast"}, ?confirm=; a pulled job may have no backup yet
 //	GET    …/jobs/{job}/snapshots              ?limit=&after=<tag>, newest first
 //	GET    …/snapshots/{tag}                   one; "latest" works for GETs
 //	DELETE …/snapshots/{tag}                   ?confirm=
@@ -514,6 +514,7 @@ func (s *Service) serveAddTenant(c *call) error {
 	if err != nil {
 		return err
 	}
+	s.recordChange(req.Name, "App added", "")
 	c.r.SetPathValue("tenant", req.Name)
 	return s.token(c, http.StatusCreated, token)
 }
@@ -523,6 +524,7 @@ func (s *Service) serveNewToken(c *call) error {
 	if err != nil {
 		return err
 	}
+	s.recordChange(c.r.PathValue("tenant"), "New token", "The old one no longer works")
 	return s.token(c, http.StatusOK, token)
 }
 
@@ -541,6 +543,11 @@ func (s *Service) token(c *call, status int, token string) error {
 func (s *Service) serveSwitch(c *call, disabled bool) error {
 	if err := c.st.SetTenantDisabled(c.ctx(), c.r.PathValue("tenant"), disabled); err != nil {
 		return err
+	}
+	if disabled {
+		s.recordChange(c.r.PathValue("tenant"), "App disabled", "")
+	} else {
+		s.recordChange(c.r.PathValue("tenant"), "App enabled", "")
 	}
 	t, _, err := s.tenant(c)
 	if err != nil {
@@ -578,6 +585,7 @@ func (s *Service) serveRemoveTenant(c *call) error {
 	if err := c.st.RemoveTenant(context.WithoutCancel(c.ctx()), t.Name, t.Created); err != nil {
 		return err
 	}
+	s.recordChange(t.Name, "App removed", "With its backups")
 	return c.json(http.StatusOK, struct{}{})
 }
 
@@ -624,6 +632,18 @@ func (s *Service) serveRetention(c *call) error {
 	s.retention.Lock()
 	defer s.retention.Unlock()
 	j, err := s.job(c)
+	fresh := false // it has no backup yet, and so no row
+	if e := (*refusal)(nil); errors.As(err, &e) && e.Code == "job_unknown" && s.Pulled != nil {
+		tenant, job := c.r.PathValue("tenant"), c.r.PathValue("job")
+		var perr error
+		if fresh, perr = s.Pulled(c.ctx(), tenant, job); perr != nil {
+			return perr
+		}
+		if fresh {
+			j = JobView{JobInfo: store.JobInfo{Tenant: tenant, Name: job, KeepDays: store.DefaultKeepDays, KeepLast: store.DefaultKeepLast}}
+			err = nil
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -636,6 +656,16 @@ func (s *Service) serveRetention(c *call) error {
 	}
 	if j.KeepDays < 0 || j.KeepDays > maxKeepDays || j.KeepLast < 1 || j.KeepLast > maxKeepLast {
 		return badRequest("keepDays is 0 to %d and keepLast 1 to %d", maxKeepDays, maxKeepLast)
+	}
+	if fresh {
+		if err := c.st.AddJob(c.ctx(), j.Tenant, j.Name, j.KeepDays, j.KeepLast); err != nil {
+			return err
+		}
+		s.recordKept(old, j)
+		if j, err = s.job(c); err != nil {
+			return err
+		}
+		return c.json(http.StatusOK, map[string]any{"job": j})
 	}
 	drops, err := c.st.RetentionDrops(c.ctx(), j.Tenant, j.Name, j.KeepDays, j.KeepLast)
 	if err != nil {
@@ -660,7 +690,14 @@ func (s *Service) serveRetention(c *call) error {
 	if err := c.st.SetRetention(c.ctx(), j.Tenant, j.Name, j.KeepDays, j.KeepLast); err != nil {
 		return err
 	}
+	s.recordKept(old, j)
 	return c.json(http.StatusOK, map[string]any{"job": j})
+}
+
+func (s *Service) recordKept(old, j JobView) {
+	if j.KeepDays != old.KeepDays || j.KeepLast != old.KeepLast {
+		s.recordChange(j.Tenant+"/"+j.Name, "Now kept for "+keeps(j.KeepDays, j.KeepLast), "It was "+keeps(old.KeepDays, old.KeepLast))
+	}
 }
 
 func (s *Service) serveSnapshots(c *call) error {
@@ -891,6 +928,7 @@ func (s *Service) serveRemoveSnapshot(c *call) error {
 	if err := c.st.RemoveSnapshot(c.ctx(), ref.tenant, ref.job, ref.Tag, ref.Manifest); err != nil {
 		return err
 	}
+	s.recordChange(ref.tenant+"/"+ref.job, "Backup removed", ref.Tag)
 	return c.json(http.StatusOK, struct{}{})
 }
 

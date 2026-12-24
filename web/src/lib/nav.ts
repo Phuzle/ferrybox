@@ -1,27 +1,4 @@
-import {
-  ActivityIcon,
-  ArchiveIcon,
-  BellIcon,
-  BoxesIcon,
-  CableIcon,
-  CircleArrowUpIcon,
-  CloudIcon,
-  ContainerIcon,
-  DatabaseIcon,
-  HeartPulseIcon,
-  HistoryIcon,
-  KeyRoundIcon,
-  LayoutDashboardIcon,
-  LifeBuoyIcon,
-  ListChecksIcon,
-  ServerIcon,
-  Settings2Icon,
-  ShieldCheckIcon,
-  ShipWheelIcon,
-  SlidersHorizontalIcon,
-  TerminalIcon,
-  type LucideIcon,
-} from "lucide-react"
+import { ActivityIcon, ArchiveIcon, BellIcon, BoxesIcon, CableIcon, CircleArrowUpIcon, CloudIcon, ContainerIcon, DatabaseIcon, FlaskConicalIcon, HardDriveIcon, HeartPulseIcon, HistoryIcon, KeyRoundIcon, LayoutDashboardIcon, LifeBuoyIcon, ListChecksIcon, type LucideIcon, PlusIcon, ScrollTextIcon, ServerIcon, Settings2Icon, ShieldCheckIcon, ShipWheelIcon, SlidersHorizontalIcon, TerminalIcon } from "lucide-react"
 
 import type { Forward } from "@/lib/aws-databases"
 import { findForward, forwardsKeys, forwardTitle } from "@/lib/forwards"
@@ -30,6 +7,7 @@ import type { KeyList } from "@/lib/keys-api"
 import { matchPath } from "@/lib/paths"
 import { knownRunTitle } from "@/lib/pulls"
 import { queryCache } from "@/lib/query"
+import { testKeys, testName, type RestoreTest } from "@/lib/restore-tests"
 import { syncKeys, taskTitle, type SyncTask } from "@/lib/sync"
 
 // keyTitle names a key's page from the cached list (its ID until loaded).
@@ -39,10 +17,10 @@ function keyTitle(id: string) {
 }
 
 // forwardPageTitle names a forward's page from the cached list ("web-prod
-// -L 5432"; "Forward <id>" until loaded).
+// -L 5432"; "Tunnel <id>" until loaded).
 function forwardPageTitle(id: string) {
   const f = findForward(queryCache.state<{ forwards: Forward[] }>(forwardsKeys.list).data?.forwards, id)
-  return f ? forwardTitle(f) : `Forward ${id}`
+  return f ? forwardTitle(f) : `Tunnel ${id}`
 }
 
 // syncTaskTitle names a restore's or check's page from the cached tasks
@@ -52,6 +30,11 @@ function syncTaskTitle(id: string) {
     queryCache.state<{ tasks: SyncTask[] }>(syncKeys.tasks).data?.tasks.find((x) => x.id === id) ??
     queryCache.state<{ task: SyncTask }>(syncKeys.task(id)).data?.task
   return t ? taskTitle(t) : "Task"
+}
+
+function restoreTestTitle(id: string) {
+  const t = queryCache.state<{ test: RestoreTest }>(testKeys.test(id)).data?.test
+  return t ? testName(t) : "Test"
 }
 
 export type Page = {
@@ -75,6 +58,15 @@ export const homePage: Page = {
   title: "Home",
   path: "/",
   icon: LayoutDashboardIcon,
+}
+
+// timelinePage is everything that happened, under Home in the side panel.
+export const timelinePage: Page = {
+  title: "Timeline",
+  path: "/timeline",
+  icon: ScrollTextIcon,
+  cli: "ferrybox timeline",
+  keywords: ["history", "events", "what happened", "audit"],
 }
 
 // The dashboard's areas (plan 12a).
@@ -164,6 +156,21 @@ export const sections: { label: string; pages: Page[] }[] = [
         section: "Sync",
         keywords: ["scrub", "verify", "damaged", "backups"],
       },
+      {
+        title: "Test restores",
+        path: "/sync/tests",
+        icon: FlaskConicalIcon,
+        section: "Sync",
+        cli: "ferrybox sync tests ls",
+        keywords: ["verify", "does it work", "drill", "backups"],
+      },
+      {
+        title: "Storage",
+        path: "/sync/storage",
+        icon: HardDriveIcon,
+        section: "Sync",
+        keywords: ["disk", "size", "space", "full", "growth", "backups"],
+      },
     ],
   },
   {
@@ -210,6 +217,16 @@ export const contextsPage: Page = {
   section: "AWS",
   parent: "/aws/clusters",
   keywords: ["kubeconfig", "kubectl", "kubernetes", "k8s", "use-context", "current context"],
+}
+
+// newBackupPage sets a backup up; the Apps page links it.
+export const newBackupPage: Page = {
+  title: "New backup",
+  path: "/sync/new",
+  icon: PlusIcon,
+  section: "Sync",
+  parent: "/sync/apps",
+  keywords: ["add", "set up", "schedule", "pull", "database", "folder"],
 }
 
 // settingsPage is the sidebar's Settings item; its path redirects to the
@@ -279,12 +296,14 @@ export const awsHistoryPage: Page = {
 
 export const allPages: Page[] = [
   homePage,
+  timelinePage,
   ...sections.flatMap((s) => s.pages),
   settingsPage,
   activityPage,
   aboutPage,
   awsHistoryPage,
   contextsPage,
+  newBackupPage,
   // Last: the command box shows the first few pages with an empty query.
   ...settingsTabs,
 ]
@@ -357,10 +376,12 @@ export const detailRoutes: DetailRoute[] = [
   { pattern: "/ssh/hosts/:name", parent: "/ssh/hosts", title: (p) => p.name },
   { pattern: "/tunnels/:id", parent: "/tunnels", title: (p) => forwardPageTitle(p.id) },
   { pattern: "/sync/apps/:app", parent: "/sync/apps", title: (p) => p.app },
+  { pattern: "/sync/apps/:app/restore", parent: "/sync/apps", title: (p) => `Restore ${p.app}`, listParams: [] },
   { pattern: "/sync/connections/:name", parent: "/sync/connections", title: (p) => p.name },
   { pattern: "/sync/runs/:id", parent: "/sync/runs", title: (p) => knownRunTitle(p.id) },
   { pattern: "/sync/snapshots/:tag", parent: "/sync/snapshots", title: (p) => p.tag, listParams: ["app", "job"] },
   { pattern: "/sync/tasks/:id", parent: "/sync/tasks", title: (p) => syncTaskTitle(p.id) },
+  { pattern: "/sync/tests/:id", parent: "/sync/tests", title: (p) => restoreTestTitle(p.id) },
   { pattern: "/aws/sso/:name", parent: "/aws/sso", title: (p) => p.name },
   { pattern: "/aws/sessions/:profile", parent: "/aws/sessions", title: (p) => p.profile },
 ]

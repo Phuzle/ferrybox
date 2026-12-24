@@ -71,7 +71,7 @@ describe("a forward in words", () => {
     expect(forwardInWords(fwd({ bindAddr: "127.0.0.1" }))).toBe("this Mac's 5432 → db:5432 on web-prod")
     expect(forwardInWords(fwd({ bindAddr: "0.0.0.0" }))).toBe("this Mac's 0.0.0.0:5432 → db:5432 on web-prod")
     expect(forwardInWords(fwd({ targetHost: "fd00::5" }))).toBe("this Mac's 5432 → [fd00::5]:5432 on web-prod")
-    expect(forwardInWords(fwd({ kind: "R", bindPort: 0 }))).toBe("web-prod's a port the server picks → db:5432 on this Mac")
+    expect(forwardInWords(fwd({ kind: "R", bindPort: 0 }))).toBe("web-prod's a port the host picks → db:5432 on this Mac")
   })
 
   test("a kubectl port-forward by its resource and cluster (T-54)", () => {
@@ -228,7 +228,7 @@ describe("pages, links and the command box", () => {
     const r = routeFor("/tunnels/3")
     expect(r?.page.path).toBe("/tunnels")
     expect(r?.detail?.pattern).toBe("/tunnels/:id")
-    expect(pageTitle(r)).toBe("Forward 3 · Tunnels")
+    expect(pageTitle(r)).toBe("Tunnel 3 · Tunnels")
     queryCache.set("/v1/forwards", { forwards: [fwd({})] })
     expect(pageTitle(r)).toBe("web-prod -L 5432 · Tunnels")
     expect(routeFor("/tunnels")?.page.section).toBe("Tunnels")
@@ -258,9 +258,9 @@ describe("pages, links and the command box", () => {
     w.expect(3, "web-prod -L 5432")
     now += 3_000
     const t = w.settle([fwd({ since: new Date(now).toISOString() })])
-    expect(t).toEqual([{ id: 3, kind: "success", title: "Forward web-prod -L 5432 connected", description: "this Mac's 5432 → db:5432 on web-prod" }])
+    expect(t).toEqual([{ id: 3, kind: "success", title: "Tunnel web-prod -L 5432 connected", description: "this Mac's 5432 → db:5432 on web-prod" }])
     w.expect(3, "web-prod -L 5432")
-    expect(w.settle([fwd({ state: "waiting-for-you" })])[0].title).toBe("Forward web-prod -L 5432 waits for you")
+    expect(w.settle([fwd({ state: "waiting-for-you" })])[0].title).toBe("Tunnel web-prod -L 5432 waits for you")
   })
 })
 

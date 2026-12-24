@@ -26,6 +26,7 @@ import (
 
 	"github.com/Phuzle/ferrybox/internal/api"
 	"github.com/Phuzle/ferrybox/internal/daemon"
+	"github.com/Phuzle/ferrybox/internal/history"
 	"github.com/Phuzle/ferrybox/internal/keys"
 	"github.com/Phuzle/ferrybox/internal/keys/store"
 	"github.com/Phuzle/ferrybox/internal/notify"
@@ -70,6 +71,9 @@ type Service struct {
 	Askpass *sshm.Askpass
 	// Notify gets key.installed and key.install_failed; nil sends none.
 	Notify notify.Poster
+	// History, when set, gets a timeline line for each install and
+	// uninstall.
+	History history.Recorder
 	// Remote is how install and uninstall reach servers (tests set SSH and
 	// Args).
 	Remote keys.Remote
@@ -572,8 +576,31 @@ func (s *Service) startJob(action string, k keys.Key, host string, force bool) (
 			log.Info("key job done", "result", res)
 		}
 		s.notifyJob(action, k, host, res, err)
+		if s.History != nil && s.ctx.Err() == nil {
+			s.History.Record(jobLine(action, k, host, res, err))
+		}
 	})
 	return view, nil
+}
+
+// jobLine is how a job ended, for the timeline. Why it failed is on the
+// key's page: ssh's words do not go in there.
+func jobLine(action string, k keys.Key, host string, res keys.InstallResult, err error) history.Event {
+	e := history.Event{Kind: history.Key, Object: k.Name, Result: history.OK, Link: "/keys/" + url.PathEscape(k.ID)}
+	switch {
+	case action == "install" && err != nil:
+		e.Result, e.Text = history.Failed, "Key not installed on "+host
+	case action == "install":
+		e.Text = "Key installed on " + host
+		if res == keys.Present {
+			e.Detail = "It was there already"
+		}
+	case err != nil:
+		e.Result, e.Text = history.Failed, "Key not removed from "+host
+	default:
+		e.Text = "Key removed from " + host
+	}
+	return e
 }
 
 func (s *Service) notifyJob(action string, k keys.Key, host string, res keys.InstallResult, err error) {

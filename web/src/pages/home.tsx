@@ -1,765 +1,512 @@
-import * as React from "react"
-import {
-  ArchiveIcon,
-  BellIcon,
-  ChevronRightIcon,
-  CircleCheckIcon,
-  CircleXIcon,
-  CloudIcon,
-  KeyRoundIcon,
-  TerminalIcon,
-  TriangleAlertIcon,
-  type LucideIcon,
-} from "lucide-react"
+// The Overview: how everything is, and what needs you. The one page with
+// panels and more than one graph (conventions 10 and 11). It works without
+// the history routes: what is not known yet says so.
 
-import { HealthDot, healthLabel } from "@/components/health-dot"
-import { notificationTitle, severityIcon } from "@/components/notification-bell"
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Badge } from "@/components/ui/badge"
+import * as React from "react"
+import { ArchiveIcon, ArrowRightIcon, CableIcon, CloudIcon, CopyIcon, KeyRoundIcon, PlayIcon, PlugZapIcon, ServerIcon, type LucideIcon } from "lucide-react"
+
+import { AWSSignInDialog } from "@/components/aws-sign-in"
+import { LineChart } from "@/components/line-chart"
+import { Failed, PageHeader } from "@/components/page"
+import { Segments } from "@/components/segments"
+import { RunBars, Spark, Strip } from "@/components/small-charts"
+import { Light, Pill, Why, healthLabel, healthTone, toneInk } from "@/components/state"
 import { Button } from "@/components/ui/button"
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
-import {
-  Item,
-  ItemContent,
-  ItemDescription,
-  ItemActions,
-  ItemGroup,
-  ItemMedia,
-  ItemSeparator,
-  ItemTitle,
-} from "@/components/ui/item"
 import { Skeleton } from "@/components/ui/skeleton"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
-import {
-  type AWSProfile,
-  type AWSStatus,
-  type HealthState,
-  type HostStatus,
-  type HostsResponse,
-} from "@/lib/api"
-import { contextShortName } from "@/lib/aws-clusters"
-import type { Forward, ForwardState } from "@/lib/aws-databases"
-import { countdown, greeting, plural, sentence, timeAgo } from "@/lib/format"
-import { hiddenCount, hostsWithKeyPath, keysKeys } from "@/lib/keys"
-import type { KeyList, Prompt } from "@/lib/keys-api"
-import {
-  hostHref,
-  hostsHref,
-  keyHref,
-  notificationPage,
-  profileHref,
-  tunnelHref,
-} from "@/lib/links"
+import { Spinner } from "@/components/ui/spinner"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { copyText, runAction } from "@/lib/actions"
+import type { AWSStatus, HostsResponse } from "@/lib/api"
+import type { Forward } from "@/lib/aws-databases"
+import { newBackupPath } from "@/lib/drafts"
+import { sentence, timeAgo } from "@/lib/format"
+import { type HostsHistory, type Range, type Timeline, type TunnelsHistory, allAnswerTimes, answerParts, answerText, answerTick, answerTimes, gapWords, historyFailed, historyKeys, hostCells, median, percent, ranges, uptime, worstCells } from "@/lib/history"
+import { hostsApi, hostsKeys, loginLabel } from "@/lib/hosts"
+import type { Prompt } from "@/lib/keys-api"
+import { hostHref, hostsHref, linkPage, notificationPage } from "@/lib/links"
 import type { Need } from "@/lib/needs"
+import { notificationTitle } from "@/components/notification-bell"
+import { needsSummary, stillReading, type NeedPart, unreadText } from "@/lib/needs"
 import { useNotifications } from "@/lib/notifications"
+import { answerMs, backupApps, backupJobs, byHealth, carries, hostCounts, noAnswerWords, runBars, shownHealth, tunnelCounts, visible } from "@/lib/overview"
+import { pullApi, runData, type PullApp, type Run, type Schedule } from "@/lib/pulls"
 import { Link, rowLink } from "@/lib/router"
-import { trouble, type Schedule } from "@/lib/pulls"
-import { appCounts, appPath, appsPath, type SyncApp, type SyncApps } from "@/lib/sync"
-import { type Poll } from "@/lib/use-poll"
+import { appPath, appsPath, formatBytes, type SyncApps } from "@/lib/sync"
+import type { Tone } from "@/lib/tone"
+import type { Poll } from "@/lib/use-poll"
 import { useQuery } from "@/lib/use-query"
+import { useTakesDrafts } from "@/lib/use-takes-drafts"
 import { cn } from "@/lib/utils"
 
-const order: Record<HealthState, number> = {
-  down: 0,
-  slow: 1,
-  unknown: 2,
-  up: 3,
-}
-
-function byHealth(a: HostStatus, b: HostStatus) {
-  return (
-    order[a.health.state] - order[b.health.state] ||
-    a.name.localeCompare(b.name)
-  )
-}
-
-// visible leaves out shadowed hosts: an earlier Host line with the same name
-// wins in ssh, so they are never used (the Hosts screen hides them too).
-export function visible(data: HostsResponse): HostStatus[] {
-  return data.hosts.filter((h) => !h.shadowed)
-}
-
-function countStates(hosts: HostStatus[]) {
-  const n: Record<HealthState, number> = { up: 0, slow: 0, down: 0, unknown: 0 }
-  for (const h of hosts) n[h.health.state]++
-  return n
-}
-
-function healthText(h: HostStatus) {
-  const s = h.health
-  if (s.via) return `through ${s.via}`
-  if ((s.state === "up" || s.state === "slow") && s.latency_ms !== undefined)
-    return `${healthLabel[s.state]} · ${s.latency_ms} ms`
-  return healthLabel[s.state]
-}
-
-function address(h: HostStatus) {
-  const host = h.hostname || h.name
-  return `${h.user ? h.user + "@" : ""}${host}${h.port && h.port !== 22 ? ":" + h.port : ""}`
-}
-
-// TextLink is a link inside a card's text: a count or a name that opens
-// the list or the object it names (convention 1).
-function TextLink({ className, ...props }: React.ComponentProps<typeof Link>) {
-  return (
-    <Link
-      className={cn("underline-offset-4 hover:underline", className)}
-      {...props}
-    />
-  )
-}
-
-function AreaCard({
-  icon: Icon,
-  title,
-  href,
-  children,
-}: {
-  icon: LucideIcon
-  title: string
-  href: string
-  children: React.ReactNode
-}) {
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <span className="flex size-8 items-center justify-center rounded-md bg-accent text-primary">
-            <Icon className="size-4" />
-          </span>
-          {title}
-        </CardTitle>
-        <CardAction>
-          <Button variant="ghost" size="icon" asChild>
-            <Link href={href} aria-label={`Open ${title}`}>
-              <ChevronRightIcon />
-            </Link>
-          </Button>
-        </CardAction>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-3">{children}</CardContent>
-    </Card>
-  )
-}
-
-function SSHCard({ hosts }: { hosts: Poll<HostsResponse> }) {
-  if (!hosts.data) {
-    return (
-      <AreaCard icon={TerminalIcon} title="SSH" href="/ssh/hosts">
-        {hosts.error ? (
-          <p className="text-sm text-muted-foreground">{sentence(hosts.error.message)}</p>
-        ) : (
-          <>
-            <Skeleton className="h-8 w-32" />
-            <Skeleton className="h-4 w-48" />
-          </>
-        )}
-      </AreaCard>
-    )
-  }
-  const list = visible(hosts.data)
-  const n = countStates(list)
-  const lines = [...list]
-    .sort(byHealth)
-    .filter((h) => h.health.state !== "up")
-    .slice(0, 3)
-  return (
-    <AreaCard icon={TerminalIcon} title="SSH" href="/ssh/hosts">
-      <div>
-        <TextLink href="/ssh/hosts" className="block text-2xl font-semibold tracking-tight">
-          {list.length === 0
-            ? "No hosts yet"
-            : `${n.up + n.slow} of ${plural(list.length, "host")} up`}
-        </TextLink>
-        <p className="text-sm text-muted-foreground">
-          {list.length === 0 ? (
-            "Add one with ferrybox hosts add."
-          ) : n.slow + n.down + n.unknown === 0 ? (
-            "Every host answers."
-          ) : (
-            (
-              [
-                ["slow", n.slow, `${n.slow} slow`],
-                ["down", n.down, `${n.down} down`],
-                ["unknown", n.unknown, `${n.unknown} not checked`],
-              ] as const
-            )
-              .filter(([, count]) => count > 0)
-              .map(([state, , text], i) => (
-                <React.Fragment key={state}>
-                  {i > 0 && " · "}
-                  <TextLink href={hostsHref(state)}>{text}</TextLink>
-                </React.Fragment>
-              ))
-          )}
-        </p>
-      </div>
-      {lines.length > 0 && (
-        <ul className="flex flex-col gap-1.5 text-sm">
-          {lines.map((h) => (
-            <li key={h.name} className="flex items-center gap-2">
-              <HealthDot state={h.health.state} />
-              <TextLink href={hostHref(h.name)} className="truncate">
-                {h.name}: {healthText(h).toLowerCase()}
-              </TextLink>
-            </li>
-          ))}
-        </ul>
-      )}
-    </AreaCard>
-  )
-}
-
-function CardLoading<T>({ poll }: { poll: Poll<T> }) {
-  return poll.error ? (
-    <p className="text-sm text-muted-foreground">{sentence(poll.error.message)}</p>
-  ) : (
-    <>
-      <Skeleton className="h-8 w-32" />
-      <Skeleton className="h-4 w-48" />
-    </>
-  )
-}
-
-// KeysCard counts the keys the Keys list shows: hidden ones (T-67) only
-// as a footnote.
-function KeysCard({ keys }: { keys: Poll<KeyList> }) {
-  if (!keys.data) {
-    return (
-      <AreaCard icon={KeyRoundIcon} title="Keys" href="/keys">
-        <CardLoading poll={keys} />
-      </AreaCard>
-    )
-  }
-  const list = keys.data.keys.filter((k) => !k.hidden)
-  const used = list.filter((k) => (k.hosts ?? []).length > 0).length
-  // The keys on the most hosts, each a link to its page.
-  const top = [...list]
-    .sort((a, b) => (b.hosts ?? []).length - (a.hosts ?? []).length || a.name.localeCompare(b.name))
-    .slice(0, 3)
-  const found = (keys.data.ssh_dir ?? []).filter((f) => !f.imported && !f.hidden).length
-  const hidden = hiddenCount(keys.data)
-  return (
-    <AreaCard icon={KeyRoundIcon} title="Keys" href="/keys">
-      <div>
-        <TextLink href="/keys" className="block text-2xl font-semibold tracking-tight">
-          {list.length === 0 ? "No keys yet" : plural(list.length, "key")}
-        </TextLink>
-        <p className="text-sm text-muted-foreground">
-          {list.length === 0
-            ? "Make one with ferrybox keys new."
-            : used === 0
-              ? "None installed on a server yet."
-              : `${used} installed on servers.`}
-        </p>
-      </div>
-      {top.length > 0 && (
-        <ul className="flex flex-col gap-1.5 text-sm">
-          {top.map((k) => {
-            const on = (k.hosts ?? []).length
-            return (
-              <li key={k.id} className="flex items-center gap-2">
-                <KeyRoundIcon className="size-4 shrink-0 text-muted-foreground" />
-                <TextLink href={keyHref(k.id)} className="truncate">
-                  {k.name}
-                </TextLink>
-                <span className="ml-auto shrink-0 text-muted-foreground">
-                  {on === 0 ? (
-                    "not installed"
-                  ) : (
-                    <TextLink href={hostsWithKeyPath(k.id)}>{plural(on, "host")}</TextLink>
-                  )}
-                </span>
-              </li>
-            )
-          })}
-        </ul>
-      )}
-      {found > 0 && (
-        <p className="text-sm text-muted-foreground">
-          <TextLink href="/keys">
-            {plural(found, "key")} in ~/.ssh {found === 1 ? "is" : "are"} not in
-            ferrybox yet.
-          </TextLink>
-        </p>
-      )}
-      {hidden > 0 && (
-        <p className="text-sm text-muted-foreground">{plural(hidden, "hidden key")} not counted.</p>
-      )}
-    </AreaCard>
-  )
-}
-
-// useNow ticks every second, for countdowns.
-function useNow() {
-  const [now, setNow] = React.useState(() => Date.now())
-  React.useEffect(() => {
-    const id = window.setInterval(() => setNow(Date.now()), 1000)
-    return () => window.clearInterval(id)
-  }, [])
-  return now
-}
-
-function expiresAt(p: AWSProfile): number | undefined {
-  const at = p.sign_in_expires ?? p.role_expires
-  return at ? new Date(at).getTime() : undefined
-}
-
-// tunnelHealth is a tunnel's state as a dot: up, on its way, or not.
-function tunnelHealth(state: ForwardState): HealthState {
-  if (state === "connected") return "up"
-  if (state === "starting" || state === "retrying") return "slow"
-  return "down"
-}
-
-function AWSCard({ aws }: { aws: Poll<AWSStatus> }) {
-  const now = useNow()
-  // A daemon without the forwards route on HTTP answers an error: the
-  // card then just has no tunnels.
-  const forwards = useQuery<{ forwards: Forward[] }>("/v1/forwards", { pollMs: 30_000 })
-  // SSM tunnels and kubectl port-forwards (plain ssh forwards are a host's).
-  const tunnels = (forwards.data?.forwards ?? []).filter((f) => (f.via === "ssm" || f.via === "kubectl") && f.enabled)
-  if (!aws.data) {
-    return (
-      <AreaCard icon={CloudIcon} title="AWS" href="/aws/sessions">
-        <CardLoading poll={aws} />
-      </AreaCard>
-    )
-  }
-  const list = aws.data.profiles
-  const warn = aws.data.warn_minutes_effective * 60_000
-  const signedIn = list.filter((p) => p.healthy && !p.needs_sign_in).length
-  const timed = list
-    .map((p) => ({ p, at: expiresAt(p) }))
-    .filter((x): x is { p: AWSProfile; at: number } => x.at !== undefined)
-    .sort((a, b) => a.at - b.at)
-    .slice(0, 3)
-  return (
-    <AreaCard icon={CloudIcon} title="AWS" href="/aws/sessions">
-      <div>
-        <TextLink href="/aws/sessions" className="block text-2xl font-semibold tracking-tight">
-          {list.length === 0
-            ? "No profiles yet"
-            : `${signedIn} of ${plural(list.length, "profile")} signed in`}
-        </TextLink>
-        <p className="text-sm text-muted-foreground">
-          {list.length === 0
-            ? "Add one with ferrybox aws profiles add."
-            : "Sign-ins and when they run out."}
-        </p>
-      </div>
-      {timed.length > 0 && (
-        <ul className="flex flex-col gap-1.5 text-sm">
-          {timed.map(({ p, at }) => {
-            const left = (at - now) / 1000
-            const state: HealthState =
-              left <= 0 || p.needs_sign_in
-                ? "down"
-                : at - now < warn
-                  ? "slow"
-                  : "up"
-            return (
-              <li key={p.profile} className="flex items-center gap-2">
-                <HealthDot state={state} />
-                <TextLink href={profileHref(p.profile)} className="truncate">
-                  {p.profile}
-                </TextLink>
-                <span className="ml-auto text-muted-foreground tabular-nums">
-                  {left <= 0 ? "expired" : countdown(left)}
-                </span>
-              </li>
-            )
-          })}
-        </ul>
-      )}
-      {tunnels.length > 0 && (
-        <div className="flex flex-col gap-1.5 text-sm">
-          <TextLink href="/aws/databases" className="text-muted-foreground">
-            {plural(tunnels.length, "tunnel")} on
-          </TextLink>
-          <ul className="flex flex-col gap-1.5">
-            {tunnels.slice(0, 3).map((f) => (
-              <li key={f.id} className="flex items-center gap-2">
-                <HealthDot state={tunnelHealth(f.state)} />
-                <TextLink href={tunnelHref(f)} className="truncate">
-                  {f.via === "kubectl" ? (f.resource ?? `port-forward ${f.id}`) : (f.targetHost?.split(".")[0] ?? `tunnel ${f.id}`)}
-                </TextLink>
-                <span className="ml-auto shrink-0 text-muted-foreground">
-                  {f.via === "kubectl" ? (f.kubeCluster ?? contextShortName(f.host)) : f.host}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-    </AreaCard>
-  )
-}
-
-// BackupsCard is Sync's line: how many apps' backups are healthy, damaged,
-// failing, late or not there yet, and the ones to look at.
-function BackupsCard({ backups, schedules }: { backups: Poll<SyncApps>; schedules?: Schedule[] }) {
-  if (!backups.data) {
-    return (
-      <AreaCard icon={ArchiveIcon} title="Backups" href={appsPath}>
-        <CardLoading poll={backups} />
-      </AreaCard>
-    )
-  }
-  const apps = backups.data.tenants
-  const failing = new Set(schedules?.filter((s) => trouble(s).failing).map((s) => s.tenant))
-  const n = appCounts(apps, failing)
-  // What is wrong with an app, worst first; "" when nothing is.
-  const wrong = (a: SyncApp) => (a.health === "damaged" ? "damaged" : a.disabled ? "" : failing.has(a.name) ? "failing" : a.health === "late" ? "late" : "")
-  const rank = (a: SyncApp) => ["damaged", "failing", "late", ""].indexOf(wrong(a))
-  const rest = [
-    n.damaged && `${n.damaged} damaged`,
-    n.failing && `${n.failing} failing`,
-    n.late && `${n.late} late`,
-    n.empty && `${n.empty} with no backup yet`,
-    n.disabled && `${n.disabled} disabled`,
-    n.other && `${n.other} to look at`,
-  ].filter(Boolean)
-  // What is wrong first, then the newest backups.
-  const top = [...apps]
-    .sort((a, b) => rank(a) - rank(b) || (b.lastBackup ?? "").localeCompare(a.lastBackup ?? ""))
-    .slice(0, 3)
-  return (
-    <AreaCard icon={ArchiveIcon} title="Backups" href={appsPath}>
-      <div>
-        <TextLink href={appsPath} className="block text-2xl font-semibold tracking-tight">
-          {apps.length === 0 ? "No apps yet" : `${n.healthy} of ${plural(apps.length, "app")} healthy`}
-        </TextLink>
-        <p className="text-sm text-muted-foreground">
-          {apps.length === 0 ? "Add one to back it up to this Mac." : rest.length === 0 ? "Every app has a good backup." : `${rest.join(" · ")}.`}
-        </p>
-      </div>
-      {top.length > 0 && (
-        <ul className="flex flex-col gap-1.5 text-sm">
-          {top.map((a) => (
-            <li key={a.name} className="flex items-center gap-2">
-              <HealthDot state={wrong(a) === "late" ? "slow" : wrong(a) ? "down" : a.health === "ok" && !a.disabled ? "up" : "unknown"} />
-              <TextLink href={appPath(a.name)} className="truncate">
-                {a.name}
-              </TextLink>
-              <span className="ml-auto shrink-0 text-muted-foreground">
-                {wrong(a) ? wrong(a) : a.disabled ? "disabled" : a.lastBackup ? timeAgo(a.lastBackup) : "no backup yet"}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </AreaCard>
-  )
-}
-
-function AlertsCard({ onOpen }: { onOpen: () => void }) {
-  const { list, error } = useNotifications()
-  const latest = (list?.notifications ?? []).filter((n) => !n.read).slice(0, 3)
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <span className="flex size-8 items-center justify-center rounded-md bg-accent text-primary">
-            <BellIcon className="size-4" />
-          </span>
-          Alerts
-        </CardTitle>
-        <CardAction>
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Open notifications"
-            onClick={onOpen}
-          >
-            <ChevronRightIcon />
-          </Button>
-        </CardAction>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-3">
-        {!list ? (
-          error ? (
-            <p className="text-sm text-muted-foreground">{sentence(error.message)}</p>
-          ) : (
-            <Skeleton className="h-8 w-32" />
-          )
-        ) : (
-          <>
-            <div>
-              <button
-                type="button"
-                onClick={onOpen}
-                className="block text-left text-2xl font-semibold tracking-tight underline-offset-4 hover:underline"
-              >
-                {list.unread === 0 ? "All read" : `${list.unread} unread`}
-              </button>
-              <p className="text-sm text-muted-foreground">
-                {list.notifications.length === 0
-                  ? "Nothing has happened yet."
-                  : plural(list.notifications.length, "open notification")}
-              </p>
-            </div>
-            {latest.length > 0 && (
-              <ul className="flex flex-col gap-1.5 text-sm">
-                {latest.map((n) => {
-                  const { icon: Icon, className } =
-                    severityIcon[n.severity] ?? severityIcon.info
-                  return (
-                    <li key={n.id} className="flex items-center gap-2">
-                      <Icon className={cn("size-4 shrink-0", className)} />
-                      <TextLink href={notificationPage(n)} className="truncate">
-                        {notificationTitle(n)}
-                      </TextLink>
-                      <span className="ml-auto shrink-0 text-muted-foreground">
-                        {timeAgo(n.updatedAt)}
-                      </span>
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
-          </>
-        )}
-      </CardContent>
-    </Card>
-  )
-}
-
-// unreadParts names what Home could not read, so "nothing needs you" does
-// not claim more than it checked.
-function unreadParts(...parts: [Poll<unknown>, string][]): string[] {
-  return parts.filter(([p]) => p.error && !p.data).map(([, name]) => name)
-}
-
-function NeedsCard({
-  needs,
-  loading,
-  unread,
-}: {
-  needs: Need[]
-  loading: boolean
-  unread: string[]
-}) {
-  const missing =
-    unread.length > 0 &&
-    `${sentence(
-      unread.length === 1
-        ? unread[0]
-        : `${unread.slice(0, -1).join(", ")} and ${unread[unread.length - 1]}`
-    )} could not be read, so ${unread.length === 1 ? "it is" : "they are"} not checked here.`
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Needs you</CardTitle>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-3">
-        {loading ? (
-          <Skeleton className="h-12 w-full" />
-        ) : needs.length === 0 ? (
-          <Item variant="muted">
-            <ItemMedia variant="icon">
-              <CircleCheckIcon className="text-status-up" />
-            </ItemMedia>
-            <ItemContent>
-              <ItemTitle>Nothing needs you</ItemTitle>
-              <ItemDescription>
-                {missing ||
-                  "No host is down, the SSH config reads cleanly, no AWS sign-in runs out soon, no ssh waits for a password and no backup is damaged."}
-              </ItemDescription>
-            </ItemContent>
-          </Item>
-        ) : (
-          <>
-            <ItemGroup>
-              {needs.map((need, i) => (
-                <div key={need.key} className="contents">
-                  {i > 0 && <ItemSeparator />}
-                  <Item>
-                    <ItemMedia variant="icon">
-                      {need.level === "error" ? (
-                        <CircleXIcon className="text-destructive" />
-                      ) : (
-                        <TriangleAlertIcon className="text-status-slow" />
-                      )}
-                    </ItemMedia>
-                    <ItemContent className="min-w-48">
-                      <ItemTitle>{need.title}</ItemTitle>
-                      <ItemDescription>{need.description}</ItemDescription>
-                    </ItemContent>
-                    {(need.command || need.href) && (
-                      <ItemActions className="ml-auto">
-                        {need.command && (
-                          <code className="rounded-md bg-muted px-2 py-1 font-mono text-xs">
-                            {need.command}
-                          </code>
-                        )}
-                        {need.href && (
-                          <Button variant="outline" size="sm" asChild>
-                            <Link
-                              href={need.href}
-                              aria-label={`Open: ${need.title}`}
-                            >
-                              Open
-                              <ChevronRightIcon data-icon="inline-end" />
-                            </Link>
-                          </Button>
-                        )}
-                      </ItemActions>
-                    )}
-                  </Item>
-                </div>
-              ))}
-            </ItemGroup>
-            {missing && (
-              <p className="text-sm text-muted-foreground">{missing}</p>
-            )}
-          </>
-        )}
-      </CardContent>
-    </Card>
-  )
-}
-
-function HostsCard({ hosts }: { hosts: Poll<HostsResponse> }) {
-  const list = hosts.data ? visible(hosts.data).sort(byHealth) : []
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Hosts</CardTitle>
-        <CardDescription>
-          Checked every 5 minutes. A host behind a jump host shows the jump
-          host.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        {!hosts.data ? (
-          <div className="flex flex-col gap-2">
-            <Skeleton className="h-8 w-full" />
-            <Skeleton className="h-8 w-full" />
-          </div>
-        ) : list.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            No hosts in your SSH config yet.
-          </p>
-        ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Host</TableHead>
-                <TableHead className="hidden lg:table-cell">Address</TableHead>
-                <TableHead className="hidden xl:table-cell">Group</TableHead>
-                <TableHead>Status</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {list.map((h) => (
-                <TableRow key={h.name} {...rowLink(hostHref(h.name))}>
-                  <TableCell className="font-medium">
-                    <span className="flex items-center gap-2">
-                      <Link href={hostHref(h.name)} className="hover:underline">
-                        {h.name}
-                      </Link>
-                      {h.source === "ferrybox" && (
-                        <Badge variant="secondary">ferrybox</Badge>
-                      )}
-                    </span>
-                  </TableCell>
-                  <TableCell className="hidden font-mono text-xs text-muted-foreground lg:table-cell">
-                    {address(h)}
-                  </TableCell>
-                  <TableCell className="hidden text-muted-foreground xl:table-cell">
-                    {h.group ?? ""}
-                  </TableCell>
-                  <TableCell>
-                    <span
-                      className="flex items-center gap-2"
-                      title={h.health.error}
-                    >
-                      <HealthDot state={h.health.state} />
-                      {healthText(h)}
-                    </span>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        )}
-      </CardContent>
-    </Card>
-  )
-}
-
-export function HomePage({
-  hosts,
-  aws,
-  prompts,
-  backups,
-  schedules,
-  needs,
-  onOpenNotifications,
-}: {
+type Parts = {
   hosts: Poll<HostsResponse>
   aws: Poll<AWSStatus>
   prompts: Poll<{ prompts: Prompt[] }>
   backups: Poll<SyncApps>
   schedules: Poll<{ schedules: Schedule[] }>
+  pulls: Poll<{ apps: PullApp[] }>
+  forwards: Poll<{ forwards: Forward[] }>
   needs: Need[]
-  onOpenNotifications: () => void
-}) {
-  const keys = useQuery<KeyList>(keysKeys.list, { pollMs: 60_000 })
-  const headline = hosts.loading
-    ? `${greeting()}.`
-    : needs.length === 0
-      ? `${greeting()}. Nothing needs you.`
-      : `${greeting()}. ${plural(needs.length, "thing needs", "things need")} you.`
+  now: number
+}
+
+const allLink = "rounded text-xs font-medium text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+const nameLink = "font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+
+function Panel({ title, note, tools, className, children }: { title: string; note?: React.ReactNode; tools?: React.ReactNode; className?: string; children: React.ReactNode }) {
   return (
-    <div className="flex flex-col gap-6">
-      <header className="flex flex-col gap-1">
-        <h1 className="text-3xl font-semibold tracking-tight">{headline}</h1>
-        <p className="text-muted-foreground">
-          Keys, hosts, AWS sessions and backups on this machine.
-        </p>
-      </header>
-      {hosts.error && hosts.data && (
-        <Alert variant="destructive">
-          <CircleXIcon />
-          <AlertTitle>Hosts are out of date</AlertTitle>
-          <AlertDescription>{sentence(hosts.error.message)}</AlertDescription>
-        </Alert>
-      )}
-      <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-5">
-        <KeysCard keys={keys} />
-        <SSHCard hosts={hosts} />
-        <AWSCard aws={aws} />
-        <BackupsCard backups={backups} schedules={schedules.data?.schedules} />
-        <AlertsCard onOpen={onOpenNotifications} />
-      </section>
-      <NeedsCard
-        needs={needs}
-        loading={hosts.loading}
-        unread={unreadParts(
-          [hosts, "hosts"],
-          [aws, "AWS sign-ins"],
-          [prompts, "waiting password prompts"],
-          [backups, "backups"],
-          [schedules, "backup schedules"]
-        )}
+    <section aria-label={title} className={cn("panel flex min-w-0 flex-col rounded-xl border p-4", className)}>
+      <div className="mb-3 flex min-h-7 items-center gap-2.5">
+        <h2 className="section-title">{title}</h2>
+        {note}
+        {tools && <div className="ml-auto flex items-center gap-2">{tools}</div>}
+      </div>
+      {children}
+    </section>
+  )
+}
+
+function Stat({ label, href, value, unit, foot, chart }: { label: string; href: string; value: React.ReactNode; unit?: string; foot: React.ReactNode; chart?: React.ReactNode }) {
+  return (
+    <section aria-label={label} className="panel relative flex min-w-0 flex-col justify-between gap-2 overflow-hidden rounded-xl border p-4 transition-colors hover:border-input">
+      <h2 className="section-title">
+        <Link href={href} className="outline-none after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring">
+          {label}
+        </Link>
+      </h2>
+      <div className="flex items-end justify-between gap-3">
+        <div className="min-w-0">
+          <div className="text-[1.625rem] leading-8 font-medium tracking-[-0.03em] whitespace-nowrap tabular-nums">
+            {value}
+            {unit && <span className="ml-1 text-[0.9375rem] tracking-normal text-muted-foreground">{unit}</span>}
+          </div>
+          <div className="mt-1 truncate text-xs text-muted-foreground">{foot}</div>
+        </div>
+        {chart && <div className="shrink-0 pb-1 max-sm:hidden">{chart}</div>}
+      </div>
+    </section>
+  )
+}
+const Of = ({ n, all }: { n: number; all: number }) => (
+  <>
+    {n}
+    <span className="text-muted-foreground">/{all}</span>
+  </>
+)
+
+export function HomePage(p: Parts) {
+  const [range, setRange] = React.useState<Range>("24h")
+  const list = p.hosts.data ? visible(p.hosts.data) : []
+  const counts = hostCounts(list)
+  const checked = list.length - counts.unknown
+  const said = needsSummary(p.needs, needParts(p))
+  const reading = p.hosts.loading || p.backups.loading || p.forwards.loading
+  // Nothing set up: no host, tunnel, app or AWS profile, and all of that read.
+  const fresh = !!p.hosts.data && !!p.backups.data && !!p.forwards.data && !!p.aws.data && !list.length && !p.backups.data.tenants.length && !p.forwards.data.forwards.length && !p.aws.data.profiles.length && !p.needs.length
+  return (
+    <>
+      <PageHeader
+        title="Overview"
+        summary={
+          !reading &&
+          !fresh && (
+            <>
+              {p.hosts.data && (
+                <>
+                  <span className={counts.down || !checked ? undefined : toneInk.ok}>
+                    {checked > 0 && `${counts.up + counts.slow} of ${checked} hosts up`}
+                    {checked > 0 && counts.unknown > 0 && ", "}
+                    {(counts.unknown > 0 || !checked) && `${counts.unknown} not checked`}
+                  </span>
+                  <span aria-hidden> · </span>
+                </>
+              )}
+              <span className={toneInk[said.tone]}>{said.words}</span>
+            </>
+          )
+        }
+        actions={!reading && !fresh && <Segments label="Time" value={range} options={ranges} onPick={setRange} />}
       />
-      <HostsCard hosts={hosts} />
+      {reading ? <ReadingBoard /> : fresh ? <Start /> : <Board {...p} range={range} />}
+    </>
+  )
+}
+
+function Board({ range, ...p }: Parts & { range: Range }) {
+  const { now } = p
+  const past = useQuery<HostsHistory>(historyKeys.hosts(range), { pollMs: 5 * 60_000 })
+  const tunnelsPast = useQuery<TunnelsHistory>(historyKeys.tunnels(range), { pollMs: 5 * 60_000 })
+  const runs = useQuery<{ runs: Run[] }>("/v1/sync/runs?limit=200", { pollMs: 60_000 })
+  const list = p.hosts.data ? visible(p.hosts.data).sort(byHealth) : []
+  const apps = p.backups.data?.tenants ?? []
+  const jobs = backupJobs(p.pulls.data?.apps ?? [], p.schedules.data?.schedules ?? [])
+  const states = backupApps(apps, jobs)
+  const watched = jobs.filter((j) => j.tone !== "idle")
+  const failing = watched.filter((j) => j.tone === "bad").length
+  const late = watched.filter((j) => j.tone === "warn").length
+  const t = tunnelCounts(p.forwards.data?.forwards ?? [])
+  // A host that was taken out keeps its history for a while: not counted here.
+  const kept = p.hosts.data && past.data ? { ...past.data, hosts: past.data.hosts.filter((h) => list.some((x) => x.name === h.host)) } : past.data
+  const up = uptime(kept)
+  const latency = median(list.map((h) => answerMs(h.health) ?? null))
+  const [answer, unit] = answerParts(latency)
+  const times = allAnswerTimes(kept)
+  const usual = median(times)
+  const words = ranges.find((r) => r.id === range)!.words
+  const cells = worstCells((kept?.hosts ?? []).map(hostCells), 24)
+  const open = (tunnelsPast.data?.buckets ?? []).map((b) => b.open)
+  const lost = <span className={toneInk.bad}>Could not be read</span>
+  const pastNote = past.loading ? "Reading" : historyFailed(past.error) ? lost : undefined
+  return (
+    <>
+      {p.hosts.error && p.hosts.data && <Failed title="Hosts are out of date" error={p.hosts.error} />}
+      <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+        <Stat label="Uptime" href="/ssh/hosts" value={percent(up)} foot={pastNote ?? (up === undefined ? "Not enough data yet" : words)} chart={up !== undefined && <Strip className="h-9 w-24" now={now} label="Whether any host was down, over time" cells={cells} />} />
+        <Stat
+          label="Answer time"
+          href="/ssh/hosts"
+          value={answer}
+          unit={unit}
+          foot={p.hosts.data ? (usual !== undefined ? `Usually ${answerText(usual)}` : latency === undefined ? noAnswerWords(list) : "Middle of all hosts now") : lost}
+          chart={<Spark values={times} width={104} height={40} label="Answer time" />}
+        />
+        <Stat
+          label="Tunnels open"
+          href="/tunnels"
+          value={p.forwards.data ? t.on ? <Of n={t.open} all={t.on} /> : 0 : "-"}
+          foot={!p.forwards.data ? lost : t.stuck ? <span className={toneInk.warn}>{t.stuck} stuck</span> : t.on ? "All open" : "None on"}
+          chart={<Spark values={open} width={104} height={40} label="Tunnels open" />}
+        />
+        <Stat
+          label="Backups good"
+          href={appsPath}
+          value={p.pulls.data && p.schedules.data ? watched.length ? <Of n={watched.length - failing - late} all={watched.length} /> : 0 : "-"}
+          foot={p.pulls.loading || p.schedules.loading ? "Reading" : !p.pulls.data || !p.schedules.data ? lost : failing || late ? <span className={failing ? toneInk.bad : toneInk.warn}>{[failing && `${failing} failing`, late && `${late} late`].filter(Boolean).join(", ")}</span> : watched.length ? "All good" : "None yet"}
+          chart={!!runs.data?.runs.length && <RunBars n={16} now={now} label="The newest backups" bars={runBars(runs.data.runs, 16)} />}
+        />
+      </div>
+      <Needs {...p} />
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,1.9fr)_minmax(0,1fr)]">
+        <Panel
+          title="Hosts by health"
+          tools={
+            <Link href={hostsHref()} className={allLink}>
+              {list.length > shownHosts ? `All ${list.length}` : "All"}
+            </Link>
+          }
+        >
+          {!p.hosts.data ? (
+            <Failed title="Could not read the hosts" error={p.hosts.error ?? new Error("no answer")} />
+          ) : list.length === 0 ? (
+            <Quiet>No hosts yet</Quiet>
+          ) : (
+            <HostRows list={list} past={past.data} forwards={p.forwards.data?.forwards ?? []} pulls={p.pulls.data?.apps ?? []} />
+          )}
+        </Panel>
+        <div className="flex min-w-0 flex-col gap-4">
+          <Panel title="Answer time" note={usual !== undefined && <span className="text-xs text-muted-foreground tabular-nums">usually {answerText(usual)}</span>}>
+            {past.loading ? (
+              <Skeleton className="h-33 w-full" />
+            ) : historyFailed(past.error) ? (
+              <Failed title="Could not read the history" error={past.error} onRetry={() => void past.refresh()} />
+            ) : (
+              <LineChart grid="rows" height={132} values={times} from={past.data ? Date.parse(past.data.from) : now - 86_400_000} to={past.data ? Date.parse(past.data.to) : now} format={answerText} tick={answerTick} gap={(at) => gapWords(kept?.hosts ?? [], at)} label="Answer time of all hosts" className="-ml-2 w-[calc(100%+0.5rem)]" />
+            )}
+          </Panel>
+          <Latest now={now} />
+        </div>
+      </div>
+      {states.length > 0 && (
+        <Panel
+          title="Backups"
+          tools={
+            <Link href={appsPath} className={allLink}>
+              {states.length > 4 ? `All ${states.length}` : "All"}
+            </Link>
+          }
+        >
+          <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            {states.slice(0, 4).map((a) => {
+              const bars = runBars((runs.data?.runs ?? []).filter((r) => r.tenant === a.app.name), 18)
+              return (
+                <li key={a.app.name} className="relative flex min-w-0 flex-col rounded-lg border bg-background/60 p-3 transition-colors hover:border-input">
+                  <div className="flex items-center gap-2">
+                    <Link href={appPath(a.app.name)} className="min-w-0 truncate font-medium outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-ring">
+                      {a.app.name}
+                    </Link>
+                    <Pill tone={a.tone} className="ml-auto shrink-0">{a.words}</Pill>
+                  </div>
+                  <div className="mt-3 flex items-end justify-between gap-2">
+                    <span className="text-lg font-medium tracking-tight tabular-nums">{formatBytes(a.app.storedBytes)}</span>
+                    {bars.length > 0 ? (
+                      <RunBars n={18} now={now} bars={bars} label={`Backups of ${a.app.name}`} />
+                    ) : (
+                      <span className="text-xs text-muted-foreground">{a.app.lastBackup ? `last ${timeAgo(a.app.lastBackup, now)}` : ""}</span>
+                    )}
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        </Panel>
+      )}
+    </>
+  )
+}
+
+const Quiet = ({ children }: { children: React.ReactNode }) => <p className="py-4 text-muted-foreground">{children}</p>
+
+// ---- what needs you
+
+const icons: Record<Need["kind"], LucideIcon> = { host: ServerIcon, aws: CloudIcon, backup: ArchiveIcon, key: KeyRoundIcon }
+
+// needParts is what the needs are read from, and how far that is.
+const needParts = (p: Parts): NeedPart[] =>
+  ([[p.hosts, "hosts"], [p.aws, "AWS sign-ins"], [p.prompts, "waiting password prompts"], [p.backups, "backups"], [p.schedules, "backup times"]] as [Poll<unknown>, string][]).map(([q, name]) => ({ name, read: q.data !== undefined, failed: !!q.error }))
+
+function Needs(p: Parts) {
+  const { needs } = p
+  const [all, setAll] = React.useState(false)
+  const [signIn, setSignIn] = React.useState<string>()
+  const urgent = needs.filter((n) => n.level === "error").length
+  const parts = needParts(p)
+  const missing = unreadText(parts)
+  if (!needs.length)
+    return (
+      <section aria-label="Needs you" className="panel flex items-center gap-3 rounded-xl border p-4">
+        <Light tone={missing || stillReading(parts) ? "idle" : "ok"} />
+        {missing || (stillReading(parts) ? "Reading the rest" : "Nothing needs you")}
+      </section>
+    )
+  const shown = all ? needs : needs.slice(0, 4)
+  return (
+    <Panel
+      title="Needs you"
+      note={urgent > 0 && <Pill tone="bad">{urgent} urgent</Pill>}
+      tools={
+        needs.length > 4 && (
+          <button type="button" aria-expanded={all} onClick={() => setAll((v) => !v)} className={allLink}>
+            {all ? "Show fewer" : `All ${needs.length}`}
+          </button>
+        )
+      }
+    >
+      <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {shown.map((n) => {
+          const Icon = icons[n.kind]
+          const tone: Tone = n.level === "error" ? "bad" : "warn"
+          return (
+            <li key={n.key} title={`${n.title}. ${n.description}`} className="flex min-w-0 flex-col rounded-lg border bg-background/60 p-3 transition-colors hover:border-input">
+              <div className={cn("flex items-center gap-2 text-xs font-medium", toneInk[tone])}>
+                <Icon className="size-3.5" aria-hidden />
+                {n.state}
+              </div>
+              {n.href ? (
+                <Link href={n.href} className={cn(nameLink, "mt-2 truncate")}>
+                  {n.name}
+                </Link>
+              ) : (
+                <span className="mt-2 truncate font-medium">{n.name}</span>
+              )}
+              <div className="mt-0.5 mb-2 line-clamp-2 text-xs text-muted-foreground">{n.line}</div>
+              <NeedAction need={n} onSignIn={setSignIn} />
+            </li>
+          )
+        })}
+      </ul>
+      {missing && <p className="mt-3 text-xs text-muted-foreground">{missing}</p>}
+      {signIn && <AWSSignInDialog session={signIn} onClose={() => setSignIn(undefined)} onDone={() => setSignIn(undefined)} />}
+    </Panel>
+  )
+}
+
+const plainButton = "mt-auto -ml-2 self-start text-primary hover:text-primary"
+
+// NeedAction is the one button that deals with a need, or opens its page.
+function NeedAction({ need, onSignIn }: { need: Need; onSignIn: (session: string) => void }) {
+  const [busy, setBusy] = React.useState(false)
+  const during = (f: () => Promise<unknown>) => {
+    setBusy(true)
+    void f().finally(() => setBusy(false))
+  }
+  const button = (Icon: LucideIcon, label: string, onClick: () => void) => (
+    <Button variant="ghost" size="sm" className={plainButton} disabled={busy} onClick={onClick} aria-label={`${label}: ${need.name}`}>
+      {busy ? <Spinner data-icon="inline-start" /> : <Icon data-icon="inline-start" />}
+      {label}
+    </Button>
+  )
+  const { act } = need
+  if (act?.kind === "sign-in") return button(CloudIcon, need.level === "error" ? "Sign in" : "Renew", () => onSignIn(act.session))
+  if (act?.kind === "check")
+    return button(PlugZapIcon, "Check now", () =>
+      during(() =>
+        runAction(() => hostsApi.check(act.host), {
+          success: (r) => (r.result === "ok" ? `${act.host} answers` : { title: `${act.host}: ${loginLabel[r.result].toLowerCase()}`, description: r.message }),
+          error: `Could not check ${act.host}`,
+          invalidate: hostsKeys.list,
+        })
+      )
+    )
+  if (act?.kind === "run")
+    return button(PlayIcon, "Back up now", () =>
+      during(() => runAction(() => pullApi.run(act.app, act.job), { success: `Backing up ${act.app}/${act.job}`, error: `${act.app}/${act.job} was not started`, invalidate: runData }))
+    )
+  if (need.command) return button(CopyIcon, "Copy command", () => void copyText(need.command!, "the command"))
+  if (!need.href) return null
+  return (
+    <Button variant="ghost" size="sm" className={plainButton} asChild>
+      <Link href={need.href} aria-label={`Open: ${need.name}`}>
+        <ArrowRightIcon data-icon="inline-start" />
+        Open
+      </Link>
+    </Button>
+  )
+}
+
+// ---- hosts
+
+// Trouble first, so with 40 hosts the ones left out are healthy; "All 40"
+// opens the list.
+const shownHosts = 7
+
+function HostRows({ list, past, forwards, pulls }: { list: HostsResponse["hosts"]; past?: HostsHistory; forwards: Forward[]; pulls: PullApp[] }) {
+  const trouble = list.filter((h) => ["down", "slow"].includes(shownHealth(h).state)).length
+  const shown = list.slice(0, Math.max(shownHosts, Math.min(trouble, 12)))
+  return (
+    <Table>
+      <TableHeader>
+        <TableRow>
+          <TableHead>Host</TableHead>
+          <TableHead className="text-right max-sm:hidden">Uptime</TableHead>
+          <TableHead className="text-right">Answer</TableHead>
+          <TableHead className="hidden text-right sm:table-cell">Usual</TableHead>
+          <TableHead className="hidden text-right lg:table-cell" title="Tunnels and backups that go through it">Carries</TableHead>
+          <TableHead className="hidden text-right md:table-cell">Trend</TableHead>
+          <TableHead className="text-right">State</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {shown.map((h) => {
+          const was = past?.hosts.find((x) => x.host === h.name)
+          const state = shownHealth(h).state
+          const tone = healthTone[state]
+          const low = was?.upPercent !== null && was?.upPercent !== undefined && was.upPercent < 99
+          return (
+            <TableRow key={h.name} {...rowLink(hostHref(h.name))}>
+              <TableCell>
+                <Link href={hostHref(h.name)} className={nameLink}>
+                  {h.name}
+                </Link>
+                <Why text={h.health.error ? sentence(h.health.error) : h.health.via && `Through ${h.health.via}`} />
+              </TableCell>
+              <TableCell className={cn("text-right tabular-nums max-sm:hidden", low && toneInk.bad)}>{percent(was?.upPercent)}</TableCell>
+              <TableCell className={cn("text-right tabular-nums", state === "slow" && toneInk.warn)}>{answerText(answerMs(h.health))}</TableCell>
+              <TableCell className="hidden text-right text-muted-foreground tabular-nums sm:table-cell">{answerText(was?.latencyMs)}</TableCell>
+              <TableCell className="hidden text-right text-muted-foreground tabular-nums lg:table-cell">{carries(h.name, forwards, pulls) || "-"}</TableCell>
+              <TableCell className="hidden text-right md:table-cell">
+                <Spark values={answerTimes(was)} tone={tone === "idle" ? "ok" : tone} width={92} height={24} label={`Answer time of ${h.name}`} />
+              </TableCell>
+              <TableCell className="text-right">
+                <Pill tone={tone}>{healthLabel[state]}</Pill>
+              </TableCell>
+            </TableRow>
+          )
+        })}
+      </TableBody>
+    </Table>
+  )
+}
+
+// ---- what happened
+
+const eventTone: Record<string, Tone> = { ok: "ok", failed: "bad", info: "idle" }
+const severityTone: Record<string, Tone> = { error: "bad", warning: "warn", success: "ok", info: "idle" }
+
+// lower starts a text in lower case, unless its first word is a name ("AWS").
+const lower = (s: string) => (/^[A-Z][a-z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s)
+
+// Latest is the newest of the timeline; a daemon without one has the
+// notifications.
+function Latest({ now }: { now: number }) {
+  const line = useQuery<Timeline>(historyKeys.timeline({ limit: 5 }), { pollMs: 60_000 })
+  const { list: notes } = useNotifications()
+  const rows = line.data?.events.length
+    ? line.data.events.map((e) => ({ id: e.id, tone: eventTone[e.result] ?? "idle", what: `${e.object}: ${lower(e.text)}${e.count > 1 ? `, ${e.count} times` : ""}`, at: e.at, href: linkPage(e.link) }))
+    : (notes?.notifications ?? []).filter((n) => !n.dismissed).slice(0, 5).map((n) => ({ id: n.id, tone: severityTone[n.severity] ?? "idle", what: notificationTitle(n), at: n.updatedAt, href: notificationPage(n) }))
+  return (
+    <Panel title="Latest" className="flex-1" tools={!!line.data?.events.length && <Link href="/timeline" className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">Timeline</Link>}>
+      {!rows.length ? (
+        <Quiet>{line.loading ? "Reading" : "Nothing yet"}</Quiet>
+      ) : (
+        <ol className="-my-1 flex flex-1 flex-col justify-between">
+          {rows.map((r) => (
+            <li key={r.id} className="flex items-center gap-2.5 py-1">
+              <Light tone={r.tone} className="size-1.5" />
+              {r.href ? (
+                <Link href={r.href} title={r.what} className={cn(nameLink, "min-w-0 truncate font-normal")}>
+                  {r.what}
+                </Link>
+              ) : (
+                <span className="min-w-0 truncate" title={r.what}>{r.what}</span>
+              )}
+              <span className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums">{timeAgo(r.at, now)}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </Panel>
+  )
+}
+
+// ---- before there is anything
+
+const steps: { title: string; text: string; kind?: "backup"; icon: LucideIcon; label: string; href: string }[] = [
+  { title: "Add a host", text: "Its name and address.", icon: ServerIcon, label: "Add host", href: "/ssh/hosts?new=1" },
+  { title: "Open a tunnel", text: "A port there, on this Mac.", icon: CableIcon, label: "New tunnel", href: "/tunnels?new=1" },
+  { title: "Keep a backup", text: "Of an app, on this Mac.", kind: "backup", icon: ArchiveIcon, label: "Add app", href: `${appsPath}?new=1` },
+]
+
+function Start() {
+  const drafts = useTakesDrafts()
+  return (
+    <div className="mx-auto grid w-full max-w-4xl gap-4 pt-[8vh] md:grid-cols-3">
+      {steps.map((s, i) => {
+        const [label, href] = s.kind === "backup" && drafts ? ["New backup", newBackupPath] : [s.label, s.href]
+        return (
+        <section key={s.title} className="panel flex flex-col items-start gap-1 rounded-xl border p-5">
+          <span className="mb-3 grid size-10 place-items-center rounded-xl bg-ok-soft text-ok-text">
+            <s.icon className="size-5" strokeWidth={1.6} aria-hidden />
+          </span>
+          <h2 className="text-[0.9375rem] font-medium">{s.title}</h2>
+          <p className="text-muted-foreground">{s.text}</p>
+          <Button variant={i ? "outline" : "default"} className="mt-4" asChild>
+            <Link href={href}>{label}</Link>
+          </Button>
+        </section>
+        )
+      })}
+    </div>
+  )
+}
+
+function ReadingBoard() {
+  return (
+    <div role="status" className="flex flex-col gap-4">
+      <span className="sr-only">Reading everything</span>
+      <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className="panel flex flex-col gap-3 rounded-xl border p-4">
+            <Skeleton className="h-3 w-20" />
+            <Skeleton className="h-7 w-24" />
+            <Skeleton className="h-3 w-28" />
+          </div>
+        ))}
+      </div>
+      <div className="panel flex flex-col gap-5 rounded-xl border p-4">
+        {[0, 1, 2, 3, 4].map((i) => (
+          <Skeleton key={i} className="h-4 w-full" />
+        ))}
+      </div>
     </div>
   )
 }

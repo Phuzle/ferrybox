@@ -3,6 +3,7 @@
 
 import type { DaemonChange, NotificationKind } from "@/lib/api"
 import { runData, scheduleData } from "@/lib/pulls"
+import { testData } from "@/lib/restore-tests"
 import type { KeyMatch } from "@/lib/query"
 
 const byPrefix: [string, string[]][] = [
@@ -14,6 +15,7 @@ const byPrefix: [string, string[]][] = [
   ["key.", ["/v1/keys", "/v1/key-jobs", "/v1/prompts"]],
   ["prompt.", ["/v1/prompts"]],
   ["sync.backup.", [...runData, "/v1/sync/tenants", "/v1/sync/jobs"]],
+  ["sync.test.", testData],
   ["ferrybox.update", ["/v1/status", "/v1/update"]],
 ]
 
@@ -35,6 +37,12 @@ export function changeInvalidations(c: DaemonChange): KeyMatch {
       key === "/v1/forwards" || key === "/v1/activity" || key === history || key.startsWith(history + "?")
   }
   switch (c.kind) {
+    case "timeline":
+      return ["/v1/timeline"]
+    case "history.hosts":
+    case "history.tunnels":
+    case "history.storage":
+      return [`/v1/${c.kind.replace(".", "/")}`]
     case "sync.tenants":
       // A disabled app's jobs stop, and a removed one's are gone.
       return ["/v1/sync/tenants", "/v1/sync/jobs", ...runData]
@@ -42,6 +50,10 @@ export function changeInvalidations(c: DaemonChange): KeyMatch {
       return ["/v1/sync/tenants", "/v1/sync/jobs"]
     case "sync.tasks":
       return ["/v1/sync/tasks", "/v1/activity"]
+    case "sync.drafts":
+      return ["/v1/sync/drafts"]
+    case "sync.tests":
+      return testData
     case "sync.runs":
       return runData
     case "sync.schedules":

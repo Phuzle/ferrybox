@@ -7,7 +7,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@/components/ui/sidebar"
-import { homePage, sections, type Page } from "@/lib/nav"
+import { homePage, sections, timelinePage, type Page } from "@/lib/nav"
 import { Link } from "@/lib/router"
 
 function NavItem({ page, current, badge }: { page: Page; current: string; badge?: React.ReactNode }) {
@@ -32,6 +32,7 @@ export function NavMain({ current, badges }: { current: string; badges: Record<s
         <SidebarGroupContent>
           <SidebarMenu>
             <NavItem page={homePage} current={current} badge={badges[homePage.path]} />
+            <NavItem page={timelinePage} current={current} />
           </SidebarMenu>
         </SidebarGroupContent>
       </SidebarGroup>

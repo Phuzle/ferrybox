@@ -25,6 +25,7 @@ import (
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 
+	"github.com/Phuzle/ferrybox/internal/history"
 	"github.com/Phuzle/ferrybox/internal/sync/protocol"
 	"github.com/Phuzle/ferrybox/internal/sync/store"
 )
@@ -55,6 +56,8 @@ type Handler struct {
 	st  *store.Store
 	log *slog.Logger
 	now func() time.Time
+	// history, when set, gets a line for each backup a client pushed.
+	history history.Recorder
 
 	// Work in flight, across all clients: past these, 503 with Retry-After.
 	uploads, downloads, commits chan struct{}
@@ -617,8 +620,12 @@ func (h *Handler) commit(q *request, job, tag string) error {
 		h.log.Info("sync: snapshot committed", "tenant", q.tenant, "job", job, "tag", tag, "request", q.id)
 	}
 	q.bytes(status, "application/json", receipt)
+	own := q.pull != nil && q.r.Header.Get(PullPhaseHeader) == PullPhaseBackup
+	if created && !own && h.history != nil { // a pull's own backup gets its line when the run ends
+		h.history.Record(pushedLine(q.tenant, job, tag, receipt))
+	}
 	if q.pull != nil {
-		q.pull.committed(job, tag, receipt, q.r.Header.Get(PullPhaseHeader) == PullPhaseBackup)
+		q.pull.committed(job, tag, receipt, own)
 	}
 	return nil
 }

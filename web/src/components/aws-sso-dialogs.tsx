@@ -68,9 +68,9 @@ export function DiffView({ diff }: { diff: string }) {
           key={i}
           className={
             l.startsWith("+")
-              ? "text-emerald-700 dark:text-emerald-400"
+              ? "text-ok-text"
               : l.startsWith("-")
-                ? "text-red-700 dark:text-red-400"
+                ? "text-bad-text"
                 : "text-muted-foreground"
           }
         >
@@ -470,12 +470,12 @@ function PickRoles({ session, onDone, onSignIn }: { session: string; onDone: () 
         </div>
       )}
       {data.accounts.some((a) => a.error) && (
-        <p className="text-sm text-amber-700 dark:text-amber-400">
+        <p className="text-sm text-warn-text">
           Roles of {data.accounts.filter((a) => a.error).map((a) => a.name || a.id).join(", ")} could not be listed.
         </p>
       )}
       {data.stale.length > 0 && (
-        <p className="text-sm text-amber-700 dark:text-amber-400">
+        <p className="text-sm text-warn-text">
           {data.stale.join(", ")} point at roles that are gone. ferrybox leaves them as they are.
         </p>
       )}

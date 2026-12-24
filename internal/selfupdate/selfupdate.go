@@ -43,6 +43,7 @@ import (
 
 	"github.com/Phuzle/ferrybox/internal/api"
 	"github.com/Phuzle/ferrybox/internal/daemon"
+	"github.com/Phuzle/ferrybox/internal/history"
 	"github.com/Phuzle/ferrybox/internal/notify"
 )
 
@@ -98,6 +99,8 @@ type Updater struct {
 	Soft []Busy
 	// Notify gets the ferrybox.update events; nil sends none.
 	Notify notify.Poster
+	// History, when set, gets a timeline line for each update.
+	History history.Recorder
 	// Restart stops the daemon so that it exits with ExitRestart.
 	Restart func()
 
@@ -228,6 +231,7 @@ func (u *Updater) announce(ctx context.Context) {
 	prev := strings.TrimSpace(string(old))
 	if err == nil && prev != "" && !Same(prev, u.Version) {
 		u.log.Info("ferrybox was updated", "from", prev, "to", u.Version)
+		u.record(history.OK, "Updated to "+vee(u.Version), "It was "+vee(prev))
 		u.post(ctx, notify.Event{Kind: notify.Update, Severity: notify.Success, Key: "ferrybox:update",
 			Title: "ferrybox updated to " + vee(u.Version), Body: "It was " + vee(prev) + "."})
 	}
@@ -244,6 +248,12 @@ func vee(v string) string {
 		return v
 	}
 	return "v" + v
+}
+
+func (u *Updater) record(result history.Result, text, detail string) {
+	if u.History != nil {
+		u.History.Record(history.Event{Kind: history.Change, Object: "ferrybox", Result: result, Text: text, Detail: detail, Link: updatesPage})
+	}
 }
 
 func (u *Updater) post(ctx context.Context, e notify.Event) {
@@ -321,6 +331,7 @@ func (u *Updater) watch(ctx context.Context) {
 		u.st.RestartError = err.Error()
 		u.mu.Unlock()
 		u.log.Error("a new ferrybox is installed but does not run; not restarting into it", "path", path, "err", err)
+		u.record(history.Failed, "The new ferrybox does not start", "")
 		u.post(ctx, notify.Event{Kind: notify.Update, Severity: notify.Error, Key: "ferrybox:update",
 			Title: "The new ferrybox does not start",
 			Body:  err.Error() + ". ferrybox keeps running " + vee(u.Version) + "; try brew reinstall ferrybox."})
@@ -493,6 +504,7 @@ func (u *Updater) Upgrade() error {
 		u.mu.Unlock()
 		if err != nil {
 			u.log.Warn("upgrade failed", "err", err)
+			u.record(history.Failed, "Upgrade failed", "")
 			u.post(ctx, notify.Event{Kind: notify.Update, Severity: notify.Error, Key: "ferrybox:update",
 				Title: "ferrybox upgrade failed", Body: err.Error()})
 		}

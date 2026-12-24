@@ -6,7 +6,9 @@ import type { ActivityItem } from "../src/lib/activity"
 import type { DiffChange, FileEntry, Scrub, Snapshot, SnapshotDetail, SyncApp, SyncHealth, SyncJob, SyncTask } from "../src/lib/sync"
 import type { MockJob, MockSnapshot, MockSync } from "./fixtures/sync-data"
 import { cancelRun, pullActivity, pullRoutes, startRun } from "./pulls"
+import { draftRoutes } from "./drafts"
 import { iso } from "./fixtures/types"
+import { cancelTest, testActivity, testRoutes } from "./restore-tests"
 import { fail, json, need, num, type SyncCtx, type SyncRoute } from "./sync-route"
 
 const home = "/Users/you"
@@ -29,7 +31,7 @@ function jobOut(s: MockSync, { snapshots, ...j }: MockJob): SyncJob {
   return { ...j, snapshots: snapshots.length, ...(n && { newest: n.tag, newestAt: n.committed }), ...lateOr(s, j.tenant, health(snapshots), j.name) }
 }
 
-function appOut(s: MockSync, name: string): SyncApp {
+export function appOut(s: MockSync, name: string): SyncApp {
   const app = need(s.apps.find((a) => a.name === name), "tenant_unknown", `no app "${name}"`)
   const jobs = s.jobs.filter((j) => j.tenant === name)
   const snaps = jobs.flatMap((j) => j.snapshots)
@@ -131,7 +133,7 @@ function startTask(c: SyncCtx, snap: MockSnapshot, extra: Pick<SyncTask, "kind">
 // syncActivity is the tasks as activity items (kinds sync-restore and
 // sync-verify).
 export function syncActivity(s: MockSync): ActivityItem[] {
-  return [...pullActivity(s), ...s.tasks.map((x): ActivityItem => {
+  return [...pullActivity(s), ...testActivity(s), ...s.tasks.map((x): ActivityItem => {
     const t = taskOut(x)
     const pct = t.totalBytes ? Math.floor((100 * t.doneBytes) / t.totalBytes) : 0
     return {
@@ -152,6 +154,10 @@ export function syncActivity(s: MockSync): ActivityItem[] {
 // syncAct is an action on a Sync activity item: a pull's id is its run's.
 export function syncAct(s: MockSync, item: string, id: string, action: string, changed: (kind: string) => void) {
   const pull = /^sync-pull:(\d+)$/.exec(item)
+  if (item.startsWith("sync-test:")) {
+    cancelTest(s, id)
+    return changed("sync.tests")
+  }
   if (!pull) return cancelTask(s, id)
   const r = s.pull.runs.find((x) => x.id === Number(pull[1]))
   if (r && action === "cancel") cancelRun(s, r)
@@ -269,6 +275,10 @@ const table: SyncRoute[] = [
     method: "PUT",
     pattern: "/v1/sync/tenants/{tenant}/jobs/{job}/retention",
     handle: async (c) => {
+      // A pulled job may have no backup yet.
+      const pulled = c.sync.pull.apps.some((a) => a.tenant === c.p.tenant && a.jobs.some((j) => j.job === c.p.job))
+      if (pulled && !c.sync.jobs.some((j) => j.tenant === c.p.tenant && j.name === c.p.job))
+        c.sync.jobs.push({ tenant: c.p.tenant, name: c.p.job, created: new Date().toISOString(), keepDays: 30, keepLast: 7, snapshots: [] })
       const job = findJob(c)
       const { keepDays = job.keepDays, keepLast = job.keepLast } = await c.body<{ keepDays?: number; keepLast?: number }>()
       if (!(keepDays >= 0 && keepDays <= 36500) || !(keepLast >= 1 && keepLast <= 100000)) return fail(400, "bad_request", "keepDays is 0-36500, keepLast 1-100000")
@@ -438,7 +448,7 @@ const table: SyncRoute[] = [
   },
 ]
 
-export const syncRoutes: SyncRoute[] = [...table, ...pullRoutes].map((r) => ({
+export const syncRoutes: SyncRoute[] = [...table, ...pullRoutes, ...testRoutes, ...draftRoutes].map((r) => ({
   ...r,
   handle: async (c) => {
     try {

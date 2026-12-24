@@ -7,19 +7,11 @@
 import * as React from "react"
 import { ArrowDownToLineIcon, CircleStopIcon, CopyIcon, PauseIcon } from "lucide-react"
 
-import { HealthDot } from "@/components/health-dot"
-import { Badge } from "@/components/ui/badge"
+import { Failed, Section } from "@/components/page"
+import { State, healthTone } from "@/components/state"
 import { Button } from "@/components/ui/button"
-import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
+import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table"
 import { copyText } from "@/lib/actions"
 import type { HealthState } from "@/lib/api"
 import {
@@ -36,40 +28,9 @@ import {
   type TunnelHistory,
   type TunnelLog,
 } from "@/lib/aws-databases"
-import { countdown, plural, sentence, timeAgo } from "@/lib/format"
+import { clockText, countdown, plural, sentence, timeAgo } from "@/lib/format"
 import { queryCache } from "@/lib/query"
 import { useQuery } from "@/lib/use-query"
-import { errorText } from "@/pages/aws-databases"
-
-export function Section({
-  title,
-  actions,
-  plain,
-  children,
-}: {
-  title: string
-  actions?: React.ReactNode
-  // plain: children as they are (a table, the log), not a definition list
-  plain?: boolean
-  children: React.ReactNode
-}) {
-  return (
-    <section className="flex flex-col gap-3" aria-label={title}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
-        {actions}
-      </div>
-      <Separator />
-      {plain ? (
-        children
-      ) : (
-        <dl className="grid grid-cols-1 gap-x-8 gap-y-3 text-sm sm:grid-cols-[10rem_minmax(0,1fr)]">
-          {children}
-        </dl>
-      )}
-    </section>
-  )
-}
 
 // ---- connection history and log (T-66)
 
@@ -101,14 +62,10 @@ const eventHealth: Record<HistoryEvent, HealthState> = {
 export function when(iso: string, seconds = false) {
   const d = new Date(iso)
   const today = new Date().toDateString() === d.toDateString()
-  const time = d.toLocaleTimeString(undefined, {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: seconds ? "2-digit" : undefined,
-  })
+  const time = clockText(iso, seconds)
   return today
     ? time
-    : `${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })} ${time}`
+    : `${d.toLocaleDateString("en-US", { month: "short", day: "numeric" })} ${time}`
 }
 
 // nextTry is when a retrying tunnel starts again: "next try in 40 s".
@@ -148,7 +105,7 @@ function DaemonTooOld({ what }: { what: string }) {
 // is what it says before the first entry.
 export function HistorySection({
   f,
-  empty = "Nothing yet: entries come as the tunnel starts, connects or drops.",
+  empty = "Nothing yet",
 }: {
   f: Forward
   empty?: string
@@ -159,64 +116,30 @@ export function HistorySection({
   })
   const entries = q.data?.entries ?? []
   return (
-    <Section title="Connection history" plain>
+    <Section title="History" plain>
       {routeMissing(q.error) ? (
         <DaemonTooOld what="connection history" />
       ) : q.error && !q.data ? (
-        <p className="text-sm text-destructive">{errorText(q.error)}</p>
+        <Failed title="Could not be read" error={q.error} onRetry={() => void q.refresh()} />
       ) : q.loading ? (
         <Skeleton className="h-32 w-full" />
       ) : entries.length === 0 ? (
         <p className="text-sm text-muted-foreground">{empty}</p>
       ) : (
-        <div className="max-h-96 overflow-y-auto rounded-lg border">
-          <Table>
-            <TableHeader className="sticky top-0 bg-background">
-              <TableRow>
-                <TableHead className="w-28">Time</TableHead>
-                <TableHead>Event</TableHead>
-                <TableHead className="hidden sm:table-cell">Duration</TableHead>
-                <TableHead>Reason</TableHead>
-              </TableRow>
-            </TableHeader>
+        <div className="max-h-96 overflow-y-auto">
+          <Table aria-label="History">
             <TableBody>
               {entries.map((e) => (
                 <TableRow key={e.id}>
-                  <TableCell
-                    className="align-top text-xs whitespace-nowrap text-muted-foreground"
-                    title={e.at}
-                  >
-                    {when(e.at)}
-                  </TableCell>
                   <TableCell className="align-top">
-                    <span className="flex items-center gap-1.5 whitespace-nowrap">
-                      <HealthDot state={eventHealth[e.event] ?? "unknown"} />
-                      {e.event === "needs-tool" && f.via === "kubectl"
-                        ? "kubectl not installed"
-                        : (eventLabel[e.event] ?? e.event)}
-                    </span>
-                    {detail(e) && (
-                      <span className="block text-xs text-muted-foreground">
-                        {detail(e)}
-                      </span>
-                    )}
-                    {duration(e.durationMs) && (
-                      <span className="block text-xs text-muted-foreground sm:hidden">
-                        up {duration(e.durationMs)}
-                      </span>
-                    )}
+                    <State tone={healthTone[eventHealth[e.event] ?? "unknown"]}>{e.event === "needs-tool" && f.via === "kubectl" ? "kubectl not installed" : (eventLabel[e.event] ?? e.event)}</State>
                   </TableCell>
-                  <TableCell className="hidden align-top text-xs whitespace-nowrap sm:table-cell">
-                    {duration(e.durationMs) ?? (
-                      <span className="text-muted-foreground">-</span>
-                    )}
+                  <TableCell className="align-top wrap-anywhere whitespace-normal text-muted-foreground">
+                    <span className="block text-xs sm:hidden">{when(e.at)}</span>
+                    {[e.reason && sentence(e.reason), detail(e), duration(e.durationMs) && `up ${duration(e.durationMs)}`].filter(Boolean).join(" · ")}
                   </TableCell>
-                  <TableCell className="min-w-48 align-top text-xs break-words whitespace-normal">
-                    {e.reason ? (
-                      sentence(e.reason)
-                    ) : (
-                      <span className="text-muted-foreground">-</span>
-                    )}
+                  <TableCell className="hidden text-right align-top text-muted-foreground sm:table-cell" title={e.at}>
+                    {when(e.at)}
                   </TableCell>
                 </TableRow>
               ))}
@@ -261,9 +184,9 @@ function useTunnelLog(id: number, enabled: boolean) {
 export function LogSection({
   f,
   noun = "tunnel",
-  title = "Tunnel log",
+  title = "Log",
   label = `Log of the tunnel on localhost:${f.bindPort}`,
-  empty = "Nothing in the log yet: ferrybox writes here when the tunnel starts, with what aws and the Session Manager plugin say.",
+  empty = "Nothing in the log yet",
 }: {
   f: Forward
   noun?: string
@@ -324,22 +247,21 @@ export function LogSection({
       actions={
         lines.length > 0 && (
           <div className="flex items-center gap-2">
-            <Badge variant="outline" className="gap-1.5">
-              <HealthDot state={!closed && follow ? "up" : "unknown"} />
+            <State tone={!closed && follow ? "ok" : "idle"} className="mr-1 text-xs">
               {closed ? "Stopped" : follow ? "Live" : "Paused"}
-            </Badge>
+            </State>
             {closed ? null : follow ? (
-              <Button size="sm" variant="outline" onClick={pause}>
+              <Button size="sm" variant="ghost" onClick={pause}>
                 <PauseIcon data-icon="inline-start" />
                 Pause
               </Button>
             ) : (
-              <Button size="sm" variant="outline" onClick={resume}>
+              <Button size="sm" variant="ghost" onClick={resume}>
                 <ArrowDownToLineIcon data-icon="inline-start" />
                 {unseen > 0 ? `${plural(unseen, "new line")}` : "Follow"}
               </Button>
             )}
-            <Button size="sm" variant="outline" onClick={copy}>
+            <Button size="sm" variant="ghost" onClick={copy}>
               <CopyIcon data-icon="inline-start" />
               Copy log
             </Button>
@@ -350,7 +272,7 @@ export function LogSection({
       {routeMissing(q.error) ? (
         <DaemonTooOld what="tunnel log" />
       ) : q.error && !q.data ? (
-        <p className="text-sm text-destructive">{errorText(q.error)}</p>
+        <Failed title="Could not be read" error={q.error} onRetry={() => void q.refresh()} />
       ) : q.loading ? (
         <Skeleton className="h-48 w-full" />
       ) : lines.length === 0 ? (
@@ -363,7 +285,7 @@ export function LogSection({
             role="log"
             aria-label={label}
             tabIndex={0}
-            className="max-h-[28rem] min-h-32 overflow-y-auto rounded-lg border bg-muted/40 p-3 font-mono text-xs leading-relaxed"
+            className="max-h-[28rem] min-h-32 overflow-y-auto rounded-lg bg-muted/40 p-3 font-mono text-xs leading-relaxed"
           >
             {lines.map((l) => (
               <LogRow key={l.id} l={l} />
@@ -382,19 +304,12 @@ export function LogSection({
                       at <span title={stoppedAt}>{when(stoppedAt)}</span>
                     </>
                   )}{" "}
-                  — log stopped. It follows again when the {noun} is
-                  switched on.
+                  
                 </span>
               </div>
             )}
           </div>
-          <p className="text-xs text-muted-foreground">
-            {plural(lines.length, "line")}, secrets hidden. ferrybox keeps the
-            newest 500 of the last 30 days;{" "}
-            <code className="font-mono">fbx forwards log {f.id} -f</code>{" "}
-            follows it in a terminal
-            {closed ? ` once the ${noun} is on` : " until it is switched off"}.
-          </p>
+          <p className="text-xs text-muted-foreground">Secrets are hidden. The newest 500 lines of the last 30 days are kept.</p>
         </>
       )}
     </Section>
@@ -418,20 +333,5 @@ function LogRow({ l }: { l: LogLine }) {
         {l.text}
       </span>
     </div>
-  )
-}
-
-export function Field({
-  label,
-  children,
-}: {
-  label: string
-  children: React.ReactNode
-}) {
-  return (
-    <>
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="min-w-0">{children}</dd>
-    </>
   )
 }

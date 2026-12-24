@@ -4,56 +4,19 @@
 // what the command makes, and says when it is there.
 
 import * as React from "react"
-import { CircleCheckIcon, PlusIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
+import { CircleCheckIcon, InfoIcon, PlusIcon } from "lucide-react"
 
 import { Command } from "@/components/pull-bits"
+import { LoginFields, PickOne, SourceFields, TextField } from "@/components/pull-fields"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Spinner } from "@/components/ui/spinner"
 import { runAction } from "@/lib/actions"
 import type { HostsResponse } from "@/lib/api"
-import {
-  connectionNameFor,
-  connectionNameProblem,
-  connectionPath,
-  defaultLate,
-  formOf,
-  hostName,
-  isDatabase,
-  lateProblem,
-  loginProblem,
-  noLogin,
-  pathProblem,
-  pullApi,
-  pullCommands,
-  pullJobPath,
-  pullKeys,
-  runtimes,
-  scheduleData,
-  sizeProblem,
-  sourceKinds,
-  sourceProblem,
-  spanText,
-  targetProblem,
-  timingProblem,
-  timingText,
-  weekdays,
-  type Connection,
-  type DatabaseLogin,
-  type PullApp,
-  type PullAppForm,
-  type PullJob,
-  type PullJobForm,
-  type Runtime,
-  type Schedule,
-  type SourceKind,
-  type Timing,
-  type TimingKind,
-} from "@/lib/pulls"
+import { connectionNameFor, connectionNameProblem, connectionPath, defaultLate, formOf, hostName, isDatabase, lateProblem, loginProblem, newSource, noLogin, pathProblem, pullApi, pullCommands, pullJobPath, pullKeys, runtimes, scheduleData, sizeProblem, sourceProblem, spanText, targetProblem, timingProblem, timingText, weekdays, withKind, type Connection, type DatabaseLogin, type PullApp, type PullAppForm, type PullJob, type PullJobForm, type Runtime, type Schedule, type Timing, type TimingKind } from "@/lib/pulls"
 import { navigate } from "@/lib/router"
 import { appNameProblem, appPath, wholeNumber } from "@/lib/sync"
 import { useQuery } from "@/lib/use-query"
@@ -62,7 +25,7 @@ import { useQuery } from "@/lib/use-query"
 // command line's changes send no event.
 export const watchMs = 3_000
 
-const why = "ferrybox changes what it reads from a server only from a terminal on this Mac, so no web page can."
+const why = "ferrybox changes what it reads from a host only from a terminal on this Mac, so no web page can."
 
 function Shell({ title, description, children, onClose }: { title: string; description: React.ReactNode; children: React.ReactNode; onClose: () => void }) {
   return (
@@ -139,35 +102,6 @@ function FormFooter({ onClose, busy, submit }: { onClose: () => void; busy?: boo
   )
 }
 
-// TextField is a labelled input with its problem, once there is one to
-// show, or its help.
-function TextField({ id, label, problem, help, mono, ...props }: { id: string; label: string; problem?: string; help?: React.ReactNode; mono?: boolean } & React.ComponentProps<typeof Input>) {
-  return (
-    <Field data-invalid={!!problem}>
-      <FieldLabel htmlFor={id}>{label}</FieldLabel>
-      <Input id={id} autoComplete="off" spellCheck={false} aria-invalid={!!problem} className={mono ? "font-mono text-xs" : undefined} {...props} />
-      {problem ? <FieldError>{problem}</FieldError> : help && <FieldDescription>{help}</FieldDescription>}
-    </Field>
-  )
-}
-
-function Pick<T extends string>({ id, value, onChange, options, label, className = "w-full" }: { id?: string; value: T; onChange: (v: T) => void; options: { value: T; label: string }[]; label?: string; className?: string }) {
-  return (
-    <Select value={value} onValueChange={(v) => onChange(v as T)}>
-      <SelectTrigger id={id} aria-label={label} className={className}>
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent position="popper" className="max-h-72">
-        {options.map((o) => (
-          <SelectItem key={o.value} value={o.value}>
-            {o.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  )
-}
-
 const submitTo = (f: () => void) => (e: React.FormEvent) => {
   e.preventDefault()
   f()
@@ -221,12 +155,12 @@ export function AddConnectionDialog({ onClose }: { onClose: () => void }) {
       </Shell>
     )
   return (
-    <Shell title="Add a connection" description="A server that ferrybox logs in to and backs up from. Nothing is installed there." onClose={onClose}>
+    <Shell title="Add a connection" description="A host that ferrybox logs in to and backs up from. Nothing is installed there." onClose={onClose}>
       <form className="contents" onSubmit={submitTo(go)}>
         <FieldGroup>
           <Field>
             <FieldLabel htmlFor="connection-host">Host</FieldLabel>
-            <Pick id="connection-host" value={picked} onChange={setHost} options={[...all.map((h) => ({ value: h.name, label: h.name })), { value: thisMac, label: "This Mac, without ssh" }]} />
+            <PickOne id="connection-host" value={picked} onChange={setHost} options={[...all.map((h) => ({ value: h.name, label: h.name })), { value: thisMac, label: "This Mac, without ssh" }]} />
             <FieldDescription>{down ? "It does not answer right now." : "From your SSH hosts. Its key or password is the one ssh uses."}</FieldDescription>
           </Field>
           <TextField
@@ -318,12 +252,12 @@ export function PullAppDialog({ connection, old, onClose }: { connection?: strin
           {(old || !connection) && (
             <Field>
               <FieldLabel htmlFor="pull-connection">Connection</FieldLabel>
-              <Pick id="pull-connection" value={form.connection} onChange={(v) => set({ connection: v })} options={connections.map((c) => ({ value: c.name, label: `${c.name} (${hostName(c.host)})` }))} />
+              <PickOne id="pull-connection" value={form.connection} onChange={(v) => set({ connection: v })} options={connections.map((c) => ({ value: c.name, label: `${c.name} (${hostName(c.host)})` }))} />
             </Field>
           )}
           <Field>
             <FieldLabel htmlFor="pull-runtime">Runs as</FieldLabel>
-            <Pick id="pull-runtime" value={form.runtime} onChange={(v) => set({ runtime: v, target: "" })} options={(Object.keys(runtimes) as Runtime[]).map((k) => ({ value: k, label: runtimes[k].label }))} />
+            <PickOne id="pull-runtime" value={form.runtime} onChange={(v) => set({ runtime: v, target: "" })} options={(Object.keys(runtimes) as Runtime[]).map((k) => ({ value: k, label: runtimes[k].label }))} />
             {!rt.target && <FieldDescription>{rt.hint}</FieldDescription>}
           </Field>
           {rt.target && (
@@ -408,7 +342,7 @@ function WhenFields({ when, onChange, pushed }: { when: When; onChange: (w: When
         <Field data-invalid={!!p.time}>
           <FieldLabel htmlFor="when-kind">Runs</FieldLabel>
           <div className="flex flex-wrap items-center gap-2">
-            <Pick
+            <PickOne
               id="when-kind"
               className="w-44"
               value={when.kind}
@@ -420,7 +354,7 @@ function WhenFields({ when, onChange, pushed }: { when: When; onChange: (w: When
                 { value: "none", label: "Only when I start it" },
               ]}
             />
-            {when.kind === "weekly" && <Pick label="Day" className="w-32" value={when.weekday} onChange={(weekday) => set({ weekday })} options={Object.entries(weekdays).map(([value, label]) => ({ value, label }))} />}
+            {when.kind === "weekly" && <PickOne label="Day" className="w-32" value={when.weekday} onChange={(weekday) => set({ weekday })} options={Object.entries(weekdays).map(([value, label]) => ({ value, label }))} />}
             {(when.kind === "daily" || when.kind === "weekly") && <Input type="time" aria-label="Time" className="w-36" value={when.at} onChange={(e) => set({ at: e.target.value })} />}
             {when.kind === "hours" && (
               <span className="flex items-center gap-2 text-sm">
@@ -435,11 +369,11 @@ function WhenFields({ when, onChange, pushed }: { when: When; onChange: (w: When
       <Field data-invalid={!!p.late}>
         <FieldLabel htmlFor="when-late">Alert me when there is no good backup</FieldLabel>
         <div className="flex flex-wrap items-center gap-2">
-          <Pick id="when-late" className="w-56" value={when.late} onChange={(v) => set({ late: v })} options={late} />
+          <PickOne id="when-late" className="w-56" value={when.late} onChange={(v) => set({ late: v })} options={late} />
           {when.late === "after" && (
             <span className="flex items-center gap-2">
               <Input inputMode="numeric" aria-label="How long" className="w-16" value={when.lateN} aria-invalid={!!p.late} onChange={(e) => set({ lateN: e.target.value })} />
-              <Pick label="Unit" className="w-24" value={when.lateUnit} onChange={(lateUnit) => set({ lateUnit })} options={[{ value: "days", label: "days" }, { value: "hours", label: "hours" }]} />
+              <PickOne label="Unit" className="w-24" value={when.lateUnit} onChange={(lateUnit) => set({ lateUnit })} options={[{ value: "days", label: "days" }, { value: "hours", label: "hours" }]} />
             </span>
           )}
         </div>
@@ -471,7 +405,7 @@ export function ScheduleDialog({ app, job, schedule, pushed, onClose }: { app: s
   return (
     <Shell
       title={pushed ? `Late backups of ${id}` : `Schedule of ${id}`}
-      description={pushed ? "Its app sends the backups, so ferrybox cannot start them. It can tell you when they stop coming." : "When ferrybox backs it up by itself. A run that cannot reach the server is tried again."}
+      description={pushed ? "Its app sends the backups, so ferrybox cannot start them. It can tell you when they stop coming." : "When ferrybox backs it up by itself. A run that cannot reach the host is tried again."}
       onClose={() => !busy && onClose()}
     >
       <form className="contents" onSubmit={submitTo(() => void save())}>
@@ -486,13 +420,6 @@ export function ScheduleDialog({ app, job, schedule, pushed, onClose }: { app: s
 }
 
 // ---- a job
-
-const newSource = (kind: SourceKind, taken: string[]): PullJobForm["sources"][number] => {
-  const base = kind === "folder" ? "files" : kind === "file" ? "file" : isDatabase(kind) ? kind : "db"
-  let name = base
-  for (let i = 2; taken.includes(name); i++) name = `${base}-${i}`
-  return { kind, name, what: "" }
-}
 
 // PullJobDialog says what a job backs up: a new one with its schedule, or
 // old changed.
@@ -524,7 +451,7 @@ export function PullJobDialog({ app, old, onClose }: { app: PullApp; old?: PullJ
   const bad = !!job || !!login || !!size || form.sources.some((s) => sourceProblem(s, names)) || (!old && !!(w.time || w.late))
   const id = `${app.tenant}/${form.job}`
   const command = bad ? "" : pullCommands.setJob(form)
-  const saved = jobs.some((j) => j.job === form.job && pullCommands.setJob(formOf(app.tenant, j)) === command && !formOf(app.tenant, j).lost)
+  const saved = jobs.some((j) => j.job === form.job && pullCommands.setJob(formOf(app.tenant, j)) === command)
   // same: nothing was changed, so there is nothing to wait for.
   const [same, setSame] = React.useState(false)
   const ask = () => {
@@ -557,11 +484,11 @@ export function PullJobDialog({ app, old, onClose }: { app: PullApp; old?: PullJ
   return (
     <Shell title={old ? `Change ${id}` : `Add a job to ${app.tenant}`} description="A job is one backup: its folders and databases are saved together, as one snapshot." onClose={onClose}>
       <form className="contents" onSubmit={submitTo(() => (bad ? setTried(true) : ask()))}>
-        {start?.lost && (
+        {form.sources.some((s) => s.own) && (
           <Alert>
-            <TriangleAlertIcon className="text-status-slow" />
-            <AlertTitle>Saving this drops some settings</AlertTitle>
-            <AlertDescription>This job has database settings that the command line cannot give, such as a login for each database. The new command replaces them.</AlertDescription>
+            <InfoIcon />
+            <AlertTitle>Some databases have settings of their own</AlertTitle>
+            <AlertDescription>Such as a login for one of them. This form does not show them; the command keeps them.</AlertDescription>
           </Alert>
         )}
         <FieldGroup>
@@ -572,10 +499,11 @@ export function PullJobDialog({ app, old, onClose }: { app: PullApp; old?: PullJ
               <SourceFields
                 key={i}
                 n={i}
+                inContainer={app.runtime === "docker"}
                 source={s}
                 problem={tried ? sourceProblem(s, names) : undefined}
                 onChange={(x) => setSource(i, x)}
-                onKind={(kind) => setSource(i, newSource(kind, names.filter((_, k) => k !== i)))}
+                onKind={(kind) => set({ sources: withKind(form.sources, i, kind) })}
                 onRemove={form.sources.length > 1 ? () => set({ sources: form.sources.filter((_, k) => k !== i) }) : undefined}
               />
             ))}
@@ -596,83 +524,10 @@ export function PullJobDialog({ app, old, onClose }: { app: PullApp; old?: PullJ
             onChange={(e) => set({ maxSize: e.target.value })}
           />
           {!old && <WhenFields when={when} onChange={setWhen} />}
-          {!old && <p className="text-sm text-muted-foreground">Backups are kept for 30 days unless you change it. You can, on the app's page, after the first backup.</p>}
+          {!old && <p className="text-sm text-muted-foreground">Backups are kept for 30 days unless you change it, on the job's page.</p>}
         </FieldGroup>
         <FormFooter onClose={onClose} submit="Continue" />
       </form>
     </Shell>
-  )
-}
-
-function SourceFields({
-  n,
-  source: s,
-  problem,
-  onChange,
-  onKind,
-  onRemove,
-}: {
-  n: number
-  source: PullJobForm["sources"][number]
-  problem?: string
-  onChange: (x: Partial<PullJobForm["sources"][number]>) => void
-  onKind: (k: SourceKind) => void
-  onRemove?: () => void
-}) {
-  const db = isDatabase(s.kind)
-  return (
-    <div className="flex flex-col gap-2 rounded-lg border p-3" role="group" aria-label={`Source ${n + 1}`}>
-      <div className="flex items-center gap-2">
-        <Pick label="Kind" className="min-w-0 flex-1" value={s.kind} onChange={onKind} options={(Object.keys(sourceKinds) as SourceKind[]).map((k) => ({ value: k, label: sourceKinds[k] }))} />
-        <Input aria-label="Name in the backup" title="Its name in the backup" className="w-28 sm:w-36" spellCheck={false} autoComplete="off" value={s.name} onChange={(e) => onChange({ name: e.target.value })} />
-        <Button type="button" variant="ghost" size="icon-sm" aria-label={`Remove source ${n + 1}`} disabled={!onRemove} onClick={onRemove}>
-          <Trash2Icon />
-        </Button>
-      </div>
-      {s.kind !== "redis" && (
-        <Input
-          aria-label={db ? "Database" : "Path on the server"}
-          className="font-mono text-xs"
-          spellCheck={false}
-          autoComplete="off"
-          placeholder={s.kind === "mongodb" ? "every database" : db ? "database name" : s.kind === "folder" ? "/srv/shop/uploads" : s.kind === "sqlite" ? "/srv/shop/data.db" : "/srv/shop/config.json"}
-          value={s.what}
-          aria-invalid={!!problem}
-          onChange={(e) => onChange({ what: e.target.value })}
-        />
-      )}
-      {problem ? (
-        <FieldError>{problem}</FieldError>
-      ) : (
-        <FieldDescription className="text-xs">
-          {s.kind === "redis" ? "The whole server, with redis-cli." : db ? "Dumped with the database's own tool, which must be there." : s.kind === "sqlite" ? "Copied safely while the app uses it." : "As the app sees it, inside its container if it has one."}
-        </FieldDescription>
-      )}
-    </div>
-  )
-}
-
-function LoginFields({ login: l, problem, inContainer, onChange }: { login: DatabaseLogin; problem?: string; inContainer?: string; onChange: (x: Partial<DatabaseLogin>) => void }) {
-  const field = (id: keyof DatabaseLogin, label: string, placeholder: string) => (
-    <Field>
-      <FieldLabel htmlFor={`db-${id}`}>{label}</FieldLabel>
-      <Input id={`db-${id}`} className="font-mono text-xs" autoComplete="off" spellCheck={false} placeholder={placeholder} value={l[id]} onChange={(e) => onChange({ [id]: e.target.value })} />
-    </Field>
-  )
-  return (
-    <FieldSet>
-      <FieldLegend variant="label">Database login (optional)</FieldLegend>
-      <FieldDescription>
-        {inContainer ? `The tools run in the container ${inContainer}. ` : ""}For all databases of this job. Leave it empty to use what the container's variables say.
-      </FieldDescription>
-      <div className="grid gap-4 sm:grid-cols-2">
-        {inContainer === undefined && field("container", "Container", "the server itself")}
-        {field("host", "Host", "localhost")}
-        {field("port", "Port", "the usual one")}
-        {field("user", "User", "backup")}
-        {field("passwordEnv", "Password variable", "PGPASSWORD")}
-      </div>
-      {problem ? <FieldError>{problem}</FieldError> : <FieldDescription>The variable's name, where the tool runs. ferrybox never takes the password.</FieldDescription>}
-    </FieldSet>
   )
 }

@@ -12,7 +12,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { errorMessage, runAction } from "@/lib/actions"
 import { holdCommandBox } from "@/lib/commands"
-import { plural } from "@/lib/format"
+import { dateTime, plural } from "@/lib/format"
 import { queryCache } from "@/lib/query"
 import { navigate } from "@/lib/router"
 import {
@@ -20,7 +20,6 @@ import {
   clientCode,
   clientCommand,
   clientEnv,
-  dateTime,
   errorCode,
   formatBytes,
   nextFolder,

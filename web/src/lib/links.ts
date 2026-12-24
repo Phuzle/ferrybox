@@ -86,15 +86,17 @@ const kindPages: Record<string, string> = {
   "sync.backup.failed": "/sync/apps",
   "sync.backup.late": "/sync/apps",
   "sync.backup.recovered": "/sync/apps",
+  "sync.test.failed": "/sync/apps",
   "ferrybox.update": "/settings/updates",
   // prompt.waiting: Home lists waiting prompts.
 }
 
 // linkPages are the dashboard's pages, and detailPrefixes the paths its
 // detail pages sit under ("/ssh/hosts/" for /ssh/hosts/:name): the pages
-// and details of notify.Page.
+// and details of notify.Page. A page below an object's own (its Restore)
+// is not one: no alert links there.
 export const linkPages = allPages.map((p) => p.path)
-export const detailPrefixes = detailRoutes.map((d) => d.pattern.replace(/[^/]*$/, ""))
+export const detailPrefixes = detailRoutes.filter((d) => /^[^:]*\/:\w+$/.test(d.pattern)).map((d) => d.pattern.replace(/[^/]*$/, ""))
 
 // detailSegment is one escaped path segment, as notify.Page's.
 const detailSegment = /^[A-Za-z0-9._~%@+-]+$/
@@ -112,6 +114,10 @@ function knownLink(link: string): boolean {
     return rest !== "." && rest !== ".." && detailSegment.test(rest)
   })
 }
+
+// linkPage is a link the daemon sent (the timeline's), when the dashboard has
+// that page.
+export const linkPage = (link: string | undefined): string | undefined => (link && knownLink(link) ? link : undefined)
 
 // notificationPage is where a notification opens: its link when the
 // dashboard has that page (a list or a detail page: a host's, an SSO

@@ -5,6 +5,7 @@ import { describe, expect, test } from "bun:test"
 
 import type { AWSSSOSession, AWSStatus } from "@/lib/api"
 import {
+  profileWords,
   awsKeys,
   lastSignInError,
   profileCommands,
@@ -137,4 +138,10 @@ describe("aws sign-ins the daemon runs", () => {
     // ssoCommands reads only the sessions list, not the logins list.
     expect(awsKeys.logins).not.toBe(awsKeys.sso)
   })
+})
+
+test("a check that failed is not called a refusal", () => {
+  expect(profileWords({ healthy: false, checked_at: "2026-12-24T10:00:00Z", error: "timed out" } as AWSStatus["profiles"][0])).toBe("Check failed")
+  expect(profileWords({ healthy: false, needs_sign_in: true } as AWSStatus["profiles"][0])).toBe("Sign in")
+  expect(profileWords({ healthy: false } as AWSStatus["profiles"][0])).toBe("Not checked")
 })

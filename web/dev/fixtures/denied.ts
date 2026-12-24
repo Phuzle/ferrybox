@@ -31,6 +31,8 @@ const fixture: FixtureFn = (now) => {
       checked_at: checked,
     }
   )
+  // Its last check timed out: that is not a refusal.
+  Object.assign(f.aws.status.profiles.find((p) => p.profile === "dev-readonly")!, { healthy: false, checked_at: new Date(now).toISOString(), error: "aws sts get-caller-identity: timed out after 20 s" })
   f.aws.status.settings.default_profile = "prod-readonly"
   for (const p of f.aws.status.profiles) p.default = p.profile === "prod-readonly"
   f.aws.accounts.work.profiles["444455556666/AdministratorAccess"] = "prod-admin"
