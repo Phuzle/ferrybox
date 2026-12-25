@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"time"
 
@@ -232,6 +233,19 @@ func (p *Puller) now() time.Time {
 func (p *Puller) zone() *time.Location {
 	if p.Zone != nil {
 		return p.Zone
+	}
+	return localZone("/etc/localtime")
+}
+
+// localZone is the machine's time zone as it is now. Go reads file once, so
+// time.Local stays the zone in which ferrybox started when the user travels.
+func localZone(file string) *time.Location {
+	if _, fixed := os.LookupEnv("TZ"); !fixed {
+		if data, err := os.ReadFile(file); err == nil {
+			if z, err := time.LoadLocationFromTZData("Local", data); err == nil {
+				return z
+			}
+		}
 	}
 	return time.Local
 }
