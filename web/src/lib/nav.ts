@@ -5,6 +5,7 @@ import { findForward, forwardsKeys, forwardTitle } from "@/lib/forwards"
 import { baseName, findAnyKey, keysKeys } from "@/lib/keys"
 import type { KeyList } from "@/lib/keys-api"
 import { matchPath } from "@/lib/paths"
+import { programLine } from "@/lib/program"
 import { knownRunTitle } from "@/lib/pulls"
 import { queryCache } from "@/lib/query"
 import { testKeys, testName, type RestoreTest } from "@/lib/restore-tests"
@@ -43,7 +44,8 @@ export type Page = {
   icon: LucideIcon
   // section is the sidebar group (and breadcrumb) the page is under.
   section?: string
-  // cli is the command that does this page's job until the page is built.
+  // cli is the command that does this page's job, without the program
+  // (lib/program programLine adds it when it shows).
   cli?: string
   // parent is the path of the page this one is a tab of (/settings for
   // /settings/notifications): the sidebar marks the parent, the
@@ -52,6 +54,12 @@ export type Page = {
   parent?: string
   // keywords help the command box find the page.
   keywords?: string[]
+}
+
+// pageKeywords are what the command box finds a page by: its command as the
+// docs write it ("ferrybox keys ls") and as this daemon's is run, too.
+export function pageKeywords(p: Page): string[] {
+  return [...(p.cli ? [`ferrybox ${p.cli}`, programLine(p.cli)] : []), ...(p.keywords ?? [])]
 }
 
 export const homePage: Page = {
@@ -65,7 +73,7 @@ export const timelinePage: Page = {
   title: "Timeline",
   path: "/timeline",
   icon: ScrollTextIcon,
-  cli: "ferrybox timeline",
+  cli: "timeline",
   keywords: ["history", "events", "what happened", "audit"],
 }
 
@@ -79,7 +87,7 @@ export const sections: { label: string; pages: Page[] }[] = [
         path: "/keys",
         icon: KeyRoundIcon,
         section: "Keys",
-        cli: "ferrybox keys ls",
+        cli: "keys ls",
       },
     ],
   },
@@ -91,7 +99,7 @@ export const sections: { label: string; pages: Page[] }[] = [
         path: "/ssh/hosts",
         icon: TerminalIcon,
         section: "SSH",
-        cli: "ferrybox hosts ls",
+        cli: "hosts ls",
       },
     ],
   },
@@ -103,7 +111,7 @@ export const sections: { label: string; pages: Page[] }[] = [
         path: "/tunnels",
         icon: CableIcon,
         section: "Tunnels",
-        cli: "ferrybox forwards ls",
+        cli: "forwards ls",
         keywords: ["forwards", "port forward", "socks", "ssh -L", "ssh -R", "ssh -D", "ssm", "database tunnel", "kubectl port-forward"],
       },
     ],
@@ -116,7 +124,7 @@ export const sections: { label: string; pages: Page[] }[] = [
         path: "/sync/apps",
         icon: BoxesIcon,
         section: "Sync",
-        cli: "ferrybox tenants ls",
+        cli: "tenants ls",
         keywords: ["backups", "tenants", "token", "retention"],
       },
       {
@@ -124,7 +132,7 @@ export const sections: { label: string; pages: Page[] }[] = [
         path: "/sync/connections",
         icon: ServerIcon,
         section: "Sync",
-        cli: "ferrybox sync connections ls",
+        cli: "sync connections ls",
         keywords: ["backups", "servers", "pull", "hosts"],
       },
       {
@@ -132,7 +140,7 @@ export const sections: { label: string; pages: Page[] }[] = [
         path: "/sync/runs",
         icon: HistoryIcon,
         section: "Sync",
-        cli: "ferrybox sync runs",
+        cli: "sync runs",
         keywords: ["backups", "pull", "log", "schedule", "run now"],
       },
       {
@@ -161,7 +169,7 @@ export const sections: { label: string; pages: Page[] }[] = [
         path: "/sync/tests",
         icon: FlaskConicalIcon,
         section: "Sync",
-        cli: "ferrybox sync tests ls",
+        cli: "sync tests ls",
         keywords: ["verify", "does it work", "drill", "backups"],
       },
       {
@@ -181,14 +189,14 @@ export const sections: { label: string; pages: Page[] }[] = [
         path: "/aws/sso",
         icon: ShieldCheckIcon,
         section: "AWS",
-        cli: "ferrybox aws sso",
+        cli: "aws sso",
       },
       {
         title: "Sessions",
         path: "/aws/sessions",
         icon: CloudIcon,
         section: "AWS",
-        cli: "ferrybox aws status",
+        cli: "aws status",
       },
       {
         title: "Databases",
@@ -279,7 +287,7 @@ export const activityPage: Page = {
   title: "Activity",
   path: "/activity",
   icon: ActivityIcon,
-  cli: "ferrybox activity",
+  cli: "activity",
 }
 
 // awsHistoryPage lists the changes ferrybox made to ~/.aws/config, each
@@ -290,7 +298,7 @@ export const awsHistoryPage: Page = {
   path: "/aws/history",
   icon: HistoryIcon,
   section: "AWS",
-  cli: "ferrybox aws history",
+  cli: "aws history",
   keywords: ["undo", "revert", "backup", "changes", "aws config"],
 }
 

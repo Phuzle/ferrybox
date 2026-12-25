@@ -29,6 +29,7 @@ import { notificationTitle } from "@/components/notification-bell"
 import { needsSummary, stillReading, type NeedPart, unreadText } from "@/lib/needs"
 import { useNotifications } from "@/lib/notifications"
 import { answerMs, backupApps, backupJobs, byHealth, carries, hostCounts, noAnswerWords, runBars, shownHealth, tunnelCounts, visible } from "@/lib/overview"
+import { programLine } from "@/lib/program"
 import { pullApi, runData, type PullApp, type Run, type Schedule } from "@/lib/pulls"
 import { Link, rowLink } from "@/lib/router"
 import { appPath, appsPath, formatBytes, type SyncApps } from "@/lib/sync"
@@ -351,7 +352,7 @@ function NeedAction({ need, onSignIn }: { need: Need; onSignIn: (session: string
     return button(PlayIcon, "Back up now", () =>
       during(() => runAction(() => pullApi.run(act.app, act.job), { success: `Backing up ${act.app}/${act.job}`, error: `${act.app}/${act.job} was not started`, invalidate: runData }))
     )
-  if (need.command) return button(CopyIcon, "Copy command", () => void copyText(need.command!, "the command"))
+  if (need.command) return button(CopyIcon, "Copy command", () => void copyText(programLine(need.command!), "the command"))
   if (!need.href) return null
   return (
     <Button variant="ghost" size="sm" className={plainButton} asChild>

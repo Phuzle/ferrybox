@@ -13,6 +13,7 @@ import expired from "./expired"
 import expiring from "./expiring"
 import forwards from "./forwards"
 import nokubectl from "./nokubectl"
+import nopassword from "./nopassword"
 import noplugin from "./noplugin"
 import pulls from "./pulls"
 import rotation from "./rotation"
@@ -34,6 +35,7 @@ export const fixtures: Record<string, FixtureFn> = {
   denied,
   dropped,
   noplugin,
+  nopassword,
   activity,
   update,
   ssodelete,

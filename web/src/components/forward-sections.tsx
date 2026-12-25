@@ -7,7 +7,7 @@
 import * as React from "react"
 import { ArrowDownToLineIcon, CircleStopIcon, CopyIcon, PauseIcon } from "lucide-react"
 
-import { Failed, Section } from "@/components/page"
+import { Cli, Failed, Section } from "@/components/page"
 import { State, healthTone } from "@/components/state"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -95,8 +95,8 @@ function detail(e: HistoryEntry) {
 function DaemonTooOld({ what }: { what: string }) {
   return (
     <p className="text-sm text-muted-foreground">
-      This daemon keeps no {what} yet: update ferrybox to see it here (fbx
-      forwards ls shows the last error).
+      This daemon keeps no {what} yet: update ferrybox to see it here (<Cli args="forwards ls" />{" "}
+      shows the last error).
     </p>
   )
 }

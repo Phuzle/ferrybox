@@ -1,4 +1,4 @@
-import { Nothing, PageHeader } from "@/components/page"
+import { Cli, Nothing, PageHeader } from "@/components/page"
 import type { Page } from "@/lib/nav"
 
 export function PlaceholderPage({ page }: { page: Page }) {
@@ -9,7 +9,7 @@ export function PlaceholderPage({ page }: { page: Page }) {
         Not on the dashboard yet.{" "}
         {page.cli && (
           <>
-            Use <code className="font-mono text-foreground">{page.cli}</code> until it is.
+            Use <Cli args={page.cli} /> until it is.
           </>
         )}
       </Nothing>

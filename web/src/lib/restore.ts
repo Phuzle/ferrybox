@@ -1,7 +1,7 @@
 // Getting an app's data back: which backup, and how to load a restored
 // database. Pure helpers for pages/sync-restore.tsx and the task page.
 
-import { shellWord } from "@/lib/pulls"
+import { shellWord } from "@/lib/program"
 import { visibleText } from "@/lib/untrusted"
 import type { Snapshot } from "@/lib/sync"
 

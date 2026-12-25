@@ -15,6 +15,7 @@ import {
 } from "@/lib/api"
 import { runAction } from "@/lib/actions"
 import { isActivePath, settingsTabs } from "@/lib/nav"
+import { programLine } from "@/lib/program"
 import { queryCache } from "@/lib/query"
 import { useQuery, type Query } from "@/lib/use-query"
 import { CopyButton } from "@/pages/aws-databases"
@@ -256,10 +257,10 @@ function GeneralSettings({ status }: { status: Query<Status> }) {
         <CLIRow
           title={`Terminal app${st ? `: ${terminalText[st.terminal] ?? st.terminal}` : ""}`}
           description={'Where sessions open. Set "terminal" in the workspace\'s config.json, then restart the daemon.'}
-          command="ferrybox ssh -open <host>"
+          command={programLine("ssh -open <host>")}
         />
-        <CLIRow title="Keep-alive" description="Keeps idle sessions open on ferrybox's hosts." command="ferrybox hosts keepalive on" />
-        <CLIRow title="Dashboard password" description="Changes it and signs every browser out, this one too." command="ferrybox password" />
+        <CLIRow title="Keep-alive" description="Keeps idle sessions open on ferrybox's hosts." command={programLine("hosts keepalive on")} />
+        <CLIRow title="Dashboard password" description="Changes it and signs every browser out, this one too." command={programLine("password")} />
       </div>
     </Section>
   )

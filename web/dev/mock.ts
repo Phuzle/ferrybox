@@ -80,7 +80,7 @@ import type { HostKnownHosts } from "../src/lib/hosts"
 import type { KeyDetail, KeyJob, KeyList, KeyType } from "../src/lib/keys-api"
 import { noPluginMessage } from "./fixtures/tunnel-log"
 import { noSync } from "./fixtures/sync-data"
-import { iso, type Fixture, type MockHistory, type MockKube } from "./fixtures/types"
+import { cli, iso, type Fixture, type MockHistory, type MockKube } from "./fixtures/types"
 import { pullCLI, type PullChange } from "./pulls"
 import { answeredRotation, cancelRotation, rotating, rotationActivity, rotationRoutes } from "./rotation"
 import { answerDraft } from "./drafts"
@@ -324,7 +324,7 @@ function activityItems(s: State): ActivityItem[] {
       f.state === "connected"
         ? `Connected, listening on ${local}`
         : f.state === "waiting-for-you"
-          ? "ssh asked a question: answer it on Home or with fbx prompts"
+          ? `ssh asked a question: answer it on Home or with ${cli(s, "prompts")}`
           : f.state === "needs-aws-sign-in"
             ? `Needs an AWS sign-in for profile ${forwardProfile(f)}`
             : f.state === "starting"
@@ -908,7 +908,7 @@ function heldPrompt(c: Ctx): { prompt: State["prompts"][number] } | Response {
   const pr = c.s.prompts.find((x) => x.id === c.p.id && x.state === "waiting")
   if (!pr) return fail(404, `no prompt ${c.p.id}`)
   if (Date.parse(pr.created) + promptWindow < Date.now() || Date.parse(pr.expires) < Date.now())
-    return fail(410, "this question is older than 2 minutes; answer it with `fbx prompts answer` in a terminal")
+    return fail(410, `this question is older than 2 minutes; answer it with "${cli(c.s, "prompts answer")}" in a terminal`)
   return { prompt: pr }
 }
 
@@ -1026,7 +1026,7 @@ function deletePreview(s: State, name: string): SSODeletePreview | undefined {
     blocked.push({
       code: "default_profile",
       message: "A default profile uses this session.",
-      items: [`${def} is ferrybox's default profile: pick another default on the AWS Sessions page (or fbx aws default -clear) first`],
+      items: [`${def} is ferrybox's default profile: pick another default on the AWS Sessions page (or ${cli(s, "aws default -clear")}) first`],
     })
   const effects: AWSNotice[] = []
   if (signedIn)
@@ -1593,7 +1593,7 @@ const routes: Route[] = [
       const name = (req.name ?? "").trim()
       if (!name) return fail(400, "bad request: name is required")
       if (c.s.keys.some((k) => k.name === name)) return fail(409, `there is already a key named ${name}`)
-      if (req.type?.endsWith("-sk")) return fail(400, "security keys are made with `fbx keys new -type ed25519-sk` in a terminal")
+      if (req.type?.endsWith("-sk")) return fail(400, `security keys are made with "${cli(c.s, "keys new -type ed25519-sk")}" in a terminal`)
       const type = req.type ?? "ed25519"
       const k: KeyDetail = {
         id: token().slice(0, 12),
@@ -1726,7 +1726,7 @@ const routes: Route[] = [
       if (held instanceof Response) return held
       const { answer, save } = await c.body<{ answer?: string; save?: boolean }>()
       if (save) return fail(400, "the dashboard never saves an answer")
-      if (held.prompt.kind !== "password") return fail(403, "answer this question with `fbx prompts answer` in a terminal")
+      if (held.prompt.kind !== "password") return fail(403, `answer this question with "${cli(c.s, "prompts answer")}" in a terminal`)
       if (!answer) return fail(400, "bad request: answer is empty")
       held.prompt.state = "answered"
       answeredRotation(c.s, held.prompt)
@@ -2195,8 +2195,8 @@ const routes: Route[] = [
       // As the daemon from the dashboard: loopback only, never -R or public.
       const loopback = "the dashboard opens forwards on loopback only"
       const kind = (req.kind ?? "L").toUpperCase().replace(/^-/, "")
-      if (req.public) return fail(400, `${loopback}: this one is public; use fbx forwards for that`)
-      if (kind === "R") return fail(400, `${loopback}: a -R forward listens on the server; add it with fbx forwards add`)
+      if (req.public) return fail(400, `${loopback}: this one is public; use ${cli(c.s, "forwards")} for that`)
+      if (kind === "R") return fail(400, `${loopback}: a -R forward listens on the server; add it with ${cli(c.s, "forwards add")}`)
       if (kind !== "L" && kind !== "D") return fail(400, `forward kind "${req.kind}": use L, R or D`)
       if (req.via === "ssm" && kind !== "L") return fail(400, `SSM forwards are -L only (not -${kind})`)
       // -D is [bind:]port, as the daemon's ParseForward; matched as an -L
@@ -2244,7 +2244,7 @@ const routes: Route[] = [
         if (!f) return fail(404, `no forward ${c.p.id}`)
         if (sw === "on" && f.via === "ssm" && !profileExists(c.s, f.host))
           return fail(409, `AWS profile ${f.host} is no longer in the AWS config: pick another profile for this tunnel first`)
-        if (sw === "on" && f.public) return fail(403, `the dashboard opens forwards on loopback only: -${f.kind} ${f.bindPort} is public; use fbx forwards for that`)
+        if (sw === "on" && f.public) return fail(403, `the dashboard opens forwards on loopback only: -${f.kind} ${f.bindPort} is public; use ${cli(c.s, "forwards")} for that`)
         if (sw === "off") {
           if (f.enabled) {
             const up = upFor(f)
@@ -2332,6 +2332,7 @@ for (const r of syncRoutes)
       r.handle({
         ...c,
         sync: syncOf(c.s),
+        cli: (args) => cli(c.s, args),
         changed: (kind) => syncChange(c.s, kind),
         confirm: (target, error, extra) =>
           confirmed(c, target, (confirm, expires) => json(409, { error, code: "confirm_needed", confirm, expires, ...extra }), { code: "confirm_stale" }),

@@ -4,6 +4,7 @@
 import * as React from "react"
 import { PlayIcon, SearchIcon, SquareIcon, TriangleAlertIcon } from "lucide-react"
 
+import { Cli } from "@/components/page"
 import { State } from "@/components/state"
 import { useConfirm } from "@/components/sync-bits"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -348,7 +349,7 @@ export function RotationSection({ keyID, rotation: r }: { keyID: string; rotatio
           {r.ended ? `, ${timeAgo(r.ended)}` : ""}
         </span>
       </p>
-      {r.waiting && <p className="text-sm text-muted-foreground">ssh asked a question. Answer it above, or with fbx prompts in a terminal.</p>}
+      {r.waiting && <p className="text-sm text-muted-foreground">ssh asked a question. Answer it above, or with <Cli args="prompts" /> in a terminal.</p>}
       <ServerTable actions={r.state === "active"}>
         {r.servers.map((s) => (
           <ServerRow key={s.id} rotation={r} server={s} />

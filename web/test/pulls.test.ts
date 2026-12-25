@@ -21,7 +21,6 @@ import {
   parseSize,
   pausedAlerts,
   pathProblem,
-  program,
   pullCommandItems,
   pullCommands,
   pullJobPath,
@@ -31,7 +30,6 @@ import {
   runProblem,
   runsPage,
   scheduleData,
-  shellWord,
   sizeFlag,
   sizeProblem,
   sizeText,
@@ -80,24 +78,6 @@ const schedule = (over: Partial<Schedule> = {}): Schedule => ({
 })
 
 describe("commands to copy", () => {
-  test("a word is quoted unless it is plain", () => {
-    expect(["shop", "/srv/a-b_c.d", "a=/x", "PG@1:2"].map(shellWord)).toEqual(["shop", "/srv/a-b_c.d", "a=/x", "PG@1:2"])
-    expect(shellWord("")).toBe("''")
-    expect(shellWord("~/x")).toBe("'~/x'")
-    expect(shellWord("=ls")).toBe("'=ls'") // zsh expands it
-    expect(shellWord("it's $(x) `y`")).toBe("'it'\\''s $(x) `y`'")
-    expect(shellWord("a\nb")).toBe("'a\nb'")
-  })
-
-  test("a development build has its own name", () => {
-    const cache = new QueryCache()
-    expect(program(cache)).toBe("ferrybox")
-    cache.set("/v1/status", { namespace: "ferrybox-dev" })
-    expect(program(cache)).toBe("ferrybox-dev")
-    cache.set("/v1/status", { namespace: "x; rm -rf" })
-    expect(program(cache)).toBe("ferrybox")
-  })
-
   test("looking at what runs on a host quotes for its shell too", () => {
     expect(pullCommands.look("web-1", "docker")).toBe("ssh web-1 'docker ps --format '\\''{{.Names}}'\\'''")
     expect(pullCommands.look("", "docker")).toBe("docker ps --format '{{.Names}}'")

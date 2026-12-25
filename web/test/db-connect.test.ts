@@ -1,6 +1,6 @@
 // The database page's Connect section (T-79): engine to URL scheme and
 // TLS parameter, the Docker variant, the sign-in method, and a database
-// without a tunnel. The same URLs as `fbx aws db url`
+// without a tunnel. The same URLs as `ferrybox aws db url`
 // (internal/cloud/aws/connect_test.go).
 
 import { describe, expect, test } from "bun:test"
@@ -11,7 +11,6 @@ import {
   connectInfo,
   connection,
   engineFamily,
-  shellWord,
   signIn,
   urlCommand,
 } from "@/lib/db-connect"
@@ -88,7 +87,6 @@ describe("connectInfo", () => {
     expect(connectInfo(db({ master_user: "a b", db_name: "x/y" }), 5432)!.url).toBe(
       "postgresql://a%20b:<password>@localhost:5432/x%2Fy?sslmode=require"
     )
-    expect(shellWord("it's")).toBe(`'it'\\''s'`)
   })
 
   test("none for neptune or a bad port", () => {
@@ -131,10 +129,10 @@ describe("signIn", () => {
     expect(signIn(aurora, "dev")).toEqual({
       kind: "iam",
       text: "IAM token or password",
-      command: "fbx aws db token -copy dev events",
+      command: "ferrybox aws db token -copy dev events",
     })
     expect(signIn(docs, "dev").text).toBe("Password only (docdb has no IAM tokens)")
-    expect(urlCommand("dev", "events", true)).toBe("fbx aws db url -docker dev events")
+    expect(urlCommand("dev", "events", true)).toBe("ferrybox aws db url -docker dev events")
   })
 })
 

@@ -25,6 +25,7 @@ import { keyOf, keyPath, keysKeys } from "@/lib/keys"
 import type { KeyList } from "@/lib/keys-api"
 import { answerMs, backupJobs, shownHealth } from "@/lib/overview"
 import { withSearch } from "@/lib/paths"
+import { programLine, shellWord } from "@/lib/program"
 import { pullJobPath, pullKeys, type PullApp, type Schedule, until } from "@/lib/pulls"
 import { Link, navigate, rowLink } from "@/lib/router"
 import { useQuery } from "@/lib/use-query"
@@ -64,7 +65,7 @@ export function HostPage({ name }: { name: string }) {
   const ours = h.source === "ferrybox"
   const k = keyOf(h, keys.data?.keys ?? [])
   const login = newer(check, h.login_check)
-  const openCommand = `ferrybox ssh ${h.name} -open`
+  const openCommand = programLine(`ssh ${shellWord(h.name)} -open`)
   const jump = h.proxy_jump
     ? findHost(
         hosts.data,
@@ -156,10 +157,10 @@ export function HostPage({ name }: { name: string }) {
                   <EllipsisIcon />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-auto min-w-52">
+              <DropdownMenuContent align="end" className="w-auto max-w-[min(24rem,calc(100vw-2rem))] min-w-52">
                 <DropdownMenuItem onSelect={() => void copyText(openCommand, openCommand)}>
                   <TerminalIcon />
-                  Copy {openCommand}
+                  <span className="wrap-anywhere">Copy {openCommand}</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem asChild>
                   <Link href={withSearch("/timeline", { object: h.name })}>

@@ -12,24 +12,25 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import type { Status } from "@/lib/api"
 import { formatUptime, versionLabel } from "@/lib/format"
 import { releaseNamespace } from "@/lib/namespace"
+import { programLine } from "@/lib/program"
 import type { Query } from "@/lib/use-query"
 
 const repoURL = "https://github.com/Phuzle/ferrybox"
 
-// The common commands, as in the README's quick start. fbx is the short name.
+// The common commands, as in the README's quick start, without the program.
 const commands: { command: string; does: string }[] = [
-  { command: "ferrybox status", does: "What the daemon is doing" },
-  { command: "ferrybox doctor", does: "Check this machine and say what is wrong" },
-  { command: "ferrybox activity", does: "What runs in the background; stop or retry it" },
-  { command: "ferrybox keys ls", does: "Your keys" },
-  { command: "ferrybox keys new <name>", does: "A new Ed25519 key, kept in the Keychain" },
-  { command: "ferrybox keys install <key> <host>", does: "Add a key to a host's authorized_keys" },
-  { command: "ferrybox hosts ls", does: "Every host, with its health" },
-  { command: "ferrybox ssh <host>", does: "Connect to a host (-open: in your terminal app)" },
-  { command: "ferrybox forwards log <id> -f", does: "A forward's or tunnel's log, live" },
-  { command: "ferrybox aws login <session>", does: "Sign in to an SSO session in the browser" },
-  { command: "ferrybox aws status", does: "Who each AWS profile is, and when its sign-in ends" },
-  { command: "ferrybox password", does: "Change the dashboard password" },
+  { command: "status", does: "What the daemon is doing" },
+  { command: "doctor", does: "Check this machine and say what is wrong" },
+  { command: "activity", does: "What runs in the background; stop or retry it" },
+  { command: "keys ls", does: "Your keys" },
+  { command: "keys new <name>", does: "A new Ed25519 key, kept in the Keychain" },
+  { command: "keys install <key> <host>", does: "Add a key to a host's authorized_keys" },
+  { command: "hosts ls", does: "Every host, with its health" },
+  { command: "ssh <host>", does: "Connect to a host (-open: in your terminal app)" },
+  { command: "forwards log <id> -f", does: "A forward's or tunnel's log, live" },
+  { command: "aws login <session>", does: "Sign in to an SSO session in the browser" },
+  { command: "aws status", does: "Who each AWS profile is, and when its sign-in ends" },
+  { command: "password", does: "Change the dashboard password" },
 ]
 
 function Keys({ keys }: { keys: string[] }) {
@@ -144,7 +145,7 @@ export function AboutPage({ status }: { status: Query<Status> }) {
       </Section>
 
       <Details title="Command line">
-        <Section title="Most used commands" plain note="fbx is the short name, and -h explains any command.">
+        <Section title="Most used commands" plain note="-h explains any command.">
             <Table aria-label="Commands">
               <TableHeader>
                 <TableRow>
@@ -155,8 +156,8 @@ export function AboutPage({ status }: { status: Query<Status> }) {
               <TableBody>
                 {commands.map((c) => (
                   <TableRow key={c.command}>
-                    <TableCell>
-                      <code className="font-mono text-xs">{c.command}</code>
+                    <TableCell className="whitespace-normal">
+                      <code className="font-mono text-xs wrap-anywhere">{programLine(c.command)}</code>
                     </TableCell>
                     <TableCell className="whitespace-normal text-muted-foreground">{c.does}</TableCell>
                   </TableRow>

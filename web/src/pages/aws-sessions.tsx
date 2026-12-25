@@ -22,6 +22,7 @@ import { databasesPath } from "@/lib/aws-databases"
 import { awsApi, awsKeys, profilePath, ssoListPath, ssoPath, type AWSProfiles } from "@/lib/aws"
 import { keysState } from "@/lib/aws-keys"
 import { sentence } from "@/lib/format"
+import { programLine } from "@/lib/program"
 import { Link, navigate, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
 import { byTone } from "@/lib/tone"
 import { useQuery } from "@/lib/use-query"
@@ -30,7 +31,7 @@ import { useQuery } from "@/lib/use-query"
 export function setDefaultProfile(profile: string) {
   return runAction(() => api.awsSetDefault(profile), {
     success: profile
-      ? { title: `New shells use ${profile}`, description: 'Through eval "$(ferrybox aws env)" in your shell profile.' }
+      ? { title: `New shells use ${profile}`, description: `Through eval "$(${programLine("aws env")})" in your shell profile.` }
       : "No default profile",
     error: "Could not set the default profile",
     invalidate: awsKeys.all,
