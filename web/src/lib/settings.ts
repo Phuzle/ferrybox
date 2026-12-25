@@ -55,7 +55,7 @@ export const terminalName = (id: string) => terminalNames[id] ?? id
 export function keepAliveText(k: KeepAlive): string {
   const all = k.on.length + k.off.length + k.own.length
   const own = k.own.length > 0 ? `, ${k.own.length} with ${k.own.length === 1 ? "its" : "their"} own values` : ""
-  if (all === 0) return "No hosts in ferrybox yet"
+  if (all === 0) return "No host added in ferrybox yet"
   if (k.on.length === all) return `On for ${all === 1 ? "the one host" : `all ${all} hosts`}`
   if (k.on.length === 0) return `Off for ${k.off.length === all ? (all === 1 ? "the one host" : `all ${all} hosts`) : `${k.off.length} of ${all}`}${own}`
   return `On for ${k.on.length} of ${all}${own}`

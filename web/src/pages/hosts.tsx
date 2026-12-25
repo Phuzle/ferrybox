@@ -886,7 +886,7 @@ function IncludeBanner({ data, onAsk }: { data: HostsResponse; onAsk: () => void
   }
   if (data.link.linked) return null
   return (
-    <Alert>
+    <Alert className="sm:has-data-[slot=alert-action]:pr-44">
       <LinkIcon />
       <AlertTitle>ssh does not read ferrybox's hosts yet</AlertTitle>
       <AlertDescription>

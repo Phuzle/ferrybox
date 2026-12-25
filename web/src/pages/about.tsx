@@ -57,7 +57,7 @@ const shortcuts: { keys: string[]; does: string }[] = [
 
 const links: { label: string; href: string; note: string }[] = [
   { label: "README", href: `${repoURL}#readme`, note: "Install, quick start and what works today" },
-  { label: "Documentation", href: `${repoURL}/tree/main/docs`, note: "The Sync protocol, releases and more" },
+  { label: "Guides", href: `${repoURL}/tree/main/docs/site`, note: "Every part explained. The same as the Guide panel, to read in the browser" },
   { label: "Releases", href: `${repoURL}/releases`, note: "What changed in each version" },
   { label: "Report a problem", href: `${repoURL}/issues/new`, note: "Open an issue on GitHub" },
   {

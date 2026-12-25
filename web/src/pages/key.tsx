@@ -192,7 +192,7 @@ export function KeyPage({ id, hosts, prompts }: { id: string; hosts: Poll<HostsR
         </Section>
       </Details>
 
-      <Learn page="key" count={Math.max(1, using.length)} />
+      <Learn page="key" count={Math.max(1, on.length)} />
 
       {rotating && k.kind === "key" && <RotateDialog target={k.key} keys={list.data.keys} onClose={() => setRotating(false)} />}
       <InstallDialog

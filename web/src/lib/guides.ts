@@ -29,7 +29,7 @@ export const pageGuides: [pattern: string, slug: string, anchor?: string][] = [
   ["/sync/apps", "sync/overview"],
   ["/sync/apps/:app", "sync/overview"],
   ["/sync/apps/:app/restore", "sync/restore"],
-  ["/sync/new", "sync/connections"],
+  ["/sync/new", "sync/overview", "make-a-backup"],
   ["/sync/connections", "sync/connections"],
   ["/sync/connections/:name", "sync/connections"],
   ["/sync/runs", "sync/runs"],

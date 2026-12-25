@@ -19,7 +19,7 @@ const hosts = (on: number, off: number, own = 0): KeepAlive => ({
 
 describe("keep-alive", () => {
   test("says for how many hosts it is on", () => {
-    expect(keepAliveText(hosts(0, 0))).toBe("No hosts in ferrybox yet")
+    expect(keepAliveText(hosts(0, 0))).toBe("No host added in ferrybox yet")
     expect(keepAliveText(hosts(3, 2))).toBe("On for 3 of 5")
     expect(keepAliveText(hosts(5, 0))).toBe("On for all 5 hosts")
     expect(keepAliveText(hosts(1, 0))).toBe("On for the one host")
