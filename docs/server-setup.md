@@ -50,6 +50,15 @@ both wait.
 
 A step that is done already is left as it is, so you can run a setup again at any time.
 
+## The firewall closes what is open now
+
+The firewall step lets in SSH, what a rule of ufw's allows already, and the ports of the addons you pick. Everything else is
+closed from outside, **also a website that runs now**. The look finds the services that others can reach, and the plan names
+each port that would be closed. To keep one open, run `sudo ufw allow 80/tcp` on the server first (this does not turn ufw on),
+and look again. If a new service appears between the look and the start, ferrybox stops before it changes anything.
+
+Ports that Docker publishes stay open: Docker leads them past ufw.
+
 ## You cannot be locked out by it
 
 A wrong firewall or SSH setting can close a server for good. So before the first of these changes, ferrybox proves that your

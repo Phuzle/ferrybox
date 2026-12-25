@@ -122,6 +122,9 @@ func (r *repo) look(ctx context.Context, host string) (*Look, error) {
 	if l.Steps == nil {
 		l.Steps = map[string]string{}
 	}
+	if l.Listening == nil {
+		l.Listening = []Listener{}
+	}
 	return &l, nil
 }
 

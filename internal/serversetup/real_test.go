@@ -75,6 +75,9 @@ func needImage(t *testing.T, system string) string {
 	return ""
 }
 
+// slots are for the servers of these tests that run at once. "go test ./..."
+// runs plugins' tests at the same time, with 8 of their own, and at about 20
+// a small Docker machine starts no more.
 var slots = make(chan struct{}, 4)
 
 var runTag = func() string {

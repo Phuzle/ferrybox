@@ -434,6 +434,7 @@ func TestAnotherServerAnswers(t *testing.T) {
 		"ports":    func(l *Look) { l.SSH.Ports = []int{22, 2222} },
 		"firewall": func(l *Look) { l.Firewall = "ufw" },
 		"login":    func(l *Look) { l.Root = false },
+		"service":  func(l *Look) { l.Listening = append(l.Listening, Listener{8080, "tcp", "node"}) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			e, w := setup(t)

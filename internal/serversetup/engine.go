@@ -297,6 +297,23 @@ func (w *work) sameServer(fresh bool) error {
 		diff("who logs in", l.Root == b.Root)
 		diff("its SSH ports", slices.Equal(l.SSH.Ports, b.Ports))
 		diff("its firewall", l.Firewall == b.Firewall)
+		added := func(now, then []string) string {
+			return strings.Join(slices.DeleteFunc(now, func(id string) bool { return slices.Contains(then, id) }), ", ")
+		}
+		if ports := added(ids(l.Listening), b.Listening); ports != "" {
+			diff("a service listens on a new port: "+ports, false)
+		} else if b.has(pluginFirewall) && l.Steps[pluginFirewall] != "done" {
+			// A rule that kept one open is gone.
+			var picked []Plugin
+			for _, st := range b.Steps {
+				if p, ok := w.s.catalog.get(st.ID); ok {
+					picked = append(picked, p)
+				}
+			}
+			closed, _ := l.closes(picked)
+			ports := added(ids(closed), b.Closes)
+			diff("the firewall would close one more port: "+ports, ports == "")
+		}
 	}
 	if len(other) > 0 {
 		return failed("the server is not as it was when ferrybox looked at it (%s). Nothing was changed. Look at it again and make a new plan", strings.Join(other, ", "))

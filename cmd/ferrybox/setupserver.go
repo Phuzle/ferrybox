@@ -197,6 +197,11 @@ func (c *setupClient) look(ctx context.Context) (serversetup.Look, error) {
 	row("Root's login", map[string]string{"yes": "allowed", "prohibit-password": "with a key only", "no": "off", "": "not known"}[l.SSH.RootLogin])
 	row("Password login", yesNo(l.SSH.RootLogin == "", "not known", yesNo(l.SSH.PasswordLogin, "allowed", "off")))
 	row("Firewall", l.Firewall)
+	var open []string
+	for _, o := range l.Listening {
+		open = append(open, o.String())
+	}
+	row("Ports in use", cmp.Or(strings.Join(open, ", "), "none"))
 	row("Docker", yesNo(l.Docker, "installed", "not installed"))
 	row("Swap", yesNo(l.SwapMB > 0, fmt.Sprintf("%d MB", l.SwapMB), "none"))
 	row("Host name", l.Hostname)

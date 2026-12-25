@@ -158,7 +158,7 @@ func (s *Service) plan(ctx context.Context, host string, req PlanRequest) (Plan,
 		problem("look at the server first")
 	}
 	p.basis = basis{Host: host, Address: w.address, Login: w.user, Machine: look.kept.Machine, OS: look.OS.ID + " " + look.OS.Version,
-		Root: look.Root, Ports: look.SSH.Ports, Firewall: look.Firewall}
+		Root: look.Root, Ports: look.SSH.Ports, Firewall: look.Firewall, Listening: ids(look.Listening), Closes: []string{}}
 	if looked {
 		s.lookProblems(look, problem)
 		if age := s.Now().Sub(look.At); age > staleLook {
@@ -185,10 +185,12 @@ func (s *Service) plan(ctx context.Context, host string, req PlanRequest) (Plan,
 		}
 	}
 
+	var plugins []Plugin
 	for _, pl := range s.catalog {
 		if !has(pl.ID) {
 			continue
 		}
+		plugins = append(plugins, pl)
 		if looked && look.OS.Supported && !slices.Contains(pl.OS, look.OS.ID) {
 			problem("%s does not work on %s", pl.Name, look.OS.Name)
 		}
@@ -249,6 +251,11 @@ func (s *Service) plan(ctx context.Context, host string, req PlanRequest) (Plan,
 		if p.After.HostEntry == EntryShown && has(pluginSSHD) && (b.User != w.user || !slices.ContainsFunc(w.keys, func(f string) bool { return strings.Contains(f, b.Key) })) {
 			warn("%s is in your own ssh config (%s:%d), which ferrybox does not edit. After the setup, ssh %s works only once it has the lines shown", host, h.File, h.Line, host)
 		}
+	}
+	if looked && has(pluginFirewall) && look.Steps[pluginFirewall] != "done" {
+		closed, _ := look.closes(plugins)
+		b.Closes = ids(closed)
+		s.warnClosed(look, plugins, warn)
 	}
 	if looked && look.RebootNeeded {
 		warn("the server waits for a restart after updates; ferrybox does not restart it")

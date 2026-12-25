@@ -102,7 +102,8 @@ func (f *fakeSetups) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		api.WriteJSON(w, 200, map[string]any{"plugins": serversetup.Builtin()})
 	case "POST /v1/hosts/vps/setup/look":
 		api.WriteJSON(w, 200, serversetup.Look{OS: serversetup.OS{Name: "Ubuntu 24.04 LTS", Supported: true}, User: "root", Root: true, Sudo: "free", New: true,
-			Reasons: []string{"it has no firewall"}, Firewall: "none", Steps: map[string]string{"updates": "done"}})
+			Reasons: []string{"it has no firewall"}, Firewall: "none", Steps: map[string]string{"updates": "done"},
+			Listening: []serversetup.Listener{{Port: 22, Proto: "tcp", Process: "sshd"}, {Port: 443, Proto: "udp", Process: "caddy"}}})
 	case "POST /v1/hosts/vps/setup/plan":
 		api.WriteJSON(w, 200, plan())
 	case "POST /v1/hosts/vps/setup/runs":
@@ -173,7 +174,7 @@ func TestSetupServerCommand(t *testing.T) {
 	}
 
 	reset("done", "changed", "h1")
-	want(run(exitOK, "-look", "vps"), "Ubuntu 24.04 LTS", "This server looks new: it has no firewall.")
+	want(run(exitOK, "-look", "vps"), "Ubuntu 24.04 LTS", "22 (sshd), 443/udp (caddy)", "This server looks new: it has no firewall.")
 	want(run(exitOK, "-dry-run", "vps"), "Step sshd", "undoes it within 90 seconds", "with a backup", "Nothing was changed.")
 	if len(f.tokens) != 0 || f.starts != 0 {
 		t.Error("a dry run starts")

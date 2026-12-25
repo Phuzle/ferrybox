@@ -55,7 +55,7 @@ if [ "$(id -u)" = 0 ]; then
 	p firewall "$f"
 fi
 if [ -f ` + stateFile + ` ]; then printf 'state='; head -c 32768 ` + stateFile + ` | tr '\n' ' ' | tr -d '\000-\037\177'; echo; fi
-:
+` + listenScript + `:
 `
 
 // checksScript runs the plugins' check.sh. The scripts need their files next
@@ -187,6 +187,7 @@ func parseLook(out string, s *session, now time.Time) Look {
 	}
 	kv := map[string]string{}
 	var ports []int
+	lists := map[string][]string{"listen1": nil, "listen2": nil, "ufw_rule": nil}
 	for _, line := range strings.Split(out, "\n") {
 		k, v, ok := strings.Cut(line, "=")
 		if !ok {
@@ -196,6 +197,10 @@ func parseLook(out string, s *session, now time.Time) Look {
 			if p := portOf(v); p != 0 && !slices.Contains(ports, p) && len(ports) < 16 {
 				ports = append(ports, p)
 			}
+			continue
+		}
+		if _, ok := lists[k]; ok {
+			lists[k] = append(lists[k], v)
 			continue
 		}
 		if _, twice := kv[k]; !twice {
@@ -239,6 +244,14 @@ func parseLook(out string, s *session, now time.Time) Look {
 	l.kept.SSHD = l.SSH.RootLogin != ""
 	l.SSH.PasswordLogin = kv["sshd_passwordauthentication"] == "yes" || kv["sshd_kbdinteractiveauthentication"] == "yes" || kv["sshd_challengeresponseauthentication"] == "yes"
 	l.kept.Systemd = kv["systemd"] == "yes"
+	l.Listening = parseListening(lists["listen1"], lists["listen2"])
+	l.kept.Listened, l.kept.UFW = kv["listen"] == "yes", kv["ufw"] == "yes"
+	l.kept.Closing = l.Firewall == "ufw" && (kv["ufw_policy"] == "DROP" || kv["ufw_policy"] == "REJECT")
+	for _, o := range l.Listening {
+		if ufwAllows(lists["ufw_rule"], o) {
+			l.kept.Allowed = append(l.kept.Allowed, o.id())
+		}
+	}
 	if m := is(machinePattern, "machine"); m != "" {
 		sum := sha256.Sum256([]byte("ferrybox " + m))
 		l.kept.Machine = hex.EncodeToString(sum[:8])

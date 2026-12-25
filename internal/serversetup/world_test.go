@@ -89,7 +89,8 @@ func newWorld() *world {
 	}
 	w.look = Look{OS: OS{ID: "ubuntu", Version: "24.04", Name: "Ubuntu 24.04 LTS", Supported: true}, User: "root", Root: true, Sudo: "free", Firewall: "none",
 		SSH: SSHFacts{Ports: []int{22}, RootLogin: "yes"}, Reasons: []string{}, Applied: []Applied{}, Steps: map[string]string{},
-		kept: lookKept{Machine: "0123456789abcdef", Systemd: true, SSHD: true}}
+		Listening: []Listener{{22, "tcp", "sshd"}},
+		kept:      lookKept{Machine: "0123456789abcdef", Systemd: true, SSHD: true, Listened: true, UFW: true}}
 	return w
 }
 

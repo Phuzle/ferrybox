@@ -30,7 +30,10 @@ type Look struct {
 	Reasons []string  `json:"reasons"`
 	SSH     SSHFacts  `json:"ssh"`
 	// Firewall is none, ufw, firewalld, nftables or unknown.
-	Firewall     string            `json:"firewall"`
+	Firewall string `json:"firewall"`
+	// Listening are the ports with a service that others can reach, if no
+	// firewall is in the way.
+	Listening    []Listener        `json:"listening"`
 	Docker       bool              `json:"docker"`
 	SwapMB       int               `json:"swap_mb"`
 	Hostname     string            `json:"hostname"`
@@ -49,6 +52,11 @@ type lookKept struct {
 	Systemd bool   `json:"systemd"`
 	User    string `json:"user"` // the user of an earlier setup
 	SSHD    bool   `json:"sshd"` // its settings could be read
+
+	Listened bool     `json:"listened"` // Listening could be read
+	UFW      bool     `json:"ufw"`      // it is installed
+	Closing  bool     `json:"closing"`  // it is on, and lets in only what a rule allows
+	Allowed  []string `json:"allowed"`  // of Listening, by ufw's rules
 }
 
 // OS is the server's system.
@@ -217,6 +225,10 @@ type basis struct {
 	Root     bool   `json:"root"`
 	Ports    []int  `json:"ports"`
 	Firewall string `json:"firewall"`
+	// Listening are the ports that had a service, Closes those of them that
+	// the firewall step closes, as "80/tcp".
+	Listening []string `json:"listening"`
+	Closes    []string `json:"closes"`
 }
 
 type basisStep struct {
