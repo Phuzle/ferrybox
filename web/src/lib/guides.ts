@@ -63,8 +63,11 @@ export function guideFor(path: string): GuideRef | undefined {
 
 export const guideExists = (slug: string) => guideTexts.has(slug)
 
+// docsURL is the public docs: docs/site of the last release (docs/release.md).
+export const docsURL = "https://docs.phuzle.com/ferrybox"
+
 // guideURL is a guide's public page.
-export const guideURL = ({ slug, anchor }: GuideRef) => `https://github.com/Phuzle/ferrybox/blob/main/docs/site/${slug}.md${anchor ? `#${anchor}` : ""}`
+export const guideURL = ({ slug, anchor }: GuideRef) => `${docsURL}${slug === "index" ? "" : `/${slug}`}${anchor ? `#${anchor}` : ""}`
 
 // missingGuide tells who works on the dashboard; nobody else needs to know.
 const told = new Set<string>()

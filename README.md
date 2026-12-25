@@ -87,7 +87,7 @@ soon, a menu bar app. Nothing it writes locks you in: plain `ssh <host>` keeps w
 - Every blob is checked on arrival; every snapshot comes with a **signed receipt**
 - Retention, a weekly scrub, and `ferrybox restore` to a folder or a tar stream
 - SQLite, Postgres, MySQL/MariaDB, MongoDB and Redis presets, in the client your app runs and in the backups
-  ferrybox fetches over ssh, with nothing installed on the server ([docs](docs/site/sync/databases.md))
+  ferrybox fetches over ssh, with nothing installed on the server ([docs](https://docs.phuzle.com/ferrybox/sync/databases))
 - Schedules, with an alert when a backup fails or is late
 - Describe a new backup in the dashboard, then `ferrybox approve` it in the terminal
 - **Test restores**: restore to a private folder, check the files, open the SQLite databases (dumps are not loaded)
@@ -260,13 +260,13 @@ ferrybox password                  # set the dashboard password, then open http:
 # Keys
 ferrybox keys new deploy           # a new Ed25519 key, kept in the Keychain
 ferrybox keys install deploy prod  # add it to prod's authorized_keys
-ferrybox keys rotate deploy        # replace it on every server that uses it (previews, asks): docs/site/keys/rotation.md
+ferrybox keys rotate deploy        # replace it on every server that uses it (previews, asks): docs.phuzle.com/ferrybox/keys/rotation
 eval "$(ferrybox agent)"           # point this shell at the ferrybox agent
 
 # Hosts
 ferrybox hosts link                # add the one Include line to ~/.ssh/config (asks first, keeps a backup)
 ferrybox hosts add vps -hostname 203.0.113.10 -user deploy -key deploy   # then plain `ssh vps` works
-ferrybox setup-server -dry-run vps # a new server: user, firewall, safer SSH, addons (shows the plan): docs/site/ssh/server-setup.md
+ferrybox setup-server -dry-run vps # a new server: user, firewall, safer SSH, addons (shows the plan): docs.phuzle.com/ferrybox/ssh/server-setup
 ferrybox hosts ls                  # every host, with its health
 ferrybox ssh prod                  # or plain: ssh prod
 ferrybox forwards add prod -L 5432:localhost:5432   # runs in the background from now on
@@ -352,12 +352,12 @@ This is `main`. Key rotation, Sync and file drops in the dashboard, backups over
 
 ## Documentation
 
-- [**The guides**](docs/site/index.md): what each part of ferrybox is for and how to use it, in plain words. Good places to start:
-  [Quick start](docs/site/quick-start.md), [what the words of Sync mean](docs/site/sync/overview.md#words) and
-  [how to take each change back](docs/site/undo.md). The dashboard shows the same pages under **Guide**
-- [Backing up databases](docs/site/sync/databases.md): Postgres, MySQL, MariaDB, MongoDB and Redis, and loading the dumps back
-- [Server setup](docs/site/ssh/server-setup.md): turning a new server into a ready one, and why it cannot lock you out
-- [Rotating a key](docs/site/keys/rotation.md): what `keys rotate` does on a server, and what it leaves to you
+- [**The guides**](https://docs.phuzle.com/ferrybox): what each part of ferrybox is for and how to use it, in plain words. Good places to start:
+  [Quick start](https://docs.phuzle.com/ferrybox/quick-start), [what the words of Sync mean](https://docs.phuzle.com/ferrybox/sync/overview#words) and
+  [how to take each change back](https://docs.phuzle.com/ferrybox/undo). The dashboard shows the same pages under **Guide**
+- [Backing up databases](https://docs.phuzle.com/ferrybox/sync/databases): Postgres, MySQL, MariaDB, MongoDB and Redis, and loading the dumps back
+- [Server setup](https://docs.phuzle.com/ferrybox/ssh/server-setup): turning a new server into a ready one, and why it cannot lock you out
+- [Rotating a key](https://docs.phuzle.com/ferrybox/keys/rotation): what `keys rotate` does on a server, and what it leaves to you
 - [`docs/protocol.md`](docs/protocol.md): the Sync wire format, manifests, receipts and the client outbox
 - [`clients/js`](clients/js): the TypeScript client and its `ferrybox-client` CLI
 - `ferrybox <command> -h`: every command and flag
