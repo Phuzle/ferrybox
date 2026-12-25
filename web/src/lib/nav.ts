@@ -1,4 +1,4 @@
-import { ActivityIcon, ArchiveIcon, BellIcon, BoxesIcon, CableIcon, CircleArrowUpIcon, CloudIcon, ContainerIcon, DatabaseIcon, FlaskConicalIcon, HardDriveIcon, HeartPulseIcon, HistoryIcon, KeyRoundIcon, LayoutDashboardIcon, LifeBuoyIcon, ListChecksIcon, type LucideIcon, PlusIcon, ScrollTextIcon, ServerIcon, Settings2Icon, ShieldCheckIcon, ShipWheelIcon, SlidersHorizontalIcon, TerminalIcon } from "lucide-react"
+import { ActivityIcon, ArchiveIcon, BotIcon, BrushCleaningIcon, CpuIcon, GaugeIcon, PanelTopIcon, SirenIcon, WorkflowIcon, BellIcon, BoxesIcon, CableIcon, CircleArrowUpIcon, CloudIcon, ContainerIcon, DatabaseIcon, FlaskConicalIcon, HardDriveIcon, HeartPulseIcon, HistoryIcon, KeyRoundIcon, LayoutDashboardIcon, LifeBuoyIcon, ListChecksIcon, type LucideIcon, PlusIcon, ScrollTextIcon, ServerIcon, Settings2Icon, ShieldCheckIcon, ShipWheelIcon, SlidersHorizontalIcon, TerminalIcon } from "lucide-react"
 
 import type { Forward } from "@/lib/aws-databases"
 import { findForward, forwardsKeys, forwardTitle } from "@/lib/forwards"
@@ -182,6 +182,18 @@ export const sections: { label: string; pages: Page[] }[] = [
     ],
   },
   {
+    label: "Docker",
+    pages: [
+      { title: "Overview", path: "/docker/overview", icon: GaugeIcon, section: "Docker", keywords: ["docker", "memory", "cpu", "health"] },
+      { title: "Containers", path: "/docker/containers", icon: ContainerIcon, section: "Docker", keywords: ["docker", "compose", "logs", "limits"] },
+      { title: "Alerts", path: "/docker/alerts", icon: SirenIcon, section: "Docker", keywords: ["docker", "incidents", "out of memory", "oom"] },
+      { title: "Rules", path: "/docker/rules", icon: WorkflowIcon, section: "Docker", keywords: ["docker", "policies", "schedule", "automatic", "repair"] },
+      { title: "Cleanup", path: "/docker/cleanup", icon: BrushCleaningIcon, section: "Docker", keywords: ["docker", "prune", "disk", "images", "volumes"] },
+      { title: "Colima", path: "/docker/colima", icon: CpuIcon, section: "Docker", keywords: ["docker", "vm", "resize", "restart", "virtual machine"] },
+      { title: "Menu bar", path: "/docker/menu-bar", icon: PanelTopIcon, section: "Docker" },
+    ],
+  },
+  {
     label: "AWS",
     pages: [
       {
@@ -279,6 +291,8 @@ export const settingsTabs: Page[] = [
     parent: settingsPage.path,
     keywords: ["upgrade", "version", "release"],
   },
+  { title: "Docker", path: "/settings/docker", icon: ContainerIcon, parent: settingsPage.path, keywords: ["docker", "history", "usage", "alerts"] },
+  { title: "Agents", path: "/settings/agents", icon: BotIcon, parent: settingsPage.path, keywords: ["claude", "mcp", "permissions", "approvals"] },
   aboutPage,
 ]
 
@@ -382,6 +396,9 @@ export type DetailRoute = {
 }
 
 export const detailRoutes: DetailRoute[] = [
+  { pattern: "/docker/containers/:name", parent: "/docker/containers", title: (p) => p.name },
+  { pattern: "/docker/alerts/:id", parent: "/docker/alerts", title: () => "What happened" },
+  { pattern: "/docker/rules/:id", parent: "/docker/rules", title: () => "Rule" },
   { pattern: "/aws/databases/:id", parent: "/aws/databases", title: (p) => p.id },
   { pattern: "/aws/clusters/:name", parent: "/aws/clusters", title: (p) => p.name },
   { pattern: "/keys/:id", parent: "/keys", title: (p) => keyTitle(p.id) },

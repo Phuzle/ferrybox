@@ -17,4 +17,9 @@ interface BunServeOptions {
 declare const Bun: {
   serve(options: BunServeOptions): BunServer
   env: Record<string, string | undefined>
+  // dev/mockup.ts starts the mock and vite with it.
+  spawn(
+    command: string[],
+    options: { cwd?: string; env?: Record<string, string | undefined>; stdout?: "inherit"; stderr?: "inherit" }
+  ): { exited: Promise<number>; kill(): void }
 }
