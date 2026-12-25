@@ -188,3 +188,15 @@ jobs:
       # Needs bun and the web packages: skipped in the go job.
       - name: the dashboard's Sync client against the real API
         run: go test -run '^TestDashboard(Client|Pulls|Commands)$' ./internal/sync/api ./internal/sync/pull ./cmd/ferrybox
+
+  # The guides in docs/site against the rules of the public docs, with a build
+  # of that site. It publishes nothing and has no key.
+  docs:
+    name: Docs
+    permissions:
+      contents: read
+    uses: Phuzle/docs/.github/workflows/publish.yml@678d7be0daa96c97776842eeed93a13899b681d3
+    with:
+      slug: ferrybox
+      path: docs/site
+      check-only: true

@@ -3,12 +3,14 @@ name: Release
 # Runs on a pushed v* tag (git tag v0.1.0 && git push origin v0.1.0): builds
 # with GoReleaser (.goreleaser.yaml), publishes the GitHub release with
 # checksums, and updates the formula in Phuzle/homebrew-tap. Then it starts
-# npm.yml, which publishes the JS client, and builds the container image
-# ghcr.io/phuzle/ferrybox from the release's Linux binaries. A failure there
-# leaves the release and the formula as they are: re-run the failed job.
+# npm.yml, which publishes the JS client, publishes the guides (docs.yml), and
+# builds the container image ghcr.io/phuzle/ferrybox from the release's Linux
+# binaries. A failure there leaves the release and the formula as they are:
+# re-run the failed job.
 #
 # Tagging needs @shivam's yes. Secrets:
 #   TAP_DEPLOY_KEY      private half of a deploy key with write access to Phuzle/homebrew-tap only
+#   DOCS_DEPLOY_KEY     the same for Phuzle/docs only (docs.yml)
 #   DEVELOPER_ID...     none yet: darwin binaries are signed ad hoc (plan 8a)
 on:
   push:
@@ -93,6 +95,20 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh workflow run npm.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f version="${GITHUB_REF_NAME#v}"
+
+  # The guides of this version, on docs.phuzle.com. A release candidate does
+  # not replace the docs of the last release.
+  docs:
+    needs: release
+    if: ${{ !contains(github.ref_name, '-') }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/docs.yml
+    with:
+      version: ${{ github.ref_name }}
+      docs-branch: main
+    secrets:
+      DOCS_DEPLOY_KEY: ${{ secrets.DOCS_DEPLOY_KEY }}
 
   # The macOS runner has no Docker, so the image is made here, from the
   # binaries just released (docker/Dockerfile).
