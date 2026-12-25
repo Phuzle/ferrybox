@@ -26,6 +26,7 @@ import (
 
 	"golang.org/x/crypto/argon2"
 
+	"github.com/Phuzle/ferrybox/internal/cli"
 	"github.com/Phuzle/ferrybox/internal/db"
 )
 
@@ -90,7 +91,7 @@ const (
 
 var (
 	// ErrNoPassword is returned by Login before a password is set.
-	ErrNoPassword = errors.New("no dashboard password yet: run `ferrybox password`")
+	ErrNoPassword = cli.Error("no dashboard password yet: run `%[1]s password`")
 	// ErrWrongPassword is returned by Login for a wrong password.
 	ErrWrongPassword = errors.New("wrong password")
 	// ErrTooManyTries is returned by Login after too many wrong passwords.
@@ -349,7 +350,7 @@ func hashPassword(pw string) (string, error) {
 
 // verifyPassword checks pw against a hash from hashPassword.
 func verifyPassword(hash, pw string) (bool, error) {
-	bad := errors.New("the stored dashboard password hash is damaged: set it again with `ferrybox password`")
+	bad := cli.Error("the stored dashboard password hash is damaged: set it again with `%[1]s password`")
 	parts := strings.Split(hash, "$")
 	if len(parts) != 6 || parts[0] != "" || parts[1] != "argon2id" || parts[2] != "v="+strconv.Itoa(argon2.Version) {
 		return false, bad

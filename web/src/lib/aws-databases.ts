@@ -4,7 +4,7 @@
 // The forwards routes are on HTTP behind the session (T-58); the daemon
 // takes only loopback forwards from the dashboard. There is no IAM token
 // here: the browser never receives one; the screen shows
-// `fbx aws db token` instead.
+// `ferrybox aws db token` instead.
 
 import { DatabaseIcon } from "lucide-react"
 

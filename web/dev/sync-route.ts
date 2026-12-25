@@ -8,6 +8,8 @@ export type SyncCtx = {
   sync: MockSync
   p: Record<string, string>
   body: <T>() => Promise<T>
+  // cli is a command as the daemon writes it in its answers.
+  cli: (args: string) => string
   // changed sends a change event of that kind.
   changed: (kind: string) => void
   // confirm answers the confirm_needed 409 (with extra), the confirm_stale

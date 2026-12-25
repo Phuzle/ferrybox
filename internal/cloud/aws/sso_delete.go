@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/api"
+	"github.com/Phuzle/ferrybox/internal/cli"
 )
 
 // Deleting an SSO session: GET /v1/aws/sso/{name}/delete previews it (what
@@ -128,7 +129,7 @@ func previewDelete(in deleteInput) DeletePreview {
 		defaults = append(defaults, "[default] in "+c.Config.Path+" uses this session: point it at another session or remove it there first")
 	}
 	if d := in.settings.DefaultProfile; d != "" && d != "default" && slices.Contains(out.Profiles, d) {
-		defaults = append(defaults, d+" is ferrybox's default profile: pick another default on the AWS Sessions page (or fbx aws default -clear) first")
+		defaults = append(defaults, d+" is ferrybox's default profile: pick another default on the AWS Sessions page (or "+cli.Command("aws", "default", "-clear")+") first")
 	}
 	if len(defaults) > 0 {
 		out.Blocked = append(out.Blocked, Notice{Code: BlockDefaultProfile, Items: defaults,

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/api"
+	"github.com/Phuzle/ferrybox/internal/cli"
 	"github.com/Phuzle/ferrybox/internal/db"
 	"github.com/Phuzle/ferrybox/internal/ns"
 	"github.com/Phuzle/ferrybox/internal/web"
@@ -267,6 +268,7 @@ func (d *Daemon) Status(ctx context.Context) (api.Status, error) {
 		Version:       d.version,
 		Commit:        d.commit,
 		Namespace:     ns.Name(),
+		Program:       cli.Program(),
 		SSHDir:        "~/.ssh/" + ns.Name(),
 		PID:           os.Getpid(),
 		StartedAt:     d.started.UTC().Truncate(time.Second),

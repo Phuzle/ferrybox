@@ -28,6 +28,7 @@ import {
   type DropInfo,
 } from "@/lib/drop"
 import { plural, sentence } from "@/lib/format"
+import { programLine, shellWord } from "@/lib/program"
 import { queryCache } from "@/lib/query"
 import { Link } from "@/lib/router"
 import { useQuery } from "@/lib/use-query"
@@ -75,7 +76,7 @@ function DropForm({ host, info }: { host: string; info: DropInfo }) {
     const items = Array.from(e.dataTransfer.items).filter((i) => i.kind === "file")
     const isFolder = items.map((i) => i.webkitGetAsEntry()?.isDirectory ?? false)
     if (isFolder.includes(true))
-      toast.error("Folders are not sent from here", { description: `Pack it into one file first, or use fbx drop ${host} folder.` })
+      toast.error("Folders are not sent from here", { description: `Pack it into one file first, or use ${programLine(`drop ${shellWord(host)} FOLDER`)}.` })
     add(items.flatMap((i, n) => (isFolder[n] ? [] : (i.getAsFile() ?? []))))
   }
 

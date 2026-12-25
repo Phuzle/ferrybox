@@ -201,4 +201,7 @@ export function status(now: number): Status {
   }
 }
 
+// cli is a command as the scenario's daemon writes it in its messages.
+export const cli = (s: Pick<Fixture, "status">, args: string) => `${s.status.program ?? "ferrybox"} ${args}`
+
 export const signedIn: SessionInfo = { authenticated: true, password_set: true }

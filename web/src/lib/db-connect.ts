@@ -1,15 +1,16 @@
 // How to connect a client to a database through its tunnel (T-79): the
 // sign-in method, and connection URLs and command lines built from the
 // tunnel's local port, from this Mac and from a Docker container. The
-// same URLs as `fbx aws db url` (internal/cloud/aws/connect.go).
+// same URLs as `ferrybox aws db url` (internal/cloud/aws/connect.go).
 //
 // The password is always a placeholder: ferrybox never keeps or asks for
 // it. An IAM token is never fetched here (the token route is socket-only):
-// the page shows the `fbx aws db token` command to copy instead.
+// the page shows the `ferrybox aws db token` command to copy instead.
 //
 // No React here, so bun test drives it.
 
 import type { AWSDatabase, Forward } from "@/lib/aws-databases"
+import { programLine, shellLine, shellWord } from "@/lib/program"
 
 export type ConnectFamily = "postgres" | "mysql" | "mongodb"
 
@@ -50,11 +51,6 @@ type DB = Pick<AWSDatabase, "engine" | "master_user" | "db_name" | "iam_auth">
 
 const userPart = (user: string) =>
   user === userPlaceholder ? user : encodeURIComponent(user)
-
-// shellWord quotes s for a shell when it needs it.
-export function shellWord(s: string) {
-  return s && /^[A-Za-z0-9_.@-]+$/.test(s) ? s : `'${s.replaceAll("'", `'\\''`)}'`
-}
 
 // connectInfo is how to reach d through a tunnel on local port port; with
 // docker, from a container on this machine.
@@ -123,11 +119,11 @@ export function connectInfo(
 // tokenCommand copies an IAM token in a terminal (the dashboard never
 // gets one).
 export const tokenCommand = (profile: string, db: string) =>
-  `fbx aws db token -copy ${profile} ${db}`
+  programLine(shellLine(["aws", "db", "token", "-copy", profile, db]))
 
 // urlCommand prints the URL in a terminal.
 export const urlCommand = (profile: string, db: string, docker = false) =>
-  `fbx aws db url ${docker ? "-docker " : ""}${profile} ${db}`
+  programLine(shellLine(["aws", "db", "url", ...(docker ? ["-docker"] : []), profile, db]))
 
 export type SignIn =
   | { kind: "password"; text: string; why: "no-iam-tokens" | "iam-off" }
@@ -138,7 +134,7 @@ export const tokenWarning = (d: Pick<AWSDatabase, "iam_auth" | "iam_token">): st
   d.iam_token && !d.iam_auth ? "IAM sign-in is off for this database: it refuses the token until it is turned on" : undefined
 
 // signIn says plainly how d signs in: its password only, or an IAM token
-// (fbx aws db token) or its password.
+// (ferrybox aws db token) or its password.
 export function signIn(
   d: Pick<AWSDatabase, "id" | "engine" | "iam_auth" | "iam_token">,
   profile: string

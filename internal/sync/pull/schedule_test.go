@@ -2,9 +2,12 @@ package pull
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -401,6 +404,56 @@ func TestScheduleOverDaylightSaving(t *testing.T) {
 	c.set("a", Timing{Kind: Daily, At: "01:30"})
 	c.pass(48 * time.Hour)
 	c.wantStarts("a", "8 07:30", "9 06:30", "1 05:30", "2 06:30") // once on the day with two 01:30
+}
+
+// The times follow the user to another time zone. A run that is planned
+// sooner than the first one there still goes ahead.
+func TestScheduleTravels(t *testing.T) {
+	c := newClockRig(t)
+	c.Zone = zoneOf(t, "Asia/Kolkata")
+	c.job("a", "one", Timing{Kind: Daily, At: "03:00"})
+	c.pass(24 * time.Hour)
+	c.wantStarts("a", "1 21:30")
+	c.Zone = zoneOf(t, "Europe/London")
+	c.pass(48 * time.Hour)
+	c.wantStarts("a", "1 21:30", "2 02:00", "3 02:00")
+	c.Zone = zoneOf(t, "Asia/Kolkata")
+	c.pass(48 * time.Hour)
+	c.wantStarts("a", "1 21:30", "2 02:00", "3 02:00", "4 02:00", "4 21:30", "5 21:30")
+}
+
+func TestLocalZone(t *testing.T) {
+	t.Setenv("TZ", "") // so that it is put back
+	os.Unsetenv("TZ")
+	file := filepath.Join(t.TempDir(), "localtime")
+	offset := func() int {
+		_, s := time.Unix(0, 0).In(localZone(file)).Zone()
+		return s
+	}
+	for _, want := range []int{5*3600 + 1800, -4 * 3600} {
+		// The smallest zone file: one kind of time, called XXX.
+		data := append([]byte("TZif"), make([]byte, 16+4*4)...)
+		data = append(data, 0, 0, 0, 1, 0, 0, 0, 4)
+		data = binary.BigEndian.AppendUint32(data, uint32(int32(want)))
+		data = append(data, 0, 0, 'X', 'X', 'X', 0)
+		if err := os.WriteFile(file, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := offset(); got != want {
+			t.Errorf("%d seconds from UTC, want %d", got, want)
+		}
+	}
+	t.Setenv("TZ", "UTC") // the user's own choice
+	if localZone(file) != time.Local {
+		t.Error("TZ was passed over")
+	}
+	os.Unsetenv("TZ")
+	if err := os.WriteFile(file, []byte("no zone"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if localZone(file) != time.Local {
+		t.Error("a broken file was not passed over")
+	}
 }
 
 func TestScheduleRetries(t *testing.T) {

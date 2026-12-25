@@ -68,7 +68,7 @@ export const draftRoutes: SyncRoute[] = [
       if (no) return no
       const now = Date.now()
       const code = `${word()}-${word()}`
-      const d: DraftState = { id: crypto.randomUUID().replaceAll("-", ""), state: "waiting", created: iso(now), expires: iso(now + 15 * min), code, command: `ferrybox approve ${code}`, draft }
+      const d: DraftState = { id: crypto.randomUUID().replaceAll("-", ""), state: "waiting", created: iso(now), expires: iso(now + 15 * min), code, command: c.cli(`approve ${code}`), draft }
       c.sync.drafts!.unshift(d)
       c.changed("sync.drafts")
       return json(201, d)

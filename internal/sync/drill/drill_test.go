@@ -83,8 +83,8 @@ func TestWhatIsOdd(t *testing.T) {
 	if n := r.posted(); len(n) != 1 || !n[0].NoAlert || n[0].Kind != notify.SyncTestFailed {
 		t.Errorf("notified: %+v", n)
 	}
-	// It stays odd for a month, and users is only news once.
-	if got = one(rows("photos", 0)); codes(got) != "table_empty" {
+	// Both stay odd for a month after rows were last seen in them.
+	if got = one(rows("photos", 0)); codes(got) != "table_empty table_gone" || *got.Odd[1].Before != 3 {
 		t.Errorf("third: %+v", got.Odd)
 	}
 	r.set(func() { r.clock = 40 * 24 * time.Hour })
@@ -98,10 +98,32 @@ func TestWhatIsOdd(t *testing.T) {
 	if got := r.test("app", "data"); codes(got) != "no_tables" || got.Result != OddResult {
 		t.Errorf("an empty file: %+v", got)
 	}
-	one(rows("photos", 2))
-	r.commit("app", "data", src{"db", "sqlite", nil})
-	if got = r.test("app", "data"); codes(got) != "no_files database_gone" || got.Result != OddResult {
-		t.Errorf("no database: %+v", got.Odd)
+	// A table that was emptied and is then dropped is still missed.
+	one(rows("photos", 2), rows("users", 1))
+	one(rows("photos", 0), rows("users", 1))
+	if got = one(rows("users", 1)); codes(got) != "table_gone" || *got.Odd[0].Before != 2 {
+		t.Errorf("emptied, then dropped: %+v", got.Odd)
+	}
+	if got = one(rows("photos", 1), rows("users", 1)); got.Result != Passed {
+		t.Errorf("back again: %+v", got.Odd)
+	}
+	for i := range 2 {
+		r.commit("app", "data", src{"db", "sqlite", nil})
+		if got = r.test("app", "data"); codes(got) != "no_files database_gone" || got.Result != OddResult {
+			t.Errorf("no database, test %d: %+v", i, got.Odd)
+		}
+	}
+	r.set(func() { r.clock = 80 * 24 * time.Hour })
+	// The first test after the month still says it, and then forgets it.
+	r.test("app", "data")
+	if got = r.test("app", "data"); codes(got) != "no_files" {
+		t.Errorf("no database, a month later: %+v", got.Odd)
+	}
+	// What the job no longer backs up is forgotten at once.
+	one(rows("photos", 1))
+	r.commit("app", "data", src{"files", "folder", map[string][]byte{"a": []byte("a")}})
+	if got = r.test("app", "data"); got.Result != Passed {
+		t.Errorf("no longer backed up: %+v", got.Odd)
 	}
 }
 

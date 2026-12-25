@@ -7,10 +7,11 @@
 
 import { ArchiveIcon, HistoryIcon, PlusIcon, ServerIcon } from "lucide-react"
 
-import { request, type Status } from "@/lib/api"
+import { request } from "@/lib/api"
 import { registerCommandProvider, type CommandItem } from "@/lib/commands"
 import { plural } from "@/lib/format"
 import { buildPath, withSearch } from "@/lib/paths"
+import { programLine, shellLine } from "@/lib/program"
 import { queryCache, type QueryCache } from "@/lib/query"
 import { appNameProblem } from "@/lib/sync"
 
@@ -407,22 +408,7 @@ export function sizeFlag(n: number): string {
 
 // ---- commands to copy
 
-// program is what this ferrybox is called in a terminal: "ferrybox-dev"
-// for a development build.
-export function program(cache: QueryCache = queryCache): string {
-  const n = cache.state<Status>("/v1/status").data?.namespace
-  return n && /^[a-z0-9-]+$/.test(n) ? n : "ferrybox"
-}
-
-// shellWord quotes w for sh, bash and zsh unless every character of it is
-// plain. "~" is quoted too: it means the server's home, not this Mac's.
-export function shellWord(w: string): string {
-  return /^[A-Za-z0-9_@%+:,./-][A-Za-z0-9_@%+=:,./-]*$/.test(w) ? w : `'${w.replaceAll("'", `'\\''`)}'`
-}
-
-export const shellLine = (words: string[]) => words.map(shellWord).join(" ")
-
-const sync = (...words: string[]) => shellLine([program(), "sync", ...words])
+const sync = (...words: string[]) => programLine(shellLine(["sync", ...words]))
 
 export type PullAppForm = { app: string; connection: string; runtime: Runtime; target: string; node: string }
 
@@ -483,7 +469,7 @@ export const pullCommands = {
     const late = t.alertAfter < 0 ? ["-alert-after", "off"] : t.alertAfter > 0 ? ["-alert-after", `${Math.round(t.alertAfter / 3600)}h`] : []
     return sync("schedule", "set", `${app}/${job}`, ...when, ...late)
   },
-  prompts: () => shellLine([program(), "prompts"]),
+  prompts: () => programLine("prompts"),
   // look lists what runs on a host, in the user's own terminal.
   look: (host: string, runtime: Runtime) => {
     const words = runtimes[runtime].look

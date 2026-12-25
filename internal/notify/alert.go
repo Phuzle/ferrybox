@@ -2,6 +2,7 @@ package notify
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"os/exec"
 	"runtime"
@@ -23,7 +24,8 @@ func (f AlertFunc) Alert(ctx context.Context, title, body string) error { return
 
 // Desktop is this system's Alerter: osascript on macOS, notify-send on Linux,
 // nothing elsewhere. Outside the ferrybox namespace, titles name it (see
-// NamespaceTitle), so a development build's alerts are told apart.
+// NamespaceTitle), so a development build's alerts are told apart. Under go
+// test it shows nothing: a test that forgets its own Alerter bothers nobody.
 func Desktop() Alerter {
 	var c Command
 	switch runtime.GOOS {
@@ -35,6 +37,9 @@ func Desktop() Alerter {
 		return AlertFunc(func(context.Context, string, string) error { return nil })
 	}
 	return AlertFunc(func(ctx context.Context, title, body string) error {
+		if flag.Lookup("test.v") != nil {
+			return nil
+		}
 		return c.Alert(ctx, NamespaceTitle(ns.Name(), title), body)
 	})
 }

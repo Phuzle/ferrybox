@@ -105,8 +105,9 @@ func TestSetupHTTPSAndBack(t *testing.T) {
 	cfgPath := filepath.Join(ws, "config.json")
 	os.WriteFile(cfgPath, []byte(`{"http_addr": "127.0.0.1:7555", "terminal": "iterm2"}`), 0o600)
 
-	// Without -y and with nobody to say yes, alm is not run.
-	if code, out, _ := runCLI("setup", "--https", "-workspace", ws); code != exitError || !strings.Contains(out, "Nothing was changed") {
+	// Without -y and with nobody to say yes, alm is not run. The question
+	// says what the restart does.
+	if code, out, _ := runCLI("setup", "--https", "-workspace", ws); code != exitError || !strings.Contains(out, "Nothing was changed") || !strings.Contains(out, "open tunnels close for a moment") {
 		t.Errorf("unanswered: %d %q", code, out)
 	}
 	if code, out, _ := runCLI("setup", "--https", "--dry-run", "-workspace", ws); code != exitOK || !strings.Contains(out, "proxy --source=port :7555 "+httpsHost()) {

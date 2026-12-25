@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/Phuzle/ferrybox/internal/cli"
 )
 
 // toolDirs are where aws and session-manager-plugin usually live, for a
@@ -93,7 +95,7 @@ func SSMProxyCommand(awsPath, pluginPath, profile string) (string, error) {
 	for _, t := range []struct{ name, path string }{{"aws", awsPath}, {"session-manager-plugin", pluginPath}} {
 		switch {
 		case t.path == "":
-			return "", errors.New(t.name + " is not installed (fbx aws tools -install)")
+			return "", errors.New(t.name + " is not installed (" + cli.Command("aws", "tools", "-install") + ")")
 		case !filepath.IsAbs(t.path) || !shellSafe.MatchString(t.path):
 			return "", fmt.Errorf("%s is at %q: ferrybox writes only an absolute path of letters, digits and _ . / + - into a ProxyCommand", t.name, t.path)
 		}

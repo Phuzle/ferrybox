@@ -18,6 +18,7 @@ import { contextShortName } from "@/lib/aws-clusters"
 import { awsDBKeys, type AddForwardResponse, type Forward } from "@/lib/aws-databases"
 import { registerCommandProvider, type CommandItem } from "@/lib/commands"
 import { buildPath } from "@/lib/paths"
+import { programLine, shellLine } from "@/lib/program"
 import type { QueryCache } from "@/lib/query"
 
 export const forwardsPath = "/tunnels"
@@ -152,7 +153,7 @@ export function forwardInWords(
   return `${at}${f.targetHost ? ` → ${target(f)}` : ""} through ${f.host}`
 }
 
-// forwardSpec is the forward in ssh's syntax, as `fbx forwards ls` shows
+// forwardSpec is the forward in ssh's syntax, as `ferrybox forwards ls` shows
 // it: "-L 5432:db:5432", "-D 127.0.0.1:1080"; a kubectl port-forward's in
 // kubectl's: "-n shop svc/web 18080:80".
 export function forwardSpec(
@@ -205,8 +206,9 @@ export function switchOnRefusal(
   f: Pick<Forward, "id" | "kind" | "bindAddr" | "public"> & Partial<Pick<Forward, "profileMissing">>
 ): string | undefined {
   if (f.profileMissing) return "Its AWS profile is gone: pick another on its database's page."
-  if (f.kind === "R") return `A -R forward listens on the server: switch it on with fbx forwards on ${f.id}.`
-  if (f.public || !isLoopback(f.bindAddr)) return `It listens where other machines can connect: switch it on with fbx forwards on ${f.id}.`
+  const on = programLine(`forwards on ${f.id}`)
+  if (f.kind === "R") return `A -R forward listens on the server: switch it on with ${on}.`
+  if (f.public || !isLoopback(f.bindAddr)) return `It listens where other machines can connect: switch it on with ${on}.`
   return undefined
 }
 
@@ -297,10 +299,10 @@ export function draftSpec(d: ForwardDraft): string {
   return parts.join(":")
 }
 
-// draftCommand is the `fbx forwards add` that saves the same forward: the
+// draftCommand is the `ferrybox forwards add` that saves the same forward: the
 // way to add what the dashboard will not (-R, a public bind address).
 export function draftCommand(d: ForwardDraft): string {
-  return ["fbx forwards add", d.host.trim() || "HOST", `-${d.kind}`, draftSpec(d), draftExposed(d) ? "-public" : ""].filter(Boolean).join(" ")
+  return programLine(shellLine(["forwards", "add", d.host.trim() || "HOST", `-${d.kind}`, draftSpec(d), ...(draftExposed(d) ? ["-public"] : [])]))
 }
 
 // draftWarning is what to know before saving: a bind address other

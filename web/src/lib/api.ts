@@ -8,6 +8,8 @@ export type Status = {
   namespace: string
   /** The namespace's folder in ~/.ssh ("~/.ssh/ferrybox-dev"); absent from older daemons (lib/namespace sshFolder). */
   ssh_dir?: string
+  /** The start of a command that reaches this daemon, quoted for a shell; absent from older daemons (lib/program). */
+  program?: string
   pid: number
   started_at: string
   uptime_seconds: number
@@ -275,6 +277,8 @@ export type AWSEdit = {
 export type SessionInfo = {
   authenticated: boolean
   password_set: boolean
+  /** "ferrybox", or a development build's namespace ("ferrybox-dev"); absent from older daemons. */
+  program?: string
 }
 
 export class ApiError extends Error {

@@ -83,6 +83,7 @@ import {
 import { connectInfo, tokenCommand, tokenWarning } from "@/lib/db-connect"
 import { plural, sentence } from "@/lib/format"
 import { tunnelTone } from "@/lib/overview"
+import { programLine, shellLine } from "@/lib/program"
 import { queryCache } from "@/lib/query"
 import { Link, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
 import { byTone } from "@/lib/tone"
@@ -96,7 +97,7 @@ export function errorText(e: unknown) {
 // signedOutError: the AWS sign-in is gone (409 aws_signed_out).
 const signedOutError = awsSignedOut
 
-// The fbx commands that do what the dashboard cannot: a tunnel when the
+// The ferrybox commands that do what the dashboard cannot: a tunnel when the
 // daemon would not open it (an error, or a daemon older than T-58 without
 // the forwards routes on HTTP), and IAM tokens always (a token never goes
 // to the browser).
@@ -108,16 +109,18 @@ export const cli = {
     port?: number,
     runAs?: string
   ) =>
-    [
-      "fbx aws db tunnel",
-      instance ? `-via ${instance}` : "",
-      port ? `-port ${port}` : "",
-      runAs && runAs !== profile ? `-aws-profile ${runAs}` : "",
-      profile,
-      db,
-    ]
-      .filter(Boolean)
-      .join(" "),
+    programLine(
+      shellLine([
+        "aws",
+        "db",
+        "tunnel",
+        ...(instance ? ["-via", instance] : []),
+        ...(port ? ["-port", String(port)] : []),
+        ...(runAs && runAs !== profile ? ["-aws-profile", runAs] : []),
+        profile,
+        db,
+      ])
+    ),
   token: tokenCommand,
 }
 
@@ -509,8 +512,8 @@ export function AWSDatabasesPage() {
               <AlertTitle>Tunnels are in the CLI on this daemon</AlertTitle>
               <AlertDescription>
                 This daemon is older than the dashboard and does not offer its
-                tunnel routes to it. Open tunnel shows the fbx command that does
-                the same; update ferrybox to open tunnels here.
+                tunnel routes to it. Open tunnel shows the command that does the
+                same; update ferrybox to open tunnels here.
               </AlertDescription>
             </Alert>
           )}

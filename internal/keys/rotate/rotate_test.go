@@ -117,6 +117,7 @@ func TestStopAtEveryStep(t *testing.T) {
 			e.restart()
 			rot = e.wait(rot.ID)
 			e.want(rot, Active, "web=stopped")
+			e.skew.Add(int64(time.Minute)) // the server's guard is over
 			rot = e.resume(rot.ID)
 			e.want(rot, Finished, "web=done")
 			rotated(t, e, srv, rot, "web")
@@ -157,6 +158,86 @@ func TestPutBackWhenTheNewKeyFails(t *testing.T) {
 	rotated(t, e, srv, rot, "web")
 	if !strings.Contains(srv.AuthorizedKeys(t), "# added meanwhile") {
 		t.Error("a line added meanwhile is gone")
+	}
+}
+
+// killShell kills the server's side of a removal outright. Only its watcher is
+// left, which puts the line back when its time is up.
+func killShell(t *testing.T, srv *sshdtest.SSHD) {
+	t.Helper()
+	srv.Exec(t, "sh", "-c", `up() { awk '/^PPid/ { print $2 }' "/proc/$1/status"; }
+for p in /proc/[0-9]*; do
+	[ "$(cat "$p/comm" 2>/dev/null)" = sleep ] || continue
+	kill -9 "$(up "$(up "${p#/proc/}")")"
+	exit
+done
+exit 1`)
+}
+
+// The server's shell dies before its last answer, and the user resumes at
+// once: the line is gone, but not for good. The clock jumps, so that nothing
+// waits for the guard's whole time.
+func TestResumeWaitsForTheGuard(t *testing.T) {
+	t.Parallel()
+	for _, what := range []string{"resume", "undo"} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t)
+			e.s.guardSeconds = 5
+			srv := e.server(sshdtest.Options{})
+			e.alias("web", srv)
+			waits := 0
+			killed := false
+			e.s.hook = func(p string) error {
+				switch p {
+				case "while removing":
+					if !killed {
+						killed = true
+						killShell(t, srv)
+					}
+				case "waiting for the guard":
+					if waits++; waits > 1 {
+						return nil
+					}
+					if e.has(srv, e.old) {
+						t.Error("it waits for a line that is there")
+					}
+					for range 100 {
+						if e.has(srv, e.old) {
+							break
+						}
+						time.Sleep(100 * time.Millisecond)
+					}
+					e.skew.Add(int64(time.Minute))
+				}
+				return nil
+			}
+			rot := e.begin(Request{})
+			if s := rot.Servers[0]; closed(s.State) || !strings.Contains(s.Detail, "looks again") || e.has(srv, e.old) {
+				t.Fatalf("%s: %s", s.State, s.Detail)
+			}
+			if what == "undo" {
+				_, ask, err := e.s.change("undo", rot.ID, "web", "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, _, err := e.s.change("undo", rot.ID, "web", ask.Confirm); err != nil {
+					t.Fatal(err)
+				}
+				rot = e.wait(rot.ID)
+				e.want(rot, Active, "web=undone")
+				if !e.keyWorks(e.old, srv) || e.has(srv, e.key(rot.New)) {
+					t.Error("not back on the old key")
+				}
+			} else {
+				rot = e.resume(rot.ID)
+				e.want(rot, Finished, "web=done")
+				rotated(t, e, srv, rot, "web")
+			}
+			if waits != 1 {
+				t.Errorf("waited %d times, want once", waits)
+			}
+		})
 	}
 }
 

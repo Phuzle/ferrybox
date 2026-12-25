@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Phuzle/ferrybox/internal/cli"
 	"github.com/Phuzle/ferrybox/internal/keys/store"
 	"github.com/Phuzle/ferrybox/internal/ns"
 	"github.com/Phuzle/ferrybox/internal/setup"
@@ -450,16 +451,16 @@ func (m *KeyMover) planMove(profile string) (*keysPlan, error) {
 	switch {
 	case errors.Is(err, ErrNoKeys):
 	case errors.Is(err, errBadItem):
-		p.Blocked = fmt.Sprintf("%s has an item for %s (%s) that is not a key pair ferrybox wrote; remove it with ferrybox aws keys forget %s, then try again.",
-			capital(storeName(m.Store)), profile, KeysID(profile), profile)
+		p.Blocked = fmt.Sprintf("%s has an item for %s (%s) that is not a key pair ferrybox wrote; remove it with %s, then try again.",
+			capital(storeName(m.Store)), profile, KeysID(profile), cli.Command("aws", "keys", "forget", profile))
 		return pl, nil
 	case err != nil:
 		return nil, fmt.Errorf("reading %s: %w", storeName(m.Store), err)
 	case have.same(pl.keys):
 		p.Reuse = true
 	default:
-		p.Blocked = fmt.Sprintf("%s already holds other keys for %s (%s). Remove them with ferrybox aws keys forget %s, then try again.",
-			capital(storeName(m.Store)), profile, MaskKeyID(have.AccessKeyID), profile)
+		p.Blocked = fmt.Sprintf("%s already holds other keys for %s (%s). Remove them with %s, then try again.",
+			capital(storeName(m.Store)), profile, MaskKeyID(have.AccessKeyID), cli.Command("aws", "keys", "forget", profile))
 		return pl, nil
 	}
 
@@ -582,8 +583,8 @@ func (m *KeyMover) Move(profile, confirm string) (KeysResult, KeysPreview, error
 		if err != nil {
 			why = err.Error()
 		}
-		return KeysResult{}, p, fmt.Errorf("the keys could not be read back from %s (%s); nothing was written to %s, and the item %s stays (ferrybox aws keys forget %s removes it)",
-			where, why, pl.file.Path, id, profile)
+		return KeysResult{}, p, fmt.Errorf("the keys could not be read back from %s (%s); nothing was written to %s, and the item %s stays (%s removes it)",
+			where, why, pl.file.Path, id, cli.Command("aws", "keys", "forget", profile))
 	}
 	summary := "Moved the keys of profile " + profile + " to " + where
 	saved, err := pl.c.SaveChange(pl.edited, m.now(), Change{Action: "keys.move", Summary: summary, KeysProfile: profile})
@@ -741,7 +742,7 @@ func (m *KeyMover) Forget(profile string) (string, error) {
 		return "", err
 	}
 	if pr, ok := c.Profile(profile); ok && pr.Keys == KeysFerrybox {
-		return "", fmt.Errorf("%w: put them back first (ferrybox aws keys restore %s)", ErrKeysInUse, profile)
+		return "", fmt.Errorf("%w: put them back first (%s)", ErrKeysInUse, cli.Command("aws", "keys", "restore", profile))
 	}
 	masked := "…"
 	if k, err := ReadKeys(m.Store, profile); err == nil {

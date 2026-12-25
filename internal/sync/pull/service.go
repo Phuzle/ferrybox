@@ -19,6 +19,7 @@ import (
 
 	clientjs "github.com/Phuzle/ferrybox/clients/js"
 	"github.com/Phuzle/ferrybox/internal/activity"
+	"github.com/Phuzle/ferrybox/internal/cli"
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	"github.com/Phuzle/ferrybox/internal/history"
 	"github.com/Phuzle/ferrybox/internal/notify"
@@ -81,9 +82,6 @@ type Puller struct {
 	// SSHHost finds a host of the ssh config and the address it stands
 	// for. A draft may name no other hosts, except those of connections.
 	SSHHost func(name string) (address string, ok bool)
-	// ApproveCommand is what the user runs to approve a draft in this
-	// daemon.
-	ApproveCommand func(code string) string
 	// Notify hears when a job starts failing, is late, or works again.
 	Notify notify.Poster
 	// History, when set, gets a timeline line for every run that ended.
@@ -624,7 +622,7 @@ func (p *Puller) Activity() []activity.Item {
 			it.State, it.Actions = activity.Running, []string{activity.Cancel}
 			it.Detail = fmt.Sprintf("%d MiB stored", r.Stored>>20)
 			if r.Waiting {
-				it.State, it.Detail = activity.Waiting, "Waiting for your answer: ferrybox prompts"
+				it.State, it.Detail = activity.Waiting, "Waiting for your answer: "+cli.Command("prompts")
 			}
 		case StateDone:
 			it.State, it.Detail = activity.Done, fmt.Sprintf("Snapshot %s: %d files", r.Tag, r.Files)

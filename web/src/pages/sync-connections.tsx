@@ -5,6 +5,7 @@ import { HealthDot } from "@/components/health-dot"
 import { Facts, Failed, Nothing, PageHeader, Reading, Section } from "@/components/page"
 import { JobFlags, PullJobsTable, type PulledJob } from "@/components/pull-bits"
 import { AddConnectionDialog, CommandDialog, PullAppDialog, PullJobDialog, ScheduleDialog, watchMs } from "@/components/pull-dialogs"
+import { Why } from "@/components/state"
 import { NotHere, When } from "@/components/sync-bits"
 import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -120,13 +121,14 @@ export function SyncConnectionsPage() {
                     {last ? (
                       <span className="flex flex-wrap items-center gap-2">
                         <JobFlags job={{ lastRun: last }} />
-                        <Link href={runPath(last.id)} className="text-muted-foreground hover:underline" title={runProblem(last)}>
+                        <Link href={runPath(last.id)} className="text-muted-foreground hover:underline">
                           <When at={last.started} />
                         </Link>
                       </span>
                     ) : (
                       <span className="text-muted-foreground">Never</span>
                     )}
+                    <Why text={last && runProblem(last)} />
                     {bad > 0 && <span className="mt-0.5 block text-xs text-status-down">{plural(bad, "job needs", "jobs need")} a look</span>}
                   </TableCell>
                 </TableRow>

@@ -19,6 +19,7 @@ import (
 
 	"github.com/Phuzle/ferrybox/internal/activity"
 	"github.com/Phuzle/ferrybox/internal/api"
+	"github.com/Phuzle/ferrybox/internal/cli"
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	"github.com/Phuzle/ferrybox/internal/db"
 	"github.com/Phuzle/ferrybox/internal/fsperm"
@@ -633,7 +634,7 @@ func (s *Drops) Activity() []activity.Item {
 	s.mu.Unlock()
 	for i, run := range ask { // takes the askpass lock
 		if run.Waiting() {
-			out[i].State, out[i].Detail = activity.Waiting, "ssh asked a question: answer it on Home or with fbx prompts"
+			out[i].State, out[i].Detail = activity.Waiting, "ssh asked a question: answer it on Home or with "+cli.Command("prompts")
 		}
 	}
 	return out

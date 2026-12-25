@@ -2,19 +2,25 @@ import * as React from "react"
 import { RefreshCwIcon } from "lucide-react"
 
 import { BrandMark } from "@/components/brand-mark"
+import { Cli } from "@/components/page"
 import { Button } from "@/components/ui/button"
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { errorMessage, runAction } from "@/lib/actions"
 import { api } from "@/lib/api"
+import { releaseNamespace } from "@/lib/namespace"
 
 export function LoginPage({
   passwordSet,
+  program = releaseNamespace,
   onSignedIn,
   onRecheck,
 }: {
   passwordSet: boolean
+  // program names this daemon ("ferrybox-dev"): a development build has its
+  // own password, and what its command is called is not said before sign-in.
+  program?: string
   onSignedIn: () => void
   onRecheck: () => void
 }) {
@@ -46,7 +52,7 @@ export function LoginPage({
       <main className="flex w-full max-w-xs flex-col gap-8">
         <div className="flex flex-col items-center gap-3">
           <BrandMark className="size-12" />
-          <h1 className="page-title">Sign in to ferrybox</h1>
+          <h1 className="page-title">Sign in to {program}</h1>
         </div>
           {passwordSet ? (
             <form onSubmit={submit}>
@@ -75,7 +81,16 @@ export function LoginPage({
             <div className="flex flex-col gap-4">
               <p className="text-center text-muted-foreground">
                 <span className="block font-medium text-foreground">No password yet</span>
-                Set one in a terminal with <code className="font-mono text-foreground">ferrybox password</code>, then check again.
+                {program === releaseNamespace ? (
+                  <>
+                    Set one in a terminal with <Cli args="password" />, then check again.
+                  </>
+                ) : (
+                  <>
+                    This is {program}, a development build with its own password. In a terminal, use its own <code className="font-mono text-foreground">password</code> command, not
+                    the installed ferrybox&apos;s, then check again.
+                  </>
+                )}
               </p>
               <Button variant="outline" onClick={onRecheck}>
                 <RefreshCwIcon data-icon="inline-start" />

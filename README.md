@@ -20,9 +20,9 @@
 
 > [!IMPORTANT]
 > **ferrybox is at v0.3.** It covers Keys, Hosts, Tunnels, AWS (SSO sign-in, databases, EKS clusters and kubectl,
-> AWS keys in the Keychain), an Activity view, self-upgrade, the dashboard and notifications. Sync works from the CLI
-> only; Sync screens, server setup and the menu bar app come later. Every change is security-reviewed before it
-> lands. Expect breaking changes until v1.0. See [Status](#status) for what works today.
+> AWS keys in the Keychain), an Activity view, self-upgrade, the dashboard and notifications, and Sync from the CLI.
+> The next release adds Sync to the dashboard; server setup and the menu bar app come later. Every change is
+> security-reviewed before it lands. Expect breaking changes until v1.0. See [Status](#status) for what works today.
 
 ## Why
 
@@ -84,7 +84,11 @@ soon, a menu bar app. Nothing it writes locks you in: plain `ssh <host>` keeps w
 - Streamed like container images: content-defined chunks, sha256 blobs, zstd; only missing blobs are sent
 - Every blob is checked on arrival; every snapshot comes with a **signed receipt**
 - Retention, a weekly scrub, and `ferrybox restore` to a folder or a tar stream
-- SQLite first; Postgres, MySQL/MariaDB, MongoDB and Redis presets planned
+- SQLite, Postgres, MySQL/MariaDB, MongoDB and Redis presets, in the client your app runs and in the backups
+  ferrybox fetches over ssh, with nothing installed on the server ([docs](docs/databases.md))
+- Schedules, with an alert when a backup fails or is late
+- Describe a new backup in the dashboard, then `ferrybox approve` it in the terminal
+- **Test restores**: restore to a private folder, check the files, open the SQLite databases (dumps are not loaded)
 
 </td>
 <td width="50%" valign="top">
@@ -97,6 +101,7 @@ soon, a menu bar app. Nothing it writes locks you in: plain `ssh <host>` keeps w
 - A local dashboard at `http://127.0.0.1:7319`, behind a password, and at `https://ferrybox.localhost` if you like
 - Runs as a background service (launchd or systemd), and **upgrades itself** after `brew upgrade`
 - A **timeline** (`ferrybox timeline`) of what ended in the last 90 days: backups, restores, tunnels, hosts down and up, sign-ins, keys and changes
+- The last 30 days of each host and tunnel, and how fast your backups grow
 - An **Activity** view (and `ferrybox activity`) of sign-ins, tunnels, login checks and upgrades, with cancel, stop and retry
 - Coming: a macOS menu bar app with **Touch ID** and **Secure Enclave** keys
 - The [`@phuzle/ferrybox`](clients/js) client for apps that push backups (not on npm yet)
@@ -148,9 +153,10 @@ name must end in `.localhost`. ferrybox does not make certificates of its own.
 
 `brew upgrade ferrybox` is enough: `ferrybox setup` is only for the first install, or when `ferrybox doctor` or
 `ferrybox status` asks for it. The running daemon notices the new version behind Homebrew's opt link and restarts into
-it once nothing it would cut off is running (an AWS sign-in waiting on the browser, a key install, a login check, a
-backup upload; a held password prompt or a backup scrub for at most 30 minutes). Saved forwards and tunnels go down for
-a moment and reconnect by themselves. A notification says when the new version is installed and when it runs.
+it once nothing it would cut off is running (an AWS sign-in waiting on the browser, a key install or rotation, a login
+check, a file drop, a backup, a restore or a test of one; a held password prompt or a backup scrub for at most 30
+minutes). Saved forwards and tunnels go down for a moment and reconnect by themselves. A notification says when the new
+version is installed and when it runs.
 
 ferrybox also checks GitHub for a new release every 6 hours (an anonymous request that sends nothing about you) and
 shows **Upgrade available** in the dashboard's header. Its dialog, or `ferrybox upgrade`, runs `brew update` and
@@ -255,7 +261,7 @@ ferrybox timeline                  # what happened: backups, tunnels, hosts, sig
 ferrybox activity                  # what runs in the background; `activity cancel|stop|retry|dismiss <id>`
 ferrybox upgrade --check           # is there a newer release?
 
-# Sync (CLI only for now)
+# Sync (also in the dashboard)
 ferrybox tenants add myapp         # prints the push URL and a token, once
 ferrybox snapshots ls myapp
 ferrybox restore myapp/db -to ./restored
@@ -288,7 +294,7 @@ flowchart LR
     d --- st[("Snapshot store")]
     ssh["ssh / git / scp"] -- agent socket --> d
   end
-  d -- "ssh: forwards, health, installs" --> srv["Your servers"]
+  d -- "ssh: forwards, health, installs, backups" --> srv["Your servers"]
   app["Your apps<br/>(@phuzle/ferrybox)"] -- "push blobs + manifest" --> d
 ```
 
@@ -300,16 +306,19 @@ flowchart LR
 
 ## Status
 
-| Area | v0.3 | Next |
+This is `main`. Key rotation, Sync and file drops in the dashboard, backups over SSH, test restores, the timeline and
+`https://ferrybox.localhost` are newer than v0.3.0 and come with the next release.
+
+| Area | Today | Next |
 | --- | --- | --- |
-| Keys | Generate, import, hide, Keychain store, agent, install and uninstall; Keys screen and a page per key | Rotation (CLI in the next release, then the dashboard), Secure Enclave and Touch ID (menu bar app) |
-| Hosts | `~/.ssh/config` read and watched; add, edit and remove ferrybox's hosts behind one `Include` line; Hosts screen and a page per host. In the CLI: groups, health, quick connect, prompts, `known_hosts`, drop | A drop screen, server setup |
+| Keys | Generate, import, hide, Keychain store, agent, install and uninstall, rotation; Keys screen and a page per key | Secure Enclave and Touch ID (menu bar app) |
+| Hosts | `~/.ssh/config` read and watched; add, edit and remove ferrybox's hosts behind one `Include` line; Hosts screen and a page per host, with its history and file drops. In the CLI: groups, health, quick connect, prompts, `known_hosts`, drop | Server setup |
 | Tunnels | One Tunnels page for ssh forwards (`-L`, `-R`, `-D`), SSM tunnels to AWS databases and kubectl port-forwards: on/off, history, live log. The dashboard creates `-L` and `-D` forwards bound to loopback; `-R` and public listeners are CLI only | |
 | AWS | SSO sessions (sign-in, delete with undo), accounts and roles to profiles, whoami, expiry alerts, default profile; RDS list, SSM tunnels, IAM tokens, a Connect section; EKS clusters, kubeconfig contexts and kubectl port-forwards; plaintext keys into the Keychain; History with revert; Sessions, Databases and Clusters screens | |
 | Activity and upgrades | Background jobs with cancel, stop and retry; `brew upgrade` is enough: ferrybox restarts itself on the new version; Upgrade available in the header | |
 | Notifications | In the dashboard and as system alerts, set per event in Settings | Menu bar app |
-| Sync | Store, push API, signed receipts, retention, scrub, restore, TypeScript client, pull over SSH on demand and on schedules, alerts for failed and late backups: CLI only | Sync screens, npm release |
-| Dashboard | Sign-in, Home, Keys, Hosts, Tunnels, AWS (SSO, Sessions, Databases, Clusters, History), Activity, Settings (General, Notifications, Updates), About; `https://ferrybox.localhost` through alm proxy | HTTPS without alm |
+| Sync | Store, push API, signed receipts, retention, scrub, restore, TypeScript client, pull over SSH on demand and on schedules, alerts for failed and late backups, test restores; Sync screens. The dashboard only fills in a new backup: `ferrybox approve` sets it up | npm release |
+| Dashboard | Sign-in, Home, Timeline, Keys, Hosts, Tunnels, Sync (Apps, Connections, Runs, Snapshots, Tasks, Integrity, Test restores, Storage), AWS (SSO, Sessions, Databases, Clusters, History), Activity, Settings (General, Notifications, Updates), About; `https://ferrybox.localhost` through alm proxy | HTTPS without alm |
 | Releases | v0.3.0: Homebrew tap, macOS and Linux binaries (signed ad hoc), shell completions | Developer ID signing and notarization, container image, npm |
 
 ## Documentation

@@ -36,6 +36,8 @@ ferrybox sync jobs add shop/data -postgres main=shop -mysql old=shop -container 
   -for old -container shop-old-1 -user backup -password-env OLD_PW -tool mariadb-dump
 ```
 
+You can also describe the job under **New backup** in the dashboard; `ferrybox approve` in a terminal then sets it up.
+
 All else on this page holds for these dumps too.
 
 ## Making a backup
@@ -95,7 +97,8 @@ A backup user can be smaller than an administrator:
 
 ## Loading a dump back
 
-First restore the file, then load it into a **new, empty** database, and check it before you point the app at it:
+First restore the file, then load it into a **new, empty** database, and check it before you point the app at it.
+`ferrybox sync test` does not do this for you: of a dump it only checks that the bytes are intact.
 
 ```
 ferrybox-client restore db@latest --to ./restored

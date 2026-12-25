@@ -20,6 +20,7 @@ import { CommandBox, useCommandShortcut } from "@/components/command-box"
 import { CommandHint, InFlight, refreshPage, RefreshButton } from "@/components/header-actions"
 import { NotificationBell, notificationTitle } from "@/components/notification-bell"
 import { Breadcrumbs, crumbsFor } from "@/components/page-breadcrumbs"
+import { Cli } from "@/components/page"
 import { useTheme } from "@/components/theme-provider"
 import { UpgradeButton, UpgradeDialog, useReloadOnUpdate } from "@/components/upgrade-dialog"
 import { Button } from "@/components/ui/button"
@@ -54,7 +55,7 @@ import { commandBoxHeld, onCommandBoxHold, type CommandItem } from "@/lib/comman
 import { hostsKeys } from "@/lib/hosts"
 import type { Prompt } from "@/lib/keys-api"
 import { notificationPage } from "@/lib/links"
-import { appTitle } from "@/lib/namespace"
+import { appTitle, releaseNamespace } from "@/lib/namespace"
 import { navPath, pageTitle as titleFor, redirectFor, routeFor } from "@/lib/nav"
 import { needsFrom } from "@/lib/needs"
 import { NotificationsProvider, useNotifications } from "@/lib/notifications"
@@ -143,7 +144,7 @@ export function App() {
     void runAction(load, {
       success: (s) =>
         !s.password_set
-          ? { title: "Still no dashboard password", description: "Set one with ferrybox password." }
+          ? { title: "Still no dashboard password", description: `Set one with ${s.program && s.program !== releaseNamespace ? `the password command of ${s.program}` : `${releaseNamespace} password`}.` }
           : "The daemon answers",
       error: "The daemon is not answering",
     })
@@ -156,7 +157,7 @@ export function App() {
     }).finally(() => {
       queryCache.clear()
       setBellOpen(false)
-      setSession({ authenticated: false, password_set: true })
+      setSession((s) => ({ ...s, authenticated: false, password_set: true }))
     })
   }, [])
 
@@ -191,7 +192,7 @@ export function App() {
               </EmptyMedia>
               <EmptyTitle>The daemon is not answering</EmptyTitle>
               <EmptyDescription>
-                {error} Start it with ferrybox serve, or check ferrybox status.
+                {error} Start it with <Cli args="serve" />, or check <Cli args="status" />.
               </EmptyDescription>
             </EmptyHeader>
             <EmptyContent>
@@ -213,8 +214,9 @@ export function App() {
         {toaster}
         <LoginPage
           passwordSet={session.password_set}
+          program={session.program}
           onSignedIn={() =>
-            setSession({ authenticated: true, password_set: true })
+            setSession((s) => ({ ...s, authenticated: true, password_set: true }))
           }
           onRecheck={recheck}
         />

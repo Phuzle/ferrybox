@@ -33,6 +33,9 @@ var (
 type SessionInfo struct {
 	Authenticated bool `json:"authenticated"`
 	PasswordSet   bool `json:"password_set"`
+	// Program names the ferrybox that asks: its namespace. Anyone may read
+	// it, so it has no path (/v1/status has the whole command).
+	Program string `json:"program"`
 }
 
 // LoginRequest is the body of POST /v1/auth/login.
@@ -59,7 +62,7 @@ func Handler(apiHandler http.Handler, a *Auth, app fs.FS) http.Handler {
 			api.WriteJSON(w, http.StatusInternalServerError, api.Error{Error: err.Error()})
 			return
 		}
-		api.WriteJSON(w, http.StatusOK, SessionInfo{Authenticated: ok, PasswordSet: set})
+		api.WriteJSON(w, http.StatusOK, SessionInfo{Authenticated: ok, PasswordSet: set, Program: ns.Name()})
 	})
 	auth.HandleFunc("POST /v1/auth/login", func(w http.ResponseWriter, r *http.Request) {
 		var req LoginRequest

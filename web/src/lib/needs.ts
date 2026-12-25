@@ -12,7 +12,7 @@ export type Need = {
   level: "error" | "warning"
   title: string
   description: string
-  // command fixes it, when there is one.
+  // command fixes it, when there is one, without the program (lib/program).
   command?: string
   // href is the screen that deals with it.
   href?: string
@@ -103,7 +103,7 @@ function hostNeeds(hosts: HostsResponse, pulls: PullApp[], forwards: Forward[]):
       line: "ssh does not read these hosts",
       title: "ssh does not read ferrybox's hosts",
       description: "Add the Include line to ~/.ssh/config. ferrybox backs the file up first.",
-      command: "ferrybox hosts link",
+      command: "hosts link",
       href: "/ssh/hosts",
     })
   }
@@ -189,7 +189,7 @@ function promptNeeds(prompts: Prompt[]): Need[] {
       p.kind === "password"
         ? `${sentence(p.job)} waits for it. Answer it on the Keys screen within 2 minutes of the question, or in a terminal.`
         : `${sentence(p.job)} waits for an answer in a terminal.`,
-    command: p.kind === "password" ? undefined : `ferrybox prompts answer ${p.id}`,
+    command: p.kind === "password" ? undefined : `prompts answer ${p.id}`,
     href: "/keys",
   }))
 }

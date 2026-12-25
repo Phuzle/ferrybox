@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Phuzle/ferrybox/internal/cli"
 	"github.com/Phuzle/ferrybox/internal/notify"
 	"github.com/Phuzle/ferrybox/internal/sshm"
 	"github.com/Phuzle/ferrybox/internal/sync/protocol"
@@ -268,10 +269,7 @@ func (p *Puller) fits(ctx context.Context, st *pullStore, d Draft) (a Approval, 
 func (p *Puller) view(d *draft) DraftState {
 	s := DraftState{ID: d.id, State: d.state, Created: stampOf(d.created), Expires: stampOf(d.expires), Error: d.err, Draft: d.d}
 	if d.state == DraftWaiting {
-		s.Code, s.Command = d.code, "ferrybox approve "+d.code
-		if p.ApproveCommand != nil {
-			s.Command = p.ApproveCommand(d.code)
-		}
+		s.Code, s.Command = d.code, cli.Command("approve", d.code)
 	}
 	return s
 }

@@ -2,7 +2,7 @@ import * as React from "react"
 import { AlertTriangleIcon, MessageCircleQuestionIcon, PowerIcon, PowerOffIcon, RefreshCwIcon, Trash2Icon } from "lucide-react"
 
 import { HistorySection, LogSection, nextTry } from "@/components/forward-sections"
-import { Details, Facts, Failed, Field, Nothing, PageHeader, Reading, Section } from "@/components/page"
+import { Cli, Details, Facts, Failed, Field, Nothing, PageHeader, Reading, Section } from "@/components/page"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
@@ -11,6 +11,7 @@ import { toolInstall, type Forward } from "@/lib/aws-databases"
 import { sentence, timeAgo } from "@/lib/format"
 import { findForward, forwardInWords, forwardLocal, forwardSpec, forwardTitle, forwardsPath, isKubectl, isLoopback, isSSHForward, kindFlag, kindLabel, leadsTo, listensAt, switchOnRefusal } from "@/lib/forwards"
 import { tunnelHref } from "@/lib/links"
+import { programLine, shellLine } from "@/lib/program"
 import { Link, navigate } from "@/lib/router"
 import { CopyButton } from "@/pages/aws-databases"
 import { ForwardStateBadge, HostCell, useForwardControls, useForwards } from "@/pages/ssh-forwards"
@@ -63,7 +64,7 @@ function ForwardDetail({ f }: { f: Forward }) {
   const ssh = isSSHForward(f)
   const kubectl = isKubectl(f)
   const flag = kubectl ? "" : kindFlag(f.kind)
-  const command = ssh && flag ? `fbx forwards add ${f.host} ${forwardSpec(f)}${f.public ? " -public" : ""}` : undefined
+  const command = ssh && flag ? programLine(shellLine(["forwards", "add", f.host, ...forwardSpec(f).split(" "), ...(f.public ? ["-public"] : [])])) : undefined
   const to = leadsTo(f)
   const facts: [string, React.ReactNode][] = [
     [
@@ -131,7 +132,7 @@ function ForwardDetail({ f }: { f: Forward }) {
               <Link href="/keys" className="underline underline-offset-4">
                 Keys
               </Link>
-              , or with fbx prompts in a terminal.
+              , or with <Cli args="prompts" /> in a terminal.
             </p>
           </AlertDescription>
         </Alert>

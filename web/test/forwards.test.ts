@@ -125,7 +125,7 @@ describe("which forwards are listed", () => {
   test("the dashboard does not switch on -R or public forwards", () => {
     expect(switchOnRefusal(fwd({}))).toBeUndefined()
     expect(switchOnRefusal(fwd({ bindAddr: "localhost" }))).toBeUndefined()
-    expect(switchOnRefusal(fwd({ kind: "R" }))).toContain("fbx forwards on 3")
+    expect(switchOnRefusal(fwd({ kind: "R" }))).toContain("ferrybox forwards on 3")
     expect(switchOnRefusal(fwd({ bindAddr: "0.0.0.0", public: true }))).toContain("other machines")
   })
 })
@@ -182,9 +182,9 @@ describe("the New forward dialog", () => {
     expect(draftSpec(draft({ bindAddr: "::1", targetHost: "fd00::5" }))).toBe("[::1]:5432:[fd00::5]:5432")
     expect(draftSpec(draft({ kind: "D", bindPort: "1080" }))).toBe("1080")
     expect(draftRequest(draft({ targetHost: " db " }))).toEqual({ host: "web", kind: "L", spec: "5432:db:5432" })
-    expect(draftCommand(draft({}))).toBe("fbx forwards add web -L 5432:localhost:5432")
-    expect(draftCommand(draft({ kind: "D", bindAddr: "0.0.0.0", bindPort: "1080" }))).toBe("fbx forwards add web -D 0.0.0.0:1080 -public")
-    expect(draftCommand(emptyDraft())).toBe("fbx forwards add HOST -L PORT:localhost:PORT")
+    expect(draftCommand(draft({}))).toBe("ferrybox forwards add web -L 5432:localhost:5432")
+    expect(draftCommand(draft({ kind: "D", bindAddr: "0.0.0.0", bindPort: "1080" }))).toBe("ferrybox forwards add web -D 0.0.0.0:1080 -public")
+    expect(draftCommand(emptyDraft())).toBe("ferrybox forwards add HOST -L PORT:localhost:PORT")
   })
 
   test("a public bind address is warned about and left to the CLI, as -R is", () => {

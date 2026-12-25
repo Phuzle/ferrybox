@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -16,54 +15,8 @@ import (
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/daemon"
-	"github.com/Phuzle/ferrybox/internal/ns"
-	"github.com/Phuzle/ferrybox/internal/remotesh"
-	"github.com/Phuzle/ferrybox/internal/setup"
 	"github.com/Phuzle/ferrybox/internal/sync/pull"
 )
-
-// approveCommand makes the command that approves a draft in the daemon that
-// has it: a development build names its own program, never the installed
-// ferrybox, and a workspace that the program would not pick by itself is
-// named too.
-func approveCommand(workspace string) func(code string) string {
-	program := "ferrybox"
-	if ns.Default() != ns.Release {
-		if exe, err := setup.Self(); err == nil {
-			program = exe
-		}
-	}
-	// Not ns.Name: the terminal may not have the daemon's environment.
-	home, _ := os.UserHomeDir()
-	return func(code string) string {
-		return approveLine(program, filepath.Join(home, ns.Default()), workspace, code)
-	}
-}
-
-func approveLine(program, usual, workspace, code string) string {
-	quote := shellWord
-	if runtime.GOOS == "windows" {
-		quote = func(s string) string {
-			if strings.Contains(s, " ") {
-				return `"` + s + `"`
-			}
-			return s
-		}
-	}
-	line := quote(program) + " approve "
-	if workspace != usual {
-		line += "-workspace " + quote(workspace) + " "
-	}
-	return line + code
-}
-
-// shellWord quotes s for sh, if it needs it.
-func shellWord(s string) string {
-	if s != "" && !strings.ContainsFunc(s, func(r rune) bool { return !plainRune(r) }) {
-		return s
-	}
-	return remotesh.Quote(s)
-}
 
 func plainRune(r rune) bool {
 	return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/._-:@+,", r)

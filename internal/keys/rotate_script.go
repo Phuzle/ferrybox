@@ -48,14 +48,19 @@ const guardSeconds = 60
 // own. If the shell does not answer its TERM in five seconds, it puts the
 // line back alone, and calls it for five more.
 //
-// "restored" is said only when the old line was seen in the file. ksh runs
-// $(...) in its own process, where an ignored signal is not quite ignored: a
-// second one while the line is put back leaves the count empty, and an empty
-// count once passed for "it is there".
+// "restored" is said only when the old line was seen in the file: a count
+// that failed once passed for "it is there".
+//
+// From the mv on, this shell uses no $(...). ksh runs one in its own process,
+// where an ignored signal is not quite ignored: a second one there breaks the
+// shell itself, which then lost its last answer, its functions, or hung. The
+// commands of a pipeline are real processes, so their exit status says it.
 //
 // The watcher ends its own sleep and is waited for, so nothing is left
 // running, or left for PID 1 of a container. It sleeps a second at a time:
-// told to end before its trap is set, it leaves no more than that.
+// told to end before its trap is set, it leaves no more than that. It keeps
+// the sleep's pid itself: $! before the first sleep is 0 in zsh, and "kill 0"
+// ends the whole group, this shell too, before its last answer.
 //
 // While "removed" is written, a signal is only noted, and acted on right
 // after. zsh runs a trap inside its own write, before it has emptied its
@@ -98,7 +103,7 @@ say() { echo "ferrybox: $1" >&2; }
 add_lines() {
 	if [ -s "$f" ]; then
 		# A tail that fails means an empty line too many, never two keys on one.
-		case $(tail -c 1 "$f" | wc -l) in *1*) ;; *) echo >> "$f" || return 1 ;; esac
+		tail -c 1 "$f" | wc -l | grep -q 1 || echo >> "$f" || return 1
 	fi
 	printf '%s\n' "$1" >> "$f"
 }
@@ -142,6 +147,12 @@ if [ "$(lines "$t" "$b")" = 0 ]; then echo ferrybox:gone; exit 0; fi
 r=
 w=
 mine=
+# there: is the old line in the file? 0 yes, 1 no, 2 the count failed.
+there() {
+	[ -f "$f" ] || return 1
+	q count "$t" "$b" | awk '{ exit $2 ? 10 : 11 }'
+	case $? in 10) return 0 ;; 11) return 1 ;; *) return 2 ;; esac
+}
 # put: the old lines back (unless someone already did), nothing else. It is
 # true only once the line was seen in the file. A count that fails says
 # nothing, so it is taken again; if it never works, a line too many is better
@@ -153,13 +164,14 @@ put() {
 	j=0
 	while [ $j -lt 10 ]; do
 		j=$((j + 1))
-		have=$(lines "$t" "$b")
+		there
+		have=$?
 		case $have in
-		0) add_lines "$mine" ;;
-		[1-9]*) return 0 ;;
+		0) return 0 ;;
+		1) add_lines "$mine" ;;
 		esac
 	done
-	[ -n "$have" ] || add_lines "$mine"
+	[ $have = 1 ] || add_lines "$mine"
 	return 1
 }
 end_watch() {
@@ -170,14 +182,15 @@ end_watch() {
 watch() {
 	(
 		trap '' HUP TERM INT PIPE
-		trap 'kill -USR1 $! 2>/dev/null; wait; exit 0' USR1
+		s=
+		trap '[ -z "$s" ] || kill -USR1 "$s" 2>/dev/null; wait; exit 0' USR1
 		mv -f "$r" "$f" || { rm -f "$r"; exit 1; }
 		i=0
-		while [ $i -lt @SECS@ ]; do sleep 1 & wait $!; i=$((i + 1)); done
+		while [ $i -lt @SECS@ ]; do sleep 1 & s=$!; wait $s; s=; i=$((i + 1)); done
 		i=0
 		while [ $i -lt 10 ] && kill -TERM $$ 2>/dev/null; do
 			[ $i -ne 5 ] || put
-			sleep 1 & wait $!
+			sleep 1 & s=$!; wait $s; s=
 			i=$((i + 1))
 		done
 		put
@@ -228,7 +241,7 @@ while :; do
 	break
 done
 # Checked here, not in the loop: a signal can make bash skip the rest of it.
-if ls "$r" >/dev/null 2>&1 || [ "$(lines "$t" "$b")" != 0 ]; then
+if ls "$r" >/dev/null 2>&1 || { there; [ $? != 1 ]; }; then
 	undo
 	say "cannot replace $f; nothing was removed"
 	exit 1
@@ -245,7 +258,8 @@ if [ "$a" = keep ]; then
 	trap '' HUP TERM INT PIPE
 	end_watch
 	# Too late: the watcher has put it back.
-	[ "$(lines "$t" "$b")" = 0 ] || back
+	there
+	[ $? = 1 ] || back
 	echo ferrybox:kept
 	exit 0
 fi

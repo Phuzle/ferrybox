@@ -593,8 +593,10 @@ func (w *work) report(d *Database, c candidate, rep *sqlitecheck.Report) {
 				break
 			}
 			n, at := b.rows, b.at
-			if *t.Rows == 0 && n == 0 && b.hadRows > 0 && parseStamp(b.hadAt).After(limit) {
-				n, at = b.hadRows, b.hadAt
+			if *t.Rows == 0 && n == 0 {
+				if had, when := b.had(limit); had > 0 {
+					n, at = had, when
+				}
 			}
 			out.Before = &n
 			if d.BeforeAt < at {
@@ -626,10 +628,11 @@ func (w *work) report(d *Database, c candidate, rep *sqlitecheck.Report) {
 			Text: fmt.Sprintf("Only the first %d tables of %s were counted, of %s", len(rep.Tables), base(d.Path), number(int64(rep.TableCount)))})
 	} else {
 		for _, name := range slices.Sorted(mapKeys(before)) {
-			if b := before[name]; b.rows > 0 && !names.taken[name] {
+			if n, at := before[name].had(limit); n > 0 && !names.taken[name] {
+				w.c.gone[d.Path] = append(w.c.gone[d.Path], name)
 				d.Result = OddResult
-				w.strange(c.source, false, Odd{Code: OddTableGone, Database: d.Path, Table: name, Before: &b.rows, BeforeAt: b.at,
-					Text: fmt.Sprintf("%s is gone, it had %s before", name, plural64(b.rows, "row", "rows"))})
+				w.strange(c.source, false, Odd{Code: OddTableGone, Database: d.Path, Table: name, Before: &n, BeforeAt: at,
+					Text: fmt.Sprintf("%s is gone, it had %s before", name, plural64(n, "row", "rows"))})
 			}
 		}
 	}
@@ -647,7 +650,7 @@ func (w *work) report(d *Database, c candidate, rep *sqlitecheck.Report) {
 	}
 }
 
-// gone says which databases the last test had and this backup has not.
+// gone says which databases earlier tests had and this backup has not.
 func (w *work) gone(names map[string]bool) {
 	for _, d := range slices.Sorted(mapKeys(w.c.before)) {
 		if names[d] || w.c.kept[d] {
@@ -661,7 +664,13 @@ func (w *work) gone(names map[string]bool) {
 		if _, ok := w.kinds[src]; !ok {
 			continue // the job no longer backs that up
 		}
-		w.strange(src, false, Odd{Code: OddDatabaseGone, Database: d, Text: base(d) + " is gone, the last test found it"})
+		limit := w.r.now().Add(-rememberRows)
+		for _, name := range slices.Sorted(mapKeys(w.c.before[d])) {
+			if n, _ := w.c.before[d][name].had(limit); n > 0 {
+				w.c.gone[d] = append(w.c.gone[d], name)
+			}
+		}
+		w.strange(src, false, Odd{Code: OddDatabaseGone, Database: d, Text: base(d) + " is gone, an earlier test found it"})
 	}
 }
 

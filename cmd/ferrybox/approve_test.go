@@ -4,16 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"os/exec"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/Phuzle/ferrybox/internal/api"
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	secrets "github.com/Phuzle/ferrybox/internal/keys/store"
-	"github.com/Phuzle/ferrybox/internal/ns"
 	syncapi "github.com/Phuzle/ferrybox/internal/sync/api"
 	"github.com/Phuzle/ferrybox/internal/sync/pull"
 )
@@ -23,7 +19,7 @@ func TestApprove(t *testing.T) {
 	svc := &syncapi.Service{Addr: "127.0.0.1:0", NoMaintenance: true,
 		OpenSecrets: func(string) (secrets.Store, error) { return secrets.NewMemory(), nil }}
 	d, err := daemon.Start(context.Background(), daemon.Options{Workspace: daemon.Workspace{Dir: ws}, HTTPAddr: "127.0.0.1:0",
-		Services: []daemon.Service{svc, &pull.Puller{Sync: svc, Client: []byte("x"), NoSchedules: true, ApproveCommand: approveCommand(ws)}}})
+		Services: []daemon.Service{svc, &pull.Puller{Sync: svc, Client: []byte("x"), NoSchedules: true}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,34 +137,5 @@ func TestApprovalMarks(t *testing.T) {
 		if got := text(x[0], x[1], pull.RuntimeDocker, folder); !strings.Contains(got, "is "+thisMachine+". This reads from it") {
 			t.Errorf("%v is not marked:\n%s", x, got)
 		}
-	}
-}
-
-// The command reaches the daemon that has the draft (T-92).
-func TestApproveCommand(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("sh")
-	}
-	for _, x := range [][4]string{
-		{"ferrybox", "/h/ferrybox", "/h/ferrybox", "ferrybox approve K7QF-2M9X"},
-		{"ferrybox", "/h/ferrybox", "/h/my box", "ferrybox approve -workspace '/h/my box' K7QF-2M9X"},
-		{"/src/it's/ferrybox", "/h/ferrybox-dev", "/h/ferrybox-dev", ""},
-	} {
-		line := approveLine(x[0], x[1], x[2], "K7QF-2M9X")
-		if x[3] != "" && line != x[3] {
-			t.Errorf("%s", line)
-		}
-		out, err := exec.Command("/bin/sh", "-c", "printf '%s\\n' "+line).Output()
-		if words := strings.Split(string(out), "\n"); err != nil || words[0] != x[0] || words[len(words)-2] != "K7QF-2M9X" {
-			t.Errorf("%s: %q %v", line, words, err)
-		}
-	}
-	// This is a development build: never the installed ferrybox.
-	if ns.Default() == ns.Release {
-		t.Skip("a release build")
-	}
-	line := approveCommand(filepath.Join(t.TempDir(), "ws"))("K7QF-2M9X")
-	if strings.HasPrefix(line, "ferrybox ") || !strings.Contains(line, " -workspace ") {
-		t.Errorf("%s", line)
 	}
 }

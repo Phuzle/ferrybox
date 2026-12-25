@@ -288,6 +288,61 @@ func TestRotateScriptSignalInWrite(t *testing.T) {
 	}
 }
 
+// TestRotateScriptManySignals keeps sending signals while the old line is put
+// back. ksh broke down in one of five tries: no last answer, or a shell that
+// hung. Another shell may only see a signal that comes just before its read
+// when the watcher sends its own.
+func TestRotateScriptManySignals(t *testing.T) {
+	const tries = 10
+	before := oldKey + " me\n" + newLine + "\n"
+	after := newLine + "\n" + oldKey + " me\n"
+	for _, sh := range rotateShells(t) {
+		t.Run(filepath.Base(sh), func(t *testing.T) {
+			t.Parallel()
+			for try := range tries {
+				home, file := rotateHome(t, before)
+				c := rotateSh(sh, home, "remove", 3)
+				c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+				in, _ := c.StdinPipe()
+				out, _ := c.StdoutPipe()
+				if err := c.Start(); err != nil {
+					t.Fatal(err)
+				}
+				stuck := time.AfterFunc(30*time.Second, func() { syscall.Kill(-c.Process.Pid, syscall.SIGKILL) })
+				io.WriteString(in, oldKey+"\n"+newLine+"\ngo\n")
+				sc := bufio.NewScanner(out)
+				for sc.Scan() && sc.Text() != "ferrybox:removed" {
+				}
+				ended := make(chan struct{})
+				var answers []string
+				go func() {
+					defer close(ended)
+					for sc.Scan() {
+						answers = append(answers, sc.Text())
+					}
+				}()
+				for i, open := 0, true; open; i++ {
+					c.Process.Signal([]syscall.Signal{syscall.SIGTERM, syscall.SIGHUP}[i%2])
+					select {
+					case <-ended:
+						open = false
+					case <-time.After(time.Duration(try%4+1) * time.Millisecond):
+					}
+				}
+				in.Close()
+				c.Wait()
+				stuck.Stop()
+				if len(answers) != 1 || answers[0] != "ferrybox:restored" {
+					t.Fatalf("try %d: answers after removed %q", try, answers)
+				}
+				if got := readFile(t, file); got != after {
+					t.Fatalf("try %d: file\n%s\nwant\n%s", try, got, after)
+				}
+			}
+		})
+	}
+}
+
 // TestRotateScriptWatcherAlone stops the shell for good and sends the signal
 // to the whole group, sleeps and watcher too. The watcher must still put the
 // line back.
@@ -363,6 +418,58 @@ func TestRotateScriptNoWatcher(t *testing.T) {
 				t.Errorf("left behind: %v", left)
 			}
 		})
+	}
+}
+
+// TestRotateScriptEndsEarlyWatcher ends the watcher before its first sleep: it
+// is still in its mv when the shell is done. With no sleep to end, it once
+// signalled the whole process group, and the shell died without its answer.
+func TestRotateScriptEndsEarlyWatcher(t *testing.T) {
+	mv, err := exec.LookPath("mv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	// The mv is the watcher's.
+	writeFile(t, filepath.Join(bin, "mv"), []byte("#!/bin/sh\n"+mv+" \"$@\"\nsleep 1\n"), 0o755)
+	before := oldKey + " me\n" + newLine + "\n"
+	for _, sh := range rotateShells(t) {
+		for _, end := range []string{"keep", "eof", "term"} {
+			t.Run(filepath.Base(sh)+"/"+end, func(t *testing.T) {
+				t.Parallel()
+				home, file := rotateHome(t, before)
+				c := rotateSh(sh, home, "remove", 30)
+				c.Env = []string{"HOME=" + home, "PATH=" + bin + ":" + os.Getenv("PATH")}
+				c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+				in, _ := c.StdinPipe()
+				out, _ := c.StdoutPipe()
+				if err := c.Start(); err != nil {
+					t.Fatal(err)
+				}
+				defer syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
+				io.WriteString(in, oldKey+"\n"+newLine+"\ngo\n")
+				sc := bufio.NewScanner(out)
+				for sc.Scan() && sc.Text() != "ferrybox:removed" {
+				}
+				answer, want := "ferrybox:restored", newLine+"\n"+oldKey+" me\n"
+				switch end {
+				case "keep":
+					io.WriteString(in, "keep\n")
+					answer, want = "ferrybox:kept", newLine+"\n"
+				case "eof":
+					in.Close()
+				case "term":
+					c.Process.Signal(syscall.SIGTERM)
+				}
+				if sc.Scan(); sc.Text() != answer {
+					t.Errorf("answer %q, want %q", sc.Text(), answer)
+				}
+				c.Wait()
+				if got := readFile(t, file); got != want {
+					t.Errorf("file\n%s\nwant\n%s", got, want)
+				}
+			})
+		}
 	}
 }
 

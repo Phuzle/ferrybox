@@ -15,6 +15,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/Phuzle/ferrybox/internal/cli"
 	"github.com/Phuzle/ferrybox/internal/notify/notifier"
 	"github.com/Phuzle/ferrybox/internal/ns"
 	"github.com/Phuzle/ferrybox/internal/setup"
@@ -104,6 +105,9 @@ func main() {
 	if askpassCall(os.Args[1:]) {
 		// ssh started ferrybox as SSH_ASKPASS for an ssh the daemon runs.
 		os.Exit(runAskpass(os.Args[1:], os.Stdout, os.Stderr))
+	}
+	if self, err := setup.Self(); err == nil {
+		cli.Use(self, "")
 	}
 	if w := ns.Warning(); w != "" {
 		fmt.Fprint(os.Stderr, w)

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/activity"
+	"github.com/Phuzle/ferrybox/internal/cli"
 	"github.com/Phuzle/ferrybox/internal/cloud/aws"
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	keysagent "github.com/Phuzle/ferrybox/internal/keys/agent"
@@ -21,6 +22,7 @@ import (
 	"github.com/Phuzle/ferrybox/internal/kube"
 	"github.com/Phuzle/ferrybox/internal/ns"
 	"github.com/Phuzle/ferrybox/internal/selfupdate"
+	"github.com/Phuzle/ferrybox/internal/setup"
 	"github.com/Phuzle/ferrybox/internal/sshm"
 	syncapi "github.com/Phuzle/ferrybox/internal/sync/api"
 	"github.com/Phuzle/ferrybox/internal/sync/drill"
@@ -45,13 +47,16 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, prog+" serve: %v\n", err)
 		return exitError
 	}
+	if self, err := setup.Self(); err == nil {
+		cli.Use(self, ws.Dir)
+	}
 	sshConfig := &sshm.Watcher{}
 	askpass := &sshm.Askpass{}
 	forwards := &sshm.Forwards{Askpass: askpass, AWS: aws.AWSPath, AWSEnv: aws.ToolEnv,
 		SSMPluginPath: func() string { return aws.ToolPath(sshm.SSMPlugin) }}
 	awsSessions := &aws.Sessions{OnSignIn: forwards.AWSSignedIn}
 	syncSvc := &syncapi.Service{}
-	pulls := &pull.Puller{Sync: syncSvc, Askpass: askpass, Version: version, ApproveCommand: approveCommand(ws.Dir),
+	pulls := &pull.Puller{Sync: syncSvc, Askpass: askpass, Version: version,
 		SSHHost: func(name string) (string, bool) {
 			c, _ := sshConfig.Config()
 			if c == nil {

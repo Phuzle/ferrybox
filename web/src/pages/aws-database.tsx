@@ -337,7 +337,7 @@ function DBLink({ profile, d }: { profile: string; d: AWSDatabase }) {
 // line built from the tunnel's local port, from this Mac and from a Docker
 // container. The password is a placeholder: ferrybox never keeps or asks
 // for it, and never fetches an IAM token over HTTP (the token route is
-// socket-only), so the page gives the fbx command that copies one.
+// socket-only), so the page gives the ferrybox command that copies one.
 function ConnectSection({
   d,
   forward,
@@ -453,7 +453,7 @@ function ConnectSection({
               )}
               <li>
                 In a terminal:{" "}
-                <code className="font-mono">
+                <code className="font-mono wrap-anywhere">
                   {urlCommand(profile, d.id)}
                 </code>{" "}
                 prints the URL (-docker for a container).

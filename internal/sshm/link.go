@@ -6,11 +6,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Phuzle/ferrybox/internal/cli"
 	"github.com/Phuzle/ferrybox/internal/ns"
 )
 
 // ErrNotLinked means ~/.ssh/config does not Include ferrybox's file yet.
-var ErrNotLinked = errors.New(`~/.ssh/config does not Include ferrybox's hosts yet; run "ferrybox hosts link" first`)
+var ErrNotLinked = cli.Error(`~/.ssh/config does not Include ferrybox's hosts yet; run "%[1]s hosts link" first`)
 
 // LinkState says how ~/.ssh/config pulls in ferrybox's file.
 type LinkState struct {

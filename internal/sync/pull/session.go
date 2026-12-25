@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/Phuzle/ferrybox/internal/cli"
 	"github.com/Phuzle/ferrybox/internal/cloud/aws"
 	"github.com/Phuzle/ferrybox/internal/remotesh"
 	"github.com/Phuzle/ferrybox/internal/sshm"
@@ -380,7 +381,7 @@ func (s *session) verdict(served bool, exit int, said *stderrLines) error {
 	if s.app.Host != "" && exit == 255 {
 		switch sshm.LoginError(text) {
 		case "host_key":
-			return failure(CodeHostKey, "%s's host key is new or has changed, so ferrybox did not log in. Check it with: ferrybox knownhosts check %s", s.app.Host, s.app.Host)
+			return failure(CodeHostKey, "%s's host key is new or has changed, so ferrybox did not log in. Check it with: %s", s.app.Host, cli.Command("knownhosts", "check", s.app.Host))
 		case "auth_failed":
 			return failure(CodeAuth, "%s refused the login: %s", s.app.Host, said.tail())
 		}

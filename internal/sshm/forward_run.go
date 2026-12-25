@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Phuzle/ferrybox/internal/cli"
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	"github.com/Phuzle/ferrybox/internal/history"
 	"github.com/Phuzle/ferrybox/internal/notify"
@@ -1155,7 +1156,7 @@ func (r *runner) runOnce(ctx context.Context, s *Forwards, log *slog.Logger) (co
 				if w {
 					release()
 					state = StateWaiting
-					log.Info("forward waits for an answer to an ssh question (ferrybox prompts)")
+					log.Info("forward waits for an answer to an ssh question (" + cli.Command("prompts") + ")")
 				}
 				r.set(func(st *ForwardStatus) {
 					if st.State != StateConnected {

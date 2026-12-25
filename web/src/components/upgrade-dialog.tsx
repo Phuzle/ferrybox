@@ -7,6 +7,7 @@ import {
 
 import { toast } from "sonner"
 
+import { Cli } from "@/components/page"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
@@ -178,7 +179,7 @@ function UpgradeBody({ onClose }: { onClose: () => void }) {
           <AlertDescription>
             This ferrybox does not run as its background service, so it cannot
             restart itself. Restart it to use the new version:{" "}
-            <code className="font-mono">ferrybox setup</code>.
+            <Cli args="setup" />.
           </AlertDescription>
         </Alert>
       )}
@@ -248,7 +249,7 @@ function Warnings({ update }: { update: UpdateInfo }) {
           <li>
             ferrybox does not run as its background service, so restart it
             yourself afterwards (
-            <code className="font-mono">ferrybox setup</code>).
+            <Cli args="setup" />).
           </li>
         ) : busy.length > 0 ? (
           <li>
@@ -296,7 +297,7 @@ function ManualSteps({ notes }: { notes: string }) {
         </li>
         <li>Replace the ferrybox binary with the new one.</li>
         <li>
-          Run <code className="font-mono">ferrybox setup</code> to restart the
+          Run <Cli args="setup" /> to restart the
           background service on it.
         </li>
       </ol>

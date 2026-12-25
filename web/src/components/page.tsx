@@ -8,8 +8,15 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { errorMessage } from "@/lib/actions"
 import { sentence } from "@/lib/format"
+import { programLine } from "@/lib/program"
 import { visibleText } from "@/lib/untrusted"
 import { cn } from "@/lib/utils"
+
+// Cli is a ferrybox command in a sentence. The program can be a long path:
+// it wraps where it must.
+export function Cli({ args }: { args: string }) {
+  return <code className="font-mono wrap-anywhere text-foreground">{programLine(args)}</code>
+}
 
 // PageHeader: the title, what stands beside it, at most one line under it,
 // and the page's actions, the main one last.

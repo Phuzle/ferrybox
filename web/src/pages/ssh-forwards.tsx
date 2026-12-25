@@ -494,7 +494,7 @@ const kindHelp: Record<ForwardKind, string> = {
 }
 
 // NewForwardDialog writes a forward (host, kind, ports and addresses),
-// checks it as the daemon will, shows it in words and as the `fbx
+// checks it as the daemon will, shows it in words and as the `ferrybox
 // forwards add` it equals, and saves it. What the dashboard may not add
 // (-R, a public bind address) keeps the command to copy instead.
 export function NewForwardDialog({

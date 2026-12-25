@@ -115,8 +115,21 @@ jobs:
       # FERRYBOX_EXPECT_CLIENT these tests skip a client that is not built, as
       # the Go job has to: with it they fail.
       # What the stream mode tests read from; without an image its test skips.
+      # From Docker Hub, or from its official images' mirror, which needs no
+      # login, when Hub's limit for pulls without one is used up.
       - name: images without Node
-        run: for i in busybox:latest debian:stable-slim postgres:17-alpine redis:8-alpine; do docker pull -q "$i" || docker pull -q "$i"; done
+        run: |
+          mirror=public.ecr.aws/docker/library
+          get() {
+            for wait in 5 10 0; do
+              docker pull -q "$1" && return
+              docker pull -q "$mirror/$1" && docker tag "$mirror/$1" "$1" && return
+              sleep "$wait"
+            done
+            echo "::error::no image $1, from Docker Hub or $mirror"
+            return 1
+          }
+          for i in busybox:latest debian:stable-slim postgres:17-alpine redis:8-alpine; do get "$i" || exit 1; done
 
       - name: the daemon pulls with it
         working-directory: .

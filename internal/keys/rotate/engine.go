@@ -299,6 +299,9 @@ func (r *run) prepare(sv *Server) error {
 	sv.Attempts++
 	sv.Warning = ""
 	r.mu.Unlock()
+	if err := r.waitOutGuard(sv); err != nil {
+		return err
+	}
 	if err := r.step(sv, Installing); err != nil {
 		return err
 	}
@@ -572,9 +575,6 @@ func (r *run) remove(sv *Server) error {
 		return err
 	}
 	if err := r.guarded(pr, r.old, r.new, sv.Dest); err != nil {
-		if errors.Is(err, keys.ErrUnknownEnd) && r.hard.Err() == nil {
-			return fmt.Errorf("the server puts the old key's line back within a minute unless it got ferrybox's last word; resume to look again: %w", err)
-		}
 		if errors.Is(err, keys.ErrPutBack) && r.hard.Err() == nil {
 			return errors.Join(err, r.backIfRefused(pr, sv))
 		}
@@ -619,7 +619,48 @@ func (r *run) guarded(pr *proofRun, gone, stays keys.Key, dest string) error {
 			return pr.login(ctx)
 		},
 	})
+	if errors.Is(err, keys.ErrUnknownEnd) && r.hard.Err() == nil {
+		return fmt.Errorf("the server puts %s's line back within about a minute unless it got ferrybox's last word; resume, and ferrybox waits for that and looks again: %w", gone.Name, err)
+	}
 	return err
+}
+
+// waitOutGuard is for a server whose last removal may have ended unheard. Its
+// guard may still put the line back, so one that is gone now may not stay so.
+// It comes before the next step is saved: a stop during the wait must not
+// forget the removal. sv.Updated is when that ended for ferrybox, or later.
+func (r *run) waitOutGuard(sv *Server) error {
+	if sv.Step != Removing && sv.Step != Undoing || sv.State == Undone {
+		return nil
+	}
+	limit := keys.GuardTime(r.s.guardSeconds)
+	until := sv.Updated.Add(limit)
+	if !r.s.Now().Before(until) {
+		return nil
+	}
+	remote, done := r.remote(sv.Dest, plainOptions...)
+	facts, err := remote.RotateLook(r.ctx, r.old, r.new, sv.Dest)
+	done()
+	lines := facts.Old
+	if sv.Step == Undoing {
+		lines = facts.New
+	}
+	if err == nil && lines > 0 {
+		return nil // back already, or never gone
+	}
+	// By the clock, which goes on while this computer sleeps, but no more
+	// rounds than that: the clock may be set back.
+	for i := time.Duration(0); i < limit/time.Second && r.s.Now().Before(until); i++ {
+		if err := r.at("waiting for the guard"); err != nil {
+			return err
+		}
+		select {
+		case <-time.After(time.Second):
+		case <-r.ctx.Done():
+			return r.ctx.Err()
+		}
+	}
+	return nil
 }
 
 // dropHosts notes that the old key is no longer on sv.
@@ -707,6 +748,9 @@ func (r *run) oldLineThere(sv *Server) error {
 // undo puts sv back on the old key: the hosts' lines, then the new key's line
 // goes the same guarded way, if ferrybox added it.
 func (r *run) undo(sv *Server) error {
+	if err := r.waitOutGuard(sv); err != nil {
+		return err
+	}
 	if err := r.step(sv, Undoing); err != nil {
 		return err
 	}

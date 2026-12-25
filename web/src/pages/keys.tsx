@@ -20,7 +20,7 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 
-import { Failed, Nothing, PageHeader, Reading } from "@/components/page"
+import { Cli, Failed, Nothing, PageHeader, Reading } from "@/components/page"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
   AlertDialog,
@@ -75,6 +75,7 @@ import {
   type Prompt,
   type SecretStore,
 } from "@/lib/keys-api"
+import { programLine, shellWord } from "@/lib/program"
 import { queryCache } from "@/lib/query"
 import { Link, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
 import { type Poll } from "@/lib/use-poll"
@@ -104,7 +105,7 @@ export const whereHelp: Record<Where, string> = {
   file: "The private key is a 0600 file in the keys folder of ferrybox's folder in ~/.ssh.",
   "security-key": "The private key never leaves the security key; using it needs a touch.",
   "public-only": "Only the public half is known: ferrybox can install it but not log in with it.",
-  "ssh-dir": "A key file in ~/.ssh that ferrybox has not imported. Drop it on Import, or run ferrybox keys import.",
+  "ssh-dir": "A key file in ~/.ssh that ferrybox has not imported.",
 }
 
 // How the screen names the daemon's secret store (GET /v1/keys says which
@@ -133,7 +134,13 @@ export function storeWords(s: SecretStore | undefined, sshFolder = "~/.ssh/ferry
 
 export const whereText = (w: Where, store: StoreWords) => (w === "store" ? store.label : whereLabel[w])
 export const whereTip = (w: Where, store: StoreWords) =>
-  w === "store" ? store.help : w === "file" ? `The private key is a 0600 file in ${store.files}.` : whereHelp[w]
+  w === "store"
+    ? store.help
+    : w === "file"
+      ? `The private key is a 0600 file in ${store.files}.`
+      : w === "ssh-dir"
+        ? `${whereHelp[w]} Drop it on Import, or run ${programLine("keys import")}.`
+        : whereHelp[w]
 
 // message is an API error for people: without the "bad request: " the
 // daemon puts in front.
@@ -342,7 +349,7 @@ function GenerateDialog({
                 Keep the private key as a file in {store.files} instead of {store.place}
               </FieldLabel>
             </Field>
-            <p className="text-xs text-muted-foreground">Security keys (-sk) need a touch: make them with ferrybox keys new -type ed25519-sk.</p>
+            <p className="text-xs text-muted-foreground">Security keys (-sk) need a touch: make them with <Cli args="keys new -type ed25519-sk" />.</p>
             {error && (
               <Alert variant="destructive">
                 <TriangleAlertIcon />
@@ -628,7 +635,7 @@ function PromptBox({
           </form>
         ) : (
           <span>
-            Answer it in a terminal: <code className="font-mono">ferrybox prompts answer {prompt.id}</code>
+            Answer it in a terminal: <Cli args={`prompts answer ${prompt.id}`} />
             {prompt.kind === "host_key" && " yes (after checking the fingerprint)"}.
           </span>
         )}
@@ -680,7 +687,7 @@ export function JobStatus({ job, prompts, now, onAnswered }: { job: KeyJob; prom
           <PromptBox key={p.id} prompt={p} now={now} onAnswered={onAnswered} />
         ) : (
           <p className="text-sm text-muted-foreground">
-            The question is older than 2 minutes, so only the terminal answers it: <code className="font-mono">ferrybox prompts</code>.
+            The question is older than 2 minutes, so only the terminal answers it: <Cli args="prompts" />.
           </p>
         ))}
     </div>
@@ -1299,8 +1306,8 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
                                   <UploadIcon />
                                 </Button>
                               </TooltipTrigger>
-                              <TooltipContent className="max-w-xs">
-                                Drop {r.found.Path} on the Import dialog, or run ferrybox keys import {r.found.Path}
+                              <TooltipContent className="block max-w-xs wrap-anywhere">
+                                Drop {r.found.Path} on the Import dialog, or run {programLine(`keys import ${shellWord(r.found.Path)}`)}
                               </TooltipContent>
                             </Tooltip>
                           )}

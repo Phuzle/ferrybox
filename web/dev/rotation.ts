@@ -8,10 +8,10 @@ import type { ActivityItem } from "../src/lib/activity"
 import type { HostsResponse } from "../src/lib/api"
 import type { PreviewGroup, Rotation, RotationPreview, RotationRequest, RotationServer, ServerState } from "../src/lib/key-rotation"
 import type { KeyDetail, Prompt } from "../src/lib/keys-api"
-import { iso } from "./fixtures/types"
+import { cli, iso, type Fixture } from "./fixtures/types"
 
 // RotationState is the part of the mock's state used here.
-type RotationState = { keys: KeyDetail[]; hosts: HostsResponse; prompts: Prompt[]; rotations?: Rotation[] }
+type RotationState = Pick<Fixture, "status"> & { keys: KeyDetail[]; hosts: HostsResponse; prompts: Prompt[]; rotations?: Rotation[] }
 
 type RotationCtx = {
   s: RotationState
@@ -157,7 +157,7 @@ export function rotationActivity(s: RotationState): ActivityItem[] {
       kind: "key-rotation",
       ref: r.id,
       title: `Rotate ${r.old_name} to ${r.new_name}`,
-      detail: r.waiting ? "ssh asked a question: answer it on Home or with fbx prompts" : `${r.servers.filter(closed).length} of ${r.servers.length} servers done`,
+      detail: r.waiting ? `ssh asked a question: answer it on Home or with ${cli(s, "prompts")}` : `${r.servers.filter(closed).length} of ${r.servers.length} servers done`,
       state: r.waiting ? "waiting" : "running",
       started: r.created,
       updated: r.created,

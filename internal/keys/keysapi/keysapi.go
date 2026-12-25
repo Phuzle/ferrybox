@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/api"
+	"github.com/Phuzle/ferrybox/internal/cli"
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	"github.com/Phuzle/ferrybox/internal/history"
 	"github.com/Phuzle/ferrybox/internal/keys"
@@ -288,7 +289,7 @@ func (s *Service) serveNew(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Type.SecurityKey() {
 		// ssh-keygen needs the security key touched, with its own prompts.
-		fail(w, badRequest("security keys are made with the CLI: ferrybox keys new -type %s", req.Type))
+		fail(w, badRequest("security keys are made with the CLI: %s", cli.Command("keys", "new", "-type", string(req.Type))))
 		return
 	}
 	pass := []byte(req.Passphrase)
