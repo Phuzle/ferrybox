@@ -55,7 +55,7 @@ func runHosts(args []string, stdout, stderr io.Writer) int {
 		writeCommands(w, hostsCommands)
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "ferrybox only writes ~/.ssh/"+ns.Name()+"/config. It changes ~/.ssh/config only for")
-		fmt.Fprintln(w, "link, unlink and move, after asking, with a backup next to the file.")
+		fmt.Fprintln(w, "link, unlink and move, after asking, with a backup in ~/.ssh/ferrybox/backups.")
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, `Run "`+prog+` hosts <command> -h" for a command's flags.`)
 	}

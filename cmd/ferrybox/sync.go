@@ -63,7 +63,7 @@ func runSync(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "Usage: "+prog+" sync [-workspace dir] <command> ...")
 		fmt.Fprintln(stderr)
 		fmt.Fprintln(stderr, "Backs up apps on your servers: "+prog+" serve logs in with ssh and fetches what changed.")
-		fmt.Fprintln(stderr, "Nothing is installed or left listening there; Node 20 or newer, or bun, must be there.")
+		fmt.Fprintln(stderr, "Nothing is installed or left listening there. With Node 20 or newer, or bun, only what changed is sent.")
 		fmt.Fprintln(stderr)
 		fmt.Fprintln(stderr, "  "+prog+" sync connections add vps my-ssh-host")
 		fmt.Fprintln(stderr, "  "+prog+" sync apps add shop -on vps -docker shop-web")

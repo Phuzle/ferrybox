@@ -68,8 +68,8 @@ export function ClientSnippet({ app, push, token }: { app: string; push: SyncPus
       </div>
       <Code>{how === "cli" ? clientCommand : clientCode}</Code>
       <p className="text-xs text-muted-foreground">
-        {push.url} works on this Mac. From another machine, use an SSH tunnel to it or an HTTPS address. The client, @phuzle/ferrybox, is not on npm yet: it is in
-        the ferrybox repository, in clients/js.
+        {push.url} works on this Mac. From another machine, use an SSH tunnel to it or an HTTPS address. The client is on npm:
+        @phuzle/ferrybox.
       </p>
     </div>
   )

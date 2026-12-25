@@ -349,7 +349,7 @@ function GenerateDialog({
                 Keep the private key as a file in {store.files} instead of {store.place}
               </FieldLabel>
             </Field>
-            <p className="text-xs text-muted-foreground">Security keys (-sk) need a touch: make them with <Cli args="keys new -type ed25519-sk" />.</p>
+            <p className="text-xs text-muted-foreground">Security keys (-sk) need a touch: make them with <Cli args="keys new -t ed25519-sk" />.</p>
             {error && (
               <Alert variant="destructive">
                 <TriangleAlertIcon />
