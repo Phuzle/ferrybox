@@ -6,6 +6,7 @@ import {
   CheckIcon,
   CopyIcon,
   EllipsisIcon,
+  PanelBottomIcon,
   KeyRoundIcon,
   LinkIcon,
   PencilIcon,
@@ -23,6 +24,7 @@ import { toast } from "sonner"
 import { EmptyPage, Learn, LearnMore } from "@/components/learn"
 import { Failed, PageHeader, Reading, ShowRest } from "@/components/page"
 import { State, Why, healthLabel, healthTone } from "@/components/state"
+import { keepInDock } from "@/components/terminal-dock"
 import { answerText } from "@/lib/history"
 import { answerMs, byHealth, shownHealth } from "@/lib/overview"
 import { folded } from "@/lib/tone"
@@ -67,6 +69,7 @@ import { queryCache } from "@/lib/query"
 import { canSetUp, setupPath } from "@/lib/server-setup"
 import { Link, navigate, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
 import { removeHostPath, removeIncludePath, undoIf, type Undo } from "@/lib/undo"
+import { terminals } from "@/lib/terminals"
 import { useQuery } from "@/lib/use-query"
 import { JobStatus, message, storeWords, toastInstall, UndoInstall, useKeyJob, type StoreWords } from "@/pages/keys"
 
@@ -1180,11 +1183,15 @@ export function HostsPage() {
                               <EllipsisIcon />
                             </Button>
                           </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end" className="w-auto max-w-64 min-w-44">
+                          <DropdownMenuContent align="end" className="w-auto max-w-64 min-w-44" onCloseAutoFocus={keepInDock}>
                             <DropdownMenuGroup>
                               <DropdownMenuItem onSelect={() => void openTerminal(h.name)}>
                                 <TerminalIcon />
                                 Open in terminal
+                              </DropdownMenuItem>
+                              <DropdownMenuItem onSelect={() => void terminals.openHere(h.name)}>
+                                <PanelBottomIcon />
+                                Open here
                               </DropdownMenuItem>
                               <DropdownMenuItem onSelect={() => void copySSH(h.name)}>
                                 <CopyIcon />

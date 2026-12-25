@@ -1,5 +1,5 @@
 import * as React from "react"
-import { CheckIcon, CopyIcon, EllipsisIcon, PencilIcon, PlugZapIcon, ScrollTextIcon, ServerCogIcon, ServerOffIcon, TerminalIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
+import { CheckIcon, CopyIcon, EllipsisIcon, PanelBottomIcon, PencilIcon, PlugZapIcon, ScrollTextIcon, ServerCogIcon, ServerOffIcon, TerminalIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { AnswerChart } from "@/components/answer-chart"
@@ -35,6 +35,7 @@ import { programLine, shellWord } from "@/lib/program"
 import { pullJobPath, pullKeys, type PullApp, type Schedule, until } from "@/lib/pulls"
 import { Link, navigate, rowLink } from "@/lib/router"
 import { canSetUp, setupPath } from "@/lib/server-setup"
+import { terminals } from "@/lib/terminals"
 import { useQuery } from "@/lib/use-query"
 import { HostDialog, useHostConfirms } from "@/pages/hosts"
 import { HostForwards } from "@/pages/ssh-forwards"
@@ -201,6 +202,10 @@ export function HostPage({ name }: { name: string }) {
             <Button variant="outline" onClick={() => void test()} disabled={checking}>
               {checking ? <Spinner data-icon="inline-start" /> : <PlugZapIcon data-icon="inline-start" />}
               Test login
+            </Button>
+            <Button variant="outline" onClick={() => void terminals.openHere(h.name)}>
+              <PanelBottomIcon data-icon="inline-start" />
+              Open here
             </Button>
             <Button onClick={() => void openTerminal(h.name)}>
               <TerminalIcon data-icon="inline-start" />

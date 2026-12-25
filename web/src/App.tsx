@@ -10,6 +10,7 @@ import {
   PanelLeftIcon,
   RefreshCwIcon,
   SunIcon,
+  TerminalIcon,
   UnplugIcon,
 } from "lucide-react"
 
@@ -23,6 +24,7 @@ import { CommandHint, InFlight } from "@/components/header-actions"
 import { NotificationBell, notificationTitle } from "@/components/notification-bell"
 import { Breadcrumbs, crumbsFor } from "@/components/page-breadcrumbs"
 import { Cli } from "@/components/page"
+import { TerminalButton, TerminalDock, useDockCovers, useToastPlace } from "@/components/terminal-dock"
 import { useTheme } from "@/components/theme-provider"
 import { UpgradeButton, UpgradeDialog, useReloadOnUpdate } from "@/components/upgrade-dialog"
 import { Button } from "@/components/ui/button"
@@ -68,6 +70,7 @@ import { navigate, usePath, useSearch } from "@/lib/router"
 import { statusUpdate, v, type UpdateInfo } from "@/lib/update"
 import { pullKeys, type PullApp, type Schedule } from "@/lib/pulls"
 import { syncKeys, type SyncApps } from "@/lib/sync"
+import { terminals, useTerminals } from "@/lib/terminals"
 import { useQuery } from "@/lib/use-query"
 import { cn } from "@/lib/utils"
 import { HomePage } from "@/pages/home"
@@ -164,6 +167,7 @@ export function App() {
     })
   }, [])
 
+  const toastPlace = useToastPlace()
   // One Toaster for every screen, so a toast outlives the screen that
   // showed it (signing out, signing in). The bell's sheet opens on the
   // right with its buttons at the bottom: while it is open, toasts go
@@ -173,6 +177,7 @@ export function App() {
     <Toaster
       position={bellOpen ? "bottom-left" : "bottom-right"}
       mobileOffset={bellOpen ? { bottom: 80 } : undefined}
+      {...(bellOpen ? {} : toastPlace)}
     />
   )
 
@@ -182,6 +187,12 @@ export function App() {
     // when only its session changed (a new password).
     setSignedOutHandler(() => void load().catch(() => {}))
   }, [load])
+
+  // However this browser was signed out, this page's key goes with it.
+  const signedOut = session?.authenticated === false
+  React.useEffect(() => {
+    if (signedOut) terminals.signedOut()
+  }, [signedOut])
 
   if (!session) {
     return (
@@ -295,6 +306,7 @@ function Dashboard({
     if (!last) return
     queryCache.invalidate(invalidationsFor(last.kind))
   }, [last])
+  const covered = useDockCovers()
   const [commandOpen, setCommandOpen] = React.useState(false)
   const [activityOpen, setActivityOpen] = React.useState(false)
   // While a token shows, the box stays closed, and closes if it was open.
@@ -332,7 +344,7 @@ function Dashboard({
         onSignOut={onSignOut}
       />
       <SidebarInset className="min-w-0">
-        <header className="top-bar sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b bg-background/90 px-3 backdrop-blur-md lg:px-4">
+        <header inert={covered === "all"} className="top-bar sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b bg-background/90 px-3 backdrop-blur-md lg:px-4">
           <SidebarTrigger />
           <Separator orientation="vertical" className="mr-2 data-vertical:h-4 data-vertical:self-center" />
           <div className="min-w-0 flex-1">
@@ -342,6 +354,7 @@ function Dashboard({
             <UpgradeButton update={update} onOpen={() => setUpgradeOpen(true)} />
             <CommandHint onOpen={() => setCommandOpen(true)} />
             <InFlight />
+            <TerminalButton />
             <GuideButton path={path} />
             <ActivityButton open={activityOpen} onOpenChange={setActivityOpen} />
             <NotificationBell open={bellOpen} onOpenChange={setBellOpen} />
@@ -350,6 +363,8 @@ function Dashboard({
         {/* The Overview fills the width; every other page is a column with free
             space (convention 10). */}
         <div
+          data-page
+          inert={!!covered}
           className={cn(
             "flex w-full flex-1 flex-col",
             page?.path === "/" && !route?.detail ? "gap-4 p-4 lg:p-5" : "mx-auto max-w-[72rem] gap-6 px-4 py-6 lg:px-10 lg:py-9"
@@ -450,6 +465,7 @@ function Dashboard({
             <PlaceholderPage page={page} />
           )}
         </div>
+        <TerminalDock />
       </SidebarInset>
       <GuidePanel />
     </SidebarProvider>
@@ -479,6 +495,7 @@ function ShellCommandBox({
   const { theme, setTheme } = useTheme()
   const { list, readAll } = useNotifications()
   const unread = list?.unread ?? 0
+  const terminalsShown = useTerminals().shown
   const dark =
     theme === "dark" ||
     (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches)
@@ -503,6 +520,15 @@ function ShellCommandBox({
         icon: CircleArrowUpIcon,
         keywords: ["upgrade", "version", "release", "new"],
         run: openUpdates,
+      },
+      {
+        id: "act:terminals",
+        group: "Actions",
+        label: terminalsShown ? "Hide the terminals" : "Show the terminals",
+        icon: TerminalIcon,
+        keywords: ["ssh", "shell", "console", "dock"],
+        takesFocus: true,
+        run: terminals.toggle,
       },
       { id: "act:sidebar", group: "Actions", label: "Toggle the sidebar", icon: PanelLeftIcon, keywords: ["collapse", "expand"], run: toggleSidebar },
       {
@@ -537,7 +563,7 @@ function ShellCommandBox({
         run: () => openGuide(g.slug),
       })),
     ],
-    [dark, onOpenActivity, onOpenNotifications, onOpenUpgrade, onSignOut, readAll, setTheme, toggleSidebar, unread, update]
+    [dark, onOpenActivity, onOpenNotifications, onOpenUpgrade, onSignOut, readAll, setTheme, terminalsShown, toggleSidebar, unread, update]
   )
   return <CommandBox open={open} onOpenChange={onOpenChange} actions={actions} />
 }

@@ -2,7 +2,7 @@
 // cache keys, a host's page, the daemon's field checks, the key name the
 // host dialog suggests, a host's forwards, and the command box's hosts.
 
-import { PlusIcon, TerminalIcon, TerminalSquareIcon } from "lucide-react"
+import { PanelBottomIcon, PlusIcon, TerminalIcon, TerminalSquareIcon } from "lucide-react"
 
 import { copyText, runAction } from "@/lib/actions"
 import { request, type HostRequest, type HostStatus, type HostsResponse, type LoginCheck, type LoginResult } from "@/lib/api"
@@ -13,6 +13,7 @@ import { registerCommandProvider, type CommandItem } from "@/lib/commands"
 import { buildPath } from "@/lib/paths"
 import { queryCache, type QueryCache } from "@/lib/query"
 import { terminalName } from "@/lib/settings"
+import { terminals } from "@/lib/terminals"
 
 const ref = (name: string) => encodeURIComponent(name)
 
@@ -167,8 +168,8 @@ export function forwardsOf(forwards: Forward[] | undefined, name: string): Forwa
 
 // ---- the command box
 
-// hostCommands are the hosts the command box finds (go to a host's page,
-// or copy the command that connects) and the Hosts screen's action.
+// hostCommands are the hosts the command box finds (go to a host's page, or
+// connect to it, in the terminal app or here) and the Hosts screen's action.
 export function hostCommands(cache: QueryCache): CommandItem[] {
   const items: CommandItem[] = [
     {
@@ -201,6 +202,16 @@ export function hostCommands(cache: QueryCache): CommandItem[] {
         keywords: ["ssh", "terminal", ...keywords],
         icon: TerminalSquareIcon,
         run: () => void openTerminal(h.name),
+      })
+      items.push({
+        id: `host-here:${h.name}`,
+        group: "Hosts",
+        label: `Connect to ${h.name} here`,
+        hint: "in this page",
+        keywords: ["ssh", "terminal", "open here", ...keywords],
+        icon: PanelBottomIcon,
+        takesFocus: true,
+        run: () => void terminals.openHere(h.name),
       })
     }
   }
