@@ -12,6 +12,7 @@ import { hostsKeys } from "@/lib/hosts"
 import type { KeyDetail } from "@/lib/keys-api"
 import { buildPath, withSearch } from "@/lib/paths"
 import type { QueryCache } from "@/lib/query"
+import { errorCode } from "@/lib/sync"
 import type { Tone } from "@/lib/tone"
 
 // ---- types
@@ -39,6 +40,10 @@ export type Plugin = {
   trusts?: string
   notes?: string[] | null
   base: boolean
+  // optional: nobody has to have it (swap, the host name, every addon).
+  optional: boolean
+  // guarded: the server puts it back unless a new login works.
+  guarded: boolean
   hash: string
   files: { name: string; text: string }[]
 }
@@ -66,12 +71,13 @@ export type Look = {
 export type PlanRequest = { steps: { id: string; inputs: Record<string, string> }[]; key?: string }
 export type After = { host_entry: "changed" | "shown" | (string & {}); lines?: string }
 export type PlanStep = { id: string; name: string; version: string; state: "done" | "todo"; guarded: boolean; summary: string; ports?: Port[] | null; trusts?: string; notes?: string[] | null }
-export type Plan = { hash: string; host: string; steps: PlanStep[]; after?: After; warnings?: string[] | null; problems?: string[] | null }
+export type Plan = { hash: string; host: string; steps: PlanStep[]; guard_seconds: number; after?: After; warnings?: string[] | null; problems?: string[] | null }
 
 export type RunState = "running" | "done" | "failed" | "cancelled" | "unknown" | "interrupted"
 export type StepState = "waiting" | "running" | "done" | "skipped" | "failed" | "put_back" | "unknown"
-export type RunStep = { id: string; name: string; state: StepState; started?: string; ended?: string; detail?: string; facts?: Record<string, string> | null }
-export type SetupRun = { id: string; host: string; state: RunState; started: string; ended?: string; error?: string; steps: RunStep[]; after?: After }
+export type RunStep = { id: string; name: string; state: StepState; guarded: boolean; started?: string; ended?: string; detail?: string; facts?: Record<string, string> | null }
+// stopping: a stop was asked for, and the step under way still ends.
+export type SetupRun = { id: string; host: string; state: RunState; stopping: boolean; started: string; ended?: string; error?: string; steps: RunStep[]; after?: After }
 
 export type HostSetup = { look: Look | null; runs: SetupRun[] | null }
 export type StepLog = { text: string; next: number; done: boolean }
@@ -208,11 +214,6 @@ export const staleLook = (s: HostSetup): boolean => !!s.look && (s.runs ?? []).s
 
 // ---- choosing
 
-// The base steps nobody has to have. plugin.json does not say which they
-// are; the contract names them.
-const extras = new Set(["swap", "hostname", "timezone"])
-export const isOptional = (p: Pick<Plugin, "id" | "base">) => !p.base || extras.has(p.id)
-
 // The server fills this one in, from the key that is picked.
 const fromKey = (p: Pick<Plugin, "id">, i: Pick<PluginInput, "id">) => p.id === "user" && i.id === "public_key"
 export const questions = (p: Plugin): PluginInput[] => (p.inputs ?? []).filter((i) => !fromKey(p, i))
@@ -266,7 +267,7 @@ export function startChoice(all: Plugin[], l: Look, keys: Pick<KeyDetail, "name"
   for (const p of all) {
     c.inputs[p.id] = Object.fromEntries(questions(p).map((i) => [i.id, i.default ?? (i.kind === "bool" ? "false" : "")]))
   }
-  for (const p of all) if (!isOptional(p) && !isLocked(l, p) && !blockedBy(all, l, c, p)) c.picked[p.id] = true
+  for (const p of all) if (!p.optional && !isLocked(l, p) && !blockedBy(all, l, c, p)) c.picked[p.id] = true
   return prune(all, l, c)
 }
 
@@ -395,24 +396,27 @@ export async function askStart(post: Post, read: string): Promise<StartResult> {
   }
 }
 
-// confirmStart sends the token back. One that ran out, was used, or is for a
-// plan that changed since is asked for again, and the user says yes again.
+// confirmStart sends the token back. For one that ran out, was used, or is for
+// a plan that changed since, the daemon sends a new one with the plan as it is
+// now, and the user says yes again.
 export async function confirmStart(post: Post, ask: StartAsk): Promise<StartResult> {
   try {
     return { is: "started", run: await post(ask.confirm) }
   } catch (e) {
-    if (askIn(e)) return { is: "asked", ask: askIn(e)!, changed: askIn(e)!.plan.hash !== ask.plan.hash }
-    const stale = e instanceof ApiError && e.status === 409 && ((e.body as { code?: string } | undefined)?.code === "confirm_stale" || /confirmation/i.test(e.message))
-    if (!stale) throw e
-    return askStart(post, ask.plan.hash)
+    const fresh = errorCode(e) === "confirm_stale" ? askIn(e) : undefined
+    if (!fresh) throw e
+    return { is: "asked", ask: fresh, changed: fresh.plan.hash !== ask.plan.hash }
   }
 }
 
 // ---- a run
 
-// Which steps the server guards (the plan says it; a run does not).
-export const isGuarded = (id: string) => id === "firewall" || id === "sshd"
-export const guardSeconds = 90
+// How long the server waits for ferrybox's word after a guarded step. The
+// plan says it and a run does not, so it is kept from the start of a run; a
+// page that was loaded again tells it without a number.
+const guards = new Map<string, number>()
+export const keepGuard = (run: string, seconds: number) => void guards.set(run, seconds)
+export const guardOf = (run: string): number | undefined => guards.get(run)
 
 export const stepStates: Record<StepState, { label: string; tone: Tone }> = {
   waiting: { label: "Waiting", tone: "idle" },
@@ -442,13 +446,19 @@ export const said = (s: string) => (/^[a-z]+[-._/\d]/.test(s) ? s : sentence(s))
 export type RunWords = { title: string; tone: Tone; what: string; next?: string }
 
 // runWords is how a run goes or ended, and what to do next.
-export function runWords(r: SetupRun): RunWords {
+export function runWords(r: SetupRun, guard = guardOf(r.id)): RunWords {
   const { done, total } = runProgress(r)
   const at = focusStep(r)
   const step = at?.name ?? "A step"
   switch (r.state) {
-    case "running":
-      return { title: `Setting up ${r.host}`, tone: "ok", what: at?.state === "running" ? `Step ${r.steps.indexOf(at) + 1} of ${total}: ${at.name}` : "Starting", next: "You can close this page: the setup goes on." }
+    case "running": {
+      const title = `Setting up ${r.host}`
+      if (r.stopping) return { title, tone: "ok", what: `Stopping after ${at?.state === "running" || at?.state === "unknown" ? at.name : "this step"}`, next: "The step that runs is finished first. What is done stays, and you can resume later." }
+      // The connection dropped in a guarded step: ferrybox waits until the
+      // server has kept the change or put it back, then asks.
+      if (at?.state === "unknown") return { title, tone: "warn", what: `Lost touch during ${at.name}, trying again`, next: "The server keeps the change or puts it back by itself. ferrybox waits for that, then logs in to see which. You can close this page." }
+      return { title, tone: "ok", what: at?.state === "running" ? `Step ${r.steps.indexOf(at) + 1} of ${total}: ${at.name}` : "Starting", next: "You can close this page: the setup goes on." }
+    }
     case "done":
       return { title: `${r.host} is set up`, tone: "ok", what: `${done} of ${total} steps done` }
     case "cancelled":
@@ -460,7 +470,9 @@ export function runWords(r: SetupRun): RunWords {
         title: `ferrybox does not know how ${step} ended`,
         tone: "warn",
         what: at?.detail ? said(at.detail) : r.error ? said(r.error) : "The connection dropped before the server could answer.",
-        next: at && isGuarded(at.id) ? `Without a word from ferrybox, the server puts its old settings back within ${guardSeconds} seconds. Look at it again after that, then resume.` : "Look at the server again, then resume.",
+        next: !at?.guarded
+          ? "Look at the server again, then resume."
+          : `Without a word from ferrybox, the server puts its old settings back ${guard ? `within ${guard} seconds. Look at it again after that, then resume.` : "by itself. Give it a few minutes and look at it again, then resume."}`,
       }
     case "failed":
       if (at?.state === "put_back")
@@ -472,9 +484,9 @@ export function runWords(r: SetupRun): RunWords {
 
 // guardLeft is how long, in seconds, the server may still put a guarded step
 // back; 0 when it is over.
-export function guardLeft(s: Pick<RunStep, "started" | "ended"> | undefined, now: number): number {
+export function guardLeft(s: Pick<RunStep, "started" | "ended"> | undefined, seconds: number, now: number): number {
   const from = Date.parse(s?.ended ?? s?.started ?? "")
-  return Number.isNaN(from) ? 0 : Math.max(0, Math.ceil((from + guardSeconds * 1000 - now) / 1000))
+  return Number.isNaN(from) ? 0 : Math.max(0, Math.ceil((from + seconds * 1000 - now) / 1000))
 }
 
 // pollRun is how often to ask for a run. An interrupted one may be picked up
@@ -497,11 +509,9 @@ export function loginURL(s: Pick<RunStep, "facts">): string | undefined {
 
 // ---- the log
 
-export const noLog: StepLog = { text: "", next: 0, done: false }
-
 // mergeLog adds the next part. next is the daemon's offset (bytes), not the
-// text's length. A log that got shorter was started again: it is read anew.
-export const mergeLog = (old: StepLog | undefined, part: StepLog): StepLog => (part.next < (old?.next ?? 0) ? noLog : { ...part, text: (old?.text ?? "") + part.text })
+// text's length. A step that runs again goes on in the same log.
+export const mergeLog = (old: StepLog | undefined, part: StepLog): StepLog => ({ ...part, text: (old?.text ?? "") + part.text })
 
 // logLines is a log as a terminal would leave it: colours and cursor moves
 // out, and a line that was written over (a progress bar) as it ended.

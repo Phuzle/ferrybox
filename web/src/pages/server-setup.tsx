@@ -25,7 +25,6 @@ import {
   canResume,
   findings,
   isLocked,
-  isOptional,
   lastRun,
   runProgress,
   runWords,
@@ -345,7 +344,7 @@ function Choose({ name, host, look, draft, setDraft, onPlan }: { name: string; h
   const usable = (keys.data?.keys ?? []).filter((k) => canRotateTo(k, ""))
   const current = host && keyOf(host, usable)?.name
   const choice = draft ?? startChoice(all, look, usable, current)
-  return <ChooseStage name={name} look={look} plugins={all} keys={usable} keysError={keys.data ? undefined : keys.error} choice={choice} onChange={setDraft} baseDone={all.filter((p) => p.base).every((p) => isLocked(look, p) || isOptional(p))} onPlan={onPlan} />
+  return <ChooseStage name={name} look={look} plugins={all} keys={usable} keysError={keys.data ? undefined : keys.error} choice={choice} onChange={setDraft} baseDone={all.filter((p) => p.base).every((p) => isLocked(look, p) || p.optional)} onPlan={onPlan} />
 }
 
 // ---- earlier runs

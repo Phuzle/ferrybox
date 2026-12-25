@@ -2331,7 +2331,18 @@ for (const r of setupRoutes)
   routes.push({
     method: r.method,
     pattern: r.pattern,
-    handle: (c) => r.handle({ ...c, confirm: (target, ask) => confirmed(c, target, ask) }),
+    handle: (c) =>
+      r.handle({
+        ...c,
+        changed: (kind) => syncChange(c.s, kind),
+        confirm: (target, ask, refuse) => {
+          const no = confirmed(c, target, ask)
+          if (!c.url.searchParams.has("confirm") || (!no && !refuse)) return no
+          // A token that is no good: a fresh one, with the plan as it is now.
+          c.url.searchParams.delete("confirm")
+          return confirmed(c, target, (confirm, expires) => ask(confirm, expires, "confirm_stale"))
+        },
+      }),
   })
 
 // The Sync routes (dev/sync.ts), on the scenario's backups.

@@ -33,18 +33,21 @@ const fixture: FixtureFn = (now) => {
     host("badapt", "203.0.113.48"),
     host("busybox", "203.0.113.49", "admin"),
     host("mine", "203.0.113.50", "root", { source: "config", file: "/Users/you/.ssh/config", line: 40 }),
+    host("changing", "203.0.113.52"),
+    host("late-yes", "203.0.113.53"),
     host("untouched", "203.0.113.51"),
   ]
   const looked = (name: string, ago: number) => lookFor(hosts.find((h) => h.name === name)!, now - ago)
   const at = now - 23 * day
   const step = (id: string, name: string, i: number, over: Partial<RunStep> = {}): RunStep => {
     setLog("live1", id, `${name}: done\n`)
-    return { id, name, state: "done", started: iso(at + i * min), ended: iso(at + i * min + 34_000), ...over }
+    return { id, name, state: "done", guarded: id === "firewall" || id === "sshd", started: iso(at + i * min), ended: iso(at + i * min + 34_000), ...over }
   }
   const live: SetupRun = {
     id: "live1",
     host: "web-live",
     state: "done",
+    stopping: false,
     started: iso(at),
     ended: iso(at + 6 * min),
     steps: [step("updates", "Updates", 0), step("user", "Login user", 1), step("firewall", "Firewall", 2), step("sshd", "SSH login", 3), step("auto-updates", "Automatic updates", 4), step("docker", "Docker", 5)],
@@ -62,6 +65,8 @@ const fixture: FixtureFn = (now) => {
       flaky: { look: looked("flaky", 5 * min), runs: [] },
       badapt: { look: looked("badapt", 5 * min), runs: [] },
       busybox: { look: looked("busybox", 5 * min), runs: [] },
+      changing: { look: looked("changing", 5 * min), runs: [] },
+      "late-yes": { look: looked("late-yes", 5 * min), runs: [] },
       mine: { look: looked("mine", 5 * min), runs: [] },
     },
   }

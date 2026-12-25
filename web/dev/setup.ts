@@ -10,6 +10,8 @@
 //	far-away        the connection drops in the middle; resume picks it up
 //	busybox         in use, with firewalld and Docker
 //	mine            in the user's own ssh config: its lines are shown
+//	changing        its plan is another one once the user said yes
+//	late-yes        the first yes comes too late: it is asked for again
 //
 // A host that is down cannot be looked at. "badapt" fails at its first
 // addon, or at the updates when there is none.
@@ -28,7 +30,10 @@ type SetupCtx = {
   p: Record<string, string>
   url: URL
   body: <T>() => Promise<T>
-  confirm: (target: string, ask: (confirm: string, expires: string) => Response) => Response | undefined
+  // confirm is undefined once the token of ask's 409 came back. stale is the
+  // code of a second ask: the token was no good (refuse: treat it so).
+  confirm: (target: string, ask: (confirm: string, expires: string, stale?: "confirm_stale") => Response, refuse?: boolean) => Response | undefined
+  changed: (kind: string) => void
 }
 type SetupRoute = { method: string; pattern: string; handle: (c: SetupCtx) => Response | Promise<Response> }
 
@@ -89,6 +94,10 @@ function look(s: SetupState, h: HostStatus): Look {
   return l
 }
 
+// moved are the hosts whose plan changed after a yes; late, whose yes came late.
+const moved = new Set<string>()
+const late = new Set<string>()
+
 function planOf(s: SetupState, h: HostStatus, req: PlanRequest): Plan | string {
   const l = setupOf(s, h.name).look
   if (!l) return "look at the server first"
@@ -97,17 +106,20 @@ function planOf(s: SetupState, h: HostStatus, req: PlanRequest): Plan | string {
   const inputs = (pid: string) => req.steps.find((x) => x.id === pid)?.inputs ?? {}
   const user = all.some((p) => p.id === "user") ? inputs("user").name : undefined
   if (user !== undefined && !s.keys.some((k) => k.name === req.key)) return `no such ferrybox key: ${req.key ?? ""}`
+  if (inputs("user").public_key !== undefined) return "public_key is filled in from the key: leave it out"
   const problems: string[] = []
   const warnings: string[] = []
   if (user === "www-data") problems.push("www-data is a system user on this server: pick another name")
   if (inputs("caddy").domain?.endsWith(".invalid")) problems.push(`${inputs("caddy").domain} does not point to this server`)
   if (all.some((p) => p.id === "sshd") && l.ssh.password_login) warnings.push("password login goes off: people who log in with a password can no longer do so")
   if (all.some((p) => p.id === "docker") && all.some((p) => p.id === "firewall")) warnings.push("a port that a container publishes is open to the internet, whatever the firewall says")
+  if (moved.has(h.name)) warnings.push("the server restarted since you read the plan, and more updates wait now")
   const after: Plan["after"] = { host_entry: h.source === "ferrybox" ? "changed" : "shown", lines: `Host ${h.name}\n  HostName ${h.hostname}\n  User ${user ?? h.user}\n  IdentityFile ${user ? `~/.ssh/ferrybox/pubkeys/${s.keys.find((k) => k.name === req.key)?.id}.pub` : (h.identity_files?.[0] ?? "~/.ssh/id_ed25519")}\n  IdentitiesOnly yes` }
   return {
-    hash: hashOf(JSON.stringify([h.name, req, l.at])),
+    hash: hashOf(JSON.stringify([h.name, req, l.at, moved.has(h.name)])),
     host: h.name,
-    steps: all.map((p) => ({ id: p.id, name: p.name, version: p.version, state: l.steps?.[p.id] === "done" ? "done" : "todo", guarded: p.id === "firewall" || p.id === "sshd", summary: p.summary, ports: p.ports, trusts: p.trusts, notes: p.notes })),
+    guard_seconds: 90,
+    steps: all.map((p) => ({ id: p.id, name: p.name, version: p.version, state: l.steps?.[p.id] === "done" ? "done" : "todo", guarded: p.guarded, summary: p.summary, ports: p.ports, trusts: p.trusts, notes: p.notes })),
     after: user || h.source === "ferrybox" ? after : undefined,
     warnings,
     problems,
@@ -123,7 +135,6 @@ const logOf = (rid: string, step: string) => {
   return logs.get(k)!
 }
 export const setLog = (rid: string, step: string, text: string) => void logs.set(`${rid}/${step}`, { text, done: true })
-const stopping = new Set<string>()
 const tries = new Map<string, number>()
 
 const outputs: Record<string, string[]> = {
@@ -135,26 +146,41 @@ const outputs: Record<string, string[]> = {
   docker: ["Adding Docker's key, fingerprint 9DC8 5822 9FC7 DD38 854A E2D8 8D81 803C 0EBF CD88", "Get:1 https://download.docker.com/linux/ubuntu noble/stable amd64 docker-ce", "Setting up containerd.io ...", "Setting up docker-ce ...", "Docker version 28.5.1 is running"],
   caddy: ["Get:1 https://dl.cloudsmith.io/public/caddy/stable caddy 2.10.2", "Setting up caddy (2.10.2) ...", "Rules updated: 80/tcp, 443/tcp", "caddy.service is active"],
   tailscale: ["Get:1 https://pkgs.tailscale.com/stable/ubuntu noble tailscale 1.90.6", "tailscaled.service is active", "To sign in, open the address ferrybox shows"],
-  node: ["Get:1 https://deb.nodesource.com/node_24.x nodistro nodejs 24.11.1", "added 133 packages in 6s", "pm2 6.0.13 starts with the server"],
+  "node-pm2": ["Get:1 https://deb.nodesource.com/node_24.x nodistro nodejs 24.11.1", "added 133 packages in 6s", "pm2 6.0.13 starts with the server"],
 }
 
 const upd = (st: RunStep, x: Partial<RunStep>) => Object.assign(st, x)
 const end = (r: SetupRun, x: Partial<SetupRun>) => Object.assign(r, { ended: iso(Date.now()) }, x)
 
 // work runs every step that is not done, as the engine does after a resume.
-async function work(s: SetupState, r: SetupRun) {
+async function work(s: SetupState, r: SetupRun, changed: (kind: string) => void) {
+  changed("setup.run")
+  try {
+    await steps(s, r, changed)
+  } finally {
+    r.stopping = false
+    changed("setup.run")
+    changed("setup.runs")
+  }
+}
+
+async function steps(s: SetupState, r: SetupRun, changed: (kind: string) => void) {
   const n = (tries.get(r.id) ?? 0) + 1
   tries.set(r.id, n)
   const firstAddon = r.steps.find((x) => !plugins.find((p) => p.id === x.id)?.base) ?? r.steps[0]
   for (const st of r.steps) {
     if (st.state === "done" || st.state === "skipped") continue
-    if (stopping.delete(r.id)) return void end(r, { state: "cancelled" })
+    if (r.stopping) return void end(r, { state: "cancelled" })
     const l = logOf(r.id, st.id)
-    Object.assign(l, { text: "", done: false })
+    // A step that runs again goes on in its log; one that was only lost from
+    // sight goes on where it was.
+    const seen = st.state === "running" ? l.text.split("\n").length - 1 : 0
+    l.done = false
     upd(st, { state: "running", started: iso(Date.now()), ended: undefined, detail: undefined })
+    changed("setup.step")
     const lines = outputs[st.id] ?? [`Setting ${st.name.toLowerCase()}`, "Done"]
-    const guarded = st.id === "firewall" || st.id === "sshd"
     for (const [i, line] of lines.entries()) {
+      if (i < seen) continue
       await sleep(st.id === "updates" ? 420 : 520)
       l.text += `${line}\n`
       if (r.host === "far-away" && st.id === "updates" && n === 1 && i === 6) return void end(r, { state: "interrupted", error: "ssh: the connection to far-away was closed by the server" })
@@ -165,7 +191,7 @@ async function work(s: SetupState, r: SetupRun) {
         return void end(r, { state: "failed", error: `${st.name} failed` })
       }
     }
-    if (guarded) await sleep(1500)
+    if (st.guarded) await sleep(1500)
     l.done = true
     const ended = iso(Date.now())
     if (r.host === "guarded" && st.id === "sshd" && n === 1) {
@@ -173,8 +199,10 @@ async function work(s: SetupState, r: SetupRun) {
       upd(st, { state: "put_back", ended, detail: "a new login as deploy with only the new key did not work: Permission denied (publickey)" })
       return void end(r, { state: "failed", error: "sshd was put back" })
     }
-    if (r.host === "flaky" && guarded && n === 1) {
+    if (r.host === "flaky" && st.guarded && n === 1) {
       upd(st, { state: "unknown", ended, detail: "the connection dropped before the server said that it keeps the change" })
+      // The daemon waits the guard out first; here only for a moment.
+      await sleep(6000)
       return void end(r, { state: "unknown", error: "ssh: the connection to flaky was closed" })
     }
     upd(st, { state: "done", ended, ...(st.id === "tailscale" && { facts: { login_url: "https://login.tailscale.com/a/1f2e3d4c5b6a" } }) })
@@ -207,7 +235,7 @@ export function cancelSetup(s: SetupState, rid: string): Response {
   const r = findRun(s, rid)
   if (!r) return fail(404, "no such setup")
   if (r.state !== "running") return fail(409, `not now: that setup is ${r.state}`)
-  stopping.add(rid)
+  r.stopping = true
   return json(202, r)
 }
 
@@ -232,6 +260,7 @@ export const setupRoutes: SetupRoute[] = [
       if (h.health.state === "down") return fail(502, h.health.error ?? "the host does not answer")
       const l = look(c.s, h)
       setupOf(c.s, h.name).look = l
+      c.changed("setup.look")
       return json(200, l)
     },
   },
@@ -257,15 +286,19 @@ export const setupRoutes: SetupRoute[] = [
       const h = hostOf(c.s, c.p.name)
       if (!h) return fail(404, `no such host: ${c.p.name}`)
       const x = setupOf(c.s, h.name)
+      const said = !!c.url.searchParams.get("confirm")
+      if (said && h.name === "changing") moved.add(h.name)
+      const tooLate = said && h.name === "late-yes" && !late.has(h.name)
+      if (tooLate) late.add(h.name)
       const p = planOf(c.s, h, await c.body<PlanRequest>())
       if (typeof p === "string") return fail(400, p)
       if (p.problems?.length) return fail(409, p.problems.join("; "))
       if (x.runs?.some((r) => r.state === "running")) return fail(409, `a setup of ${h.name} runs already`)
-      const asked = c.confirm(`setup ${h.name} ${p.hash}`, (confirm, expires) => json(409, { error: `this runs ${p.steps.length} steps as root on ${h.name}. Send the request again with ?confirm=<token>.`, confirm, expires, plan: p }))
+      const asked = c.confirm(`setup ${h.name} ${p.hash}`, (confirm, expires, code) => json(409, { error: `this runs ${p.steps.length} steps as root on ${h.name}. Send the request again with ?confirm=<token>.`, code, confirm, expires, plan: p }), tooLate)
       if (asked) return asked
-      const r: SetupRun = { id: id(), host: h.name, state: "running", started: iso(Date.now()), steps: p.steps.map((st) => ({ id: st.id, name: st.name, state: st.state === "done" ? "skipped" : "waiting", detail: st.state === "done" ? "done already" : undefined })), after: p.after }
+      const r: SetupRun = { id: id(), host: h.name, state: "running", stopping: false, started: iso(Date.now()), steps: p.steps.map((st) => ({ id: st.id, name: st.name, guarded: st.guarded, state: st.state === "done" ? "skipped" : "waiting", detail: st.state === "done" ? "done already" : undefined })), after: p.after }
       ;(x.runs ??= []).unshift(r)
-      void work(c.s, r)
+      void work(c.s, r, c.changed)
       return json(202, r)
     },
   },
@@ -295,9 +328,8 @@ export const setupRoutes: SetupRoute[] = [
       const r = findRun(c.s, c.p.id)
       if (!r) return fail(404, "no such setup")
       if (r.state === "running" || r.state === "done") return fail(409, `not now: that setup is ${r.state}`)
-      Object.assign(r, { state: "running", ended: undefined, error: undefined })
-      stopping.delete(r.id)
-      void work(c.s, r)
+      Object.assign(r, { state: "running", ended: undefined, error: undefined, stopping: false })
+      void work(c.s, r, c.changed)
       return json(202, r)
     },
   },

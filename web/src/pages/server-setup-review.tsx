@@ -15,7 +15,7 @@ import { copyText, errorMessage, runAction } from "@/lib/actions"
 import { plural, sentence } from "@/lib/format"
 import { queryCache } from "@/lib/query"
 import { Link, navigate } from "@/lib/router"
-import { askStart, confirmStart, guardSeconds, portText, said, setupApi, setupKeys, setupPath, setupTouches, type After, type Plan, type PlanRequest, type PlanStep, type Plugin, type StartAsk, type StartResult } from "@/lib/server-setup"
+import { askStart, confirmStart, keepGuard, portText, said, setupApi, setupKeys, setupPath, setupTouches, type After, type Plan, type PlanRequest, type PlanStep, type Plugin, type StartAsk, type StartResult } from "@/lib/server-setup"
 import { useQuery } from "@/lib/use-query"
 import { cn } from "@/lib/utils"
 import { Bar } from "@/pages/server-setup-choose"
@@ -45,6 +45,7 @@ export function ReviewStage({ name, plan, request, onPlan }: { name: string; pla
       setError(r.error)
     } else if (r.value.is === "started") {
       queryCache.set(setupKeys.run(r.value.run.id), r.value.run)
+      keepGuard(r.value.run.id, plan.guard_seconds)
       navigate(setupPath(name, { run: r.value.run.id }))
     } else if (r.value.changed) {
       // The yes was for another plan: this one is read first.
@@ -69,7 +70,7 @@ export function ReviewStage({ name, plan, request, onPlan }: { name: string; pla
           <AlertTitle>This cannot start yet</AlertTitle>
           <AlertDescription className="flex flex-col items-start gap-2">
             <Lines items={problems} />
-            <Button asChild size="sm" variant="outline" className="no-underline!">
+            <Button asChild size="sm" variant="outline" className="border-foreground/25 text-foreground no-underline!">
               <Link href={setupPath(name, { stage: "choose" })}>Change what you picked</Link>
             </Button>
           </AlertDescription>
@@ -106,12 +107,12 @@ export function ReviewStage({ name, plan, request, onPlan }: { name: string; pla
             <div className="flex gap-3 border-t pt-3 text-muted-foreground">
               <ShieldCheckIcon className="mt-0.5 size-4 shrink-0 text-ok-text" aria-hidden />
               <p>
-                {guarded.map((s) => s.name).join(" and ")} {guarded.length === 1 ? "stays" : "stay"} only if ferrybox gets in again with a second, new login. If it does not within {guardSeconds} seconds, the server puts its old settings back by itself.
+                {guarded.map((s) => s.name).join(" and ")} {guarded.length === 1 ? "stays" : "stay"} only if ferrybox gets in again with a second, new login. If it does not within {plan.guard_seconds} seconds, the server puts its old settings back by itself.
               </p>
             </div>
           </Section>
         )}
-        {plan.after && (
+        {plan.after?.host_entry && (
           <Section title={`Your entry for ${name}`} plain>
             <div className="border-t pt-3">
               <AfterText name={name} after={plan.after} />

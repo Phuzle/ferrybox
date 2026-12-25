@@ -23,7 +23,6 @@ import {
   hasChoiceProblems,
   inputKey,
   isLocked,
-  isOptional,
   needNames,
   openedPorts,
   pick,
@@ -89,14 +88,14 @@ export function ChooseStage({ name, look, plugins, keys, keysError, choice, onCh
     <Section title="Base setup" note={baseDone ? "all done" : undefined} plain>
       <ul className="border-t">
         {plugins
-          .filter((p) => p.base && !isOptional(p))
+          .filter((p) => p.base && !p.optional)
           .map((p) => (
             <BaseStep key={p.id} f={f} p={p} />
           ))}
       </ul>
     </Section>
   )
-  const extra = plugins.filter((p) => p.base && isOptional(p))
+  const extra = plugins.filter((p) => p.base && p.optional)
   const addons = plugins.filter((p) => !p.base)
   const more = (
     <>
@@ -220,7 +219,7 @@ function BaseStep({ f, p }: { f: Form; p: Plugin }) {
   )
 }
 
-const icons: Record<string, LucideIcon> = { docker: ContainerIcon, caddy: GlobeIcon, tailscale: WaypointsIcon, "node-pm2": HexagonIcon, node: HexagonIcon }
+const icons: Record<string, LucideIcon> = { docker: ContainerIcon, caddy: GlobeIcon, tailscale: WaypointsIcon, "node-pm2": HexagonIcon }
 
 function Addon({ f, p }: { f: Form; p: Plugin }) {
   const s = useStep(f, p)

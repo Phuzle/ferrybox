@@ -22,12 +22,10 @@ import {
   canResume,
   focusStep,
   guardLeft,
-  guardSeconds,
-  isGuarded,
+  guardOf,
   logLines,
   loginURL,
   mergeLog,
-  noLog,
   pollRun,
   runWords,
   said,
@@ -78,14 +76,13 @@ export function RunStage({ id, name, looking, stages }: { id: string; name: stri
 function RunView({ run: r, error, looking, stages }: { run: SetupRun; error?: Error; looking: Looking; stages: (r?: SetupRun) => React.ReactNode }) {
   const [picked, setPicked] = React.useState<string>()
   const [busy, setBusy] = React.useState(false)
-  // Cancelled here, while the step that runs is finished.
-  const [stopping, setStopping] = React.useState(false)
   const running = r.state === "running"
   const now = useNow(running || r.state === "unknown")
   const focus = focusStep(r)
   const step = r.steps.find((s) => s.id === picked) ?? focus
   const words = runWords(r)
-  const left = r.state === "unknown" && focus && isGuarded(focus.id) ? guardLeft(focus, now) : 0
+  const guard = guardOf(r.id)
+  const left = r.state === "unknown" && focus?.guarded && guard ? guardLeft(focus, guard, now) : 0
 
   // What a look says shows on the setup's first page.
   const lookAgain: Looking = {
@@ -97,21 +94,21 @@ function RunView({ run: r, error, looking, stages }: { run: SetupRun; error?: Er
   }
   const resume = async () => {
     setBusy(true)
-    setStopping(false)
     const done = await runAction(() => setupApi.resume(r.id), { success: `Resumed the setup of ${r.host}`, error: "The setup did not resume", invalidate: setupTouches })
     setBusy(false)
     if (!done.ok) return
-    // A step that runs again writes its log from the start.
-    for (const s of done.value.steps) if (s.state !== "done" && s.state !== "skipped") queryCache.set<StepLog>(setupKeys.log(r.id, s.id), noLog)
+    // A step that runs again writes on in its log, so no log is at its end.
+    for (const s of done.value.steps) {
+      const key = setupKeys.log(r.id, s.id)
+      const log = queryCache.state<StepLog>(key).data
+      if (log && s.state !== "done" && s.state !== "skipped") queryCache.set<StepLog>(key, { ...log, done: false })
+    }
     queryCache.set(setupKeys.run(r.id), done.value)
     setPicked(undefined)
   }
   const cancel = useConfirm({
     ask: async () => ({ confirm: "" }),
-    run: async () => {
-      await setupApi.cancel(r.id)
-      setStopping(true)
-    },
+    run: () => setupApi.cancel(r.id),
     title: "Stop this setup?",
     body: () => <p>The step that runs now is finished first. What is done stays, and you can resume later.</p>,
     action: "Stop after this step",
@@ -120,7 +117,7 @@ function RunView({ run: r, error, looking, stages }: { run: SetupRun; error?: Er
     invalidate: setupTouches,
   })
 
-  const entry = r.after && (
+  const entry = r.after?.host_entry && (
     <Section title={`Your entry for ${r.host}`} plain>
       <div className="max-w-2xl border-t pt-3">
         <AfterText name={r.host} after={r.after} done off={r.steps.some((s) => s.id === "sshd")} />
@@ -135,15 +132,15 @@ function RunView({ run: r, error, looking, stages }: { run: SetupRun; error?: Er
         summary={
           <div aria-live="polite">
             <State tone={words.tone} spin={running} className="items-baseline whitespace-normal">
-              {stopping && running ? `Stopping after ${focus?.name ?? "this step"}` : words.what}
+              {words.what}
             </State>
           </div>
         }
         actions={
           running ? (
-            <Button variant="outline" disabled={cancel.busy || stopping} onClick={cancel.open}>
-              {stopping ? <Spinner data-icon="inline-start" /> : <SquareIcon data-icon="inline-start" />}
-              {stopping ? "Stopping" : "Stop"}
+            <Button variant="outline" disabled={cancel.busy || r.stopping} onClick={cancel.open}>
+              {r.stopping ? <Spinner data-icon="inline-start" /> : <SquareIcon data-icon="inline-start" />}
+              {r.stopping ? "Stopping" : "Stop"}
             </Button>
           ) : r.state === "done" ? (
             <>
@@ -201,7 +198,7 @@ function RunView({ run: r, error, looking, stages }: { run: SetupRun; error?: Er
       <div className="grid min-w-0 items-start gap-x-10 gap-y-6 lg:grid-cols-[17rem_minmax(0,1fr)]">
         <ol aria-label="Steps" className="flex flex-col">
           {r.steps.map((s, i) => (
-            <StepRow key={s.id} step={s} lost={!running && s.state === "running"} now={now} last={i === r.steps.length - 1} selected={s.id === step?.id} onPick={() => setPicked(s.id === focus?.id ? undefined : s.id)} />
+            <StepRow key={s.id} step={s} guard={guard} lost={!running && s.state === "running"} now={now} last={i === r.steps.length - 1} selected={s.id === step?.id} onPick={() => setPicked(s.id === focus?.id ? undefined : s.id)} />
           ))}
         </ol>
         {step && <LogPane key={step.id} run={r} step={step} told={step.id === focus?.id && r.state !== "done"} onFollow={picked && running && focus && focus.id !== step.id ? () => setPicked(undefined) : undefined} />}
@@ -240,7 +237,7 @@ function SignIn({ step, url }: { step: RunStep; url: string }) {
 
 // StepRow is one step. lost: it went on when ferrybox lost touch, so how it is
 // now is not known.
-function StepRow({ step: s, lost, now, last, selected, onPick }: { step: RunStep; lost: boolean; now: number; last: boolean; selected: boolean; onPick: () => void }) {
+function StepRow({ step: s, guard, lost, now, last, selected, onPick }: { step: RunStep; guard?: number; lost: boolean; now: number; last: boolean; selected: boolean; onPick: () => void }) {
   const took = s.started ? elapsed((s.ended ? Date.parse(s.ended) : now) - Date.parse(s.started)) : undefined
   const trouble = lost || s.state === "failed" || s.state === "put_back" || s.state === "unknown"
   return (
@@ -256,7 +253,7 @@ function StepRow({ step: s, lost, now, last, selected, onPick }: { step: RunStep
         <StepMark state={lost ? "unknown" : s.state} className="relative" />
         <span className="min-w-0 flex-1">
           <span className={cn("block leading-5.5", s.state === "waiting" ? "text-muted-foreground" : "font-medium")}>{s.name}</span>
-          {s.state === "running" && !lost && isGuarded(s.id) && <span className="block text-xs text-muted-foreground">Proving a second login. If it fails, the server undoes this within {guardSeconds} seconds.</span>}
+          {s.state === "running" && !lost && s.guarded && <span className="block text-xs text-muted-foreground">Proving a second login. If it fails, the server undoes this{guard ? ` within ${guard} seconds` : " by itself"}.</span>}
         </span>
         <span className={cn("shrink-0 text-xs leading-5.5 tabular-nums", trouble ? (s.state === "failed" ? "text-bad-text" : "text-warn-text") : "text-muted-foreground")}>
           {lost ? "Lost touch" : trouble || s.state === "skipped" || s.state === "waiting" ? stepLabel(s.state) : <span aria-label={`${stepLabel(s.state)}, ${took ?? ""}`}>{took}</span>}
@@ -273,12 +270,10 @@ function useStepLog(run: SetupRun, step: RunStep) {
   return useQuery<StepLog>(step.state === "waiting" ? null : key, {
     fetcher: async () => {
       const old = queryCache.state<StepLog>(key).data
-      const part = await setupApi.log(run.id, step.id, old?.next ?? 0)
-      // Resumed meanwhile: this was the log of the first try.
-      if ((queryCache.state<StepLog>(key).data?.next ?? 0) < (old?.next ?? 0)) return noLog
-      return mergeLog(old, part)
+      return mergeLog(old, await setupApi.log(run.id, step.id, old?.next ?? 0))
     },
-    pollMs: done ? undefined : step.state === "running" ? 1_000 : 5_000,
+    // A resumed step writes on in a log that was done.
+    pollMs: step.state === "running" ? 1_000 : done ? undefined : 5_000,
     staleMs: 500,
   })
 }

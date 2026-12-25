@@ -6,6 +6,7 @@ import { describe, expect, test } from "bun:test"
 
 import { itemLink, kindInfo, type ActivityItem } from "@/lib/activity"
 import { ApiError } from "@/lib/api"
+import { changeInvalidations } from "@/lib/query-events"
 import type { StepLog } from "@/lib/server-setup"
 import {
   askStart,
@@ -24,7 +25,6 @@ import {
   loginURL,
   mergeLog,
   needNames,
-  noLog,
   openedPorts,
   pick,
   pickedPlugins,
@@ -90,7 +90,7 @@ describe("what a look says", () => {
     expect(f.some((x) => x.note?.includes("setup"))).toBeFalse()
   })
   test("a run after the look makes it old", () => {
-    const run = { id: "r", host: "vps", state: "done", started: "2026-12-25T10:05:00Z", ended: "2026-12-25T10:09:00Z", steps: [] } satisfies SetupRun
+    const run = { id: "r", host: "vps", state: "done", stopping: false, started: "2026-12-25T10:05:00Z", ended: "2026-12-25T10:09:00Z", steps: [] } satisfies SetupRun
     expect(staleLook({ look: look(), runs: [run] })).toBeTrue()
     expect(staleLook({ look: look({ at: "2026-12-25T10:10:00Z" }), runs: [run] })).toBeFalse()
     expect(staleLook({ look: null, runs: [run] })).toBeFalse()
@@ -179,7 +179,7 @@ describe("what was filled in", () => {
     expect(p.key).toBeDefined()
     expect(p.inputs).toEqual({})
     const t = choiceProblems(all, pick(all, look(), start(), "timezone", true), keys)
-    expect(Object.keys(t.inputs)).toEqual(["timezone.zone"])
+    expect(Object.keys(t.inputs)).toEqual(["timezone.timezone"])
     expect(choiceProblems(all, { picked: {}, inputs: {} }, keys).none).toBeDefined()
     expect(hasChoiceProblems(choiceProblems(all, start(), keys))).toBeFalse()
   })
@@ -197,9 +197,10 @@ describe("what was filled in", () => {
 })
 
 describe("the yes that starts it", () => {
-  const plan = (hash: string): Plan => ({ hash, host: "vps", steps: [], warnings: [], problems: [] })
-  const run: SetupRun = { id: "r1", host: "vps", state: "running", started: "2026-12-25T10:00:00Z", steps: [] }
-  const ask = (hash: string, confirm = `t-${hash}`) => new ApiError(409, "confirm", { error: "confirm", confirm, expires: "2026-12-25T10:05:00Z", plan: plan(hash) })
+  const plan = (hash: string): Plan => ({ hash, host: "vps", steps: [], guard_seconds: 90, warnings: [], problems: [] })
+  const run: SetupRun = { id: "r1", host: "vps", state: "running", stopping: false, started: "2026-12-25T10:00:00Z", steps: [] }
+  const ask = (hash: string, confirm = `t-${hash}`, code?: string) => new ApiError(409, "confirm", { error: "confirm", code, confirm, expires: "2026-12-25T10:05:00Z", plan: plan(hash) })
+  const stale = (hash: string, confirm: string) => ask(hash, confirm, "confirm_stale")
   // daemon answers with each of these in turn and keeps what it was sent.
   const daemon = (...answers: (SetupRun | Error)[]) => {
     const sent: (string | undefined)[] = []
@@ -224,16 +225,16 @@ describe("the yes that starts it", () => {
     expect(r.is === "asked" && r.changed && r.ask.plan.hash).toBe("b")
   })
   test("a plan that changed while the question was open is asked for again", async () => {
-    const d = daemon(ask("b"))
+    const d = daemon(stale("b", "t-b"))
     const r = await confirmStart(d.post, { confirm: "t-a", expires: "", plan: plan("a") })
     expect(r.is === "asked" && r.changed).toBeTrue()
     expect(d.sent).toEqual(["t-a"])
   })
   test("a token that ran out brings a new question, never a start", async () => {
-    const d = daemon(new ApiError(409, "that confirmation ran out", {}), ask("a", "t-2"))
+    const d = daemon(stale("a", "t-2"))
     const r = await confirmStart(d.post, { confirm: "t-1", expires: "", plan: plan("a") })
     expect(r.is === "asked" && !r.changed && r.ask.confirm).toBe("t-2")
-    expect(d.sent).toEqual(["t-1", undefined])
+    expect(d.sent).toEqual(["t-1"])
   })
   test("any other refusal is told", async () => {
     await expect(askStart(daemon(new ApiError(409, "a setup of vps runs already", {})).post, "a")).rejects.toThrow("runs already")
@@ -242,8 +243,8 @@ describe("the yes that starts it", () => {
 })
 
 describe("a run", () => {
-  const step = (id: string, state: RunStep["state"], over: Partial<RunStep> = {}): RunStep => ({ id, name: by(id).name, state, ...over })
-  const run = (state: SetupRun["state"], ...steps: RunStep[]): SetupRun => ({ id: "r", host: "vps", state, started: "2026-12-25T10:00:00Z", steps })
+  const step = (id: string, state: RunStep["state"], over: Partial<RunStep> = {}): RunStep => ({ id, name: by(id).name, state, guarded: by(id).guarded, ...over })
+  const run = (state: SetupRun["state"], ...steps: RunStep[]): SetupRun => ({ id: "r", host: "vps", state, stopping: false, started: "2026-12-25T10:00:00Z", steps })
 
   test("the step to look at", () => {
     expect(focusStep(run("running", step("updates", "done"), step("user", "running"), step("sshd", "waiting")))?.id).toBe("user")
@@ -266,17 +267,29 @@ describe("a run", () => {
     }
     expect(runWords(ends[0]).what).toBe("install.sh ended with 100")
     expect(runWords(ends[1]).title).toContain("put its old settings back")
-    expect(runWords(ends[2]).next).toContain("90 seconds")
-    expect(runWords(ends[3]).next).not.toContain("90 seconds")
+    expect(runWords(ends[2], 45).next).toContain("within 45 seconds")
+    expect(runWords(ends[3], 45).next).not.toContain("45 seconds")
+    // A page that was loaded again does not know how long.
+    expect(runWords(ends[2]).next).toContain("a few minutes")
     expect(canResume(run("done"))).toBeFalse()
     expect(canResume(run("running"))).toBeFalse()
+  })
+  test("a stop that was asked for shows, and what comes of it", () => {
+    const w = runWords({ ...run("running", step("updates", "done"), step("user", "running")), stopping: true })
+    expect(w.what).toBe(`Stopping after ${by("user").name}`)
+    expect(w.next).toContain("resume later")
+  })
+  test("a run that waits for a step it lost touch in says so", () => {
+    const w = runWords(run("running", step("updates", "done"), step("firewall", "unknown")))
+    expect(w.tone).toBe("warn")
+    expect(w.what).toContain(by("firewall").name)
   })
   test("how long the server may still put a step back", () => {
     const at = Date.parse("2026-12-25T10:00:00Z")
     const s = { ended: "2026-12-25T10:00:00Z" }
-    expect(guardLeft(s, at + 30_000)).toBe(60)
-    expect(guardLeft(s, at + 91_000)).toBe(0)
-    expect(guardLeft({}, at)).toBe(0)
+    expect(guardLeft(s, 90, at + 30_000)).toBe(60)
+    expect(guardLeft(s, 90, at + 91_000)).toBe(0)
+    expect(guardLeft({}, 90, at)).toBe(0)
   })
   test("a sign-in link is only an https address", () => {
     const of = (login_url: string) => loginURL({ facts: { login_url } })
@@ -291,14 +304,20 @@ describe("a run", () => {
   })
 })
 
+test("the daemon's changes reach what they are about", () => {
+  expect(changeInvalidations({ kind: "setup.look" })).toEqual(["/v1/hosts"])
+  expect(changeInvalidations({ kind: "setup.step" })).toEqual(["/v1/setup-runs", "/v1/activity"])
+  for (const kind of ["setup.run", "setup.runs"]) expect(changeInvalidations({ kind })).toEqual(["/v1/hosts", "/v1/setup-runs", "/v1/activity"])
+})
+
 describe("the log", () => {
   test("parts are added by the daemon's offset", () => {
     let l: StepLog = mergeLog(undefined, { text: "é1\n", next: 4, done: false })
     l = mergeLog(l, { text: "2\n", next: 6, done: true })
     expect(l).toEqual({ text: "é1\n2\n", next: 6, done: true })
   })
-  test("a log that started again is read from its start", () => {
-    expect(mergeLog({ text: "old", next: 300, done: true }, { text: "", next: 12, done: false })).toEqual(noLog)
+  test("a step that runs again goes on in its log", () => {
+    expect(mergeLog({ text: "no\n", next: 3, done: true }, { text: "yes\n", next: 7, done: false })).toEqual({ text: "no\nyes\n", next: 7, done: false })
   })
   test("reads as a terminal leaves it", () => {
     expect(logLines("\x1b[32mok\x1b[0m\r\n10%\r60%\r100%\n").lines).toEqual(["ok", "100%"])
