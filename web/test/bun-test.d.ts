@@ -6,6 +6,7 @@ declare module "bun:test" {
   interface Matchers<R = void> {
     toBe(expected: unknown): R
     toEqual(expected: unknown): R
+    toMatchObject(expected: object): R
     toBeUndefined(): R
     toBeDefined(): R
     toBeTrue(): R

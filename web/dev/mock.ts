@@ -86,6 +86,7 @@ import { answeredRotation, cancelRotation, rotating, rotationActivity, rotationR
 import { cancelSetup, setupActivity, setupRoutes } from "./setup"
 import { answerDraft } from "./drafts"
 import { settingsRoutes, type MockSettings } from "./settings"
+import { endTerminals, terminalRoutes, type MockTerminals } from "./terminals"
 import { appOut, syncAct, syncActivity, syncRoutes } from "./sync"
 import type { KubeconfigConfirm, KubeconfigResult, KubeContext, KubeContexts, RemoveContextAsk } from "../src/lib/aws-clusters"
 
@@ -125,6 +126,8 @@ type State = Fixture & {
   dropFolders?: Record<string, string>
   // Settings > General (dev/settings.ts).
   settings?: MockSettings
+  // The terminals of the one browser session there is (dev/terminals.ts).
+  terminals?: MockTerminals
   // Profiles whose static keys were moved into the Keychain (T-44).
   movedKeys: Set<string>
 }
@@ -1378,7 +1381,14 @@ const routes: Route[] = [
   // Dashboard sign-in: the mock is always signed in.
   { method: "GET", pattern: "/v1/auth/session", handle: (c) => json(200, c.s.session) },
   { method: "POST", pattern: "/v1/auth/login", handle: () => noContent() },
-  { method: "POST", pattern: "/v1/auth/logout", handle: () => noContent() },
+  {
+    method: "POST",
+    pattern: "/v1/auth/logout",
+    handle: (c) => {
+      endTerminals(c.s)
+      return noContent()
+    },
+  },
 
   {
     method: "GET",
@@ -2403,6 +2413,9 @@ const routes: Route[] = [
 // Settings > General (dev/settings.ts).
 for (const r of settingsRoutes) routes.push(r)
 
+// Terminals (dev/terminals.ts).
+for (const r of terminalRoutes) routes.push(r)
+
 // Key rotations (dev/rotation.ts).
 for (const r of rotationRoutes)
   routes.push({
@@ -2503,8 +2516,19 @@ async function control(req: Request, url: URL, name: string): Promise<Response> 
     }
     case "POST /__mock/reset": {
       const all = url.searchParams.get("all") === "1"
-      for (const n of all ? [...states.keys()] : [pick]) if (states.has(n)) states.set(n, load(n))
+      for (const n of all ? [...states.keys()] : [pick]) {
+        const old = states.get(n)
+        if (!old) continue
+        endTerminals(old)
+        states.set(n, load(n))
+      }
       return json(200, { reset: all ? [...states.keys()] : [pick] })
+    }
+    // Every terminal's stream breaks, as when the daemon restarts.
+    case "POST /__mock/terminals/drop": {
+      const open = state(pick).terminals?.list ?? []
+      open.forEach((x) => x.cut())
+      return json(200, { dropped: open.length })
     }
     // What the CLI would have changed over the socket: a connection, a
     // pulled app or a job (no event is sent, as from the daemon).
