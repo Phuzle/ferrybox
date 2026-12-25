@@ -43,7 +43,7 @@ var pages = map[string]bool{
 // "/sync/connections/<name>" a connection's, "/sync/runs/<id>" a run's,
 // "/sync/snapshots/<tag>?app=<app>&job=<job>" a snapshot's,
 // "/sync/tasks/<id>" a restore's or backup check's and "/sync/tests/<id>" a
-// test restore's.
+// test restore's. "/ssh/hosts/<name>/setup?run=<id>" is a host's setup.
 var details = []string{
 	"/keys/", "/ssh/hosts/", "/tunnels/", "/aws/sso/", "/aws/sessions/", "/aws/databases/", "/aws/clusters/",
 	"/sync/apps/", "/sync/connections/", "/sync/runs/", "/sync/snapshots/", "/sync/tasks/", "/sync/tests/",
@@ -59,6 +59,9 @@ func known(link string) bool {
 	path, _, _ := strings.Cut(link, "?")
 	if pages[path] {
 		return true
+	}
+	if name, ok := strings.CutSuffix(path, "/setup"); ok && strings.HasPrefix(name, "/ssh/hosts/") {
+		path = name // a host's setup: its name is checked like that of its own page
 	}
 	for _, d := range details {
 		if rest, ok := strings.CutPrefix(path, d); ok && rest != ".." && rest != "." && detailSegment.MatchString(rest) {
@@ -78,7 +81,7 @@ func Page(e Event) string {
 		return e.Link
 	}
 	switch e.Kind {
-	case HostDown, HostUp:
+	case HostDown, HostUp, SetupFailed, SetupDone:
 		return "/ssh/hosts"
 	case ForwardDropped, ForwardBack:
 		// Every forward's event links its own page (an ssh forward's, or

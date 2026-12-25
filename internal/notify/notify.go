@@ -33,11 +33,15 @@ const (
 	SyncBackupLate      Kind = "sync.backup.late"      // no good backup of a job for too long
 	SyncBackupRecovered Kind = "sync.backup.recovered" // a failing or late job has a new backup
 	SyncTestFailed      Kind = "sync.test.failed"      // a test restore found that a backup does not work, or something odd
+
+	SetupFailed Kind = "setup.failed" // a server's setup failed, was interrupted, or ended in an unknown state
+	SetupDone   Kind = "setup.done"
 )
 
 // Kinds lists every kind, in the order settings show them.
 var Kinds = []Kind{PromptWaiting, HostDown, HostUp, ForwardDropped, ForwardBack, AWSSessionExpiring,
-	AWSSessionExpired, KeyInstalled, KeyInstallFailed, SyncBackupFailed, SyncBackupLate, SyncBackupRecovered, SyncTestFailed, Update}
+	AWSSessionExpired, KeyInstalled, KeyInstallFailed, SyncBackupFailed, SyncBackupLate, SyncBackupRecovered, SyncTestFailed,
+	SetupFailed, SetupDone, Update}
 
 // Severity is how much an event matters.
 type Severity string
@@ -64,7 +68,7 @@ var DefaultModes = map[Kind]Mode{
 	PromptWaiting: Alert, HostDown: Alert, HostUp: InApp, ForwardDropped: Alert, ForwardBack: InApp,
 	AWSSessionExpiring: Alert, AWSSessionExpired: Alert, KeyInstalled: InApp, KeyInstallFailed: Alert,
 	Update: Alert, SyncBackupFailed: Alert, SyncBackupLate: Alert, SyncBackupRecovered: InApp,
-	SyncTestFailed: Alert,
+	SyncTestFailed: Alert, SetupFailed: Alert, SetupDone: InApp,
 }
 
 // Event is what a caller posts.
