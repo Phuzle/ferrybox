@@ -105,7 +105,6 @@ import { SyncSnapshotPage } from "@/pages/sync-snapshot"
 import { SyncSnapshotsPage } from "@/pages/sync-snapshots"
 import { SyncTaskPage, SyncTasksPage } from "@/pages/sync-tasks"
 import { ActivityPage } from "@/pages/activity"
-import { AboutPage } from "@/pages/about"
 
 // showToast puts a notification that just arrived on the stream on screen.
 // One toast per notification id: a folded repeat replaces it.
@@ -176,9 +175,9 @@ export function App() {
 
   React.useEffect(() => {
     load().catch(() => {})
-    setSignedOutHandler(() =>
-      setSession((s) => (s ? { ...s, authenticated: false } : s))
-    )
+    // A refused call: ask whether this browser is still signed in, which it is
+    // when only its session changed (a new password).
+    setSignedOutHandler(() => void load().catch(() => {}))
   }, [load])
 
   if (!session) {
@@ -416,7 +415,7 @@ function Dashboard({
           ) : page.path === "/aws/sessions" ? (
             <AWSSessionsPage />
           ) : page.parent === "/settings" ? (
-            <SettingsPage status={status} path={page.path} />
+            <SettingsPage status={status} path={page.path} onLock={onSignOut} />
           ) : page.path === "/aws/databases" ? (
             <AWSDatabasesPage />
           ) : page.path === "/aws/clusters" || page.parent === "/aws/clusters" ? (
@@ -443,8 +442,6 @@ function Dashboard({
             <SyncIntegrityPage />
           ) : page.path === "/activity" ? (
             <ActivityPage />
-          ) : page.path === "/about" ? (
-            <AboutPage status={status} />
           ) : (
             <PlaceholderPage page={page} />
           )}

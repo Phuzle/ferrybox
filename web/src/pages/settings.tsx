@@ -1,4 +1,3 @@
-import * as React from "react"
 import { RotateCcwIcon } from "lucide-react"
 
 import { Failed, PageHeader, Reading, Section } from "@/components/page"
@@ -14,11 +13,11 @@ import {
   type Status,
 } from "@/lib/api"
 import { runAction } from "@/lib/actions"
-import { isActivePath, settingsTabs } from "@/lib/nav"
-import { programLine } from "@/lib/program"
+import { aboutPage, isActivePath, settingsTabs } from "@/lib/nav"
 import { queryCache } from "@/lib/query"
 import { useQuery, type Query } from "@/lib/use-query"
-import { CopyButton } from "@/pages/aws-databases"
+import { AboutSettings } from "@/pages/about"
+import { GeneralSettings } from "@/pages/settings-general"
 import { UpdatesSettings } from "@/pages/settings-updates"
 
 // What each kind is, in the order the daemon lists them.
@@ -99,14 +98,6 @@ const modeText: Record<NotifyMode, string> = {
   alert: "Alert",
 }
 
-const terminalText: Record<string, string> = {
-  terminal: "Terminal",
-  iterm2: "iTerm2",
-  ghostty: "Ghostty",
-  warp: "Warp",
-  print: "Print the command",
-}
-
 // The query cache's key for the notification settings (a GET of it).
 const prefsKey = "/v1/notifications/prefs"
 
@@ -125,7 +116,7 @@ const segment =
   "px-2.5 text-muted-foreground data-[state=on]:bg-secondary data-[state=on]:text-foreground"
 
 function NotificationsCard() {
-  const q = useQuery<{ prefs: NotifyPref[] }>(prefsKey)
+  const q = useQuery<{ prefs: NotifyPref[] }>(prefsKey, { pollMs: 60_000 })
   const prefs = q.data?.prefs
   const error = q.error?.message
   const custom = prefs ? customPrefs(prefs) : []
@@ -239,46 +230,11 @@ function NotificationsCard() {
   )
 }
 
-// CLIRow is a setting changed from the command line in v0.1.
-function CLIRow({ title, description, command }: { title: React.ReactNode; description: React.ReactNode; command: string }) {
-  return (
-    <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b py-3">
-      <div className="min-w-0 flex-1 basis-64">
-        <div className="font-medium">{title}</div>
-        <div className="text-muted-foreground">{description}</div>
-      </div>
-      <span className="flex min-w-0 items-center gap-1">
-        <code className="font-mono text-xs wrap-anywhere">{command}</code>
-        <CopyButton text={command} label={`Copy ${command}`} what="the command" />
-      </span>
-    </div>
-  )
-}
-
-// GeneralSettings: the terminal app, keep-alive and the dashboard
-// password, set from the command line in this release.
-function GeneralSettings({ status }: { status: Query<Status> }) {
-  const st = status.data
-  return (
-    <Section title="Set from the command line" plain>
-      <div>
-        <CLIRow
-          title={`Terminal app${st ? `: ${terminalText[st.terminal] ?? st.terminal}` : ""}`}
-          description={'Where sessions open. Set "terminal" in the workspace\'s config.json, then restart the daemon.'}
-          command={programLine("ssh -open <host>")}
-        />
-        <CLIRow title="Keep-alive" description="Keeps idle sessions open on ferrybox's hosts." command={programLine("hosts keepalive on")} />
-        <CLIRow title="Dashboard password" description="Changes it and signs every browser out, this one too." command={programLine("password")} />
-      </div>
-    </Section>
-  )
-}
-
 const tabs: NavTab[] = settingsTabs.map((t) => ({ label: t.title, href: t.path, icon: t.icon }))
 
 // SettingsPage is Settings with its tab group: each tab is its own page
 // (/settings/general, /settings/notifications...; lib/nav settingsTabs).
-export function SettingsPage({ status, path }: { status: Query<Status>; path: string }) {
+export function SettingsPage({ status, path, onLock }: { status: Query<Status>; path: string; onLock: () => void }) {
   const tab = settingsTabs.find((t) => isActivePath(t.path, path))?.path
   return (
     <>
@@ -288,8 +244,10 @@ export function SettingsPage({ status, path }: { status: Query<Status>; path: st
         <NotificationsCard />
       ) : tab === "/settings/updates" ? (
         <UpdatesSettings status={status} />
+      ) : tab === aboutPage.path ? (
+        <AboutSettings status={status} />
       ) : (
-        <GeneralSettings status={status} />
+        <GeneralSettings onLock={onLock} />
       )}
     </>
   )

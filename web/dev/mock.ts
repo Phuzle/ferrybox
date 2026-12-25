@@ -85,6 +85,7 @@ import { pullCLI, type PullChange } from "./pulls"
 import { answeredRotation, cancelRotation, rotating, rotationActivity, rotationRoutes } from "./rotation"
 import { cancelSetup, setupActivity, setupRoutes } from "./setup"
 import { answerDraft } from "./drafts"
+import { settingsRoutes, type MockSettings } from "./settings"
 import { appOut, syncAct, syncActivity, syncRoutes } from "./sync"
 import type { KubeconfigConfirm, KubeconfigResult, KubeContext, KubeContexts } from "../src/lib/aws-clusters"
 
@@ -120,6 +121,8 @@ type State = Fixture & {
   kubeWaits: Map<string, number>
   // Drop folders saved, by host (T-89).
   dropFolders?: Record<string, string>
+  // Settings > General (dev/settings.ts).
+  settings?: MockSettings
   // Profiles whose static keys were moved into the Keychain (T-44).
   movedKeys: Set<string>
 }
@@ -2317,6 +2320,9 @@ const routes: Route[] = [
     },
   },
 ]
+
+// Settings > General (dev/settings.ts).
+for (const r of settingsRoutes) routes.push(r)
 
 // Key rotations (dev/rotation.ts).
 for (const r of rotationRoutes)

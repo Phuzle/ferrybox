@@ -27,6 +27,8 @@ Until v1.0, fixes go to the `main` branch and the latest release only (v0.3.0 at
   and checks the Host and Origin of every request. Behind a local HTTPS proxy (`ferrybox setup --https`) the same checks
   apply and the cookie is also Secure; forwarded headers count only for the `.localhost` names in `config.json`, never at
   `127.0.0.1` or `localhost`.
+- **The dashboard password** can be changed in Settings with the current one, with sign-in's limit on wrong tries. That
+  ends every other session. The first password is only ever set in the terminal.
 - **Backups** are verified by hash on arrival, committed atomically and acknowledged with signed receipts; restores
   never overwrite files or follow symlinks.
 - **`~/.ssh/config`**, **`~/.aws/config`**, **`~/.aws/credentials`** and the kubeconfig are only changed when you ask,

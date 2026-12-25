@@ -313,6 +313,27 @@ export function setSignedOutHandler(f: () => void) {
   onSignedOut = f
 }
 
+// changePassword changes the dashboard password. The daemon ends every session
+// and gives this browser a new one with the answer. Whatever asked in between
+// got a 401 for the old one: that is looked at after the answer.
+let changing: Promise<unknown> = Promise.resolve()
+export function changePassword(current: string, next: string): Promise<{ signed_out: number }> {
+  const answer = request<{ signed_out: number }>("POST", "/v1/auth/password", { current, new: next })
+  changing = answer.catch(() => {})
+  return answer
+}
+
+// Several calls refused at once are said once.
+let telling: Promise<void> | undefined
+const signedOut = (path: string) => {
+  // These say themselves whether the browser is signed in.
+  if (["/v1/auth/session", "/v1/auth/login", "/v1/auth/logout"].includes(path)) return
+  telling ??= changing.then(() => {
+    telling = undefined
+    onSignedOut()
+  })
+}
+
 export async function request<T>(
   method: string,
   path: string,
@@ -336,9 +357,7 @@ export async function request<T>(
   } catch {
     throw new ApiError(0, "The ferrybox daemon is not answering.")
   }
-  if (res.status === 401 && !path.startsWith("/v1/auth/")) {
-    onSignedOut()
-  }
+  if (res.status === 401) signedOut(path)
   if (!res.ok) {
     let message = `${res.status} ${res.statusText}`
     let data: { error?: string } | undefined
@@ -364,7 +383,7 @@ export async function head(path: string): Promise<void> {
   } catch {
     throw new ApiError(0, "The ferrybox daemon is not answering.")
   }
-  if (res.status === 401) onSignedOut()
+  if (res.status === 401) signedOut(path)
   if (!res.ok) throw new ApiError(res.status, `${res.status} ${res.statusText}`)
 }
 

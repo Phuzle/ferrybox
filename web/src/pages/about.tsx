@@ -1,4 +1,4 @@
-// About (/about): which daemon this is and where it keeps things (from
+// Settings > About (/settings/about): which daemon this is and where it keeps things (from
 // /v1/status), the CLI's common commands, the keyboard shortcuts, and
 // where to read more or report a problem.
 
@@ -6,7 +6,7 @@ import * as React from "react"
 import { ExternalLinkIcon } from "lucide-react"
 
 import { isMac } from "@/components/header-actions"
-import { Details, Facts, Field, PageHeader, Reading, Section } from "@/components/page"
+import { Details, Facts, Field, Reading, Section } from "@/components/page"
 import { Kbd, KbdGroup } from "@/components/ui/kbd"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import type { Status } from "@/lib/api"
@@ -71,11 +71,10 @@ function Mono({ children }: { children: React.ReactNode }) {
   return <span className="font-mono text-xs break-all">{children}</span>
 }
 
-export function AboutPage({ status }: { status: Query<Status> }) {
+export function AboutSettings({ status }: { status: Query<Status> }) {
   const st = status.data
   return (
     <>
-      <PageHeader title="About" />
       {!st ? (
         <Reading what="the version" />
       ) : (

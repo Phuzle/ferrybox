@@ -245,6 +245,16 @@ export const settingsPage: Page = {
   icon: SlidersHorizontalIcon,
 }
 
+// aboutPage is which ferrybox this is, the CLI's common commands, the
+// shortcuts, and where to get help: the last tab of Settings.
+export const aboutPage: Page = {
+  title: "About",
+  path: "/settings/about",
+  icon: LifeBuoyIcon,
+  parent: settingsPage.path,
+  keywords: ["help", "version", "shortcuts", "keyboard", "docs", "report a problem", "bug", "issue"],
+}
+
 // settingsTabs are Settings' own pages, in the order its tab group shows
 // them.
 export const settingsTabs: Page[] = [
@@ -253,7 +263,7 @@ export const settingsTabs: Page[] = [
     path: "/settings/general",
     icon: Settings2Icon,
     parent: settingsPage.path,
-    keywords: ["terminal", "keep-alive", "password"],
+    keywords: ["terminal", "keep-alive", "password", "theme", "appearance", "dark", "light", "tips", "sign out", "workspace", "address"],
   },
   {
     title: "Notifications",
@@ -269,17 +279,8 @@ export const settingsTabs: Page[] = [
     parent: settingsPage.path,
     keywords: ["upgrade", "version", "release"],
   },
-
+  aboutPage,
 ]
-
-// aboutPage is which ferrybox this is, the CLI's common commands, the
-// shortcuts, and where to get help; in the sidebar's bottom group.
-export const aboutPage: Page = {
-  title: "About",
-  path: "/about",
-  icon: LifeBuoyIcon,
-  keywords: ["help", "version", "shortcuts", "keyboard", "docs", "report a problem", "bug", "issue"],
-}
 
 // activityPage is what the daemon runs in the background; the header's
 // Activity button opens it ("Open all"), not the sidebar.
@@ -308,7 +309,6 @@ export const allPages: Page[] = [
   ...sections.flatMap((s) => s.pages),
   settingsPage,
   activityPage,
-  aboutPage,
   awsHistoryPage,
   contextsPage,
   newBackupPage,
@@ -327,6 +327,7 @@ export function pageFor(path: string): Page | undefined {
 // (no history entry), so Back skips them.
 export const redirects: Record<string, string> = {
   [settingsPage.path]: settingsTabs[0].path,
+  "/about": aboutPage.path, // its address before it was a tab
 }
 
 // redirectFor is where path goes instead, or undefined. A trailing slash

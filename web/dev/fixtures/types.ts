@@ -115,6 +115,8 @@ export type Fixture = {
   setups?: MockSetups
   // Backups (T-82). Absent: no apps.
   sync?: MockSync
+  // config.json does not load as it is now (GET /v1/settings problem).
+  configProblem?: string
   // Confirm tokens are refused once ("unknown, used or expired: ask
   // again"), as when the target changed after the dialog opened.
   staleConfirm?: boolean
@@ -194,8 +196,8 @@ export function status(now: number): Status {
     socket: "/Users/you/ferrybox/ferrybox.sock",
     http_addr: "127.0.0.1:7319",
     schema: { core: 3, keys: 2, sshm: 4, notify: 2, sync: 5 },
-    terminal: "Terminal",
-    hold_for: "12h0m0s",
+    terminal: "terminal",
+    hold_for: "12h",
     // Up to date, checked two hours ago (the update fixture has a newer
     // release; dev, a development build, has no update check).
     update: {

@@ -6,7 +6,8 @@ import { describe, expect, test } from "bun:test"
 
 import { crumbsFor } from "@/components/page-breadcrumbs"
 import type { NotifyPref, UpdateInfo } from "@/lib/api"
-import { isActivePath, navPath, pageTitle, redirectFor, routeFor, settingsPage, settingsTabs } from "@/lib/nav"
+import { rankCommands, type CommandItem } from "@/lib/commands"
+import { allPages, isActivePath, navPath, pageKeywords, pageTitle, redirectFor, routeFor, settingsPage, settingsTabs } from "@/lib/nav"
 import { customPrefs, defaultModes } from "@/pages/settings"
 import { checkMessage } from "@/pages/settings-updates"
 
@@ -25,15 +26,27 @@ describe("settings tabs", () => {
       "/settings/general",
       "/settings/notifications",
       "/settings/updates",
+      "/settings/about",
     ])
     expect(routeFor("/settings/help")).toBeUndefined()
-    expect(routeFor("/about")?.page.title).toBe("About")
     for (const t of settingsTabs) {
       const r = routeFor(t.path)
       expect(r?.page.path).toBe(t.path)
       expect(r?.page.parent).toBe(settingsPage.path)
     }
     expect(routeFor("/settings/nope")).toBeUndefined()
+  })
+
+  test("About moved into Settings: its old address goes there, and it is found by its words", () => {
+    expect(redirectFor("/about")).toBe("/settings/about")
+    expect(redirectFor("/about/")).toBe("/settings/about")
+    expect(pageTitle(routeFor("/settings/about"))).toBe("About · Settings")
+    expect(allPages.filter((p) => p.title === "About")).toHaveLength(1)
+    const pages = allPages.map((p): CommandItem => ({ id: p.path, group: "Pages", label: p.parent ? `Settings: ${p.title}` : p.title, keywords: pageKeywords(p) }))
+    for (const words of ["about", "help", "shortcuts", "report a problem"]) {
+      expect(rankCommands(pages, words)[0].items[0].id).toBe("/settings/about")
+    }
+    expect(rankCommands(pages, "refresh")).toEqual([])
   })
 
   test("isActivePath: the same page or one under it", () => {
@@ -65,8 +78,6 @@ describe("settings tabs", () => {
     ])
     expect(pageTitle(routeFor("/settings/notifications"))).toBe("Notifications · Settings")
     expect(pageTitle(routeFor("/ssh/hosts"))).toBe("Hosts")
-    expect(crumbsFor(routeFor("/about"))).toEqual([{ label: "About" }])
-    expect(navPath(routeFor("/about"))).toBe("/about")
     expect(pageTitle(routeFor("/ssh/hosts/web"))).toBe("web · Hosts")
     expect(pageTitle(routeFor("/"))).toBe("")
   })

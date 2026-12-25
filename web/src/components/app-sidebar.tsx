@@ -18,7 +18,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type { Status } from "@/lib/api"
 import { namespaceSuffix } from "@/lib/namespace"
-import { aboutPage, settingsPage } from "@/lib/nav"
+import { settingsPage } from "@/lib/nav"
 import { Link } from "@/lib/router"
 import type { Poll } from "@/lib/use-poll"
 
@@ -76,7 +76,7 @@ export function AppSidebar({
         <NavMain current={current} badges={badges} />
       </SidebarContent>
       {/* Outside of what scrolls: always there, however low the window. */}
-      <NavSecondary pages={[settingsPage, aboutPage]} current={current} className="shrink-0" />
+      <NavSecondary pages={[settingsPage]} current={current} className="shrink-0" />
       <SidebarFooter>
         <DaemonStatus status={status} onSignOut={onSignOut} />
       </SidebarFooter>

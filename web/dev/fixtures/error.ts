@@ -8,6 +8,7 @@ const fixture: FixtureFn = (now) => {
   const f = base(now)
   f.hosts.config_error = "/Users/you/.ssh/config:31: Bad configuration option: IdentitiesOnlyy"
   f.hosts.link = { linked: false, at_top: false, problem: "the Include line is inside a Host block at /Users/you/.ssh/config:18" }
+  f.configProblem = `config /Users/you/ferrybox/config.json: json: unknown field "colour"`
   f.errors = {
     "GET /v1/keys": { status: 500, error: "keys: database is locked" },
     "GET /v1/aws/status": { status: 503, error: "aws config: not read yet" },
