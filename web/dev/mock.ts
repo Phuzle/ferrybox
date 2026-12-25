@@ -83,6 +83,7 @@ import { noSync } from "./fixtures/sync-data"
 import { cli, iso, type Fixture, type MockHistory, type MockKube } from "./fixtures/types"
 import { pullCLI, type PullChange } from "./pulls"
 import { answeredRotation, cancelRotation, rotating, rotationActivity, rotationRoutes } from "./rotation"
+import { cancelSetup, setupActivity, setupRoutes } from "./setup"
 import { answerDraft } from "./drafts"
 import { appOut, syncAct, syncActivity, syncRoutes } from "./sync"
 import type { KubeconfigConfirm, KubeconfigResult, KubeContext, KubeContexts } from "../src/lib/aws-clusters"
@@ -355,7 +356,7 @@ function activityItems(s: State): ActivityItem[] {
       actions: state === "up" || state === "running" || f.state === "waiting-for-you" ? ["stop"] : ["retry", "stop"],
     })
   }
-  out.push(...(s.activity ?? []), ...syncActivity(syncOf(s)), ...rotationActivity(s))
+  out.push(...(s.activity ?? []), ...syncActivity(syncOf(s)), ...rotationActivity(s), ...setupActivity(s))
   return out
 }
 
@@ -436,6 +437,8 @@ function activityAct(s: State, id: string, action: ActivityAction): Response {
     }
   } else if (it.kind === "key-rotation") {
     cancelRotation(s, it.ref)
+  } else if (it.kind === "server-setup") {
+    cancelSetup(s, it.ref)
   } else if (it.kind.startsWith("sync-")) {
     syncAct(syncOf(s), it.id, it.ref, action, (kind) => syncChange(s, kind))
     syncChange(s, "sync.tasks")
@@ -2317,6 +2320,14 @@ const routes: Route[] = [
 
 // Key rotations (dev/rotation.ts).
 for (const r of rotationRoutes)
+  routes.push({
+    method: r.method,
+    pattern: r.pattern,
+    handle: (c) => r.handle({ ...c, confirm: (target, ask) => confirmed(c, target, ask) }),
+  })
+
+// Server setup (dev/setup.ts).
+for (const r of setupRoutes)
   routes.push({
     method: r.method,
     pattern: r.pattern,
