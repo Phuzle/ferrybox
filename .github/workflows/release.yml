@@ -2,7 +2,9 @@ name: Release
 
 # Runs on a pushed v* tag (git tag v0.1.0 && git push origin v0.1.0): builds
 # with GoReleaser (.goreleaser.yaml), publishes the GitHub release with
-# checksums, and updates the formula in Phuzle/homebrew-tap.
+# checksums, and updates the formula in Phuzle/homebrew-tap. Then it starts
+# npm.yml, which publishes the JS client. A failure there leaves the release
+# and the formula as they are.
 #
 # Tagging needs @shivam's yes. Secrets:
 #   TAP_DEPLOY_KEY      private half of a deploy key with write access to Phuzle/homebrew-tap only
@@ -11,8 +13,7 @@ on:
   push:
     tags: ["v*"]
 
-permissions:
-  contents: write
+permissions: {}
 
 concurrency:
   group: release
@@ -22,6 +23,8 @@ jobs:
   release:
     # macOS: the darwin builds need cgo and codesign; Linux builds cross-compile.
     runs-on: macos-latest
+    permissions:
+      contents: write
     steps:
       # Third-party actions are pinned to commit SHAs: this job can write
       # releases and holds the tap token.
@@ -75,3 +78,17 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAP_DEPLOY_KEY: ${{ secrets.TAP_DEPLOY_KEY }}
+
+  # npm.yml is a workflow of its own because npm trusts one workflow file, and
+  # had to be able to publish before the first release that includes it. A
+  # workflow_dispatch is one of the few events GITHUB_TOKEN can start.
+  npm:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Start the npm workflow
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run npm.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f version="${GITHUB_REF_NAME#v}"

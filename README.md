@@ -104,7 +104,7 @@ soon, a menu bar app. Nothing it writes locks you in: plain `ssh <host>` keeps w
 - The last 30 days of each host and tunnel, and how fast your backups grow
 - An **Activity** view (and `ferrybox activity`) of sign-ins, tunnels, login checks and upgrades, with cancel, stop and retry
 - Coming: a macOS menu bar app with **Touch ID** and **Secure Enclave** keys
-- The [`@phuzle/ferrybox`](clients/js) client for apps that push backups (not on npm yet)
+- The [`@phuzle/ferrybox`](clients/js) client for apps that push backups
 
 </td>
 </tr>

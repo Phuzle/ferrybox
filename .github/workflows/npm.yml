@@ -1,0 +1,169 @@
+name: npm
+
+# Publishes the JS client (clients/js) to npm as @phuzle/ferrybox, with npm
+# trusted publishing: npm accepts a publish from this workflow file of this
+# repository, so there is no npm token anywhere (docs/release.md).
+#
+# npm knows this workflow by its file name: renaming the file, or giving the
+# publish job an environment, stops publishing until the trusted publisher on
+# npmjs.com is made again.
+#
+# release.yml starts it for each v* tag. By hand:
+#   gh workflow run npm.yml --ref v0.4.0 -f version=0.4.0
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to publish, such as 0.4.0 or 0.4.0-rc.1. On a v* tag: the tag's."
+        required: true
+        type: string
+
+permissions: {}
+
+# One at a time: each run compares its version with npm's latest.
+concurrency:
+  group: npm
+  cancel-in-progress: false
+
+jobs:
+  # Runs the project's code and its build tools, so it has nothing to steal:
+  # no id-token, no secrets, no token left in .git/config.
+  pack:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Check the version
+        run: |
+          # Semver 2.0.0, without build metadata, which npm drops.
+          num='(0|[1-9][0-9]*)'
+          pre='(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)'
+          if ! [[ "$VERSION" =~ ^$num\.$num\.$num(-$pre(\.$pre)*)?$ ]]; then
+            echo "::error::the version must look like 0.4.0 or 0.4.0-rc.1"
+            exit 1
+          fi
+
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the branch or tag
+        run: |
+          case "$GITHUB_REF" in
+            refs/heads/main) ;;
+            refs/tags/v*)
+              if [ "$GITHUB_REF" != "refs/tags/v$VERSION" ]; then
+                echo "::error::the tag is $GITHUB_REF_NAME, so the version must be ${GITHUB_REF_NAME#v}"
+                exit 1
+              fi
+              git fetch origin main
+              if ! git merge-base --is-ancestor HEAD origin/main; then
+                echo "::error::$GITHUB_REF_NAME is not on main: refusing to publish it"
+                exit 1
+              fi
+              ;;
+            *)
+              echo "::error::run this on main or on a v* tag, not on $GITHUB_REF"
+              exit 1
+              ;;
+          esac
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+
+      # Exact versions: the same commit packs the same tarball, byte for byte,
+      # so a second run can tell that npm has it already.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.24.0
+          package-manager-cache: false
+
+      - run: bun install --frozen-lockfile
+
+      - name: Build, pack and check
+        run: scripts/pack-npm.sh "$VERSION" "$RUNNER_TEMP/npm"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/npm/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  # The only job that can publish. It runs none of the project's code: no
+  # checkout, no install, only npm on the finished tarball.
+  publish:
+    needs: pack
+    # npm takes trusted publishes from GitHub's own runners only.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      # Trusted publishing needs npm 11.5.1+ and Node 22.14+; this Node comes
+      # with npm 11.21.3.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.24.0
+          package-manager-cache: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-package
+
+      - name: Publish
+        shell: bash
+        run: |
+          package=@phuzle/ferrybox
+          tarball=phuzle-ferrybox-$VERSION.tgz
+          packed=$(tar -xzOf "$tarball" package/package.json | jq -r '.name + "@" + .version')
+          if [ "$packed" != "$package@$VERSION" ]; then
+            echo "::error::the tarball is $packed, not $package@$VERSION"
+            exit 1
+          fi
+          integrity=sha512-$(openssl dgst -sha512 -binary "$tarball" | base64 -w 0)
+          echo "$packed $integrity"
+
+          status=$(curl -sS --retry 3 -o registry.json -w '%{http_code}' "https://registry.npmjs.org/${package/\//%2f}")
+          if [ "$status" != 200 ]; then
+            echo "::error::npm answered $status for $package (404: its first version has to be published by hand)"
+            exit 1
+          fi
+
+          # A second run of the same release is fine; other contents are not.
+          published=$(jq -r --arg v "$VERSION" '.versions[$v] // empty | .dist.integrity // "unknown"' registry.json)
+          if [ "$published" = "$integrity" ]; then
+            echo "::notice::$package@$VERSION is on npm already, with these same contents: nothing to do"
+            exit 0
+          elif [ -n "$published" ]; then
+            echo "::error::$package@$VERSION is on npm already with other contents ($published): publish a new version"
+            exit 1
+          fi
+
+          # `latest` is what a plain npm install gets: never a pre-release,
+          # and never a lower version than it has now.
+          latest=$(jq -r '."dist-tags".latest // empty' registry.json)
+          case "$VERSION" in
+            *-*) tag=next ;;
+            *)
+              tag=latest
+              highest=$(printf '%s\n' "$VERSION" "${latest%%-*}" | sort -V | tail -n 1)
+              if [ "$highest" != "$VERSION" ]; then
+                tag=latest-${VERSION%.*}
+              fi
+              ;;
+          esac
+          echo "npm's latest is ${latest:-not set}; publishing $VERSION as $tag"
+
+          if ! npm publish "./$tarball" --tag "$tag" --access public --provenance --ignore-scripts; then
+            # npm says only ENEEDAUTH when the trusted publisher does not match.
+            grep -hs ' oidc ' ~/.npm/_logs/*.log || true
+            echo "::error::npm did not take it. ENEEDAUTH means the trusted publisher on npmjs.com does not match or has expired: docs/release.md"
+            exit 1
+          fi
