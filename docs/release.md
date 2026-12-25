@@ -156,13 +156,14 @@ ferrybox fbx` line. Each script registers both names itself, and the fish one lo
   10 s it resolves the opt path again; another executable file there is a new version. It asks it for
   `version --short` (10 s timeout) and does not restart into a binary that cannot answer (a notification says so).
 - **Restarting.** Only the installed ferrybox (release build, release namespace) running as its own service (launchd
-  puts the label in `$XPC_SERVICE_NAME`; systemd runs the unit in a cgroup of that name) from the opt path
-  (`argv[0]`, so an old service file naming a Cellar path is not restarted into a version brew removed). It waits
-  until no `selfupdate.Busy` source answers: AWS SSO sign-ins, login checks, key jobs that are not waiting on a
-  password, backup uploads (within 30 s of their last request). Held password prompts and a backup scrub are waited
-  for at most 30 minutes. Then it shuts down gracefully and exits with code 75: the launchd agent's KeepAlive
-  (`SuccessfulExit` false) and the systemd unit's `Restart=on-failure` start the new binary. ferrybox serve in a
-  terminal, or a dev build, never restarts itself; it reports "installed, restart to use it".
+  puts the label in `$XPC_SERVICE_NAME`; systemd runs the unit in a cgroup of that name) from the opt path (`argv[0]`,
+  so an old service file naming a Cellar path is not restarted into a version brew removed). It waits until no
+  `selfupdate.Busy` source answers: AWS SSO sign-ins, login checks, key jobs that are not waiting on a password, file
+  drops, pulls, restores, test restores, backup uploads (within 30 s of their last request) and downloads. Held
+  password prompts and a backup scrub are waited for at most 30 minutes. Then it shuts down gracefully and exits with
+  code 75: the launchd agent's KeepAlive (`SuccessfulExit` false) and the systemd unit's `Restart=on-failure` start the
+  new binary. ferrybox serve in a terminal, or a dev build, never restarts itself; it reports "installed, restart to
+  use it".
 - **After.** Saved forwards and SSM tunnels keep their on/off state in the database and come back on start. The
   notifier app's copy of the binary is rewritten by the new daemon (its stamp covers the binary). `last-version` in
   the workspace makes the new daemon post "ferrybox updated to vX".

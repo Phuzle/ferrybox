@@ -112,6 +112,7 @@ go test -race ./...
 bun install --frozen-lockfile
 bun run --cwd web typecheck
 bun run --cwd web lint
+bun run --cwd web test
 bun run --cwd web build
 ```
 
