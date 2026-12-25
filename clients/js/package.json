@@ -1,9 +1,19 @@
 {
   "name": "@phuzle/ferrybox",
   "version": "0.1.0",
-  "private": true,
   "description": "Client and CLI for ferrybox Sync: back up files, folders, command output and databases to a ferrybox daemon.",
   "license": "AGPL-3.0-only",
+  "homepage": "https://github.com/Phuzle/ferrybox/tree/main/clients/js#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Phuzle/ferrybox.git",
+    "directory": "clients/js"
+  },
+  "bugs": "https://github.com/Phuzle/ferrybox/issues",
+  "keywords": ["backup", "sqlite", "postgres", "mysql", "mongodb", "redis", "self-hosted"],
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "engines": {
     "node": ">=20"
@@ -24,7 +34,8 @@
   },
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "scripts": {
     "build": "rm -rf dist && bun build src/index.ts --target=node --format=esm --outfile=dist/index.mjs && bun build src/index.ts --target=node --format=cjs --outfile=dist/index.cjs && bun build src/cli.ts --target=node --format=esm --outfile=dist/cli.mjs && tsc -p tsconfig.json --emitDeclarationOnly --outDir dist/types && bun run build:pull",

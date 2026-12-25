@@ -1,8 +1,8 @@
 # @phuzle/ferrybox
 
 The client and CLI for ferrybox Sync. It backs up files, folders, streams and live databases to a ferrybox
-daemon, and restores, lists and verifies snapshots. It follows [the protocol](../../docs/protocol.md) and passes every
-file in [`testdata/vectors`](../../testdata/vectors).
+daemon, and restores, lists and verifies snapshots. It follows [the protocol](https://github.com/Phuzle/ferrybox/blob/main/docs/protocol.md) and passes every
+file in [`testdata/vectors`](https://github.com/Phuzle/ferrybox/blob/main/testdata/vectors).
 
 - Zero runtime dependencies. Node 20+ or bun. ESM and CommonJS, with types.
 - Every blob goes to a local **outbox** before it is sent, so a backup made while the daemon is away is never lost:
@@ -10,7 +10,11 @@ file in [`testdata/vectors`](../../testdata/vectors).
 - A snapshot leaves the outbox only after the daemon's signed **receipt** verifies against a key you trust.
 - Unchanged files are not read again (a local file index), unless the daemon no longer has their blobs.
 
-The package is private for now: nothing is published to npm yet.
+```
+npm install @phuzle/ferrybox
+```
+
+It needs a running [ferrybox](https://github.com/Phuzle/ferrybox) to send backups to. Expect breaking changes until v1.0.
 
 ## Library
 
@@ -49,7 +53,7 @@ command-line tool.
 
 PostgreSQL, MySQL, MariaDB, MongoDB and Redis are dumped with their own tools, here or inside a container, and any
 command's output can be a source. A command that fails, is killed or ends too early fails the backup: a short dump is
-never committed. [Backing up databases](../../docs/databases.md) has the settings, how passwords are found, and how to
+never committed. [Backing up databases](https://github.com/Phuzle/ferrybox/blob/main/docs/databases.md) has the settings, how passwords are found, and how to
 load each dump back. `backup({ signal })` takes an `AbortSignal` that stops a run and the commands it started.
 
 The low-level pieces are exported too: `chunkStream`, `canonical`, `parseManifest`, `verifyReceipt`, `HttpClient`,
