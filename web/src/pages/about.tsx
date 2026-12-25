@@ -5,13 +5,13 @@
 import * as React from "react"
 import { ExternalLinkIcon } from "lucide-react"
 
-import { isMac } from "@/components/header-actions"
 import { Details, Facts, Field, Reading, Section } from "@/components/page"
 import { Kbd, KbdGroup } from "@/components/ui/kbd"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import type { Status } from "@/lib/api"
 import { formatUptime, versionLabel } from "@/lib/format"
 import { releaseNamespace } from "@/lib/namespace"
+import { isMac } from "@/lib/platform"
 import { programLine } from "@/lib/program"
 import type { Query } from "@/lib/use-query"
 

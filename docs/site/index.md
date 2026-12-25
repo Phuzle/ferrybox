@@ -22,6 +22,7 @@ Nothing goes to a cloud of ours. The backups are on your disk, and the private k
 | Server setup | Turn a new server into a safe one | [Server setup](ssh/server-setup.md) |
 | Tunnels | Reach a port on a server as if it were on this computer | [Tunnels](ssh/tunnels.md) |
 | Sync | Back up your apps to this computer, and get them back | [Sync](sync/overview.md) |
+| Docker | See what your containers use, read their logs, start and stop them | [Docker in the dashboard](docker-dashboard.md) |
 | AWS | Sign in, reach databases and clusters | [AWS sign-in](aws/sign-in.md) |
 
 ## Two ways to use it

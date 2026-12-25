@@ -92,6 +92,10 @@ import { openUpdates } from "@/pages/settings-updates"
 import { AWSDatabasesPage } from "@/pages/aws-databases"
 import { AWSDatabasePage } from "@/pages/aws-database"
 import { ClustersPage } from "@/pages/aws-clusters"
+import { ColimaPage } from "@/pages/docker/colima"
+import { ContainerPage } from "@/pages/docker/container"
+import { ContainersPage } from "@/pages/docker/containers"
+import { DockerOverviewPage } from "@/pages/docker/overview"
 import { AWSClusterPage } from "@/pages/aws-cluster"
 import { AWSSSOPage } from "@/pages/aws-sso"
 import { AWSHistoryPage } from "@/pages/aws-history"
@@ -374,6 +378,8 @@ function Dashboard({
             <AWSDatabasePage key={route.params.id} id={route.params.id} />
           ) : route?.detail?.pattern === "/aws/clusters/:name" ? (
             <AWSClusterPage key={route.params.name} name={route.params.name} />
+          ) : route?.detail?.pattern === "/docker/containers/:name" ? (
+            <ContainerPage key={route.params.name} name={route.params.name} />
           ) : route?.detail?.pattern === "/ssh/hosts/:name" ? (
             <HostPage key={route.params.name} name={route.params.name} />
           ) : route?.detail?.pattern === "/ssh/hosts/:name/setup" ? (
@@ -439,6 +445,12 @@ function Dashboard({
             <AWSDatabasesPage />
           ) : page.path === "/aws/clusters" || page.parent === "/aws/clusters" ? (
             <ClustersPage path={page.path} />
+          ) : page.path === "/docker/overview" ? (
+            <DockerOverviewPage />
+          ) : page.path === "/docker/containers" ? (
+            <ContainersPage />
+          ) : page.path === "/docker/colima" ? (
+            <ColimaPage />
           ) : page.path === "/sync/apps" ? (
             <SyncAppsPage />
           ) : page.path === "/sync/connections" ? (
