@@ -1,0 +1,13 @@
+{
+  "title": "Backups (Sync)",
+  "pages": [
+    "overview",
+    "connections",
+    "runs",
+    "restore",
+    "checks",
+    "storage",
+    "databases",
+    "client"
+  ]
+}

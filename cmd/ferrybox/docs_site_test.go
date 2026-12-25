@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -185,8 +186,9 @@ func sitePagesOnDisk(t *testing.T) map[string]sitePage {
 		}
 		slug, isPage := strings.CutSuffix(filepath.ToSlash(rel), ".md")
 		if !isPage {
-			if !slices.Contains([]string{".svg", ".png", ".jpg", ".webp"}, path.Ext(slug)) {
-				t.Errorf("docs/site has only pages and images: %s", rel)
+			isIndex := path.Base(slug) == "meta.json" || slug == "app.json" || slug == "redirects.json"
+			if !isIndex && !slices.Contains([]string{".svg", ".png", ".jpg", ".webp"}, path.Ext(slug)) {
+				t.Errorf("docs/site has only pages, images, meta.json, app.json and redirects.json: %s", rel)
 			}
 			return nil
 		}
@@ -225,6 +227,63 @@ func TestSitePages(t *testing.T) {
 		if _, ok := sitePages[slug]; !ok {
 			t.Errorf("%s.md is not in sitePages: add it there", slug)
 		}
+	}
+}
+
+// The public docs order their side panel by meta.json, and leave out what it
+// does not name.
+func TestSiteIndex(t *testing.T) {
+	pages := sitePagesOnDisk(t)
+	named := map[string]bool{}
+	var read func(dir string)
+	read = func(dir string) {
+		var meta struct {
+			Title string   `json:"title"`
+			Root  bool     `json:"root"`
+			Pages []string `json:"pages"`
+		}
+		siteJSON(t, path.Join(dir, "meta.json"), &meta)
+		if meta.Title == "" || meta.Root != (dir == "") {
+			t.Errorf("%s: a title is missing, or root is wrong: only the top one has it", path.Join(dir, "meta.json"))
+		}
+		for _, name := range meta.Pages {
+			at := path.Join(dir, name)
+			if _, ok := pages[at]; ok {
+				named[at] = true
+			} else if st, err := os.Stat(filepath.Join(siteDir, filepath.FromSlash(at))); err == nil && st.IsDir() {
+				read(at)
+			} else {
+				t.Errorf("%s names %s, which is not there", path.Join(dir, "meta.json"), name)
+			}
+		}
+	}
+	read("")
+	for slug := range pages {
+		if !named[slug] {
+			t.Errorf("%s.md is in no meta.json: the public docs would not list it", slug)
+		}
+	}
+	var app map[string]string
+	siteJSON(t, "app.json", &app)
+	for _, k := range []string{"name", "tagline", "status", "github", "license"} {
+		if app[k] == "" {
+			t.Errorf("app.json has no %s", k)
+		}
+		delete(app, k)
+	}
+	if len(app) > 0 { // the version comes from the release's tag
+		t.Errorf("app.json has more than the public docs take: %v", app)
+	}
+}
+
+func siteJSON(t *testing.T, name string, v any) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(siteDir, filepath.FromSlash(name)))
+	if err == nil {
+		err = json.Unmarshal(data, v)
+	}
+	if err != nil {
+		t.Fatalf("docs/site/%s: %v", name, err)
 	}
 }
 
