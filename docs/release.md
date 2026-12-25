@@ -25,15 +25,18 @@ completions into `completions/` with `go run ./cmd/ferrybox completion bash|zsh|
   tag that is not on `main` and stops early if the `TAP_DEPLOY_KEY` secret is missing. Then `go test ./...`, the
   dashboard build and `goreleaser release --clean`: GitHub release with the archives and checksums, then the formula
   pushed to `Phuzle/homebrew-tap` (`Formula/ferrybox.rb`). A pre-release tag (`v0.1.0-rc.1`) makes a
-  pre-release and leaves the tap alone. When that job has succeeded, another starts `npm.yml` for the same tag (see
-  [The npm package](#the-npm-package)); if that fails, the release and the formula stay as they are.
+  pre-release and leaves the tap alone. When that job has succeeded, two more start: one runs `npm.yml` for the same tag (see
+  [The npm package](#the-npm-package)), the other makes the [container image](#the-container-image). If one of them
+  fails, the release and the formula stay as they are: fix the cause and re-run the failed job.
 - `.github/workflows/release-snapshot.yml`: the dry run, on every push to `main`, on pull requests that touch the
   release files, and by hand. `goreleaser release --snapshot --clean` publishes nothing; the job then checks the
   checksums, the architectures, the ad hoc signatures, that the darwin builds link the Security framework (cgo), runs
   the arm64 build's `version` and checks it reports namespace `ferrybox`, and checks the formula has the `fbx` link. It
   also checks that every archive has the three completion scripts, that the formula installs them for `ferrybox` and
   `fbx` and has no `service do` block, that the bash and zsh scripts parse, and that none names `ferrybox-dev`. dist/
-  is kept as the `ferrybox-snapshot` artifact for 7 days.
+  is kept as the `ferrybox-snapshot` artifact for 7 days. Two Ubuntu jobs follow the same steps as the release without
+  publishing: one builds the container image from those binaries and runs it, on amd64 and on arm64; the other packs the
+  npm package and checks the tarball.
 
 ### Before the first tag (needs @shivam; done for v0.1.0)
 
@@ -87,6 +90,41 @@ The package has to exist first: its first version (0.1.0) is published by hand. 
 - It cannot be edited. To change it, or if it expired, delete it and add it again.
 - After the first run that worked: **Settings** → **Publishing access** → **Require two-factor authentication and
   disallow tokens**, and revoke the token used for 0.1.0. Trusted publishing keeps working.
+
+## The container image
+
+`release.yml` builds `ghcr.io/phuzle/ferrybox` for linux/amd64 and linux/arm64 after the GitHub release, on Ubuntu (the
+macOS runner has no Docker). It downloads the release's own Linux archives, checks them against `checksums.txt`
+(`scripts/build-image.sh`), builds `docker/Dockerfile`, tests the amd64 image (`scripts/test-image.sh`) and pushes with
+the job's `GITHUB_TOKEN`, the only job with `packages: write`.
+
+- **Tags:** `0.4.0` for v0.4.0, plus `0.4` and `latest` when no higher release has them, so a fix for an old version
+  does not move them back. A pre-release gets only its own tag (`0.5.0-rc.1`).
+- **Base:** Alpine, pinned by digest, with `openssh-client`, `tini`, `tzdata` and `ca-certificates`. To update it, put
+  the new tag and digest (`docker buildx imagetools inspect alpine:3.25`) in the Dockerfile. BuildKit's image is pinned
+  the same way, in both workflows.
+- **At run time:** user 10001, one volume (`/data`, its home folder, so the workspace and `~/.ssh` are both in it), and
+  `ferrybox status` as the health check. Nothing about the daemon changes: the dashboard stays on loopback, so the
+  README runs it with `--network host`. It never upgrades itself, because it is not a Homebrew install.
+
+To try it here (Docker, and GoReleaser's archives or the `ferrybox-snapshot` artifact in `dist/`):
+
+```bash
+scripts/build-image.sh 0.3.1-snapshot dist --load -t ferrybox:test
+scripts/test-image.sh ferrybox:test 0.3.1-snapshot
+```
+
+### After the first push (needs @shivam)
+
+GitHub makes a new container package private, also in a public repository. Until it is public, `docker pull` asks
+everyone to sign in. Once, after the first release with an image:
+
+1. Open <https://github.com/orgs/Phuzle/packages/container/package/ferrybox> → **Package settings**.
+2. Under **Danger Zone**: **Change visibility** → **Public**, and type the name to confirm. A public package cannot be
+   made private again.
+3. If Public cannot be chosen: the organization's **Settings** → **Packages** → **Package Creation** has to allow
+   public packages first.
+4. Check it signed out: `docker logout ghcr.io && docker pull ghcr.io/phuzle/ferrybox:latest`.
 
 ## Developer ID signing and notarization (plan)
 

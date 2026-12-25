@@ -3,8 +3,9 @@ name: Release
 # Runs on a pushed v* tag (git tag v0.1.0 && git push origin v0.1.0): builds
 # with GoReleaser (.goreleaser.yaml), publishes the GitHub release with
 # checksums, and updates the formula in Phuzle/homebrew-tap. Then it starts
-# npm.yml, which publishes the JS client. A failure there leaves the release
-# and the formula as they are.
+# npm.yml, which publishes the JS client, and builds the container image
+# ghcr.io/phuzle/ferrybox from the release's Linux binaries. A failure there
+# leaves the release and the formula as they are: re-run the failed job.
 #
 # Tagging needs @shivam's yes. Secrets:
 #   TAP_DEPLOY_KEY      private half of a deploy key with write access to Phuzle/homebrew-tap only
@@ -92,3 +93,77 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh workflow run npm.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f version="${GITHUB_REF_NAME#v}"
+
+  # The macOS runner has no Docker, so the image is made here, from the
+  # binaries just released (docker/Dockerfile).
+  image:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/phuzle/ferrybox
+      BUILDX_BUILDER: ferrybox
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Download the release's Linux binaries
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir archives \
+            --pattern 'ferrybox_*_linux_*.tar.gz' --pattern checksums.txt
+
+      # Its own BuildKit: the runner's builds for one architecture only.
+      # BuildKit brings the emulator that the other one's `apk add` needs.
+      - name: Start BuildKit
+        run: |
+          docker buildx create --name "$BUILDX_BUILDER" --driver docker-container \
+            --driver-opt image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+
+      # The arm64 image is tested on an arm64 runner by release-snapshot.yml.
+      - name: Build and test
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          scripts/build-image.sh "$version" archives --load -t ferrybox:test
+          scripts/test-image.sh ferrybox:test "$version"
+
+      - name: Push
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          # 0.4.0 always; 0.4 and latest only when no higher release has them,
+          # so a fix for an old version, or a second run, never moves them back.
+          tags=("$version")
+          case "$version" in
+            *-*) ;;
+            *)
+              releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+                --jq '.[] | select((.draft or .prerelease) | not) | .tag_name' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$')
+              highest() { sort -V | tail -n 1; }
+              minor=${version%.*}
+              if [ "$(grep -F "v$minor." <<<"$releases" | highest)" = "v$version" ]; then
+                tags+=("$minor")
+              fi
+              if [ "$(highest <<<"$releases")" = "v$version" ]; then
+                tags+=(latest)
+              fi
+              ;;
+          esac
+          echo "tags: ${tags[*]}"
+
+          # GitHub shows the index's annotations, not the images' labels.
+          docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
+          scripts/build-image.sh "$version" archives --platform linux/amd64,linux/arm64 --push \
+            "${tags[@]/#/--tag=$IMAGE:}" \
+            --annotation "index:org.opencontainers.image.source=https://github.com/Phuzle/ferrybox" \
+            --annotation "index:org.opencontainers.image.description=Keys, SSH hosts and backups on your own machine" \
+            --annotation "index:org.opencontainers.image.licenses=AGPL-3.0-only" \
+            --annotation "index:org.opencontainers.image.version=$version" \
+            --annotation "index:org.opencontainers.image.revision=$(git rev-parse HEAD)"
+          docker buildx imagetools inspect "$IMAGE:$version"
