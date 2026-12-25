@@ -1,0 +1,19 @@
+{
+  "id": "docker",
+  "name": "Docker",
+  "version": "1",
+  "summary": "Installs Docker Engine with Compose and Buildx",
+  "os": ["ubuntu", "debian"],
+  "needs": [],
+  "conflicts": [],
+  "ports": [],
+  "inputs": [],
+  "trusts": "Docker's apt repository (download.docker.com)",
+  "notes": [
+    "Docker opens the ports that containers publish past ufw: publish to 127.0.0.1 what nobody outside should reach",
+    "Use it with sudo: a user in the docker group could do everything that root can"
+  ],
+  "base": false,
+  "optional": true,
+  "guarded": false
+}

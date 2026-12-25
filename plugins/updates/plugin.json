@@ -1,0 +1,20 @@
+{
+  "id": "updates",
+  "name": "System updates",
+  "version": "1",
+  "summary": "Installs all updates of the system's packages",
+  "os": ["ubuntu", "debian"],
+  "needs": [],
+  "conflicts": [],
+  "ports": [],
+  "inputs": [],
+  "trusts": "",
+  "notes": [
+    "Can take some minutes on a new server",
+    "Never removes a package and never reboots; it says when a reboot is needed",
+    "Services may restart while their package is updated"
+  ],
+  "base": true,
+  "optional": false,
+  "guarded": false
+}

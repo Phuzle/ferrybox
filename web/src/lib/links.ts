@@ -87,6 +87,8 @@ const kindPages: Record<string, string> = {
   "sync.backup.late": "/sync/apps",
   "sync.backup.recovered": "/sync/apps",
   "sync.test.failed": "/sync/apps",
+  "setup.failed": "/ssh/hosts",
+  "setup.done": "/ssh/hosts",
   "ferrybox.update": "/settings/updates",
   // prompt.waiting: Home lists waiting prompts.
 }
@@ -94,7 +96,7 @@ const kindPages: Record<string, string> = {
 // linkPages are the dashboard's pages, and detailPrefixes the paths its
 // detail pages sit under ("/ssh/hosts/" for /ssh/hosts/:name): the pages
 // and details of notify.Page. A page below an object's own (its Restore)
-// is not one: no alert links there.
+// is not one: no alert links there, but for a host's setup (knownLink).
 export const linkPages = allPages.map((p) => p.path)
 export const detailPrefixes = detailRoutes.filter((d) => /^[^:]*\/:\w+$/.test(d.pattern)).map((d) => d.pattern.replace(/[^/]*$/, ""))
 
@@ -106,8 +108,10 @@ const detailSegment = /^[A-Za-z0-9._~%@+-]+$/
 // with any query. Exactly notify.Page's known.
 function knownLink(link: string): boolean {
   const q = link.indexOf("?")
-  const path = q < 0 ? link : link.slice(0, q)
+  let path = q < 0 ? link : link.slice(0, q)
   if (linkPages.includes(path)) return true
+  // A host's setup: its name is checked like that of its own page.
+  if (path.startsWith("/ssh/hosts/") && path.slice("/ssh/hosts/".length).endsWith("/setup")) path = path.slice(0, -"/setup".length)
   return detailPrefixes.some((d) => {
     if (!path.startsWith(d)) return false
     const rest = path.slice(d.length)

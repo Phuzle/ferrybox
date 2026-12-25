@@ -1,0 +1,20 @@
+{
+  "id": "firewall",
+  "name": "Firewall",
+  "version": "1",
+  "summary": "Turns on ufw: only SSH and the ports you allow can be reached from outside",
+  "os": ["ubuntu", "debian"],
+  "needs": [],
+  "conflicts": [],
+  "ports": [],
+  "inputs": [],
+  "trusts": "",
+  "notes": [
+    "Every port that SSH listens on stays open, and rules you already have stay as they are",
+    "Other services that listen now can no longer be reached from outside until you allow their port",
+    "If a new login does not work within 90 seconds, the server undoes this by itself"
+  ],
+  "base": true,
+  "optional": false,
+  "guarded": true
+}

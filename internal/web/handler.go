@@ -131,7 +131,8 @@ func Handler(apiHandler http.Handler, a *Auth, app fs.FS) http.Handler {
 				ok, err := signedIn(a, r.WithContext(ctx))
 				return err == nil && ok
 			}))
-			apiHandler.ServeHTTP(w, r)
+			// And some routes ask for the password again (PasswordAgain).
+			apiHandler.ServeHTTP(w, r.WithContext(withAuth(r.Context(), a)))
 		default:
 			static.ServeHTTP(w, r)
 		}

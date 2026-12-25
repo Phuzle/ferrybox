@@ -4,9 +4,10 @@
 // this file has the types, the API calls and the pure helpers (grouping,
 // labels, elapsed time) that bun test drives.
 
-import { ActivityIcon, ArchiveIcon, ArchiveRestoreIcon, CableIcon, CircleArrowUpIcon, CloudIcon, ContainerIcon, FlaskConicalIcon, FolderUpIcon, KeyRoundIcon, LogInIcon, type LucideIcon, PlugZapIcon, ShieldCheckIcon } from "lucide-react"
+import { ActivityIcon, ArchiveIcon, ArchiveRestoreIcon, CableIcon, CircleArrowUpIcon, CloudIcon, ContainerIcon, FlaskConicalIcon, FolderUpIcon, KeyRoundIcon, LogInIcon, type LucideIcon, PlugZapIcon, ServerCogIcon, ShieldCheckIcon } from "lucide-react"
 
 import { request } from "@/lib/api"
+import { buildPath } from "@/lib/paths"
 import type { KeyMatch } from "@/lib/query"
 import { activityRunPath } from "@/lib/pulls"
 import type { Tone } from "@/lib/tone"
@@ -19,7 +20,7 @@ export type ActivityState = "running" | "waiting" | "retrying" | "up" | "failed"
 
 export type ActivityAction = "cancel" | "stop" | "retry" | "dismiss"
 
-export type ActivityKind = "sso-login" | "forward" | "host-check" | "aws-check" | "drop" | "upgrade" | "sync-restore" | "sync-verify" | "sync-pull" | "sync-test" | "key-rotation"
+export type ActivityKind = "sso-login" | "forward" | "host-check" | "aws-check" | "drop" | "upgrade" | "sync-restore" | "sync-verify" | "sync-pull" | "sync-test" | "key-rotation" | "server-setup"
 
 // An activity.Item.
 export type ActivityItem = {
@@ -55,8 +56,9 @@ export function itemText(item: Pick<ActivityItem, "kind">, text: string): string
 }
 
 // itemLink is the item's own page: the daemon's link, or a pulled backup's
-// run, which comes without one.
-export const itemLink = (item: Pick<ActivityItem, "id" | "link">): string | undefined => item.link || activityRunPath(item.id)
+// run, which comes without one, or the setup page of a server setup's host.
+export const itemLink = (item: Pick<ActivityItem, "id" | "link"> & Partial<Pick<ActivityItem, "kind" | "ref">>): string | undefined =>
+  item.link || activityRunPath(item.id) || (item.kind === "server-setup" && item.ref ? buildPath("/ssh/hosts/:name/setup", { name: item.ref }) : undefined)
 
 export const activityPath = "/activity"
 
@@ -166,6 +168,8 @@ export function kindInfo(kind: string): { label: string; icon: LucideIcon } {
       return { label: "File drop", icon: FolderUpIcon }
     case "key-rotation":
       return { label: "Key rotation", icon: KeyRoundIcon }
+    case "server-setup":
+      return { label: "Server setup", icon: ServerCogIcon }
     case "upgrade":
       return { label: "ferrybox upgrade", icon: CircleArrowUpIcon }
     case "sync-restore":
@@ -226,6 +230,9 @@ export function activityInvalidations(item: Pick<ActivityItem, "kind">): KeyMatc
       break
     case "key-rotation":
       keys.push("/v1/key-rotations", "/v1/keys", "/v1/hosts")
+      break
+    case "server-setup":
+      keys.push("/v1/setup-runs", "/v1/hosts")
       break
     case "sync-restore":
     case "sync-verify":

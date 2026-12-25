@@ -56,6 +56,8 @@ var commands = []command{
 	{"approve", "set up a backup that was filled in in the dashboard", runApprove},
 	{"snapshots", "list, show, compare and verify backups, and set how long they are kept", runSnapshots},
 	{"restore", "restore a backup into a folder or a tar stream", runRestore},
+	{"setup-server", "turn a new server into a ready one: a user, firewall, safer SSH, addons", runSetupServer},
+	{"plugins", "list and show the steps that setup-server can run", runPlugins},
 	{"ssh", "connect to a host: like ssh, plus containers, login commands and terminal apps", runSSH},
 	{"hosts", "list and edit SSH hosts", runHosts},
 	{"knownhosts", "list, check and remove known_hosts entries", runKnownHosts},

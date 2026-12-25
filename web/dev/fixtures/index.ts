@@ -17,6 +17,7 @@ import nopassword from "./nopassword"
 import noplugin from "./noplugin"
 import pulls from "./pulls"
 import rotation from "./rotation"
+import setup from "./setup"
 import slow from "./slow"
 import ssodelete from "./ssodelete"
 import sync from "./sync"
@@ -46,6 +47,7 @@ export const fixtures: Record<string, FixtureFn> = {
   sync,
   pulls,
   rotation,
+  setup,
   busy,
   many,
   nohistory,

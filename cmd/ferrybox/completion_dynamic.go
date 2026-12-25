@@ -37,6 +37,7 @@ var completeKinds = map[string]func(ctx context.Context) []string{
 	"tenants":  completeTenants,
 	"profiles": completeProfiles,
 	"sessions": completeSessions,
+	"plugins":  completePlugins,
 }
 
 // completeTimeout bounds one __complete run.
@@ -44,7 +45,7 @@ const completeTimeout = 2 * time.Second
 
 func runComplete(args []string, stdout, stderr io.Writer) int {
 	if len(args) != 1 || completeKinds[args[0]] == nil {
-		fmt.Fprintln(stderr, "Usage: "+prog+" "+completeCommand+" hosts|groups|keys|forwards|tenants|profiles|sessions")
+		fmt.Fprintln(stderr, "Usage: "+prog+" "+completeCommand+" hosts|groups|keys|forwards|tenants|profiles|sessions|plugins")
 		return exitUsage
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), completeTimeout)

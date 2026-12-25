@@ -1,0 +1,20 @@
+{
+  "id": "sshd",
+  "name": "Safer SSH",
+  "version": "1",
+  "summary": "Turns off root's login and logins with a password; only keys get in",
+  "os": ["ubuntu", "debian"],
+  "needs": [],
+  "conflicts": [],
+  "ports": [],
+  "inputs": [],
+  "trusts": "",
+  "notes": [
+    "Needs a user with sudo whose key works; ferrybox tries that login first",
+    "The SSH port stays as it is",
+    "If a new login does not work within 90 seconds, the server undoes this by itself"
+  ],
+  "base": true,
+  "optional": false,
+  "guarded": true
+}

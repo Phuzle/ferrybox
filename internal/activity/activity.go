@@ -65,6 +65,8 @@ const (
 	KindSyncTest    = "sync-test" // a backup restored to see whether it works (internal/sync/drill)
 	// A key replaced on its servers (internal/keys/rotate).
 	KindKeyRotation = "key-rotation"
+	// A server being set up (internal/serversetup).
+	KindServerSetup = "server-setup"
 )
 
 // Item is one background job.

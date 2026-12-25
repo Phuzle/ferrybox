@@ -1,0 +1,20 @@
+{
+  "id": "hostname",
+  "name": "Host name",
+  "version": "1",
+  "summary": "Sets the server's own name",
+  "os": ["ubuntu", "debian"],
+  "needs": [],
+  "conflicts": [],
+  "ports": [],
+  "inputs": [
+    {"id": "hostname", "label": "Host name", "kind": "host", "required": true, "default": "", "options": [], "help": "For example web-1 or web-1.example.com"}
+  ],
+  "trusts": "",
+  "notes": [
+    "Changes no DNS"
+  ],
+  "base": true,
+  "optional": true,
+  "guarded": false
+}

@@ -24,6 +24,7 @@ import type {
 import type { AWSCluster, KubeContext, KubeHealth } from "../../src/lib/aws-clusters"
 import type { AWSDatabase, AWSInstance, Forward, HistoryEntry, LogLine } from "../../src/lib/aws-databases"
 import type { KnownHost } from "../../src/lib/hosts"
+import type { MockSetups } from "../setup"
 import type { MockSync } from "./sync-data"
 import type { MockPast } from "../history"
 import type { FoundKey, KeyDetail, KeyJob, Prompt, SecretStore } from "../../src/lib/keys-api"
@@ -110,6 +111,8 @@ export type Fixture = {
   activity?: ActivityItem[]
   // What ferrybox remembers (T-97). Absent: a first day.
   past?: MockPast
+  // Server setups by host (M4b). Absent: nobody looked yet.
+  setups?: MockSetups
   // Backups (T-82). Absent: no apps.
   sync?: MockSync
   // Confirm tokens are refused once ("unknown, used or expired: ask
@@ -150,6 +153,8 @@ const kinds: NotificationKind[] = [
   "sync.backup.late",
   "sync.backup.recovered",
   "sync.test.failed",
+  "setup.failed",
+  "setup.done",
   "ferrybox.update",
 ]
 
@@ -167,6 +172,8 @@ const defaultMode: Record<NotificationKind, NotifyMode> = {
   "sync.backup.late": "alert",
   "sync.backup.recovered": "in-app",
   "sync.test.failed": "alert",
+  "setup.failed": "alert",
+  "setup.done": "in-app",
   "ferrybox.update": "alert",
 }
 

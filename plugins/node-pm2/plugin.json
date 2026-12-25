@@ -1,0 +1,20 @@
+{
+  "id": "node-pm2",
+  "name": "Node.js and pm2",
+  "version": "1",
+  "summary": "Installs Node.js and pm2, which keeps Node apps running",
+  "os": ["ubuntu", "debian"],
+  "needs": [],
+  "conflicts": [],
+  "ports": [],
+  "inputs": [
+    {"id": "version", "label": "Node.js version", "kind": "select", "required": true, "default": "24", "options": ["26", "24", "22"], "help": "All three have long-term support"}
+  ],
+  "trusts": "NodeSource's apt repository (deb.nodesource.com) and the npm registry (pm2)",
+  "notes": [
+    "pm2 starts with the server, for the user that ferrybox logs in as; run \"pm2 save\" to keep the list of your apps"
+  ],
+  "base": false,
+  "optional": true,
+  "guarded": false
+}

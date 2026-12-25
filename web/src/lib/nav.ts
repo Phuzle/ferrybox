@@ -4,7 +4,7 @@ import type { Forward } from "@/lib/aws-databases"
 import { findForward, forwardsKeys, forwardTitle } from "@/lib/forwards"
 import { baseName, findAnyKey, keysKeys } from "@/lib/keys"
 import type { KeyList } from "@/lib/keys-api"
-import { matchPath } from "@/lib/paths"
+import { buildPath, matchPath } from "@/lib/paths"
 import { programLine } from "@/lib/program"
 import { knownRunTitle } from "@/lib/pulls"
 import { queryCache } from "@/lib/query"
@@ -357,7 +357,7 @@ export function navPath(route: Route | undefined): string {
 export function pageTitle(route: Route | undefined): string {
   if (!route) return ""
   const { page, detail, params } = route
-  if (detail) return `${detail.title(params)} · ${page.title}`
+  if (detail) return `${detail.title(params)} · ${detail.under?.(params).label ?? page.title}`
   if (page.path === "/") return ""
   const parent = page.parent ? pageFor(page.parent) : undefined
   return parent ? `${page.title} · ${parent.title}` : page.title
@@ -375,6 +375,9 @@ export type DetailRoute = {
   // are not all of them (a snapshot's page has its open folder as well):
   // the breadcrumb back to the list keeps only these.
   listParams?: string[]
+  // under is the object this page belongs to, between the list and it in the
+  // breadcrumbs (a host, for its setup).
+  under?: (params: Record<string, string>) => { label: string; href: string }
 }
 
 export const detailRoutes: DetailRoute[] = [
@@ -382,6 +385,7 @@ export const detailRoutes: DetailRoute[] = [
   { pattern: "/aws/clusters/:name", parent: "/aws/clusters", title: (p) => p.name },
   { pattern: "/keys/:id", parent: "/keys", title: (p) => keyTitle(p.id) },
   { pattern: "/ssh/hosts/:name", parent: "/ssh/hosts", title: (p) => p.name },
+  { pattern: "/ssh/hosts/:name/setup", parent: "/ssh/hosts", title: () => "Server setup", listParams: [], under: (p) => ({ label: p.name, href: buildPath("/ssh/hosts/:name", p) }) },
   { pattern: "/tunnels/:id", parent: "/tunnels", title: (p) => forwardPageTitle(p.id) },
   { pattern: "/sync/apps/:app", parent: "/sync/apps", title: (p) => p.app },
   { pattern: "/sync/apps/:app/restore", parent: "/sync/apps", title: (p) => `Restore ${p.app}`, listParams: [] },

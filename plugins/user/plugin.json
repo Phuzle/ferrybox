@@ -1,0 +1,21 @@
+{
+  "id": "user",
+  "name": "Your own user",
+  "version": "1",
+  "summary": "Adds a user with your key and sudo, to log in with instead of root",
+  "os": ["ubuntu", "debian"],
+  "needs": [],
+  "conflicts": [],
+  "ports": [],
+  "inputs": [
+    {"id": "name", "label": "User name", "kind": "text", "required": true, "default": "deploy", "options": [], "help": "Small letters, digits, - and _; not root"},
+    {"id": "public_key", "label": "Public key", "kind": "text", "required": true, "default": "", "options": [], "help": "One line, as in a .pub file; it is added next to the keys that are there"}
+  ],
+  "trusts": "",
+  "notes": [
+    "The user can use sudo without a password, because the account has none: whoever has the key controls the server"
+  ],
+  "base": true,
+  "optional": false,
+  "guarded": false
+}

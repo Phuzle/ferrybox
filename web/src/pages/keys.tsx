@@ -554,7 +554,7 @@ function minSec(seconds: number): string {
 // PromptBox shows the question an install's ssh waits on. A password is
 // answered here (sent once to that ssh; never saved or shown again);
 // anything else is answered in the terminal.
-function PromptBox({
+export function PromptBox({
   prompt,
   now,
   onAnswered,
@@ -607,8 +607,8 @@ function PromptBox({
   return (
     <Alert>
       <KeyRoundIcon />
-      <AlertTitle>ssh asks: {prompt.text.trim() || prompt.kind}</AlertTitle>
-      <AlertDescription className="flex w-full flex-col gap-3">
+      <AlertTitle className="wrap-anywhere">ssh asks: {prompt.text.trim() || prompt.kind}</AlertTitle>
+      <AlertDescription className="flex w-full flex-col gap-3 wrap-anywhere">
         {prompt.kind === "password" ? (
           <form onSubmit={send} className="flex w-full flex-col gap-2">
             <div className="flex w-full gap-2">

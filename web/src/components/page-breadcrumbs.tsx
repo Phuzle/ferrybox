@@ -34,6 +34,7 @@ export function crumbsFor(route: Route | undefined, search = ""): Crumb[] {
   if (detail) {
     // A detail page's filters (the AWS profile) are the list's too.
     out.push({ label: page.title, href: page.path + listSearch(search, detail.listParams) })
+    if (detail.under) out.push(detail.under(params))
     out.push({ label: detail.title(params) })
   } else {
     out.push({ label: page.title })

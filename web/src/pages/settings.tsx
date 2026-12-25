@@ -79,6 +79,14 @@ const kindText: Record<
     title: "Test restore failed",
     description: "A test restore found that a backup does not work, or that something in it looks odd.",
   },
+  "setup.failed": {
+    title: "Server setup failed",
+    description: "Setting a server up failed or was cut off, or ferrybox does not know how it ended.",
+  },
+  "setup.done": {
+    title: "Server set up",
+    description: "The setup of a server is done.",
+  },
   "ferrybox.update": {
     title: "ferrybox updated",
     description: "A new version is installed, ferrybox restarts into it, or the upgrade failed.",

@@ -11,6 +11,7 @@ import {
   PencilIcon,
   PlusIcon,
   SearchIcon,
+  ServerCogIcon,
   ServerIcon,
   Trash2Icon,
   TriangleAlertIcon,
@@ -60,6 +61,7 @@ import { address, addressProblem, copySSH, fileName, hostPath, hostsKeys, invali
 import { findAnyKey, hostsUsing, keyIDOf, keyOf, keyPath, keysKeys, typeLabel } from "@/lib/keys"
 import { keysApi, type KeyDetail, type KeyJob, type KeyList, type KeyType } from "@/lib/keys-api"
 import { queryCache } from "@/lib/query"
+import { canSetUp, setupPath } from "@/lib/server-setup"
 import { Link, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
 import { useQuery } from "@/lib/use-query"
 import { JobStatus, message, storeWords, useKeyJob, type StoreWords } from "@/pages/keys"
@@ -103,14 +105,17 @@ const bitsFor: Partial<Record<KeyType, number[]>> = {
 // in it makes the key rather than saving the host. The passphrase is never
 // shown and is forgotten on Cancel, after the key is made, and when the
 // section closes (it unmounts).
-function NewKeySection({
+export function NewKeySection({
   defaultName,
   store,
+  what = "this host",
   onCreated,
   onCancel,
 }: {
   defaultName: string
   store: StoreWords
+  // what the key is picked for, and may be cancelled without it.
+  what?: string
   onCreated: (k: KeyDetail) => void
   onCancel: () => void
 }) {
@@ -143,7 +148,7 @@ function NewKeySection({
       {
         success: (k) => ({
           title: `Created ${k.name}`,
-          description: "Picked for this host. The key stays in Keys even if you cancel the host.",
+          description: `Picked for ${what}. The key stays in Keys even if you cancel ${what === "this host" ? "the host" : "it"}.`,
         }),
         error: "The key was not created",
         invalidate: keysKeys.list,
@@ -1116,6 +1121,14 @@ export function HostsPage() {
                                 <CopyIcon />
                                 Copy ssh {h.name}
                               </DropdownMenuItem>
+                              {canSetUp(h) && (
+                                <DropdownMenuItem asChild>
+                                  <Link href={setupPath(h.name)}>
+                                    <ServerCogIcon />
+                                    Server setup
+                                  </Link>
+                                </DropdownMenuItem>
+                              )}
                             </DropdownMenuGroup>
                             <DropdownMenuSeparator />
                             <DropdownMenuGroup>

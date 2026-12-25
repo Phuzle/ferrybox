@@ -333,6 +333,9 @@ func TestCompleteHelperQuiet(t *testing.T) {
 	t.Setenv("AWS_CONFIG_FILE", filepath.Join(t.TempDir(), "missing"))
 	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(t.TempDir(), "missing"))
 	for kind := range completeKinds {
+		if kind == "plugins" {
+			continue // in the binary, so always there
+		}
 		code, out, errOut := runCLI(completeCommand, kind)
 		if code != exitOK || out != "" || errOut != "" {
 			t.Errorf("%s with nothing set up: code %d, stdout %q, stderr %q", kind, code, out, errOut)

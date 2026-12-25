@@ -1,0 +1,18 @@
+{
+  "id": "auto-updates",
+  "name": "Automatic security updates",
+  "version": "1",
+  "summary": "Installs security updates every day by itself (unattended-upgrades)",
+  "os": ["ubuntu", "debian"],
+  "needs": [],
+  "conflicts": [],
+  "ports": [],
+  "inputs": [],
+  "trusts": "",
+  "notes": [
+    "Never reboots by itself, so a new kernel waits until you reboot"
+  ],
+  "base": true,
+  "optional": false,
+  "guarded": false
+}

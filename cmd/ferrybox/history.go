@@ -11,6 +11,7 @@ import (
 	"github.com/Phuzle/ferrybox/internal/keys/keysapi"
 	"github.com/Phuzle/ferrybox/internal/keys/rotate"
 	"github.com/Phuzle/ferrybox/internal/selfupdate"
+	"github.com/Phuzle/ferrybox/internal/serversetup"
 	"github.com/Phuzle/ferrybox/internal/sshm"
 	syncapi "github.com/Phuzle/ferrybox/internal/sync/api"
 	"github.com/Phuzle/ferrybox/internal/sync/drill"
@@ -34,6 +35,8 @@ func withHistory(services []daemon.Service) []daemon.Service {
 		case *keysapi.Service:
 			s.History = h
 		case *rotate.Service:
+			s.History = h
+		case *serversetup.Service:
 			s.History = h
 		case *aws.Watcher:
 			s.History = h

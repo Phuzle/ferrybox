@@ -1,5 +1,5 @@
 import * as React from "react"
-import { CheckIcon, CopyIcon, EllipsisIcon, PencilIcon, PlugZapIcon, ScrollTextIcon, TerminalIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
+import { CheckIcon, CopyIcon, EllipsisIcon, PencilIcon, PlugZapIcon, ScrollTextIcon, ServerCogIcon, TerminalIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { AnswerChart } from "@/components/answer-chart"
@@ -7,6 +7,7 @@ import { Changes } from "@/components/changes"
 import { HostDrop } from "@/components/host-drop"
 import { healthLabel } from "@/components/health-dot"
 import { Details, Facts, Failed, Field, Nothing, PageHeader, Reading, Section } from "@/components/page"
+import { ServerSetupCard } from "@/components/server-setup-card"
 import { State, healthTone } from "@/components/state"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
@@ -28,6 +29,7 @@ import { withSearch } from "@/lib/paths"
 import { programLine, shellWord } from "@/lib/program"
 import { pullJobPath, pullKeys, type PullApp, type Schedule, until } from "@/lib/pulls"
 import { Link, navigate, rowLink } from "@/lib/router"
+import { canSetUp, setupPath } from "@/lib/server-setup"
 import { useQuery } from "@/lib/use-query"
 import { HostDialog, useHostConfirms } from "@/pages/hosts"
 import { HostForwards } from "@/pages/ssh-forwards"
@@ -162,6 +164,14 @@ export function HostPage({ name }: { name: string }) {
                   <TerminalIcon />
                   <span className="wrap-anywhere">Copy {openCommand}</span>
                 </DropdownMenuItem>
+                {canSetUp(h) && (
+                  <DropdownMenuItem asChild>
+                    <Link href={setupPath(h.name)}>
+                      <ServerCogIcon />
+                      Server setup
+                    </Link>
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuItem asChild>
                   <Link href={withSearch("/timeline", { object: h.name })}>
                     <ScrollTextIcon />
@@ -209,6 +219,8 @@ export function HostPage({ name }: { name: string }) {
           {login.message && login.result !== "ok" && <p className="mt-0.5 text-muted-foreground">{sentence(login.message)}</p>}
         </div>
       )}
+
+      {canSetUp(h) && <ServerSetupCard name={h.name} />}
 
       {/* A host behind another is not checked itself, so it has no times. */}
       {!h.proxy_jump && !h.proxy_command && <AnswerChart host={h.name} slow={health.state === "slow"} />}
