@@ -27,6 +27,8 @@ You stay signed in for 7 days after your last visit, and 30 days at most.
 | Sync | [Apps](dashboard:/sync/apps), [Connections](dashboard:/sync/connections), [Runs](dashboard:/sync/runs), [Snapshots](dashboard:/sync/snapshots), [Tasks](dashboard:/sync/tasks), [Integrity](dashboard:/sync/integrity), [Test restores](dashboard:/sync/tests), [Storage](dashboard:/sync/storage) |
 | AWS | [SSO](dashboard:/aws/sso), [Sessions](dashboard:/aws/sessions), [Databases](dashboard:/aws/databases), [Clusters](dashboard:/aws/clusters) |
 
+Click a part's name to put its pages away, and again to bring them back. The page you are on stays in view, and this browser remembers which parts are closed.
+
 What the words of Sync mean is in [Sync](sync/overview.md#words).
 
 ## Guides
