@@ -27,6 +27,26 @@ func (c *Config) SaveFerrybox(f *File) error {
 	return c.reload()
 }
 
+// SaveFerryboxBackup is SaveFerrybox after copying the file as it was into
+// ~/.ssh/ferrybox/backups: for a change that the user did not write out
+// themselves. It returns the copy's path ("" if there was no file).
+func (c *Config) SaveFerryboxBackup(f *File, now time.Time) (backup string, err error) {
+	err = c.locked(func() error {
+		u, err := c.openUserFile(c.Paths.FerryboxConfig(), c.Ferrybox)
+		if err != nil {
+			return err
+		}
+		if backup, err = u.backup(now); err != nil {
+			return err
+		}
+		return c.saveFerryboxLocked(f)
+	})
+	if err != nil {
+		return backup, err
+	}
+	return backup, c.reload()
+}
+
 // lockWait is how long a writer waits for another ferrybox process (the
 // daemon, another CLI) to finish its edit.
 var lockWait = 10 * time.Second
