@@ -5,8 +5,8 @@ import { queryCache, type Fetcher, type QueryCache, type QueryState } from "@/li
 export type QueryOptions<T> = {
   // fetcher gets the key's data; by default a GET of the key (an API path).
   fetcher?: Fetcher<T>
-  // refresher is used when the user asks for fresh data (the Refresh
-  // buttons), e.g. one that skips the daemon's own cache.
+  // refresher is used when the user asks for fresh data (Check
+  // again), e.g. one that skips the daemon's own cache.
   refresher?: Fetcher<T>
   // pollMs asks again this often while the tab is visible.
   pollMs?: number

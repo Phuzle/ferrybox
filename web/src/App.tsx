@@ -17,7 +17,7 @@ import { toast } from "sonner"
 import { ActivityButton } from "@/components/activity"
 import { AppSidebar } from "@/components/app-sidebar"
 import { CommandBox, useCommandShortcut } from "@/components/command-box"
-import { CommandHint, InFlight, refreshPage, RefreshButton } from "@/components/header-actions"
+import { CommandHint, InFlight } from "@/components/header-actions"
 import { NotificationBell, notificationTitle } from "@/components/notification-bell"
 import { Breadcrumbs, crumbsFor } from "@/components/page-breadcrumbs"
 import { Cli } from "@/components/page"
@@ -340,7 +340,6 @@ function Dashboard({
             <UpgradeButton update={update} onOpen={() => setUpgradeOpen(true)} />
             <CommandHint onOpen={() => setCommandOpen(true)} />
             <InFlight />
-            <RefreshButton />
             <ActivityButton open={activityOpen} onOpenChange={setActivityOpen} />
             <NotificationBell open={bellOpen} onOpenChange={setBellOpen} />
           </div>
@@ -483,7 +482,6 @@ function ShellCommandBox({
     (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches)
   const actions = React.useMemo<CommandItem[]>(
     () => [
-      { id: "act:refresh", group: "Actions", label: "Refresh this page", icon: RefreshCwIcon, keywords: ["reload"], run: () => void refreshPage() },
       { id: "act:notifications", group: "Actions", label: "Open notifications", icon: BellIcon, keywords: ["bell", "alerts"], run: onOpenNotifications },
       {
         id: "act:activity",

@@ -126,7 +126,7 @@ describe("command box matching", () => {
   const items: CommandItem[] = [
     { id: "page:/keys", group: "Pages", label: "Keys" },
     { id: "page:/aws/databases", group: "Pages", label: "Databases", keywords: ["rds"] },
-    { id: "act:refresh", group: "Actions", label: "Refresh this page" },
+    { id: "act:lock", group: "Actions", label: "Lock dashboard" },
     { id: "db:orders", group: "Databases", label: "orders-prod", hint: "postgres · prod" },
     { id: "db:billing", group: "Databases", label: "billing-db", hint: "mysql · prod" },
   ]

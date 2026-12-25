@@ -3,6 +3,7 @@ import { DatabaseIcon, EllipsisIcon, KeyRoundIcon, RefreshCwIcon, StarIcon } fro
 
 import { Countdown, ProfileState, profileTone, useNow } from "@/components/aws-bits"
 import { KeysDialog } from "@/components/aws-keys-dialog"
+import { CheckAgain } from "@/components/check-again"
 import { Failed, Nothing, PageHeader, Reading } from "@/components/page"
 import { State, Why } from "@/components/state"
 import { Button } from "@/components/ui/button"
@@ -21,7 +22,7 @@ import { api, type AWSProfile, type AWSStatus } from "@/lib/api"
 import { databasesPath } from "@/lib/aws-databases"
 import { awsApi, awsKeys, profilePath, ssoListPath, ssoPath, type AWSProfiles } from "@/lib/aws"
 import { keysState } from "@/lib/aws-keys"
-import { sentence } from "@/lib/format"
+import { sentence, oldest } from "@/lib/format"
 import { programLine } from "@/lib/program"
 import { Link, navigate, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
 import { byTone } from "@/lib/tone"
@@ -54,7 +55,7 @@ export function checkProfile(profile: string) {
 // themselves are on their own page (/aws/sso).
 export function AWSSessionsPage() {
   const status = useQuery<AWSStatus>(awsKeys.status, { pollMs: 15_000 })
-  const config = useQuery<AWSProfiles>(awsKeys.profiles)
+  const config = useQuery<AWSProfiles>(awsKeys.profiles, { pollMs: 60_000 })
   const sso = useSearchParam("sso")
   const now = useNow()
   const [busy, setBusy] = React.useState<string | null>(null)
@@ -81,10 +82,11 @@ export function AWSSessionsPage() {
                 Clear default
               </Button>
             )}
-            <Button
-              variant="outline"
+            <CheckAgain
+              at={oldest(shown.map((p) => p.checked_at))}
+              busy={busy === "all"}
               disabled={busy !== null || shown.length === 0}
-              onClick={() =>
+              onCheck={() =>
                 run("all", async () => {
                   if (!sso) return checkProfile("")
                   return runAction(
@@ -95,10 +97,7 @@ export function AWSSessionsPage() {
                   )
                 })
               }
-            >
-              {busy === "all" ? <Spinner data-icon="inline-start" /> : <RefreshCwIcon data-icon="inline-start" />}
-              Check {sso ? "these" : "all"}
-            </Button>
+            />
           </>
         }
       />

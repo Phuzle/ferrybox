@@ -1,8 +1,9 @@
 import * as React from "react"
-import { AlertTriangleIcon, CableIcon, RefreshCwIcon } from "lucide-react"
+import { AlertTriangleIcon, CableIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { AWSSignInDialog } from "@/components/aws-sign-in"
+import { CheckAgain } from "@/components/check-again"
 import { HistorySection, LogSection } from "@/components/forward-sections"
 import { Details, Facts, Failed, Field, Nothing, PageHeader, Reading, Section } from "@/components/page"
 import { State, Why, healthTone } from "@/components/state"
@@ -159,9 +160,7 @@ export function AWSClusterPage({ name }: { name: string }) {
         summary={<State tone={healthTone[clusterHealth(c.status)]}>{statusWord(c.status)}</State>}
         actions={
           <>
-            <Button variant="ghost" size="icon" aria-label="Ask AWS again" title="Ask AWS again" disabled={load.loading} onClick={() => askAgain(profileName, region)}>
-              {load.loading ? <Spinner /> : <RefreshCwIcon />}
-            </Button>
+            <CheckAgain at={load.at} busy={load.loading} onCheck={() => void askAgain(profileName, region)} />
             <OpenTunnelButton canOpen={!!context} onOpen={() => setOpening(true)} />
           </>
         }

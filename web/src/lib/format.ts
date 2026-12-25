@@ -43,6 +43,12 @@ export function timeAgo(iso: string, now = Date.now()): string {
   return `${formatUptime(s)} ago`
 }
 
+// oldest is the first of times (ISO): when a list of things checked one by one
+// was last checked as a whole.
+export function oldest(times: (string | undefined)[]): string | undefined {
+  return times.filter((t) => t !== undefined).sort((a, b) => Date.parse(a) - Date.parse(b))[0]
+}
+
 // countdown is how long until something expires: "2 h 5 min", "12 min",
 // "40 s", or "expired".
 export function countdown(seconds: number): string {

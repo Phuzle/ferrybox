@@ -1,7 +1,8 @@
 import * as React from "react"
-import { CheckIcon, ContainerIcon, FilePlus2Icon, RefreshCwIcon, SearchIcon, ShipWheelIcon, TerminalIcon } from "lucide-react"
+import { CheckIcon, ContainerIcon, FilePlus2Icon, SearchIcon, ShipWheelIcon, TerminalIcon } from "lucide-react"
 
 import { AWSSignInDialog } from "@/components/aws-sign-in"
+import { CheckAgain } from "@/components/check-again"
 import { NavTabs, type NavTab } from "@/components/nav-tabs"
 import { Failed, Nothing, PageHeader, Reading } from "@/components/page"
 import { State, Why, healthTone } from "@/components/state"
@@ -50,7 +51,7 @@ import {
   type KubeContexts,
 } from "@/lib/aws-clusters"
 import { awsDBKeys, sessionPath, type Forward } from "@/lib/aws-databases"
-import { plural, sentence, timeAgo } from "@/lib/format"
+import { plural, sentence, timeAgo, oldest } from "@/lib/format"
 import { queryCache } from "@/lib/query"
 import { Link, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
 import { byTone } from "@/lib/tone"
@@ -59,7 +60,8 @@ import { CopyButton, NoProfiles, ProfilePicker, SignedOut, errorText, statusWord
 
 // ---- data
 
-export type ClustersLoad = { data?: AWSClusters; error?: unknown; loading: boolean }
+// at is when the answer came.
+export type ClustersLoad = { data?: AWSClusters; error?: unknown; loading: boolean; at?: number }
 
 // useClusters is a profile's EKS clusters from the query cache; the daemon
 // keeps the list for a minute, so it is asked again at that pace.
@@ -67,10 +69,10 @@ export function useClusters(profile?: string, region?: string): ClustersLoad {
   const q = useQuery<AWSClusters>(profile ? clusterKeys.list(profile, region) : null, {
     pollMs: 60_000,
     fetcher: () => awsClusters.list(profile!, region),
-    // Refresh asks AWS, not the daemon's one-minute cache.
+    // Check again asks AWS, not the daemon's one-minute cache.
     refresher: () => awsClusters.list(profile!, region, true),
   })
-  return { data: q.data, error: q.error, loading: q.loading || q.fetching }
+  return { data: q.data, error: q.error, loading: q.loading || q.fetching, at: q.data && q.updatedAt }
 }
 
 // useKubeContexts is the kubeconfig's contexts. The daemon checks their
@@ -81,7 +83,7 @@ export function useKubeContexts() {
   return useQuery<KubeContexts>(clusterKeys.contexts, {
     pollMs: checking ? 2_000 : 30_000,
     staleMs: checking ? 1_000 : 2_000,
-    // Refresh checks every context again now.
+    // Check again checks every context again now.
     refresher: () => awsClusters.contexts(true),
   })
 }
@@ -386,22 +388,14 @@ function PickCluster() {
   return (
     <>
       <ProfilePicker profiles={profiles} value={profileName} onChange={(p) => setSearchParams({ profile: p })} />
-      <Button variant="outline" size="icon" aria-label="Ask AWS again" title="Ask AWS again" disabled={load.loading} onClick={() => askAgain(profileName)}>
-        {load.loading ? <Spinner /> : <RefreshCwIcon />}
-      </Button>
+      <CheckAgain at={load.at} busy={load.loading} onCheck={() => void askAgain(profileName)} />
     </>
   )
 }
 
 function CheckContexts() {
   const q = useKubeContexts()
-  const busy = q.fetching || anyChecking(q.data)
-  return (
-    <Button variant="outline" disabled={busy} onClick={refreshContexts}>
-      {busy ? <Spinner data-icon="inline-start" /> : <RefreshCwIcon data-icon="inline-start" />}
-      Check now
-    </Button>
-  )
+  return <CheckAgain at={oldest((q.data?.contexts ?? []).map((c) => c.health.checked))} busy={q.fetching || anyChecking(q.data)} onCheck={() => void refreshContexts()} />
 }
 
 function ClustersTab() {

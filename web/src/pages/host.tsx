@@ -41,7 +41,7 @@ export function HostPage({ name }: { name: string }) {
   const hosts = useQuery<HostsResponse>(hostsKeys.list, { pollMs: 15_000 })
   const keys = useQuery<KeyList>(keysKeys.list, { pollMs: 60_000 })
   const h = findHost(hosts.data, name)
-  const known = useQuery<HostKnownHosts>(h ? hostsKeys.knownHosts(name) : null)
+  const known = useQuery<HostKnownHosts>(h ? hostsKeys.knownHosts(name) : null, { pollMs: 60_000 })
   const [editing, setEditing] = React.useState({ open: false, n: 0 })
   const [checking, setChecking] = React.useState(false)
   // The check just run: shown until the list has it.

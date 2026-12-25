@@ -3,6 +3,7 @@ import { AlertTriangleIcon, CableIcon, CheckIcon, ChevronDownIcon, CopyIcon, Ell
 import { toast } from "sonner"
 
 import { AWSSignInDialog } from "@/components/aws-sign-in"
+import { CheckAgain } from "@/components/check-again"
 import { HealthDot } from "@/components/health-dot"
 import { Failed, Nothing, PageHeader, Reading } from "@/components/page"
 import { State, Why, healthTone } from "@/components/state"
@@ -353,7 +354,8 @@ function pickDefault(profiles: AWSProfile[]) {
   return (profiles.find((p) => p.default) ?? profiles[0])?.profile
 }
 
-export type Load = { data?: AWSDatabases; error?: unknown; loading: boolean }
+// at is when the answer came.
+export type Load = { data?: AWSDatabases; error?: unknown; loading: boolean; at?: number }
 
 // useAWSDatabases is what the Databases list and a database's page read
 // from the query cache: the AWS profiles (shared with the shell), the
@@ -367,7 +369,7 @@ export function useAWSDatabases() {
     {
       pollMs: 60_000,
       fetcher: () => awsDB.list(profileName!),
-      // Refresh asks AWS, not the daemon's one-minute cache.
+      // Check again asks AWS, not the daemon's one-minute cache.
       refresher: () => awsDB.list(profileName!, true),
     }
   )
@@ -375,6 +377,7 @@ export function useAWSDatabases() {
     data: list.data,
     error: list.error,
     loading: list.loading || list.fetching,
+    at: list.data && list.updatedAt,
   }
   return { status, forwards, profiles, profileName, profile, dbs }
 }
@@ -483,9 +486,7 @@ export function AWSDatabasesPage() {
               // In the address, so a link (or Back) shows the same profile.
               onChange={(p) => setSearchParams({ profile: p })}
             />
-            <Button variant="outline" size="icon" aria-label="Ask AWS again" title="Ask AWS again" disabled={dbs.loading} onClick={() => askAWSAgain(profileName)}>
-              {dbs.loading ? <Spinner /> : <RefreshCwIcon />}
-            </Button>
+            <CheckAgain at={dbs.at} busy={dbs.loading} onCheck={() => void askAWSAgain(profileName)} />
           </>
         }
       />
