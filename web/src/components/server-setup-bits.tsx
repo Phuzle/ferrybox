@@ -11,14 +11,15 @@ import {
   XIcon,
 } from "lucide-react"
 
-import { Failed } from "@/components/page"
+import { Cli, Failed } from "@/components/page"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
-import { runAction } from "@/lib/actions"
+import { errorMessage, runAction } from "@/lib/actions"
 import type { Prompt } from "@/lib/keys-api"
 import { queryCache } from "@/lib/query"
 import {
   activeRun,
+  askedHostKey,
   setupApi,
   setupKeys,
   stepStates,
@@ -104,13 +105,30 @@ export function LookProgress({
     )
   if (looking.error)
     return (
-      <Failed
-        title={`Could not look at ${name}`}
-        error={looking.error}
-        onRetry={looking.look}
-      />
+      <div className="flex flex-col gap-3">
+        <Failed
+          title={`Could not look at ${name}`}
+          error={looking.error}
+          onRetry={looking.look}
+        />
+        {askedHostKey(errorMessage(looking.error)) && (
+          <HostKeyHelp again="Try again" />
+        )}
+      </div>
     )
   return null
+}
+
+// HostKeyHelp is for a login that ended at ssh's question about a new
+// server's key. again is the button that makes ssh ask once more.
+export function HostKeyHelp({ again }: { again: string }) {
+  return (
+    <p className="max-w-3xl text-muted-foreground">
+      ssh asked if it may trust this server's key, and nobody answered. Only a
+      terminal can answer that. Press {again}, then run <Cli args="prompts" />{" "}
+      there while ssh waits, and check the fingerprint before you say yes.
+    </p>
+  )
 }
 
 // HostPrompts are the questions ssh asks while ferrybox logs in to a host.
@@ -141,7 +159,7 @@ export function HostPrompts({
 
 const marks: Record<StepState, { icon?: typeof CheckIcon; className: string }> =
   {
-    waiting: { className: "border" },
+    waiting: { className: "border bg-background" },
     running: { className: "border border-primary/40 text-primary" },
     done: { icon: CheckIcon, className: "bg-ok-soft text-ok-text" },
     skipped: {

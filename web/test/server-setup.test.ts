@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test"
 
 import { itemLink, kindInfo, type ActivityItem } from "@/lib/activity"
 import { ApiError } from "@/lib/api"
-import { changeInvalidations } from "@/lib/query-events"
+import { changeInvalidations, invalidationsFor } from "@/lib/query-events"
 import type { StepLog } from "@/lib/server-setup"
 import {
   askStart,
@@ -17,7 +17,9 @@ import {
   confirmStart,
   findings,
   focusStep,
+  askedHostKey,
   guardLeft,
+  passwordProblem,
   hasChoiceProblems,
   inputProblem,
   isLocked,
@@ -109,6 +111,13 @@ describe("what a look says", () => {
     expect(v.title).toBe("sudo asks me for a password")
     expect(verdict(look({ ...sudoer })).stop).toBeFalse()
   })
+  test("sshd settings that could not be read are not called on or off", () => {
+    const f = findings(
+      look({ ssh: { ports: [22], root_login: "", password_login: false } })
+    )
+    for (const label of ["Root login", "Password login"])
+      expect(f.find((x) => x.label === label)?.value).toBe("Not known")
+  })
   test("a server that cannot be set up is promised nothing", () => {
     const f = findings(
       look({
@@ -128,6 +137,7 @@ describe("what a look says", () => {
       id: "r",
       host: "vps",
       state: "done",
+      guard_seconds: 90,
       stopping: false,
       started: "2026-12-25T10:05:00Z",
       ended: "2026-12-25T10:09:00Z",
@@ -234,9 +244,20 @@ describe("what was filled in", () => {
     expect(questions(by("user")).map((i) => i.id)).toEqual(["name"])
   })
   test("user names", () => {
-    for (const ok of ["deploy", "_app", "a-b_1"])
+    for (const ok of ["deploy", "a", "a-b_1", "a".repeat(31)])
       expect(inputProblem("user", user, ok)).toBeUndefined()
-    for (const bad of ["", "root", "Deploy", "1st", "a b", "a;reboot", "a\nb"])
+    for (const bad of [
+      "",
+      "root",
+      "Deploy",
+      "_app",
+      "-a",
+      "a".repeat(32),
+      "1st",
+      "a b",
+      "a;reboot",
+      "a\nb",
+    ])
       expect(inputProblem("user", user, bad)).toBeDefined()
   })
   test("hosts, emails, selects", () => {
@@ -307,6 +328,7 @@ describe("the yes that starts it", () => {
     id: "r1",
     host: "vps",
     state: "running",
+    guard_seconds: 90,
     stopping: false,
     started: "2026-12-25T10:00:00Z",
     steps: [],
@@ -324,24 +346,34 @@ describe("the yes that starts it", () => {
   // daemon answers with each of these in turn and keeps what it was sent.
   const daemon = (...answers: (SetupRun | Error)[]) => {
     const sent: (string | undefined)[] = []
-    const post = (confirm?: string) => {
+    const passwords: (string | undefined)[] = []
+    const post = (confirm?: string, password?: string) => {
       sent.push(confirm)
+      passwords.push(password)
       const a = answers.shift()!
       return a instanceof Error ? Promise.reject(a) : Promise.resolve(a)
     }
-    return { sent, post }
+    return { sent, passwords, post }
   }
+
+  const first = (confirm: string) => ({
+    confirm,
+    expires: "",
+    plan: plan("a"),
+  })
 
   test("asked first, then started with the token", async () => {
     const d = daemon(ask("a"), run)
     const first = await askStart(d.post, "a")
     if (first.is !== "asked") throw new Error("it started without a yes")
     expect(first.changed).toBeFalse()
-    expect(await confirmStart(d.post, first.ask)).toEqual({
+    expect(await confirmStart(d.post, first.ask, "pw")).toEqual({
       is: "started",
       run,
     })
     expect(d.sent).toEqual([undefined, "t-a"])
+    // Only the yes carries the password.
+    expect(d.passwords).toEqual([undefined, "pw"])
   })
   test("a plan that is not the one on screen is not started", async () => {
     const r = await askStart(daemon(ask("b")).post, "a")
@@ -349,23 +381,49 @@ describe("the yes that starts it", () => {
   })
   test("a plan that changed while the question was open is asked for again", async () => {
     const d = daemon(stale("b", "t-b"))
-    const r = await confirmStart(d.post, {
-      confirm: "t-a",
-      expires: "",
-      plan: plan("a"),
-    })
+    const r = await confirmStart(d.post, first("t-a"), "pw")
     expect(r.is === "asked" && r.changed).toBeTrue()
     expect(d.sent).toEqual(["t-a"])
   })
   test("a token that ran out brings a new question, never a start", async () => {
     const d = daemon(stale("a", "t-2"))
-    const r = await confirmStart(d.post, {
-      confirm: "t-1",
-      expires: "",
-      plan: plan("a"),
-    })
+    const r = await confirmStart(d.post, first("t-1"), "pw")
     expect(r.is === "asked" && !r.changed && r.ask.confirm).toBe("t-2")
     expect(d.sent).toEqual(["t-1"])
+  })
+  test("a plan that cannot start any more is shown, with no token to say yes to", async () => {
+    const no = {
+      ...plan("a"),
+      problems: ["a setup of this server is running already"],
+    }
+    const e = () => new ApiError(409, "it cannot start", { plan: no })
+    for (const r of [
+      await askStart(daemon(e()).post, "a"),
+      await confirmStart(daemon(e()).post, first("t"), "pw"),
+    ])
+      expect(r.is === "asked" && r.changed && r.ask.plan).toEqual(no)
+  })
+  test("a wrong password is told at its field, and the token stays good", async () => {
+    const wrong = new ApiError(403, "wrong password", {
+      code: "password_wrong",
+    })
+    const d = daemon(wrong, run)
+    await expect(confirmStart(d.post, first("t"), "x")).rejects.toThrow("wrong")
+    await confirmStart(d.post, first("t"), "pw")
+    expect(d.sent).toEqual(["t", "t"])
+    expect(passwordProblem(wrong)?.text).toContain("not the dashboard password")
+    expect(
+      passwordProblem(new ApiError(403, "", { code: "password_not_set" }))
+        ?.command
+    ).toBe("password")
+    const wait = (s?: number) =>
+      passwordProblem(new ApiError(429, "", { code: "password_wait" }, s))?.text
+    expect(wait()).toContain("in a minute")
+    expect(wait(60)).toContain("in a minute")
+    expect(wait(150)).toContain("in 3 minutes")
+    // Any other failure is not about the password.
+    expect(passwordProblem(new ApiError(403, "no", {}))).toBeUndefined()
+    expect(passwordProblem(stale("a", "t"))).toBeUndefined()
   })
   test("any other refusal is told", async () => {
     await expect(
@@ -375,11 +433,11 @@ describe("the yes that starts it", () => {
       )
     ).rejects.toThrow("runs already")
     await expect(
-      confirmStart(daemon(new ApiError(502, "no answer", {})).post, {
-        confirm: "t",
-        expires: "",
-        plan: plan("a"),
-      })
+      confirmStart(
+        daemon(new ApiError(502, "no answer", {})).post,
+        first("t"),
+        "pw"
+      )
     ).rejects.toThrow("no answer")
   })
 })
@@ -400,6 +458,7 @@ describe("a run", () => {
     id: "r",
     host: "vps",
     state,
+    guard_seconds: 90,
     stopping: false,
     started: "2026-12-25T10:00:00Z",
     steps,
@@ -453,12 +512,35 @@ describe("a run", () => {
     }
     expect(runWords(ends[0]).what).toBe("install.sh ended with 100")
     expect(runWords(ends[1]).title).toContain("put its old settings back")
-    expect(runWords(ends[2], 45).next).toContain("within 45 seconds")
-    expect(runWords(ends[3], 45).next).not.toContain("45 seconds")
-    // A page that was loaded again does not know how long.
-    expect(runWords(ends[2]).next).toContain("a few minutes")
+    expect(runWords({ ...ends[2], guard_seconds: 45 }).next).toContain(
+      "within 45 seconds"
+    )
+    expect(runWords(ends[3]).next).not.toContain("90 seconds")
     expect(canResume(run("done"))).toBeFalse()
     expect(canResume(run("running"))).toBeFalse()
+  })
+  test("a login that failed before the first step blames no step", () => {
+    const w = runWords({
+      ...run("failed", step("updates", "waiting")),
+      error: "ferrybox could not log in, so nothing was changed: timed out",
+    })
+    expect(w.title).toBe("The setup of vps failed")
+    expect(w.what).toContain("could not log in")
+  })
+  test("ssh's question about a new key is for a terminal, a changed key is not", () => {
+    expect(
+      askedHostKey(
+        "Ferrybox could not look at vps: Host key verification failed."
+      )
+    ).toBeTrue()
+    for (const no of [
+      undefined,
+      "",
+      "Permission denied (publickey).",
+      "the host key of vps has CHANGED; ferrybox stopped. Host key verification failed.",
+      "No ED25519 host key is known for vps and you have requested strict checking.\nHost key verification failed.",
+    ])
+      expect(askedHostKey(no)).toBeFalse()
   })
   test("a stop that was asked for shows, and what comes of it", () => {
     const w = runWords({
@@ -505,6 +587,7 @@ describe("a run", () => {
 })
 
 test("the daemon's changes reach what they are about", () => {
+  expect(invalidationsFor("setup.done")).toContain("/v1/hosts")
   expect(changeInvalidations({ kind: "setup.look" })).toEqual(["/v1/hosts"])
   expect(changeInvalidations({ kind: "setup.step" })).toEqual([
     "/v1/setup-runs",

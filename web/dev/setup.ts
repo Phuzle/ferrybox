@@ -12,6 +12,11 @@
 //	mine            in the user's own ssh config: its lines are shown
 //	changing        its plan is another one once the user said yes
 //	late-yes        the first yes comes too late: it is asked for again
+//	new-key         ssh asks about its key, which only a terminal answers: the
+//	                first look and the first run end without an answer
+//
+// The dashboard password is anything but "wrong"; five wrong ones in a minute
+// make it wait, as at sign-in. "unset" acts as if there were none.
 //
 // A host that is down cannot be looked at. "badapt" fails at its first
 // addon, or at the updates when there is none.
@@ -55,7 +60,19 @@ type SetupCtx = {
     ) => Response,
     refuse?: boolean
   ) => Response | undefined
+  tell: Tell
+}
+// Tell is what the rest of ferrybox hears: a live change, a notification.
+type Tell = {
   changed: (kind: string) => void
+  notify: (n: {
+    kind: "setup.failed" | "setup.done"
+    severity: "error" | "success"
+    title: string
+    body?: string
+    link: string
+    key: string
+  }) => void
 }
 type SetupRoute = {
   method: string
@@ -282,7 +299,7 @@ function planOf(s: SetupState, h: HostStatus, req: PlanRequest): Plan | string {
     )
   const after: Plan["after"] = {
     host_entry: h.source === "ferrybox" ? "changed" : "shown",
-    lines: `Host ${h.name}\n  HostName ${h.hostname}\n  User ${user ?? h.user}\n  IdentityFile ${user ? `~/.ssh/ferrybox/pubkeys/${s.keys.find((k) => k.name === req.key)?.id}.pub` : (h.identity_files?.[0] ?? "~/.ssh/id_ed25519")}\n  IdentitiesOnly yes`,
+    lines: `User ${user ?? h.user}\nIdentityFile ${user ? `~/.ssh/ferrybox/pubkeys/${s.keys.find((k) => k.name === req.key)?.id}.pub` : (h.identity_files?.[0] ?? "~/.ssh/id_ed25519")}\nIdentitiesOnly yes`,
   }
   return {
     hash: hashOf(JSON.stringify([h.name, req, l.at, moved.has(h.name)])),
@@ -299,7 +316,10 @@ function planOf(s: SetupState, h: HostStatus, req: PlanRequest): Plan | string {
       trusts: p.trusts,
       notes: p.notes,
     })),
-    after: user || h.source === "ferrybox" ? after : undefined,
+    after:
+      user || all.some((p) => p.id === "sshd")
+        ? after
+        : { host_entry: "", lines: "" },
     warnings,
     problems,
   }
@@ -394,11 +414,8 @@ const end = (r: SetupRun, x: Partial<SetupRun>) =>
   Object.assign(r, { ended: iso(Date.now()) }, x)
 
 // work runs every step that is not done, as the engine does after a resume.
-async function work(
-  s: SetupState,
-  r: SetupRun,
-  changed: (kind: string) => void
-) {
+async function work(s: SetupState, r: SetupRun, tell: Tell) {
+  const { changed } = tell
   changed("setup.run")
   try {
     await steps(s, r, changed)
@@ -406,8 +423,59 @@ async function work(
     r.stopping = false
     changed("setup.run")
     changed("setup.runs")
+    if (r.state !== "cancelled")
+      tell.notify({
+        kind: r.state === "done" ? "setup.done" : "setup.failed",
+        severity: r.state === "done" ? "success" : "error",
+        title:
+          r.state === "done"
+            ? `${r.host} is set up`
+            : `The setup of ${r.host} ${r.state === "unknown" ? "needs a look" : r.state === "interrupted" ? "was interrupted" : "failed"}`,
+        body:
+          r.state === "done"
+            ? `${r.steps.length} of ${r.steps.length} steps done`
+            : r.error,
+        link: runPage(r),
+        key: `server-setup:${r.host}`,
+      })
   }
 }
+const runPage = (r: SetupRun) =>
+  `/ssh/hosts/${encodeURIComponent(r.host)}/setup?run=${r.id}`
+
+// ask holds a question of ssh until it is answered or its time is up.
+async function ask(
+  s: SetupState,
+  h: HostStatus,
+  job: string,
+  q: Pick<Prompt, "kind" | "text">,
+  ms: number
+): Promise<boolean> {
+  const now = Date.now()
+  const p: Prompt = {
+    id: `p_${id()}`,
+    host: h.name,
+    job,
+    ...q,
+    state: "waiting",
+    created: iso(now),
+    expires: iso(now + 120_000),
+  }
+  s.prompts.push(p)
+  while (
+    s.prompts.includes(p) &&
+    p.state === "waiting" &&
+    Date.now() < now + ms
+  )
+    await sleep(200)
+  s.prompts = s.prompts.filter((x) => x !== p)
+  return p.state === "answered"
+}
+const hostKeyQuestion = (h: HostStatus) => ({
+  kind: "host_key" as const,
+  text: `The authenticity of host '${h.hostname}' can't be established.\nED25519 key fingerprint is SHA256:Zk3bXn0q9dUeWm1rT5yHc7LsVa8oPgJf2iRxQ4tNuEw.\nAre you sure you want to continue connecting (yes/no/[fingerprint])? `,
+})
+const trusted = new Set<string>()
 
 async function steps(
   s: SetupState,
@@ -416,6 +484,15 @@ async function steps(
 ) {
   const n = (tries.get(r.id) ?? 0) + 1
   tries.set(r.id, n)
+  const h = hostOf(s, r.host)
+  if (h?.name === "new-key" && n === 1) {
+    await ask(s, h, "server setup", hostKeyQuestion(h), 6_000)
+    return void end(r, {
+      state: "failed",
+      error:
+        "ferrybox could not log in, so nothing was changed: Host key verification failed.",
+    })
+  }
   const firstAddon =
     r.steps.find((x) => !plugins.find((p) => p.id === x.id)?.base) ?? r.steps[0]
   for (const st of r.steps) {
@@ -493,17 +570,21 @@ async function steps(
     })
   }
   end(r, { state: "done" })
-  const h = hostOf(s, r.host)
   if (h && r.after?.host_entry === "changed")
     h.user = /User (\S+)/.exec(r.after.lines ?? "")?.[1] ?? h.user
 }
 
 export function setupActivity(s: SetupState): ActivityItem[] {
   return allRuns(s).map((r) => {
-    const at = r.steps.find((x) => x.state === "running")
+    const at = r.steps.find((x) => x.state !== "done" && x.state !== "skipped")
+    const asks = s.prompts.some(
+      (p) => p.host === r.host && p.job === "server setup"
+    )
     const state =
       r.state === "running"
-        ? "running"
+        ? asks
+          ? "waiting"
+          : "running"
         : r.state === "done"
           ? "done"
           : r.state === "cancelled"
@@ -512,16 +593,18 @@ export function setupActivity(s: SetupState): ActivityItem[] {
     return {
       id: `server-setup:${r.id}`,
       kind: "server-setup",
-      ref: r.id,
-      title: `Set up ${r.host}`,
-      detail: at
-        ? `Step ${r.steps.indexOf(at) + 1} of ${r.steps.length}: ${at.name}`
-        : r.error,
+      ref: r.host,
+      title:
+        r.state === "done" ? `${r.host} is set up` : `Setting up ${r.host}`,
+      detail:
+        r.state === "running" && at
+          ? `${r.stopping ? "ends after this step: " : ""}${asks ? "ssh has a question for you" : `${at.name} (${r.steps.indexOf(at) + 1} of ${r.steps.length})`}`
+          : r.error,
       state,
       started: r.started,
       updated: r.ended ?? r.started,
-      link: `/ssh/hosts/${encodeURIComponent(r.host)}/setup?run=${r.id}`,
-      actions: r.state === "running" ? ["cancel"] : [],
+      link: runPage(r),
+      actions: r.state === "running" && !r.stopping ? ["cancel"] : [],
     }
   })
 }
@@ -533,6 +616,27 @@ export function cancelSetup(s: SetupState, rid: string): Response {
     return fail(409, `not now: that setup is ${r.state}`)
   r.stopping = true
   return json(202, r)
+}
+
+const wrongs: number[] = []
+function wrongPassword(password = ""): Response | undefined {
+  const recent = wrongs.filter((t) => t > Date.now() - 60_000)
+  if (recent.length >= 5) {
+    const r = json(429, {
+      error: "too many wrong passwords: wait a minute",
+      code: "password_wait",
+    })
+    r.headers.set("Retry-After", "60")
+    return r
+  }
+  if (password === "unset")
+    return json(403, {
+      error: "no dashboard password is set",
+      code: "password_not_set",
+    })
+  if (password && password !== "wrong") return undefined
+  wrongs.push(Date.now())
+  return json(403, { error: "wrong password", code: "password_wrong" })
 }
 
 export const setupRoutes: SetupRoute[] = [
@@ -549,34 +653,35 @@ export const setupRoutes: SetupRoute[] = [
       if (!h) return fail(404, `no such host: ${c.p.name}`)
       // far-away asks for its password the first time.
       if (h.name === "far-away" && !setupOf(c.s, h.name).look) {
-        const now = Date.now()
-        const p: Prompt = {
-          id: `p_${id()}`,
-          host: h.name,
-          job: `setup look ${h.name}`,
-          kind: "password",
-          text: `${h.user}@${h.hostname}'s password:`,
-          state: "waiting",
-          created: iso(now),
-          expires: iso(now + 120_000),
-        }
-        c.s.prompts.push(p)
-        while (
-          c.s.prompts.includes(p) &&
-          p.state === "waiting" &&
-          Date.now() < now + 50_000
+        const text = `${h.user}@${h.hostname}'s password:`
+        if (
+          !(await ask(
+            c.s,
+            h,
+            "a look at the server",
+            { kind: "password", text },
+            50_000
+          ))
         )
-          await sleep(200)
-        c.s.prompts = c.s.prompts.filter((x) => x !== p)
-        if (p.state !== "answered")
-          return fail(502, "nobody answered ssh's question")
+          return fail(
+            500,
+            `ferrybox could not look at ${h.name}: Permission denied (publickey,password).`
+          )
+      }
+      if (h.name === "new-key" && !trusted.has(h.name)) {
+        await ask(c.s, h, "a look at the server", hostKeyQuestion(h), 6_000)
+        trusted.add(h.name)
+        return fail(
+          500,
+          `ferrybox could not look at ${h.name}: Host key verification failed.`
+        )
       }
       await sleep(1600)
       if (h.health.state === "down")
         return fail(502, h.health.error ?? "the host does not answer")
       const l = look(c.s, h)
       setupOf(c.s, h.name).look = l
-      c.changed("setup.look")
+      c.tell.changed("setup.look")
       return json(200, l)
     },
   },
@@ -609,11 +714,18 @@ export const setupRoutes: SetupRoute[] = [
       if (said && h.name === "changing") moved.add(h.name)
       const tooLate = said && h.name === "late-yes" && !late.has(h.name)
       if (tooLate) late.add(h.name)
-      const p = planOf(c.s, h, await c.body<PlanRequest>())
+      const { password, ...req } = await c.body<
+        PlanRequest & { password?: string }
+      >()
+      const no = said ? wrongPassword(password) : undefined
+      if (no) return no
+      const p = planOf(c.s, h, req)
       if (typeof p === "string") return fail(400, p)
-      if (p.problems?.length) return fail(409, p.problems.join("; "))
-      if (x.runs?.some((r) => r.state === "running"))
-        return fail(409, `a setup of ${h.name} runs already`)
+      if (p.problems?.length)
+        return json(409, {
+          error: `this setup cannot start: ${p.problems[0]}`,
+          plan: p,
+        })
       const asked = c.confirm(
         `setup ${h.name} ${p.hash}`,
         (confirm, expires, code) =>
@@ -631,6 +743,7 @@ export const setupRoutes: SetupRoute[] = [
         id: id(),
         host: h.name,
         state: "running",
+        guard_seconds: p.guard_seconds,
         stopping: false,
         started: iso(Date.now()),
         steps: p.steps.map((st) => ({
@@ -643,7 +756,7 @@ export const setupRoutes: SetupRoute[] = [
         after: p.after,
       }
       ;(x.runs ??= []).unshift(r)
-      void work(c.s, r, c.changed)
+      void work(c.s, r, c.tell)
       return json(202, r)
     },
   },
@@ -687,7 +800,7 @@ export const setupRoutes: SetupRoute[] = [
         error: undefined,
         stopping: false,
       })
-      void work(c.s, r, c.changed)
+      void work(c.s, r, c.tell)
       return json(202, r)
     },
   },

@@ -607,8 +607,8 @@ export function PromptBox({
   return (
     <Alert>
       <KeyRoundIcon />
-      <AlertTitle>ssh asks: {prompt.text.trim() || prompt.kind}</AlertTitle>
-      <AlertDescription className="flex w-full flex-col gap-3">
+      <AlertTitle className="wrap-anywhere">ssh asks: {prompt.text.trim() || prompt.kind}</AlertTitle>
+      <AlertDescription className="flex w-full flex-col gap-3 wrap-anywhere">
         {prompt.kind === "password" ? (
           <form onSubmit={send} className="flex w-full flex-col gap-2">
             <div className="flex w-full gap-2">

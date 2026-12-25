@@ -14,6 +14,7 @@ import {
 
 import { Failed, PageHeader, Reading, Section } from "@/components/page"
 import {
+  HostKeyHelp,
   HostPrompts,
   LookButton,
   StepMark,
@@ -35,8 +36,8 @@ import { Link, navigate } from "@/lib/router"
 import {
   canResume,
   focusStep,
+  askedHostKey,
   guardLeft,
-  guardOf,
   logLines,
   loginURL,
   mergeLog,
@@ -131,10 +132,10 @@ function RunView({
   const focus = focusStep(r)
   const step = r.steps.find((s) => s.id === picked) ?? focus
   const words = runWords(r)
-  const guard = guardOf(r.id)
+  const hostKey = canResume(r) && askedHostKey(r.error)
   const left =
-    r.state === "unknown" && focus?.guarded && guard
-      ? guardLeft(focus, guard, now)
+    r.state === "unknown" && focus?.guarded
+      ? guardLeft(focus, r.guard_seconds, now)
       : 0
 
   // What a look says shows on the setup's first page.
@@ -275,7 +276,7 @@ function RunView({
           error={error}
         />
       )}
-      {words.next && (
+      {words.next && !hostKey && (
         <p className="-mt-2 max-w-3xl text-muted-foreground">
           {words.next}{" "}
           {left > 0 && (
@@ -294,6 +295,7 @@ function RunView({
         </p>
       )}
       {running && <HostPrompts name={r.host} />}
+      {hostKey && <HostKeyHelp again="Resume" />}
       {r.steps.map(
         (s) => loginURL(s) && <SignIn key={s.id} step={s} url={loginURL(s)!} />
       )}
@@ -307,7 +309,7 @@ function RunView({
             <StepRow
               key={s.id}
               step={s}
-              guard={guard}
+              guard={r.guard_seconds}
               lost={!running && s.state === "running"}
               now={now}
               last={i === r.steps.length - 1}
@@ -377,7 +379,7 @@ function StepRow({
   onPick,
 }: {
   step: RunStep
-  guard?: number
+  guard: number
   lost: boolean
   now: number
   last: boolean
@@ -427,8 +429,8 @@ function StepRow({
           </span>
           {s.state === "running" && !lost && s.guarded && (
             <span className="block text-xs text-muted-foreground">
-              Proving a second login. If it fails, the server undoes this
-              {guard ? ` within ${guard} seconds` : " by itself"}.
+              Proving a second login. If it fails, the server undoes this within{" "}
+              {guard} seconds.
             </span>
           )}
         </span>

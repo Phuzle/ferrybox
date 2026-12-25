@@ -10,13 +10,12 @@ import {
   TriangleAlertIcon,
 } from "lucide-react"
 
-import { Failed, Section } from "@/components/page"
+import { Cli, Failed, Section } from "@/components/page"
 import { Segments } from "@/components/segments"
 import { State } from "@/components/state"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
@@ -25,6 +24,13 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
+import {
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldLabel,
+} from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { copyText, errorMessage, runAction } from "@/lib/actions"
 import { plural, sentence } from "@/lib/format"
@@ -33,7 +39,7 @@ import { Link, navigate } from "@/lib/router"
 import {
   askStart,
   confirmStart,
-  keepGuard,
+  passwordProblem,
   portText,
   said,
   setupApi,
@@ -70,9 +76,11 @@ export function ReviewStage({
   const [ask, setAsk] = React.useState<StartAsk>()
   const [again, setAgain] = React.useState(false)
   const [shown, setShown] = React.useState(false)
+  const start = React.useRef<HTMLButtonElement>(null)
   const [busy, setBusy] = React.useState(false)
   const [changed, setChanged] = React.useState(false)
   const [error, setError] = React.useState<unknown>()
+  const [wrong, setWrong] = React.useState<ReturnType<typeof passwordProblem>>()
   const todo = plan.steps.filter((s) => s.state !== "done")
   const problems = plan.problems ?? []
   const warnings = plan.warnings ?? []
@@ -82,6 +90,7 @@ export function ReviewStage({
   const go = async (send: () => Promise<StartResult>, second: boolean) => {
     setBusy(true)
     setError(undefined)
+    setWrong(undefined)
     const r = await runAction(send, {
       error: "The setup did not start",
       quiet: true,
@@ -89,17 +98,20 @@ export function ReviewStage({
     })
     setBusy(false)
     if (!r.ok) {
+      const why = second ? passwordProblem(r.error) : undefined
+      setWrong(why)
+      if (why) return
       setShown(false)
       setError(r.error)
     } else if (r.value.is === "started") {
       queryCache.set(setupKeys.run(r.value.run.id), r.value.run)
-      keepGuard(r.value.run.id, plan.guard_seconds)
       navigate(setupPath(name, { run: r.value.run.id }))
     } else if (r.value.changed) {
       // The yes was for another plan: this one is read first.
       setShown(false)
       setChanged(true)
       onPlan(r.value.ask.plan)
+      queryCache.invalidate(setupTouches)
       window.scrollTo(0, 0)
     } else {
       setChanged(false)
@@ -108,7 +120,8 @@ export function ReviewStage({
       setShown(true)
     }
   }
-  const post = (confirm?: string) => setupApi.start(name, request, confirm)
+  const post = (confirm?: string, password?: string) =>
+    setupApi.start(name, request, confirm, password)
 
   return (
     <div className="flex flex-col gap-8">
@@ -131,7 +144,7 @@ export function ReviewStage({
           </AlertDescription>
         </Alert>
       )}
-      {changed && (
+      {changed && problems.length === 0 && (
         <Alert>
           <TriangleAlertIcon className="text-warn-text!" />
           <AlertTitle>The plan changed since you read it</AlertTitle>
@@ -221,6 +234,7 @@ export function ReviewStage({
           <Link href={setupPath(name, { stage: "choose" })}>Back</Link>
         </Button>
         <Button
+          ref={start}
           disabled={busy || problems.length > 0 || !todo.length}
           onClick={() => void go(() => askStart(post, plan.hash), false)}
         >
@@ -237,7 +251,15 @@ export function ReviewStage({
         open={shown}
         onOpenChange={(o) => !o && !busy && setShown(false)}
       >
-        <AlertDialogContent className="data-[size=default]:sm:max-w-md">
+        <AlertDialogContent
+          className="data-[size=default]:sm:max-w-md"
+          onCloseAutoFocus={(e) => {
+            // The button was off while the question came, so it is not known
+            // as where the focus was.
+            e.preventDefault()
+            start.current?.focus({ preventScroll: true })
+          }}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>Set up {name}?</AlertDialogTitle>
             <AlertDialogDescription asChild>
@@ -257,22 +279,85 @@ export function ReviewStage({
               </div>
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={busy}>Not now</AlertDialogCancel>
-            <AlertDialogAction
-              disabled={busy}
-              onClick={(e) => {
-                e.preventDefault()
-                if (ask) void go(() => confirmStart(post, ask), true)
-              }}
-            >
-              {busy && <Spinner data-icon="inline-start" />}
-              Set it up
-            </AlertDialogAction>
-          </AlertDialogFooter>
+          {ask && (
+            <YesForm
+              key={ask.confirm}
+              busy={busy}
+              wrong={wrong}
+              onYes={(password) =>
+                go(() => confirmStart(post, ask, password), true)
+              }
+            />
+          )}
         </AlertDialogContent>
       </AlertDialog>
     </div>
+  )
+}
+
+// YesForm is the yes with the dashboard password. It lives as long as the
+// question does, and the password with it: every answer empties the field.
+function YesForm({
+  busy,
+  wrong,
+  onYes,
+}: {
+  busy: boolean
+  wrong?: ReturnType<typeof passwordProblem>
+  onYes: (password: string) => Promise<void>
+}) {
+  const [password, setPassword] = React.useState("")
+  const field = React.useRef<HTMLInputElement>(null)
+  return (
+    <form
+      className="flex flex-col gap-4"
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (busy || !password) return // an empty one counts as a wrong try
+        setPassword("")
+        void onYes(password).then(() => field.current?.focus())
+      }}
+    >
+      <Field data-invalid={wrong ? true : undefined}>
+        <FieldLabel htmlFor="setup-password">Dashboard password</FieldLabel>
+        <Input
+          ref={field}
+          id="setup-password"
+          type="password"
+          autoComplete="current-password"
+          autoFocus
+          readOnly={busy}
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          aria-invalid={wrong ? true : undefined}
+          aria-describedby="setup-password-why"
+        />
+        <FieldDescription id="setup-password-why">
+          A setup can change everything on the server, so ferrybox checks that
+          it is you.
+        </FieldDescription>
+        {wrong && (
+          <FieldError>
+            {wrong.text}
+            {wrong.command && (
+              <>
+                {" "}
+                <Cli args={wrong.command} />, then type it here.
+              </>
+            )}
+          </FieldError>
+        )}
+      </Field>
+      <AlertDialogFooter>
+        <AlertDialogCancel type="button" disabled={busy}>
+          Not now
+        </AlertDialogCancel>
+        <Button type="submit" disabled={busy || !password}>
+          {busy && <Spinner data-icon="inline-start" />}
+          Set it up
+        </Button>
+      </AlertDialogFooter>
+    </form>
   )
 }
 
@@ -305,9 +390,9 @@ export function AfterText({
       <p className="text-muted-foreground">
         {ours
           ? done
-            ? `ferrybox changed it to this, after a backup of the old one. ssh ${name} logs in as the new user.`
-            : `ferrybox changes it to this at the end, after a backup, so that ssh ${name} logs in as the new user.`
-          : `It is in your own SSH config, which ferrybox never edits. ${done ? "Change it there to this:" : "At the end, change it there to this:"}`}
+            ? `ferrybox put these lines in it, after a backup of the old ones. ssh ${name} logs in as the new user.`
+            : `ferrybox puts these lines in it at the end, after a backup, so that ssh ${name} logs in as the new user.`
+          : `It is in your own SSH config, which ferrybox never edits. ${done ? "Put" : "At the end, put"} these lines under Host ${name} there, instead of the ones for the user and the key:`}
       </p>
       {done && off && !ours && (
         <p>

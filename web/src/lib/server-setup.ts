@@ -70,7 +70,8 @@ export type Look = {
   reasons?: string[] | null
   ssh: {
     ports: number[]
-    root_login: "yes" | "prohibit-password" | "no" | (string & {})
+    // "": ferrybox could not read sshd's settings.
+    root_login: "yes" | "prohibit-password" | "no" | "" | (string & {})
     password_login: boolean
   }
   firewall:
@@ -132,6 +133,8 @@ export type SetupRun = {
   id: string
   host: string
   state: RunState
+  // guard_seconds is the plan's.
+  guard_seconds: number
   stopping: boolean
   started: string
   ended?: string
@@ -160,11 +163,13 @@ export const setupApi = {
   look: (host: string) => request<Look>("POST", `${setupKeys.host(host)}/look`),
   plan: (host: string, r: PlanRequest) =>
     request<Plan>("POST", `${setupKeys.host(host)}/plan`, r),
-  start: (host: string, r: PlanRequest, confirm?: string) =>
+  // password is the dashboard's: only a start that was confirmed carries it,
+  // in the body, and nothing here keeps it.
+  start: (host: string, r: PlanRequest, confirm?: string, password?: string) =>
     request<SetupRun>(
       "POST",
       withSearch(`${setupKeys.host(host)}/runs`, { confirm }),
-      r
+      confirm ? { ...r, password } : r
     ),
   log: (id: string, step: string, after: number) =>
     request<StepLog>("GET", `${setupKeys.log(id, step)}&after=${after}`),
@@ -336,14 +341,16 @@ export function findings(l: Look): Finding[] {
   )
   const root = l.ssh.root_login
   out.push(
-    root === "no"
-      ? { label: "Root login", value: "Off", tone: "ok" }
-      : {
-          label: "Root login",
-          value: root === "prohibit-password" ? "With a key only" : "Allowed",
-          tone: "warn",
-          note: would("The setup turns it off"),
-        }
+    root === ""
+      ? { label: "Root login", value: "Not known", tone: "idle" }
+      : root === "no"
+        ? { label: "Root login", value: "Off", tone: "ok" }
+        : {
+            label: "Root login",
+            value: root === "prohibit-password" ? "With a key only" : "Allowed",
+            tone: "warn",
+            note: would("The setup turns it off"),
+          }
   )
   out.push(
     l.ssh.password_login
@@ -353,7 +360,9 @@ export function findings(l: Look): Finding[] {
           tone: "warn",
           note: would("Anyone can try passwords. The setup turns it off"),
         }
-      : { label: "Password login", value: "Off", tone: "ok" }
+      : root === ""
+        ? { label: "Password login", value: "Not known", tone: "idle" }
+        : { label: "Password login", value: "Off", tone: "ok" }
   )
   out.push(
     l.firewall === "none"
@@ -595,8 +604,10 @@ export function inputProblem(
     return "Use one line of plain text."
   if (plugin === "user" && i.id === "name") {
     if (v === "root") return "Pick a name other than root."
-    if (!/^[a-z_][a-z0-9_-]{0,31}$/.test(v))
-      return "Use small letters, digits, - and _ only, starting with a letter."
+    if (!/^[a-z]/.test(v)) return "Start with a small letter."
+    if (!/^[a-z0-9_-]+$/.test(v))
+      return "Use small letters, digits, - and _ only."
+    if (v.length > 31) return "Use at most 31 characters."
   }
   if (i.kind === "host" && !hostText.test(v))
     return "Use a name such as app.example.com."
@@ -655,11 +666,12 @@ export function planRequest(all: Plugin[], c: Choice): PlanRequest {
 
 export type StartAsk = { confirm: string; expires: string; plan: Plan }
 export type StartResult =
-  // The daemon asks; changed: its plan is not the one that was read.
+  // The daemon asks; changed: its plan is not the one that was read, or it
+  // cannot start any more (no token then, and the plan says why).
   | { is: "asked"; ask: StartAsk; changed: boolean }
   | { is: "started"; run: SetupRun }
 
-type Post = (confirm?: string) => Promise<SetupRun>
+type Post = (confirm?: string, password?: string) => Promise<SetupRun>
 
 const askIn = (e: unknown): StartAsk | undefined => {
   if (
@@ -670,10 +682,15 @@ const askIn = (e: unknown): StartAsk | undefined => {
   )
     return undefined
   const b = e.body as Partial<StartAsk>
-  return b.confirm && b.plan
-    ? { confirm: b.confirm, expires: b.expires ?? "", plan: b.plan }
+  return b.plan
+    ? { confirm: b.confirm ?? "", expires: b.expires ?? "", plan: b.plan }
     : undefined
 }
+const asked = (ask: StartAsk, read: string): StartResult => ({
+  is: "asked",
+  ask,
+  changed: !ask.confirm || ask.plan.hash !== read,
+})
 
 // askStart sends the request without a token: the daemon starts nothing and
 // answers with one. read is the hash of the plan on screen.
@@ -683,39 +700,61 @@ export async function askStart(post: Post, read: string): Promise<StartResult> {
   } catch (e) {
     const ask = askIn(e)
     if (!ask) throw e
-    return { is: "asked", ask, changed: ask.plan.hash !== read }
+    return asked(ask, read)
   }
 }
 
-// confirmStart sends the token back. For one that ran out, was used, or is for
+// confirmStart sends the token back, with the dashboard password. For one that ran out, was used, or is for
 // a plan that changed since, the daemon sends a new one with the plan as it is
-// now, and the user says yes again.
+// now, and the user says yes again. A wrong password leaves the token good.
 export async function confirmStart(
   post: Post,
-  ask: StartAsk
+  ask: StartAsk,
+  password: string
 ): Promise<StartResult> {
   try {
-    return { is: "started", run: await post(ask.confirm) }
+    return { is: "started", run: await post(ask.confirm, password) }
   } catch (e) {
-    const fresh = errorCode(e) === "confirm_stale" ? askIn(e) : undefined
+    const fresh = askIn(e)
     if (!fresh) throw e
-    return {
-      is: "asked",
-      ask: fresh,
-      changed: fresh.plan.hash !== ask.plan.hash,
-    }
+    return asked(fresh, ask.plan.hash)
   }
 }
 
-// ---- a run
+// passwordProblem is what to say at the password's field, with the command
+// that helps, or undefined when the start failed for another reason.
+export function passwordProblem(
+  e: unknown
+): { text: string; command?: string } | undefined {
+  switch (errorCode(e)) {
+    case "password_wrong":
+      return { text: "That is not the dashboard password. Try again." }
+    case "password_not_set":
+      return {
+        text: "The dashboard has no password yet. Set one in a terminal with",
+        command: "password",
+      }
+    case "password_wait": {
+      const min = Math.ceil(((e as ApiError).retryAfter ?? 60) / 60)
+      return {
+        text: `Too many wrong passwords. Try again in ${min <= 1 ? "a minute" : `${min} minutes`}.`,
+      }
+    }
+  }
+  return undefined
+}
 
-// How long the server waits for ferrybox's word after a guarded step. The
-// plan says it and a run does not, so it is kept from the start of a run; a
-// page that was loaded again tells it without a number.
-const guards = new Map<string, number>()
-export const keepGuard = (run: string, seconds: number) =>
-  void guards.set(run, seconds)
-export const guardOf = (run: string): number | undefined => guards.get(run)
+// ---- ssh's question about a server's key
+
+// askedHostKey: ssh gave up because nobody said that a new server's key is to
+// be trusted. Only a terminal can answer that. A key that changed is another
+// matter: ferrybox says what to do about it.
+export const askedHostKey = (e: string | undefined): boolean =>
+  !!e &&
+  /host key verification failed/i.test(e) &&
+  !/has changed|strict checking/i.test(e)
+
+// ---- a run
 
 export const stepStates: Record<StepState, { label: string; tone: Tone }> = {
   waiting: { label: "Waiting", tone: "idle" },
@@ -762,7 +801,7 @@ export type RunWords = {
 }
 
 // runWords is how a run goes or ended, and what to do next.
-export function runWords(r: SetupRun, guard = guardOf(r.id)): RunWords {
+export function runWords(r: SetupRun): RunWords {
   const { done, total } = runProgress(r)
   const at = focusStep(r)
   const step = at?.name ?? "A step"
@@ -826,10 +865,18 @@ export function runWords(r: SetupRun, guard = guardOf(r.id)): RunWords {
             : "The connection dropped before the server could answer.",
         next: !at?.guarded
           ? "Look at the server again, then resume."
-          : `Without a word from ferrybox, the server puts its old settings back ${guard ? `within ${guard} seconds. Look at it again after that, then resume.` : "by itself. Give it a few minutes and look at it again, then resume."}`,
+          : `Without a word from ferrybox, the server puts its old settings back within ${r.guard_seconds} seconds. Look at it again after that, then resume.`,
       }
     case "failed":
-      if (at?.state === "put_back")
+      // It ended between steps: often before the first, at the login.
+      if (at?.state !== "failed" && at?.state !== "put_back")
+        return {
+          title: `The setup of ${r.host} failed`,
+          tone: "bad",
+          what: r.error ? said(r.error) : "ferrybox could not go on.",
+          next: "What was done stays. Fix the cause, then resume.",
+        }
+      if (at.state === "put_back")
         return {
           title: "The server put its old settings back",
           tone: "warn",

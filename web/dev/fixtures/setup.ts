@@ -44,6 +44,7 @@ const fixture: FixtureFn = (now) => {
     }),
     host("changing", "203.0.113.52"),
     host("late-yes", "203.0.113.53"),
+    host("new-key", "203.0.113.54"),
     host("untouched", "203.0.113.51"),
   ]
   const looked = (name: string, ago: number) =>
@@ -73,6 +74,7 @@ const fixture: FixtureFn = (now) => {
     id: "live1",
     host: "web-live",
     state: "done",
+    guard_seconds: 90,
     stopping: false,
     started: iso(at),
     ended: iso(at + 6 * min),
@@ -87,7 +89,7 @@ const fixture: FixtureFn = (now) => {
     after: {
       host_entry: "changed",
       lines:
-        "Host web-live\n  HostName 203.0.113.42\n  User deploy\n  IdentityFile ~/.ssh/ferrybox/pubkeys/5e1f0a2b3c4d.pub\n  IdentitiesOnly yes",
+        "User deploy\nIdentityFile ~/.ssh/ferrybox/pubkeys/5e1f0a2b3c4d.pub\nIdentitiesOnly yes",
     },
   }
   return {

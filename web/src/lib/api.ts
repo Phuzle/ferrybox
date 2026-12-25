@@ -287,10 +287,13 @@ export class ApiError extends Error {
   status: number
   // body is the JSON error body, when there was one.
   body?: unknown
-  constructor(status: number, message: string, body?: unknown) {
+  // retryAfter is the Retry-After header, in seconds.
+  retryAfter?: number
+  constructor(status: number, message: string, body?: unknown, retryAfter?: number) {
     super(message)
     this.status = status
     this.body = body
+    this.retryAfter = retryAfter
   }
 }
 
@@ -345,7 +348,7 @@ export async function request<T>(
     } catch {
       // not JSON
     }
-    throw new ApiError(res.status, message, data)
+    throw new ApiError(res.status, message, data, Number(res.headers.get("Retry-After")) || undefined)
   }
   if (res.status === 204) return undefined as T
   return (await res.json()) as T

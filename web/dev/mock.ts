@@ -2334,7 +2334,7 @@ for (const r of setupRoutes)
     handle: (c) =>
       r.handle({
         ...c,
-        changed: (kind) => syncChange(c.s, kind),
+        tell: { changed: (kind) => syncChange(c.s, kind), notify: (n) => void notify(c.s, n) },
         confirm: (target, ask, refuse) => {
           const no = confirmed(c, target, ask)
           if (!c.url.searchParams.has("confirm") || (!no && !refuse)) return no
