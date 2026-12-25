@@ -16,6 +16,8 @@ const byPrefix: [string, string[]][] = [
   ["prompt.", ["/v1/prompts"]],
   ["sync.backup.", [...runData, "/v1/sync/tenants", "/v1/sync/jobs"]],
   ["sync.test.", testData],
+  // A setup that ended may have changed the host's entry.
+  ["setup.", ["/v1/hosts", "/v1/setup-runs", "/v1/activity"]],
   ["ferrybox.update", ["/v1/status", "/v1/update"]],
 ]
 
