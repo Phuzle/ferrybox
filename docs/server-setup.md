@@ -20,7 +20,9 @@ ferrybox plugins ls                                # every step and addon
 ferrybox plugins show sshd                         # what one does, with its scripts
 ```
 
-In the dashboard: open the host and choose **Set up**.
+In the dashboard: open the host and choose **Set up**. The start asks for the dashboard password again, since it gives root's
+work on a server to whoever sits at the browser. Wrong tries count together with those at sign-in: after five in a minute,
+both wait.
 
 | Flag | |
 | --- | --- |

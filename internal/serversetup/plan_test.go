@@ -173,10 +173,10 @@ func TestPlanOwnHost(t *testing.T) {
 }
 
 func TestConfirm(t *testing.T) {
-	e, w := setup(t)
+	e, w := realTime(t)
 	runs := func(path string, r PlanRequest) (int, Ask) {
 		var a Ask
-		return e.call("POST", "/v1/hosts/vps/setup/runs"+path, r, &a), a
+		return e.call("POST", "/v1/hosts/vps/setup/runs"+path, confirmed(r, dashboardPassword), &a), a
 	}
 	stale := func(what, token string, r PlanRequest) {
 		t.Helper()
@@ -206,7 +206,7 @@ func TestConfirm(t *testing.T) {
 	e.looked("vps", w.look)
 	_, a = runs("", req("updates"))
 	var run Run
-	if code := e.call("POST", "/v1/hosts/vps/setup/runs?confirm="+a.Confirm, req("updates"), &run); code != http.StatusAccepted || run.State != RunRunning {
+	if code := e.call("POST", "/v1/hosts/vps/setup/runs?confirm="+a.Confirm, confirmed(req("updates"), dashboardPassword), &run); code != http.StatusAccepted || run.State != RunRunning {
 		t.Fatalf("%d %+v", code, run)
 	}
 	e.wait(run.ID, 20*time.Second)
@@ -239,6 +239,7 @@ func TestRoutes(t *testing.T) {
 		{"POST", "/v1/hosts/vps/setup/plan", req("updates"), 200},
 		{"POST", "/v1/hosts/vps/setup/plan", `{"steps":[],"host":"x"}`, 400},
 		{"POST", "/v1/hosts/vps/setup/plan", `not json`, 400},
+		{"POST", "/v1/hosts/vps/setup/plan", confirmed(req("updates"), "x"), 400}, // only a start takes it
 		{"POST", "/v1/hosts/vps/setup/plan", req("nope"), 400},
 		{"GET", "/v1/setup-runs/" + run.ID, nil, 200},
 		{"GET", "/v1/setup-runs/..%2f..%2fx", nil, 404},

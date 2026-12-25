@@ -19,10 +19,23 @@ var allSteps = []string{"updates", pluginUser, pluginFirewall, pluginSSHD, "swap
 func setup(t *testing.T) (*env, *world) {
 	t.Helper()
 	w := newWorld()
-	e := newEnv(t, w.set)
+	return setupWith(t, w, w.set), w
+}
+
+// realTime is setup with the real clock in the service: the tests' fast one
+// would use up a confirm token while a password is hashed.
+func realTime(t *testing.T) (*env, *world) {
+	t.Helper()
+	w := newWorld()
+	return setupWith(t, w, func(s *Service) { w.set(s); s.Now = time.Now }), w
+}
+
+func setupWith(t *testing.T, w *world, set func(*Service)) *env {
+	t.Helper()
+	e := newEnv(t, set)
 	e.alias("vps", "HostName 192.0.2.1", "User root")
 	e.looked("vps", w.look)
-	return e, w
+	return e
 }
 
 // looked saves l as the last look at a host.

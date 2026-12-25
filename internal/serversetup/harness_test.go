@@ -3,6 +3,7 @@ package serversetup
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -29,6 +30,7 @@ import (
 	"github.com/Phuzle/ferrybox/internal/keys/store"
 	"github.com/Phuzle/ferrybox/internal/notify"
 	"github.com/Phuzle/ferrybox/internal/sshm"
+	"github.com/Phuzle/ferrybox/internal/web"
 )
 
 func TestMain(m *testing.M) {
@@ -96,6 +98,29 @@ type env struct {
 	set     func(*Service) // before each start
 	known   strings.Builder
 	key     keys.Key // the setup's
+	auth    *web.Auth
+	cookie  *http.Cookie // of the signed-in browser that call is
+	log     *safeBuffer  // all that the daemon would log
+}
+
+// dashboardPassword is made up for each test run.
+var dashboardPassword = "pw-" + rand.Text()
+
+type safeBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *safeBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *safeBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }
 
 func newEnv(t *testing.T, set func(*Service)) *env {
@@ -108,7 +133,7 @@ func newEnv(t *testing.T, set func(*Service)) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	e := &env{t: t, dir: dir, home: filepath.Join(dir, "home"), secrets: store.NewMemory(), rec: &recorder{}, set: set}
+	e := &env{t: t, dir: dir, home: filepath.Join(dir, "home"), secrets: store.NewMemory(), rec: &recorder{}, set: set, log: &safeBuffer{}}
 	if err := os.MkdirAll(sshm.Paths{Home: e.home}.FerryboxDir(), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -117,10 +142,14 @@ func newEnv(t *testing.T, set func(*Service)) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { d.Close() })
-	e.h = host{daemon.Workspace{Dir: dir}, d, slog.New(slog.NewTextHandler(io.Discard, nil))}
+	e.h = host{daemon.Workspace{Dir: dir}, d, nil}
+	var out io.Writer = e.log
 	if testing.Verbose() {
-		e.h.log = slog.New(slog.NewTextHandler(t.Output(), nil))
+		out = io.MultiWriter(e.log, t.Output())
 	}
+	e.h.log = slog.New(slog.NewTextHandler(out, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	e.auth = web.NewAuth(d.DB)
+	e.auth.Log = e.h.log
 	if e.m, err = keys.OpenManager(e.secrets, d.DB); err != nil {
 		t.Fatal(err)
 	}
@@ -324,7 +353,28 @@ func (e *env) logText(id, step string) string {
 	}
 }
 
-// call uses the HTTP API as the dashboard does.
+// signIn sets the dashboard password and signs a browser in.
+func (e *env) signIn() {
+	e.t.Helper()
+	if err := e.auth.SetPassword(context.Background(), dashboardPassword); err != nil {
+		e.t.Fatal(err)
+	}
+	token, err := e.auth.Login(context.Background(), dashboardPassword)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.cookie = &http.Cookie{Name: web.CookieName, Value: token}
+}
+
+// confirmed is r with the dashboard password, as a confirmed start sends it.
+func confirmed(r PlanRequest, password string) any {
+	return struct {
+		PlanRequest
+		Password string `json:"password"`
+	}{r, password}
+}
+
+// call uses the HTTP API as the dashboard does, signed in.
 func (e *env) call(method, path string, body, out any) int {
 	e.t.Helper()
 	var b []byte
@@ -337,7 +387,11 @@ func (e *env) call(method, path string, body, out any) int {
 	}
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(method, path, bytes.NewReader(b))
-	api.NewHTTPHandler(backend{}, e.s.Routes()...).ServeHTTP(w, r)
+	if e.cookie == nil {
+		e.signIn()
+	}
+	r.AddCookie(e.cookie)
+	web.Handler(api.NewHTTPHandler(backend{}, e.s.Routes()...), e.auth, nil).ServeHTTP(w, r)
 	if out != nil {
 		if err := json.Unmarshal(w.Body.Bytes(), out); err != nil {
 			e.t.Fatalf("%s %s: %d %s: %v", method, path, w.Code, w.Body, err)

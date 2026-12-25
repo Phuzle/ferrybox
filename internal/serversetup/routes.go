@@ -9,6 +9,7 @@ import (
 
 	"github.com/Phuzle/ferrybox/internal/api"
 	"github.com/Phuzle/ferrybox/internal/keys"
+	"github.com/Phuzle/ferrybox/internal/web"
 )
 
 const maxBody = 64 << 10
@@ -20,7 +21,8 @@ const maxBody = 64 << 10
 //	POST /v1/hosts/{name}/setup/look      logs in, changes nothing -> Look
 //	GET  /v1/hosts/{name}/setup           {"look": Look or null, "runs": [...]}
 //	POST /v1/hosts/{name}/setup/plan      PlanRequest -> Plan; logs in nowhere
-//	POST /v1/hosts/{name}/setup/runs      PlanRequest: 409 with an Ask, then with ?confirm=<token> 202 Run
+//	POST /v1/hosts/{name}/setup/runs      PlanRequest: 409 with an Ask, then with ?confirm=<token> 202 Run.
+//	                                      Over HTTP, the confirmed one has "password" too: the dashboard's, again
 //	GET  /v1/setup-runs/{id}              Run
 //	GET  /v1/setup-runs/{id}/log          ?step=&after= -> {"text","next","done"}
 //	POST /v1/setup-runs/{id}/resume       202 Run; no token: it does only what was confirmed
@@ -31,6 +33,9 @@ func (s *Service) Routes() []api.Route {
 			code, body, err := f(w, r)
 			if err != nil {
 				fail(w, err)
+				return
+			}
+			if code == 0 { // f has answered
 				return
 			}
 			api.WriteJSON(w, code, body)
@@ -60,11 +65,20 @@ func (s *Service) Routes() []api.Route {
 			return http.StatusOK, p, err
 		}),
 		on("POST /v1/hosts/{name}/setup/runs", func(w http.ResponseWriter, r *http.Request) (int, any, error) {
-			var req PlanRequest
+			// The password stays here: Begin and all behind it never see it.
+			var req struct {
+				PlanRequest
+				Password string `json:"password"`
+			}
 			if err := decode(w, r, &req); err != nil {
 				return 0, nil, err
 			}
-			run, ask, err := s.Begin(r.Context(), r.PathValue("name"), req, r.URL.Query().Get("confirm"))
+			token := r.URL.Query().Get("confirm")
+			// Before the token is spent, so that a typing error costs no new one.
+			if token != "" && !web.PasswordAgain(w, r, req.Password) {
+				return 0, nil, nil
+			}
+			run, ask, err := s.Begin(r.Context(), r.PathValue("name"), req.PlanRequest, token)
 			if ask != nil {
 				return http.StatusConflict, ask, nil
 			}
