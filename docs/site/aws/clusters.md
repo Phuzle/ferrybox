@@ -54,7 +54,7 @@ Then open `http://localhost:8080`. ferrybox keeps it up, as every [tunnel](../ss
 
 - **A tunnel**: switch it off, or remove it, on the [Tunnels](dashboard:/tunnels) page.
 - **The current context**: choose **Use** on the one from before.
-- **A cluster in the kubeconfig**: remove its context on the [Contexts](dashboard:/aws/contexts) tab. ferrybox makes a backup first. The cluster itself stays in AWS. In a terminal, use `kubectl config delete-context NAME`.
+- **A cluster in the kubeconfig**: on the [Contexts](dashboard:/aws/contexts) tab, open the menu of its row and choose **Remove from kubeconfig…**. ferrybox makes a backup first. The cluster itself stays in AWS. In a terminal, use `kubectl config delete-context NAME`.
 
 ## What can go wrong
 

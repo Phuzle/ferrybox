@@ -20,7 +20,7 @@ Words in capitals are for you to fill in. `ferrybox forwards ls` shows the ID of
 | Hid a key | The key, **More**, **Show in lists** | `ferrybox keys unhide KEY` |
 | Rotated a key on a server | The key, **Rotation**, **Undo**, while the old line is there | `ferrybox keys rotate -undo HOST KEY` |
 | Set a server up | **Stop** ends it after a step. No undo for finished steps, see [below](#what-cannot-be-taken-back) | `ferrybox setup-server -cancel HOST` |
-| Sent files to a server | Delete them there | `ssh HOST rm FILE` |
+| Sent files to a server | The host, **Take the files back**, shows the command, until you leave the page | `ssh HOST rm FILE` |
 
 ### Hosts and SSH config
 
@@ -67,7 +67,7 @@ Words in capitals are for you to fill in. `ferrybox forwards ls` shows the ID of
 | Moved keys to the Keychain | The profile, **Put back in the file** | `ferrybox aws keys restore PROFILE` |
 | Set a default profile | [Sessions](dashboard:/aws/sessions), **Clear default** | `ferrybox aws default -clear` |
 | Signed in | The session, **Sign out** | `aws sso logout` ends all sign-ins |
-| Added a cluster to the kubeconfig | [Contexts](dashboard:/aws/contexts), remove the context | `kubectl config delete-context NAME` |
+| Added a cluster to the kubeconfig | [Contexts](dashboard:/aws/contexts), the menu of the row, **Remove from kubeconfig…** | `kubectl config delete-context NAME` |
 | Changed the current context | [Contexts](dashboard:/aws/contexts), **Use** on the one before | `ferrybox kube use CONTEXT` |
 
 ### ferrybox itself

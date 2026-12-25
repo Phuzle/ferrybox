@@ -77,7 +77,7 @@ Two kinds of questions are only answered in a terminal, with `ferrybox prompts`:
 - [Notifications](dashboard:/settings/notifications): see above.
 - [Updates](dashboard:/settings/updates): which version this is, and **Check now** for a newer one.
 
-The version, the folders and the logs for a problem report are in Settings too, under **About**.
+The version, the folders and the logs for a problem report are in [Settings, About](dashboard:/settings/about).
 
 A few settings are only in the file `~/ferrybox/config.json`, because they decide who can reach ferrybox. Restart with `ferrybox setup` after you change them.
 
