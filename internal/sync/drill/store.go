@@ -6,15 +6,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 )
 
 const (
 	// KeepTests is how many tests of a job are kept.
 	KeepTests = 50
-	// rememberRows is how long a table that had rows is still expected to
-	// have some.
+	// rememberRows is how long a table that had rows is still expected to be
+	// there and to have some.
 	rememberRows = 30 * 24 * time.Hour
+	// maxGone is how many missing tables of a job are remembered: names come
+	// from the backup, and could be new ones each time.
+	maxGone = 2000
 )
 
 // ErrUnknown: no such app, job, snapshot or test.
@@ -219,6 +223,18 @@ type seen struct {
 	hadAt   string
 }
 
+// had is the last count above zero and its time, or zeros if there is none
+// or, for one before the last count, it is from before limit.
+func (v seen) had(limit time.Time) (rows int64, at string) {
+	if v.rows > 0 {
+		return v.rows, v.at
+	}
+	if v.hadRows > 0 && parseStamp(v.hadAt).After(limit) {
+		return v.hadRows, v.hadAt
+	}
+	return 0, ""
+}
+
 // counts are a job's tables, by database and name: before this test, and in
 // it.
 type counts struct {
@@ -226,10 +242,14 @@ type counts struct {
 	now    map[string]map[string]int64
 	// kept are databases whose old counts stay: this test could not look.
 	kept map[string]bool
+	// gone are tables with rows that this backup lacks, by database. They
+	// stay remembered, so the next tests miss them too, until rememberRows
+	// after rows were last seen in them.
+	gone map[string][]string
 }
 
 func (s *testStore) counts(ctx context.Context, tenant, job string) (*counts, error) {
-	c := &counts{before: map[string]map[string]seen{}, now: map[string]map[string]int64{}, kept: map[string]bool{}}
+	c := &counts{before: map[string]map[string]seen{}, now: map[string]map[string]int64{}, kept: map[string]bool{}, gone: map[string][]string{}}
 	rows, err := s.db.QueryContext(ctx, `SELECT database, name, rows, at, had_rows, had_at FROM sync_test_tables WHERE tenant = ? AND job = ?`, tenant, job)
 	if err != nil {
 		return nil, err
@@ -259,6 +279,11 @@ func (c *counts) save(ctx context.Context, tx *sql.Tx, t Test) error {
 			return err
 		}
 	}
+	add := func(d, name string, v seen) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO sync_test_tables (tenant, job, database, name, rows, at, had_rows, had_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			t.Tenant, t.Job, d, name, v.rows, v.at, v.hadRows, v.hadAt)
+		return err
+	}
 	for d, tables := range c.now {
 		for name, n := range tables {
 			v := seen{rows: n, at: t.Started, hadRows: n, hadAt: t.Started}
@@ -266,10 +291,26 @@ func (c *counts) save(ctx context.Context, tx *sql.Tx, t Test) error {
 				old := c.before[d][name]
 				v.hadRows, v.hadAt = old.hadRows, old.hadAt
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO sync_test_tables (tenant, job, database, name, rows, at, had_rows, had_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-				t.Tenant, t.Job, d, name, v.rows, v.at, v.hadRows, v.hadAt); err != nil {
+			if err := add(d, name, v); err != nil {
 				return err
 			}
+		}
+	}
+	limit, left := parseStamp(t.Started).Add(-rememberRows), maxGone
+	for _, d := range slices.Sorted(mapKeys(c.gone)) {
+		for _, name := range c.gone[d] {
+			if left == 0 {
+				return nil
+			}
+			v := c.before[d][name]
+			if !parseStamp(v.hadAt).After(limit) {
+				continue
+			}
+			v.rows, v.at = 0, t.Started // reported now; had says for how long
+			if err := add(d, name, v); err != nil {
+				return err
+			}
+			left--
 		}
 	}
 	return nil
