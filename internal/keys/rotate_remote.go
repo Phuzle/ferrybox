@@ -193,6 +193,17 @@ type Guard struct {
 	Seconds int
 }
 
+// GuardTime is how long after a removal the server may still put the line
+// back, when its guard waits seconds (0 means guardSeconds). The guard counts
+// sleeps, which take longer on a busy server, and gives a stuck shell five
+// more.
+func GuardTime(seconds int) time.Duration {
+	if seconds <= 0 {
+		seconds = guardSeconds
+	}
+	return time.Duration(seconds+15) * time.Second
+}
+
 // RotateRemove takes gone's line out of host's authorized_keys, over a login
 // (r's options) that must have used stays and only stays. The server puts the
 // line back unless g.Fresh works and it is told so. It answers Removed, or
@@ -200,7 +211,8 @@ type Guard struct {
 //
 // Any error means the line is there, or will be again within the guard's
 // time; with ErrUnknownEnd that is not certain, as the last answer may have
-// been lost on the way.
+// been lost on the way. Until GuardTime is over, a line that is gone, or a
+// second RotateRemove's Absent, does not mean that it stays so.
 func (r Remote) RotateRemove(ctx context.Context, gone, stays Key, host string, g Guard) (InstallResult, error) {
 	if err := checkDestination(host); err != nil {
 		return "", err

@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -66,6 +67,7 @@ type env struct {
 	s       *Service
 	stop    func(context.Context) error
 	known   strings.Builder
+	skew    atomic.Int64 // how far the service's clock is ahead
 	old     keys.Key
 }
 
@@ -169,6 +171,7 @@ func (e *env) start() {
 		Remote:       keys.Remote{Args: []string{"-F", e.path("config")}},
 		Paths:        sshm.Paths{Home: e.home},
 		guardSeconds: 20,
+		Now:          func() time.Time { return time.Now().Add(time.Duration(e.skew.Load())) },
 	}
 	stop, err := e.s.Start(context.Background(), e.h)
 	if err != nil {

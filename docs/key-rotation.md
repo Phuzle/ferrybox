@@ -29,6 +29,10 @@ edits the file meanwhile. ferrybox logs in to at most four servers at once, and 
 If ferrybox stops in the middle, nothing goes on by itself: `-resume` looks at each server and carries on from what it
 finds. A server that is offline waits for that too.
 
+If the connection ends before the server said how the removal ended, the old line may be gone for now and still come back.
+`-resume` and `-undo` then wait until the server's 60 seconds are surely over (75 at most) before they go on, unless the
+old line is there already.
+
 ## When ferrybox leaves a server to you
 
 | State | Why | What to do |
