@@ -25,7 +25,8 @@ completions into `completions/` with `go run ./cmd/ferrybox completion bash|zsh|
   tag that is not on `main` and stops early if the `TAP_DEPLOY_KEY` secret is missing. Then `go test ./...`, the
   dashboard build and `goreleaser release --clean`: GitHub release with the archives and checksums, then the formula
   pushed to `Phuzle/homebrew-tap` (`Formula/ferrybox.rb`). A pre-release tag (`v0.1.0-rc.1`) makes a
-  pre-release and leaves the tap alone.
+  pre-release and leaves the tap alone. When that job has succeeded, another starts `npm.yml` for the same tag (see
+  [The npm package](#the-npm-package)); if that fails, the release and the formula stay as they are.
 - `.github/workflows/release-snapshot.yml`: the dry run, on every push to `main`, on pull requests that touch the
   release files, and by hand. `goreleaser release --snapshot --clean` publishes nothing; the job then checks the
   checksums, the architectures, the ad hoc signatures, that the darwin builds link the Security framework (cgo), runs
@@ -43,6 +44,49 @@ completions into `completions/` with `go run ./cmd/ferrybox completion bash|zsh|
    over SSH with it. To rotate: delete the deploy key and the secret, then make a new pair the same way.
 3. Check the latest Release dry run on `main` is green and its formula looks right.
 4. `git tag v0.1.0 && git push origin v0.1.0` (as `shivamdevs`).
+
+## The npm package
+
+`.github/workflows/npm.yml` publishes `clients/js` as [`@phuzle/ferrybox`](https://www.npmjs.com/package/@phuzle/ferrybox)
+through npm's [trusted publishing](https://docs.npmjs.com/trusted-publishers): GitHub proves to npm which workflow is
+running, so there is no npm token to keep or leak. npm adds a provenance statement that names the commit.
+
+`release.yml` starts it for each `v*` tag, and the package gets the tag's version. By hand, on `main` or on a tag:
+
+```bash
+gh workflow run npm.yml --ref main -f version=0.1.1
+gh workflow run npm.yml --ref v0.4.0 -f version=0.4.0   # on a tag the version must be the tag's
+```
+
+- **The version** comes from the run, not from git: `clients/js/package.json` and `src/version.ts` hold a placeholder,
+  and `scripts/pack-npm.sh` sets both while it builds. Nothing is committed. From `main`, only use a version below the
+  next release's: npm never takes the same version twice.
+- **Two jobs.** `pack` runs our code and build tools, without any permission to publish. `publish` may ask npm for a
+  publish, and runs none of our code: it only hands the finished tarball to npm.
+- **Tags on npm.** A pre-release (`v0.4.0-rc.1`) goes to `next`. A version lower than npm's `latest` goes to
+  `latest-0.3` (its own major and minor), so `npm install` never goes back. Anything else becomes `latest`.
+- **Running it again** is safe. If npm has that version with the same contents, the run says so and passes; with other
+  contents it fails.
+
+### Set up once on npmjs.com (needs @shivam)
+
+The package has to exist first: its first version (0.1.0) is published by hand. Then open the package on npmjs.com →
+**Settings** → **Trusted Publisher** → **GitHub Actions**, and fill in (capitals matter):
+
+| Field | Value |
+| --- | --- |
+| Organization or user | `Phuzle` |
+| Repository | `ferrybox` |
+| Workflow filename | `npm.yml` |
+| Environment name | leave empty |
+| Allowed actions | tick `npm publish`; leave `npm dist-tag` off |
+
+- npm does not check these when you save. A mistake shows up as `ENEEDAUTH` in the first run.
+- **Publish within 2 days** of saving: npm drops a new trusted publisher that has not published by then. So `npm.yml`
+  has to be on `main` before you save, and the next step is a run by hand with version 0.1.1.
+- It cannot be edited. To change it, or if it expired, delete it and add it again.
+- After the first run that worked: **Settings** → **Publishing access** → **Require two-factor authentication and
+  disallow tokens**, and revoke the token used for 0.1.0. Trusted publishing keeps working.
 
 ## Developer ID signing and notarization (plan)
 
