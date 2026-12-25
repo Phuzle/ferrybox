@@ -10,9 +10,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -115,7 +119,7 @@ func needImage(t *testing.T, system string) string {
 
 // slots keeps the number of servers down: a CI runner has few cores, and the
 // guard's tests are about seconds.
-var slots = make(chan struct{}, 6)
+var slots = make(chan struct{}, max(4, runtime.NumCPU()))
 
 var runTag = func() string {
 	b := make([]byte, 3)
@@ -189,6 +193,18 @@ func (s *server) up() {
 		s.t.Fatalf("docker port: %v %s", err, out)
 	}
 	s.port = port
+	// Docker in a VM forwards the port a moment after sshd listens.
+	s.wait(30*time.Second, "sshd to answer", func() bool {
+		conn, err := net.DialTimeout("tcp", "127.0.0.1:"+port, 2*time.Second)
+		if err != nil {
+			return false
+		}
+		defer conn.Close()
+		conn.SetDeadline(time.Now().Add(5 * time.Second))
+		b := make([]byte, 4)
+		_, err = io.ReadFull(conn, b)
+		return err == nil && string(b) == "SSH-"
+	})
 }
 
 // copyPlugins puts every plugin's files where a run would, in its own folder.
@@ -290,9 +306,11 @@ func (s *server) waitState(id, want string, limit time.Duration) {
 // leaves its own chains there when it is turned off, but empty.
 func (s *server) etc() string {
 	s.t.Helper()
-	return s.sh(`cd / && find etc root home var/lib/ferrybox usr/local -type f -printf '%p %m %u %g ' -exec sh -c 'sha256sum < "$1"' sh {} \; -o -printf '%p %m %u %g %l\n' 2>/dev/null |
-		grep -Ev '^etc/(\.pwd\.lock|resolv\.conf|ld\.so\.cache|mtab) |^root/\.cache' | sort
+	return s.sh(`cd / && { find etc root home var/lib/ferrybox usr/local -printf '%p %m %u %g %l\n'
+			find etc root home var/lib/ferrybox usr/local -type f -exec sha256sum {} +; } 2>/dev/null |
+			grep -Ev '(^|  )(etc/(\.pwd\.lock|hosts|resolv\.conf|ld\.so\.cache|mtab)|root/\.cache.*)( |$)' | sort
 		for t in iptables ip6tables; do $t-save | sed "s/\[.*//; /^[#*]/d; /^COMMIT/d; /^:[A-Z]* ACCEPT/d; /^:ufw/d; /^-A [A-Z]* -j ufw/d; s/^/$t /" | sort; done
+		grep -v "$(hostname -i)" /etc/hosts # docker writes the address anew at each start
 		ufw status verbose; systemctl list-unit-files --state=enabled --no-legend | sort`)
 }
 
@@ -302,22 +320,23 @@ func (s *server) same(what, before, after string) {
 	if before == after {
 		return
 	}
-	was, is := map[string]bool{}, map[string]bool{}
+	count := map[string]int{}
+	for _, l := range strings.Split(after, "\n") {
+		count[l]++
+	}
 	for _, l := range strings.Split(before, "\n") {
-		was[l] = true
+		count[l]--
 	}
 	var diff []string
-	for _, l := range strings.Split(after, "\n") {
-		is[l] = true
-		if !was[l] {
-			diff = append(diff, "+ "+l)
+	for l, n := range count {
+		if n != 0 {
+			diff = append(diff, fmt.Sprintf("%+d %s", n, l))
 		}
 	}
-	for l := range was {
-		if !is[l] {
-			diff = append(diff, "- "+l)
-		}
+	if len(diff) == 0 { // the same lines in another order
+		return
 	}
+	slices.SortFunc(diff, func(a, b string) int { return strings.Compare(a[3:], b[3:]) })
 	s.t.Fatalf("%s changed something:\n%s", what, strings.Join(diff, "\n"))
 }
 

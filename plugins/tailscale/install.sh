@@ -29,13 +29,13 @@ out=$(mktemp)
 trap 'rm -f "$out"' EXIT
 timeout 30 tailscale up >"$out" 2>&1 &
 up=$!
-url=
+link() { grep -Eo 'https://login\.tailscale\.com/[A-Za-z0-9/_-]+' "$out" | head -n 1; }
 i=0
-while [ -z "$url" ] && [ "$i" -lt 30 ]; do
+while [ -z "$(link)" ] && [ "$i" -lt 30 ] && kill -0 "$up" 2>/dev/null; do
 	sleep 1
 	i=$((i + 1))
-	url=$(grep -Eo 'https://login\.tailscale\.com/[A-Za-z0-9/_-]+' "$out" | head -n 1) || url=
 done
+url=$(link)
 kill "$up" 2>/dev/null || :
 wait "$up" 2>/dev/null || :
 if [ -z "$url" ]; then

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 )
 
 // TestBase sets up a new server as ferrybox would, with real logins from
@@ -105,11 +104,18 @@ func (s *server) restart() {
 		s.t.Fatalf("docker restart: %v\n%s", err, out)
 	}
 	s.up()
-	s.wait(20*time.Second, "sshd", func() bool {
-		_, err := s.sshCmd("nobody", s.key, "true").CombinedOutput()
-		out, _ := docker("exec", s.name, "ss", "-Hltn", "sport = :22")
-		return err != nil && out != ""
-	})
+}
+
+// crash is a reboot that nothing could prepare for.
+func (s *server) crash() {
+	s.t.Helper()
+	if out, err := docker("kill", s.name); err != nil {
+		s.t.Fatalf("docker kill: %v\n%s", err, out)
+	}
+	if out, err := docker("start", s.name); err != nil {
+		s.t.Fatalf("docker start: %v\n%s", err, out)
+	}
+	s.up()
 }
 
 // testSwap has stand-ins for swapon and the look for a container: a real

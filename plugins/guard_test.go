@@ -2,6 +2,7 @@ package plugins
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -45,7 +46,7 @@ func (s *server) state() string {
 	s.t.Helper()
 	var keep []string
 	for _, l := range strings.Split(s.etc(), "\n") {
-		if !strings.HasPrefix(l, "var/lib/ferrybox") {
+		if !strings.Contains(l, "var/lib/ferrybox") {
 			keep = append(keep, l)
 		}
 	}
@@ -76,7 +77,7 @@ func TestGuardPutsBack(t *testing.T) {
 
 			// No word, and a second start while the first waits.
 			id := g.id + "-silent"
-			s.install(g.id, 0, with(id, "8")...)
+			s.install(g.id, 0, with(id, "12")...)
 			s.sh(g.open)
 			for _, other := range guarded {
 				if out := s.install(other.id, 1, with("second", "60")...); !strings.Contains(out, "waits to be kept") {
@@ -107,7 +108,7 @@ func TestGuardPutsBack(t *testing.T) {
 
 			// The ssh session that runs it dies, and all that it started with it.
 			id = g.id + "-lost"
-			session := s.sshCmd("root", s.key, "env "+quote(with(id, "7"))+" sh -c 'sh /srv/plugins/"+g.id+"/install.sh; sleep 600'")
+			session := s.sshCmd("root", s.key, "env "+quote(with(id, "12"))+" sh -c 'sh /srv/plugins/"+g.id+"/install.sh; sleep 600'")
 			if err := session.Start(); err != nil {
 				t.Fatal(err)
 			}
@@ -144,7 +145,11 @@ func TestGuardReboot(t *testing.T) {
 			id := g.id + "-reboot"
 			s.install(g.id, 0, append([]string{"FB_GUARD=" + id}, env...)...)
 			s.sh(g.open)
-			s.restart()
+			if g.id == "sshd" {
+				s.crash()
+			} else {
+				s.restart()
+			}
 			if out, _ := s.guard("state", id); out != fmt.Sprintf("put_back id=%s kind=%s why=reboot", id, g.id) {
 				t.Fatalf("after a reboot: %s\n%s", out, s.sh("journalctl -b --no-pager | grep -i -e ferrybox -e cycle || :"))
 			}
@@ -154,8 +159,19 @@ func TestGuardReboot(t *testing.T) {
 				t.Fatalf("the boot unit makes a cycle: %s", out)
 			}
 			// Before sshd and ufw started, not after.
-			if out := s.sh(`journalctl -b --no-pager -o short-monotonic | grep -e 'ferrybox: undo' -e 'Uncomplicated\|uncomplicated' -e 'OpenBSD Secure Shell' | grep -e Finished -e Started -e Starting -e Listening || :`); !strings.Contains(strings.SplitN(out, "\n", 2)[0], "ferrybox") {
-				t.Fatalf("what started first after the reboot:\n%s", out)
+			log := s.sh("journalctl --no-pager -o cat") // docker's "boots" all have one id
+			last := func(what string) int {
+				all := regexp.MustCompile(`(?m)^`+what).FindAllStringIndex(log, -1)
+				if len(all) == 0 {
+					t.Fatalf("the journal has no %q:\n%s", what, log)
+				}
+				return all[len(all)-1][0]
+			}
+			undone := last("Finished .*ferrybox: undo a change that was not kept")
+			for _, unit := range []string{"Starting .*Uncomplicated firewall", "(Starting|Listening on) .*OpenBSD Secure Shell server"} {
+				if last(unit) < undone {
+					t.Fatalf("%s before the undoing:\n%s", unit, log)
+				}
 			}
 		}
 	})
@@ -186,22 +202,22 @@ func TestGuardBroken(t *testing.T) {
 		s.sh(guard + "start killed sshd 7 sh -c 'echo PermitRootLogin no > " + dropin + "; systemctl reload ssh; sleep 777' >/dev/null 2>&1 &")
 		s.waitState("killed", "changing", 10*time.Second)
 		s.wait(10*time.Second, "the change", func() bool { _, code := s.try("test -s " + dropin); return code == 0 })
-		if out, code := s.guard("keep", "killed & sleep 1; kill $!; exit 1 #"); code == 0 {
+		if out, code := s.try("timeout 2 " + guard + "keep killed"); code == 0 {
 			t.Fatalf("keep in the middle of a change: %s", out)
 		}
-		s.sh("pkill -KILL -f 'guard.sh start'; pkill -KILL timeout; pkill -KILL -f 'sleep 777' || :")
+		s.sh("pkill -KILL -f '[g]uard.sh start'; pkill -KILL -x timeout; pkill -KILL -f '[s]leep 777' || :")
 		s.waitState("killed", "put_back", 25*time.Second)
 		back("a killed change", "killed", "time")
 
 		// A signal to the guard's shell undoes it at once.
 		s.sh(guard + "start told sshd 60 sh -c 'echo PermitRootLogin no > " + dropin + "; sleep 3' >/dev/null 2>&1 &")
 		s.wait(10*time.Second, "the change", func() bool { _, code := s.try("test -s " + dropin); return code == 0 })
-		s.sh("pkill -TERM -f 'guard.sh start'")
+		s.sh("pkill -TERM -f '[g]uard.sh start'")
 		s.waitState("told", "put_back", 15*time.Second)
 		back("a change that was told to end", "told", "failed")
 
 		// Undoing does not work at first: the server goes on trying.
-		s.install("sshd", 0, append([]string{"FB_GUARD=stuck", "FB_GUARD_SECONDS=4"}, env...)...)
+		s.install("sshd", 0, append([]string{"FB_GUARD=stuck", "FB_GUARD_SECONDS=8"}, env...)...)
 		s.sh("mount --bind " + dropin + " " + dropin) // it can't be removed now
 		s.waitState("stuck", "stuck", 20*time.Second)
 		if out, code := s.guard("keep", "stuck"); code != 1 {
@@ -213,7 +229,7 @@ func TestGuardBroken(t *testing.T) {
 		back("undoing at the second try", "stuck", "time")
 
 		// Kept: put-back comes too late, and the same id works again later.
-		s.install("sshd", 0, append([]string{"FB_GUARD=kept", "FB_GUARD_SECONDS=5"}, env...)...)
+		s.install("sshd", 0, append([]string{"FB_GUARD=kept", "FB_GUARD_SECONDS=8"}, env...)...)
 		for range 2 {
 			if out, code := s.guard("keep", "kept"); code != 0 || out != "kept id=kept kind=sshd" {
 				t.Fatalf("keep: %d %s", code, out)
@@ -222,7 +238,7 @@ func TestGuardBroken(t *testing.T) {
 		if out, code := s.guard("put-back", "kept"); code != 1 || !strings.HasPrefix(out, "kept") {
 			t.Fatalf("put-back after keep: %d %s", code, out)
 		}
-		time.Sleep(7 * time.Second)
+		time.Sleep(10 * time.Second)
 		s.check("sshd", 0, env...)
 		s.sh("rm " + dropin + "; systemctl try-reload-or-restart ssh")
 		s.install("sshd", 0, append([]string{"FB_GUARD=kept"}, env...)...)

@@ -50,7 +50,6 @@ need() {
 # apt_repo NAME KEY_URL FINGERPRINT "URL SUITE COMPONENT": adds a repository that only
 # its own key may sign. The key must be exactly the one with this fingerprint.
 apt_repo() {
-	repo_key=/etc/apt/keyrings/ferrybox-$1.asc
 	repo_list=/etc/apt/sources.list.d/ferrybox-$1.list
 	need ca-certificates curl gpg
 	work=$(mktemp -d)
@@ -63,12 +62,12 @@ apt_repo() {
 		awk -F: '$1 == "pub" { p = 1; next } $1 == "fpr" && p { print $10; p = 0 }') || found=
 	[ "$found" = "$3" ] ||
 		fail "The key at $2 is not the one ferrybox knows (expected $3, found ${found:-none}). Nothing was installed."
-	mkdir -p "$work/ring" && chmod 700 "$work/ring"
-	GNUPGHOME=$work/ring gpg --batch --no-tty --quiet --import "$work/key" 2>/dev/null &&
-		GNUPGHOME=$work/ring gpg --batch --no-tty --armor --export "$3" > "$work/key.asc" && [ -s "$work/key.asc" ] ||
-		fail "The key from $2 could not be read."
+	# The file holds this one key and nothing else, so it can stay as it is. apt
+	# tells its two forms apart by the name.
+	repo_key=/etc/apt/keyrings/ferrybox-$1.gpg
+	if grep -q 'BEGIN PGP PUBLIC KEY BLOCK' "$work/key"; then repo_key=/etc/apt/keyrings/ferrybox-$1.asc; fi
 	install -d -m 0755 /etc/apt/keyrings
-	put_file "$work/key.asc" "$repo_key"
+	put_file "$work/key" "$repo_key"
 	printf '# Written by ferrybox (server setup)\ndeb [arch=%s signed-by=%s] %s\n' "$(dpkg --print-architecture)" "$repo_key" "$4" > "$work/list"
 	put_file "$work/list" "$repo_list"
 	rm -rf "$work"
