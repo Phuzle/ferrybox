@@ -16,6 +16,8 @@ const byPrefix: [string, string[]][] = [
   ["prompt.", ["/v1/prompts"]],
   ["sync.backup.", [...runData, "/v1/sync/tenants", "/v1/sync/jobs"]],
   ["sync.test.", testData],
+  // A setup that ended or failed changed the server, and maybe its entry.
+  ["setup.", ["/v1/hosts", "/v1/setup-runs", "/v1/activity"]],
   ["ferrybox.update", ["/v1/status", "/v1/update"]],
 ]
 
@@ -59,6 +61,8 @@ export function changeInvalidations(c: DaemonChange): KeyMatch {
     case "sync.schedules":
       // A late job is late in its app's health too.
       return scheduleData
+    case "setup.runs":
+      return ["/v1/hosts", "/v1/setup-runs", "/v1/activity"]
     case "sync.scrub":
       // Sent when a scrub starts and when it ends: what it found changes
       // the apps' and jobs' health.

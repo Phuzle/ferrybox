@@ -1,0 +1,317 @@
+// Server setup's pure parts (lib/server-setup, M4b): what a look means, what
+// can be picked, the request it makes, the yes that starts it, and how a run
+// and its log read.
+
+import { describe, expect, test } from "bun:test"
+
+import { itemLink, kindInfo, type ActivityItem } from "@/lib/activity"
+import { ApiError } from "@/lib/api"
+import type { StepLog } from "@/lib/server-setup"
+import {
+  askStart,
+  blockedBy,
+  canResume,
+  canSetUp,
+  choiceProblems,
+  confirmStart,
+  findings,
+  focusStep,
+  guardLeft,
+  hasChoiceProblems,
+  inputProblem,
+  isLocked,
+  logLines,
+  loginURL,
+  mergeLog,
+  needNames,
+  noLog,
+  openedPorts,
+  pick,
+  pickedPlugins,
+  planRequest,
+  questions,
+  runWords,
+  said,
+  setupPath,
+  staleLook,
+  startChoice,
+  verdict,
+  type Choice,
+  type Look,
+  type Plan,
+  type RunStep,
+  type SetupRun,
+} from "@/lib/server-setup"
+import { plugins as all } from "../dev/setup-plugins"
+
+const look = (over: Partial<Look> = {}): Look => ({
+  at: "2026-12-25T10:00:00Z",
+  os: { id: "ubuntu", version: "24.04", name: "Ubuntu 24.04.3 LTS", supported: true, why: "" },
+  arch: "x86_64",
+  user: "root",
+  root: true,
+  sudo: "none",
+  new: true,
+  reasons: ["root is the only login user"],
+  ssh: { ports: [22], root_login: "yes", password_login: true },
+  firewall: "none",
+  docker: false,
+  swap_mb: 0,
+  hostname: "vps",
+  timezone: "Etc/UTC",
+  reboot_needed: false,
+  applied: [],
+  steps: {},
+  ...over,
+})
+const sudoer = { user: "deploy", root: false, sudo: "free" } as const
+const keys = [{ name: "laptop" }, { name: "deploy" }]
+const ids = (c: Choice) => pickedPlugins(all, c).map((p) => p.id)
+const start = (l = look()) => startChoice(all, l, keys, "deploy")
+const by = (id: string) => all.find((p) => p.id === id)!
+
+describe("what a look says", () => {
+  test("each kind of server", () => {
+    expect(verdict(look()).id).toBe("new")
+    expect(verdict(look({ new: false })).id).toBe("used")
+    expect(verdict(look({ applied: [{ id: "updates", version: "1", at: "2026-12-01T00:00:00Z" }] })).id).toBe("ready")
+    const old = verdict(look({ os: { id: "centos", version: "7", name: "CentOS 7", supported: false, why: "" } }))
+    expect([old.id, old.stop]).toEqual(["unsupported", true])
+    expect(old.why).toContain("CentOS 7")
+  })
+  test("sudo that wants a password stops it, whatever else was found", () => {
+    const v = verdict(look({ user: "me", root: false, sudo: "password" }))
+    expect([v.id, v.stop]).toEqual(["sudo", true])
+    expect(v.title).toBe("sudo asks me for a password")
+    expect(verdict(look({ ...sudoer })).stop).toBeFalse()
+  })
+  test("a server that cannot be set up is promised nothing", () => {
+    const f = findings(look({ os: { id: "centos", version: "7", name: "CentOS 7", supported: false, why: "" } }))
+    expect(f.some((x) => x.note?.includes("setup"))).toBeFalse()
+  })
+  test("a run after the look makes it old", () => {
+    const run = { id: "r", host: "vps", state: "done", started: "2026-12-25T10:05:00Z", ended: "2026-12-25T10:09:00Z", steps: [] } satisfies SetupRun
+    expect(staleLook({ look: look(), runs: [run] })).toBeTrue()
+    expect(staleLook({ look: look({ at: "2026-12-25T10:10:00Z" }), runs: [run] })).toBeFalse()
+    expect(staleLook({ look: null, runs: [run] })).toBeFalse()
+  })
+  test("not for git hosts", () => {
+    expect(canSetUp({ user: "git", hostname: "github.com" })).toBeFalse()
+    expect(canSetUp({ user: "root", hostname: "203.0.113.4" })).toBeTrue()
+  })
+})
+
+describe("choosing", () => {
+  test("starts with the base steps and the host's key, nothing optional", () => {
+    const c = start()
+    expect(ids(c)).toEqual(["updates", "user", "firewall", "sshd", "auto-updates"])
+    expect(c.key).toBe("deploy")
+    expect(c.inputs.user.name).toBe("deploy")
+  })
+  test("what is done is not picked and cannot be", () => {
+    const l = look({ ...sudoer, steps: { updates: "todo", user: "done", firewall: "done", sshd: "done", "auto-updates": "done", hostname: "done" } })
+    const c = start(l)
+    expect(ids(c)).toEqual(["updates"])
+    expect(isLocked(l, by("firewall"))).toBeTrue()
+    expect(ids(pick(all, l, c, "firewall", true))).toEqual(["updates"])
+    // Another host name is another matter.
+    expect(isLocked(l, by("hostname"))).toBeFalse()
+  })
+  test("root's login only goes off with another user to log in as", () => {
+    const l = look()
+    const c = pick(all, l, start(l), "user", false)
+    expect(ids(c)).toEqual(["updates", "firewall", "auto-updates"])
+    expect(ids(pick(all, l, c, "sshd", true))).toContain("user")
+    // A user with sudo is there already.
+    const own = look({ ...sudoer })
+    expect(ids(pick(all, own, start(own), "user", false))).toContain("sshd")
+  })
+  test("a step brings what it needs, and goes with it", () => {
+    const l = look()
+    expect(needNames(all, l, by("traefik"))).toEqual(["Docker"])
+    const c = pick(all, l, start(l), "traefik", true)
+    expect(ids(c)).toContain("docker")
+    const less = pick(all, l, c, "docker", false)
+    expect(ids(less)).not.toContain("traefik")
+    // Docker is there: nothing to bring.
+    expect(needNames(all, look({ steps: { docker: "done" } }), by("traefik"))).toEqual([])
+  })
+  test("conflicts say with what, from both sides", () => {
+    const l = look()
+    const c = pick(all, l, start(l), "caddy", true)
+    expect(blockedBy(all, l, c, by("traefik"))).toBe("Does not work with Caddy, which you picked")
+    expect(ids(pick(all, l, c, "traefik", true))).not.toContain("traefik")
+    const has = look({ steps: { traefik: "done" } })
+    expect(blockedBy(all, has, start(has), by("caddy"))).toBe("Does not work with Traefik, which is on this server")
+  })
+  test("another firewall is left alone, and another system refused", () => {
+    const l = look({ firewall: "firewalld" })
+    expect(blockedBy(all, l, start(l), by("firewall"))).toContain("firewalld")
+    expect(ids(start(l))).not.toContain("firewall")
+    const only = { ...by("docker"), os: ["debian"] }
+    expect(blockedBy(all, look(), start(), only)).toBe("Not for Ubuntu 24.04.3 LTS")
+  })
+  test("ports are told once, tcp without saying so", () => {
+    expect(openedPorts([by("caddy"), by("traefik"), by("tailscale")])).toEqual(["80", "443", "41641/udp"])
+  })
+})
+
+describe("what was filled in", () => {
+  const user = questions(by("user"))[0]
+  test("the public key is not asked for: the picked key gives it", () => {
+    expect(questions(by("user")).map((i) => i.id)).toEqual(["name"])
+  })
+  test("user names", () => {
+    for (const ok of ["deploy", "_app", "a-b_1"]) expect(inputProblem("user", user, ok)).toBeUndefined()
+    for (const bad of ["", "root", "Deploy", "1st", "a b", "a;reboot", "a\nb"]) expect(inputProblem("user", user, bad)).toBeDefined()
+  })
+  test("hosts, emails, selects", () => {
+    const [domain, email] = questions(by("caddy"))
+    expect(inputProblem("caddy", domain, "")).toBeUndefined()
+    expect(inputProblem("caddy", domain, "app.example.com")).toBeUndefined()
+    expect(inputProblem("caddy", domain, "https://app.example.com")).toBeDefined()
+    expect(inputProblem("caddy", email, "me@example")).toBeDefined()
+    expect(inputProblem("swap", questions(by("swap"))[0], "3G")).toBeDefined()
+  })
+  test("only picked steps are checked, and a user needs a key", () => {
+    const c = { ...start(), key: "gone" }
+    const p = choiceProblems(all, c, keys)
+    expect(p.key).toBeDefined()
+    expect(p.inputs).toEqual({})
+    const t = choiceProblems(all, pick(all, look(), start(), "timezone", true), keys)
+    expect(Object.keys(t.inputs)).toEqual(["timezone.zone"])
+    expect(choiceProblems(all, { picked: {}, inputs: {} }, keys).none).toBeDefined()
+    expect(hasChoiceProblems(choiceProblems(all, start(), keys))).toBeFalse()
+  })
+  test("the request: in order, trimmed, without empty answers", () => {
+    let c = pick(all, look(), start(), "caddy", true)
+    c = { ...c, inputs: { ...c.inputs, user: { name: " deploy " }, caddy: { domain: "app.example.com", email: " " } } }
+    const r = planRequest(all, c)
+    expect(r.steps.map((s) => s.id)).toEqual(["updates", "user", "firewall", "sshd", "auto-updates", "caddy"])
+    expect(r.steps[1].inputs).toEqual({ name: "deploy" })
+    expect(r.steps[5].inputs).toEqual({ domain: "app.example.com" })
+    expect(r.key).toBe("deploy")
+    // No new user, no key.
+    expect(planRequest(all, pick(all, look(), start(), "user", false)).key).toBeUndefined()
+  })
+})
+
+describe("the yes that starts it", () => {
+  const plan = (hash: string): Plan => ({ hash, host: "vps", steps: [], warnings: [], problems: [] })
+  const run: SetupRun = { id: "r1", host: "vps", state: "running", started: "2026-12-25T10:00:00Z", steps: [] }
+  const ask = (hash: string, confirm = `t-${hash}`) => new ApiError(409, "confirm", { error: "confirm", confirm, expires: "2026-12-25T10:05:00Z", plan: plan(hash) })
+  // daemon answers with each of these in turn and keeps what it was sent.
+  const daemon = (...answers: (SetupRun | Error)[]) => {
+    const sent: (string | undefined)[] = []
+    const post = (confirm?: string) => {
+      sent.push(confirm)
+      const a = answers.shift()!
+      return a instanceof Error ? Promise.reject(a) : Promise.resolve(a)
+    }
+    return { sent, post }
+  }
+
+  test("asked first, then started with the token", async () => {
+    const d = daemon(ask("a"), run)
+    const first = await askStart(d.post, "a")
+    if (first.is !== "asked") throw new Error("it started without a yes")
+    expect(first.changed).toBeFalse()
+    expect(await confirmStart(d.post, first.ask)).toEqual({ is: "started", run })
+    expect(d.sent).toEqual([undefined, "t-a"])
+  })
+  test("a plan that is not the one on screen is not started", async () => {
+    const r = await askStart(daemon(ask("b")).post, "a")
+    expect(r.is === "asked" && r.changed && r.ask.plan.hash).toBe("b")
+  })
+  test("a plan that changed while the question was open is asked for again", async () => {
+    const d = daemon(ask("b"))
+    const r = await confirmStart(d.post, { confirm: "t-a", expires: "", plan: plan("a") })
+    expect(r.is === "asked" && r.changed).toBeTrue()
+    expect(d.sent).toEqual(["t-a"])
+  })
+  test("a token that ran out brings a new question, never a start", async () => {
+    const d = daemon(new ApiError(409, "that confirmation ran out", {}), ask("a", "t-2"))
+    const r = await confirmStart(d.post, { confirm: "t-1", expires: "", plan: plan("a") })
+    expect(r.is === "asked" && !r.changed && r.ask.confirm).toBe("t-2")
+    expect(d.sent).toEqual(["t-1", undefined])
+  })
+  test("any other refusal is told", async () => {
+    await expect(askStart(daemon(new ApiError(409, "a setup of vps runs already", {})).post, "a")).rejects.toThrow("runs already")
+    await expect(confirmStart(daemon(new ApiError(502, "no answer", {})).post, { confirm: "t", expires: "", plan: plan("a") })).rejects.toThrow("no answer")
+  })
+})
+
+describe("a run", () => {
+  const step = (id: string, state: RunStep["state"], over: Partial<RunStep> = {}): RunStep => ({ id, name: by(id).name, state, ...over })
+  const run = (state: SetupRun["state"], ...steps: RunStep[]): SetupRun => ({ id: "r", host: "vps", state, started: "2026-12-25T10:00:00Z", steps })
+
+  test("the step to look at", () => {
+    expect(focusStep(run("running", step("updates", "done"), step("user", "running"), step("sshd", "waiting")))?.id).toBe("user")
+    expect(focusStep(run("failed", step("updates", "done"), step("firewall", "put_back"), step("sshd", "waiting")))?.id).toBe("firewall")
+    expect(focusStep(run("cancelled", step("updates", "done"), step("user", "waiting")))?.id).toBe("updates")
+    expect(focusStep(run("running", step("updates", "waiting")))?.id).toBe("updates")
+  })
+  test("every end that is not good says what to do next", () => {
+    const ends = [
+      run("failed", step("docker", "failed", { detail: "install.sh ended with 100" })),
+      run("failed", step("sshd", "put_back")),
+      run("unknown", step("firewall", "unknown")),
+      run("unknown", step("docker", "unknown")),
+      run("interrupted", step("updates", "running")),
+      run("cancelled", step("updates", "done"), step("user", "waiting")),
+    ]
+    for (const r of ends) {
+      expect(runWords(r).next).toBeDefined()
+      expect(canResume(r)).toBeTrue()
+    }
+    expect(runWords(ends[0]).what).toBe("install.sh ended with 100")
+    expect(runWords(ends[1]).title).toContain("put its old settings back")
+    expect(runWords(ends[2]).next).toContain("90 seconds")
+    expect(runWords(ends[3]).next).not.toContain("90 seconds")
+    expect(canResume(run("done"))).toBeFalse()
+    expect(canResume(run("running"))).toBeFalse()
+  })
+  test("how long the server may still put a step back", () => {
+    const at = Date.parse("2026-12-25T10:00:00Z")
+    const s = { ended: "2026-12-25T10:00:00Z" }
+    expect(guardLeft(s, at + 30_000)).toBe(60)
+    expect(guardLeft(s, at + 91_000)).toBe(0)
+    expect(guardLeft({}, at)).toBe(0)
+  })
+  test("a sign-in link is only an https address", () => {
+    const of = (login_url: string) => loginURL({ facts: { login_url } })
+    expect(of("https://login.tailscale.com/a/1")).toBe("https://login.tailscale.com/a/1")
+    for (const bad of ["http://login.tailscale.com", "javascript:alert(1)", "https://a:b@evil.example", "", "x"]) expect(of(bad)).toBeUndefined()
+    expect(loginURL({})).toBeUndefined()
+  })
+  test("messages read as sentences, file names stay", () => {
+    expect(said("the connection dropped")).toBe("The connection dropped")
+    expect(said("install.sh ended with 100")).toBe("install.sh ended with 100")
+    expect(said("www-data is a system user")).toBe("www-data is a system user")
+  })
+})
+
+describe("the log", () => {
+  test("parts are added by the daemon's offset", () => {
+    let l: StepLog = mergeLog(undefined, { text: "é1\n", next: 4, done: false })
+    l = mergeLog(l, { text: "2\n", next: 6, done: true })
+    expect(l).toEqual({ text: "é1\n2\n", next: 6, done: true })
+  })
+  test("a log that started again is read from its start", () => {
+    expect(mergeLog({ text: "old", next: 300, done: true }, { text: "", next: 12, done: false })).toEqual(noLog)
+  })
+  test("reads as a terminal leaves it", () => {
+    expect(logLines("\x1b[32mok\x1b[0m\r\n10%\r60%\r100%\n").lines).toEqual(["ok", "100%"])
+    expect(logLines("").lines).toEqual([])
+    expect(logLines("a\nb\nc\n", 2)).toEqual({ lines: ["b", "c"], cut: 1 })
+  })
+})
+
+test("addresses and Activity", () => {
+  expect(setupPath("vps")).toBe("/ssh/hosts/vps/setup")
+  expect(setupPath("vps", { run: "r1" })).toBe("/ssh/hosts/vps/setup?run=r1")
+  expect(kindInfo("server-setup").label).toBe("Server setup")
+  const item = { id: "server-setup:r1", kind: "server-setup", ref: "vps", title: "Set up vps", state: "running", started: "", updated: "", actions: [] } as unknown as ActivityItem
+  expect(itemLink(item)).toBe("/ssh/hosts/vps/setup")
+  expect(itemLink({ ...item, link: "/ssh/hosts/vps/setup?run=r1" })).toBe("/ssh/hosts/vps/setup?run=r1")
+})

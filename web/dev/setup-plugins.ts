@@ -1,0 +1,79 @@
+// The mock's plugins: the base steps and first addons of plugins/, with
+// scripts short enough to read. The real ones are in the binary.
+
+import type { Plugin } from "../src/lib/server-setup"
+
+// hashOf is a short, stable name for a text (FNV-1a); no security here.
+export function hashOf(s: string): string {
+  let h = 0x811c9dc5
+  for (const c of new TextEncoder().encode(s)) h = Math.imul(h ^ c, 0x01000193) >>> 0
+  return h.toString(16).padStart(8, "0")
+}
+
+const head = "#!/bin/sh\nset -eu\nexport DEBIAN_FRONTEND=noninteractive\n"
+const apt = "apt-get -o DPkg::Lock::Timeout=300 -y"
+const both = ["ubuntu", "debian"]
+
+type Def = Omit<Plugin, "version" | "os" | "hash" | "files" | "base"> & { base?: boolean; check: string; install: string }
+
+const make = ({ check, install, base = false, ...p }: Def): Plugin => {
+  const plugin = { ...p, version: "1", os: both, base }
+  return {
+    needs: [],
+    conflicts: [],
+    ports: [],
+    inputs: [],
+    notes: [],
+    ...plugin,
+    hash: hashOf(check + install),
+    files: [
+      { name: "plugin.json", text: `${JSON.stringify(plugin, null, 2)}\n` },
+      { name: "check.sh", text: `#!/bin/sh\n# Exit 0: done already. Changes nothing.\n${check}` },
+      { name: "install.sh", text: head + install },
+    ],
+  }
+}
+
+export const plugins: Plugin[] = [
+  make({ id: "updates", name: "Updates", summary: "Installs all updates the system has waiting.", base: true, check: `[ "$(apt-get -s upgrade | grep -c '^Inst')" -eq 0 ]\n`, install: `${apt} update\n${apt} upgrade\n` }),
+  make({
+    id: "user",
+    name: "Login user",
+    summary: "Makes a user of your own to log in as, instead of root.",
+    base: true,
+    inputs: [
+      { id: "name", label: "User name", kind: "text", required: true, default: "deploy", options: [], help: "" },
+      { id: "public_key", label: "Public key", kind: "text", required: true, default: "", options: [], help: "" },
+    ],
+    notes: ["This user can run everything as root without a password, because the account has none: only your key gets in."],
+    check: `id "$FB_NAME" >/dev/null 2>&1 || exit 1\ngrep -qxF "$FB_PUBLIC_KEY" "/home/$FB_NAME/.ssh/authorized_keys"\n`,
+    install: `id "$FB_NAME" >/dev/null 2>&1 || useradd --create-home --shell /bin/bash "$FB_NAME"\ninstall -d -m 700 -o "$FB_NAME" -g "$FB_NAME" "/home/$FB_NAME/.ssh"\nkeys="/home/$FB_NAME/.ssh/authorized_keys"\ngrep -qxF "$FB_PUBLIC_KEY" "$keys" 2>/dev/null || printf '%s\\n' "$FB_PUBLIC_KEY" >> "$keys"\nchown "$FB_NAME:$FB_NAME" "$keys"\nchmod 600 "$keys"\n\ntmp=$(mktemp)\nprintf '%s ALL=(ALL) NOPASSWD:ALL\\n' "$FB_NAME" > "$tmp"\nvisudo -c -f "$tmp"\ninstall -m 440 "$tmp" /etc/sudoers.d/90-ferrybox\nrm -f "$tmp"\n`,
+  }),
+  make({ id: "firewall", name: "Firewall", summary: "Closes every port except SSH, with ufw. Rules you have stay.", base: true, check: `ufw status | grep -q '^Status: active'\n`, install: `command -v ufw >/dev/null || ${apt} install ufw\nfor port in $(sshd -T | awk '$1 == "port" { print $2 }'); do\n  ufw allow "$port/tcp"\ndone\nufw --force enable\n` }),
+  make({ id: "sshd", name: "SSH login", summary: "Turns off root login and passwords, so that only keys get in.", base: true, check: `sshd -T | grep -qx 'permitrootlogin no' || exit 1\nsshd -T | grep -qx 'passwordauthentication no'\n`, install: `cat > /etc/ssh/sshd_config.d/00-ferrybox.conf <<'CONF'\nPermitRootLogin no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nCONF\nsshd -t\nsystemctl reload ssh\nsshd -T | grep -qx 'permitrootlogin no'\n` }),
+  make({ id: "auto-updates", name: "Automatic updates", summary: "Installs security updates by itself, each night.", base: true, check: `systemctl is-enabled --quiet unattended-upgrades\n`, install: `${apt} install unattended-upgrades\nsystemctl enable --now unattended-upgrades\n` }),
+  make({ id: "swap", name: "Swap", summary: "Adds disk space to use when the memory is full. Good for small servers.", base: true, inputs: [{ id: "size", label: "Size", kind: "select", required: true, default: "2G", options: ["1G", "2G", "4G", "8G"], help: "" }], check: `[ "$(swapon --show --noheadings | wc -l)" -gt 0 ]\n`, install: `fallocate -l "$FB_SIZE" /swapfile\nchmod 600 /swapfile\nmkswap /swapfile\nswapon /swapfile\ngrep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab\n` }),
+  make({ id: "hostname", name: "Host name", summary: "Gives the server a name of its own.", base: true, inputs: [{ id: "name", label: "Name", kind: "host", required: true, default: "", options: [], help: "" }], check: `[ "$(hostname)" = "$FB_NAME" ]\n`, install: `hostnamectl set-hostname "$FB_NAME"\n` }),
+  make({ id: "timezone", name: "Time zone", summary: "Sets the clock that logs and timers use.", base: true, inputs: [{ id: "zone", label: "Time zone", kind: "text", required: true, default: "", options: [], help: "" }], check: `[ "$(timedatectl show -p Timezone --value)" = "$FB_ZONE" ]\n`, install: `timedatectl set-timezone "$FB_ZONE"\n` }),
+  make({ id: "docker", name: "Docker", summary: "Runs apps in containers, with Compose.", trusts: "Docker's apt repository (download.docker.com)", notes: ["A port that a container publishes is open to the internet, past the firewall."], check: `command -v docker >/dev/null || exit 1\nsystemctl is-active --quiet docker\n`, install: `install -d -m 755 /etc/apt/keyrings\nkey=/etc/apt/keyrings/docker.asc\ncurl -fsSL "https://download.docker.com/linux/$FB_OS/gpg" -o "$key"\ngpg --show-keys --with-colons "$key" | grep -q '^fpr:.*9DC858229FC7DD38854AE2D88D81803C0EBFCD88:'\necho "deb [signed-by=$key] https://download.docker.com/linux/$FB_OS $FB_CODENAME stable" > /etc/apt/sources.list.d/docker.list\n${apt} update\n${apt} install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin\nsystemctl enable --now docker\n` }),
+  make({
+    id: "caddy",
+    name: "Caddy",
+    summary: "A web server that gets and renews its HTTPS certificates itself.",
+    ports: [
+      { port: 80, proto: "tcp", why: "web" },
+      { port: 443, proto: "tcp", why: "secure web" },
+    ],
+    inputs: [
+      { id: "domain", label: "Domain", kind: "host", required: false, default: "", options: [], help: "It must point to this server already." },
+      { id: "email", label: "Email", kind: "email", required: false, default: "", options: [], help: "For certificate trouble." },
+    ],
+    conflicts: ["traefik"],
+    trusts: "Caddy's apt repository (dl.cloudsmith.io)",
+    check: `systemctl is-active --quiet caddy\n`,
+    install: `${apt} install caddy\nufw allow 80/tcp\nufw allow 443/tcp\nsystemctl enable --now caddy\n`,
+  }),
+  make({ id: "tailscale", name: "Tailscale", summary: "Puts the server in your private network.", ports: [{ port: 41641, proto: "udp", why: "direct connections" }], trusts: "Tailscale's apt repository (pkgs.tailscale.com)", notes: ["You sign in yourself at the end: ferrybox shows the link."], check: `tailscale status >/dev/null 2>&1\n`, install: `${apt} install tailscale\nsystemctl enable --now tailscaled\nurl=$(tailscale up --json --timeout=5s | sed -n 's/.*"AuthURL": "\\(.*\\)".*/\\1/p')\necho "FERRYBOX_FACT login_url=$url"\n` }),
+  make({ id: "node", name: "Node and pm2", summary: "Runs JavaScript apps, and starts them again after a restart.", needs: ["user"], inputs: [{ id: "version", label: "Node version", kind: "select", required: true, default: "24", options: ["22", "24"], help: "" }], trusts: "NodeSource's apt repository (deb.nodesource.com)", check: `node --version | grep -q "^v$FB_VERSION\\."\n`, install: `${apt} install nodejs\nnpm install --global pm2\nsu - "$FB_USER" -c 'pm2 startup systemd'\n` }),
+  make({ id: "traefik", name: "Traefik", summary: "Sends web traffic to your containers.", needs: ["docker"], conflicts: ["caddy"], ports: [{ port: 80, proto: "tcp", why: "web" }, { port: 443, proto: "tcp", why: "secure web" }], trusts: "Traefik's image on Docker Hub", check: `docker inspect traefik >/dev/null 2>&1\n`, install: `docker run -d --name traefik --restart unless-stopped -p 80:80 -p 443:443 traefik:v3\n` }),
+]
