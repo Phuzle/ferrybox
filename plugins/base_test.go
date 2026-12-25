@@ -119,10 +119,10 @@ func (s *server) crash() {
 }
 
 // testSwap has stand-ins for swapon and the look for a container: a real
-// swapon would give swap to the computer that runs the tests.
+// swapon would give swap to the computer that runs the tests, and a real look
+// shows the swap which that computer has.
 func testSwap(s *server) {
 	s.t.Helper()
-	s.install("swap", 1, "FB_SIZE=256M") // a container
 	s.sh(`cat > /usr/local/sbin/swapon <<'END'
 #!/bin/sh
 case $1 in
@@ -130,8 +130,10 @@ case $1 in
 *) [ "$(stat -c %a "$1")" = 600 ] && echo "$1 256M" > /run/swaps ;;
 esac
 END
-printf '#!/bin/sh\nexit 1\n' > /usr/local/bin/systemd-detect-virt
-chmod 755 /usr/local/sbin/swapon /usr/local/bin/systemd-detect-virt
+chmod 755 /usr/local/sbin/swapon`)
+	s.install("swap", 1, "FB_SIZE=256M") // a container
+	s.sh(`printf '#!/bin/sh\nexit 1\n' > /usr/local/bin/systemd-detect-virt
+chmod 755 /usr/local/bin/systemd-detect-virt
 printf '# no newline at the end' > /etc/fstab`)
 	for _, bad := range []string{"", "2", "0G", "1G; id", "65G", "128M", "9999999G"} {
 		s.install("swap", 1, "FB_SIZE="+bad)
