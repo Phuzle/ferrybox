@@ -55,6 +55,10 @@ type monitor struct {
 	client *Client
 	fails  int
 
+	// Docker in the virtual machine answeredOf last answered here at answered.
+	answeredOf string
+	answered   time.Time
+
 	// The last answer from inside the virtual machine in insideOf.
 	insideOf  string
 	insideAt  time.Time
@@ -81,6 +85,7 @@ func (m *monitor) look(ctx context.Context) (v verdict, ok bool) {
 		took, err := m.ping(ctx, p)
 		if err == nil {
 			m.health, m.fails, m.insideOf = Healthy, 0, ""
+			m.answeredOf, m.answered = p.lima, m.now()
 			return verdict{health: Healthy, place: p, client: m.client,
 				evidence: []Check{{checkPing, true, fmt.Sprintf("in %d ms", took.Milliseconds())}}}, true
 		}
@@ -164,7 +169,9 @@ func (m *monitor) diagnose(ctx context.Context, p place, ping error) verdict {
 	if !up {
 		return say(Stopped, "The virtual machine that Docker runs in is not running")
 	}
-	if age := m.now().Sub(since); age >= 0 && age < startTime {
+	// Once it has answered, it was ready, and what is wrong now is no start.
+	ready := m.answeredOf == p.lima && m.answered.After(since)
+	if age := m.now().Sub(since); !ready && age >= 0 && age < startTime {
 		return say(Stopped, "The virtual machine that Docker runs in has just started, and Docker is not ready yet")
 	}
 	if m.insideOf != p.lima || m.now().Sub(m.insideAt).Abs() >= insideEvery {

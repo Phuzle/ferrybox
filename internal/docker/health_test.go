@@ -111,6 +111,9 @@ func mustLook(t *testing.T, m *monitor, want Health) verdict {
 func TestHealthDeadSocket(t *testing.T) {
 	f := newFakeMac(t, "default")
 	srv := f.docker("default", pong())
+	// Its machine is new, but Docker was ready: this is no slow start.
+	at := f.now.Add(-20 * time.Second)
+	os.Chtimes(filepath.Join(f.home, ".colima/_lima/colima/vz.pid"), at, at)
 	m := f.monitor()
 	v := mustLook(t, m, Healthy)
 	if v.place.provider != ProviderColima || v.place.profile != "default" || len(f.calls) != 0 {
