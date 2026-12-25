@@ -114,7 +114,13 @@ func (o oneKey) Signer(keys.Key) (ssh.Signer, error) { return o.signer, nil }
 
 // newProof prepares logins to dest with k. base says which ssh and which
 // configuration the user's own logins use.
-func newProof(ctx context.Context, m *keys.Manager, k keys.Key, dest string, base keys.Remote) (_ *proof, err error) {
+func newProof(ctx context.Context, m *keys.Manager, k keys.Key, dest string, base keys.Remote) (*proof, error) {
+	return newProofAs(ctx, m, k, dest, "", base)
+}
+
+// newProofAs is newProof with another user on the server ("" is the
+// configuration's). Only the last login gets it, never a jump host.
+func newProofAs(ctx context.Context, m *keys.Manager, k keys.Key, dest, user string, base keys.Remote) (_ *proof, err error) {
 	signer, err := m.Signer(k)
 	if err != nil {
 		return nil, err
@@ -126,6 +132,9 @@ func newProof(ctx context.Context, m *keys.Manager, k keys.Key, dest string, bas
 	was, err := readSettings(ctx, bin, base.Args, dest)
 	if err != nil {
 		return nil, err
+	}
+	if user != "" {
+		was["user"] = []string{user}
 	}
 	p := &proof{dest: dest, key: k, remote: base}
 	// MkdirTemp makes it 0700; the short name keeps the socket's path legal.
