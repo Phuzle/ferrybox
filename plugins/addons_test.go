@@ -142,7 +142,7 @@ func TestOnlineTailscale(t *testing.T) {
 // TestTailscaleLink: what install.sh does once the package is there, with a
 // stand-in for tailscale that behaves like the real one before a sign-in.
 func TestTailscaleLink(t *testing.T) {
-	onAll(t, func(t *testing.T, s *server) {
+	onSome(t, func(t *testing.T, s *server) {
 		s.sh(`cat > /usr/local/bin/tailscale <<'END'
 #!/bin/sh
 case $1 in

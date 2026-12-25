@@ -9,14 +9,15 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -117,9 +118,21 @@ func needImage(t *testing.T, system string) string {
 	return im.name
 }
 
-// slots keeps the number of servers down: a CI runner has few cores, and the
-// guard's tests are about seconds.
-var slots = make(chan struct{}, max(4, runtime.NumCPU()))
+// atOnce is how many servers may run at the same time. They mostly wait, so it
+// is no matter of cores; but each systemd takes some of the kernel's few
+// inotify instances, and without them the next one does not start.
+const atOnce = 8
+
+// TestMain sets it for the parallel tests, unless -parallel says otherwise.
+func TestMain(m *testing.M) {
+	flag.Parse()
+	set := false
+	flag.Visit(func(f *flag.Flag) { set = set || f.Name == "test.parallel" })
+	if !set {
+		flag.Set("test.parallel", strconv.Itoa(atOnce))
+	}
+	os.Exit(m.Run())
+}
 
 var runTag = func() string {
 	b := make([]byte, 3)
@@ -141,6 +154,23 @@ type server struct {
 
 // onAll runs a test on a new server of each system.
 func onAll(t *testing.T, test func(t *testing.T, s *server)) {
+	t.Helper()
+	on(t, systems, test)
+}
+
+// onSome is onAll for what hardly differs between the systems: the oldest and
+// the newest one, or all with FERRYBOX_SETUP_ALL_TESTS=1.
+func onSome(t *testing.T, test func(t *testing.T, s *server)) {
+	t.Helper()
+	some := []string{systems[0], systems[len(systems)-1]}
+	if os.Getenv("FERRYBOX_SETUP_ALL_TESTS") == "1" {
+		some = systems
+	}
+	on(t, some, test)
+}
+
+func on(t *testing.T, systems []string, test func(t *testing.T, s *server)) {
+	t.Helper()
 	needDocker(t)
 	t.Parallel()
 	for _, system := range systems {
@@ -154,8 +184,6 @@ func onAll(t *testing.T, test func(t *testing.T, s *server)) {
 func newServer(t *testing.T, system string, more ...string) *server {
 	t.Helper()
 	img := needImage(t, system)
-	slots <- struct{}{}
-	t.Cleanup(func() { <-slots })
 	s := &server{t: t, system: system, name: fmt.Sprintf("ferrybox-setup-test-%s-%d", runTag, seq.Add(1))}
 	run := func(rights ...string) (string, error) {
 		args := append([]string{"run", "-d", "--pull", "never", "--name", s.name, "--cgroupns=private",
@@ -285,8 +313,9 @@ func (s *server) wait(limit time.Duration, what string, ok func() bool) {
 	s.t.Helper()
 	for end := time.Now().Add(limit); !ok(); time.Sleep(300 * time.Millisecond) {
 		if time.Now().After(end) {
-			logs, _ := docker("exec", s.name, "journalctl", "-n", "60", "--no-pager")
-			s.t.Fatalf("waited %s for %s\n%s", limit, what, logs)
+			logs, _ := docker("logs", "--tail", "20", s.name)
+			journal, _ := docker("exec", s.name, "journalctl", "-n", "60", "--no-pager")
+			s.t.Fatalf("waited %s for %s\n%s\n%s", limit, what, logs, journal)
 		}
 	}
 }

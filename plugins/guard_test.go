@@ -10,16 +10,20 @@ import (
 
 const dropin = "/etc/ssh/sshd_config.d/00-ferrybox.conf"
 
-// guarded are the two kinds, each with a state from before that is not the
+// guarded are the two kinds, with a state from before that is not the
 // default one, which must come back exactly.
 var guarded = []struct {
+	name   string
 	id     string
 	before string // makes the state before
 	open   string // passes only while the change stands
+	on     func(*testing.T, func(*testing.T, *server))
 }{
-	{"sshd", "printf '# mine\nPermitRootLogin yes\n' > " + dropin + "; chown 1:2 " + dropin + "; chmod 640 " + dropin + "; systemctl try-reload-or-restart ssh",
-		"sshd -T | grep -qx 'permitrootlogin no'"},
-	{"firewall", "ufw allow 8080/tcp; ufw default allow incoming; chmod 600 /etc/ufw/user.rules; chown 0:2 /etc/default/ufw", "ufw status | grep -q '^Status: active'"},
+	{"sshd", "sshd", "printf '# mine\nPermitRootLogin yes\n' > " + dropin + "; chown 1:2 " + dropin + "; chmod 640 " + dropin + "; systemctl try-reload-or-restart ssh",
+		"sshd -T | grep -qx 'permitrootlogin no'", onAll},
+	{"firewall that was off", "firewall", "ufw allow 8080/tcp; ufw default allow incoming; chmod 600 /etc/ufw/user.rules; chown 0:2 /etc/default/ufw", "ufw status | grep -q '^Status: active'", onSome},
+	{"firewall that was on", "firewall", "ufw default allow incoming; ufw default deny routed; ufw deny 23/tcp; ufw --force enable; chmod 600 /etc/ufw/user6.rules",
+		"ufw status verbose | grep -q 'deny (incoming)'", onSome},
 }
 
 // setUp makes a server with a user to log in as.
@@ -55,75 +59,75 @@ func (s *server) state() string {
 
 // TestGuardPutsBack: every way in which the word "keep" does not come.
 func TestGuardPutsBack(t *testing.T) {
-	onAll(t, func(t *testing.T, s *server) {
-		env, key := setUp(t, s)
-		for _, g := range guarded {
-			s.sh(g.before)
-		}
-		for _, g := range guarded {
-			before := s.state()
-			back := func(what, id, why string, limit time.Duration) {
-				t.Helper()
-				s.waitState(id, "put_back", limit)
-				if out, _ := s.guard("state", id); out != fmt.Sprintf("put_back id=%s kind=%s why=%s", id, g.id, why) {
-					t.Fatalf("%s: %s", what, out)
+	for _, g := range guarded {
+		t.Run(g.name, func(t *testing.T) {
+			g.on(t, func(t *testing.T, s *server) {
+				env, key := setUp(t, s)
+				s.sh(g.before)
+				before := s.state()
+				back := func(what, id, why string, limit time.Duration) {
+					t.Helper()
+					s.waitState(id, "put_back", limit)
+					if out, _ := s.guard("state", id); out != fmt.Sprintf("put_back id=%s kind=%s why=%s", id, g.id, why) {
+						t.Fatalf("%s: %s", what, out)
+					}
+					s.same(g.id+", "+what+", then put back,", before, s.state())
+					s.lostNothing(what)
 				}
-				s.same(g.id+", "+what+", then put back,", before, s.state())
-				s.lostNothing(what)
-			}
-			with := func(id, secs string) []string {
-				return append([]string{"FB_GUARD=" + id, "FB_GUARD_SECONDS=" + secs}, env...)
-			}
+				with := func(id, secs string) []string {
+					return append([]string{"FB_GUARD=" + id, "FB_GUARD_SECONDS=" + secs}, env...)
+				}
 
-			// No word, and a second start while the first waits.
-			id := g.id + "-silent"
-			s.install(g.id, 0, with(id, "12")...)
-			s.sh(g.open)
-			for _, other := range guarded {
-				if out := s.install(other.id, 1, with("second", "60")...); !strings.Contains(out, "waits to be kept") {
+				// No word, and a second start while the first waits.
+				id := g.id + "-silent"
+				s.install(g.id, 0, with(id, "12")...)
+				s.sh(g.open)
+				for _, other := range guarded {
+					if out := s.install(other.id, 1, with("second", "60")...); !strings.Contains(out, "waits to be kept") {
+						t.Fatalf("a second start: %s", out)
+					}
+				}
+				if out, _ := s.guard("state", "second"); out != "none id=second" {
 					t.Fatalf("a second start: %s", out)
 				}
-			}
-			if out, _ := s.guard("state", "second"); out != "none id=second" {
-				t.Fatalf("a second start: %s", out)
-			}
-			if out, _ := s.guard("state", id); !strings.HasPrefix(out, "waiting") {
-				t.Fatalf("the first one after a second start: %s", out)
-			}
-			back("no word", id, "time", 25*time.Second)
-			if out, code := s.guard("keep", id); code != 1 || !strings.HasPrefix(out, "put_back") {
-				t.Fatalf("keep after the time: %d %s", code, out)
-			}
+				if out, _ := s.guard("state", id); !strings.HasPrefix(out, "waiting") {
+					t.Fatalf("the first one after a second start: %s", out)
+				}
+				back("no word", id, "time", 25*time.Second)
+				if out, code := s.guard("keep", id); code != 1 || !strings.HasPrefix(out, "put_back") {
+					t.Fatalf("keep after the time: %d %s", code, out)
+				}
 
-			// Asked, twice.
-			id = g.id + "-asked"
-			s.install(g.id, 0, with(id, "90")...)
-			if out, code := s.guard("put-back", id); code != 0 || !strings.HasPrefix(out, "put_back") {
-				t.Fatalf("put-back: %d %s", code, out)
-			}
-			if out, code := s.guard("put-back", id); code != 0 {
-				t.Fatalf("a second put-back: %d %s", code, out)
-			}
-			back("put-back", id, "asked", time.Second)
+				// Asked, twice.
+				id = g.id + "-asked"
+				s.install(g.id, 0, with(id, "90")...)
+				if out, code := s.guard("put-back", id); code != 0 || !strings.HasPrefix(out, "put_back") {
+					t.Fatalf("put-back: %d %s", code, out)
+				}
+				if out, code := s.guard("put-back", id); code != 0 {
+					t.Fatalf("a second put-back: %d %s", code, out)
+				}
+				back("put-back", id, "asked", time.Second)
 
-			// The ssh session that runs it dies, and all that it started with it.
-			id = g.id + "-lost"
-			session := s.sshCmd("root", s.key, "env "+quote(with(id, "12"))+" sh -c 'sh /srv/plugins/"+g.id+"/install.sh; sleep 600'")
-			if err := session.Start(); err != nil {
-				t.Fatal(err)
-			}
-			s.waitState(id, "waiting", 20*time.Second)
-			session.Process.Kill()
-			session.Wait()
-			s.sh("pkill -KILL -f '[s]leep 600' || :")
-			back("a lost session", id, "time", 25*time.Second)
-		}
+				// The ssh session that runs it dies, and all that it started with it.
+				id = g.id + "-lost"
+				session := s.sshCmd("root", s.key, "env "+quote(with(id, "8"))+" sh -c 'sh /srv/plugins/"+g.id+"/install.sh; sleep 600'")
+				if err := session.Start(); err != nil {
+					t.Fatal(err)
+				}
+				s.waitState(id, "waiting", 20*time.Second)
+				session.Process.Kill()
+				session.Wait()
+				s.sh("pkill -KILL -f '[s]leep 600' || :")
+				back("a lost session", id, "time", 25*time.Second)
 
-		// The same login still works at the end.
-		if out, err := s.ssh("deploy", key, "sudo -n true"); err != nil {
-			t.Fatalf("deploy's login: %v %s", err, out)
-		}
-	})
+				// The same login still works at the end.
+				if out, err := s.ssh("deploy", key, "sudo -n true"); err != nil {
+					t.Fatalf("deploy's login: %v %s", err, out)
+				}
+			})
+		})
+	}
 }
 
 func quote(env []string) string {
@@ -135,51 +139,51 @@ func quote(env []string) string {
 
 // TestGuardReboot: a reboot is no word; and after keep it changes nothing.
 func TestGuardReboot(t *testing.T) {
-	onAll(t, func(t *testing.T, s *server) {
-		env, _ := setUp(t, s)
-		for _, g := range guarded {
-			s.sh(g.before)
-		}
-		for _, g := range guarded {
-			before := s.state()
-			id := g.id + "-reboot"
-			s.install(g.id, 0, append([]string{"FB_GUARD=" + id}, env...)...)
-			s.sh(g.open)
-			if g.id == "sshd" {
-				s.crash()
-			} else {
-				s.restart()
-			}
-			if out, _ := s.guard("state", id); out != fmt.Sprintf("put_back id=%s kind=%s why=reboot", id, g.id) {
-				t.Fatalf("after a reboot: %s\n%s", out, s.sh("journalctl -b --no-pager | grep -i -e ferrybox -e cycle || :"))
-			}
-			s.same(g.id+", then a reboot,", before, s.state())
-			s.lostNothing("a reboot")
-			if out := s.sh("journalctl -b --no-pager | grep -i 'ordering cycle' || :"); out != "" {
-				t.Fatalf("the boot unit makes a cycle: %s", out)
-			}
-			// Before sshd and ufw started, not after.
-			log := s.sh("journalctl --no-pager -o cat") // docker's "boots" all have one id
-			last := func(what string) int {
-				all := regexp.MustCompile(`(?m)^`+what).FindAllStringIndex(log, -1)
-				if len(all) == 0 {
-					t.Fatalf("the journal has no %q:\n%s", what, log)
+	for _, g := range guarded {
+		t.Run(g.name, func(t *testing.T) {
+			onAll(t, func(t *testing.T, s *server) {
+				env, _ := setUp(t, s)
+				s.sh(g.before)
+				before := s.state()
+				id := g.id + "-reboot"
+				s.install(g.id, 0, append([]string{"FB_GUARD=" + id}, env...)...)
+				s.sh(g.open)
+				if g.id == "sshd" {
+					s.crash()
+				} else {
+					s.restart()
 				}
-				return all[len(all)-1][0]
-			}
-			undone := last("Finished .*ferrybox: undo a change that was not kept")
-			for _, unit := range []string{"Starting .*Uncomplicated firewall", "(Starting|Listening on) .*OpenBSD Secure Shell server"} {
-				if last(unit) < undone {
-					t.Fatalf("%s before the undoing:\n%s", unit, log)
+				if out, _ := s.guard("state", id); out != fmt.Sprintf("put_back id=%s kind=%s why=reboot", id, g.id) {
+					t.Fatalf("after a reboot: %s\n%s", out, s.sh("journalctl -b --no-pager | grep -i -e ferrybox -e cycle || :"))
 				}
-			}
-		}
-	})
+				s.same(g.id+", then a reboot,", before, s.state())
+				s.lostNothing("a reboot")
+				if out := s.sh("journalctl -b --no-pager | grep -i 'ordering cycle' || :"); out != "" {
+					t.Fatalf("the boot unit makes a cycle: %s", out)
+				}
+				// Before sshd and ufw started, not after.
+				log := s.sh("journalctl --no-pager -o cat") // docker's "boots" all have one id
+				last := func(what string) int {
+					all := regexp.MustCompile(`(?m)^`+what).FindAllStringIndex(log, -1)
+					if len(all) == 0 {
+						t.Fatalf("the journal has no %q:\n%s", what, log)
+					}
+					return all[len(all)-1][0]
+				}
+				undone := last("Finished .*ferrybox: undo a change that was not kept")
+				for _, unit := range []string{"Starting .*Uncomplicated firewall", "(Starting|Listening on) .*OpenBSD Secure Shell server"} {
+					if last(unit) < undone {
+						t.Fatalf("%s before the undoing:\n%s", unit, log)
+					}
+				}
+			})
+		})
+	}
 }
 
 // TestGuardBroken: the change fails, its processes die, or undoing fails.
 func TestGuardBroken(t *testing.T) {
-	onAll(t, func(t *testing.T, s *server) {
+	onSome(t, func(t *testing.T, s *server) {
 		env, _ := setUp(t, s)
 		before := s.state()
 		guard := "sh /srv/plugins/sshd/lib/guard.sh "

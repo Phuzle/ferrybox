@@ -148,7 +148,7 @@ printf '# no newline at the end' > /etc/fstab`)
 
 // TestValues gives the scripts values that must not get through.
 func TestValues(t *testing.T) {
-	onAll(t, func(t *testing.T, s *server) {
+	onSome(t, func(t *testing.T, s *server) {
 		_, pub := newKey(t)
 		before := s.etc()
 		bad := func(id, want string, env ...string) {
@@ -209,7 +209,7 @@ func TestValues(t *testing.T) {
 
 // TestUserThatIsThere: what a user has stays.
 func TestUserThatIsThere(t *testing.T) {
-	onAll(t, func(t *testing.T, s *server) {
+	onSome(t, func(t *testing.T, s *server) {
 		_, pub := newKey(t)
 		_, old := newKey(t)
 		s.sh(`useradd -m -s /bin/bash ann && usermod -p x ann && mkdir ~ann/.ssh && printf '# mine\nfrom="10.0.0.1" ` + old + `' > ~ann/.ssh/authorized_keys && chown -R ann ~ann/.ssh`)
@@ -246,7 +246,7 @@ func TestUserThatIsThere(t *testing.T) {
 
 // TestFirewallRefuses: another firewall, or rules that are in the way.
 func TestFirewallRefuses(t *testing.T) {
-	onAll(t, func(t *testing.T, s *server) {
+	onSome(t, func(t *testing.T, s *server) {
 		conn := s.connection()
 		n := 0
 		refused := func(want string) {

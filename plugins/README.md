@@ -82,3 +82,16 @@ Rules:
 - Undoing restores the files the change touches exactly (contents, mode, owner), and for the firewall whether ufw was
   on. A change that someone else makes to these same files in the 90 seconds is undone with it.
 - A package that had to be installed for the change (ufw) stays installed, switched off.
+
+## Tests
+
+`go test ./plugins` runs the plugins on local containers with systemd and sshd (Ubuntu 22.04 and 24.04, Debian 12 and 13),
+with real ssh logins, and undoes the guarded changes in every way above. It skips them when Docker does not answer. The four
+images are made on the first run (a minute or two) and kept; after that it takes one to two minutes and needs no internet.
+What hardly differs between the systems runs on two of them.
+
+| Variable | Does |
+| --- | --- |
+| `FERRYBOX_NO_DOCKER=1` | only the tests of the files themselves |
+| `FERRYBOX_SETUP_ALL_TESTS=1` | everything on all four systems |
+| `FERRYBOX_SETUP_ONLINE_TESTS=1` | also installs updates, packages and addons from the internet: `go test -count=1 -timeout 40m -run Online ./plugins` |
