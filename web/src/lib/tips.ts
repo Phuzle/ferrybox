@@ -203,50 +203,64 @@ export const tipsShow = ({ count, on, hidden }: { count: number; on: boolean; hi
 
 // ---- shown or not, kept in this browser
 
+// Settings > General has the switch. A page whose tips were put away has a
+// key of its own.
 export const tipsKey = "ferrybox-tips"
-const hiddenKey = "ferrybox-tips-hidden"
+export const hiddenTipsPrefix = "ferrybox-tips-hidden:"
 
-const store = () => {
-  try {
-    return globalThis.localStorage
-  } catch {
-    // A browser without storage shows them.
-    return undefined
-  }
-}
 const listeners = new Set<() => void>()
+const say = () => listeners.forEach((f) => f())
 
-function write(key: string, value: string | undefined) {
-  try {
-    if (value === undefined) store()?.removeItem(key)
-    else store()?.setItem(key, value)
-  } catch {
-    // Full or blocked: it holds until the page is loaded again.
-  }
-  listeners.forEach((f) => f())
-}
-
-export const tipsOn = () => store()?.getItem(tipsKey) !== "off"
-export const hiddenTips = () => (store()?.getItem(hiddenKey) ?? "").split(",").filter(Boolean)
-
-// setTips turns the tips on or off; on brings back those that were hidden.
-export function setTips(on: boolean) {
-  if (on) write(hiddenKey, undefined)
-  write(tipsKey, on ? "on" : "off")
-}
-
-export const hideTips = (page: LearnPage) => write(hiddenKey, [...new Set([...hiddenTips(), page])].join(","))
-export const unhideTips = (page: LearnPage) => write(hiddenKey, hiddenTips().filter((p) => p !== page).join(",") || undefined)
-
-function subscribe(f: () => void) {
-  listeners.add(f)
+function subscribe(changed: () => void) {
+  listeners.add(changed)
   // Another tab changed it.
-  window.addEventListener("storage", f)
+  window.addEventListener("storage", changed)
   return () => {
-    listeners.delete(f)
-    window.removeEventListener("storage", f)
+    listeners.delete(changed)
+    window.removeEventListener("storage", changed)
   }
 }
 
-export const useTipsOn = () => React.useSyncExternalStore(subscribe, tipsOn)
-export const useTipsHidden = (page: LearnPage) => React.useSyncExternalStore(subscribe, () => hiddenTips().includes(page))
+// stored reads, or changes, what is kept; a browser that blocks storage shows
+// the tips.
+function stored<T>(otherwise: T, act: (s: Storage) => T, store?: Storage): T {
+  try {
+    return act(store ?? localStorage)
+  } catch {
+    return otherwise
+  }
+}
+
+// tipsOn: on unless switched off.
+export const tipsOn = (store?: Storage) => stored(true, (s) => s.getItem(tipsKey) !== "off", store)
+
+export function setTips(on: boolean, store?: Storage) {
+  stored(undefined, (s) => s.setItem(tipsKey, on ? "on" : "off"), store)
+  say()
+}
+
+const hiddenKeys = (s: Storage) => Array.from({ length: s.length }, (_, i) => s.key(i) ?? "").filter((k) => k.startsWith(hiddenTipsPrefix))
+
+// hiddenTips is how many pages have their tips put away.
+export const hiddenTips = (store?: Storage) => stored(0, (s) => hiddenKeys(s).length, store)
+
+export function showHiddenTips(store?: Storage) {
+  stored(undefined, (s) => hiddenKeys(s).forEach((k) => s.removeItem(k)), store)
+  say()
+}
+
+export const tipsHidden = (page: LearnPage, store?: Storage) => stored(false, (s) => s.getItem(hiddenTipsPrefix + page) !== null, store)
+
+export function hideTips(page: LearnPage, store?: Storage) {
+  stored(undefined, (s) => s.setItem(hiddenTipsPrefix + page, "1"), store)
+  say()
+}
+
+export function unhideTips(page: LearnPage, store?: Storage) {
+  stored(undefined, (s) => s.removeItem(hiddenTipsPrefix + page), store)
+  say()
+}
+
+export const useTips = (): [boolean, (on: boolean) => void] => [React.useSyncExternalStore(subscribe, () => tipsOn()), setTips]
+export const useHiddenTips = (): number => React.useSyncExternalStore(subscribe, () => hiddenTips())
+export const useTipsHidden = (page: LearnPage): boolean => React.useSyncExternalStore(subscribe, () => tipsHidden(page))

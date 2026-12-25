@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button"
 import { guideExists, guideURL, missingGuide, openGuide, type GuideRef } from "@/lib/guides"
 import { queryCache } from "@/lib/query"
 import { Link, plainClick } from "@/lib/router"
-import { hideTips, knowFrom, tipsFor, tipsShow, unhideTips, useTipsHidden, useTipsOn, type LearnPage, type Tip } from "@/lib/tips"
+import { hideTips, knowFrom, tipsFor, tipsShow, unhideTips, useTips, useTipsHidden, type LearnPage, type Tip } from "@/lib/tips"
 import { useCacheVersion } from "@/lib/use-query"
 import { cn } from "@/lib/utils"
 
@@ -135,7 +135,7 @@ const picture: Record<LearnPage, IllustrationName> = {
 // Learn is the band of tips under a list of count rows; a long list has
 // none.
 export function Learn({ page, count }: { page: LearnPage; count: number }) {
-  const on = useTipsOn()
+  const [on] = useTips()
   const hidden = useTipsHidden(page)
   // What the tips go by is read after the page.
   useCacheVersion()
@@ -144,7 +144,7 @@ export function Learn({ page, count }: { page: LearnPage; count: number }) {
   if (tips.length === 0) return null
   const hide = () => {
     hideTips(page)
-    toast.success("Tips hidden on this page", { description: "Settings, General turns all of them on again.", action: { label: "Undo", onClick: () => unhideTips(page) } })
+    toast.success("Tips hidden on this page", { description: "Settings, General brings them back.", action: { label: "Undo", onClick: () => unhideTips(page) } })
   }
   return (
     <aside aria-label="Tips" className="group/tips mt-4 flex items-start gap-7 rounded-xl bg-muted/60 py-5 pr-4 pl-5 sm:pl-8 dark:bg-card">
