@@ -5,7 +5,7 @@ saw them and said yes. Supported: Ubuntu 22.04 and 24.04, Debian 12 and 13.
 
 | File | What it is |
 | --- | --- |
-| `plugin.json` | what the plugin is, asks for, needs and opens; checked strictly (`embed.go`) |
+| `plugin.json` | what the plugin is, asks for, needs and opens; checked strictly (`embed.go`). `optional`: only when asked for. `guarded`: see below |
 | `check.sh` | is it done already? Exit 0: done. 1: not done. Anything else: an error. Changes nothing |
 | `install.sh` | does it. Exit 0: done. Running it again changes nothing |
 | `lib/*.sh` | shared by the scripts; `Plugin.Files()` lists the ones a plugin uses as its own files |
@@ -28,7 +28,8 @@ saw them and said yes. Supported: Ubuntu 22.04 and 24.04, Debian 12 and 13.
 | `FB_SSH_CONNECTION` | `$SSH_CONNECTION` as the server's shell shows it (read it before `sudo`, which drops it) | `firewall`, `sshd`: check and install |
 | `FB_LOGIN_USER` | the user that ferrybox proves the login of: the new one, or an existing sudo user; never root | `sshd`: check and install |
 
-No input may use the id `guard`, `guard_seconds`, `ssh_connection` or `login_user`. The scripts check every value again.
+An input that was not answered is not set, or empty. No input may use the id `guard`, `guard_seconds`, `ssh_connection` or `login_user`. The scripts check every value again.
+`FB_LOGIN_USER` may be given to every plugin; `node-pm2` starts pm2 for that user.
 
 ## The guard (`firewall` and `sshd`)
 
@@ -62,7 +63,7 @@ Each answers with one line on stdout, `ferrybox:<state> id=.. kind=.. [left=..] 
 | `kept` | the change stays | done |
 | `putting_back` | it is being undone | wait, ask again |
 | `put_back why=W` | everything is as before. W: `asked`, `time` (no word came), `reboot`, `failed` (`install.sh` could not finish) | not done |
-| `stuck` | undoing did not work so far; the server tries again every 10 seconds | tell the user; ask again |
+| `stuck` | undoing did not work so far; the server goes on trying | tell the user; ask again |
 
 Rules:
 

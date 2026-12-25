@@ -1,0 +1,19 @@
+{
+  "id": "tailscale",
+  "name": "Tailscale",
+  "version": "1",
+  "summary": "Installs Tailscale, a private network between your devices",
+  "os": ["ubuntu", "debian"],
+  "needs": [],
+  "conflicts": [],
+  "ports": [],
+  "inputs": [],
+  "trusts": "Tailscale's apt repository (pkgs.tailscale.com)",
+  "notes": [
+    "Gives you a link at the end: open it to add this server to your network",
+    "SSH stays open to the internet; Tailscale does not change the firewall step"
+  ],
+  "base": false,
+  "optional": true,
+  "guarded": false
+}

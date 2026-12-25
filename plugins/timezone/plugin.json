@@ -1,0 +1,20 @@
+{
+  "id": "timezone",
+  "name": "Time zone",
+  "version": "1",
+  "summary": "Sets the server's time zone",
+  "os": ["ubuntu", "debian"],
+  "needs": [],
+  "conflicts": [],
+  "ports": [],
+  "inputs": [
+    {"id": "timezone", "label": "Time zone", "kind": "text", "required": true, "default": "Etc/UTC", "options": [], "help": "For example Etc/UTC or Europe/Berlin"}
+  ],
+  "trusts": "",
+  "notes": [
+    "Programs that already run may show the old time until they restart"
+  ],
+  "base": true,
+  "optional": true,
+  "guarded": false
+}

@@ -1,0 +1,20 @@
+{
+  "id": "swap",
+  "name": "Swap file",
+  "version": "1",
+  "summary": "Adds a swap file, so that a server with little memory does not stop programs so soon",
+  "os": ["ubuntu", "debian"],
+  "needs": [],
+  "conflicts": [],
+  "ports": [],
+  "inputs": [
+    {"id": "size", "label": "Size", "kind": "text", "required": true, "default": "2G", "options": [], "help": "256M to 64G, for example 2G"}
+  ],
+  "trusts": "",
+  "notes": [
+    "Swap that is there already stays as it is"
+  ],
+  "base": true,
+  "optional": true,
+  "guarded": false
+}

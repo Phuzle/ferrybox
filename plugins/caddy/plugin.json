@@ -1,0 +1,23 @@
+{
+  "id": "caddy",
+  "name": "Caddy",
+  "version": "1",
+  "summary": "Installs the Caddy web server, which gets HTTPS certificates by itself",
+  "os": ["ubuntu", "debian"],
+  "needs": [],
+  "conflicts": [],
+  "ports": [
+    {"port": 80, "proto": "tcp", "why": "web and certificates"},
+    {"port": 443, "proto": "tcp", "why": "web over HTTPS"},
+    {"port": 443, "proto": "udp", "why": "web over HTTP/3"}
+  ],
+  "inputs": [],
+  "trusts": "Caddy's apt repository (dl.cloudsmith.io)",
+  "notes": [
+    "Shows a test page until you edit /etc/caddy/Caddyfile",
+    "Its ports are opened if ufw is on"
+  ],
+  "base": false,
+  "optional": true,
+  "guarded": false
+}
