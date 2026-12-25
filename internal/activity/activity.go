@@ -67,6 +67,8 @@ const (
 	KindKeyRotation = "key-rotation"
 	// A server being set up (internal/serversetup).
 	KindServerSetup = "server-setup"
+	// A new container (internal/docker).
+	KindDockerRun = "docker-run"
 )
 
 // Item is one background job.

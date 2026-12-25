@@ -450,6 +450,49 @@ func TestLocked(t *testing.T) {
 	b.do("POST", "/v1/terminals/"+id+"/input", "k\n", 423)
 }
 
+// Other parts of ferrybox ask it about their own requests.
+func TestUnlocked(t *testing.T) {
+	g := newRig(t, "")
+	h := web.Handler(api.NewHTTPHandler(backend{}, api.Route{Pattern: "GET /v1/other", Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, g.Unlocked(r))
+	})}), g.auth, nil)
+	srv := httptest.NewServer(api.ForHTTP(h, []string{remote}))
+	defer srv.Close()
+	b := g.browser()
+	b.unlock()
+	own := g.srv
+	ask := func(want string) {
+		t.Helper()
+		g.srv = srv // the same session, for the other route
+		defer func() { g.srv = own }()
+		if got := b.do("GET", "/v1/other", "", 200); got != want {
+			t.Errorf("got %s, want %s", got, want)
+		}
+	}
+	ask("true")
+	key := b.key
+	for _, k := range []string{"", key[1:] + "0"} {
+		b.key = k
+		ask("false")
+	}
+	b.key = key
+	b.xff = "192.0.2.1" // not from this computer
+	ask("false")
+	b.xff = ""
+	// Asking is not using: it locks when it would have.
+	g.pass(UnlockIdle - time.Second)
+	ask("true")
+	g.pass(2 * time.Second)
+	ask("false")
+	b.unlock()
+	ask("true")
+	b.do("POST", "/v1/terminals/lock", "", 204)
+	ask("false")
+	if g.Unlocked(httptest.NewRequest("GET", "/v1/other", nil)) {
+		t.Error("a request on the socket is a page")
+	}
+}
+
 func TestReply(t *testing.T) {
 	t.Parallel()
 	for in, want := range map[string]bool{
