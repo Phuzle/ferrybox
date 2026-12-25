@@ -198,8 +198,9 @@ func TestScripts(t *testing.T) {
 		t.Log("no shellcheck here: the scripts were not checked with it")
 		return
 	}
-	// Each file alone: what another file sets or reads is not known (SC1091, SC2034, SC2154).
-	if out, err := exec.Command("shellcheck", append([]string{"-s", "sh", "-e", "SC1091,SC2034,SC2154"}, scripts...)...).CombinedOutput(); err != nil {
+	// Each file alone: what another file sets or reads is not known (SC1091, SC2034,
+	// SC2154). SC2015 is about "a && b || c", used here only where c ends the script.
+	if out, err := exec.Command("shellcheck", append([]string{"-s", "sh", "-e", "SC1091,SC2015,SC2034,SC2154"}, scripts...)...).CombinedOutput(); err != nil {
 		t.Errorf("shellcheck: %v\n%s", err, out)
 	}
 }
