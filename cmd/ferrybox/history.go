@@ -16,6 +16,7 @@ import (
 	syncapi "github.com/Phuzle/ferrybox/internal/sync/api"
 	"github.com/Phuzle/ferrybox/internal/sync/drill"
 	"github.com/Phuzle/ferrybox/internal/sync/pull"
+	"github.com/Phuzle/ferrybox/internal/webterm"
 )
 
 // withHistory puts the history service first in services, so it starts
@@ -37,6 +38,8 @@ func withHistory(services []daemon.Service) []daemon.Service {
 		case *rotate.Service:
 			s.History = h
 		case *serversetup.Service:
+			s.History = h
+		case *webterm.Service:
 			s.History = h
 		case *aws.Watcher:
 			s.History = h

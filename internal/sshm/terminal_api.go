@@ -70,6 +70,12 @@ func (o *TerminalOpener) Start(ctx context.Context, h daemon.Host) (func(context
 	return func(context.Context) error { return nil }, nil
 }
 
+// LoginArgv is the command that logs in to host as the user would by hand:
+// exe is ferrybox, host a name of the ssh config.
+func LoginArgv(exe, workspace, host string) []string {
+	return []string{exe, "ssh", "-workspace", workspace, "--", host}
+}
+
 func runLaunch(ctx context.Context, argv []string) error {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -112,7 +118,7 @@ func (o *TerminalOpener) serveOpen(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusInternalServerError, err)
 		return
 	}
-	argv := []string{exe, "ssh", "-workspace", o.ws.Dir, "--", name}
+	argv := LoginArgv(exe, o.ws.Dir, name)
 	if ns.Overridden() {
 		argv = append([]string{"/usr/bin/env", ns.Env + "=" + ns.Name()}, argv...)
 	}

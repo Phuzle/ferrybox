@@ -99,6 +99,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	keysSvc := &keysapi.Service{Askpass: askpass}
 	rotations := &rotate.Service{Askpass: askpass}
 	setups := &serversetup.Service{Askpass: askpass}
+	terminals := newTerminals()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -115,15 +116,15 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	// What a restart into a new version waits for (selfupdate.Busy): the
 	// finite jobs in Activity (sign-ins, login and profile checks, backup
 	// pulls, restores, verifies and test restores; not forwards and tunnels, which the new daemon starts again), key jobs
-	// and backup uploads and downloads. Held prompts and a scrub only for so long.
+	// and backup uploads and downloads. Held prompts, terminals in the dashboard and a scrub only for so long.
 	updater.Busy = []selfupdate.Busy{selfupdate.ActivityBusy(activitySources...), keysSvc, syncSvc}
-	updater.Soft = []selfupdate.Busy{askpass, selfupdate.BusyFunc(syncSvc.Scrubbing)}
+	updater.Soft = []selfupdate.Busy{askpass, terminals, selfupdate.BusyFunc(syncSvc.Scrubbing)}
 
 	opts := daemon.Options{Workspace: ws, HTTPAddr: *httpAddr, Version: version, Commit: commit,
 		Services: []daemon.Service{&keysagent.Service{}, syncSvc, sshConfig, health,
 			askpass, kubeSvc, forwards, awsConfig, awsSessions, awsDatabases},
 		Dashboard: ui.App(), Update: updater.Status, ShortName: hasShortName}
-	opts.Services = append(opts.Services, keysSvc, rotations, setups)
+	opts.Services = append(opts.Services, keysSvc, rotations, setups, terminals)
 	opts.Services = append(opts.Services, &sshm.HostEditor{}, &sshm.TerminalOpener{Executable: sshExecutable})
 	opts.Services = append(opts.Services, pulls) // after sync and askpass, which it uses
 	opts.Services = append(opts.Services, tests) // after sync and pulls, whose backups go first

@@ -3,6 +3,7 @@ module github.com/Phuzle/ferrybox
 go 1.27.0
 
 require (
+	github.com/creack/pty v1.1.24
 	github.com/klauspost/compress v1.21.0
 	golang.org/x/crypto v0.60.0
 	modernc.org/sqlite v1.64.0
