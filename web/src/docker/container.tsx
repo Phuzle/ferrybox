@@ -2,7 +2,7 @@
 // and its settings. The tab is in the address (?tab=logs).
 
 import * as React from "react"
-import { CopyIcon, EllipsisIcon, GaugeIcon, PlayIcon, RotateCwIcon, ShieldCheckIcon, ShieldOffIcon, SquareIcon, TerminalIcon, Trash2Icon } from "lucide-react"
+import { CopyIcon, CopyPlusIcon, EllipsisIcon, GaugeIcon, PlayIcon, RotateCwIcon, ShieldCheckIcon, ShieldOffIcon, SquareIcon, TerminalIcon, Trash2Icon } from "lucide-react"
 import { toast } from "sonner"
 
 import { LineChart } from "@/components/line-chart"
@@ -13,10 +13,11 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { ContainerState, DockerPage, percent, size } from "@/docker/bits"
 import { blocked, containerPath, isUp, memNow, needsLook, useContainerActions, type ContainerActions } from "@/docker/container-actions"
-import { setupOf } from "@/docker/container-details"
+import { networkOf, setupOf } from "@/docker/container-details"
 import { historyOf, outage, rangeMs, ranges, type Metric, type Range } from "@/docker/container-history"
 import { cores, suggest } from "@/docker/container-limits"
 import { ContainerLogs } from "@/docker/container-logs"
+import { likePath } from "@/docker/run-draft"
 import { stateWord } from "@/docker/container-row"
 import { GB, MB, type Container, type Restart } from "@/docker/data"
 import { changeContainer, live, useDocker } from "@/docker/store"
@@ -122,6 +123,10 @@ function Actions({ c, act }: { c: Container; act: ContainerActions }) {
             <GaugeIcon />
             Change limits
           </DropdownMenuItem>
+          <DropdownMenuItem disabled={off} onSelect={() => navigate(likePath(c.name))}>
+            <CopyPlusIcon />
+            Run another like this
+          </DropdownMenuItem>
           <DropdownMenuItem onSelect={protect}>
             {c.protected ? <ShieldOffIcon /> : <ShieldCheckIcon />}
             {c.protected ? "Let rules stop it" : "Protect it from rules"}
@@ -167,7 +172,7 @@ function Overview({ c, act }: { c: Container; act: ContainerActions }) {
   const s = useDocker()
   const why = blocked(s)
   const facts: [string, React.ReactNode][] = [["Image", <span key="image" className="wrap-anywhere">{c.image}</span>]]
-  if (c.ports.length) facts.push([c.ports.length > 1 ? "Ports on this Mac" : "Port on this Mac", c.ports.join(", ")])
+  if (c.ports.length) facts.push([c.ports.length > 1 ? "Ports on this Mac" : "Port on this Mac", `${c.ports.join(", ")}${c.shared ? ", for other computers too" : ""}`])
   if (s.demo !== "stopped") facts.push([c.state === "stopped" ? "Stopped" : "Started", timeAgo(new Date(c.since).toISOString())])
   if (c.project)
     facts.push([
@@ -282,7 +287,7 @@ function Usage({ c }: { c: Container }) {
         bottom={0}
         height={200}
         gap={gap}
-        empty="It did not run in this time"
+        empty={c.created && to - c.created < rangeMs[range] / 8 ? "Not enough data yet" : "It did not run in this time"}
         level={limit ? { value: limit / unit, label: "Limit" } : undefined}
         label={`${cpu ? "CPU" : "Memory"} of ${c.name}, ${range === "1h" ? "last hour" : range === "24h" ? "last 24 hours" : range === "7d" ? "last 7 days" : "last 30 days"}`}
       />
@@ -300,13 +305,14 @@ function Usage({ c }: { c: Container }) {
 
 // Setup is what it was made with.
 function Setup({ c }: { c: Container }) {
-  const { command, env, mounts } = setupOf(c)
+  const { command, env, mounts, ports = [] } = setupOf(c)
   return (
     <>
       <Section title="Made from">
         <Field label="Image"><span className="wrap-anywhere">{c.image}</span></Field>
         <Field label="Command"><code className="font-mono text-xs wrap-anywhere">{command}</code></Field>
-        <Field label="Network">{c.project ? `${c.project}_default` : "bridge"}</Field>
+        {ports.length > 0 && <Field label="Ports">{ports.map((p) => `${p.mac} on this Mac to ${p.inside}${p.udp ? "/udp" : ""} in it`).join(", ")}</Field>}
+        <Field label="Network">{networkOf(c)}</Field>
         {c.state === "stopped" && c.exit !== undefined && <Field label="Exit code">{c.exit}{c.exit === 0 && ", it ended normally"}</Field>}
       </Section>
       <Section plain title="Environment" note="Secret values are never shown">

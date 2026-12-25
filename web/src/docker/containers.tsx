@@ -2,7 +2,7 @@
 // first, or by how much memory it uses.
 
 import * as React from "react"
-import { CopyIcon, EllipsisIcon, PlayIcon, RotateCwIcon, SearchIcon, SquareIcon, XIcon } from "lucide-react"
+import { CopyIcon, EllipsisIcon, PlayIcon, PlusIcon, RotateCwIcon, SearchIcon, SquareIcon, XIcon } from "lucide-react"
 
 import { EmptyPage } from "@/components/learn"
 import { Nothing, PageHeader, ShowRest } from "@/components/page"
@@ -16,6 +16,7 @@ import { DockerPage } from "@/docker/bits"
 import { blocked, isUp, memNow, needsLook, useContainerActions, type ContainerActions } from "@/docker/container-actions"
 import { ContainerRow } from "@/docker/container-row"
 import type { Container } from "@/docker/data"
+import { RunDialog } from "@/docker/run-new"
 import { live, useDocker } from "@/docker/store"
 import { copyText } from "@/lib/actions"
 import { plural } from "@/lib/format"
@@ -69,6 +70,7 @@ export function ContainersPage() {
 
   // While states are not known, there is nothing to filter by.
   const known = live(s)
+  const why = blocked(s)
   const want: Filter = !known ? "all" : asked === "restarting" || asked === "unhealthy" ? "trouble" : (filters.find((f) => f.id === asked)?.id ?? "all")
   const all = s.containers
   const q = query.trim().toLowerCase()
@@ -85,19 +87,29 @@ export function ContainersPage() {
     : !known ? "Which ones run is not known. The figures are from before Docker stopped answering."
     : `${all.filter(isUp).length} of ${plural(all.length, "container")} running${looks ? `, ${looks} ${looks === 1 ? "needs" : "need"} a look` : ""}`
 
+  const runButton = (
+    <Button disabled={!!why} title={why} onClick={() => setSearchParams({ new: "run", like: undefined })}>
+      <PlusIcon data-icon="inline-start" />
+      Run a container
+    </Button>
+  )
+
   return (
-    <DockerPage header={<PageHeader title="Containers" summary={summary} />} what="containers">
+    <DockerPage header={<PageHeader title="Containers" summary={summary} actions={(all.length > 0 || !known) && runButton} />} what="containers">
       {all.length === 0 ? (
         <EmptyPage
           illustration="apps"
           title="Your containers will be here"
           text="A container is a program that Docker runs for you, such as a database for a project."
-          steps={["Start one in a terminal, with docker run or docker compose up.", "It shows up here by itself, with its CPU, its memory and its log.", "ferrybox tells you when one stops working or uses too much."]}
+          steps={["Run one here, or in a terminal with docker run or docker compose up.", "It shows up here by itself, with its CPU, its memory and its log.", "ferrybox tells you when one stops working or uses too much."]}
           action={
-            <Button onClick={() => void copyText(example, "a command to try")}>
-              <CopyIcon data-icon="inline-start" />
-              Copy a command to try
-            </Button>
+            <>
+              {runButton}
+              <Button variant="ghost" className="text-muted-foreground" onClick={() => void copyText(example, "a command to try")}>
+                <CopyIcon data-icon="inline-start" />
+                Copy a command to try
+              </Button>
+            </>
           }
         />
       ) : (
@@ -158,6 +170,7 @@ export function ContainersPage() {
         </>
       )}
       {dialogs}
+      {s.demo !== "loading" && <RunDialog />}
     </DockerPage>
   )
 }

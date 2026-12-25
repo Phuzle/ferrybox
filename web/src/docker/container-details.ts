@@ -2,10 +2,11 @@
 // are never here: the engine leaves them out before a page sees them.
 
 import type { Container } from "@/docker/data"
+import type { RunPort } from "@/docker/run-command"
 
 export type Env = { name: string; value?: string } // no value: a secret
 export type Mount = { from: string; volume: boolean; to: string; readOnly?: boolean }
-export type Setup = { command: string; env: Env[]; mounts: Mount[] }
+export type Setup = { command: string; env: Env[]; mounts: Mount[]; network?: string; ports?: RunPort[] }
 
 const code = (c: Container, dir: string): Mount => ({ from: `~/Devs/${c.project ?? "shop"}/${dir}`, volume: false, to: "/app" })
 
@@ -19,4 +20,6 @@ const setups: Record<string, (c: Container) => Setup> = {
   "media-minio": () => ({ command: "server /data --console-address :9001", env: [{ name: "MINIO_ROOT_PASSWORD" }, { name: "MINIO_ROOT_USER", value: "media" }], mounts: [{ from: "media_minio-data", volume: true, to: "/data" }] }),
   "docs-search": () => ({ command: "meilisearch", env: [{ name: "MEILI_MASTER_KEY" }], mounts: [{ from: "docs_meili-data", volume: true, to: "/meili_data" }] }),
 }
-export const setupOf = (c: Container): Setup => setups[c.name]?.(c) ?? { command: "The image's own", env: [{ name: "TZ", value: "UTC" }], mounts: [] }
+export const ownCommand = "The image's own"
+export const networkOf = (c: Container) => setupOf(c).network ?? (c.project ? `${c.project}_default` : "bridge")
+export const setupOf = (c: Container): Setup => c.setup ?? setups[c.name]?.(c) ?? { command: ownCommand, env: [{ name: "TZ", value: "UTC" }], mounts: [] }

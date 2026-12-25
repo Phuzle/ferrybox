@@ -16,6 +16,7 @@ import { Switch } from "@/components/ui/switch"
 import { size } from "@/docker/bits"
 import { blocked, isUp, nameList, neededBy, settle } from "@/docker/container-actions"
 import { GB, MB, MIN, type Container } from "@/docker/data"
+import { endLog } from "@/docker/run-images"
 import { changeContainer, useDocker } from "@/docker/store"
 import { clockText, timeAgo } from "@/lib/format"
 import { cn } from "@/lib/utils"
@@ -60,7 +61,9 @@ const said: Record<string, Said[]> = {
   ],
 }
 const quiet: Said[] = [["info", "ready"], ["info", "health check ok"], ["info", "saved, nothing changed"]]
-const linesOf = (c: Container) => said[c.name] ?? (["shop-web", "shop-api"].includes(c.name) ? web : quiet)
+// One that ended at once said why, and nothing else.
+const ended = (c: Container) => !!c.created && c.state === "stopped" && !!c.exit
+const linesOf = (c: Container): Said[] => (ended(c) ? endLog(c.image) : undefined) ?? said[c.name] ?? (["shop-web", "shop-api"].includes(c.name) ? web : quiet)
 
 function lineAt(c: Container, id: number, at: number): Line {
   const all = linesOf(c)
@@ -85,13 +88,14 @@ export function ContainerLogs({ c }: { c: Container }) {
   const [asking, setAsking] = React.useState<"trim" | "limit">()
   const [lines, setLines] = React.useState<Line[]>(() => {
     const last = c.state === "stopped" ? c.since : start - (why ? 2 * MIN : 4_000)
-    return Array.from({ length: 120 }, (_, i) => lineAt(c, i, last - (119 - i) * 7_300))
+    if (ended(c)) return linesOf(c).map((_, i) => lineAt(c, i, last))
+    return Array.from({ length: 120 }, (_, i) => lineAt(c, i, last - (119 - i) * 7_300)).filter((l) => l.at >= (c.created ?? 0))
   })
   const box = React.useRef<HTMLDivElement>(null)
 
   React.useEffect(() => {
     if (!flows || !follow) return
-    const t = window.setInterval(() => setLines((l) => [...l.slice(-400), lineAt(c, l[l.length - 1].id + 1, Date.now())]), 2_500)
+    const t = window.setInterval(() => setLines((l) => [...l.slice(-400), lineAt(c, (l[l.length - 1]?.id ?? -1) + 1, Date.now())]), 2_500)
     return () => window.clearInterval(t)
   }, [c, flows, follow])
 
@@ -146,7 +150,7 @@ export function ContainerLogs({ c }: { c: Container }) {
             </span>
           </div>
         ))}
-        {shown.length === 0 && <p className="font-sans text-sm text-muted-foreground">{errors && !q ? "No errors in these lines" : "No line matches"}</p>}
+        {shown.length === 0 && <p className="font-sans text-sm text-muted-foreground">{lines.length === 0 ? "Nothing yet" : errors && !q ? "No errors in these lines" : "No line matches"}</p>}
         {!flows && <p className="mt-2 border-t pt-2 font-sans text-muted-foreground">{why ? `${why} These are the last known lines.` : c.state === "restarting" ? "It keeps ending and starting again." : `It stopped ${timeAgo(new Date(c.since).toISOString())}, so there are no new lines.`}</p>}
       </div>
 

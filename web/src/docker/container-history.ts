@@ -40,7 +40,7 @@ export function historyOf(c: Container, metric: Metric, range: Range, to: number
   const lost = s.demo === "stopped" ? 20 * MIN : s.demo === "unreachable" || s.demo === "fault" ? 2 * MIN : 0
   const known = to - lost
   const offSince = c.state === "stopped" && s.demo !== "stopped" ? c.since : c.state === "restarting" ? to - 10 * MIN : Infinity
-  const firstRun = c.temporary && c.state === "running" ? c.since : 0
+  const firstRun = c.created ?? (c.temporary && c.state === "running" ? c.since : 0)
   const values = series(`${c.name}-${metric}-${range}`, usual, { n, noise: metric === "cpu" ? 0.3 : 0.05, gap: hole }).map((v, i) => {
     const t = time(i)
     if (v === null || (lost && t > known) || t > offSince || t < firstRun) return null

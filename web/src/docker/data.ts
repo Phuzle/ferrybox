@@ -1,6 +1,7 @@
 // Example data for the Docker mockup (.hq/docs/doksok-plan.md). Made up, no
 // Docker is read: the shapes are a guess at the API to come.
 
+import type { Setup } from "@/docker/container-details"
 import type { Values } from "@/lib/chart"
 import type { Tone } from "@/lib/tone"
 
@@ -42,6 +43,11 @@ export type Container = {
   temporary?: boolean
   exit?: number
   why?: string
+  // Its ports are open to other computers too.
+  shared?: boolean
+  // Started from here: when, and what with.
+  created?: number
+  setup?: Setup
 }
 
 const c = (name: string, project: string | undefined, image: string, x: Partial<Container>): Container => ({

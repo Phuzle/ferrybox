@@ -61,6 +61,11 @@ export function changeContainer(name: string, change: Partial<Container>) {
   setDocker({ containers: state.containers.map((c) => (c.name === name ? { ...c, ...change } : c)) })
 }
 
+// addContainer puts one that was just made in every list.
+export function addContainer(c: Container) {
+  setDocker({ containers: [...state.containers, c] })
+}
+
 // The three plain actions, with their toast.
 export function startContainer(name: string) {
   changeContainer(name, { state: "running", since: Date.now(), mem: 90 * 1024 ** 2, cpu: 2, why: undefined, exit: undefined })

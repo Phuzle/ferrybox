@@ -1,6 +1,6 @@
 // A container as a row of the list, and its menu.
 
-import { EllipsisIcon, GaugeIcon, PlayIcon, RotateCwIcon, ScrollTextIcon, SquareIcon, TerminalIcon } from "lucide-react"
+import { CopyPlusIcon, EllipsisIcon, GaugeIcon, PlayIcon, RotateCwIcon, ScrollTextIcon, SquareIcon, TerminalIcon } from "lucide-react"
 
 import { Why } from "@/components/state"
 import { Button } from "@/components/ui/button"
@@ -9,6 +9,7 @@ import { TableCell, TableRow } from "@/components/ui/table"
 import { ContainerState, size } from "@/docker/bits"
 import { blocked, containerPath, isUp, largeDisk, largeLog, memNow, type ContainerActions } from "@/docker/container-actions"
 import type { Container } from "@/docker/data"
+import { likePath } from "@/docker/run-draft"
 import { live, useDocker } from "@/docker/store"
 import { Link, navigate, rowLink } from "@/lib/router"
 
@@ -91,6 +92,10 @@ function RowMenu({ c, act }: { c: Container; act: ContainerActions }) {
         <DropdownMenuItem disabled={off} onSelect={() => act.limits(c)}>
           <GaugeIcon />
           Set limits
+        </DropdownMenuItem>
+        <DropdownMenuItem disabled={off} onSelect={() => navigate(likePath(c.name))}>
+          <CopyPlusIcon />
+          Run another like this
         </DropdownMenuItem>
         {why && <p className="px-2 py-1.5 text-xs text-muted-foreground">{why}</p>}
       </DropdownMenuContent>

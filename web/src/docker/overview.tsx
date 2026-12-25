@@ -1,6 +1,7 @@
 // Docker > Overview: does it work, what is filling up, and who uses it.
 
 import * as React from "react"
+import { isUp } from "@/docker/container-actions"
 import { ChevronRightIcon } from "lucide-react"
 
 import { LineChart } from "@/components/line-chart"
@@ -33,7 +34,7 @@ type Span = (typeof spans)[number]["id"]
 
 export function OverviewPage() {
   const s = useDocker()
-  const running = s.containers.filter((c) => c.state !== "stopped").length
+  const running = s.containers.filter(isUp).length
   return (
     <DockerPage
       what="Docker"
@@ -42,7 +43,7 @@ export function OverviewPage() {
       {s.demo === "fault" || s.demo === "stopped" ? null : <Room vm={s.vm} known={live(s)} />}
       {s.demo === "stopped" ? null : <Look s={s} />}
       {s.containers.length === 0 ? (
-        <Nothing>No containers yet. Start one with docker or docker compose as usual, and it shows up here by itself.</Nothing>
+        <Nothing>No containers yet. <Link href="/docker/containers?new=run" className="text-foreground underline underline-offset-4">Run one</Link>, or start one with docker or docker compose as usual: it shows up here by itself.</Nothing>
       ) : live(s) || s.demo === "unreachable" ? (
         <>
           <MemoryChart s={s} />

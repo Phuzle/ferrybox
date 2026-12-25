@@ -36,7 +36,7 @@ export function suggest(c: Container): { mem: number; cpu: number; why: string }
   }
 }
 
-const inGB = (bytes: number) => String(Number((bytes / GB).toFixed(3)))
+export const inGB = (bytes: number) => String(Number((bytes / GB).toFixed(3)))
 
 export function LimitsDialog({ c, open, onOpenChange }: { c: Container; open: boolean; onOpenChange: (open: boolean) => void }) {
   const { vm } = useDocker()
