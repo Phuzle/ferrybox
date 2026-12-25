@@ -79,6 +79,8 @@ const tips = {
   },
   host: (k) => [
     { text: "Test login shows whether ssh gets in with this host's key, without asking you anything.", label: "About hosts", guide: "ssh/hosts" },
+    // Three are enough: with one about backups there is no room for it.
+    k.connections?.length !== 0 && { text: "Open here logs in right on this page. It stays while you look at others, and Ctrl+` hides it.", label: "About Open here", guide: "ssh/hosts", anchor: "log-in" },
     { text: "A tunnel brings something only this host can reach, such as its database, to a port here.", label: "Open Tunnels", href: "/tunnels" },
     k.connections?.length === 0 && { text: "ferrybox can fetch this host's backups over the same ssh.", label: "Add a connection", href: `${connectionsPath}?new=connection` },
   ],
