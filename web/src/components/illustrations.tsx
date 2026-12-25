@@ -298,15 +298,19 @@ const drawings = {
   },
   // One run is one trip.
   runs: {
-    spot: [44, 34, 152],
+    spot: [36, 40, 126],
     draw: () => (
-      <>
+      <g transform="translate(-21 -19) scale(1.2)">
+        <g className="ill-fine">
+          <On side="top" p={[0, 0, -8]} fill="none" stroke="var(--ill-water)">
+            <path d="M-62 -14C-34 -50 20 -44 60 -34" strokeDasharray="5 6" />
+          </On>
+          <Buoy p={[-60, -12, -8]} />
+          <Buoy p={[58, -36, -8]} teal />
+        </g>
         <On side="top" p={[0, 0, -8]} fill="none" stroke="var(--ill-water)">
-          <path d="M-62 -14C-34 -50 20 -44 60 -34" strokeDasharray="5 6" />
           <path d="M-52 24H-24M-60 14H-30M-48 34H-32" />
         </On>
-        <Buoy p={[-60, -12, -8]} />
-        <Buoy p={[58, -36, -8]} teal />
         <Ferry p={[-26, -6, -8]}>
           <Crate p={[2, -2, 5]} s={12} tone="teal" />
           <Crate p={[2, 9, 5]} s={9} />
@@ -314,7 +318,7 @@ const drawings = {
         </Ferry>
         <Wave p={[16, 46, -8]} />
         <Wave p={[60, 20, -8]} n={2} />
-      </>
+      </g>
     ),
   },
   // The same goods, one layer for each day.
@@ -391,11 +395,12 @@ const drawings = {
       <>
         <Quay />
         <OpenCrate p={[-24, -26, 0]} s={[42, 42, 24]}>
-          <Box p={[-18, -20, 4]} s={[14, 14, 24]} tone="teal" />
-          <Box p={[0, -20, 4]} s={[14, 14, 18]} />
-          <Box p={[-18, -2, 4]} s={[14, 14, 18]} />
-          <Box p={[0, -2, 4]} s={[14, 14, 22]} tone="teal" />
+          <path d={[[-15, 7], [9, 7], [9, -17]].map(([x, y]) => `M${at([x, y, 6])}L${at([x, y, 36])}`).join("")} stroke="var(--ill-teal-top)" strokeDasharray="3 4" />
         </OpenCrate>
+        <Box p={[-15, -17, 36]} s={[24, 24, 22]} tone="teal" />
+        <On side="left" p={[-15, 7, 58]}>
+          <path d="M7 11.500L10.500 15L17.500 7.500" fill="none" stroke="#fff" className="ill-bold" />
+        </On>
         <Slab d={rounded(17, 9, 1)} p={[2, 32, 0]} h={3} tone="plain" />
       </>
     ),
@@ -416,17 +421,19 @@ const drawings = {
     draw: () => (
       <>
         <Quay />
-        <Cloud x={138} y={34} />
-        <Box p={[-34, -30, 0]} s={[24, 24, 34]} />
-        <Box p={[-37, -33, 34]} s={[30, 30, 5]} tone="teal" />
-        <On side="left" p={[-34, -6, 34]}>
-          <rect x="4" y="7" width="16" height="11" rx="1.5" fill="var(--ill-light)" />
-        </On>
-        <On side="right" p={[-10, -6, 34]}>
-          <path d="M7 34V9H18V34" fill="var(--ill-deep-right)" />
-        </On>
-        <Box p={[-4, 6, 0]} s={[8, 8, 16]} tone="deep" />
-        <Barrier />
+        <g transform="translate(-33 -7) scale(1.25)">
+          <Cloud x={138} y={34} />
+          <Box p={[-34, -30, 0]} s={[24, 24, 34]} />
+          <Box p={[-37, -33, 34]} s={[30, 30, 5]} tone="teal" />
+          <On side="left" p={[-34, -6, 34]}>
+            <rect x="4" y="7" width="16" height="11" rx="1.5" fill="var(--ill-light)" />
+          </On>
+          <On side="right" p={[-10, -6, 34]}>
+            <path d="M7 34V9H18V34" fill="var(--ill-deep-right)" />
+          </On>
+          <Box p={[-4, 6, 0]} s={[8, 8, 16]} tone="deep" />
+          <Barrier />
+        </g>
       </>
     ),
   },
@@ -435,8 +442,8 @@ const drawings = {
     draw: () => (
       <>
         <Quay />
-        {[0, 1, 2].map((i) => <Round key={i} p={[-10, -14, i * 15]} r={18} h={15} tone={i === 2 ? "teal" : "plain"} />)}
-        {[0, 1].map((i) => <Round key={i} p={[20, 18, i * 10]} r={11} h={10} />)}
+        {[0, 1, 2].map((i) => <Round key={i} p={[-14, -8, i * 15]} r={18} h={15} tone={i === 2 ? "teal" : "plain"} />)}
+        {[0, 1].map((i) => <Round key={i} p={[24, 12, i * 10]} r={11} h={10} />)}
       </>
     ),
   },

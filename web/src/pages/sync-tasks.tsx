@@ -209,6 +209,8 @@ export function SyncTaskPage({ id }: { id: string }) {
           )}
         </Section>
       )}
+
+      {problems.length === 0 && <Learn page="task" count={1} />}
     </>
   )
 }

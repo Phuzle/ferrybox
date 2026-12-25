@@ -16,6 +16,8 @@ export type MarkdownLinks = {
   slug: string
   exists: (slug: string) => boolean
   onGuide: (slug: string, anchor?: string) => void
+  // onPage is told that a link to a page of the dashboard was followed.
+  onPage?: () => void
   // guideHref is where a link to a guide leads in a new tab.
   guideHref: (slug: string, anchor?: string) => string
   // picture is the address of an image in docs/site, by its path there.
@@ -43,7 +45,7 @@ function BlockView({ b, links }: { b: Block; links: MarkdownLinks }) {
       // The panel's title is the h2 above them.
       const H = b.level <= 2 ? "h3" : "h4"
       return (
-        <H id={anchorId(b.id)} tabIndex={-1} className={cn("scroll-mt-4 outline-none", b.level <= 2 ? "mt-4 text-[0.9375rem] font-medium first:mt-0" : "mt-1 font-medium")}>
+        <H id={anchorId(b.id)} tabIndex={-1} className={cn("outline-none", b.level <= 2 ? "mt-4 text-[0.9375rem] font-medium first:mt-0" : "mt-1 font-medium")}>
           {inline(b.kids)}
         </H>
       )
@@ -68,6 +70,28 @@ function BlockView({ b, links }: { b: Block; links: MarkdownLinks }) {
       )
     }
     case "table":
+      // Three columns do not fit beside a page: each row is a small list
+      // then, with the column's name before what stands in it.
+      if (b.head.length > 2)
+        return (
+          <ul className="flex flex-col border-t">
+            {b.rows.map((r, i) => (
+              <li key={i} className="border-b py-3">
+                <p className="font-medium">{inline(r[0] ?? [])}</p>
+                <dl className="mt-1 grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-3 gap-y-1">
+                  {r.slice(1).map((c, n) =>
+                    c.length === 0 ? null : (
+                      <React.Fragment key={n}>
+                        <dt className="text-muted-foreground">{inline(b.head[n + 1] ?? [])}</dt>
+                        <dd className="min-w-0">{inline(c)}</dd>
+                      </React.Fragment>
+                    )
+                  )}
+                </dl>
+              </li>
+            ))}
+          </ul>
+        )
       return (
         <Table>
           <TableHeader>
@@ -192,7 +216,7 @@ function GuideLink({ href, kids, links }: { href: string; kids: Inline[]; links:
   if (!to) return text
   if (to.to === "page")
     return (
-      <Link href={to.path} className={linkClass}>
+      <Link href={to.path} className={linkClass} onClick={(e) => plainClick(e) && links.onPage?.()}>
         {text}
       </Link>
     )

@@ -1,6 +1,7 @@
 import * as React from "react"
 import { PlusIcon } from "lucide-react"
 
+import { LearnMore } from "@/components/learn"
 import { useNow } from "@/components/aws-bits"
 import { Facts, Failed, Nothing, PageHeader, Reading, Section } from "@/components/page"
 import { Command } from "@/components/pull-bits"
@@ -129,7 +130,10 @@ function Setup({ form: f, setForm, waiting, onSent }: { form: SetupForm; setForm
 
   return (
     <>
-      <PageHeader title="New backup" />
+      <PageHeader
+        title="New backup"
+        summary={<>Say where the app runs and what to save. You approve it once in a terminal. <LearnMore slug="sync/overview" anchor="make-a-backup" what="backups" /></>}
+      />
       {open.length > 0 && (
         <Section title="Waiting for your approval" plain>
           <ul className="border-t">

@@ -7,6 +7,7 @@ import { Changes } from "@/components/changes"
 import { HostDrop } from "@/components/host-drop"
 import { healthLabel } from "@/components/health-dot"
 import { Command } from "@/components/pull-bits"
+import { Learn } from "@/components/learn"
 import { Details, Facts, Failed, Field, Nothing, PageHeader, Reading, Section } from "@/components/page"
 import { useRemoveFromHost } from "@/components/remove-from-host"
 import { ServerSetupCard } from "@/components/server-setup-card"
@@ -267,6 +268,8 @@ export function HostPage({ name }: { name: string }) {
           <KnownHosts h={h} known={known.data} error={known.error} />
         </Section>
       </Details>
+
+      <Learn page="host" count={1} />
 
       <HostDialog key={editing.n} open={editing.open} editing={h} onOpenChange={(open) => setEditing((e) => ({ ...e, open }))} />
       {confirmDialog}

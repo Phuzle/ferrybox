@@ -33,7 +33,7 @@ export function SyncIntegrityPage() {
     <>
       <PageHeader
         title="Integrity"
-        summary={<>ferrybox reads every stored backup again and compares it with its checksum, so damage shows before you need a restore. <LearnMore slug="sync/checks" anchor="integrity" what="integrity" /></>}
+        summary={<>ferrybox compares every stored backup with its checksum, so damage shows before you need a restore. <LearnMore slug="sync/checks" anchor="integrity" what="integrity" /></>}
         badges={
           s?.running ? (
             <State tone="ok" spin>

@@ -45,6 +45,8 @@ function close() {
 function Panel({ guide, modal }: { guide: OpenGuide; modal: boolean }) {
   const { slug, anchor, at } = guide
   const [read, setRead] = React.useState<{ slug: string; text?: GuideText; failed?: boolean }>()
+  // Once its title has scrolled away, the bar says which guide this is.
+  const [scrolled, setScrolled] = React.useState(false)
   const title = React.useRef<HTMLHeadingElement>(null)
   const body = React.useRef<HTMLDivElement>(null)
   const text = read?.slug === slug ? read.text : undefined
@@ -67,10 +69,12 @@ function Panel({ guide, modal }: { guide: OpenGuide; modal: boolean }) {
     if (!text) return
     const part = anchor ? document.getElementById(anchorId(anchor)) : null
     if (anchor && !part) missingGuide(`${slug}#${anchor}`)
-    if (part) {
-      part.scrollIntoView({ block: "start" })
+    const scroller = body.current
+    if (part && scroller) {
+      // Not scrollIntoView: that would scroll the page beside it as well.
+      scroller.scrollTop += part.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 16
       part.focus({ preventScroll: true })
-    } else body.current?.scrollTo({ top: 0 })
+    } else scroller?.scrollTo({ top: 0 })
   }, [text, slug, anchor, at])
 
   React.useEffect(() => {
@@ -92,7 +96,7 @@ function Panel({ guide, modal }: { guide: OpenGuide; modal: boolean }) {
       role={modal ? "dialog" : undefined}
       aria-modal={modal || undefined}
       aria-label="Guide"
-      className="fixed inset-y-0 right-0 z-30 flex w-full flex-col border-l bg-background shadow-2xl md:w-[27.5rem] xl:sticky xl:top-0 xl:z-auto xl:h-svh xl:shrink-0 xl:shadow-none motion-safe:animate-in motion-safe:duration-150 motion-safe:fade-in motion-safe:slide-in-from-right-4"
+      className="fixed inset-y-0 right-0 z-30 flex w-full flex-col bg-background shadow-2xl md:w-[27.5rem] md:border-l xl:sticky xl:top-0 xl:z-auto xl:h-svh xl:shrink-0 xl:shadow-none motion-safe:animate-in motion-safe:duration-150 motion-safe:fade-in motion-safe:max-xl:slide-in-from-right-4"
     >
       <div className="flex h-14 shrink-0 items-center gap-1 border-b pr-3 pl-5">
         {guide.back.length > 0 && (
@@ -102,7 +106,9 @@ function Panel({ guide, modal }: { guide: OpenGuide; modal: boolean }) {
         )}
         <span className="flex min-w-0 flex-1 items-center gap-2 text-muted-foreground">
           {guide.back.length === 0 && <BookOpenIcon className="size-4 shrink-0" aria-hidden />}
-          Guide
+          <span className="truncate">
+            Guide{scrolled && text && <span className="text-foreground"> · {text.title}</span>}
+          </span>
         </span>
         <Button variant="ghost" size="sm" className="text-muted-foreground" asChild>
           <a href={guideURL(guide)} target="_blank" rel="noopener noreferrer">
@@ -114,22 +120,23 @@ function Panel({ guide, modal }: { guide: OpenGuide; modal: boolean }) {
           <XIcon />
         </IconButton>
       </div>
-      <div ref={body} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+      <div ref={body} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 48)} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <div className="px-5 pt-6 pb-12">
           <h2 ref={title} tabIndex={-1} className="page-title outline-none">
             {text?.title ?? <span className="sr-only">Reading the guide</span>}
           </h2>
-          {text?.description && <p className="mt-1 leading-6 text-pretty text-muted-foreground">{text.description}</p>}
           {failed && <p className="mt-2 text-muted-foreground">This guide could not be read. Reload the page and try again.</p>}
           {!text && !failed && <GuideSkeleton />}
           {text && (
             <Markdown
-              className="mt-6"
+              className="mt-3"
               blocks={text.blocks}
               links={{
                 slug,
                 exists: guideExists,
                 onGuide: openGuide,
+                // On a phone the panel covers the page that was asked for.
+                onPage: modal ? closeGuide : undefined,
                 guideHref: (s, a) => guideURL({ slug: s, anchor: a }),
                 picture: (path) => guidePictures.get(path),
               }}

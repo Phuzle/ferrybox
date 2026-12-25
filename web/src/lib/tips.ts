@@ -91,7 +91,7 @@ const tips = {
     k.apps !== undefined && k.snapshots === 0 && { text: "Nothing is saved yet. Open an app and run its first backup now.", label: "How backups work", guide: "sync/overview" },
     nothingPlanned(k) && { text: "No backup runs by itself yet. Give a job a schedule and forget about it.", label: "Open Runs", href: runsPath },
     !!k.snapshots && { text: "A backup is only good if it opens. Let ferrybox restore one and try it.", label: "Test restores", href: testsPath },
-    { text: "ferrybox fetches an app's data over ssh, or the app sends it with the ferrybox client.", label: "The two ways", guide: "sync/overview" },
+    { text: "ferrybox fetches an app's data over ssh, or the app sends it with the ferrybox client.", label: "The two ways", guide: "sync/overview", anchor: "two-ways-for-a-backup-to-arrive" },
     { text: "An app is one thing you back up; a job is one part of it, such as its database.", label: "The words", guide: "sync/overview", anchor: "words" },
   ],
   app: (k) => [
@@ -130,6 +130,11 @@ const tips = {
     { text: "Start one from a snapshot: Restore writes its files into a new folder, Verify reads it back.", label: "Open Snapshots", href: snapshotsPath },
     { text: "A finished task stays here for an hour. The Timeline keeps it for 90 days.", label: "Open Timeline", href: "/timeline" },
     { text: "Backups are not tasks. Each one that ferrybox fetches is a run.", label: "Open Runs", href: runsPath },
+  ],
+  task: () => [
+    { text: "You can leave this page. The task goes on, and Tasks shows it.", label: "About tasks", guide: "sync/restore", anchor: "tasks" },
+    { text: "A restore only fills its new folder. The app gets nothing back until you put it there.", label: "Put the data back", guide: "sync/restore", anchor: "put-the-data-back-into-your-app" },
+    { text: "This page goes an hour after the task ends. The Timeline keeps a line about it.", label: "Open Timeline", href: "/timeline" },
   ],
   integrity: () => [
     { text: "This runs by itself once a week. Verify now is for when you do not want to wait." },

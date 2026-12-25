@@ -70,34 +70,37 @@ export function EmptyPage({
 }) {
   const ref = typeof guide === "string" ? { slug: guide } : guide
   return (
-    <section className="grid items-center gap-x-14 gap-y-6 pt-2 pb-6 md:grid-cols-[minmax(0,1fr)_minmax(15rem,24rem)] lg:pt-6" aria-label={title}>
-      <Illustration name={illustration} className="w-full max-w-60 justify-self-center md:order-last md:max-w-none" />
-      <div className="flex max-w-xl min-w-0 flex-col items-start">
-        <h2 className="text-lg font-medium tracking-[-0.01em]">{title}</h2>
-        {text && <p className="mt-1.5 leading-6 text-pretty text-muted-foreground">{text}</p>}
-        {steps.length > 0 && (
-          <ol className="mt-5 flex flex-col gap-3">
-            {steps.map((s, i) => (
-              <li key={i} className="flex gap-3 leading-6">
-                <span aria-hidden className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full border text-[0.6875rem] text-muted-foreground tabular-nums">
-                  {i + 1}
-                </span>
-                <span className="min-w-0 text-pretty">{s}</span>
-              </li>
-            ))}
-          </ol>
-        )}
-        {(action || ref) && (
-          <div className="mt-7 flex flex-wrap items-center gap-2">
-            {action}
-            {ref && guideExists(ref.slug) && (
-              <Button variant="ghost" className="text-muted-foreground" onClick={() => openGuide(ref.slug, ref.anchor)}>
-                <BookOpenIcon data-icon="inline-start" />
-                Read the guide
-              </Button>
-            )}
-          </div>
-        )}
+    // The room for it depends on the guide beside the page, not on the window.
+    <section className="@container pt-2 pb-6 lg:pt-6" aria-label={title}>
+      <div className="grid items-center gap-x-10 gap-y-6 @xl:grid-cols-[minmax(0,1fr)_13rem] @4xl:gap-x-14 @4xl:grid-cols-[minmax(0,1fr)_24rem]">
+        <Illustration name={illustration} className="w-full max-w-60 justify-self-center @xl:order-last @xl:max-w-none" />
+        <div className="flex max-w-xl min-w-0 flex-col items-start">
+          <h2 className="text-lg font-medium tracking-[-0.01em]">{title}</h2>
+          {text && <p className="mt-1.5 leading-6 text-pretty text-muted-foreground">{text}</p>}
+          {steps.length > 0 && (
+            <ol className="mt-5 flex flex-col gap-3">
+              {steps.map((s, i) => (
+                <li key={i} className="flex gap-3 leading-6">
+                  <span aria-hidden className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full border text-[0.6875rem] text-muted-foreground tabular-nums">
+                    {i + 1}
+                  </span>
+                  <span className="min-w-0 text-pretty">{s}</span>
+                </li>
+              ))}
+            </ol>
+          )}
+          {(action || ref) && (
+            <div className="mt-7 flex flex-wrap items-center gap-2">
+              {action}
+              {ref && guideExists(ref.slug) && (
+                <Button variant={action ? "ghost" : "outline"} className={action ? "text-muted-foreground" : undefined} onClick={() => openGuide(ref.slug, ref.anchor)}>
+                  <BookOpenIcon data-icon="inline-start" />
+                  Read the guide
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
       </div>
     </section>
   )
@@ -116,6 +119,7 @@ const picture: Record<LearnPage, IllustrationName> = {
   runs: "runs",
   snapshots: "snapshots",
   tasks: "tasks",
+  task: "tasks",
   integrity: "integrity",
   tests: "tests",
   storage: "storage",
@@ -143,7 +147,7 @@ export function Learn({ page, count }: { page: LearnPage; count: number }) {
     toast.success("Tips hidden on this page", { description: "Settings, General turns all of them on again.", action: { label: "Undo", onClick: () => unhideTips(page) } })
   }
   return (
-    <aside aria-label="Tips" className="group/tips mt-4 flex items-start gap-6 rounded-xl bg-muted/60 py-5 pr-4 pl-5 dark:bg-card">
+    <aside aria-label="Tips" className="group/tips mt-4 flex items-start gap-7 rounded-xl bg-muted/60 py-5 pr-4 pl-5 sm:pl-8 dark:bg-card">
       <Illustration name={picture[page]} size="spot" className="hidden w-28 self-center sm:block" />
       <div className="min-w-0 flex-1">
         <div className="flex items-center justify-between gap-3">

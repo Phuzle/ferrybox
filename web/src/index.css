@@ -286,3 +286,13 @@
 .ill .ill-pipe { vector-effect: none; fill: none; stroke-linecap: butt; }
 .ill[data-size="spot"] { stroke-width: 1.1; }
 .ill[data-size="spot"] .ill-fine { display: none; }
+
+/* A guide beside the page takes 440 px of it, and a table's columns go by the
+   window's width: those for a wide screen wait until the guide is closed, or
+   until there is room for both. */
+@media (80rem <= width < 96rem) {
+  body:has([data-guide]) [data-slot="sidebar-inset"] :is(.lg\:table-cell, .xl\:table-cell) { display: none; }
+}
+@media (96rem <= width < 108rem) {
+  body:has([data-guide]) [data-slot="sidebar-inset"] .xl\:table-cell { display: none; }
+}
