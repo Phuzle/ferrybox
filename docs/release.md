@@ -46,7 +46,8 @@ completions into `completions/` with `go run ./cmd/ferrybox completion bash|zsh|
    `Phuzle/homebrew-tap` only (deploy keys were allowed in the Phuzle organization for it); its private half is the
    `TAP_DEPLOY_KEY` Actions secret in Phuzle/ferrybox and was never kept anywhere else. GoReleaser pushes the formula
    over SSH with it. To rotate: delete the deploy key and the secret, then make a new pair the same way.
-3. Check the latest Release dry run on `main` is green and its formula looks right.
+3. Check the latest CI run on `main` is green, its macOS job too (pull requests don't run it), and the latest Release dry
+   run, and that its formula looks right.
 4. `git tag v0.1.0 && git push origin v0.1.0` (as `shivamdevs`).
 
 ## The npm package
