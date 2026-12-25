@@ -43,6 +43,7 @@ var sitePages = map[string][]string{
 	"sync/storage":     nil,
 	"sync/client":      nil,
 	"sync/databases":   nil,
+	"docker":           nil,
 	"dashboard":        {"https", "timeline", "activity", "settings"},
 	"undo":             {"table"},
 	"security":         nil,

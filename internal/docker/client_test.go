@@ -22,16 +22,24 @@ func fakeDocker(t *testing.T, h http.Handler) *Client {
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	path := filepath.Join(dir, "d.sock")
+	serveSocket(t, path, h)
+	c := NewClient(path)
+	t.Cleanup(c.Close)
+	return c
+}
+
+// serveSocket serves h on a unix socket at path.
+func serveSocket(t testing.TB, path string, h http.Handler) *http.Server {
+	t.Helper()
 	ln, err := net.Listen("unix", path)
 	if err != nil {
 		t.Fatal(err)
 	}
+	ln.(*net.UnixListener).SetUnlinkOnClose(false) // a dead one leaves its file
 	srv := &http.Server{Handler: h}
 	go srv.Serve(ln)
 	t.Cleanup(func() { srv.Close() })
-	c := NewClient(path)
-	t.Cleanup(c.Close)
-	return c
+	return srv
 }
 
 func short(t *testing.T) context.Context {

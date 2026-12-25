@@ -17,6 +17,7 @@ import (
 	"github.com/Phuzle/ferrybox/internal/cli"
 	"github.com/Phuzle/ferrybox/internal/cloud/aws"
 	"github.com/Phuzle/ferrybox/internal/daemon"
+	"github.com/Phuzle/ferrybox/internal/docker"
 	keysagent "github.com/Phuzle/ferrybox/internal/keys/agent"
 	"github.com/Phuzle/ferrybox/internal/keys/keysapi"
 	"github.com/Phuzle/ferrybox/internal/keys/rotate"
@@ -129,6 +130,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	opts.Services = append(opts.Services, pulls) // after sync and askpass, which it uses
 	opts.Services = append(opts.Services, tests) // after sync and pulls, whose backups go first
 	opts.Services = append(opts.Services, drops)
+	opts.Services = append(opts.Services, &docker.Service{})
 	opts.Services = append(opts.Services, updater)
 	opts.Services = append(opts.Services, &activity.Registry{Sources: activitySources})
 	opts.Services = withNotifications(withHistory(opts.Services))

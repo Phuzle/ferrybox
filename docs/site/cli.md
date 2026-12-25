@@ -91,6 +91,18 @@ See [AWS sign-in](aws/sign-in.md), [Databases](aws/databases.md) and [Clusters](
 | `ferrybox aws history` | Lists changes to your AWS files |
 | `ferrybox aws revert ID` | Takes one back |
 
+## Docker
+
+See [Docker](docker.md).
+
+| Command | What it does |
+| --- | --- |
+| `ferrybox docker status` | Says if Docker answers |
+| `ferrybox docker diagnose` | Says what is wrong with it, and what to do |
+| `ferrybox docker containers` | Lists containers, with what they use |
+| `ferrybox docker history NAME` | Shows what a container used |
+| `ferrybox docker usage` | Shows what ferrybox itself uses |
+
 ## ferrybox itself
 
 | Command | What it does |

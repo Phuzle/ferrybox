@@ -396,6 +396,7 @@ func TestCompleteHelper(t *testing.T) {
 		`INSERT INTO sync_tenants (name, created_at, disabled) VALUES ('myapp', '2026-01-01T00:00:00Z', 0), ('old', '2026-01-01T00:00:00Z', 1)`,
 		`INSERT INTO ssh_forwards (host, kind, bind_port, target_host, target_port, created_at) VALUES ('prod', 'L', 5432, 'localhost', 5432, '2026-01-01T00:00:00Z')`,
 		`INSERT INTO ssh_groups (name, created_at) VALUES ('web', '2026-01-01T00:00:00Z')`,
+		`INSERT INTO docker_series (name, seen) VALUES ('', unixepoch() / 3600), ('shop-db', unixepoch() / 3600), ('long-gone', 1)`,
 	} {
 		if _, err := d.ExecContext(ctx, q); err != nil {
 			t.Fatal(err)
@@ -403,13 +404,14 @@ func TestCompleteHelper(t *testing.T) {
 	}
 
 	want := map[string]string{
-		"hosts":    "prod\nstaging\nweb\n",
-		"keys":     "ci\trsa\ndeploy\ted25519\n",
-		"tenants":  "myapp\nold\tdisabled\n",
-		"forwards": "1\tprod -L 5432:localhost:5432\n",
-		"groups":   "web\n",
-		"profiles": "default\tother\ndev\tsso\n",
-		"sessions": "corp\thttps://corp.example/start\n",
+		"hosts":      "prod\nstaging\nweb\n",
+		"keys":       "ci\trsa\ndeploy\ted25519\n",
+		"tenants":    "myapp\nold\tdisabled\n",
+		"forwards":   "1\tprod -L 5432:localhost:5432\n",
+		"groups":     "web\n",
+		"containers": "shop-db\n",
+		"profiles":   "default\tother\ndev\tsso\n",
+		"sessions":   "corp\thttps://corp.example/start\n",
 	}
 	check := func(when string) {
 		t.Helper()

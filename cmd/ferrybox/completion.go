@@ -188,6 +188,7 @@ var compArgs = map[string][]string{
 	"aws db url":        {"profiles"},
 	"aws eks ls":        {"profiles"},
 	"aws eks add":       {"profiles"},
+	"docker history":    {"containers"},
 
 	"sync tests schedule": {"tenants", "=off,each,week,month"},
 }
@@ -216,6 +217,8 @@ var (
 		"setup-server -key":   "keys",
 		"hosts edit -key":     "keys",
 		"knownhosts ls -host": "hosts",
+
+		"docker history -range": "=1h,24h,7d,30d,1y",
 	}
 )
 
@@ -242,6 +245,7 @@ func compGroups() map[string][]command {
 		"sync":       syncCommands,
 		"aws":        awsCommands,
 		"kube":       kubeCommands,
+		"docker":     dockerCommands,
 	}
 }
 
