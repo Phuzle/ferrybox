@@ -45,7 +45,8 @@ type LoginRequest struct {
 
 // Handler is the loopback HTTP listener's handler (wrap it in api.ForHTTP):
 //   - /v1/auth/session, /v1/auth/login and /v1/auth/logout, open to all;
-//   - the rest of /v1/ (apiHandler) for a signed-in browser only, else 401;
+//   - the rest of /v1/ for a signed-in browser only, else 401: the password
+//     and the sessions (passwordRoutes), then apiHandler;
 //   - everything else from app, the built dashboard, with index.html for
 //     paths that are not files (the app's own routes). A nil app serves a
 //     page that says how to build it.
@@ -108,6 +109,7 @@ func Handler(apiHandler http.Handler, a *Auth, app fs.FS) http.Handler {
 		w.WriteHeader(http.StatusNoContent)
 	})
 
+	mine := passwordRoutes(a)
 	static := appHandler(app)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
@@ -124,6 +126,10 @@ func Handler(apiHandler http.Handler, a *Auth, app fs.FS) http.Handler {
 			}
 			if !ok {
 				api.WriteJSON(w, http.StatusUnauthorized, api.Error{Error: "sign in to the dashboard first"})
+				return
+			}
+			if h, pattern := mine.Handler(r); pattern != "" {
+				h.ServeHTTP(w, r)
 				return
 			}
 			// Long-lived responses check the session again (see api.StillAuthorized).
