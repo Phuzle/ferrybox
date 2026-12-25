@@ -108,7 +108,8 @@ function history(now: number, sync: MockSync): MockPast {
   add(7 * hour + 20 * min, "sign-in", "work", "ok", "Signed in to AWS", { link: "/aws/sso/work" })
   add(3 * hour + 8 * min, "key", "deploy-ed25519", "ok", "Key installed on mail", { link: "/keys/5e1f0a2b3c4d" })
   add(day + 2 * hour, "change", "shop/database", "info", "Kept for 30 days", { detail: "it was 14 days", link: "/sync/apps/shop" })
-  add(2 * day + 3 * hour, "change", "~/.aws/config", "info", "Added 3 profiles", { link: "/aws/history" })
+  add(5 * hour + 12 * min, "change", "homelab", "info", "Host added", { link: "/ssh/hosts/homelab" })
+  add(2 * day + 3 * hour, "change", "~/.aws/config", "info", "Added 1 profile (ci-upload)", { link: "/aws/history" })
   add(3 * day + 8 * hour, "change", "ferrybox", "info", "Updated to v0.3.0", { link: "/settings/updates" })
   // The sizes at the end are what the apps hold (a test keeps them together).
   const GB = 1000 * MB
@@ -326,6 +327,14 @@ const busy: FixtureFn = (now) => {
   }
   const sso = (name: string, expires?: number) => ({ name, start_url: `https://${name}-example.awsapps.com/start`, region: "eu-west-1", scopes: ["sso:account:access"], owner: "ferrybox" as const, token: { session: name, signed_in: expires !== undefined, ...(expires !== undefined && { expires_at: iso(now + expires) }) }, login_running: false })
   f.aws.sso = [sso("work", work), { ...sso("sandbox"), token: { session: "sandbox", signed_in: false, expires_at: iso(now - 2 * hour) } }, sso("personal", personal)]
+  const added = now - 2 * day - 3 * hour
+  const file = "/Users/you/.aws/config"
+  f.awsHistory = [
+    {
+      entry: { id: "20260101T120000Z", time: iso(added), file, file_kind: "aws-config", backup: "/Users/you/.aws/ferrybox/backups/config-20260101T120000Z", before: "b1", after: "a1", action: "profiles.add", summary: "Added 1 profile (ci-upload)", changes: [{ kind: "profile", name: "ci-upload", change: "added", owner: "ferrybox", fields: [{ key: "region", to: "eu-west-1" }] }] },
+      undo: { removeProfiles: ["ci-upload"] },
+    },
+  ]
   f.forwards = tunnels(now)
   f.sync = backups(now)
   f.sync.tests = restoreTests(now, f.sync)

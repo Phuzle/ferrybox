@@ -92,9 +92,12 @@ export type Fixture = {
   // entry first), by forward id (T-66; built with dev/fixtures/tunnel-log).
   forwardLogs: Record<number, LogLine[]>
   forwardHistory: Record<number, HistoryEntry[]>
-  // A key install asks for the server's password (a held prompt) before it
-  // finishes.
+  // A key install or removal asks for the server's password (a held
+  // prompt) before it finishes, the first time on each host.
   installAsks: boolean
+  // Hosts whose authorized_keys has ferrybox keys only: removing the last
+  // of them is refused, unless forced.
+  onlyKeys?: string[]
   // Routes that fail, by "METHOD /v1/path" (exact path, no query).
   errors?: Record<string, { status: number; error: string }>
   // Every answer waits this long (the "slow" scenario).
