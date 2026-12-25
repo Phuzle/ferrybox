@@ -57,24 +57,35 @@ export function CommandBox({
   onOpenChange: (open: boolean) => void
   actions: CommandItem[]
 }) {
+  const focusTaken = React.useRef(false)
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         showCloseButton={false}
         className="top-[12vh] translate-y-0 gap-0 overflow-hidden p-0 sm:max-w-lg"
         aria-describedby="command-box-help"
+        onOpenAutoFocus={() => (focusTaken.current = false)}
+        onCloseAutoFocus={(e) => focusTaken.current && e.preventDefault()}
       >
         <DialogTitle className="sr-only">Search and run commands</DialogTitle>
         <DialogDescription id="command-box-help" className="sr-only">
           Type to filter pages, objects and actions; arrow keys move, Enter opens, Escape closes.
         </DialogDescription>
-        {open && <CommandList actions={actions} onDone={() => onOpenChange(false)} />}
+        {open && (
+          <CommandList
+            actions={actions}
+            onDone={(item) => {
+              focusTaken.current = !!item.takesFocus
+              onOpenChange(false)
+            }}
+          />
+        )}
       </DialogContent>
     </Dialog>
   )
 }
 
-function CommandList({ actions, onDone }: { actions: CommandItem[]; onDone: () => void }) {
+function CommandList({ actions, onDone }: { actions: CommandItem[]; onDone: (item: CommandItem) => void }) {
   const [query, setQuery] = React.useState("")
   const [active, setActive] = React.useState(0)
   const version = useCacheVersion()
@@ -95,7 +106,7 @@ function CommandList({ actions, onDone }: { actions: CommandItem[]; onDone: () =
   }, [current])
 
   const run = (item: CommandItem) => {
-    onDone()
+    onDone(item)
     if (item.href) navigate(item.href)
     else item.run?.()
   }

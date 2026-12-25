@@ -2,6 +2,7 @@ import * as React from "react"
 import {
   ActivityIcon,
   BellIcon,
+  BookOpenIcon,
   CheckCheckIcon,
   CircleArrowUpIcon,
   LockIcon,
@@ -17,6 +18,7 @@ import { toast } from "sonner"
 import { ActivityButton } from "@/components/activity"
 import { AppSidebar } from "@/components/app-sidebar"
 import { CommandBox, useCommandShortcut } from "@/components/command-box"
+import { GuideButton, GuidePanel } from "@/components/guide-panel"
 import { CommandHint, InFlight } from "@/components/header-actions"
 import { NotificationBell, notificationTitle } from "@/components/notification-bell"
 import { Breadcrumbs, crumbsFor } from "@/components/page-breadcrumbs"
@@ -52,6 +54,7 @@ import {
   type Status,
 } from "@/lib/api"
 import { commandBoxHeld, onCommandBoxHold, type CommandItem } from "@/lib/commands"
+import { allGuides, openGuide } from "@/lib/guides"
 import { hostsKeys } from "@/lib/hosts"
 import type { Prompt } from "@/lib/keys-api"
 import { notificationPage } from "@/lib/links"
@@ -339,6 +342,7 @@ function Dashboard({
             <UpgradeButton update={update} onOpen={() => setUpgradeOpen(true)} />
             <CommandHint onOpen={() => setCommandOpen(true)} />
             <InFlight />
+            <GuideButton path={path} />
             <ActivityButton open={activityOpen} onOpenChange={setActivityOpen} />
             <NotificationBell open={bellOpen} onOpenChange={setBellOpen} />
           </div>
@@ -447,6 +451,7 @@ function Dashboard({
           )}
         </div>
       </SidebarInset>
+      <GuidePanel />
     </SidebarProvider>
   )
 }
@@ -522,6 +527,15 @@ function ShellCommandBox({
             },
           ]
         : []),
+      ...allGuides().map((g) => ({
+        id: `guide:${g.slug}`,
+        group: "Guides",
+        label: `Guide: ${g.title}`,
+        icon: BookOpenIcon,
+        keywords: ["help", "docs", g.description, ...g.headings.map((h) => h.text)],
+        takesFocus: true,
+        run: () => openGuide(g.slug),
+      })),
     ],
     [dark, onOpenActivity, onOpenNotifications, onOpenUpgrade, onSignOut, readAll, setTheme, toggleSidebar, unread, update]
   )
