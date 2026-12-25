@@ -15,6 +15,7 @@ import forwards from "./forwards"
 import nokubectl from "./nokubectl"
 import nopassword from "./nopassword"
 import noplugin from "./noplugin"
+import nothere from "./nothere"
 import pulls from "./pulls"
 import rotation from "./rotation"
 import setup from "./setup"
@@ -38,6 +39,7 @@ export const fixtures: Record<string, FixtureFn> = {
   dropped,
   noplugin,
   nopassword,
+  nothere,
   activity,
   update,
   ssodelete,
