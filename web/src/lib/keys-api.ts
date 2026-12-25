@@ -2,7 +2,7 @@
 // held ssh questions, /v1/prompts (internal/sshm askpass_api.go). Types
 // mirror the Go structs.
 
-import { ApiError, request } from "@/lib/api"
+import { ApiError, confirmFirst, request, type Confirm } from "@/lib/api"
 
 export type KeyType = "ed25519" | "rsa" | "ecdsa" | "ed25519-sk" | "ecdsa-sk"
 
@@ -86,6 +86,8 @@ export type KeyJob = {
   error?: string
   started: string
   finished?: string
+  // last_key: an uninstall was refused, as no key would be left on the host.
+  last_key?: boolean
   host_key_changed?: { Host: string; Known: string[] | null; Now: string; Name: string }
 }
 
@@ -107,7 +109,18 @@ export type Prompt = {
 
 export type RemoveConfirm = { error: string; confirm: string; expires: string }
 
+// Taking a key off a host can cut a login, so the daemon wants it confirmed
+// (409 with a token for that key, host and force), as it does forgetting a
+// host.
+export type HostConfirm = Confirm & { key: KeyDetail; host: string }
+
 const ref = (k: string) => encodeURIComponent(k)
+
+async function askHost(path: string, body: unknown): Promise<HostConfirm> {
+  const r = await confirmFirst<unknown>("POST", path, body)
+  if ("confirm" in r) return r.confirm as HostConfirm
+  throw new Error("the daemon did not ask to confirm")
+}
 
 export const keysApi = {
   list: () => request<KeyList>("GET", "/v1/keys"),
@@ -115,6 +128,15 @@ export const keysApi = {
   import: (r: ImportKeyRequest) => request<KeyDetail>("POST", "/v1/keys/import", r),
   pub: (id: string) => request<{ public_key: string }>("GET", `/v1/keys/${ref(id)}/pub`),
   install: (id: string, host: string) => request<KeyJob>("POST", `/v1/keys/${ref(id)}/install`, { host }),
+  // askUninstall, then uninstall with its token, takes the key's line out of
+  // the host's authorized_keys. force removes it even when it is the last.
+  askUninstall: (id: string, host: string, force = false) => askHost(`/v1/keys/${ref(id)}/uninstall`, { host, force }),
+  uninstall: (id: string, host: string, force: boolean, token: string) =>
+    request<KeyJob>("POST", `/v1/keys/${ref(id)}/uninstall?confirm=${ref(token)}`, { host, force }),
+  // askForget, then forget, takes a host that is gone off the key's list.
+  // Nothing is changed on the host.
+  askForget: (id: string, host: string) => askHost(`/v1/keys/${ref(id)}/forget`, { host }),
+  forget: (id: string, host: string, token: string) => request<KeyDetail>("POST", `/v1/keys/${ref(id)}/forget?confirm=${ref(token)}`, { host }),
   job: (id: string) => request<KeyJob>("GET", `/v1/key-jobs/${ref(id)}`),
   jobs: () => request<{ jobs: KeyJob[] }>("GET", "/v1/key-jobs"),
   // askRemove answers with the token to send back (409 with confirm).
@@ -138,7 +160,7 @@ export const keysApi = {
   dismiss: (id: string) => request<{ state: string }>("POST", `/v1/prompts/${ref(id)}/dismiss`),
 }
 
-// promptFor finds the held question of an install job: the job registers
+// promptFor finds the held question of a key job: the job registers
 // its ssh as "key install <name>" for the job's host (keysapi).
 export function promptFor(job: KeyJob, prompts: Prompt[]): Prompt | undefined {
   return prompts.find((p) => p.host === job.host && p.job === `key ${job.action} ${job.key}`)

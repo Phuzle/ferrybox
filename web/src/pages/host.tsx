@@ -1,12 +1,14 @@
 import * as React from "react"
-import { CheckIcon, CopyIcon, EllipsisIcon, PencilIcon, PlugZapIcon, ScrollTextIcon, ServerCogIcon, TerminalIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
+import { CheckIcon, CopyIcon, EllipsisIcon, PencilIcon, PlugZapIcon, ScrollTextIcon, ServerCogIcon, ServerOffIcon, TerminalIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { AnswerChart } from "@/components/answer-chart"
 import { Changes } from "@/components/changes"
 import { HostDrop } from "@/components/host-drop"
 import { healthLabel } from "@/components/health-dot"
+import { Command } from "@/components/pull-bits"
 import { Details, Facts, Failed, Field, Nothing, PageHeader, Reading, Section } from "@/components/page"
+import { useRemoveFromHost } from "@/components/remove-from-host"
 import { ServerSetupCard } from "@/components/server-setup-card"
 import { State, healthTone } from "@/components/state"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -17,12 +19,14 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { useAsked } from "@/hooks/use-asked"
 import { copyText, errorMessage, runAction } from "@/lib/actions"
 import type { HostStatus, HostsResponse } from "@/lib/api"
 import { sentence, timeAgo } from "@/lib/format"
 import { answerText } from "@/lib/history"
 import { address, findHost, hostPath, hostsApi, hostsKeys, loginLabel, sshCommand, type HostKnownHosts, type LoginCheck } from "@/lib/hosts"
-import { keyOf, keyPath, keysKeys } from "@/lib/keys"
+import { hostKeys, onHostText, type HostKey } from "@/lib/key-hosts"
+import { keyOf, keyPath, keysKeys, typeText } from "@/lib/keys"
 import type { KeyList } from "@/lib/keys-api"
 import { answerMs, backupJobs, shownHealth } from "@/lib/overview"
 import { withSearch } from "@/lib/paths"
@@ -49,6 +53,10 @@ export function HostPage({ name }: { name: string }) {
   const { askRemove, dialog: confirmDialog } = useHostConfirms({
     onRemoved: () => navigate("/ssh/hosts"),
   })
+
+  const fromHost = useRemoveFromHost({ keys: keys.data?.keys, hosts: hosts.data?.hosts })
+  // An added host's Undo and the timeline come with ?remove=1.
+  useAsked("remove", !!h, () => h?.source === "ferrybox" && askRemove(h))
 
   if (!h)
     return (
@@ -225,6 +233,7 @@ export function HostPage({ name }: { name: string }) {
       {/* A host behind another is not checked itself, so it has no times. */}
       {!h.proxy_jump && !h.proxy_command && <AnswerChart host={h.name} slow={health.state === "slow"} />}
 
+      <KeysHere host={h.name} on={hostKeys(h, hosts.data?.hosts ?? [], keys.data?.keys ?? [])} onRemove={(x) => fromHost.open(x.key, x.dest)} />
       <HostForwards host={h.name} />
       <HostBackups host={h.name} />
       <HostDrop key={h.name} host={h.name} />
@@ -261,11 +270,45 @@ export function HostPage({ name }: { name: string }) {
 
       <HostDialog key={editing.n} open={editing.open} editing={h} onOpenChange={(open) => setEditing((e) => ({ ...e, open }))} />
       {confirmDialog}
+      {fromHost.dialog}
     </>
   )
 }
 
 const factLink = "underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+
+// KeysHere lists the ferrybox keys on the host: each is one line in its
+// authorized_keys that "Remove from host" takes out again.
+function KeysHere({ host, on, onRemove }: { host: string; on: HostKey[]; onRemove: (k: HostKey) => void }) {
+  if (on.length === 0) return null
+  return (
+    <Section plain title="Keys on this host">
+      <Table aria-label="Keys on this host" className="border-t">
+        <TableBody>
+          {on.map((x) => (
+            <TableRow key={x.key.id} {...rowLink(keyPath(x.key.id))}>
+              <TableCell className="max-w-0 min-w-32 sm:w-1/4">
+                <Link href={keyPath(x.key.id)} className="block truncate font-medium underline-offset-4 hover:underline">
+                  {x.key.name}
+                </Link>
+              </TableCell>
+              <TableCell className="hidden text-muted-foreground md:table-cell">{typeText(x.key.type, x.key.bits)}</TableCell>
+              <TableCell className="hidden text-muted-foreground sm:table-cell" title={x.installed ? undefined : "ferrybox did not put it there: the host's entry names it"}>
+                {onHostText(x)}
+              </TableCell>
+              <TableCell className="w-0 text-right">
+                <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => onRemove(x)} aria-label={`Remove ${x.key.name} from ${host}`}>
+                  <ServerOffIcon data-icon="inline-start" />
+                  Remove from host
+                </Button>
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </Section>
+  )
+}
 
 // HostBackups lists the backups that are pulled from this host.
 function HostBackups({ host }: { host: string }) {
@@ -362,6 +405,12 @@ function KnownHosts({ h, known, error }: { h: HostStatus; known?: HostKnownHosts
             ))}
           </TableBody>
         </Table>
+      )}
+      {known.entries.length > 0 && (
+        <div className="flex flex-col gap-2 text-muted-foreground">
+          <p>To stop trusting this host key, run this in a terminal. It backs known_hosts up first, and ssh asks again at the next login.</p>
+          <Command text={programLine(`knownhosts rm ${shellWord(h.name)}`)} />
+        </div>
       )}
     </div>
   )

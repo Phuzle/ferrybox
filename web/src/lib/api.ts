@@ -400,9 +400,9 @@ export type IncludeResponse = { link: LinkState; line: string; file: string; bac
 
 // confirmFirst sends a request that answers 409 with a Confirm (or, when
 // there is nothing to confirm, a normal answer).
-export async function confirmFirst<T>(method: string, path: string): Promise<{ confirm: Confirm } | { done: T }> {
+export async function confirmFirst<T>(method: string, path: string, body?: unknown): Promise<{ confirm: Confirm } | { done: T }> {
   try {
-    return { done: await request<T>(method, path) }
+    return { done: await request<T>(method, path, body) }
   } catch (e) {
     if (e instanceof ApiError && e.status === 409 && e.body && typeof e.body === "object" && "confirm" in e.body) {
       return { confirm: e.body as Confirm }
@@ -427,6 +427,9 @@ export const api = {
     request<void>("DELETE", `/v1/hosts/${encodeURIComponent(name)}?confirm=${encodeURIComponent(token)}`),
   addInclude: () => confirmFirst<IncludeResponse>("POST", "/v1/ssh/include"),
   confirmAddInclude: (token: string) => request<IncludeResponse>("POST", `/v1/ssh/include?confirm=${encodeURIComponent(token)}`),
+  // removeInclude and confirmRemoveInclude take that line out again.
+  removeInclude: () => confirmFirst<IncludeResponse>("DELETE", "/v1/ssh/include"),
+  confirmRemoveInclude: (token: string) => request<IncludeResponse>("DELETE", `/v1/ssh/include?confirm=${encodeURIComponent(token)}`),
   keys: () => request<KeysResponse>("GET", "/v1/keys"),
   awsStatus: () => request<AWSStatus>("GET", "/v1/aws/status"),
   awsRefresh: (profile = "") =>

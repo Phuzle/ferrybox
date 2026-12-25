@@ -53,18 +53,20 @@ import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { useAsked } from "@/hooks/use-asked"
 import { useSSHFolder } from "@/hooks/use-ssh-folder"
 import { copyText, runAction } from "@/lib/actions"
 import { api, ApiError, type Confirm, type HostStatus, type HostsResponse } from "@/lib/api"
 import { plural, sentence } from "@/lib/format"
-import { address, addressProblem, copySSH, fileName, hostPath, hostsKeys, invalidateHostsSoon, nameProblem, suggestKeyName, userProblem } from "@/lib/hosts"
+import { address, addressProblem, copySSH, editRequest, fileName, findHost, hostPath, hostsKeys, invalidateHostsSoon, nameProblem, sameLogin, suggestKeyName, userProblem } from "@/lib/hosts"
 import { findAnyKey, hostsUsing, keyIDOf, keyOf, keyPath, keysKeys, typeLabel } from "@/lib/keys"
 import { keysApi, type KeyDetail, type KeyJob, type KeyList, type KeyType } from "@/lib/keys-api"
 import { queryCache } from "@/lib/query"
 import { canSetUp, setupPath } from "@/lib/server-setup"
-import { Link, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
+import { Link, navigate, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
+import { removeHostPath, removeIncludePath, undoIf, type Undo } from "@/lib/undo"
 import { useQuery } from "@/lib/use-query"
-import { JobStatus, message, storeWords, useKeyJob, type StoreWords } from "@/pages/keys"
+import { JobStatus, message, storeWords, toastInstall, UndoInstall, useKeyJob, type StoreWords } from "@/pages/keys"
 
 type SortKey = "state" | "name" | "address"
 type Source = "all" | "config" | "ferrybox"
@@ -323,16 +325,12 @@ function WhereSelect({
 // InstallStep is the host dialog once a host was saved with a key made in
 // it: install the key over ssh (the existing install route) while the
 // server still lets you in another way, or copy the public key.
-function InstallStep({ host, k }: { host: HostStatus; k: KeyDetail }) {
+function InstallStep({ host, k, onLeave }: { host: HostStatus; k: KeyDetail; onLeave: () => void }) {
   const [copied, setCopied] = React.useState(false)
   const { job, prompts, busy, error, live, now, start, clearPrompts } = useKeyJob((j: KeyJob) => {
     // The key now lists the host it is on.
     queryCache.invalidate(keysKeys.list)
-    if (j.state === "done") toast.success(j.result === "present" ? `${j.key} was already on ${j.host}` : `Installed ${j.key} on ${j.host}`)
-    else
-      toast.error(`${j.key} was not installed on ${j.host}`, {
-        description: j.error ? sentence(j.error) : undefined,
-      })
+    toastInstall(j)
   })
   // A host that does not answer cannot be installed on now.
   const reachable = host.health.state !== "down"
@@ -345,6 +343,11 @@ function InstallStep({ host, k }: { host: HostStatus; k: KeyDetail }) {
             first, which the host does not have yet, so it needs another way in for this login: a password (asked here) or another key in your SSH config.
           </p>
           {job && <JobStatus job={job} prompts={prompts} now={now} onAnswered={clearPrompts} />}
+          {job?.state === "done" && (
+            <div>
+              <UndoInstall job={job} onLeave={onLeave} />
+            </div>
+          )}
           {error && (
             <Alert variant="destructive">
               <TriangleAlertIcon />
@@ -353,7 +356,7 @@ function InstallStep({ host, k }: { host: HostStatus; k: KeyDetail }) {
             </Alert>
           )}
           {(!job || job.state === "failed") && (
-            <Button type="button" className="self-start" disabled={busy || live} onClick={() => start(k.id, host.name)}>
+            <Button type="button" className="self-start" disabled={busy || live} onClick={() => start(k, host.name)}>
               {busy ? <Spinner data-icon="inline-start" /> : <ServerIcon data-icon="inline-start" />}
               {job ? "Try again" : `Install on ${host.name}`}
             </Button>
@@ -405,6 +408,28 @@ function InstallStep({ host, k }: { host: HostStatus; k: KeyDetail }) {
 }
 
 // ---------- the host dialog ----------
+
+// undoEdit puts a host's address, user, port and key back as they were, if
+// they are still what the edit made them. A host that logged in with a key
+// file of its own has no such undo: the edit took that line out, and only a
+// ferrybox key can be written back.
+function undoEdit(old: HostStatus, key: string | undefined, saved: HostStatus): Undo | undefined {
+  const before = editRequest(old, key)
+  if (!before) return undefined
+  return {
+    undo: () =>
+      void undoIf({
+        unchanged: async () => {
+          const h = findHost(await api.hosts(), old.name)
+          return !!h && sameLogin(h, saved)
+        },
+        undo: () => api.editHost(old.name, before),
+        success: `Put ${old.name} back as it was`,
+        error: `${old.name} was not put back`,
+        invalidate: hostsKeys.list,
+      }),
+  }
+}
 
 // HostDialog adds a host to ferrybox's file, or changes one of its hosts
 // (convention 4: a Dialog). Its key can be made right here; once saved
@@ -475,6 +500,7 @@ export function HostDialog({ open, onOpenChange, editing }: { open: boolean; onO
       success: (res) => ({
         title: editing ? `Saved ${res.host.name}` : `Added ${res.host.name}`,
         description: res.link.linked ? `ssh ${res.host.name} connects to it.` : "Plain ssh sees it once the Include line is added.",
+        undo: editing ? undoEdit(editing, current, res.host) : { undo: () => navigate(removeHostPath(res.host.name)) },
       }),
       error: editing ? `${hostName} was not saved` : `${hostName} was not added`,
       quiet: true,
@@ -510,7 +536,7 @@ export function HostDialog({ open, onOpenChange, editing }: { open: boolean; onO
                 {saved.host.name} is saved and logs in with {saved.key.name}, which the host does not know yet.
               </DialogDescription>
             </DialogHeader>
-            <InstallStep host={saved.host} k={saved.key} />
+            <InstallStep host={saved.host} k={saved.key} onLeave={() => onOpenChange(false)} />
             <DialogFooter>
               <Button variant="outline" asChild>
                 <Link href={hostPath(saved.host.name)} onClick={() => onOpenChange(false)}>
@@ -756,7 +782,7 @@ export function useHostConfirms({ onRemoved }: { onRemoved?: (name: string) => v
       const c: Confirm = r.value.confirm
       setPending({
         title: `Remove ${h.name}?`,
-        description: `${retry ? again : ""}This takes its Host block out of ${folder}/config, so ssh ${h.name} stops working. Its group and saved login go too. Your own ~/.ssh/config is not touched.`,
+        description: `${retry ? again : ""}This takes its Host block out of ${folder}/config, so ssh ${h.name} stops working. Its group and saved login go too. Nothing changes on the host: keys you installed there stay. Your own ~/.ssh/config is not touched. There is no undo: to have it back, add it again as ${h.user ? `${h.user}@` : ""}${address(h)}.`,
         action: "Remove",
         destructive: true,
         run: async () => {
@@ -797,6 +823,7 @@ export function useHostConfirms({ onRemoved }: { onRemoved?: (name: string) => v
             success: (v) => ({
               title: "ssh now reads ferrybox's hosts",
               description: v.backup ? `Backup: ${v.backup}` : "There was no ~/.ssh/config before, so no backup.",
+              undo: { undo: () => navigate(removeIncludePath) },
             }),
             error: "The Include line was not added",
             quiet: true,
@@ -812,8 +839,34 @@ export function useHostConfirms({ onRemoved }: { onRemoved?: (name: string) => v
     })
   }
 
+  const askRemoveInclude = (retry = false) => {
+    void runAction(() => api.removeInclude(), {
+      success: (v) => ("done" in v ? "The Include line is not there: nothing to remove" : undefined),
+      error: "The Include line was not removed",
+    }).then((r) => {
+      if (!r.ok || "done" in r.value) return
+      const c: Confirm = r.value.confirm
+      setPending({
+        title: "Remove the Include line from ~/.ssh/config?",
+        description: `${retry ? again : ""}ferrybox takes “${c.line ?? `Include ${folder}/config`}” out of ${c.file ?? "~/.ssh/config"}, after copying the file to a backup in ${folder}/backups. Nothing else in it changes. Plain ssh, scp and git then no longer know the hosts you added here. ferrybox keeps them, and adding the line again brings them back.`,
+        action: "Back up and remove",
+        destructive: true,
+        run: async () => {
+          const res = await runAction(() => api.confirmRemoveInclude(c.confirm), {
+            success: (v) => ({ title: "ssh no longer reads ferrybox's hosts", description: v.backup ? `Backup: ${v.backup}` : undefined }),
+            error: "The Include line was not removed",
+            quiet: true,
+          })
+          if (res.ok) invalidateHostsSoon()
+          else if (stale(res.error)) askRemoveInclude(true)
+          else toast.error("The Include line was not removed", { description: message(res.error as Error) })
+        },
+      })
+    })
+  }
+
   const dialog = <ConfirmDialog pending={pending} onClose={() => setPending(undefined)} />
-  return { askRemove, askInclude, dialog }
+  return { askRemove, askInclude, askRemoveInclude, dialog }
 }
 
 // ---------- the list ----------
@@ -886,7 +939,9 @@ export function HostsPage() {
     editing?: HostStatus
     n: number
   }>({ open: false, n: 0 })
-  const { askRemove, askInclude, dialog: confirmDialog } = useHostConfirms()
+  const { askRemove, askInclude, askRemoveInclude, dialog: confirmDialog } = useHostConfirms()
+  // The Undo of adding the Include line comes with ?include=remove.
+  useAsked("include", !!hosts.data, () => askRemoveInclude())
 
   // ?new=1 opens the Add host dialog (the command box's action), as on
   // the Keys page.
@@ -1162,6 +1217,14 @@ export function HostsPage() {
           </Table>
         )}
       <ShowRest rest={rest} what="hosts without trouble" onShow={() => setOpen(true)} />
+      {hosts.data?.link.linked && hosts.data.link.at_top && !hosts.data.link.problem && (
+        <p className="text-muted-foreground">
+          Plain ssh knows the hosts you add here through one Include line in ~/.ssh/config.{" "}
+          <button type="button" className="text-foreground underline underline-offset-4" onClick={() => askRemoveInclude()}>
+            Remove the line
+          </button>
+        </p>
+      )}
 
       <HostDialog key={dialog.n} open={dialog.open} editing={dialog.editing} onOpenChange={(open) => setDialog((d) => ({ ...d, open }))} />
       {confirmDialog}

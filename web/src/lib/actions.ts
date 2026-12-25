@@ -9,7 +9,12 @@ import { toast as sonner } from "sonner"
 import { sentence } from "@/lib/format"
 import { queryCache, type KeyMatch, type QueryCache } from "@/lib/query"
 
-type ToastOptions = { id?: string | number; description?: string }
+// An Undo is the button of a success toast: what takes the change back, or
+// opens the question that does (lib/undo). label says so when "Undo" is
+// not enough.
+export type Undo = { label?: string; undo: () => void }
+
+type ToastOptions = { id?: string | number; description?: string; action?: { label: string; onClick: () => void }; duration?: number }
 
 // The part of sonner's toast runAction uses (tests pass a fake).
 export type Toaster = {
@@ -19,7 +24,11 @@ export type Toaster = {
   dismiss: (id?: string | number) => unknown
 }
 
-type Toast = { title: string; description?: string }
+type Toast = { title: string; description?: string; undo?: Undo }
+
+// undoOptions is the toast's part of an Undo: the button, and longer on
+// screen, as it is no use once it is gone.
+export const undoOptions = (u: Undo | undefined) => (u ? { action: { label: u.label ?? "Undo", onClick: u.undo }, duration: 10_000 } : {})
 
 // A function message may answer undefined: no toast for that outcome.
 type Message<T> = string | Toast | ((value: T) => string | Toast | undefined)
@@ -64,7 +73,7 @@ export function createRunAction(deps: { toast: Toaster; cache: QueryCache }) {
     if (opts.invalidate) deps.cache.invalidate(opts.invalidate)
     if (result.ok) {
       const m = message(opts.success, result.value)
-      if (m) deps.toast.success(m.title, { id, description: m.description })
+      if (m) deps.toast.success(m.title, { id, description: m.description, ...undoOptions(m.undo) })
       else if (id !== undefined) deps.toast.dismiss(id)
     } else if (!opts.quiet || id !== undefined) {
       deps.toast.error(opts.error, { id, description: errorMessage(result.error) })
