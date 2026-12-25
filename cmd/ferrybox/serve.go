@@ -22,6 +22,7 @@ import (
 	"github.com/Phuzle/ferrybox/internal/kube"
 	"github.com/Phuzle/ferrybox/internal/ns"
 	"github.com/Phuzle/ferrybox/internal/selfupdate"
+	"github.com/Phuzle/ferrybox/internal/serversetup"
 	"github.com/Phuzle/ferrybox/internal/setup"
 	"github.com/Phuzle/ferrybox/internal/sshm"
 	syncapi "github.com/Phuzle/ferrybox/internal/sync/api"
@@ -96,6 +97,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	drops := &sshm.Drops{Watcher: sshConfig, Askpass: askpass}
 	keysSvc := &keysapi.Service{Askpass: askpass}
 	rotations := &rotate.Service{Askpass: askpass}
+	setups := &serversetup.Service{Askpass: askpass}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -108,7 +110,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	})
 	// What runs in the background (GET /v1/activity), each part from its
 	// own state.
-	activitySources := []activity.Source{awsConfig, forwards, health, drops, awsSessions, updater, syncSvc, rotations, pulls, tests}
+	activitySources := []activity.Source{awsConfig, forwards, health, drops, awsSessions, updater, syncSvc, rotations, setups, pulls, tests}
 	// What a restart into a new version waits for (selfupdate.Busy): the
 	// finite jobs in Activity (sign-ins, login and profile checks, backup
 	// pulls, restores, verifies and test restores; not forwards and tunnels, which the new daemon starts again), key jobs
@@ -120,7 +122,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		Services: []daemon.Service{&keysagent.Service{}, syncSvc, sshConfig, health,
 			askpass, kubeSvc, forwards, awsConfig, awsSessions, awsDatabases},
 		Dashboard: ui.App(), Update: updater.Status}
-	opts.Services = append(opts.Services, keysSvc, rotations)
+	opts.Services = append(opts.Services, keysSvc, rotations, setups)
 	opts.Services = append(opts.Services, &sshm.HostEditor{})
 	opts.Services = append(opts.Services, pulls) // after sync and askpass, which it uses
 	opts.Services = append(opts.Services, tests) // after sync and pulls, whose backups go first

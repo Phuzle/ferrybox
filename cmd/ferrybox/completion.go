@@ -132,6 +132,8 @@ var compArgs = map[string][]string{
 	"completion":        {"=bash,zsh,fish"},
 	"ssh":               {"hosts"},
 	"drop":              {"hosts", "file..."},
+	"setup-server":      {"hosts"},
+	"plugins show":      {"plugins"},
 	"keys show":         {"keys"},
 	"keys pub":          {"keys"},
 	"keys export":       {"keys"},
@@ -211,6 +213,7 @@ var (
 		"keys rotate -undo":   "hosts",
 		"ssh -key":            "keys", // elsewhere -key is a receipt key
 		"hosts add -key":      "keys",
+		"setup-server -key":   "keys",
 		"hosts edit -key":     "keys",
 		"knownhosts ls -host": "hosts",
 	}
@@ -232,6 +235,7 @@ func compGroups() map[string][]command {
 		"knownhosts": knownHostsCommands,
 		"forwards":   forwardsCommands,
 		"prompts":    promptsCommands,
+		"plugins":    pluginsCommands,
 		"activity":   activityCommands,
 		"tenants":    tenantsCommands,
 		"snapshots":  snapshotsCommands,
