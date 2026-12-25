@@ -115,6 +115,12 @@ func ReadConfig(path string) (Config, error) {
 	if err != nil {
 		return cfg, fmt.Errorf("config: %w", err)
 	}
+	return parseConfig(path, data)
+}
+
+// parseConfig reads data, the content of path, with every check there is.
+func parseConfig(path string, data []byte) (Config, error) {
+	cfg := DefaultConfig()
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&cfg); err != nil {
@@ -126,17 +132,31 @@ func ReadConfig(path string) (Config, error) {
 	return cfg, nil
 }
 
+// ErrConfigChanged is EditConfig's error when config.json is not what it read
+// any more: an editor or another ferrybox saved it.
+var ErrConfigChanged = errors.New("the file changed while saving, so nothing was written: try again")
+
 // EditConfig changes the workspace's config.json with edit (creating the
 // workspace, and the file with the defaults, if missing), and writes it back
-// whole or not at all. It writes nothing when edit changes nothing or the
-// result is not valid. The daemon reads config.json when it starts, so it
-// needs a restart to see the change.
+// whole or not at all. It writes nothing when edit changes nothing, when the
+// file or the result would not load (a field nobody knows included: it is
+// yours to look at), or when someone else saved the file meanwhile
+// (ErrConfigChanged). The daemon reads config.json when it starts, so it
+// needs a restart to see the change, except for what its settings routes
+// change (settings.go).
 func (w Workspace) EditConfig(edit func(*Config)) error {
 	if _, err := w.ensure(); err != nil {
 		return err
 	}
 	path := w.ConfigPath()
-	cfg, err := LoadConfig(path)
+	if _, err := LoadConfig(path); err != nil { // makes it if missing
+		return err
+	}
+	was, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	cfg, err := parseConfig(path, was)
 	if err != nil {
 		return err
 	}
@@ -160,8 +180,11 @@ func (w Workspace) EditConfig(edit func(*Config)) error {
 	defer os.Remove(tmp.Name())
 	out, _ := json.MarshalIndent(cfg, "", "  ")
 	_, err = tmp.Write(append(out, '\n'))
-	if err = errors.Join(err, tmp.Close()); err != nil {
+	if err = errors.Join(err, tmp.Sync(), tmp.Close()); err != nil {
 		return fmt.Errorf("config: %w", err)
+	}
+	if now, err := os.ReadFile(real); err != nil || !bytes.Equal(now, was) {
+		return errors.Join(err, fmt.Errorf("config %s: %w", path, ErrConfigChanged))
 	}
 	if err := os.Rename(tmp.Name(), real); err != nil {
 		return fmt.Errorf("config: %w", err)

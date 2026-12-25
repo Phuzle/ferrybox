@@ -29,7 +29,7 @@ const maxHostBody = 16 << 10
 // ~/.ssh/config). It never edits a host of the user's own config.
 //
 // Routes: POST /v1/hosts, PUT and DELETE /v1/hosts/{name}, GET and POST
-// /v1/ssh/include. GET /v1/hosts is HealthChecker's.
+// /v1/ssh/include, GET and PUT /v1/ssh/keepalive (keepalive.go). GET /v1/hosts is HealthChecker's.
 type HostEditor struct {
 	// Paths default to the current user's home folder.
 	Paths Paths
@@ -87,6 +87,8 @@ func (e *HostEditor) Routes() []api.Route {
 		{Pattern: "DELETE /v1/hosts/{name}", Handler: http.HandlerFunc(e.serveRemove)},
 		{Pattern: "GET /v1/ssh/include", Handler: http.HandlerFunc(e.serveLink)},
 		{Pattern: "POST /v1/ssh/include", Handler: http.HandlerFunc(e.serveAddInclude)},
+		{Pattern: "GET /v1/ssh/keepalive", Handler: http.HandlerFunc(e.serveKeepAlive)},
+		{Pattern: "PUT /v1/ssh/keepalive", Handler: http.HandlerFunc(e.serveSetKeepAlive)},
 	}
 }
 

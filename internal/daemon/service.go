@@ -31,6 +31,12 @@ type Router interface {
 	Routes() []api.Route
 }
 
+// SettingsUser is a Service that uses a setting the dashboard can change
+// (settings.go): it hears of a change without a restart.
+type SettingsUser interface {
+	SettingsChanged(Config)
+}
+
 type runningService struct {
 	name string
 	stop func(context.Context) error
@@ -53,6 +59,9 @@ func (d *Daemon) startServices(ctx context.Context, services []Service) error {
 		d.services = append(d.services, runningService{s.Name(), stop})
 		if r, ok := s.(Router); ok {
 			d.routes = append(d.routes, r.Routes()...)
+		}
+		if u, ok := s.(SettingsUser); ok {
+			d.settingsUsers = append(d.settingsUsers, u)
 		}
 		d.log.Info("service started", "service", s.Name())
 	}

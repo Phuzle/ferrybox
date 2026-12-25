@@ -196,39 +196,6 @@ func (c Connect) LoginScript() (string, error) {
 // safe characters, else in single quotes.
 func ShellQuote(s string) string { return remotesh.Quote(s) }
 
-// KeepAliveOptions are what the keep-alive switch writes to a host: a
-// keep-alive message every 60 seconds, and give up after 3 go unanswered.
-var KeepAliveOptions = []Option{
-	{Keyword: "ServerAliveInterval", Args: []string{"60"}},
-	{Keyword: "ServerAliveCountMax", Args: []string{"3"}},
-}
-
-// SetKeepAlive returns a copy of f with keep-alive switched on or off for
-// name, which must be in f.
-func (f *File) SetKeepAlive(name string, on bool) (*File, error) {
-	if _, err := f.hostBlock(name); err != nil {
-		return nil, err
-	}
-	if on {
-		return f.SetHost(name, KeepAliveOptions, nil)
-	}
-	return f.SetHost(name, nil, []string{"ServerAliveInterval", "ServerAliveCountMax"})
-}
-
-// KeepAlive reports whether name's block in f has keep-alive on (both
-// lines, as the switch writes them).
-func (f *File) KeepAlive(name string) bool {
-	opts, err := f.HostOptions(name)
-	if err != nil {
-		return false
-	}
-	got := map[string]string{}
-	for _, o := range opts {
-		got[strings.ToLower(o.Keyword)] = strings.Join(o.Args, " ")
-	}
-	return got["serveraliveinterval"] == "60" && got["serveralivecountmax"] == "3"
-}
-
 // IdentityOptions make ssh offer identityFile's key (a public key file is
 // enough when the agent holds the private half) from the agent at
 // agentSock, and with IdentitiesOnly no other key the agent holds. ssh adds

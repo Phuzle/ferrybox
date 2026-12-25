@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"runtime"
 	"sync/atomic"
@@ -121,7 +122,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	opts := daemon.Options{Workspace: ws, HTTPAddr: *httpAddr, Version: version, Commit: commit,
 		Services: []daemon.Service{&keysagent.Service{}, syncSvc, sshConfig, health,
 			askpass, kubeSvc, forwards, awsConfig, awsSessions, awsDatabases},
-		Dashboard: ui.App(), Update: updater.Status}
+		Dashboard: ui.App(), Update: updater.Status, ShortName: hasShortName}
 	opts.Services = append(opts.Services, keysSvc, rotations, setups)
 	opts.Services = append(opts.Services, &sshm.HostEditor{})
 	opts.Services = append(opts.Services, pulls) // after sync and askpass, which it uses
@@ -144,6 +145,17 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		return selfupdate.ExitRestart
 	}
 	return exitOK
+}
+
+// hasShortName says whether fbx runs this ferrybox: one on the PATH, or next
+// to it.
+func hasShortName() bool {
+	self, err := setup.Self()
+	if err != nil {
+		return false
+	}
+	l, err := setup.PlanShortLink(self, exec.LookPath)
+	return err == nil && l.Done
 }
 
 // errRestartForUpdate is the daemon's stop reason when it restarts into a
