@@ -85,7 +85,8 @@ func TestDockerControlCLI(t *testing.T) {
 		"GET /v1/docker/containers/web/logs":     {`200 {"name":"web","lines":[{"at":"2026-12-26T10:00:00Z","stream":"stdout","text":"one"},{"stream":"stderr","text":"two","cut":true}]}`},
 		"GET /v1/docker/containers/web/logs/stream": {"200 event: start\ndata: {}\n\nevent: lines\ndata: [{\"stream\":\"stdout\",\"text\":\"one\"}]\n\nevent: skipped\ndata: {}\n\nevent: end\ndata: {\"container\":null}\n\n",
 			"200 event: end\ndata: {\"container\":null,\"why\":\"The container was removed.\"}\n\n", "200 event: start\ndata: {}\n\n"},
-		"POST /v1/docker/run": {`202 {"id":"r1","state":"pulling","image":"db:17","pull":{}}`},
+		"POST /v1/docker/reconnect": {`200 {"new_connection":true,"sockets":["/s"],"ports":["127.0.0.1:80"],"lost":["0.0.0.0:81: taken"]}`, `409 {"error":"Docker answers: there is nothing to repair.","code":"not_needed"}`},
+		"POST /v1/docker/run":       {`202 {"id":"r1","state":"pulling","image":"db:17","pull":{}}`},
 		"GET /v1/docker/runs/r1": {`200 {"id":"r1","state":"pulling","image":"db:17","pull":{"done":5,"total":10}}`, `200 {"id":"r1","state":"watching","image":"db:17"}`,
 			`200 {"id":"r1","state":"running","image":"db:17","name":"db","ended":"2026-12-26T10:00:00Z","ports":[{"host":5432,"container":5432,"protocol":"tcp","open":true}]}`},
 	}}
@@ -95,16 +96,16 @@ func TestDockerControlCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Shutdown(context.Background())
-	oldWS, oldPoll, oldIn, oldTTY := dockerControlWorkspace, dockerRunPoll, keysStdin, stdinIsTTY
-	t.Cleanup(func() { dockerControlWorkspace, dockerRunPoll, keysStdin, stdinIsTTY = oldWS, oldPoll, oldIn, oldTTY })
-	dockerControlWorkspace, dockerRunPoll = ws, time.Millisecond
+	oldWS, oldPoll, oldIn, oldTTY := dockerWorkspace, dockerRunPoll, keysStdin, stdinIsTTY
+	t.Cleanup(func() { dockerWorkspace, dockerRunPoll, keysStdin, stdinIsTTY = oldWS, oldPoll, oldIn, oldTTY })
+	dockerWorkspace, dockerRunPoll = ws, time.Millisecond
 	stdinIsTTY = func() bool { return false }
 
 	check := func(args string, wantCode int, wantOut, wantErr string, wantAsked ...string) {
 		t.Helper()
 		words := strings.Fields(args)
 		var out, errOut bytes.Buffer
-		code := dockerControl[words[0]].run(words[1:], &out, &errOut)
+		code := runDocker(append([]string{"-workspace", ws}, words...), &out, &errOut)
 		if code != wantCode || out.String() != wantOut || errOut.String() != wantErr {
 			t.Errorf("%s: %d\n%q\n%q\nwant %d\n%q\n%q", args, code, out.String(), errOut.String(), wantCode, wantOut, wantErr)
 		}
@@ -143,16 +144,22 @@ func TestDockerControlCLI(t *testing.T) {
 	check("run db:17", exitError, "no password\n", "Downloading db:17\nferrybox docker run: It ended at once, with exit code 1.\nThe container db is still there.\n",
 		`POST /v1/docker/run {"image":"db:17","name":"","ports":null,"env":null,"mounts":null,"memory":0,"cpus":0,"restart":"","temporary":false,"command":[],"network":""}`, "GET /v1/docker/runs/r1")
 
+	const wait = "Repairing the connection to Docker. This can take half a minute.\n"
+	check("repair", exitOK, "Docker answers again. No container was restarted.\nPorts that work again: 127.0.0.1:80\nNot back: 0.0.0.0:81: taken\n", wait, "POST /v1/docker/reconnect")
+	check("repair", exitError, "", wait+"ferrybox docker repair: Docker answers: there is nothing to repair.\n", "POST /v1/docker/reconnect")
+
 	var out, errOut bytes.Buffer
 	if code := dockerRun([]string{"--privileged", "db:17"}, &out, &errOut); code != exitUsage {
 		t.Errorf("privileged: %d", code)
 	}
 	d.Shutdown(context.Background())
-	for name, cmd := range dockerControl {
-		if cmd.name != name || cmd.summary == "" {
+	for _, cmd := range dockerCommands {
+		name := cmd.name
+		if cmd.summary == "" {
 			t.Errorf("%s: %+v", name, cmd)
 		}
-		args := map[string][]string{"limits": {"-m", "1g", "web"}, "rm": {"-y", "web"}, "logs": {"-f", "web"}}[name]
+		args := map[string][]string{"limits": {"-m", "1g", "web"}, "rm": {"-y", "web"}, "logs": {"-f", "web"},
+			"status": {}, "diagnose": {}, "containers": {}, "usage": {}, "repair": {}}[name]
 		if args == nil {
 			args = []string{"web"}
 		}

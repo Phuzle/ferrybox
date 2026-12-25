@@ -7,6 +7,7 @@ import (
 
 	"github.com/Phuzle/ferrybox/internal/cloud/aws"
 	"github.com/Phuzle/ferrybox/internal/daemon"
+	"github.com/Phuzle/ferrybox/internal/docker"
 	"github.com/Phuzle/ferrybox/internal/history"
 	"github.com/Phuzle/ferrybox/internal/keys/keysapi"
 	"github.com/Phuzle/ferrybox/internal/keys/rotate"
@@ -40,6 +41,8 @@ func withHistory(services []daemon.Service) []daemon.Service {
 		case *serversetup.Service:
 			s.History = h
 		case *webterm.Service:
+			s.History = h
+		case *docker.Control:
 			s.History = h
 		case *aws.Watcher:
 			s.History = h

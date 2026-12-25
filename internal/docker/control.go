@@ -42,6 +42,8 @@ type Control struct {
 		Client() (*Client, Status)
 		Refresh()
 	}
+	// Reconnect repairs the connection to Docker (Service.Reconnect).
+	Reconnect func(context.Context) (Reconnected, error)
 	// Unlocked says whether a request from the dashboard comes from a page
 	// that the password unlocked (webterm.Service.Unlocked). nil: none does.
 	Unlocked func(*http.Request) bool

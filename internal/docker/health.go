@@ -205,8 +205,7 @@ type Advice struct {
 	Next     string `json:"next"`
 }
 
-// Advise says what st means for the containers, and what to do next. It
-// names only what works without ferrybox: it cannot repair Docker yet.
+// Advise says what st means for the containers, and what to do next.
 func Advise(st Status) Advice {
 	colima := st.Provider == ProviderColima
 	switch st.Health {
@@ -216,7 +215,7 @@ func Advise(st Status) Advice {
 		return Advice{"Not known yet", "Ask again in a few seconds"}
 	case Unreachable:
 		return Advice{"The docker command and everything that uses Docker's socket on this computer. Containers go on, but their ports can be cut off too",
-			"Finish what containers are doing, then run `" + st.colimaCommand("restart") + "`. It stops every container, and one without a restart rule stays stopped. To look first: `" + st.colimaCommand("ssh") + " -- docker ps`"}
+			"Repair it with `ferrybox docker repair`. No container is restarted. To look first: `" + st.colimaCommand("ssh") + " -- docker ps`"}
 	case Stopped:
 		a := Advice{"Every container is stopped", "Start Docker"}
 		if colima {

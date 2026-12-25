@@ -1,9 +1,9 @@
 ---
 title: Docker
-description: See whether Docker answers, what each container uses and used, and what to do when Docker cannot be reached.
+description: See whether Docker answers and what each container uses, run and stop containers, and repair a broken connection to Docker.
 ---
 
-ferrybox watches the Docker on this computer: if it answers, and how much CPU, memory and network each container uses, now and before. It only looks. It does not start, stop or change anything.
+ferrybox watches the Docker on this computer: if it answers, and how much CPU, memory and network each container uses, now and before. You can also start, stop, remove and run containers, read their logs, and repair the connection to Docker. ferrybox changes nothing by itself.
 
 ## What it finds
 
@@ -41,8 +41,16 @@ ferrybox docker diagnose
 > [!NOTE]
 > `colima status` can say that all is well while nothing can reach Docker. It looks at the virtual machine, not at the connection to it.
 
+If it says that Docker is unreachable, repair the connection:
+
+```bash
+ferrybox docker repair
+```
+
+It makes a new connection to the virtual machine of Colima, and brings back Docker's socket and the ports of your containers. No container is restarted. It takes up to half a minute. The Colima page of the dashboard has the same as a button.
+
 > [!WARNING]
-> `colima restart` repairs a broken connection, but it stops every container. Those without a restart rule stay stopped.
+> `colima restart` repairs a broken connection too, but it stops every container. Those without a restart rule stay stopped.
 
 ## What the containers use
 
@@ -61,6 +69,39 @@ ferrybox docker history -range 7d web   # one container
 ```
 
 The ranges are `1h`, `24h`, `7d`, `30d` and `1y`. ferrybox keeps every 10 seconds for a day, every minute for 30 days and every hour for a year. A container that is made again with the same name goes on with its history. A `-` is a time when nobody measured: the container, Docker or ferrybox did not run.
+
+## Start, stop and remove
+
+```bash
+ferrybox docker stop web
+ferrybox docker start web
+ferrybox docker rm web          # asks first
+ferrybox docker logs -f web     # goes on with new lines
+```
+
+Only a stopped container can be removed. Its volumes stay.
+
+## Change the limits
+
+```bash
+ferrybox docker limits -m 1g --cpus 2 web
+```
+
+It works at once, without a restart. `0` means no limit. If the container uses more memory than the new limit, ferrybox refuses, as Docker could end it. `-force` does it all the same.
+
+## Run a container
+
+```bash
+ferrybox docker run --name db -p 5432:5432 -v data:/var/lib/postgresql/data -e POSTGRES_PASSWORD=change-me postgres:17
+```
+
+The options are those of `docker run`. In the dashboard, open **Docker**, then **Containers**, then **Run a container**. You can paste a whole `docker run` command there.
+
+ferrybox downloads the image if it is not here, starts the container, and watches for some seconds if it stays up. If it ends at once, you see its last lines.
+
+- A port can be reached only from this computer. `-p 0.0.0.0:5432:5432` opens it to others
+- ferrybox refuses what would give a container your computer: `--privileged`, the network of the host, your home folder, your keys, and Docker's socket
+- In the dashboard, a folder of this computer or a port that is open to others needs your password first, as a terminal does
 
 ## In scripts
 
@@ -82,4 +123,5 @@ Passwords and tokens in the settings of a container do not leave ferrybox. It gu
 | --- | --- | --- |
 | Docker is not found | It is another kind, or it has its socket elsewhere | Make `/var/run/docker.sock` a link to its socket |
 | This user may not use Docker's socket | On Linux only some users may | Add your user to the `docker` group, and sign in again |
+| A port is not back after a repair | Another program has it now | Stop that program, then restart the container |
 | No CPU and memory of the machine | On macOS ferrybox can only look into Colima's | The containers are still measured |

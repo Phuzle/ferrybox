@@ -25,6 +25,7 @@ const maxControlBody = 256 << 10
 //	POST   /v1/docker/run                         RunRequest: 202 with a Run
 //	GET    /v1/docker/runs/{id}                   Run
 //	POST   /v1/docker/runs/{id}/cancel            Run; only while it downloads
+//	POST   /v1/docker/reconnect                   Reconnected; only while Docker is unreachable
 //
 // Errors are a Refusal. When Docker cannot be used that is a 503 with code
 // "unavailable" and why.
@@ -95,6 +96,13 @@ func (c *Control) Routes() []api.Route {
 			run, err := c.getRun(r.PathValue("id"))
 			if err == nil {
 				api.WriteJSON(w, http.StatusOK, run)
+			}
+			return err
+		}),
+		on("POST /v1/docker/reconnect", func(w http.ResponseWriter, r *http.Request) error {
+			did, err := c.repair(r.Context(), asker(r))
+			if err == nil {
+				api.WriteJSON(w, http.StatusOK, did)
 			}
 			return err
 		}),

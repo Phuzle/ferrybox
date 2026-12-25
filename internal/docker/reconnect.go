@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -60,7 +61,7 @@ const (
 // nothing in the machine. Run it only when Docker does not answer here and
 // does in there.
 func (l *Lima) Reconnect(ctx context.Context) (Reconnected, error) {
-	var did Reconnected
+	did := Reconnected{Sockets: []string{}, Ports: []string{}, Lost: []string{}}
 	sockets, err := l.sockets()
 	if err != nil {
 		return did, err
@@ -91,7 +92,7 @@ func (l *Lima) Reconnect(ctx context.Context) (Reconnected, error) {
 		did.Sockets = append(did.Sockets, s.host)
 	}
 	for _, addr := range guestPorts(listening) {
-		if portTaken(addr) {
+		if portTaken(ctx, addr) {
 			// Lima, or a repair before this one, was first; else it is another
 			// program's, and was before.
 			continue
@@ -248,14 +249,23 @@ func guestPorts(ss string) []string {
 	return addrs
 }
 
-// portTaken says whether something on this computer listens there.
-func portTaken(addr string) bool {
-	ln, err := net.Listen("tcp4", addr)
-	if err != nil {
+// portTaken says whether something on this computer listens there. It asks for
+// the local address only, as portBusy does, and not for IPv6: the way in is
+// IPv4, and a program on ::1 is not in its way.
+func portTaken(ctx context.Context, addr string) bool {
+	_, port, _ := net.SplitHostPort(addr)
+	addr = net.JoinHostPort("127.0.0.1", port)
+	if ln, err := net.Listen("tcp4", addr); err == nil {
+		ln.Close()
+	} else if errors.Is(err, syscall.EADDRINUSE) {
 		return true
 	}
-	ln.Close()
-	return false
+	conn, err := (&net.Dialer{Timeout: 300 * time.Millisecond}).DialContext(ctx, "tcp4", addr)
+	if err != nil {
+		return false
+	}
+	conn.Close()
+	return true
 }
 
 // runCommand runs a program without a terminal or input. The error has what

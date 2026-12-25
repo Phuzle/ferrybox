@@ -27,26 +27,11 @@ import (
 	"github.com/Phuzle/ferrybox/internal/docker"
 )
 
-// dockerControl are the subcommands of `ferrybox docker` that change
-// something, and logs. runDocker lists them with its own.
-var dockerControl = map[string]command{
-	"start":   {"start", "start containers", dockerAct("start", "Started")},
-	"stop":    {"stop", "stop containers", dockerAct("stop", "Stopped")},
-	"restart": {"restart", "restart containers", dockerAct("restart", "Restarted")},
-	"rm":      {"rm", "remove stopped containers; their volumes stay (asks first)", dockerRemove},
-	"limits":  {"limits", "change how much memory and CPU a container may use", dockerLimits},
-	"logs":    {"logs", "print a container's log: logs [-f] <name>", dockerLogs},
-	"run":     {"run", "make and start a new container from an image", dockerRun},
-}
-
-// dockerControlWorkspace is the -workspace flag of `ferrybox docker`.
-var dockerControlWorkspace string
-
 // dockerRunPoll is how often `run` asks how far it is; tests shorten it.
 var dockerRunPoll = 300 * time.Millisecond
 
 func dockerSocket() (string, error) {
-	ws, err := daemon.ResolveWorkspace(dockerControlWorkspace)
+	ws, err := daemon.ResolveWorkspace(dockerWorkspace)
 	if err != nil {
 		return "", err
 	}
@@ -124,6 +109,35 @@ func dockerAct(verb, done string) func([]string, io.Writer, io.Writer) int {
 		}
 		return code
 	}
+}
+
+// dockerRepair brings the connection to Docker back.
+func dockerRepair(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("docker repair", stderr)
+	asJSON := fs.Bool("json", false, "print what was done as JSON")
+	if _, code, ok := syncArgs(fs, args, "[-json]\n\nMakes a new connection to Colima's virtual machine, when Docker runs in there and\ncannot be reached from here. No container is restarted.\n", 0, 0, stderr); !ok {
+		return code
+	}
+	if !*asJSON {
+		fmt.Fprintln(stderr, "Repairing the connection to Docker. This can take half a minute.")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	var did docker.Reconnected
+	if err := dockerDo(ctx, http.MethodPost, "/v1/docker/reconnect", nil, &did); err != nil {
+		return syncFail(fs, stderr, err)
+	}
+	if *asJSON {
+		return printJSON(stdout, stderr, did)
+	}
+	fmt.Fprintln(stdout, "Docker answers again. No container was restarted.")
+	if len(did.Ports) > 0 {
+		fmt.Fprintln(stdout, "Ports that work again: "+strings.Join(did.Ports, ", "))
+	}
+	for _, l := range did.Lost {
+		fmt.Fprintln(stdout, "Not back: "+l)
+	}
+	return exitOK
 }
 
 func dockerRemove(args []string, stdout, stderr io.Writer) int {

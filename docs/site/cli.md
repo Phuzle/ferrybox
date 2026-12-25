@@ -102,6 +102,14 @@ See [Docker](docker.md).
 | `ferrybox docker containers` | Lists containers, with what they use |
 | `ferrybox docker history NAME` | Shows what a container used |
 | `ferrybox docker usage` | Shows what ferrybox itself uses |
+| `ferrybox docker logs NAME` | Prints a container's log. `-f` goes on |
+| `ferrybox docker start NAME` | Starts containers |
+| `ferrybox docker stop NAME` | Stops them |
+| `ferrybox docker restart NAME` | Restarts them |
+| `ferrybox docker rm NAME` | Removes stopped ones. Volumes stay |
+| `ferrybox docker limits NAME` | Changes how much memory and CPU one may use |
+| `ferrybox docker run IMAGE` | Makes and starts a new container |
+| `ferrybox docker repair` | Brings the connection to Docker back, without a restart |
 
 ## ferrybox itself
 

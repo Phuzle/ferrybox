@@ -11,8 +11,8 @@ import (
 	"github.com/Phuzle/ferrybox/internal/daemon"
 )
 
-// Service is the daemon service that watches Docker. What it does here only
-// reads: nothing in Docker or Colima changes by it.
+// Service is the daemon service that watches Docker. It only reads, but for
+// Reconnect.
 type Service struct {
 	// Changed, when set, hears when Docker's health changes. It is called
 	// from the goroutine that watches: do not wait in it.
@@ -27,6 +27,13 @@ type Service struct {
 	// turned and asked wake the collector: Docker's health changed, and the
 	// list may have.
 	turned, asked chan struct{}
+	// looks has Docker's health asked at once.
+	looks chan struct{}
+
+	repairing sync.Mutex // held while the connection is repaired
+	// reconnect repairs the connection to the virtual machine in a folder;
+	// nil: for real.
+	reconnect func(ctx context.Context, lima string) (Reconnected, error)
 
 	mu     sync.Mutex // guards the rest
 	status Status
@@ -70,7 +77,7 @@ func (s *Service) init(st *store, log *slog.Logger) {
 		s.sys = thisSystem()
 	}
 	s.store, s.log = st, log
-	s.turned, s.asked = make(chan struct{}, 1), make(chan struct{}, 1)
+	s.turned, s.asked, s.looks = make(chan struct{}, 1), make(chan struct{}, 1), make(chan struct{}, 1)
 	s.status = Status{Health: Checking, Since: s.now().UTC()}
 	s.boxes, s.peaks = map[string]*box{}, map[string]int64{}
 	s.stale, s.dirty = map[string]bool{}, map[string]bool{}
@@ -121,6 +128,7 @@ func (s *Service) watch(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-time.After(every):
+		case <-s.looks:
 		}
 	}
 }

@@ -28,6 +28,14 @@ var dockerCommands = []command{
 	{"containers", "list the containers, with what they use now", dockerContainers},
 	{"usage", "show what ferrybox itself uses: CPU, memory and the history's size", dockerUsage},
 	{"history", "show what a container used, or the whole machine: history [name]", dockerHistory},
+	{"logs", "print a container's log: logs [-f] <name>", dockerLogs},
+	{"start", "start containers", dockerAct("start", "Started")},
+	{"stop", "stop containers", dockerAct("stop", "Stopped")},
+	{"restart", "restart containers", dockerAct("restart", "Restarted")},
+	{"rm", "remove stopped containers; their volumes stay (asks first)", dockerRemove},
+	{"limits", "change how much memory and CPU a container may use", dockerLimits},
+	{"run", "make and start a new container from an image", dockerRun},
+	{"repair", "bring the connection to Docker back, without a restart", dockerRepair},
 }
 
 var dockerWorkspace string
@@ -37,8 +45,8 @@ func runDocker(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&dockerWorkspace, "workspace", "", "workspace `dir` (default $"+daemon.WorkspaceEnv+", else "+daemon.DefaultWorkspace+")")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: "+prog+" docker [-workspace dir] <command> [flags]")
-		fmt.Fprintln(stderr, "How Docker is, and what its containers use and used. If Docker does not answer,")
-		fmt.Fprintln(stderr, "begin with "+prog+" docker diagnose. These commands change nothing.")
+		fmt.Fprintln(stderr, "How Docker is, what its containers use and used, and what can be done to them.")
+		fmt.Fprintln(stderr, "If Docker does not answer, begin with "+prog+" docker diagnose.")
 		fmt.Fprintln(stderr)
 		writeCommands(stderr, dockerCommands)
 		fmt.Fprintln(stderr)

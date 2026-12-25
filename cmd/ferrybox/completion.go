@@ -189,6 +189,12 @@ var compArgs = map[string][]string{
 	"aws eks ls":        {"profiles"},
 	"aws eks add":       {"profiles"},
 	"docker history":    {"containers"},
+	"docker logs":       {"containers"},
+	"docker start":      {"containers"},
+	"docker stop":       {"containers"},
+	"docker restart":    {"containers"},
+	"docker rm":         {"containers"},
+	"docker limits":     {"containers"},
 
 	"sync tests schedule": {"tenants", "=off,each,week,month"},
 }

@@ -249,7 +249,6 @@ func TestHealthPlaces(t *testing.T) {
 	}
 }
 
-// Nothing ferrybox says to do or does may be a colima command that it runs.
 func TestAdvice(t *testing.T) {
 	for _, h := range []Health{Healthy, Unreachable, Fault, Stopped, Absent, Checking} {
 		for _, provider := range []string{ProviderColima, ProviderOther} {

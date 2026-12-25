@@ -169,6 +169,14 @@ func (s *Service) view(b *box) Container {
 		c.Usage = &u
 	}
 	c.MemPeak = s.peaks[c.Name]
+	// All of the machine is no limit. Docker cannot take one away, so that is
+	// what "no limit" becomes.
+	if m := s.about; m.Memory > 0 && c.MemLimit >= m.Memory {
+		c.MemLimit = 0
+	}
+	if m := s.about; m.CPUs > 0 && c.CPULimit >= float64(m.CPUs) {
+		c.CPULimit = 0
+	}
 	if s.status.Health == Stopped {
 		// Nothing runs without the machine it runs in.
 		c.State, c.Usage = StateStopped, nil
