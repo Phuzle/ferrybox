@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"slices"
 	"sync"
@@ -305,6 +306,24 @@ func (s *Service) unlock(ref web.SessionRef) (key string, until time.Time, err e
 	u := &unlock{at: s.Now(), used: s.Now(), over: make(chan struct{})}
 	b.unlocks[sha256.Sum256([]byte(key))] = u
 	return key, u.until(), nil
+}
+
+// Unlocked says whether r comes from a page that the password unlocked, for
+// other parts of ferrybox whose routes need that too. It is not a key press:
+// asking does not keep the page unlocked.
+func (s *Service) Unlocked(r *http.Request) bool {
+	ref, why := s.asks(r)
+	if why != "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b := s.sessions[ref.ID]
+	if b == nil || s.stopped {
+		return false
+	}
+	s.relock(b)
+	return b.unlocks[sha256.Sum256([]byte(keyOf(r)))] != nil
 }
 
 func (s *Service) lock(ref web.SessionRef) {
