@@ -31,6 +31,9 @@ import (
 
 const (
 	baseImage = "alpine:3"
+	// mirror has Docker's official images too, and needs no login. Docker Hub
+	// refuses pulls without one when the address (a CI runner's) had too many.
+	mirror    = "public.ecr.aws/docker/library/"
 	imageRepo = "ferrybox-test-sshd"
 	// packageHost is where baseImage's apk repositories are.
 	packageHost = "dl-cdn.alpinelinux.org"
@@ -61,6 +64,8 @@ var Image = func() string {
 
 const (
 	installTries = 3 // the network may blip
+	pullTries    = 3
+	pullTimeout  = time.Minute // one pull
 	buildTimeout = 4 * time.Minute
 )
 
@@ -111,12 +116,16 @@ func makeImage(t *testing.T) error {
 	}
 
 	began := time.Now()
+	base, err := pullBase(ctx, dockerPull, 5*time.Second)
+	if err != nil {
+		return err
+	}
 	name := newName("image-")
 	defer exec.Command("docker", "rm", "-f", name).Run()
 	args := append([]string{"run", "-d", "--name", name}, labels(t)...)
-	args = append(args, baseImage, "sleep", "600")
+	args = append(args, base, "sleep", "600")
 	if out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput(); err != nil {
-		return fmt.Errorf("docker run %s: %v\n%s", baseImage, err, bytes.TrimSpace(out))
+		return fmt.Errorf("docker run %s: %v\n%s", base, err, bytes.TrimSpace(out))
 	}
 	if err := install(ctx, t, name); err != nil {
 		return err
@@ -129,6 +138,41 @@ func makeImage(t *testing.T) error {
 		return fmt.Errorf("docker commit: %v\n%s", err, bytes.TrimSpace(out))
 	}
 	t.Logf("sshdtest: made the image %s in %s", Image, time.Since(began).Round(100*time.Millisecond))
+	return nil
+}
+
+// pullBase gets baseImage from Docker Hub or else from the mirror, and returns
+// the name it has here. pull does nothing for an image that is there.
+func pullBase(ctx context.Context, pull func(context.Context, string) error, pause time.Duration) (string, error) {
+	var errs []error
+	for try := 1; ; try++ {
+		for _, image := range []string{baseImage, mirror + baseImage} {
+			err := pull(ctx, image)
+			if err == nil {
+				return image, nil
+			}
+			errs = append(errs, fmt.Errorf("pulling %s, try %d of %d: %w", image, try, pullTries, err))
+		}
+		if try == pullTries {
+			return "", errors.Join(errs...)
+		}
+		select {
+		case <-ctx.Done():
+			return "", errors.Join(append(errs, ctx.Err())...)
+		case <-time.After(time.Duration(try) * pause):
+		}
+	}
+}
+
+func dockerPull(ctx context.Context, image string) error {
+	ctx, cancel := context.WithTimeout(ctx, pullTimeout)
+	defer cancel()
+	if exec.CommandContext(ctx, "docker", "image", "inspect", image).Run() == nil {
+		return nil
+	}
+	if out, err := exec.CommandContext(ctx, "docker", "pull", "-q", image).CombinedOutput(); err != nil {
+		return fmt.Errorf("%w\n%s", err, bytes.TrimSpace(out))
+	}
 	return nil
 }
 
