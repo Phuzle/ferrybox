@@ -334,25 +334,27 @@ const signedOut = (path: string) => {
   })
 }
 
-export async function request<T>(
+type SendOptions = { headers?: Record<string, string>; signal?: AbortSignal }
+
+// send asks the daemon and answers what came, its body unread. It rejects
+// with an ApiError when the daemon refused.
+export async function send(
   method: string,
   path: string,
-  body?: unknown
-): Promise<T> {
+  body?: unknown,
+  { headers, signal }: SendOptions = {}
+): Promise<Response> {
   let res: Response
+  // A form (files) and a blob (bytes) set their own Content-Type.
+  const asIs =
+    body === undefined || body instanceof FormData || body instanceof Blob
   try {
     res = await fetch(path, {
       method,
       credentials: "same-origin",
-      // A form (files) sets its own Content-Type.
-      headers:
-        body === undefined || body instanceof FormData
-          ? undefined
-          : { "Content-Type": "application/json" },
-      body:
-        body === undefined || body instanceof FormData
-          ? body
-          : JSON.stringify(body),
+      headers: asIs ? headers : { "Content-Type": "application/json", ...headers },
+      body: asIs ? body : JSON.stringify(body),
+      signal,
     })
   } catch {
     throw new ApiError(0, "The ferrybox daemon is not answering.")
@@ -369,6 +371,16 @@ export async function request<T>(
     }
     throw new ApiError(res.status, message, data, Number(res.headers.get("Retry-After")) || undefined)
   }
+  return res
+}
+
+export async function request<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+  options?: SendOptions
+): Promise<T> {
+  const res = await send(method, path, body, options)
   if (res.status === 204) return undefined as T
   return (await res.json()) as T
 }
