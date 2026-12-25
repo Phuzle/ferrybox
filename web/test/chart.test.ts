@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
-import { linePath, runsOf, steps, thin } from "../src/lib/chart"
+import { linePath, runsOf, steps, thin, timeTicks } from "../src/lib/chart"
 import { byTone, worstTone } from "../src/lib/tone"
 
 describe("chart", () => {
@@ -32,4 +32,10 @@ describe("tone", () => {
     expect(worstTone(["ok", "warn"])).toBe("warn")
     expect(worstTone([])).toBe("idle")
   })
+})
+
+test("an hour has its quarters on the scale, a day whole hours", () => {
+  const at = (h: number, m: number) => new Date(2026, 11, 26, h, m).getTime()
+  expect(timeTicks(at(9, 50), at(10, 50), 8).map((t) => t.label)).toEqual(["10:00", "10:15", "10:30", "10:45"])
+  expect(timeTicks(at(0, 0), at(23, 59), 8).map((t) => t.label)).toEqual(["03:00", "06:00", "09:00", "12:00", "15:00", "18:00", "21:00"])
 })

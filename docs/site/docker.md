@@ -1,9 +1,9 @@
 ---
-title: Docker
+title: Docker in a terminal
 description: See whether Docker answers and what each container uses, run and stop containers, and repair a broken connection to Docker.
 ---
 
-ferrybox watches the Docker on this computer: if it answers, and how much CPU, memory and network each container uses, now and before. You can also start, stop, remove and run containers, read their logs, and repair the connection to Docker. ferrybox changes nothing by itself.
+ferrybox watches the Docker on this computer: if it answers, and how much CPU, memory and network each container uses, now and before. You can also start, stop, remove and run containers, read their logs, and repair the connection to Docker. ferrybox changes nothing by itself. For the same in the browser, see [Docker in the dashboard](docker-dashboard.md).
 
 ## What it finds
 

@@ -157,6 +157,7 @@ export const eventKinds = [
   { id: "host", name: "Hosts" },
   { id: "sign-in", name: "Sign-ins" },
   { id: "key", name: "Keys" },
+  { id: "docker", name: "Docker" },
   { id: "change", name: "Changes" },
 ]
 

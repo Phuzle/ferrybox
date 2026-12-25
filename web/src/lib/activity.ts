@@ -20,7 +20,7 @@ export type ActivityState = "running" | "waiting" | "retrying" | "up" | "failed"
 
 export type ActivityAction = "cancel" | "stop" | "retry" | "dismiss"
 
-export type ActivityKind = "sso-login" | "forward" | "host-check" | "aws-check" | "drop" | "upgrade" | "sync-restore" | "sync-verify" | "sync-pull" | "sync-test" | "key-rotation" | "server-setup"
+export type ActivityKind = "sso-login" | "forward" | "host-check" | "aws-check" | "drop" | "upgrade" | "sync-restore" | "sync-verify" | "sync-pull" | "sync-test" | "key-rotation" | "server-setup" | "docker-run"
 
 // An activity.Item.
 export type ActivityItem = {
@@ -180,6 +180,8 @@ export function kindInfo(kind: string): { label: string; icon: LucideIcon } {
       return { label: "Backup", icon: ArchiveIcon }
     case "sync-test":
       return { label: "Test restore", icon: FlaskConicalIcon }
+    case "docker-run":
+      return { label: "New container", icon: ContainerIcon }
   }
   const w = words(kind)
   if (/forward$/i.test(w)) return { label: w.charAt(0).toUpperCase() + w.slice(1), icon: CableIcon }
@@ -233,6 +235,9 @@ export function activityInvalidations(item: Pick<ActivityItem, "kind">): KeyMatc
       break
     case "server-setup":
       keys.push("/v1/setup-runs", "/v1/hosts")
+      break
+    case "docker-run":
+      keys.push("/v1/docker/containers")
       break
     case "sync-restore":
     case "sync-verify":

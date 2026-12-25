@@ -1,4 +1,4 @@
-import { ActivityIcon, ArchiveIcon, BellIcon, BoxesIcon, CableIcon, CircleArrowUpIcon, CloudIcon, ContainerIcon, DatabaseIcon, FlaskConicalIcon, HardDriveIcon, HeartPulseIcon, HistoryIcon, KeyRoundIcon, LayoutDashboardIcon, LifeBuoyIcon, ListChecksIcon, type LucideIcon, PlusIcon, ScrollTextIcon, ServerIcon, Settings2Icon, ShieldCheckIcon, ShipWheelIcon, SlidersHorizontalIcon, TerminalIcon } from "lucide-react"
+import { ActivityIcon, ArchiveIcon, BellIcon, BoxesIcon, CableIcon, CircleArrowUpIcon, CloudIcon, ContainerIcon, CpuIcon, DatabaseIcon, FlaskConicalIcon, GaugeIcon, HardDriveIcon, HeartPulseIcon, HistoryIcon, KeyRoundIcon, LayoutDashboardIcon, LifeBuoyIcon, ListChecksIcon, type LucideIcon, PlusIcon, ScrollTextIcon, ServerIcon, Settings2Icon, ShieldCheckIcon, ShipWheelIcon, SlidersHorizontalIcon, TerminalIcon } from "lucide-react"
 
 import type { Forward } from "@/lib/aws-databases"
 import { findForward, forwardsKeys, forwardTitle } from "@/lib/forwards"
@@ -178,6 +178,32 @@ export const sections: { label: string; pages: Page[] }[] = [
         icon: HardDriveIcon,
         section: "Sync",
         keywords: ["disk", "size", "space", "full", "growth", "backups"],
+      },
+    ],
+  },
+  {
+    label: "Docker",
+    pages: [
+      {
+        title: "Overview",
+        path: "/docker/overview",
+        icon: GaugeIcon,
+        section: "Docker",
+        keywords: ["docker", "memory", "cpu", "health"],
+      },
+      {
+        title: "Containers",
+        path: "/docker/containers",
+        icon: ContainerIcon,
+        section: "Docker",
+        keywords: ["docker", "compose", "logs", "limits", "run"],
+      },
+      {
+        title: "Colima",
+        path: "/docker/colima",
+        icon: CpuIcon,
+        section: "Docker",
+        keywords: ["docker", "vm", "virtual machine"],
       },
     ],
   },
@@ -395,6 +421,7 @@ export const detailRoutes: DetailRoute[] = [
   { pattern: "/sync/snapshots/:tag", parent: "/sync/snapshots", title: (p) => p.tag, listParams: ["app", "job"] },
   { pattern: "/sync/tasks/:id", parent: "/sync/tasks", title: (p) => syncTaskTitle(p.id) },
   { pattern: "/sync/tests/:id", parent: "/sync/tests", title: (p) => restoreTestTitle(p.id) },
+  { pattern: "/docker/containers/:name", parent: "/docker/containers", title: (p) => p.name, listParams: [] },
   { pattern: "/aws/sso/:name", parent: "/aws/sso", title: (p) => p.name },
   { pattern: "/aws/sessions/:profile", parent: "/aws/sessions", title: (p) => p.profile },
 ]

@@ -34,6 +34,7 @@
 // This file and dev/fixtures are never imported by src/, so they are not in
 // the production build or the Go embed.
 
+import { cancelDockerRun, dockerActivity, dockerRoutes } from "./docker"
 import { hostsHistory, isRange, storageHistory, timeline, tunnelsHistory } from "./history"
 import type {
   AWSEdit,
@@ -365,7 +366,7 @@ function activityItems(s: State): ActivityItem[] {
       actions: state === "up" || state === "running" || f.state === "waiting-for-you" ? ["stop"] : ["retry", "stop"],
     })
   }
-  out.push(...(s.activity ?? []), ...syncActivity(syncOf(s)), ...rotationActivity(s), ...setupActivity(s))
+  out.push(...(s.activity ?? []), ...syncActivity(syncOf(s)), ...rotationActivity(s), ...setupActivity(s), ...dockerActivity())
   return out
 }
 
@@ -448,6 +449,8 @@ function activityAct(s: State, id: string, action: ActivityAction): Response {
     cancelRotation(s, it.ref)
   } else if (it.kind === "server-setup") {
     cancelSetup(s, it.ref)
+  } else if (it.kind === "docker-run") {
+    cancelDockerRun(it.ref)
   } else if (it.kind.startsWith("sync-")) {
     syncAct(syncOf(s), it.id, it.ref, action, (kind) => syncChange(s, kind))
     syncChange(s, "sync.tasks")
@@ -2415,6 +2418,9 @@ for (const r of settingsRoutes) routes.push(r)
 
 // Terminals (dev/terminals.ts).
 for (const r of terminalRoutes) routes.push(r)
+
+// Docker (dev/docker.ts).
+for (const r of dockerRoutes) routes.push(r)
 
 // Key rotations (dev/rotation.ts).
 for (const r of rotationRoutes)
