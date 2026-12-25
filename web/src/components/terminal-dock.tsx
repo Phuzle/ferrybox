@@ -599,20 +599,19 @@ function Unlock() {
   )
 }
 
-// TerminalButton is the header's, while there are terminals: how to get back
-// to them once the dock is hidden.
+// TerminalButton is the header's, always there: how to open a first terminal
+// from any page, and how to get back to those there are.
 export function TerminalButton() {
   const { shown, terminals: list } = useTerminals()
-  if (list.length === 0) return null
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button id={buttonId} variant="ghost" size="icon" aria-label={list.length === 1 ? "Terminal" : `${list.length} terminals`} aria-expanded={shown} onClick={terminals.toggle}>
+        <Button id={buttonId} variant="ghost" size="icon" aria-label={list.length === 0 ? "Terminals" : list.length === 1 ? "1 terminal" : `${list.length} terminals`} aria-expanded={shown} onClick={terminals.toggle}>
           <TerminalIcon />
         </Button>
       </TooltipTrigger>
       <TooltipContent>
-        {shown ? "Hide the terminals" : "Show the terminals"} <span className="opacity-70">{shortcut}</span>
+        {shown ? "Hide the terminals" : list.length === 0 ? "Open a terminal" : "Show the terminals"} <span className="opacity-70">{shortcut}</span>
       </TooltipContent>
     </Tooltip>
   )
