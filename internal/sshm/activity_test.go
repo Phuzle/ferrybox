@@ -113,7 +113,7 @@ func TestForwardActivityStates(t *testing.T) {
 		{StateConnected, activity.Up, []string{activity.Stop}, "listening on localhost:5432"},
 		{StateRetrying, activity.Retrying, []string{activity.Retry, activity.Stop}, "Could not connect"},
 		{StatePortInUse, activity.Retrying, []string{activity.Retry, activity.Stop}, "Could not connect"},
-		{StateWaiting, activity.Waiting, []string{activity.Stop}, "fbx prompts"},
+		{StateWaiting, activity.Waiting, []string{activity.Stop}, "ferrybox prompts"},
 		{StateNeedsAWSSignIn, activity.Waiting, []string{activity.Retry, activity.Stop}, "AWS sign-in for profile dev"},
 		{StateNotAllowed, activity.Failed, []string{activity.Retry, activity.Stop}, "AccessDenied"},
 		{"needs-tool", activity.Failed, []string{activity.Retry, activity.Stop}, "AccessDenied"},

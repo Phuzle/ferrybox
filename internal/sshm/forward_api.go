@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/api"
+	"github.com/Phuzle/ferrybox/internal/cli"
 	"github.com/Phuzle/ferrybox/internal/daemon"
 )
 
@@ -137,10 +138,10 @@ var errDashboardForward = errors.New("the dashboard opens forwards on loopback o
 // The CLI (`fbx forwards add`) can still do all of these.
 func dashboardForward(f Forward) error {
 	if f.Kind == "R" {
-		return fmt.Errorf("%w: a -R forward listens on the server; add it with fbx forwards add", errDashboardForward)
+		return fmt.Errorf("%w: a -R forward listens on the server; add it with %s", errDashboardForward, cli.Command("forwards", "add"))
 	}
 	if f.Public {
-		return fmt.Errorf("%w: %s is public; use fbx forwards for that", errDashboardForward, f)
+		return fmt.Errorf("%w: %s is public; use %s for that", errDashboardForward, f, cli.Command("forwards"))
 	}
 	switch strings.ToLower(f.BindAddr) {
 	case "", "127.0.0.1", "localhost", "::1":

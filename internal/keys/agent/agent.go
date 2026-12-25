@@ -19,6 +19,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	sshagent "golang.org/x/crypto/ssh/agent"
 
+	"github.com/Phuzle/ferrybox/internal/cli"
 	"github.com/Phuzle/ferrybox/internal/keys"
 )
 
@@ -62,7 +63,7 @@ var AllowAll Confirmer = ConfirmFunc(func(context.Context, Request) error { retu
 
 // ErrRefused is returned for requests the ferrybox agent does not serve:
 // adding, removing and locking keys. ssh-add reports it as a failure.
-var ErrRefused = errors.New("ferrybox agent: keys are managed with `ferrybox keys`; add, remove and lock are refused")
+var ErrRefused = cli.Error("ferrybox agent: keys are managed with `%[1]s keys`; add, remove and lock are refused")
 
 // ErrDenied wraps a Confirmer's refusal.
 var ErrDenied = errors.New("ferrybox agent: signature denied")

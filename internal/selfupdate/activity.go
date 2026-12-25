@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/activity"
+	"github.com/Phuzle/ferrybox/internal/cli"
 )
 
 // ActivityBusy is a Busy over activity sources: every job that is running
@@ -75,7 +76,7 @@ func (u *Updater) Activity() []activity.Item {
 			Started: u.since, Updated: u.since, Link: updatesPage, Actions: []string{}}
 		switch {
 		case !u.st.PendingRestart:
-			it.Detail = "Restart ferrybox to use it: ferrybox setup"
+			it.Detail = "Restart ferrybox to use it: " + cli.Command("setup")
 		case u.restarting:
 			it.State, it.Detail = activity.Running, "Restarting now"
 		case len(u.st.BlockedBy) > 0:

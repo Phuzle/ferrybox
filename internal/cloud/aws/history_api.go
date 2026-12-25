@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/api"
+	"github.com/Phuzle/ferrybox/internal/cli"
 )
 
 // The history routes:
@@ -165,7 +166,7 @@ func previewRevert(in revertInput) RevertPreview {
 		return out
 	case e.Action == "keys.restore" && !*in.keysStored:
 		out.Unavailable = "the keys of " + e.KeysProfile + " are no longer in " + in.storeName +
-			", so reverting this would lose them; move them again with ferrybox aws keys move " + e.KeysProfile
+			", so reverting this would lose them; move them again with " + cli.Command("aws", "keys", "move", e.KeysProfile)
 		return out
 	}
 	cur := in.file()
@@ -226,7 +227,7 @@ func previewRevert(in revertInput) RevertPreview {
 	}
 	switch e.Action {
 	case "keys.move":
-		out.Notes = append(out.Notes, "The keys of "+e.KeysProfile+" come back in plaintext from the backup. The copy in ferrybox's secret store stays; remove it with ferrybox aws keys forget "+e.KeysProfile+".")
+		out.Notes = append(out.Notes, "The keys of "+e.KeysProfile+" come back in plaintext from the backup. The copy in ferrybox's secret store stays; remove it with "+cli.Command("aws", "keys", "forget", e.KeysProfile)+".")
 	case "keys.restore":
 		out.Notes = append(out.Notes, "Profile "+e.KeysProfile+" reads its keys from "+in.storeName+" again; the plaintext keys go from "+cur.Path+".")
 	}

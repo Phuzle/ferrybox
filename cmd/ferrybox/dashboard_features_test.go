@@ -98,7 +98,7 @@ func TestDashboardFeatures(t *testing.T) {
 	ws := shortTempDir(t)
 	svc := &syncapi.Service{Addr: "127.0.0.1:0", NoMaintenance: true,
 		OpenSecrets: func(string) (secrets.Store, error) { return secrets.NewMemory(), nil }}
-	pulls := &pull.Puller{Sync: svc, ApproveCommand: approveCommand(ws)}
+	pulls := &pull.Puller{Sync: svc}
 	svc.Late, svc.Pulled = pulls.LateJobs, pulls.HasJob
 	tests := &drill.Tester{Sync: svc, Checker: &sqlitecheck.Checker{Program: exe, Args: []string{sqlitecheck.Command}},
 		Free: func(string) (int64, error) { return 1 << 40, nil }}

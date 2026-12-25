@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/activity"
+	"github.com/Phuzle/ferrybox/internal/cli"
 	"github.com/Phuzle/ferrybox/internal/confirm"
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	"github.com/Phuzle/ferrybox/internal/history"
@@ -823,7 +824,7 @@ func (s *Service) Activity() []activity.Item {
 		it.Detail = fmt.Sprintf("%d of %d servers done", len(rot.Servers)-left, len(rot.Servers))
 		switch {
 		case rot.Running && rot.Waiting:
-			it.State, it.Detail = activity.Waiting, "ssh asked a question: answer it on Home or with fbx prompts"
+			it.State, it.Detail = activity.Waiting, "ssh asked a question: answer it on Home or with "+cli.Command("prompts")
 		case rot.Running:
 			it.State = activity.Running
 		case rot.State == Cancelled:

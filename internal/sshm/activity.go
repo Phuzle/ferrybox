@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/activity"
+	"github.com/Phuzle/ferrybox/internal/cli"
 )
 
 var (
@@ -84,7 +85,7 @@ func (s *Forwards) Activity() []activity.Item {
 		case StateConnected:
 			it.Detail = "Connected, listening on " + r.local()
 		case StateWaiting:
-			it.Detail = "ssh asked a question: answer it on Home or with fbx prompts"
+			it.Detail = "ssh asked a question: answer it on Home or with " + cli.Command("prompts")
 		case StateNeedsAWSSignIn:
 			profile := f.Host
 			if f.Via == ViaKubectl {

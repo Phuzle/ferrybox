@@ -94,7 +94,7 @@ func TestUpgradeThroughDaemon(t *testing.T) {
 	t.Cleanup(func() { upgradePoll = oldPoll })
 
 	code, out, errOut := runCLI("upgrade", "--check", "-workspace", dir)
-	if code != exitOK || !strings.Contains(out, "latest     v1.1.0") || !strings.Contains(out, "v1.1.0 available (run: ferrybox upgrade)") {
+	if code != exitOK || !strings.Contains(out, "latest     v1.1.0") || !strings.Contains(out, "v1.1.0 available (run: ") || !strings.Contains(out, " upgrade)") {
 		t.Fatalf("--check: code %d, stdout %q, stderr %q", code, out, errOut)
 	}
 	if len(ran) != 0 {

@@ -42,6 +42,7 @@ import (
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/api"
+	"github.com/Phuzle/ferrybox/internal/cli"
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	"github.com/Phuzle/ferrybox/internal/history"
 	"github.com/Phuzle/ferrybox/internal/notify"
@@ -354,7 +355,7 @@ func (u *Updater) watch(ctx context.Context) {
 	e := notify.Event{Kind: notify.Update, Severity: notify.Info, Key: "ferrybox:update", Title: "ferrybox " + vee(v) + " installed"}
 	switch {
 	case !auto:
-		e.Body = "Restart ferrybox to use it: ferrybox setup."
+		e.Body = "Restart ferrybox to use it: " + cli.Command("setup") + "."
 	case len(all) > 0:
 		e.Body = "Restarting when idle (waiting for: " + strings.Join(all, ", ") + "). Tunnels reconnect by themselves."
 	default:
@@ -604,9 +605,9 @@ func Describe(st *api.Update) string {
 	case st.PendingRestart:
 		return vee(st.AvailableVersion) + " installed, restarting now"
 	case st.AvailableVersion != "":
-		return vee(st.AvailableVersion) + " installed; restart ferrybox to use it (ferrybox setup)"
+		return vee(st.AvailableVersion) + " installed; restart ferrybox to use it (" + cli.Command("setup") + ")"
 	case st.Available && st.InstallMethod == "brew":
-		return vee(st.Latest) + " available (run: ferrybox upgrade)"
+		return vee(st.Latest) + " available (run: " + cli.Command("upgrade") + ")"
 	case st.Available:
 		return vee(st.Latest) + " available: " + ReleasesURL
 	}

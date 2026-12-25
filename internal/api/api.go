@@ -18,6 +18,9 @@ type Status struct {
 	// installed one, "ferrybox-dev" for a development build. The dashboard
 	// marks anything else as not the installed ferrybox.
 	Namespace string `json:"namespace"`
+	// Program is the start of a command line that reaches this daemon
+	// (internal/cli), quoted for sh: "ferrybox" for the installed one.
+	Program string `json:"program"`
 	// SSHDir is the namespace's folder in ~/.ssh as the dashboard shows
 	// it: "~/.ssh/ferrybox", "~/.ssh/ferrybox-dev" (internal/ns).
 	SSHDir        string    `json:"ssh_dir,omitempty"`

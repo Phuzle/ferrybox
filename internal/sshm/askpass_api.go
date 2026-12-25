@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/api"
+	"github.com/Phuzle/ferrybox/internal/cli"
 )
 
 // PromptsResponse is the answer to GET /v1/prompts.
@@ -43,9 +44,9 @@ const DashboardWindow = 2 * time.Minute
 // Errors of the dashboard's prompt rules (HTTP only).
 var (
 	errNotSameOrigin    = errors.New("prompts are answered only from the dashboard's own page")
-	errDashboardKind    = errors.New("the dashboard answers password prompts only: answer this one with `ferrybox prompts answer`")
-	errDashboardExpired = errors.New("this prompt was asked more than 2 minutes ago, so the dashboard no longer answers it: use `ferrybox prompts answer`")
-	errDashboardSave    = errors.New("the dashboard never saves a password: use `ferrybox prompts answer -save` to save one")
+	errDashboardKind    = cli.Error("the dashboard answers password prompts only: answer this one with `%[1]s prompts answer`")
+	errDashboardExpired = cli.Error("this prompt was asked more than 2 minutes ago, so the dashboard no longer answers it: use `%[1]s prompts answer`")
+	errDashboardSave    = cli.Error("the dashboard never saves a password: use `%[1]s prompts answer -save` to save one")
 )
 
 // Routes implements daemon.Router.

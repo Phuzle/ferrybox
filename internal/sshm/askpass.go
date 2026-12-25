@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/Phuzle/ferrybox/internal/cli"
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	"github.com/Phuzle/ferrybox/internal/keys"
 	"github.com/Phuzle/ferrybox/internal/keys/store"
@@ -669,7 +670,7 @@ func (a *Askpass) Ask(sshPID int, direct bool, r AskRequest) (AskResponse, error
 	}
 	a.prompts[p.ID] = p
 	a.log.Info("askpass: holding a prompt", "id", p.ID, "host", host, "job", job, "kind", kind)
-	go a.notify(host, "prompt:"+p.ID, fmt.Sprintf("%s is waiting for you: %s Answer with: ferrybox prompts answer %s", orHost(host), describe(kind), p.ID), p.done)
+	go a.notify(host, "prompt:"+p.ID, fmt.Sprintf("%s is waiting for you: %s Answer with: %s", orHost(host), describe(kind), cli.Command("prompts", "answer", p.ID)), p.done)
 	return AskResponse{ID: p.ID, Token: token, Kind: kind, State: StatePending}, nil
 }
 
