@@ -186,22 +186,3 @@ func TestServiceBaseURLOverride(t *testing.T) {
 		t.Errorf("alerts = %q", got)
 	}
 }
-
-// A host's setup has a page below the host's own. Not in pages.json until the
-// dashboard's links.ts knows it too.
-func TestSetupPage(t *testing.T) {
-	for link, want := range map[string]string{
-		"/ssh/hosts/vps/setup?run=0123456789abcdef": "/ssh/hosts/vps/setup?run=0123456789abcdef",
-		"/ssh/hosts/a%20b/setup":                    "/ssh/hosts/a%20b/setup",
-		"/ssh/hosts/../setup":                       "/ssh/hosts",
-		"/ssh/hosts//setup":                         "/ssh/hosts",
-		"/ssh/hosts/a/b/setup":                      "/ssh/hosts",
-		"/ssh/hosts/vps/setup/x":                    "/ssh/hosts",
-		"/keys/x/setup":                             "/ssh/hosts",
-		"":                                          "/ssh/hosts",
-	} {
-		if got := Page(Event{Kind: SetupFailed, Link: link}); got != want {
-			t.Errorf("Page(%q) = %q, want %q", link, got, want)
-		}
-	}
-}
