@@ -17,6 +17,11 @@ import (
 	"github.com/Phuzle/ferrybox/internal/web"
 )
 
+// KeyHeader carries the key that unlock gave the page. The session cookie is
+// not enough: other programs on this computer can get at a browser's cookies
+// for localhost, as they are the same for every port.
+const KeyHeader = "Ferrybox-Terminal-Key"
+
 const (
 	maxInput = 64 << 10 // one request's keys, or a piece of a long paste
 	maxChunk = 48 << 10 // one event's output
@@ -53,6 +58,8 @@ type List struct {
 // Unlocked is the body of the answer to POST /v1/terminals/unlock.
 type Unlocked struct {
 	UnlockedUntil time.Time `json:"unlocked_until"`
+	// Key is for this page alone: it sends it as KeyHeader.
+	Key string `json:"key"`
 }
 
 // Routes implements daemon.Router. The unix socket gets the same routes and
@@ -107,9 +114,9 @@ func (s *Service) asks(r *http.Request) (ref web.SessionRef, why string) {
 }
 
 // fromHere says whether r comes from a browser on this computer: the page's
-// address is a local one, and so is every address the request passed. What a
-// tunnel from another computer sends looks the same; the password is what
-// stands in its way.
+// address is a local one, and so is every address the request passed. A
+// tunnel from another computer that does not say what it is looks the same;
+// the password is what stands in its way.
 func fromHere(r *http.Request) bool {
 	host := r.Host
 	if h, _, err := net.SplitHostPort(host); err == nil {
@@ -122,8 +129,13 @@ func fromHere(r *http.Request) bool {
 	if h, _, err := net.SplitHostPort(r.RemoteAddr); err != nil || !loopback(h) {
 		return false
 	}
-	// A local proxy says who asked it.
-	for _, v := range r.Header.Values("X-Forwarded-For") {
+	// A proxy or tunnel on this computer says who asked it, whatever name it
+	// asks for.
+	h := api.ForwardedHeaders(r)
+	if h.Get("Forwarded") != "" {
+		return false // rare, and not worth reading
+	}
+	for _, v := range append(h.Values("X-Forwarded-For"), h.Values("X-Real-Ip")...) {
 		for _, ip := range strings.Split(v, ",") {
 			if !loopback(strings.TrimSpace(ip)) {
 				return false
@@ -137,6 +149,8 @@ func loopback(ip string) bool {
 	p := net.ParseIP(ip)
 	return p != nil && p.IsLoopback()
 }
+
+func keyOf(r *http.Request) string { return r.Header.Get(KeyHeader) }
 
 type badRequest struct{ error }
 
@@ -184,7 +198,7 @@ func (s *Service) serveList(w http.ResponseWriter, r *http.Request) {
 		api.WriteJSON(w, http.StatusOK, List{Reason: why, Terminals: []Terminal{}})
 		return
 	}
-	terms, until := s.list(ref)
+	terms, until := s.list(ref, keyOf(r))
 	api.WriteJSON(w, http.StatusOK, List{Available: true, UnlockedUntil: until, Terminals: terms})
 }
 
@@ -198,12 +212,12 @@ func (s *Service) serveUnlock(w http.ResponseWriter, r *http.Request, ref web.Se
 	if !web.PasswordAgain(w, r, req.Password) {
 		return nil
 	}
-	until, err := s.unlock(ref)
+	key, until, err := s.unlock(ref)
 	if err != nil {
 		return err
 	}
 	s.log.Info("terminals unlocked in the dashboard", "client", r.RemoteAddr)
-	api.WriteJSON(w, http.StatusOK, Unlocked{until})
+	api.WriteJSON(w, http.StatusOK, Unlocked{until, key})
 	return nil
 }
 
@@ -238,7 +252,7 @@ func (s *Service) serveOpen(w http.ResponseWriter, r *http.Request, ref web.Sess
 	if !known {
 		return errNoHost
 	}
-	t, err := s.open(ref, req.Host, size)
+	t, err := s.open(ref, keyOf(r), req.Host, size)
 	if err != nil {
 		return err
 	}
@@ -255,7 +269,7 @@ func (s *Service) serveResize(w http.ResponseWriter, r *http.Request, ref web.Se
 	if err != nil {
 		return err
 	}
-	t, err := s.use(ref, r.PathValue("id"), false)
+	t, _, err := s.use(ref, keyOf(r), r.PathValue("id"), false)
 	if err != nil {
 		return err
 	}
@@ -270,11 +284,11 @@ func (s *Service) serveResize(w http.ResponseWriter, r *http.Request, ref web.Se
 // asks for the cursor's place, the colours or the terminal's kind, and word
 // that the window got or lost the focus. A program that keeps asking must not
 // keep the terminals unlocked.
-var reply = regexp.MustCompile(`^(?:\x1b\[[?>=]?[\d;]*\$?[Rcnty]|\x1b\[[IO]|\x1b[P\]_][^\x07\x1b]*(?:\x07|\x1b\\))+$`)
+var reply = regexp.MustCompile(`^(?:\x1b\[[?>=]?[\d;]*\$?[Rcnty]|\x1b\[\?\d+u|\x1b\[[IO]|\x1b[P\]_][^\x07\x1b]*(?:\x07|\x1b\\))+$`)
 
 func (s *Service) serveInput(w http.ResponseWriter, r *http.Request, ref web.SessionRef) error {
-	id := r.PathValue("id")
-	if _, err := s.use(ref, id, false); err != nil {
+	id, key := r.PathValue("id"), keyOf(r)
+	if _, _, err := s.use(ref, key, id, false); err != nil {
 		return err
 	}
 	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxInput))
@@ -282,7 +296,7 @@ func (s *Service) serveInput(w http.ResponseWriter, r *http.Request, ref web.Ses
 		return badRequest{fmt.Errorf("at most %d bytes at a time", maxInput)}
 	}
 	// Once more: the body can have taken its time.
-	t, err := s.use(ref, id, len(b) > 0 && !reply.Match(b))
+	t, u, err := s.use(ref, key, id, len(b) > 0 && !reply.Match(b))
 	if err != nil {
 		return err
 	}
@@ -293,7 +307,9 @@ func (s *Service) serveInput(w http.ResponseWriter, r *http.Request, ref web.Ses
 		wait := time.NewTimer(busyAfter)
 		defer wait.Stop()
 		select {
-		case t.input <- b:
+		case t.input <- piece{b, func() bool { return s.isOpen(u) }}:
+		case <-u.over:
+			return errLocked
 		case <-t.over:
 			return errEnded
 		case <-t.gone:
@@ -313,7 +329,7 @@ func (s *Service) serveInput(w http.ResponseWriter, r *http.Request, ref web.Ses
 // serveStream sends a terminal's output as server-sent events until it ends,
 // it is locked or closed, the session is over, or the page goes.
 func (s *Service) serveStream(w http.ResponseWriter, r *http.Request, ref web.SessionRef) error {
-	id := r.PathValue("id")
+	id, key := r.PathValue("id"), keyOf(r)
 	var from int64
 	v := r.Header.Get("Last-Event-ID") // the browser's own reconnect
 	if v == "" {
@@ -325,7 +341,7 @@ func (s *Service) serveStream(w http.ResponseWriter, r *http.Request, ref web.Se
 			return badRequest{errors.New("from is a number of bytes")}
 		}
 	}
-	t, err := s.use(ref, id, false)
+	t, _, err := s.use(ref, key, id, false)
 	if err != nil {
 		return err
 	}
@@ -350,7 +366,7 @@ func (s *Service) serveStream(w http.ResponseWriter, r *http.Request, ref web.Se
 	said := false // the start event
 	for {
 		// Before every piece of output: is it still unlocked, and still there?
-		if _, err := s.use(ref, id, false); errors.Is(err, errLocked) {
+		if _, _, err := s.use(ref, key, id, false); errors.Is(err, errLocked) {
 			send("event: locked\ndata: {}\n\n")
 			return nil
 		} else if err != nil {
@@ -374,6 +390,11 @@ func (s *Service) serveStream(w http.ResponseWriter, r *http.Request, ref web.Se
 			return nil
 		}
 		if len(out) > 0 {
+			select {
+			case <-s.closing: // also when there is always more to send
+				return nil
+			default:
+			}
 			continue
 		}
 		select {

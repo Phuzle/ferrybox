@@ -6,8 +6,9 @@
 //   - a terminal only ever runs `ferrybox ssh -- <host>`, for a host that the
 //     ssh config names;
 //   - the dashboard password, typed again, unlocks terminals for that one
-//     browser session, until UnlockIdle after the last key and at most
-//     UnlockMax. While they are locked, nothing goes in or out;
+//     page, which gets a key that is not the session's cookie, until
+//     UnlockIdle after the last key pressed and for UnlockMax at most. While
+//     they are locked, nothing goes in or out;
 //   - they work only on the computer that ferrybox runs on (fromHere);
 //   - a terminal belongs to the session that opened it and ends with it.
 //
@@ -18,6 +19,7 @@ package webterm
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -43,6 +45,8 @@ const (
 	// MaxRunning bounds the terminals of all sessions together.
 	MaxRunning = 8
 
+	// maxUnlocks bounds the pages of one session that are unlocked at once.
+	maxUnlocks = 16
 	// maxKept bounds one session's terminals, with those that ended.
 	maxKept = 16
 )
@@ -88,12 +92,33 @@ type Service struct {
 
 // session is what one browser session has here.
 type session struct {
-	ref web.SessionRef
-	// unlocked is when the password was typed, used the last key after it.
-	// Both are zero while locked.
-	unlocked, used time.Time
-	seen           time.Time // the last request
-	terms          []*terminal
+	ref     web.SessionRef
+	unlocks map[[sha256.Size]byte]*unlock // by the hash of the page's key
+	seen    time.Time                     // the last request
+	terms   []*terminal
+}
+
+// unlock is one page's: from the password until it locks.
+type unlock struct {
+	at, used time.Time     // when the password was typed, and the last key
+	over     chan struct{} // closed when it locks
+}
+
+// until is when u locks. Callers hold Service.mu.
+func (u *unlock) until() time.Time {
+	idle, most := u.used.Add(UnlockIdle), u.at.Add(UnlockMax)
+	if most.Before(idle) {
+		return most
+	}
+	return idle
+}
+
+// expired says whether u's time is over: by the wall clock too, as the
+// monotonic one stands still while a Mac sleeps, and a lid closed for the
+// night must lock the terminals. Callers hold Service.mu.
+func (u *unlock) expired(now time.Time) bool {
+	until := u.until()
+	return !now.Before(until) || !now.Round(0).Before(until.Round(0))
 }
 
 // Name implements daemon.Service.
@@ -188,7 +213,7 @@ func (s *Service) check(ctx context.Context) {
 			s.relock(b)
 			// seen has Go's monotonic clock, which on macOS stands still
 			// while the computer sleeps: an hour asleep abandons nothing.
-			if !live || s.Now().Sub(b.seen) > AbandonAfter || (len(b.terms) == 0 && b.unlocked.IsZero()) {
+			if !live || s.Now().Sub(b.seen) > AbandonAfter || (len(b.terms) == 0 && len(b.unlocks) == 0) {
 				s.drop(ref.ID)
 			}
 		}
@@ -200,6 +225,7 @@ func (s *Service) check(ctx context.Context) {
 func (s *Service) drop(id string) {
 	b := s.sessions[id]
 	delete(s.sessions, id)
+	b.lock()
 	for _, t := range b.terms {
 		t.forget()
 	}
@@ -209,7 +235,7 @@ func (s *Service) drop(id string) {
 func (s *Service) of(ref web.SessionRef) *session {
 	b := s.sessions[ref.ID]
 	if b == nil {
-		b = &session{ref: ref}
+		b = &session{ref: ref, unlocks: map[[sha256.Size]byte]*unlock{}}
 		s.sessions[ref.ID] = b
 	}
 	b.seen = s.Now()
@@ -217,50 +243,68 @@ func (s *Service) of(ref web.SessionRef) *session {
 	return b
 }
 
-// until is when b locks, zero while it is locked. Callers hold mu.
-func (b *session) until() time.Time {
-	if b.unlocked.IsZero() {
-		return time.Time{}
-	}
-	idle, most := b.used.Add(UnlockIdle), b.unlocked.Add(UnlockMax)
-	if most.Before(idle) {
-		return most
-	}
-	return idle
-}
-
-// relock locks b when its time is over. Callers hold mu.
+// relock locks the pages whose time is over. Callers hold mu.
 func (s *Service) relock(b *session) {
-	until := b.until()
-	if until.IsZero() {
-		return
-	}
-	// By the wall clock too: the monotonic one stands still while a Mac
-	// sleeps, and a lid closed for the night must lock the terminals.
 	now := s.Now()
-	if !now.Before(until) || !now.Round(0).Before(until.Round(0)) {
-		b.lock()
+	for k, u := range b.unlocks {
+		if u.expired(now) {
+			b.relock(k)
+		}
 	}
 }
 
-func (b *session) lock() {
-	b.unlocked, b.used = time.Time{}, time.Time{}
+func (b *session) relock(k [sha256.Size]byte) {
+	close(b.unlocks[k].over)
+	delete(b.unlocks, k)
 	for _, t := range b.terms {
 		t.wake()
 	}
 }
 
-// unlock is after ref's browser gave the password.
-func (s *Service) unlock(ref web.SessionRef) (time.Time, error) {
+func (b *session) lock() {
+	for k := range b.unlocks {
+		b.relock(k)
+	}
+}
+
+// isOpen says whether u is still unlocked.
+func (s *Service) isOpen(u *unlock) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	select {
+	case <-u.over:
+		return false
+	default:
+		return !u.expired(s.Now())
+	}
+}
+
+// unlock is after ref's browser gave the password: it makes the page's key.
+func (s *Service) unlock(ref web.SessionRef) (key string, until time.Time, err error) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", time.Time{}, err
+	}
+	key = hex.EncodeToString(raw)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.stopped {
-		return time.Time{}, errStopping
+		return "", time.Time{}, errStopping
 	}
 	b := s.of(ref)
-	b.unlocked = s.Now()
-	b.used = b.unlocked
-	return b.until(), nil
+	if len(b.unlocks) >= maxUnlocks {
+		var oldest [sha256.Size]byte
+		var at time.Time
+		for k, u := range b.unlocks {
+			if at.IsZero() || u.used.Before(at) {
+				oldest, at = k, u.used
+			}
+		}
+		b.relock(oldest)
+	}
+	u := &unlock{at: s.Now(), used: s.Now(), over: make(chan struct{})}
+	b.unlocks[sha256.Sum256([]byte(key))] = u
+	return key, u.until(), nil
 }
 
 func (s *Service) lock(ref web.SessionRef) {
@@ -271,8 +315,9 @@ func (s *Service) lock(ref web.SessionRef) {
 	}
 }
 
-// list is ref's terminals, oldest first, and when they lock.
-func (s *Service) list(ref web.SessionRef) ([]Terminal, *time.Time) {
+// list is ref's terminals, oldest first, and when they lock for the page that
+// has key.
+func (s *Service) list(ref web.SessionRef, key string) ([]Terminal, *time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := []Terminal{}
@@ -283,42 +328,45 @@ func (s *Service) list(ref web.SessionRef) ([]Terminal, *time.Time) {
 	for _, t := range b.terms {
 		out = append(out, t.info())
 	}
-	if until := b.until(); !until.IsZero() {
+	if u := b.unlocks[sha256.Sum256([]byte(key))]; u != nil {
+		until := u.until()
 		return out, &until
 	}
 	return out, nil
 }
 
 // use finds ref's terminal id for a request that shows or types something:
-// only while unlocked. key says that a key was pressed.
-func (s *Service) use(ref web.SessionRef, id string, key bool) (*terminal, error) {
+// only while key is unlocked. pressed says that a key was pressed.
+func (s *Service) use(ref web.SessionRef, key, id string, pressed bool) (*terminal, *unlock, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.stopped {
-		return nil, errStopping
+		return nil, nil, errStopping
 	}
 	b := s.of(ref)
 	i := slices.IndexFunc(b.terms, func(t *terminal) bool { return t.id == id })
 	if i < 0 {
-		return nil, errNotFound
+		return nil, nil, errNotFound
 	}
-	if b.unlocked.IsZero() {
-		return nil, errLocked
+	u := b.unlocks[sha256.Sum256([]byte(key))]
+	if u == nil {
+		return nil, nil, errLocked
 	}
-	if key {
-		b.used = s.Now()
+	if pressed {
+		u.used = s.Now()
 	}
-	return b.terms[i], nil
+	return b.terms[i], u, nil
 }
 
 // open starts a terminal for ref.
-func (s *Service) open(ref web.SessionRef, host string, size winsize) (Terminal, error) {
+func (s *Service) open(ref web.SessionRef, key, host string, size winsize) (Terminal, error) {
 	s.mu.Lock()
 	if s.stopped {
 		s.mu.Unlock()
 		return Terminal{}, errStopping
 	}
-	if s.of(ref).unlocked.IsZero() {
+	u := s.of(ref).unlocks[sha256.Sum256([]byte(key))]
+	if u == nil {
 		s.mu.Unlock()
 		return Terminal{}, errLocked
 	}
@@ -347,9 +395,7 @@ func (s *Service) open(ref web.SessionRef, host string, size winsize) (Terminal,
 		t.forget()
 		return Terminal{}, errLocked
 	}
-	if !b.unlocked.IsZero() {
-		b.used = s.Now()
-	}
+	u.used = s.Now()
 	b.terms = append(b.terms, t)
 	if len(b.terms) > maxKept {
 		// One is there: MaxRunning is less.

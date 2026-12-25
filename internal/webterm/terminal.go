@@ -2,7 +2,6 @@ package webterm
 
 import (
 	"bytes"
-	"errors"
 	"os"
 	"os/exec"
 	"sync"
@@ -38,13 +37,19 @@ type Terminal struct {
 	ExitCode  *int      `json:"exit_code,omitempty"`
 }
 
+// piece is input on its way. may says whether it may still be typed.
+type piece struct {
+	b   []byte
+	may func() bool
+}
+
 // terminal is one ssh in a pseudo-terminal.
 type terminal struct {
 	id, host string
 	started  time.Time
 	pty      *os.File
 	cmd      *exec.Cmd
-	input    chan []byte   // to write, one waiting at most
+	input    chan piece    // to write, one waiting at most
 	gone     chan struct{} // closed when it was closed here
 	over     chan struct{} // closed when ssh has ended and all output is in
 
@@ -65,7 +70,7 @@ func startTerminal(id, host string, c Command, size winsize, now func() time.Tim
 		return nil, err
 	}
 	t := &terminal{id: id, host: host, started: now(), pty: f, cmd: cmd,
-		input: make(chan []byte, 1), gone: make(chan struct{}), over: make(chan struct{}), changed: make(chan struct{})}
+		input: make(chan piece, 1), gone: make(chan struct{}), over: make(chan struct{}), changed: make(chan struct{})}
 	read := make(chan struct{})
 	go func() { defer close(read); t.readAll() }()
 	go t.writeAll()
@@ -155,8 +160,11 @@ func (t *terminal) wake() {
 func (t *terminal) writeAll() {
 	for {
 		select {
-		case b := <-t.input:
-			if _, err := t.pty.Write(b); err != nil {
+		case p := <-t.input:
+			if !p.may() {
+				continue // locked since
+			}
+			if _, err := t.pty.Write(p.b); err != nil {
 				return
 			}
 		case <-t.over:
@@ -169,10 +177,7 @@ func (t *terminal) resize(size winsize) error {
 	if t.hasEnded() {
 		return nil
 	}
-	if err := setSize(t.pty, size); err != nil && !errors.Is(err, os.ErrClosed) {
-		return err
-	}
-	return nil
+	return setSize(t.pty, size)
 }
 
 func (t *terminal) hasEnded() bool {

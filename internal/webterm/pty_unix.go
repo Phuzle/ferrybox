@@ -8,6 +8,7 @@ import (
 	"syscall"
 
 	"github.com/creack/pty"
+	"golang.org/x/sys/unix"
 )
 
 // supported says whether this computer has pseudo-terminals.
@@ -41,7 +42,19 @@ func startPTY(cmd *exec.Cmd, size winsize) (*os.File, error) {
 }
 
 func setSize(f *os.File, size winsize) error {
-	return pty.Setsize(f, &pty.Winsize{Cols: size.cols, Rows: size.rows})
+	c, err := f.SyscallConn()
+	if err != nil {
+		return nil // closed
+	}
+	// Not pty.Setsize: it takes the file's number and uses it later, when the
+	// terminal can be closed and the number another file's.
+	var failed error
+	if err := c.Control(func(fd uintptr) {
+		failed = unix.IoctlSetWinsize(int(fd), unix.TIOCSWINSZ, &unix.Winsize{Col: size.cols, Row: size.rows})
+	}); err != nil {
+		return nil // closed
+	}
+	return failed
 }
 
 func hangUp(p *os.Process) { p.Signal(syscall.SIGHUP) }

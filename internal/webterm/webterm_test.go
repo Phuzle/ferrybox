@@ -144,6 +144,7 @@ type browser struct {
 	c    *http.Client
 	host string // the page's address, if not the server's own
 	xff  string
+	key  string // the page's, once unlocked
 }
 
 func (g *rig) browser() *browser {
@@ -159,6 +160,9 @@ func (b *browser) request(method, path, body string) *http.Response {
 	req, _ := http.NewRequest(method, b.g.srv.URL+path, strings.NewReader(body))
 	if b.host != "" {
 		req.Host = b.host
+	}
+	if b.key != "" {
+		req.Header.Set(KeyHeader, b.key)
 	}
 	if b.xff != "" {
 		req.Header.Set("X-Forwarded-For", b.xff)
@@ -184,7 +188,11 @@ func (b *browser) do(method, path, body string, want int) string {
 
 func (b *browser) unlock() {
 	b.g.t.Helper()
-	b.do("POST", "/v1/terminals/unlock", `{"password":"`+password+`"}`, 200)
+	var u Unlocked
+	if err := json.Unmarshal([]byte(b.do("POST", "/v1/terminals/unlock", `{"password":"`+password+`"}`, 200)), &u); err != nil || len(u.Key) != 64 {
+		b.g.t.Fatal(u, err)
+	}
+	b.key = u.Key
 }
 
 func (b *browser) open(host string) string {
@@ -447,8 +455,8 @@ func TestReply(t *testing.T) {
 	for in, want := range map[string]bool{
 		"\x1b[12;40R": true, "\x1b[?1;2c": true, "\x1b[>0;276;0c": true, "\x1b[0n": true, "\x1b[I": true, "\x1b[O": true,
 		"\x1b[?2026;2$y": true, "\x1b]10;rgb:ffff/ffff/ffff\x07": true, "\x1bP1$r0m\x1b\\": true, "\x1b[8;24;80t": true,
-		"\x1b[1;1R\x1b[1;1R": true,
-		"a":                  false, "\r": false, "\x1b": false, "\x1b[A": false, "\x1bOP": false, "\x03": false, "\x1b[3~": false,
+		"\x1b[1;1R\x1b[1;1R": true, "\x1b[?0u": true, "\x1b[97;5u": false,
+		"a": false, "\r": false, "\x1b": false, "\x1b[A": false, "\x1bOP": false, "\x03": false, "\x1b[3~": false,
 		"\x1b[<0;10;5M": false, "\x1b[200~x\x1b[201~": false, "\x1b[1;1Rx": false, "x\x1b[1;1R": false, "": false,
 	} {
 		if got := reply.MatchString(in); got != want {
@@ -483,6 +491,56 @@ func TestOwnSessionOnly(t *testing.T) {
 	}
 }
 
+// A copy of the session's cookie is not enough, not even while the owner's
+// terminals are unlocked.
+func TestCopiedCookie(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, echo)
+	owner := g.browser()
+	thief := &browser{g: g, c: &http.Client{Jar: owner.c.Jar}}
+	owner.unlock()
+	id := owner.open("web")
+	for _, key := range []string{"", "x", strings.Repeat("0", 64), strings.ToUpper(owner.key)} {
+		thief.key = key
+		if l := thief.list(); l.UnlockedUntil != nil {
+			t.Errorf("key %q: unlocked until %v", key, l.UnlockedUntil)
+		}
+		thief.do("POST", "/v1/terminals", `{"host":"web","cols":80,"rows":24}`, 423)
+		thief.do("GET", "/v1/terminals/"+id+"/stream", "", 423)
+		thief.do("POST", "/v1/terminals/"+id+"/input", "id\n", 423)
+		thief.do("POST", "/v1/terminals/"+id+"/resize", `{"cols":9,"rows":9}`, 423)
+	}
+	// Nor do the attempts keep the owner's unlocked.
+	g.pass(UnlockIdle - time.Second)
+	thief.do("POST", "/v1/terminals/"+id+"/input", "id\n", 423)
+	g.pass(2 * time.Second)
+	owner.do("POST", "/v1/terminals/"+id+"/input", "x\n", 423)
+
+	// A second page of the same browser has a key of its own, sees the same
+	// terminal, and either page locks both.
+	owner.unlock()
+	second := &browser{g: g, c: owner.c}
+	second.unlock()
+	if second.key == owner.key {
+		t.Fatal("one key for two pages")
+	}
+	owner.do("POST", "/v1/terminals/"+id+"/input", "one\n", 204)
+	second.stream(id, 0).until("got one.")
+	second.do("POST", "/v1/terminals/lock", "", 204)
+	owner.do("POST", "/v1/terminals/"+id+"/input", "x\n", 423)
+	// Many pages: the one that was used least recently locks.
+	owner.unlock()
+	for range maxUnlocks {
+		g.pass(time.Second)
+		second.unlock()
+	}
+	owner.do("POST", "/v1/terminals/"+id+"/input", "x\n", 423)
+	second.do("POST", "/v1/terminals/"+id+"/input", "x\n", 204)
+	if strings.Contains(g.log.String(), second.key) {
+		t.Error("a key is in the log")
+	}
+}
+
 func TestOnlyFromHere(t *testing.T) {
 	t.Parallel()
 	g := newRig(t, echo)
@@ -494,7 +552,7 @@ func TestOnlyFromHere(t *testing.T) {
 		// Signing in at another address gives that address its own cookie, so
 		// send this one's along.
 		u, _ := http.NewRequest("GET", g.srv.URL, nil)
-		c := &browser{g: g, host: host, xff: xff, c: &http.Client{Transport: withCookies{b.c.Jar.Cookies(u.URL)}}}
+		c := &browser{g: g, host: host, xff: xff, key: b.key, c: &http.Client{Transport: withCookies{b.c.Jar.Cookies(u.URL)}}}
 		if l := c.list(); l.Available != here || (l.Reason == "") != here || (!here && len(l.Terminals) != 0) {
 			t.Errorf("%s %s: %+v", host, xff, l)
 		}
@@ -521,6 +579,24 @@ func TestOnlyFromHere(t *testing.T) {
 	try("ferrybox.localhost", "192.168.1.20, 127.0.0.1", false)
 	try("ferrybox.localhost", "junk", false)
 	try(remote, "", false)
+	// A tunnel that asks for localhost still says who it asks for.
+	try("localhost:7319", "203.0.113.9", false)
+	try("127.0.0.1:7319", "203.0.113.9, 127.0.0.1", false)
+	try("localhost:7319", "127.0.0.1", true)
+	for _, h := range []string{"X-Real-Ip", "Forwarded"} {
+		req, _ := http.NewRequest("GET", g.srv.URL+"/v1/terminals", nil)
+		req.Host = "localhost"
+		req.Header.Set(h, "for=203.0.113.9")
+		resp, err := withCookies{b.c.Jar.Cookies(req.URL)}.RoundTrip(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if !strings.Contains(string(out), `"available": false`) {
+			t.Errorf("%s: %s", h, out)
+		}
+	}
 
 	r := httptest.NewRequest("GET", "http://localhost/", nil)
 	r.RemoteAddr = "192.168.1.20:4000"
@@ -734,6 +810,110 @@ func TestBusyInput(t *testing.T) {
 	// It can still be closed.
 	b.do("DELETE", "/v1/terminals/"+id, "", 204)
 	eventually(t, "it is over", func() bool { return len(g.Busy()) == 0 })
+}
+
+// What waits for a program that does not read is not typed after a lock.
+func TestLockDropsWaitingInput(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, `stty raw -echo; echo ready.; sleep 2; echo reads.; exec cat`)
+	b := g.browser()
+	b.unlock()
+	id := b.open("web")
+	s := b.stream(id, 0)
+	s.until("ready.")
+	waiting := make(chan int)
+	taken := 0 // read after waiting has answered
+	go func() {
+		// The first ones fill the terminal, the last one waits its turn.
+		for {
+			resp := b.request("POST", "/v1/terminals/"+id+"/input", strings.Repeat("x", 4096)+"LATE")
+			resp.Body.Close()
+			if resp.StatusCode != 204 {
+				waiting <- resp.StatusCode
+				return
+			}
+			taken++
+		}
+	}()
+	time.Sleep(200 * time.Millisecond)
+	b.do("POST", "/v1/terminals/lock", "", 204)
+	if code := <-waiting; code != 423 {
+		t.Errorf("the waiting one: %d", code)
+	}
+	owner := &browser{g: g, c: b.c}
+	owner.unlock()
+	s = owner.stream(id, 0)
+	s.until("reads.")
+	owner.do("POST", "/v1/terminals/"+id+"/input", "after.", 204)
+	s.until("after.")
+	// What the system had before the lock is typed; what waited here is not.
+	if n := strings.Count(s.out.String(), "LATE"); n >= taken {
+		t.Errorf("all %d of %d pieces were typed, also the one that waited", n, taken)
+	}
+}
+
+// slowPage takes its time for every write.
+type slowPage struct{ *httptest.ResponseRecorder }
+
+func (p slowPage) Write(b []byte) (int, error) {
+	time.Sleep(100 * time.Millisecond)
+	return len(b), nil
+}
+
+// A page that reads slowly while the server never stops does not hold up the
+// daemon's end.
+func TestStopWithEndlessOutput(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, `exec yes xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx`)
+	b := g.browser()
+	b.unlock()
+	req := httptest.NewRequest("GET", g.srv.URL+"/v1/terminals/"+b.open("web")+"/stream", nil)
+	req.RemoteAddr = "127.0.0.1:4000"
+	req.Header.Set(KeyHeader, b.key)
+	for _, c := range b.c.Jar.Cookies(req.URL) {
+		req.AddCookie(c)
+	}
+	over := make(chan struct{})
+	w := slowPage{httptest.NewRecorder()}
+	go func() { defer close(over); g.srv.Config.Handler.ServeHTTP(w, req) }()
+	time.Sleep(time.Second)
+	select {
+	case <-over:
+		t.Fatalf("no stream: %d", w.Code)
+	default:
+	}
+	close(g.closing)
+	select {
+	case <-over:
+	case <-time.After(3 * time.Second):
+		t.Error("the stream goes on")
+	}
+}
+
+func TestResizeWhileClosing(t *testing.T) {
+	t.Parallel()
+	for range 40 {
+		c := Command{Argv: []string{"/bin/sh", "-c", "sleep 5"}, Env: os.Environ()}
+		term, err := startTerminal("x", "web", c, winsize{80, 24}, time.Now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error)
+		go func() {
+			var err error
+			for i := range 200 {
+				if e := term.resize(winsize{uint16(20 + i), 24}); e != nil {
+					err = e
+				}
+			}
+			done <- err
+		}()
+		term.forget()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+		<-term.over
+	}
 }
 
 func TestLength(t *testing.T) {
