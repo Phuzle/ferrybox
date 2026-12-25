@@ -231,6 +231,59 @@ func TestHostsAPIIncludeInsideBlock(t *testing.T) {
 	}
 }
 
+func TestHostsAPIRemoveInclude(t *testing.T) {
+	he := newHostsEnv(t)
+	orig := "Host mine\n  HostName mine.example\n"
+	write(t, he.p.UserConfig(), orig)
+	remove := func() (ask IncludeConfirm) {
+		t.Helper()
+		json.Unmarshal(he.want(http.StatusConflict, "DELETE", "/v1/ssh/include", nil), &ask)
+		return ask
+	}
+	// Not linked: nothing to do.
+	var inc IncludeResponse
+	json.Unmarshal(he.want(http.StatusOK, "DELETE", "/v1/ssh/include", nil), &inc)
+	if inc.Changed || inc.Link.Linked {
+		t.Errorf("DELETE without a line: %+v", inc)
+	}
+
+	var add IncludeConfirm
+	json.Unmarshal(he.want(http.StatusConflict, "POST", "/v1/ssh/include", nil), &add)
+	he.want(http.StatusOK, "POST", "/v1/ssh/include?confirm="+add.Confirm, nil)
+	linked, _ := os.ReadFile(he.p.UserConfig())
+	ask := remove()
+	if ask.Confirm == "" || ask.Line != IncludeLine || ask.File != he.p.UserConfig() {
+		t.Fatalf("ask %+v", ask)
+	}
+	if got, _ := os.ReadFile(he.p.UserConfig()); string(got) != string(linked) {
+		t.Fatal("the question changed ~/.ssh/config")
+	}
+	he.now = he.now.Add(ConfirmFor)
+	he.want(http.StatusConflict, "DELETE", "/v1/ssh/include?confirm="+ask.Confirm, nil) // expired
+
+	// The user edited the file meanwhile: only the line goes.
+	edited := string(linked) + "Host later\n  HostName later.example\n"
+	write(t, he.p.UserConfig(), edited)
+	json.Unmarshal(he.want(http.StatusOK, "DELETE", "/v1/ssh/include?confirm="+remove().Confirm, nil), &inc)
+	if !inc.Changed || inc.Link.Linked || inc.Backup == "" {
+		t.Errorf("DELETE %+v", inc)
+	}
+	if got, _ := os.ReadFile(he.p.UserConfig()); string(got) != orig+"Host later\n  HostName later.example\n" {
+		t.Errorf("after: %q", got)
+	}
+	if got, _ := os.ReadFile(inc.Backup); string(got) != edited {
+		t.Errorf("backup: %q", got)
+	}
+
+	// A line the user wrote, inside a block, is theirs to remove.
+	mine := "Host a\n  Include " + he.p.FerryboxConfig() + "\n"
+	write(t, he.p.UserConfig(), mine)
+	write(t, he.p.FerryboxConfig(), "")
+	if b := he.want(http.StatusConflict, "DELETE", "/v1/ssh/include", nil); strings.Contains(string(b), "confirm\":") {
+		t.Errorf("a token for a line that is not ferrybox's: %s", b)
+	}
+}
+
 func TestHostsAPIEditRemove(t *testing.T) {
 	he := newHostsEnv(t)
 	write(t, he.p.UserConfig(), "Host mine\n  HostName mine.example\n")

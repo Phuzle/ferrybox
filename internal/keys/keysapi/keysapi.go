@@ -26,6 +26,7 @@ import (
 
 	"github.com/Phuzle/ferrybox/internal/api"
 	"github.com/Phuzle/ferrybox/internal/cli"
+	"github.com/Phuzle/ferrybox/internal/confirm"
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	"github.com/Phuzle/ferrybox/internal/history"
 	"github.com/Phuzle/ferrybox/internal/keys"
@@ -89,6 +90,9 @@ type Service struct {
 	mu       sync.Mutex
 	jobs     map[string]*job
 	confirms map[string]confirmation // by token
+	// hostConfirms are the tokens of uninstall and forget from the
+	// dashboard, apart from the removals' so one cannot push out the other.
+	hostConfirms confirm.Tokens
 }
 
 var (
@@ -146,7 +150,10 @@ func (s *Service) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 //	GET    /v1/keys/{ref}              one key
 //	GET    /v1/keys/{ref}/pub          {"public_key": "<authorized_keys line>"}
 //	POST   /v1/keys/{ref}/install      {"host"} -> 202 a Job
-//	POST   /v1/keys/{ref}/uninstall    {"host", "force"} -> 202 a Job
+//	POST   /v1/keys/{ref}/uninstall    {"host", "force"} -> 202 a Job; from the dashboard 409 with a confirm
+//	                                   token first, as it can cut a login: again with ?confirm=<token>
+//	POST   /v1/keys/{ref}/forget       {"host"} -> the key, without that host on its list; 409 with a token first.
+//	                                   Nothing is changed on the host: for one that is gone
 //	DELETE /v1/keys/{ref}              409 with a confirm token; again with ?confirm=<token> -> 204
 //	POST   /v1/keys/hide               {"key": name|id|fingerprint|~/.ssh file} -> the keys.HiddenKey
 //	POST   /v1/keys/unhide             {"key": ...} -> the hide it removed; 404 if not hidden
@@ -162,6 +169,7 @@ func (s *Service) Routes() []api.Route {
 		{Pattern: "GET /v1/keys/{ref}/pub", Handler: http.HandlerFunc(s.servePub)},
 		{Pattern: "POST /v1/keys/{ref}/install", Handler: http.HandlerFunc(s.serveInstall)},
 		{Pattern: "POST /v1/keys/{ref}/uninstall", Handler: http.HandlerFunc(s.serveInstall)},
+		{Pattern: "POST /v1/keys/{ref}/forget", Handler: http.HandlerFunc(s.serveForget)},
 		{Pattern: "DELETE /v1/keys/{ref}", Handler: http.HandlerFunc(s.serveRemove)},
 		{Pattern: "GET /v1/key-jobs", Handler: http.HandlerFunc(s.serveJobs)},
 		{Pattern: "GET /v1/key-jobs/{id}", Handler: http.HandlerFunc(s.serveJob)},
@@ -469,6 +477,9 @@ type Job struct {
 	// HostKeyChanged is set when the server's host key differs from
 	// known_hosts: nothing was changed.
 	HostKeyChanged *keys.HostKeyChangedError `json:"host_key_changed,omitempty"`
+	// LastKey is set when an uninstall was refused because no key would be
+	// left in the host's authorized_keys: nothing was changed.
+	LastKey bool `json:"last_key,omitempty"`
 }
 
 type job struct {
@@ -498,9 +509,9 @@ func (s *Service) serveInstall(w http.ResponseWriter, r *http.Request) {
 		fail(w, badRequest("force is for uninstall"))
 		return
 	}
-	host := strings.TrimSpace(req.Host)
-	if host == "" || strings.HasPrefix(host, "-") || strings.ContainsAny(host, " \t\r\n") {
-		fail(w, fmt.Errorf("%w: %q", keys.ErrBadDestination, req.Host))
+	host, err := destination(req.Host)
+	if err != nil {
+		fail(w, err)
 		return
 	}
 	k, err := s.m.Resolve(r.PathValue("ref"))
@@ -508,12 +519,94 @@ func (s *Service) serveInstall(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
+	if action == "uninstall" && api.ViaHTTP(r.Context()) {
+		msg := fmt.Sprintf("this removes %q's line from ~/.ssh/authorized_keys of the user that %s logs in as; logins there with this key stop working", k.Name, host)
+		if req.Force {
+			msg += ", even when no key is left there"
+		}
+		if !s.hostConfirmed(w, r, fmt.Sprintf("uninstall %q %q %t", k.ID, host, req.Force), msg, k, host) {
+			return
+		}
+	}
 	j, err := s.startJob(action, k, host, req.Force)
 	if err != nil {
 		api.WriteJSON(w, http.StatusTooManyRequests, api.Error{Error: err.Error()})
 		return
 	}
 	api.WriteJSON(w, http.StatusAccepted, j)
+}
+
+// destination checks a host as ssh takes it.
+func destination(s string) (string, error) {
+	host := strings.TrimSpace(s)
+	if host == "" || strings.HasPrefix(host, "-") || strings.ContainsAny(host, " \t\r\n") {
+		return "", fmt.Errorf("%w: %q", keys.ErrBadDestination, s)
+	}
+	return host, nil
+}
+
+// HostConfirm is the 409 body of a first uninstall or forget from the
+// dashboard: what it would do, and the token that confirms it.
+type HostConfirm struct {
+	Error   string    `json:"error"`
+	Confirm string    `json:"confirm"`
+	Expires time.Time `json:"expires"`
+	Key     keys.Key  `json:"key"`
+	Host    string    `json:"host"`
+}
+
+// hostConfirmed takes r's ?confirm= token and reports whether it allows
+// target. If not, it has answered 409: with a new token when r had none.
+func (s *Service) hostConfirmed(w http.ResponseWriter, r *http.Request, target, msg string, k keys.Key, host string) bool {
+	now := s.Now()
+	ok, err := s.hostConfirms.Take(now, r.URL.Query().Get("confirm"), target)
+	switch {
+	case err != nil:
+		api.WriteJSON(w, http.StatusConflict, api.Error{Error: err.Error()})
+	case !ok:
+		token, expires := s.hostConfirms.Issue(now, target)
+		api.WriteJSON(w, http.StatusConflict, HostConfirm{Error: msg + ". Send the request again with ?confirm=<token>.",
+			Confirm: token, Expires: expires, Key: withHosts(k), Host: host})
+	}
+	return ok
+}
+
+// ForgetRequest is the body of POST /v1/keys/{ref}/forget.
+type ForgetRequest struct {
+	Host string `json:"host"`
+}
+
+// serveForget takes a host off the key's list without going there: for a
+// host that is gone, where uninstall can never succeed.
+func (s *Service) serveForget(w http.ResponseWriter, r *http.Request) {
+	var req ForgetRequest
+	if err := decode(w, r, &req); err != nil {
+		fail(w, err)
+		return
+	}
+	k, err := s.m.Resolve(r.PathValue("ref"))
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if !slices.Contains(k.Hosts, req.Host) {
+		api.WriteJSON(w, http.StatusNotFound, api.Error{Error: fmt.Sprintf("%q is not on the list of hosts of %q", req.Host, k.Name)})
+		return
+	}
+	msg := fmt.Sprintf("this takes %s off the list of hosts of %q and changes nothing on it: if the host still runs, the key still logs in there", req.Host, k.Name)
+	if !s.hostConfirmed(w, r, fmt.Sprintf("forget %q %q", k.ID, req.Host), msg, k, req.Host) {
+		return
+	}
+	if err := s.m.Repo.RemoveHost(k.ID, req.Host); err != nil {
+		fail(w, err)
+		return
+	}
+	if k, err = s.m.Resolve(k.ID); err != nil {
+		fail(w, err)
+		return
+	}
+	s.log.Info("host taken off a key's list", "key", k.Name, "host", req.Host)
+	api.WriteJSON(w, http.StatusOK, withHosts(k))
 }
 
 func newID() string {
@@ -567,6 +660,7 @@ func (s *Service) startJob(action string, k keys.Key, host string, force bool) (
 			if errors.As(err, &hk) {
 				j.HostKeyChanged = hk
 			}
+			j.LastKey = errors.Is(err, keys.ErrLastKey)
 		} else {
 			j.State = JobDone
 		}
@@ -600,6 +694,9 @@ func jobLine(action string, k keys.Key, host string, res keys.InstallResult, err
 		e.Result, e.Text = history.Failed, "Key not removed from "+host
 	default:
 		e.Text = "Key removed from " + host
+		if res == keys.Absent {
+			e.Detail = "It was not there"
+		}
 	}
 	return e
 }

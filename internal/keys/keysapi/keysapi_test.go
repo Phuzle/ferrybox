@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/api"
+	"github.com/Phuzle/ferrybox/internal/confirm"
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	"github.com/Phuzle/ferrybox/internal/db"
 	"github.com/Phuzle/ferrybox/internal/keys"
@@ -524,7 +525,9 @@ func TestInstallJobs(t *testing.T) {
 	// Uninstall: a job too, with no notification.
 	t.Setenv("FB_FAKE_SSH_MODE", "")
 	t.Setenv("FB_FAKE_ANSWER", "removed")
-	e.do("POST", "/v1/keys/deploy/uninstall", InstallRequest{Host: "web", Force: true}, &j)
+	if j, _ = e.uninstall("deploy", InstallRequest{Host: "web", Force: true}); j.ID == "" {
+		t.Fatal("no uninstall job")
+	}
 	j = e.waitJob(j.ID, "done", func(j Job) bool { return j.State != JobRunning })
 	if j.State != JobDone || j.Result != keys.Removed || j.Action != "uninstall" {
 		t.Errorf("uninstall job %+v", j)
@@ -541,6 +544,139 @@ func TestInstallJobs(t *testing.T) {
 	}
 	if code := e.do("GET", "/v1/key-jobs/nope", nil, nil); code != 404 {
 		t.Errorf("unknown job: %d", code)
+	}
+}
+
+// uninstall asks, then confirms, as the dashboard does.
+func (e *env) uninstall(key string, req InstallRequest) (Job, HostConfirm) {
+	e.t.Helper()
+	var ask HostConfirm
+	if code := e.do("POST", "/v1/keys/"+key+"/uninstall", req, &ask); code != http.StatusConflict || ask.Confirm == "" {
+		e.t.Fatalf("uninstall did not ask: %d %+v", code, ask)
+	}
+	var j Job
+	if code := e.do("POST", "/v1/keys/"+key+"/uninstall?confirm="+ask.Confirm, req, &j); code != http.StatusAccepted {
+		e.t.Fatalf("confirmed uninstall: %d", code)
+	}
+	return j, ask
+}
+
+func over(j Job) bool { return j.Finished != nil }
+
+// Uninstall can cut a login, so from the dashboard it takes a one-use token
+// for exactly that key, host and force; the socket (the CLI) runs at once.
+func TestUninstallNeedsConfirm(t *testing.T) {
+	e := newEnv(t)
+	e.do("POST", "/v1/keys", NewRequest{Name: "deploy"}, nil)
+	e.do("POST", "/v1/keys", NewRequest{Name: "other"}, nil)
+	t.Setenv("FB_FAKE_ANSWER", "removed")
+	ask := func(req InstallRequest) HostConfirm {
+		t.Helper()
+		var a HostConfirm
+		if code := e.do("POST", "/v1/keys/deploy/uninstall", req, &a); code != http.StatusConflict || a.Confirm == "" || a.Host != "web" || a.Key.Name != "deploy" {
+			t.Fatalf("ask %+v: %d %+v", req, code, a)
+		}
+		return a
+	}
+	plain := InstallRequest{Host: "web"}
+	force := InstallRequest{Host: "web", Force: true}
+	for name, try := range map[string]struct {
+		key  string
+		req  InstallRequest
+		wait time.Duration
+	}{
+		"another key":      {key: "other", req: plain},
+		"another host":     {key: "deploy", req: InstallRequest{Host: "db"}},
+		"force afterwards": {key: "deploy", req: force},
+		"too late":         {key: "deploy", req: plain, wait: confirm.For},
+	} {
+		a := ask(plain)
+		e.now = e.now.Add(try.wait)
+		if code := e.do("POST", "/v1/keys/"+try.key+"/uninstall?confirm="+a.Confirm, try.req, nil); code != http.StatusConflict {
+			t.Errorf("%s: %d", name, code)
+		}
+		if code := e.do("POST", "/v1/keys/deploy/uninstall?confirm="+a.Confirm, plain, nil); code != http.StatusConflict {
+			t.Errorf("%s: the token was not spent: %d", name, code)
+		}
+	}
+	var jobs map[string][]Job
+	if e.do("GET", "/v1/key-jobs", nil, &jobs); len(jobs["jobs"]) != 0 {
+		t.Fatalf("a question started a job: %+v", jobs)
+	}
+	j, _ := e.uninstall("deploy", plain)
+	if j = e.waitJob(j.ID, "done", over); j.State != JobDone || j.LastKey {
+		t.Errorf("job %+v", j)
+	}
+
+	sock := httptest.NewServer(api.NewHandler(backend{}, e.s.Routes()...))
+	defer sock.Close()
+	resp, err := http.Post(sock.URL+"/v1/keys/deploy/uninstall", "application/json", strings.NewReader(`{"host":"web"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		t.Errorf("on the socket: %d", resp.StatusCode)
+	}
+}
+
+// The last key is refused with a mark the dashboard can read; force, with
+// its own token, removes it.
+func TestUninstallLastKey(t *testing.T) {
+	e := newEnv(t)
+	e.do("POST", "/v1/keys", NewRequest{Name: "deploy"}, nil)
+	var j Job
+	e.do("POST", "/v1/keys/deploy/install", InstallRequest{Host: "web"}, &j)
+	e.waitJob(j.ID, "done", over)
+
+	t.Setenv("FB_FAKE_ANSWER", "last")
+	j, _ = e.uninstall("deploy", InstallRequest{Host: "web"})
+	if j = e.waitJob(j.ID, "refused", over); j.State != JobFailed || !j.LastKey {
+		t.Fatalf("job %+v", j)
+	}
+	if k, _ := e.m.Resolve("deploy"); !slices.Equal(k.Hosts, []string{"web"}) {
+		t.Errorf("hosts after a refusal: %v", k.Hosts)
+	}
+	t.Setenv("FB_FAKE_ANSWER", "removed")
+	j, ask := e.uninstall("deploy", InstallRequest{Host: "web", Force: true})
+	if !strings.Contains(ask.Error, "even when no key is left") {
+		t.Errorf("force asks %q", ask.Error)
+	}
+	if j = e.waitJob(j.ID, "done", over); j.State != JobDone || j.LastKey {
+		t.Errorf("forced job %+v", j)
+	}
+}
+
+// Forget takes a host that is gone off the list and never goes there.
+func TestForgetHost(t *testing.T) {
+	e := newEnv(t)
+	e.do("POST", "/v1/keys", NewRequest{Name: "deploy"}, nil)
+	var j Job
+	const gone = "ssh://me@gone.example:2222"
+	for _, h := range []string{"web", gone} {
+		e.do("POST", "/v1/keys/deploy/install", InstallRequest{Host: h}, &j)
+		e.waitJob(j.ID, "done", over)
+	}
+	const path = "/v1/keys/deploy/forget"
+	if code := e.do("POST", path, ForgetRequest{Host: "db"}, nil); code != 404 {
+		t.Errorf("a host not on the list: %d", code)
+	}
+	var ask HostConfirm
+	if code := e.do("POST", path, ForgetRequest{Host: gone}, &ask); code != http.StatusConflict || ask.Confirm == "" {
+		t.Fatalf("ask: %d %+v", code, ask)
+	}
+	if code := e.do("POST", "/v1/keys/deploy/uninstall?confirm="+ask.Confirm, InstallRequest{Host: gone}, nil); code != http.StatusConflict {
+		t.Errorf("a forget token uninstalls: %d", code)
+	}
+	e.do("POST", path, ForgetRequest{Host: gone}, &ask)
+	t.Setenv("FB_FAKE_SSH_MODE", "fail")
+	var k keys.Key
+	if code := e.do("POST", path+"?confirm="+ask.Confirm, ForgetRequest{Host: gone}, &k); code != 200 || !slices.Equal(k.Hosts, []string{"web"}) {
+		t.Errorf("forget: %d %v", code, k.Hosts)
+	}
+	var jobs map[string][]Job
+	if e.do("GET", "/v1/key-jobs", nil, &jobs); len(jobs["jobs"]) != 2 {
+		t.Errorf("forget started a job: %+v", jobs)
 	}
 }
 

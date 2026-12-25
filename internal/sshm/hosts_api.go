@@ -22,14 +22,15 @@ import (
 const maxHostBody = 16 << 10
 
 // HostEditor is the daemon service that adds, changes and removes
-// ferrybox's own hosts (~/.ssh/ferrybox/config) and adds the Include line
-// to ~/.ssh/config, for the dashboard. It goes through the same code as
-// `ferrybox hosts add|edit|rm|link`: File.SetHost and RemoveHost validate,
-// Config.SaveFerrybox and AddInclude write (with the lock, and a backup of
-// ~/.ssh/config). It never edits a host of the user's own config.
+// ferrybox's own hosts (~/.ssh/ferrybox/config) and adds or removes the
+// Include line in ~/.ssh/config, for the dashboard. It goes through the same
+// code as `ferrybox hosts add|edit|rm|link|unlink`: File.SetHost and
+// RemoveHost validate, Config.SaveFerrybox, AddInclude and RemoveInclude
+// write (with the lock, and a backup of ~/.ssh/config). It never edits a host of the user's own config.
 //
-// Routes: POST /v1/hosts, PUT and DELETE /v1/hosts/{name}, GET and POST
-// /v1/ssh/include, GET and PUT /v1/ssh/keepalive (keepalive.go). GET /v1/hosts is HealthChecker's.
+// Routes: POST /v1/hosts, PUT and DELETE /v1/hosts/{name}, GET, POST and
+// DELETE /v1/ssh/include, GET and PUT /v1/ssh/keepalive (keepalive.go).
+// GET /v1/hosts is HealthChecker's.
 type HostEditor struct {
 	// Paths default to the current user's home folder.
 	Paths Paths
@@ -87,6 +88,7 @@ func (e *HostEditor) Routes() []api.Route {
 		{Pattern: "DELETE /v1/hosts/{name}", Handler: http.HandlerFunc(e.serveRemove)},
 		{Pattern: "GET /v1/ssh/include", Handler: http.HandlerFunc(e.serveLink)},
 		{Pattern: "POST /v1/ssh/include", Handler: http.HandlerFunc(e.serveAddInclude)},
+		{Pattern: "DELETE /v1/ssh/include", Handler: http.HandlerFunc(e.serveRemoveInclude)},
 		{Pattern: "GET /v1/ssh/keepalive", Handler: http.HandlerFunc(e.serveKeepAlive)},
 		{Pattern: "PUT /v1/ssh/keepalive", Handler: http.HandlerFunc(e.serveSetKeepAlive)},
 	}
@@ -405,7 +407,7 @@ func (e *HostEditor) answerHost(w http.ResponseWriter, code int, c *Config, name
 	api.WriteJSON(w, code, HostResponse{Host: h, Link: c.Link()})
 }
 
-// IncludeResponse is the body of GET and POST /v1/ssh/include.
+// IncludeResponse is the body of GET, POST and DELETE /v1/ssh/include.
 type IncludeResponse struct {
 	Link LinkState `json:"link"`
 	// Line is what POST puts at the top of File.
@@ -414,11 +416,11 @@ type IncludeResponse struct {
 	// Backup is the copy of File made before the change ("" if there was
 	// no file, or nothing changed).
 	Backup string `json:"backup,omitempty"`
-	// Changed: this request added the line.
+	// Changed: this request added or removed the line.
 	Changed bool `json:"changed"`
 }
 
-// IncludeConfirm is the 409 body of a first POST /v1/ssh/include: what it
+// IncludeConfirm is the 409 body of a first POST or DELETE /v1/ssh/include: what it
 // would do, and the token that confirms it.
 type IncludeConfirm struct {
 	Error   string    `json:"error"`
@@ -477,5 +479,48 @@ func (e *HostEditor) serveAddInclude(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	e.log.Info("ssh config linked", "file", file, "backup", backup)
+	api.WriteJSON(w, http.StatusOK, IncludeResponse{Link: c.Link(), Line: IncludeLine, File: file, Backup: backup, Changed: true})
+}
+
+// serveRemoveInclude takes ferrybox's own Include line out of ~/.ssh/config
+// again, as `hosts unlink` does: the first request answers 409 with a
+// token, the second backs the file up and removes the line. A line that
+// ferrybox did not write is the user's to remove (409, no token).
+func (e *HostEditor) serveRemoveInclude(w http.ResponseWriter, r *http.Request) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	c, err := Load(e.Paths)
+	if err != nil {
+		hostFail(w, http.StatusInternalServerError, err)
+		return
+	}
+	file := e.Paths.UserConfig()
+	st := c.Link()
+	if !st.Linked {
+		api.WriteJSON(w, http.StatusOK, IncludeResponse{Link: st, Line: IncludeLine, File: file})
+		return
+	}
+	if !st.AtTop || st.File != file {
+		hostFail(w, http.StatusConflict, fmt.Errorf("%s:%d reads ferrybox's file with a line that ferrybox did not write; remove it by hand", st.File, st.Line))
+		return
+	}
+	target := "remove include:" + file
+	if !e.confirmed(w, r, target) {
+		if r.URL.Query().Get("confirm") == "" {
+			token, expires := e.newConfirm(target)
+			api.WriteJSON(w, http.StatusConflict, IncludeConfirm{
+				Error: fmt.Sprintf("this removes %q from %s, after copying it to %s; ssh then no longer knows ferrybox's hosts. Send the request again with ?confirm=<token>.",
+					IncludeLine, file, e.Paths.BackupDir()),
+				Confirm: token, Expires: expires, Line: IncludeLine, File: file,
+			})
+		}
+		return
+	}
+	backup, err := c.RemoveInclude(e.Now())
+	if err != nil {
+		hostFail(w, http.StatusInternalServerError, err)
+		return
+	}
+	e.log.Info("ssh config unlinked", "file", file, "backup", backup)
 	api.WriteJSON(w, http.StatusOK, IncludeResponse{Link: c.Link(), Line: IncludeLine, File: file, Backup: backup, Changed: true})
 }

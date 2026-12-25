@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/api"
+	"github.com/Phuzle/ferrybox/internal/confirm"
 	"github.com/Phuzle/ferrybox/internal/daemon"
 )
 
@@ -51,6 +52,9 @@ type Service struct {
 	view   *View
 	viewAt time.Time
 	health map[string]*healthEntry
+
+	confirms confirm.Tokens
+	removing sync.Mutex // one removal at a time
 }
 
 type healthEntry struct {
@@ -247,12 +251,14 @@ type errUnknown string
 func (e errUnknown) Error() string { return "no context " + string(e) + " in the kubeconfig" }
 
 // Routes implements daemon.Router: on HTTP behind the dashboard session
-// too. They read the kubeconfig, and POST /v1/kube/current changes only its
-// current-context.
+// too. They read the kubeconfig; POST /v1/kube/current changes only its
+// current-context, and DELETE /v1/kube/contexts/{name} removes a context
+// after a backup of the file (409 with a confirm token first).
 func (s *Service) Routes() []api.Route {
 	return []api.Route{
 		{Pattern: "GET /v1/kube/contexts", Handler: http.HandlerFunc(s.handleContexts)},
 		{Pattern: "POST /v1/kube/current", Handler: http.HandlerFunc(s.handleUse)},
+		{Pattern: "DELETE /v1/kube/contexts/{name}", Handler: http.HandlerFunc(s.handleRemove)},
 	}
 }
 
@@ -323,4 +329,86 @@ func (s *Service) handleUse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	api.WriteJSON(w, http.StatusOK, UseResponse{Current: req.Context})
+}
+
+// RemoveConfirm is the 409 body of a first DELETE /v1/kube/contexts/{name}:
+// what goes, and the token that confirms it.
+type RemoveConfirm struct {
+	Error     string    `json:"error"`
+	Confirm   string    `json:"confirm"`
+	Expires   time.Time `json:"expires"`
+	File      string    `json:"file"`
+	BackupDir string    `json:"backup_dir"`
+	Removal
+}
+
+// RemoveResult is what a removal did.
+type RemoveResult struct {
+	File string `json:"file"`
+	// Backup is the copy of the file from before.
+	Backup string `json:"backup"`
+	Removal
+}
+
+// handleRemove takes a context out of the kubeconfig, the way back from
+// adding a cluster to it. The first request answers 409 with a token bound
+// to what it shows; the second backs the file up and has kubectl remove the
+// context, and the cluster and user that no other context uses.
+func (s *Service) handleRemove(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if err := ValidContext(name); err != nil {
+		apiError(w, http.StatusBadRequest, err)
+		return
+	}
+	if s.Kubectl().Path == "" {
+		apiError(w, http.StatusServiceUnavailable, ErrNoKubectl)
+		return
+	}
+	s.removing.Lock()
+	defer s.removing.Unlock()
+	v, err := s.View(r.Context(), true)
+	if err != nil {
+		apiError(w, http.StatusBadGateway, err)
+		return
+	}
+	what, ok := v.Removal(name)
+	if !ok {
+		apiError(w, http.StatusNotFound, errUnknown(name))
+		return
+	}
+	file := s.File()
+	target := fmt.Sprintf("%q %+q", file, []string{what.Context, what.Cluster, what.User, fmt.Sprint(what.Current)})
+	ok, err = s.confirms.Take(s.Now(), r.URL.Query().Get("confirm"), target)
+	if err != nil {
+		apiError(w, http.StatusConflict, err)
+		return
+	}
+	if !ok {
+		token, expires := s.confirms.Issue(s.Now(), target)
+		api.WriteJSON(w, http.StatusConflict, RemoveConfirm{
+			Error: fmt.Sprintf("this backs up %s into %s and removes the context %s from it. Send the request again with ?confirm=<token>.",
+				file, BackupDir(file), name),
+			Confirm: token, Expires: expires, File: file, BackupDir: BackupDir(file), Removal: what,
+		})
+		return
+	}
+	backup, err := Backup(file, s.Now())
+	if err != nil {
+		apiError(w, http.StatusInternalServerError, err)
+		return
+	}
+	err = s.Kubectl().Remove(r.Context(), what)
+	s.Forget()
+	if err != nil {
+		if backup != "" {
+			err = fmt.Errorf("%w; the file from before is in %s", err, backup)
+		}
+		apiError(w, http.StatusBadGateway, err)
+		return
+	}
+	s.mu.Lock()
+	log := s.log
+	s.mu.Unlock()
+	log.Info("removed a context from the kubeconfig", "context", name, "file", file, "backup", backup)
+	api.WriteJSON(w, http.StatusOK, RemoveResult{File: file, Backup: backup, Removal: what})
 }
