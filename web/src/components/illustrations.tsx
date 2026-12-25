@@ -102,7 +102,7 @@ function Quay({ a = 42, b = a, x = 0, y = 0, h = 7, water = true }: { a?: number
   return (
     <>
       {water && (
-        <On side="top" p={[x, y, -h]} fill="none" stroke="var(--ill-water)">
+        <On side="top" p={[x, y, -h]} fill="none" stroke="var(--ill-water)" className="ill-fine">
           <path d={rounded(a + 16, b + 16, 20)} strokeDasharray="26 9 60 12" opacity=".45" />
           <path d={rounded(a + 8, b + 8, 14)} strokeDasharray="70 10 34 8" />
         </On>

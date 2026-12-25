@@ -23,6 +23,7 @@ import {
 import { toast } from "sonner"
 
 import { useRemoveFromHost } from "@/components/remove-from-host"
+import { EmptyPage, Learn, LearnMore } from "@/components/learn"
 import { Cli, Failed, Nothing, PageHeader, Reading } from "@/components/page"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
@@ -1159,23 +1160,25 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
   const anyKey = (r: Row) => (r.kind === "key" ? { kind: "key" as const, key: r.key } : { kind: "found" as const, found: r.found })
 
   const filtered = !!query.trim() || where !== "all" || type !== "all"
+  const add = (
+    <>
+      <Button variant="outline" onClick={() => setDialog((d) => ({ kind: "import", n: d.n + 1 }))}>
+        <UploadIcon data-icon="inline-start" />
+        Import
+      </Button>
+      <Button onClick={() => setDialog((d) => ({ kind: "generate", n: d.n + 1 }))}>
+        <PlusIcon data-icon="inline-start" />
+        New key
+      </Button>
+    </>
+  )
 
   return (
     <>
       <PageHeader
         title="Keys"
-        actions={
-          <>
-            <Button variant="outline" onClick={() => setDialog((d) => ({ kind: "import", n: d.n + 1 }))}>
-              <UploadIcon data-icon="inline-start" />
-              Import
-            </Button>
-            <Button onClick={() => setDialog((d) => ({ kind: "generate", n: d.n + 1 }))}>
-              <PlusIcon data-icon="inline-start" />
-              New key
-            </Button>
-          </>
-        }
+        summary={<>The SSH keys on this Mac: those that ferrybox keeps, and your own files in ~/.ssh. <LearnMore slug="keys/overview" what="keys" /></>}
+        actions={!(list.data && everything.length === 0) && add}
       />
 
       {/* The dialogs show their own job's question. */}
@@ -1238,7 +1241,13 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
               <Reading what="keys" />
             )
           ) : everything.length === 0 ? (
-            <Nothing>No keys yet. Make one, or import a key you already use.</Nothing>
+            <EmptyPage
+              illustration="keys"
+              title="Log in with a key instead of a password"
+              steps={["Make a key, or import one that you already use. Its private half stays on this Mac.", "Install it on a host. Only the public half goes there.", "From then on ssh logs in with it."]}
+              action={add}
+              guide="keys/overview"
+            />
           ) : rows.length === 0 ? (
             <Nothing>{all.length === 0 ? "Every key is hidden" : "No key matches"}</Nothing>
           ) : (
@@ -1428,6 +1437,7 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
             </Button>
           )}
       </div>
+      {!filtered && <Learn page="keys" count={all.length} />}
 
       <GenerateDialog key={`g${dialog.n}`} open={dialog.kind === "generate"} onOpenChange={(o) => !o && setDialog((d) => ({ n: d.n }))} onDone={added("Made")} store={store} />
       <ImportDialog key={`i${dialog.n}`} open={dialog.kind === "import"} onOpenChange={(o) => !o && setDialog((d) => ({ n: d.n }))} onDone={added("Imported")} store={store} />

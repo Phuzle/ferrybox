@@ -2,6 +2,7 @@ import * as React from "react"
 import { AlertTriangleIcon, CopyIcon, DatabaseIcon, EllipsisIcon, HistoryIcon, PlusIcon, ScrollTextIcon, SearchIcon, ServerIcon, ShieldAlertIcon, ShipWheelIcon, Trash2Icon } from "lucide-react"
 import { toast } from "sonner"
 
+import { EmptyPage, Learn, LearnMore } from "@/components/learn"
 import { Failed, Nothing, PageHeader, Reading, Section, ShowRest } from "@/components/page"
 import { State, Why } from "@/components/state"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -335,35 +336,37 @@ export function SSHForwardsPage() {
   const [more, setMore] = React.useState(false)
   const filtered = !!query.trim() || kind !== "all"
   const { shown, rest } = folded(rows, (f) => tunnelTone(f) === "ok", more || filtered)
+  const add = (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button>
+          <PlusIcon data-icon="inline-start" />
+          New tunnel
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-auto min-w-52">
+        <DropdownMenuItem onSelect={openNew}>
+          <ServerIcon />
+          Through a host
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => navigate("/aws/databases")}>
+          <DatabaseIcon />
+          To an AWS database
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => navigate("/aws/clusters")}>
+          <ShipWheelIcon />
+          To a cluster&apos;s service
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
 
   return (
     <>
       <PageHeader
         title="Tunnels"
-        actions={
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button>
-                <PlusIcon data-icon="inline-start" />
-                New tunnel
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-auto min-w-52">
-              <DropdownMenuItem onSelect={openNew}>
-                <ServerIcon />
-                Through a host
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => navigate("/aws/databases")}>
-                <DatabaseIcon />
-                To an AWS database
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => navigate("/aws/clusters")}>
-                <ShipWheelIcon />
-                To a cluster&apos;s service
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        }
+        summary={<>A tunnel makes a port on this Mac lead to something behind a server, such as its database. <LearnMore slug="ssh/tunnels" what="tunnels" /></>}
+        actions={!(forwards.data && all.length === 0) && add}
       />
 
       {forwards.data && forwards.error && <Failed title="The list may be out of date" error={forwards.error} onRetry={() => void forwards.refresh()} />}
@@ -388,7 +391,13 @@ export function SSHForwardsPage() {
           <Reading what="tunnels" />
         )
       ) : all.length === 0 ? (
-        <Nothing>No tunnels yet. One makes a port on this Mac lead to a host, an AWS database or a cluster&apos;s service.</Nothing>
+        <EmptyPage
+          illustration="tunnels"
+          title="Use a server's database as if it were here"
+          steps={["Pick what to reach: something on a host, an AWS database or a service in a cluster.", "ferrybox opens a port on this Mac that leads there, and keeps it open.", "Point your database client or your browser at that port."]}
+          action={add}
+          guide="ssh/tunnels"
+        />
       ) : rows.length === 0 ? (
         <Nothing>No tunnel matches</Nothing>
       ) : (
@@ -413,6 +422,7 @@ export function SSHForwardsPage() {
         </Table>
       )}
       <ShowRest rest={rest} what="open tunnels" onShow={() => setMore(true)} />
+      {!filtered && <Learn page="tunnels" count={all.length} />}
 
       <NewForwardDialog key={dialog.n} open={dialog.open} host={dialog.host} onOpenChange={(open) => setDialog((d) => ({ ...d, open }))} />
     </>

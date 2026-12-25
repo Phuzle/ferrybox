@@ -70,7 +70,7 @@ export function EmptyPage({
 }) {
   const ref = typeof guide === "string" ? { slug: guide } : guide
   return (
-    <section className="grid items-center gap-x-14 gap-y-6 pt-2 pb-6 md:grid-cols-[minmax(0,1fr)_minmax(15rem,20rem)] lg:pt-6" aria-label={title}>
+    <section className="grid items-center gap-x-14 gap-y-6 pt-2 pb-6 md:grid-cols-[minmax(0,1fr)_minmax(15rem,24rem)] lg:pt-6" aria-label={title}>
       <Illustration name={illustration} className="w-full max-w-60 justify-self-center md:order-last md:max-w-none" />
       <div className="flex max-w-xl min-w-0 flex-col items-start">
         <h2 className="text-lg font-medium tracking-[-0.01em]">{title}</h2>

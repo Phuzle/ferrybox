@@ -4,6 +4,7 @@ import { CheckIcon, ContainerIcon, EllipsisIcon, FilePlus2Icon, SearchIcon, Ship
 import { AWSSignInDialog } from "@/components/aws-sign-in"
 import { CheckAgain } from "@/components/check-again"
 import { NavTabs, type NavTab } from "@/components/nav-tabs"
+import { EmptyPage, Learn, LearnMore } from "@/components/learn"
 import { Failed, Nothing, PageHeader, Reading } from "@/components/page"
 import { State, Why, healthTone } from "@/components/state"
 import { useConfirm } from "@/components/sync-bits"
@@ -393,7 +394,7 @@ export function ClustersPage({ path }: { path: string }) {
   const contexts = path === contextsPath()
   return (
     <>
-      <PageHeader title="Clusters" actions={contexts ? <CheckContexts /> : <PickCluster />} />
+      <PageHeader title="Clusters" summary={contexts ? <>The clusters that kubectl on this Mac knows, and which one it talks to. <LearnMore slug="aws/clusters" what="contexts" /></> : <>The Kubernetes clusters in AWS that a profile can see. <LearnMore slug="aws/clusters" what="clusters" /></>} actions={contexts ? <CheckContexts /> : <PickCluster />} />
       <NavTabs tabs={tabs} path={path} label="Clusters" />
       {contexts ? <ContextsTab /> : <ClustersTab />}
     </>
@@ -428,7 +429,7 @@ function ClustersTab() {
 
   if (status.error && !status.data) return <Failed title="Could not read the AWS profiles" error={status.error} onRetry={() => void status.refresh()} />
   if (status.loading) return <Reading what="the clusters" />
-  if (!profileName) return <NoProfiles />
+  if (!profileName) return <NoProfiles what="clusters" />
 
   return (
     <>
@@ -496,7 +497,8 @@ function ClustersTable({
   }, [all, search])
 
   if (!load.data) return <Reading what="the clusters" />
-  if (all.length === 0) return <Nothing>No clusters in {profile}</Nothing>
+  if (all.length === 0)
+    return <EmptyPage illustration="clusters" title={`${profile} sees no cluster`} text="AWS lists no EKS cluster for this account, role and region. Pick another profile at the top, or ask AWS again if one was just made." guide="aws/clusters" />
   return (
     <section className="flex flex-col gap-4" aria-label="Clusters">
       {(all.length > 8 || !!search) && (
@@ -557,6 +559,7 @@ function ClustersTable({
           })}
         </TableBody>
       </Table>
+      <Learn page="clusters" count={all.length} />
     </section>
   )
 }
@@ -585,7 +588,17 @@ function ContextsTab() {
   return (
     <section className="flex flex-col gap-3" aria-label="kubectl contexts">
       {data.contexts.length === 0 ? (
-        <Nothing>No contexts yet. Add a cluster to the kubeconfig from the Clusters tab.</Nothing>
+        <EmptyPage
+          illustration="clusters"
+          title="kubectl knows no cluster yet"
+          text="A context is a cluster and how to sign in to it, under one name. Add a cluster from the Clusters tab, and kubectl can talk to it."
+          action={
+            <Button asChild>
+              <Link href={clustersPath()}>Open Clusters</Link>
+            </Button>
+          }
+          guide="aws/clusters"
+        />
       ) : (
         <Table aria-label="Contexts">
           <TableHeader>
@@ -608,6 +621,7 @@ function ContextsTab() {
         </Table>
       )}
       {remove.dialog}
+      <Learn page="contexts" count={data.contexts.length} />
     </section>
   )
 }

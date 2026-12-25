@@ -6,6 +6,7 @@ import { DeleteSSODialog } from "@/components/aws-config-history"
 import { AWSSignInDialog, useFollowSignIns } from "@/components/aws-sign-in"
 import { PickRolesDialog, SignOutDialog } from "@/components/aws-sso-dialogs"
 import { CheckAgain } from "@/components/check-again"
+import { Learn } from "@/components/learn"
 import { Details, Facts, Failed, Field, Nothing, PageHeader, Reading, Section } from "@/components/page"
 import { Why } from "@/components/state"
 import { Button } from "@/components/ui/button"
@@ -226,6 +227,8 @@ export function AWSSSOSessionPage({ name }: { name: string }) {
           </Field>
         </Section>
       </Details>
+
+      <Learn page="sso" count={Math.max(1, profiles.length)} />
 
       {showSignIn && <AWSSignInDialog session={s.name} onClose={closeSignIn} onDone={closeSignIn} />}
       {signOut && <SignOutDialog session={s.name} profiles={profiles} onClose={() => setSignOut(false)} />}

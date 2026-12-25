@@ -1,15 +1,23 @@
 import { LineChart } from "@/components/line-chart"
+import { EmptyPage, Learn, LearnMore } from "@/components/learn"
 import { Facts, Failed, Nothing, PageHeader, Reading, Section } from "@/components/page"
 import { State } from "@/components/state"
+import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { routeMissing } from "@/lib/aws-databases"
 import { forecastText, historyKeys, signedBytes, storageDays, type StorageHistory } from "@/lib/history"
 import { Link, rowLink } from "@/lib/router"
-import { appPath, formatBytes } from "@/lib/sync"
+import { appPath, appsPath, formatBytes } from "@/lib/sync"
 import { useQuery } from "@/lib/use-query"
 
 const GB = 1e9
 const shownDays = 90
+
+const about = (
+  <>
+    What your backups use on this Mac, and how long there is room for more. <LearnMore slug="sync/storage" what="storage" />
+  </>
+)
 
 // SyncStoragePage (/sync/storage) is what the backups use, how fast that
 // grows, and when this Mac's disk is full.
@@ -19,7 +27,7 @@ export function SyncStoragePage() {
   if (!s)
     return (
       <>
-        <PageHeader title="Storage" />
+        <PageHeader title="Storage" summary={about} />
         {routeMissing(q.error) ? (
           <Nothing>This ferrybox does not keep sizes yet: upgrade it first</Nothing>
         ) : q.error ? (
@@ -29,11 +37,30 @@ export function SyncStoragePage() {
         )}
       </>
     )
+  if (s.apps.length === 0)
+    return (
+      <>
+        <PageHeader title="Storage" summary={about} />
+        {q.error && <Failed title="This may be out of date" error={q.error} />}
+        <EmptyPage
+          illustration="storage"
+          title="No backup takes space yet"
+          text={`This Mac has ${s.now.freeBytes === null ? "room" : `${formatBytes(s.now.freeBytes)} free`}. With the first backup you see here what each app uses and how fast it grows.`}
+          steps={["The same data is stored once, however many backups have it.", "Each job says how many snapshots to keep.", `Backups stop at ${formatBytes(s.now.floorBytes)} free, so that this disk never fills up.`]}
+          action={
+            <Button asChild>
+              <Link href={appsPath}>Open Apps</Link>
+            </Button>
+          }
+          guide="sync/storage"
+        />
+      </>
+    )
   const f = forecastText(s.forecast)
   const chart = storageDays(s.points)
   return (
     <>
-      <PageHeader title="Storage" summary={<State tone={f.tone}>{f.words}</State>} />
+      <PageHeader title="Storage" badges={s.apps.length > 0 && <State tone={f.tone}>{f.words}</State>} summary={about} />
       {q.error && <Failed title="This may be out of date" error={q.error} />}
       <Facts
         items={[
@@ -54,9 +81,6 @@ export function SyncStoragePage() {
         />
       </Section>
       <Section title="Apps" plain>
-        {s.apps.length === 0 ? (
-          <Nothing>No backups yet</Nothing>
-        ) : (
           <Table aria-label="Apps by size">
             <TableHeader>
               <TableRow>
@@ -83,8 +107,8 @@ export function SyncStoragePage() {
               ))}
             </TableBody>
           </Table>
-        )}
       </Section>
+      <Learn page="storage" count={s.apps.length} />
     </>
   )
 }

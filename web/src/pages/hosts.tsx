@@ -19,7 +19,8 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 
-import { Failed, Nothing, PageHeader, Reading, ShowRest } from "@/components/page"
+import { EmptyPage, Learn, LearnMore } from "@/components/learn"
+import { Failed, PageHeader, Reading, ShowRest } from "@/components/page"
 import { State, Why, healthLabel, healthTone } from "@/components/state"
 import { answerText } from "@/lib/history"
 import { answerMs, byHealth, shownHealth } from "@/lib/overview"
@@ -981,17 +982,19 @@ export function HostsPage() {
 
   const onSort = (k: SortKey) => setSort((s) => ({ key: k, desc: s.key === k ? !s.desc : false }))
   const openAdd = () => setDialog((d) => ({ open: true, n: d.n + 1 }))
+  const add = (
+    <Button onClick={openAdd}>
+      <PlusIcon data-icon="inline-start" />
+      Add host
+    </Button>
+  )
 
   return (
     <>
       <PageHeader
         title="Hosts"
-        actions={
-          <Button onClick={openAdd}>
-            <PlusIcon data-icon="inline-start" />
-            Add host
-          </Button>
-        }
+        summary={<>The servers that you reach with ssh, and whether they answer. <LearnMore slug="ssh/hosts" what="hosts" /></>}
+        actions={!(hosts.data && all.length === 0) && add}
       />
 
       {hosts.data && <IncludeBanner data={hosts.data} onAsk={() => askInclude()} />}
@@ -1055,7 +1058,13 @@ export function HostsPage() {
           <Reading what="hosts" />
         )
       ) : all.length === 0 ? (
-        <Nothing>No hosts yet. Add one, and ssh connects to it by name.</Nothing>
+        <EmptyPage
+          illustration="hosts"
+          title="Reach your servers by name"
+          steps={["Add a host: a name you like, its address and your user there.", "Type ssh and that name in any terminal.", "ferrybox checks that it answers, and tells you when it goes down."]}
+          action={add}
+          guide="ssh/hosts"
+        />
         ) : rows.length === 0 ? (
           <Empty>
             <EmptyHeader>
@@ -1225,6 +1234,7 @@ export function HostsPage() {
           </button>
         </p>
       )}
+      {!filtered && <Learn page="hosts" count={all.length} />}
 
       <HostDialog key={dialog.n} open={dialog.open} editing={dialog.editing} onOpenChange={(open) => setDialog((d) => ({ ...d, open }))} />
       {confirmDialog}

@@ -104,7 +104,7 @@ export function AWSClusterPage({ name }: { name: string }) {
         ) : status.loading || profileName ? (
           <Reading what="the cluster" />
         ) : (
-          <NoProfiles />
+          <NoProfiles what="clusters" />
         )}
       </>
     )

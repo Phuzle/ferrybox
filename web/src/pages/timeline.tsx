@@ -1,6 +1,7 @@
 import * as React from "react"
 import { ChevronRightIcon, ChevronsLeftIcon, SearchIcon, Undo2Icon } from "lucide-react"
 
+import { EmptyPage, Learn, LearnMore } from "@/components/learn"
 import { Failed, Nothing, PageHeader, Reading, Section } from "@/components/page"
 import { State } from "@/components/state"
 import { Button } from "@/components/ui/button"
@@ -47,7 +48,7 @@ export function TimelinePage() {
 
   return (
     <>
-      <PageHeader title="Timeline" />
+      <PageHeader title="Timeline" summary={<>What happened in the last 90 days: backups, sign-ins, tunnels, hosts and your changes. <LearnMore slug="dashboard" anchor="timeline" what="the timeline" /></>} />
       {!first && !routeMissing(list.error) && (
         <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
           <ToggleGroup type="multiple" variant="outline" size="sm" spacing={1} aria-label="Show only" value={kinds} onValueChange={(v: string[]) => show({ kinds: v.join(",") || undefined })} className="max-w-full flex-wrap">
@@ -78,18 +79,19 @@ export function TimelinePage() {
         <Failed title="Could not read the timeline" error={list.error} onRetry={() => void list.refresh()} />
       ) : !events ? (
         <Reading what="the timeline" />
+      ) : first ? (
+        <EmptyPage
+          illustration="timeline"
+          title="Nothing has happened yet"
+          text="This is the log book. Backups, sign-ins, tunnels that drop, hosts that go down and your own changes are written here, and kept for 90 days on this Mac."
+          guide={{ slug: "dashboard", anchor: "timeline" }}
+        />
       ) : events.length === 0 ? (
         <Nothing>
-          {first ? (
-            "Nothing has happened yet. Backups, sign-ins, dropped tunnels, hosts that go down and your changes will be listed here."
-          ) : (
-            <>
-              Nothing matches.{" "}
-              <button type="button" className="text-foreground underline underline-offset-4" onClick={() => show({ kinds: undefined, problems: undefined, q: undefined, object: undefined })}>
-                Show everything
-              </button>
-            </>
-          )}
+          Nothing matches.{" "}
+          <button type="button" className="text-foreground underline underline-offset-4" onClick={() => show({ kinds: undefined, problems: undefined, q: undefined, object: undefined })}>
+            Show everything
+          </button>
         </Nothing>
       ) : (
         timelineDays(events, now).map((d) => (
@@ -122,7 +124,7 @@ export function TimelinePage() {
           )}
         </div>
       )}
-      {!!events?.length && <p className="text-muted-foreground">Kept for 90 days on this Mac.</p>}
+      {!filtered && !before && !list.data?.next && <Learn page="timeline" count={events?.length ?? 0} />}
     </>
   )
 }

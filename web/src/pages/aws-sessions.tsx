@@ -4,6 +4,7 @@ import { DatabaseIcon, EllipsisIcon, KeyRoundIcon, RefreshCwIcon, StarIcon } fro
 import { Countdown, ProfileState, profileTone, useNow } from "@/components/aws-bits"
 import { KeysDialog } from "@/components/aws-keys-dialog"
 import { CheckAgain } from "@/components/check-again"
+import { EmptyPage, Learn, LearnMore } from "@/components/learn"
 import { Failed, Nothing, PageHeader, Reading } from "@/components/page"
 import { State, Why } from "@/components/state"
 import { Button } from "@/components/ui/button"
@@ -92,6 +93,7 @@ export function AWSSessionsPage() {
     <>
       <PageHeader
         title="Sessions"
+        summary={<>The AWS profiles on this Mac, one for each account and role, and whether they work now. <LearnMore slug="aws/sign-in" what="AWS profiles" /></>}
         actions={
           <>
             {status.data?.settings.default_profile && (
@@ -139,12 +141,27 @@ export function AWSSessionsPage() {
       {!status.data ? (
         status.error ? null : <Reading what="the list" />
       ) : shown.length === 0 ? (
-        <Nothing>
-          {sso ? "No profile uses this sign-in yet." : "No AWS profiles yet. Add an SSO session, then pick its accounts and roles."}{" "}
-          <Link href={sso ? ssoPath(sso) : ssoListPath} className="text-foreground underline underline-offset-4">
-            {sso ? `Open ${sso}` : "Open SSO"}
-          </Link>
-        </Nothing>
+        sso ? (
+          <Nothing>
+            No profile uses this sign-in yet.{" "}
+            <Link href={ssoPath(sso)} className="text-foreground underline underline-offset-4">
+              Open {sso}
+            </Link>
+          </Nothing>
+        ) : (
+          <EmptyPage
+            illustration="aws"
+            title="No AWS profile yet"
+            text="A profile is one account and one role, with a name that the aws command knows."
+            steps={["Add a sign-in under SSO.", "Pick its accounts and roles. Each one becomes a profile.", "Use one in any terminal: aws s3 ls --profile and its name."]}
+            action={
+              <Button asChild>
+                <Link href={ssoListPath}>Open SSO</Link>
+              </Button>
+            }
+            guide="aws/sign-in"
+          />
+        )
       ) : (
         <ProfilesTable
           profiles={shown}
@@ -157,6 +174,7 @@ export function AWSSessionsPage() {
           onCheck={(p) => run("check:" + p, () => checkProfile(p))}
         />
       )}
+      {!sso && <Learn page="sessions" count={shown.length} />}
       {moveKeys && <KeysDialog profile={moveKeys} action="move" onClose={() => setMoveKeys(undefined)} />}
     </>
   )

@@ -2,6 +2,7 @@ import * as React from "react"
 import { CheckIcon, CopyIcon, EllipsisIcon, EyeIcon, EyeOffIcon, RefreshCcwDotIcon, ServerIcon, ServerOffIcon, Trash2Icon, UploadIcon } from "lucide-react"
 
 import { RotateDialog, RotationSection, useRotation } from "@/components/key-rotation"
+import { Learn } from "@/components/learn"
 import { Details, Facts, Failed, Field, Nothing, PageHeader, Reading, Section } from "@/components/page"
 import { useRemoveFromHost } from "@/components/remove-from-host"
 import { State, healthLabel, healthTone } from "@/components/state"
@@ -190,6 +191,8 @@ export function KeyPage({ id, hosts, prompts }: { id: string; hosts: Poll<HostsR
           </Field>
         </Section>
       </Details>
+
+      <Learn page="key" count={Math.max(1, using.length)} />
 
       {rotating && k.kind === "key" && <RotateDialog target={k.key} keys={list.data.keys} onClose={() => setRotating(false)} />}
       <InstallDialog

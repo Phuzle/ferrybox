@@ -1,6 +1,7 @@
 import * as React from "react"
 import { ShieldCheckIcon } from "lucide-react"
 
+import { Learn, LearnMore } from "@/components/learn"
 import { Facts, Failed, Nothing, PageHeader, Reading, Section } from "@/components/page"
 import { State } from "@/components/state"
 import { When } from "@/components/sync-bits"
@@ -32,7 +33,8 @@ export function SyncIntegrityPage() {
     <>
       <PageHeader
         title="Integrity"
-        summary={
+        summary={<>ferrybox reads every stored backup again and compares it with its checksum, so damage shows before you need a restore. <LearnMore slug="sync/checks" anchor="integrity" what="integrity" /></>}
+        badges={
           s?.running ? (
             <State tone="ok" spin>
               Verifying
@@ -77,10 +79,9 @@ export function SyncIntegrityPage() {
                   : []
             }
           />
-          <p className="max-w-3xl text-muted-foreground">Every stored backup is read back and compared with its checksum, so damage shows before you need a restore.</p>
           <Section title="Damaged snapshots" plain>
             {s.damaged.length === 0 ? (
-              <Nothing>None</Nothing>
+              <Nothing>None. Every snapshot is as it was stored.</Nothing>
             ) : (
               <Table>
                 <TableHeader>
@@ -150,6 +151,7 @@ export function SyncIntegrityPage() {
               </Table>
             </Section>
           )}
+          <Learn page="integrity" count={Math.max(1, s.damaged.length + s.bad.length)} />
         </>
       )}
     </>

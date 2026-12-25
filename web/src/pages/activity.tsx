@@ -3,7 +3,9 @@ import * as React from "react"
 import { ActivityActions, ActivityStateBadge, useActivityList } from "@/components/activity"
 import { AWSSignInDialog } from "@/components/aws-sign-in"
 import { useNow } from "@/components/aws-bits"
-import { Failed, Nothing, PageHeader, Reading } from "@/components/page"
+import { EmptyPage, LearnMore } from "@/components/learn"
+import { Failed, PageHeader, Reading } from "@/components/page"
+import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { activityKeys, groupActivity, itemLink, itemText, itemTime, type ActivityItem } from "@/lib/activity"
 import { sentence } from "@/lib/format"
@@ -84,12 +86,22 @@ export function ActivityPage() {
   const { running, recent } = groupActivity(list.data?.items ?? [])
   return (
     <>
-      <PageHeader title="Activity" />
+      <PageHeader title="Activity" summary={<>What ferrybox does in the background now, and what ended in the last 10 minutes. <LearnMore slug="dashboard" anchor="activity" what="activity" /></>} />
       {list.error && <Failed title="Could not read the activity" error={list.error} onRetry={() => void list.refresh()} />}
       {!list.data ? (
         list.error ? null : <Reading what="the activity" />
       ) : running.length === 0 && recent.length === 0 ? (
-        <Nothing>Nothing runs in the background now</Nothing>
+        <EmptyPage
+          illustration="runs"
+          title="Nothing runs in the background now"
+          text="Sign-ins, tunnels, restores, login checks and upgrades show here while they run. You can stop them or try them again."
+          action={
+            <Button variant="outline" asChild>
+              <Link href="/timeline">See what happened before</Link>
+            </Button>
+          }
+          guide={{ slug: "dashboard", anchor: "activity" }}
+        />
       ) : (
         <>
           {running.length > 0 && (

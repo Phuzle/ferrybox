@@ -1,7 +1,8 @@
 import { RotateCcwIcon } from "lucide-react"
 
 import { RevertDialog } from "@/components/aws-config-history"
-import { Failed, Nothing, PageHeader, Reading } from "@/components/page"
+import { EmptyPage, Learn, LearnMore } from "@/components/learn"
+import { Failed, PageHeader, Reading } from "@/components/page"
 import { Button } from "@/components/ui/button"
 import {
   Table,
@@ -28,7 +29,7 @@ export function AWSHistoryPage() {
 
   return (
     <>
-      <PageHeader title="Config history" summary="What ferrybox changed in your AWS config. Reverting puts back the backup from before a change." />
+      <PageHeader title="Config history" summary={<>What ferrybox changed in your AWS config. Revert puts back the file from before a change. <LearnMore slug="undo" what="undoing changes" /></>} />
 
       {history.error && (
         <Failed title="Could not read the history" error={history.error} onRetry={() => void history.refresh()} />
@@ -37,7 +38,12 @@ export function AWSHistoryPage() {
       {!history.data ? (
         history.error ? null : <Reading what="the list" />
       ) : entries.length === 0 ? (
-        <Nothing>No changes yet</Nothing>
+        <EmptyPage
+          illustration="timeline"
+          title="ferrybox has not changed your AWS config"
+          text="When it adds a sign-in or a profile to ~/.aws/config, the change is listed here, with the copy it kept and a way back."
+          guide="undo"
+        />
       ) : (
         <Table aria-label="Changes">
           <TableHeader>
@@ -79,6 +85,7 @@ export function AWSHistoryPage() {
         </Table>
       )}
 
+      <Learn page="history" count={entries.length} />
       {reverting && <RevertDialog key={reverting} id={reverting} onClose={() => open(undefined)} />}
     </>
   )

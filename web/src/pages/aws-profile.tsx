@@ -5,6 +5,7 @@ import { Countdown, ProfileState, SignInText, useNow } from "@/components/aws-bi
 import { KeysDialog } from "@/components/aws-keys-dialog"
 import { AWSSignInDialog } from "@/components/aws-sign-in"
 import { CheckAgain } from "@/components/check-again"
+import { Learn } from "@/components/learn"
 import { Details, Facts, Failed, Field, Nothing, PageHeader, Reading, Section } from "@/components/page"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
@@ -174,6 +175,8 @@ export function AWSProfilePage({ profile }: { profile: string }) {
           )}
         </Section>
       </Details>
+
+      <Learn page="sessions" count={1} />
 
       {keysDialog && <KeysDialog profile={p.profile} action={keysDialog} onClose={() => setKeysDialog(undefined)} />}
       {signIn && (

@@ -44,7 +44,7 @@ export function AWSDatabasePage({ id }: { id: string }) {
         ) : status.loading || profileName ? (
           <Reading what="the database" />
         ) : (
-          <NoProfiles />
+          <NoProfiles what="databases" />
         )}
       </>
     )

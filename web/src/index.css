@@ -284,5 +284,5 @@
 .ill .ill-bold { stroke-width: 2.5; }
 /* A pipe's width is its size, not its line. */
 .ill .ill-pipe { vector-effect: none; fill: none; stroke-linecap: butt; }
-.ill[data-size="spot"] { stroke-width: 1.1; overflow: hidden; }
+.ill[data-size="spot"] { stroke-width: 1.1; }
 .ill[data-size="spot"] .ill-fine { display: none; }

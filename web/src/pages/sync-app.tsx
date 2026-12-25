@@ -1,6 +1,7 @@
 import * as React from "react"
 import { ArchiveRestoreIcon, EllipsisIcon, KeyRoundIcon, PauseIcon, PencilIcon, PlayIcon, PlusIcon, SquareIcon, StethoscopeIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
 
+import { Learn } from "@/components/learn"
 import { Details, Facts, Failed, Field, Nothing, PageHeader, Reading, Section } from "@/components/page"
 import { PullJobsTable, usePause, type PulledJob } from "@/components/pull-bits"
 import { CommandDialog, PullAppDialog, PullJobDialog, ScheduleDialog, watchMs } from "@/components/pull-dialogs"
@@ -251,6 +252,8 @@ export function SyncAppPage({ app }: { app: string }) {
           </Section>
         )}
       </Details>
+
+      <Learn page="app" count={Math.max(1, jobs.length)} />
 
       {rotating && <RotateTokenDialog app={app} onClose={() => setRotating(false)} />}
       {retention && <RetentionDialog job={retention} onClose={() => setRetention(undefined)} />}

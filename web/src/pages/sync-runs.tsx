@@ -1,6 +1,7 @@
 import * as React from "react"
 import { ArchiveIcon, CalendarClockIcon, CircleXIcon, EllipsisIcon, PauseIcon, PencilIcon, PlayIcon, ShieldQuestionIcon, Trash2Icon, TriangleAlertIcon, XIcon } from "lucide-react"
 
+import { EmptyPage, Learn, LearnMore } from "@/components/learn"
 import { Details, Facts, Failed, Field, Nothing, PageHeader, Reading, Section } from "@/components/page"
 import { Command, JobFlags, RunBadge, RunLogSection, runTook, RunsTable, SentInFull, usePause, useRunActions } from "@/components/pull-bits"
 import { CommandDialog, PullJobDialog, ScheduleDialog, watchMs } from "@/components/pull-dialogs"
@@ -81,13 +82,26 @@ export function SyncRunsPage() {
           <Nothing>No older runs</Nothing>
         ) : pulledJob ? (
           <Nothing>It has never run. Run it now, or give it a schedule.</Nothing>
-        ) : (
+        ) : one ? (
           <Nothing>
-            {one ? `No runs of ${one}: its app sends its backups by itself, or the job was removed.` : "No runs yet. A run is one backup that ferrybox fetches from a host."}{" "}
-            <Link href={one ? jobPath(app!, job!) : connectionsPath} className="text-foreground underline underline-offset-4">
-              {one ? "Its snapshots" : "Connections"}
+            {`No runs of ${one}: its app sends its backups by itself, or the job was removed.`}{" "}
+            <Link href={jobPath(app!, job!)} className="text-foreground underline underline-offset-4">
+              Its snapshots
             </Link>
           </Nothing>
+        ) : (
+          <EmptyPage
+            illustration="runs"
+            title="No backup was fetched yet"
+            text="A run is one trip: ferrybox logs in to a host, fetches what a job backs up, and brings it home."
+            steps={["Add a connection to the host.", "Back up an app on it, and say what of it.", "Run the job now, or give it a schedule. Each run is then listed here, with its log."]}
+            action={
+              <Button asChild>
+                <Link href={connectionsPath}>Open Connections</Link>
+              </Button>
+            }
+            guide="sync/runs"
+          />
         )
       ) : (
         <RunsTable runs={runs} showJob={!one} />
@@ -113,6 +127,7 @@ export function SyncRunsPage() {
     <>
       <PageHeader
         title={one ?? "Runs"}
+        summary={!one && <>Each time ferrybox fetched a backup from a host, newest first. <LearnMore slug="sync/runs" what="runs" /></>}
         actions={
           all.length > 0 && (
             <Select value={one && all.includes(one) ? one : "all"} onValueChange={pick}>
@@ -132,6 +147,7 @@ export function SyncRunsPage() {
         }
       />
       {list}
+      {!page && !one && <Learn page="runs" count={runs.length} />}
     </>
   )
 }
