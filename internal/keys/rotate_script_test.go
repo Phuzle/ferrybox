@@ -288,6 +288,61 @@ func TestRotateScriptSignalInWrite(t *testing.T) {
 	}
 }
 
+// TestRotateScriptManySignals keeps sending signals while the old line is put
+// back. ksh broke down in one of five tries: no last answer, or a shell that
+// hung. Another shell may only see a signal that comes just before its read
+// when the watcher sends its own.
+func TestRotateScriptManySignals(t *testing.T) {
+	const tries = 10
+	before := oldKey + " me\n" + newLine + "\n"
+	after := newLine + "\n" + oldKey + " me\n"
+	for _, sh := range rotateShells(t) {
+		t.Run(filepath.Base(sh), func(t *testing.T) {
+			t.Parallel()
+			for try := range tries {
+				home, file := rotateHome(t, before)
+				c := rotateSh(sh, home, "remove", 3)
+				c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+				in, _ := c.StdinPipe()
+				out, _ := c.StdoutPipe()
+				if err := c.Start(); err != nil {
+					t.Fatal(err)
+				}
+				stuck := time.AfterFunc(30*time.Second, func() { syscall.Kill(-c.Process.Pid, syscall.SIGKILL) })
+				io.WriteString(in, oldKey+"\n"+newLine+"\ngo\n")
+				sc := bufio.NewScanner(out)
+				for sc.Scan() && sc.Text() != "ferrybox:removed" {
+				}
+				ended := make(chan struct{})
+				var answers []string
+				go func() {
+					defer close(ended)
+					for sc.Scan() {
+						answers = append(answers, sc.Text())
+					}
+				}()
+				for i, open := 0, true; open; i++ {
+					c.Process.Signal([]syscall.Signal{syscall.SIGTERM, syscall.SIGHUP}[i%2])
+					select {
+					case <-ended:
+						open = false
+					case <-time.After(time.Duration(try%4+1) * time.Millisecond):
+					}
+				}
+				in.Close()
+				c.Wait()
+				stuck.Stop()
+				if len(answers) != 1 || answers[0] != "ferrybox:restored" {
+					t.Fatalf("try %d: answers after removed %q", try, answers)
+				}
+				if got := readFile(t, file); got != after {
+					t.Fatalf("try %d: file\n%s\nwant\n%s", try, got, after)
+				}
+			}
+		})
+	}
+}
+
 // TestRotateScriptWatcherAlone stops the shell for good and sends the signal
 // to the whole group, sleeps and watcher too. The watcher must still put the
 // line back.
