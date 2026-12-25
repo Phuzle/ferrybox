@@ -1,0 +1,117 @@
+---
+title: The dashboard
+description: What is where in the dashboard, how to find things fast, and how to open it with HTTPS.
+---
+
+The dashboard is a web page that runs on your own computer. Open [http://127.0.0.1:7319](http://127.0.0.1:7319) and sign in with your dashboard password. Other computers cannot open it.
+
+You need a password once. This command sets it, and later it changes it:
+
+```bash
+ferrybox password
+```
+
+You stay signed in for 7 days after your last visit, and 30 days at most.
+
+## Home
+
+[Home](dashboard:/) says how everything is: hosts, tunnels, backups. **Needs you** lists what waits for you, such as a host that is down or an AWS sign-in that has ended, with a button that helps.
+
+## The side panel
+
+| Part | Pages |
+| --- | --- |
+| Keys | [Keys](dashboard:/keys) |
+| SSH | [Hosts](dashboard:/ssh/hosts) |
+| Tunnels | [Tunnels](dashboard:/tunnels) |
+| Sync | [Apps](dashboard:/sync/apps), [Connections](dashboard:/sync/connections), [Runs](dashboard:/sync/runs), [Snapshots](dashboard:/sync/snapshots), [Tasks](dashboard:/sync/tasks), [Integrity](dashboard:/sync/integrity), [Test restores](dashboard:/sync/tests), [Storage](dashboard:/sync/storage) |
+| AWS | [SSO](dashboard:/aws/sso), [Sessions](dashboard:/aws/sessions), [Databases](dashboard:/aws/databases), [Clusters](dashboard:/aws/clusters) |
+
+What the words of Sync mean is in [Sync](sync/overview.md#words).
+
+## Guides
+
+**Guide** at the top opens the guide of the page you are on, beside it. Links to other guides stay in that panel. **Open in the browser** shows the public page, and Esc closes the panel.
+
+## Find things fast
+
+| Keys | What they do |
+| --- | --- |
+| `⌘K` (`Ctrl K` on Linux) | Find a page, a host, a key or an app, or start an action |
+| `⌘B` (`Ctrl B` on Linux) | Show or hide the side panel |
+| `D` | Change between light and dark |
+
+## Timeline
+
+[Timeline](dashboard:/timeline) is a list of what happened: backups, tunnels, hosts that went down, sign-ins, keys and your changes. You can show only one kind, or only problems. It goes back 90 days. Some changes have an **Undo** there.
+
+```bash
+ferrybox timeline
+ferrybox timeline -problems -kind backup,host
+```
+
+## Activity
+
+[Activity](dashboard:/activity) is what ferrybox does in the background right now, and what ended in the last 10 minutes: sign-ins, tunnels, checks, upgrades, restores. You can stop it or try it again there. The button for it is at the top.
+
+```bash
+ferrybox activity
+ferrybox activity stop ID
+```
+
+Activity is **now**, Timeline is **before**.
+
+## Notifications
+
+The bell collects what you should know. In [Settings, Notifications](dashboard:/settings/notifications) you choose for each event: **Off**, **In-app** (only in the bell) or **Alert** (also on your desktop). **Reset** puts one back to normal.
+
+## Questions from ssh
+
+Sometimes ssh asks for a password while ferrybox works. ferrybox holds the question, tells you, and lists it on Home under **Needs you**. You answer or skip it on the [Keys](dashboard:/keys) page. A password that you type there is sent once and not saved.
+
+Two kinds of questions are only answered in a terminal, with `ferrybox prompts`: whether to trust the key of a new server, and a question that is older than 2 minutes.
+
+## Settings
+
+- [General](dashboard:/settings/general): light or dark, if tips are shown, the terminal app that opens, keep-alive, how long a question from ssh waits, and your password. Here you can also sign out other browsers.
+- [Notifications](dashboard:/settings/notifications): see above.
+- [Updates](dashboard:/settings/updates): which version this is, and **Check now** for a newer one.
+
+The version, the folders and the logs for a problem report are in Settings too, under **About**.
+
+A few settings are only in the file `~/ferrybox/config.json`, because they decide who can reach ferrybox. Restart with `ferrybox setup` after you change them.
+
+| Setting | What it is | Normal |
+| --- | --- | --- |
+| `http_addr` | Where the dashboard listens. Only this computer is allowed | `127.0.0.1:7319` |
+| `push_addr` | Where [apps send backups](sync/client.md) | `127.0.0.1:7320` |
+| `allowed_hosts` | More names the dashboard answers to, under `.localhost` | none |
+| `dashboard_url` | The HTTPS address, see below | none |
+
+## HTTPS
+
+You do not need HTTPS: the dashboard never leaves your computer. But a name such as `https://ferrybox.localhost` is easier to remember.
+
+With [alm](https://github.com/shivamdevs/alm) installed, ferrybox can set it up:
+
+```bash
+ferrybox setup --https          # asks, links the name, and restarts ferrybox
+ferrybox setup --remove-https   # takes it back
+```
+
+`http://127.0.0.1:7319` goes on working. Each address has its own sign-in. ferrybox never replaces a link that is there already.
+
+The first time, alm makes its own certificates, and macOS asks for your password to trust them.
+
+Without alm, any local HTTPS proxy works if it keeps the `Host` header and sets `X-Forwarded-Proto: https`. Put `"dashboard_url": "https://ferrybox.localhost"` in `~/ferrybox/config.json` and run `ferrybox setup`. The name must end in `.localhost`.
+
+> [!NOTE]
+> Take HTTPS back before you change `http_addr` or remove ferrybox, so that no link is left behind.
+
+## What can go wrong
+
+| You see | Why | What to do |
+| --- | --- | --- |
+| The page does not open | ferrybox does not run | `ferrybox status`, then `ferrybox setup` |
+| You forgot the password | It is not stored anywhere | `ferrybox password` sets a new one, and signs every browser out |
+| Too many wrong passwords | After five in a minute, it waits | Wait a minute |

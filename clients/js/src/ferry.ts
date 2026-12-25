@@ -79,7 +79,7 @@ export interface BackupResult extends DrainResult {
   drained: DrainResult[];
 }
 
-/** A database dump among the restored files, and how to load it (docs/databases.md). */
+/** A database dump among the restored files, and how to load it (docs/site/sync/databases.md). */
 export interface RestoredDump {
   path: string;
   kind: string;

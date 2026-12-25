@@ -37,7 +37,7 @@ Until v1.0, fixes go to the `main` branch and the latest release only (v0.3.0 at
 - **Dashboard changes** that reach your machine are limited: it won't create `-R` forwards or forwards that listen on
   a public address (use the CLI), and routes that delete things need a one-use confirmation bound to their target. A new
   backup filled in there does nothing until you approve it in the terminal, which shows what it would read.
-- **A server's setup** (`docs/server-setup.md`) runs as root there, so starting one from the dashboard needs the plan's
+- **A server's setup** ([how it works](docs/site/ssh/server-setup.md)) runs as root there, so starting one from the dashboard needs the plan's
   one-use confirmation and the dashboard password again, with sign-in's limit on wrong tries.
 - **Upgrades** only run Homebrew's own `brew update` and `brew upgrade`; the release check is an anonymous request
   that sends nothing about you.
