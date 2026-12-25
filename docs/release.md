@@ -104,11 +104,14 @@ It needs a deploy key with write access on `Phuzle/docs` only; its private half 
 in Phuzle/ferrybox. Only the workflow's last job gets it, and that job runs git and nothing else. Without it the docs job
 fails and the release stays as it is.
 
-To try a publish without touching the live site, name another branch of `Phuzle/docs`:
+By hand, for the guides of a tag:
 
 ```bash
-gh workflow run docs.yml -f version=0.4.0 -f docs-branch=publish-test
+gh workflow run docs.yml --ref v0.4.0 -f version=0.4.0
 ```
+
+This changes the live site, about 5 minutes later. To try a publish without that, make a branch in `Phuzle/docs` and add
+`-f docs-branch=BRANCH`.
 
 ## The container image
 

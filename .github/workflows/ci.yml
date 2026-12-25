@@ -200,4 +200,3 @@ jobs:
       slug: ferrybox
       path: docs/site
       check-only: true
-      docs-branch: publish-test
