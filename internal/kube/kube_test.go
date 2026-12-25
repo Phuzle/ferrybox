@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -255,5 +256,94 @@ func TestUseContextAndRoutes(t *testing.T) {
 	}
 	if code, _ = do("POST", "/v1/kube/current", `{"context":"kind-local"}`); code != 503 {
 		t.Errorf("use without kubectl: %d", code)
+	}
+}
+
+func TestRemoveContext(t *testing.T) {
+	s, logFile := fakeKube(t)
+	now := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+	s.Now = func() time.Time { return now }
+	// A second context on the payments cluster, with its own user: that
+	// cluster stays while either context is there.
+	cfg := s.Paths.Env
+	data, _ := os.ReadFile(cfg)
+	data = bytes.Replace(data, []byte(`    {"name": "prod-payments", "context"`),
+		[]byte(`    {"name": "prod-ro", "context": {"cluster": "payments", "user": "kind-local"}},`+"\n"+`    {"name": "prod-payments", "context"`), 1)
+	if err := os.WriteFile(cfg, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	for _, r := range s.Routes() {
+		mux.Handle(r.Pattern, r.Handler)
+	}
+	del := func(name, token string, out any) int {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		path := "/v1/kube/contexts/" + url.PathEscape(name)
+		if token != "" {
+			path += "?confirm=" + token
+		}
+		mux.ServeHTTP(rec, httptest.NewRequest("DELETE", path, nil))
+		if out != nil {
+			if err := json.Unmarshal(rec.Body.Bytes(), out); err != nil {
+				t.Fatalf("%s: %v: %s", name, err, rec.Body)
+			}
+		}
+		return rec.Code
+	}
+	if code := del("nope", "", nil); code != 404 {
+		t.Errorf("unknown: %d", code)
+	}
+	if code := del("-bad", "", nil); code != 400 {
+		t.Errorf("bad name: %d", code)
+	}
+
+	// The first request changes nothing and says what goes.
+	var ask RemoveConfirm
+	if code := del(ordersCtx, "", &ask); code != 409 || ask.Confirm == "" || ask.Cluster != ordersCtx || ask.User != ordersCtx || !ask.Current || ask.File != cfg {
+		t.Fatalf("ask: %d %+v", code, ask)
+	}
+	if got, _ := os.ReadFile(cfg); !bytes.Equal(got, data) {
+		t.Fatal("the question changed the file")
+	}
+	// Its token is for that context only.
+	if code := del("prod-payments", ask.Confirm, nil); code != 409 {
+		t.Errorf("another context's token: %d", code)
+	}
+	del(ordersCtx, "", &ask)
+	var res RemoveResult
+	if code := del(ordersCtx, ask.Confirm, &res); code != 200 || res.Backup == "" {
+		t.Fatalf("remove: %d %+v", code, res)
+	}
+	if got, _ := os.ReadFile(res.Backup); !bytes.Equal(got, data) {
+		t.Error("the backup is not the file from before")
+	}
+	v, err := s.View(context.Background(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := v.Find(ordersCtx); ok || v.Current != "" || len(v.Contexts) != 3 {
+		t.Errorf("after: %+v", v)
+	}
+	if code := del(ordersCtx, ask.Confirm, nil); code != 404 {
+		t.Errorf("again: %d", code)
+	}
+
+	// A cluster another context uses stays; so does a user.
+	ask = RemoveConfirm{}
+	del("prod-ro", "", &ask)
+	if ask.Cluster != "" || ask.User != "" || ask.Current {
+		t.Errorf("shared parts: %+v", ask)
+	}
+	// What was shown changed since: the token does not cover it.
+	if err := s.UseContext(context.Background(), "prod-ro"); err != nil {
+		t.Fatal(err)
+	}
+	if code := del("prod-ro", ask.Confirm, nil); code != 409 {
+		t.Errorf("it became current since: %d", code)
+	}
+	calls, _ := os.ReadFile(logFile)
+	if n := strings.Count(string(calls), "config delete-"); n != 3 {
+		t.Errorf("%d delete calls:\n%s", n, calls)
 	}
 }

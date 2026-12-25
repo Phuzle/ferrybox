@@ -1,25 +1,13 @@
 import * as React from "react"
-import { RefreshCwIcon, SearchIcon } from "lucide-react"
+import { SearchIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Kbd, KbdGroup } from "@/components/ui/kbd"
 import { Spinner } from "@/components/ui/spinner"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { runAction } from "@/lib/actions"
-import { queryCache } from "@/lib/query"
 import { useInFlight } from "@/lib/use-query"
-import { cn } from "@/lib/utils"
 
 export const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
-
-// refreshPage asks again for everything the current page shows (the
-// cache's keys on screen, and pages still on usePoll), with a toast.
-export function refreshPage() {
-  return runAction(() => queryCache.refreshActive(), {
-    success: "Refreshed",
-    error: "Could not refresh everything",
-  })
-}
 
 // InFlight is the header's spinner (convention 3): shown while a fetch or
 // an action runs, after a short delay so quick polls do not blink.
@@ -39,29 +27,6 @@ export function InFlight({ delayMs = 250 }: { delayMs?: number }) {
     <span className="flex size-8 items-center justify-center">
       {shown && <Spinner className="text-muted-foreground" />}
     </span>
-  )
-}
-
-export function RefreshButton() {
-  const [busy, setBusy] = React.useState(false)
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Refresh this page"
-          disabled={busy}
-          onClick={() => {
-            setBusy(true)
-            refreshPage().finally(() => setBusy(false))
-          }}
-        >
-          <RefreshCwIcon className={cn(busy && "animate-spin")} />
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent>Refresh this page</TooltipContent>
-    </Tooltip>
   )
 }
 

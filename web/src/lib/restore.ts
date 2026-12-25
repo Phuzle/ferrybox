@@ -16,7 +16,7 @@ export function lastGoodBefore<T extends Pick<Snapshot, "committed" | "damaged">
 export const localInput = (at: number) => new Date(at - new Date(at).getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
 
 // loadSteps are the commands that load a restored dump into a new, empty
-// database (docs/databases.md), or open a SQLite file. The names came out
+// database (docs/site/sync/databases.md), or open a SQLite file. The names came out
 // of a backup: they are quoted, and one with a character that cannot be
 // seen gets no command at all.
 export function loadSteps(kind: string, folder: string, path: string): string[] {

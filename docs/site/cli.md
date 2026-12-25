@@ -1,0 +1,118 @@
+---
+title: The command line
+description: The commands of ferrybox by topic, how to get help for each one, and completion for your shell.
+---
+
+Everything in ferrybox has a command. `fbx` is a short name for `ferrybox`.
+
+## Get help
+
+Add `-h` to any command. It lists the options and does nothing else.
+
+```bash
+ferrybox -h
+ferrybox keys -h
+ferrybox keys install -h
+```
+
+Three things that hold for all commands:
+
+- Options come with one dash: `-key laptop`. Two dashes work too.
+- Commands that delete something ask first. `-y` says yes at once.
+- Most lists have `-json`, for scripts.
+
+Most commands need ferrybox to run in the background. `ferrybox status` says if it does.
+
+## Keys
+
+See [Keys](keys/overview.md).
+
+| Command | What it does |
+| --- | --- |
+| `ferrybox keys ls` | Lists your keys |
+| `ferrybox keys new NAME` | Makes a key |
+| `ferrybox keys import FILE` | Imports a key file |
+| `ferrybox keys pub KEY` | Prints the public half |
+| `ferrybox keys export KEY` | Prints the private half. It asks first |
+| `ferrybox keys install KEY HOST` | Puts a key on a server |
+| `ferrybox keys uninstall KEY HOST` | Takes it off again |
+| `ferrybox keys rotate KEY` | Replaces a key on every server |
+| `ferrybox keys rm KEY` | Deletes a key |
+| `ferrybox agent` | Prints the lines that let ssh and git use your keys |
+
+## Hosts and tunnels
+
+See [Hosts](ssh/hosts.md), [Tunnels](ssh/tunnels.md) and [Server setup](ssh/server-setup.md).
+
+| Command | What it does |
+| --- | --- |
+| `ferrybox hosts ls` | Lists your servers and their health |
+| `ferrybox hosts add NAME` | Adds one |
+| `ferrybox hosts link` | Lets plain ssh see them |
+| `ferrybox hosts check HOST` | Tests the login |
+| `ferrybox ssh HOST` | Connects. `-open` uses a new window |
+| `ferrybox drop HOST FILE` | Copies files there |
+| `ferrybox forwards ls` | Lists tunnels |
+| `ferrybox forwards add HOST -L 5432:localhost:5432` | Adds one |
+| `ferrybox setup-server HOST` | Sets a new server up |
+| `ferrybox prompts` | Lists questions of ssh that wait for you |
+| `ferrybox knownhosts check HOST` | Compares the key of a server |
+
+## Backups
+
+See [Sync](sync/overview.md).
+
+| Command | What it does |
+| --- | --- |
+| `ferrybox approve CODE` | Sets up a backup from the dashboard |
+| `ferrybox tenants ls` | Lists your apps |
+| `ferrybox sync connections ls` | Lists the servers that backups come from |
+| `ferrybox sync apps ls` | Lists the apps that ferrybox fetches, with their jobs |
+| `ferrybox sync run APP/JOB` | Runs a backup now |
+| `ferrybox sync runs ls` | Lists runs |
+| `ferrybox sync schedule ls` | Shows when jobs run, and which are late |
+| `ferrybox snapshots ls APP/JOB` | Lists snapshots |
+| `ferrybox restore APP/JOB -to FOLDER` | Restores one |
+| `ferrybox sync test APP` | Tests that a backup can be restored |
+| `ferrybox snapshots scrub` | Shows the last integrity check |
+
+## AWS
+
+See [AWS sign-in](aws/sign-in.md), [Databases](aws/databases.md) and [Clusters](aws/clusters.md).
+
+| Command | What it does |
+| --- | --- |
+| `ferrybox aws login SESSION` | Signs in |
+| `ferrybox aws status` | Says who each profile is, and when it ends |
+| `ferrybox aws db ls PROFILE` | Lists databases |
+| `ferrybox aws db tunnel PROFILE DATABASE` | Opens a tunnel to one |
+| `ferrybox aws eks ls PROFILE` | Lists clusters |
+| `ferrybox kube contexts` | Lists what kubectl knows |
+| `ferrybox aws history` | Lists changes to your AWS files |
+| `ferrybox aws revert ID` | Takes one back |
+
+## ferrybox itself
+
+| Command | What it does |
+| --- | --- |
+| `ferrybox setup` | Starts the background service, or restarts it |
+| `ferrybox status` | Says what it is doing |
+| `ferrybox doctor` | Checks this computer |
+| `ferrybox activity` | Lists what runs in the background |
+| `ferrybox timeline` | Lists what happened |
+| `ferrybox password` | Sets the dashboard password |
+| `ferrybox upgrade` | Upgrades, with Homebrew |
+
+## Completion
+
+With completion, the Tab key finishes commands and the names of your hosts, keys and apps. Homebrew sets it up for you. To do it yourself:
+
+```bash
+source <(ferrybox completion bash)                                    # bash: put it in ~/.bashrc
+ferrybox completion zsh > "${fpath[1]}/_ferrybox"                      # zsh: then start a new shell
+ferrybox completion fish > ~/.config/fish/completions/ferrybox.fish    # fish
+```
+
+## Take it back
+
+[Undo](undo.md) has the command that takes back each change.

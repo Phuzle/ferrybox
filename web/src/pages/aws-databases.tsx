@@ -3,7 +3,9 @@ import { AlertTriangleIcon, CableIcon, CheckIcon, ChevronDownIcon, CopyIcon, Ell
 import { toast } from "sonner"
 
 import { AWSSignInDialog } from "@/components/aws-sign-in"
+import { CheckAgain } from "@/components/check-again"
 import { HealthDot } from "@/components/health-dot"
+import { EmptyPage, Learn, LearnMore } from "@/components/learn"
 import { Failed, Nothing, PageHeader, Reading } from "@/components/page"
 import { State, Why, healthTone } from "@/components/state"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -353,7 +355,8 @@ function pickDefault(profiles: AWSProfile[]) {
   return (profiles.find((p) => p.default) ?? profiles[0])?.profile
 }
 
-export type Load = { data?: AWSDatabases; error?: unknown; loading: boolean }
+// at is when the answer came.
+export type Load = { data?: AWSDatabases; error?: unknown; loading: boolean; at?: number }
 
 // useAWSDatabases is what the Databases list and a database's page read
 // from the query cache: the AWS profiles (shared with the shell), the
@@ -367,7 +370,7 @@ export function useAWSDatabases() {
     {
       pollMs: 60_000,
       fetcher: () => awsDB.list(profileName!),
-      // Refresh asks AWS, not the daemon's one-minute cache.
+      // Check again asks AWS, not the daemon's one-minute cache.
       refresher: () => awsDB.list(profileName!, true),
     }
   )
@@ -375,6 +378,7 @@ export function useAWSDatabases() {
     data: list.data,
     error: list.error,
     loading: list.loading || list.fetching,
+    at: list.data && list.updatedAt,
   }
   return { status, forwards, profiles, profileName, profile, dbs }
 }
@@ -459,13 +463,13 @@ export function AWSDatabasesPage() {
   if (!profileName) {
     return (
       <>
-        <PageHeader title="Databases" />
+        <PageHeader title="Databases" summary={about} />
         {status.error && !status.data ? (
           <Failed title="Could not read the AWS profiles" error={status.error} onRetry={() => void status.refresh()} />
         ) : status.loading ? (
           <Reading what="the databases" />
         ) : (
-          <NoProfiles />
+          <NoProfiles what="databases" />
         )}
       </>
     )
@@ -475,6 +479,7 @@ export function AWSDatabasesPage() {
     <>
       <PageHeader
         title="Databases"
+        summary={about}
         actions={
           <>
             <ProfilePicker
@@ -483,9 +488,7 @@ export function AWSDatabasesPage() {
               // In the address, so a link (or Back) shows the same profile.
               onChange={(p) => setSearchParams({ profile: p })}
             />
-            <Button variant="outline" size="icon" aria-label="Ask AWS again" title="Ask AWS again" disabled={dbs.loading} onClick={() => askAWSAgain(profileName)}>
-              {dbs.loading ? <Spinner /> : <RefreshCwIcon />}
-            </Button>
+            <CheckAgain at={dbs.at} busy={dbs.loading} onCheck={() => void askAWSAgain(profileName)} />
           </>
         }
       />
@@ -641,17 +644,31 @@ export function SignedOut({
 }
 
 // NoProfiles is what the Databases and Clusters pages say without one.
-export function NoProfiles() {
+export function NoProfiles({ what }: { what: "databases" | "clusters" }) {
   return (
-    <Nothing>
-      No AWS profiles yet.{" "}
-      <Link href="/aws/sso" className="text-foreground underline underline-offset-4">
-        Add an SSO session
-      </Link>
-      , then pick its accounts and roles.
-    </Nothing>
+    <EmptyPage
+      illustration={what}
+      title={what === "databases" ? "Open a private AWS database from here" : "Reach a cluster from here"}
+      steps={
+        what === "databases"
+          ? ["Sign in to AWS, and pick an account and role that can see the database.", "Open its tunnel. The database then answers on a port of this Mac.", "Copy its address into your client."]
+          : ["Sign in to AWS, and pick an account and role that can see the cluster.", "Add it to the kubeconfig, so that kubectl knows it.", "Open a tunnel to one of its services."]
+      }
+      action={
+        <Button asChild>
+          <Link href="/aws/sso">Sign in to AWS</Link>
+        </Button>
+      }
+      guide={what === "databases" ? "aws/databases" : "aws/clusters"}
+    />
   )
 }
+
+const about = (
+  <>
+    The databases in AWS that a profile can see, and a tunnel to each. <LearnMore slug="aws/databases" what="AWS databases" />
+  </>
+)
 
 type KindFilter = "all" | "instance" | "cluster"
 
@@ -692,7 +709,8 @@ function DatabasesTable({
   }, [all, search, kind])
 
   if (!load.data) return <Reading what="the databases" />
-  if (all.length === 0) return <Nothing>No databases in {profile}</Nothing>
+  if (all.length === 0)
+    return <EmptyPage illustration="databases" title={`${profile} sees no database`} text="AWS lists no RDS or Aurora database for this account, role and region. Pick another profile at the top, or ask AWS again if one was just made." guide="aws/databases" />
   return (
     <section className="flex flex-col gap-4" aria-label="Databases">
       {(all.length > 8 || !!search || kind !== "all") && (
@@ -740,6 +758,7 @@ function DatabasesTable({
           </TableBody>
         </Table>
       )}
+      <Learn page="databases" count={all.length} />
     </section>
   )
 }

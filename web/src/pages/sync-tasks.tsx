@@ -1,7 +1,8 @@
 import * as React from "react"
 import { InfoIcon, XIcon } from "lucide-react"
 
-import { Failed, Field, Nothing, PageHeader, Reading, Section } from "@/components/page"
+import { EmptyPage, Learn, LearnMore } from "@/components/learn"
+import { Failed, Field, PageHeader, Reading, Section } from "@/components/page"
 import { NotHere, TaskProgress, TaskStateBadge, TaskTable, useTasks, When } from "@/components/sync-bits"
 import { UntrustedText } from "@/components/untrusted-text"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -14,7 +15,7 @@ import { plural } from "@/lib/format"
 import { queryCache } from "@/lib/query"
 import { loadSteps } from "@/lib/restore"
 import { Link } from "@/lib/router"
-import { type FileList, type SnapshotDetail, type SnapshotRef, type SyncTask, errorCode, formatBytes, snapshotPath, syncApi, syncKeys, taskTitle, tasksPath } from "@/lib/sync"
+import { type FileList, type SnapshotDetail, type SnapshotRef, type SyncApps, type SyncTask, appsPath, errorCode, formatBytes, snapshotPath, snapshotsPath, syncApi, syncKeys, taskTitle, tasksPath } from "@/lib/sync"
 import { visibleText } from "@/lib/untrusted"
 import { useQuery } from "@/lib/use-query"
 import { CopyButton } from "@/pages/aws-databases"
@@ -24,17 +25,42 @@ import { CopyButton } from "@/pages/aws-databases"
 export function SyncTasksPage() {
   const q = useTasks()
   const tasks = q.data?.tasks ?? []
+  // Without a snapshot there is nothing to restore or check yet.
+  const apps = useQuery<SyncApps>(syncKeys.apps).data?.tenants
+  const nothingSaved = apps?.every((a) => a.snapshots === 0)
   return (
     <>
-      <PageHeader title="Tasks" summary="Restores and checks of the last hour" />
+      <PageHeader title="Tasks" summary={<>Restores and checks that you started: those that run now, and those of the last hour. <LearnMore slug="sync/restore" anchor="tasks" what="tasks" /></>} />
       {q.error && <Failed title="Could not read the tasks" error={q.error} />}
       {!q.data ? (
         q.error ? null : <Reading what="the list" />
       ) : tasks.length === 0 ? (
-        <Nothing>None now. Start one from a snapshot.</Nothing>
+        <EmptyPage
+          illustration="tasks"
+          title="Nothing is being restored or checked"
+          text="A task is one restore, or one check, of a snapshot. It can take a while, so you follow it here."
+          steps={[
+            nothingSaved ? "Make a first backup. Each one becomes a snapshot." : "Open a snapshot, and choose Restore to get its files back or Verify to check it.",
+            nothingSaved ? "Open its snapshot, and choose Restore or Verify. That starts a task." : "It shows here with its progress. You can leave: it goes on without you.",
+            <>
+              When it is done, its page says where the files are. After an hour you find it in the{" "}
+              <Link href="/timeline" className="underline decoration-muted-foreground/40 underline-offset-4 hover:decoration-current">
+                Timeline
+              </Link>
+              .
+            </>,
+          ]}
+          action={
+            <Button asChild>
+              <Link href={nothingSaved ? appsPath : snapshotsPath}>{nothingSaved ? "Open Apps" : "Open Snapshots"}</Link>
+            </Button>
+          }
+          guide={{ slug: "sync/restore", anchor: "tasks" }}
+        />
       ) : (
         <TaskTable tasks={tasks} />
       )}
+      <Learn page="tasks" count={tasks.length} />
     </>
   )
 }
@@ -183,6 +209,8 @@ export function SyncTaskPage({ id }: { id: string }) {
           )}
         </Section>
       )}
+
+      {problems.length === 0 && <Learn page="task" count={1} />}
     </>
   )
 }

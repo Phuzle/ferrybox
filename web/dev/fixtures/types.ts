@@ -92,9 +92,12 @@ export type Fixture = {
   // entry first), by forward id (T-66; built with dev/fixtures/tunnel-log).
   forwardLogs: Record<number, LogLine[]>
   forwardHistory: Record<number, HistoryEntry[]>
-  // A key install asks for the server's password (a held prompt) before it
-  // finishes.
+  // A key install or removal asks for the server's password (a held
+  // prompt) before it finishes, the first time on each host.
   installAsks: boolean
+  // Hosts whose authorized_keys has ferrybox keys only: removing the last
+  // of them is refused, unless forced.
+  onlyKeys?: string[]
   // Routes that fail, by "METHOD /v1/path" (exact path, no query).
   errors?: Record<string, { status: number; error: string }>
   // Every answer waits this long (the "slow" scenario).
@@ -115,6 +118,8 @@ export type Fixture = {
   setups?: MockSetups
   // Backups (T-82). Absent: no apps.
   sync?: MockSync
+  // config.json does not load as it is now (GET /v1/settings problem).
+  configProblem?: string
   // Confirm tokens are refused once ("unknown, used or expired: ask
   // again"), as when the target changed after the dialog opened.
   staleConfirm?: boolean
@@ -194,8 +199,8 @@ export function status(now: number): Status {
     socket: "/Users/you/ferrybox/ferrybox.sock",
     http_addr: "127.0.0.1:7319",
     schema: { core: 3, keys: 2, sshm: 4, notify: 2, sync: 5 },
-    terminal: "Terminal",
-    hold_for: "12h0m0s",
+    terminal: "terminal",
+    hold_for: "12h",
     // Up to date, checked two hours ago (the update fixture has a newer
     // release; dev, a development build, has no update check).
     update: {

@@ -41,6 +41,9 @@ type Options struct {
 	// Update, when set, is the update part of /v1/status
 	// (selfupdate.Updater.Status).
 	Update func() *api.Update
+	// ShortName, when set, says whether the short command name runs this
+	// ferrybox (setup.PlanShortLink); the settings show it.
+	ShortName func() bool
 }
 
 // Daemon is a running ferrybox serve.
@@ -59,8 +62,14 @@ type Daemon struct {
 	sockSrv        *http.Server
 	services       []runningService
 	routes         []api.Route
+	// settings guards terminal and holdFor, which the settings routes change
+	// while it runs (settings.go), and config.json while they write it.
+	settings sync.Mutex
 	// terminal and holdFor are config.json's, for Status.
 	terminal, holdFor string
+	// settingsUsers are the services that want to know of a change.
+	settingsUsers []SettingsUser
+	shortName     func() bool
 	// dashboardURL is config.json's, "" when unset (DashboardURL).
 	dashboardURL string
 	update       func() *api.Update
@@ -110,7 +119,7 @@ func Start(ctx context.Context, opts Options) (_ *Daemon, err error) {
 	}
 
 	d := &Daemon{ws: ws, version: opts.Version, commit: opts.Commit, started: time.Now(), errc: make(chan error, 2),
-		closing: make(chan struct{}), update: opts.Update}
+		closing: make(chan struct{}), update: opts.Update, shortName: opts.ShortName}
 	// Undo whatever was set up if a later step fails.
 	defer func() {
 		if err != nil {
@@ -138,13 +147,7 @@ func Start(ctx context.Context, opts Options) (_ *Daemon, err error) {
 		cfg.HTTPAddr = opts.HTTPAddr
 	}
 
-	d.terminal, d.holdFor = cfg.Terminal, cfg.HoldFor
-	if d.terminal == "" {
-		d.terminal = "terminal"
-	}
-	if d.holdFor == "" {
-		d.holdFor = "12h"
-	}
+	d.setSettings(cfg)
 	if err := d.openLog(cfg, opts.Stderr); err != nil {
 		return nil, err
 	}
@@ -162,6 +165,7 @@ func Start(ctx context.Context, opts Options) (_ *Daemon, err error) {
 	if err := d.startServices(ctx, opts.Services); err != nil {
 		return nil, err
 	}
+	d.routes = append(d.routes, d.settingsRoutes()...)
 	h := api.NewHandler(d, d.routes...)
 	d.sockSrv = &http.Server{Handler: h, ConnContext: api.ConnContext, ReadHeaderTimeout: 10 * time.Second, ErrorLog: slog.NewLogLogger(d.log.Handler(), slog.LevelWarn)}
 	// The loopback HTTP address serves the dashboard, and the API to a
@@ -263,6 +267,7 @@ func (d *Daemon) Status(ctx context.Context) (api.Status, error) {
 	if d.update != nil {
 		update = d.update()
 	}
+	terminal, holdFor := d.currentSettings()
 	return api.Status{
 		Update:        update,
 		Version:       d.version,
@@ -278,8 +283,8 @@ func (d *Daemon) Status(ctx context.Context) (api.Status, error) {
 		HTTPAddr:      d.HTTPAddr(),
 		DashboardURL:  d.DashboardURL(),
 		Schema:        schema,
-		Terminal:      d.terminal,
-		HoldFor:       d.holdFor,
+		Terminal:      terminal,
+		HoldFor:       holdFor,
 	}, nil
 }
 

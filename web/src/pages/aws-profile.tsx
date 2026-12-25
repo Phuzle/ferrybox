@@ -1,9 +1,11 @@
 import * as React from "react"
-import { DatabaseIcon, KeyRoundIcon, LogInIcon, RefreshCwIcon, StarIcon, UndoIcon } from "lucide-react"
+import { DatabaseIcon, KeyRoundIcon, LogInIcon, StarIcon, UndoIcon } from "lucide-react"
 
 import { Countdown, ProfileState, SignInText, useNow } from "@/components/aws-bits"
 import { KeysDialog } from "@/components/aws-keys-dialog"
 import { AWSSignInDialog } from "@/components/aws-sign-in"
+import { CheckAgain } from "@/components/check-again"
+import { Learn } from "@/components/learn"
 import { Details, Facts, Failed, Field, Nothing, PageHeader, Reading, Section } from "@/components/page"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
@@ -11,7 +13,7 @@ import type { AWSStatus } from "@/lib/api"
 import { databasesPath } from "@/lib/aws-databases"
 import { awsKeys, ssoPath, type AWSProfiles } from "@/lib/aws"
 import { keysLabel, keysState, type KeysAction } from "@/lib/aws-keys"
-import { sentence, timeAgo } from "@/lib/format"
+import { sentence } from "@/lib/format"
 import { Link } from "@/lib/router"
 import { useQuery } from "@/lib/use-query"
 import { checkProfile, setDefaultProfile } from "@/pages/aws-sessions"
@@ -22,7 +24,7 @@ import type { SSOList } from "@/pages/aws-sso"
 // ~/.aws/config says, and links to its SSO session and its databases.
 export function AWSProfilePage({ profile }: { profile: string }) {
   const status = useQuery<AWSStatus>(awsKeys.status, { pollMs: 15_000 })
-  const config = useQuery<AWSProfiles>(awsKeys.profiles)
+  const config = useQuery<AWSProfiles>(awsKeys.profiles, { pollMs: 60_000 })
   const sso = useQuery<SSOList>(awsKeys.sso, { pollMs: 15_000 })
   const now = useNow()
   const [busy, setBusy] = React.useState<"check" | "default" | null>(null)
@@ -69,16 +71,13 @@ export function AWSProfilePage({ profile }: { profile: string }) {
         actions={
           <>
             {p.kind !== "other" && !p.default && (
-              <Button variant="ghost" disabled={busy !== null} onClick={() => run("default", () => setDefaultProfile(p.profile))}>
+              <Button variant="ghost" disabled={busy !== null} onClick={() => run("default", () => setDefaultProfile(p.profile, status.data?.settings.default_profile))}>
                 {busy === "default" ? <Spinner data-icon="inline-start" /> : <StarIcon data-icon="inline-start" />}
                 Make default
               </Button>
             )}
             {p.kind !== "other" && (
-              <Button variant="outline" disabled={busy !== null} onClick={() => run("check", () => checkProfile(p.profile))}>
-                {busy === "check" ? <Spinner data-icon="inline-start" /> : <RefreshCwIcon data-icon="inline-start" />}
-                Check now
-              </Button>
+              <CheckAgain at={p.checked_at} busy={busy === "check"} disabled={busy !== null} onCheck={() => void run("check", () => checkProfile(p.profile))} />
             )}
             {p.needs_sign_in && p.sso_session ? (
               <Button onClick={() => setSignIn(p.sso_session)}>
@@ -116,7 +115,6 @@ export function AWSProfilePage({ profile }: { profile: string }) {
                 ],
               ] as [string, React.ReactNode][])
             : []),
-          ["Checked", p.checked_at ? timeAgo(p.checked_at, now) : "Not yet"],
         ]}
       />
 
@@ -177,6 +175,8 @@ export function AWSProfilePage({ profile }: { profile: string }) {
           )}
         </Section>
       </Details>
+
+      <Learn page="sessions" count={1} />
 
       {keysDialog && <KeysDialog profile={p.profile} action={keysDialog} onClose={() => setKeysDialog(undefined)} />}
       {signIn && (

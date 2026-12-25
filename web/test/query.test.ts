@@ -227,28 +227,6 @@ describe("QueryCache", () => {
     expect(used).toEqual(["fetcher", "refresher"])
   })
 
-  test("refreshActive refreshes keys on screen and external refreshers, and rejects on a failure", async () => {
-    const { cache, calls, answers } = setup()
-    answers.set("/on", 1)
-    answers.set("/off", 1)
-    await cache.fetch("/off")
-    cache.observe("/on")
-    let external = 0
-    const stop = cache.onRefreshAll(async () => {
-      external++
-    })
-    calls.length = 0
-    await cache.refreshActive()
-    expect(calls).toEqual(["/on"])
-    expect(external).toBe(1)
-
-    answers.delete("/on")
-    await expect(cache.refreshActive()).rejects.toThrow("no answer for /on")
-    stop()
-    await cache.refreshActive().catch(() => {})
-    expect(external).toBe(2)
-  })
-
   test("counts fetches and tracked actions in flight", async () => {
     const { cache } = setup()
     const seen: number[] = []

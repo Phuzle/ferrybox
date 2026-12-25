@@ -53,7 +53,7 @@ command-line tool.
 
 PostgreSQL, MySQL, MariaDB, MongoDB and Redis are dumped with their own tools, here or inside a container, and any
 command's output can be a source. A command that fails, is killed or ends too early fails the backup: a short dump is
-never committed. [Backing up databases](https://github.com/Phuzle/ferrybox/blob/main/docs/databases.md) has the settings, how passwords are found, and how to
+never committed. [Backing up databases](https://github.com/Phuzle/ferrybox/blob/main/docs/site/sync/databases.md) has the settings, how passwords are found, and how to
 load each dump back. `backup({ signal })` takes an `AbortSignal` that stops a run and the commands it started.
 
 The low-level pieces are exported too: `chunkStream`, `canonical`, `parseManifest`, `verifyReceipt`, `HttpClient`,

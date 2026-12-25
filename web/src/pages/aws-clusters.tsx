@@ -1,10 +1,13 @@
 import * as React from "react"
-import { CheckIcon, ContainerIcon, FilePlus2Icon, RefreshCwIcon, SearchIcon, ShipWheelIcon, TerminalIcon } from "lucide-react"
+import { CheckIcon, ContainerIcon, EllipsisIcon, FilePlus2Icon, SearchIcon, ShipWheelIcon, TerminalIcon, Trash2Icon } from "lucide-react"
 
 import { AWSSignInDialog } from "@/components/aws-sign-in"
+import { CheckAgain } from "@/components/check-again"
 import { NavTabs, type NavTab } from "@/components/nav-tabs"
+import { EmptyPage, Learn, LearnMore } from "@/components/learn"
 import { Failed, Nothing, PageHeader, Reading } from "@/components/page"
 import { State, Why, healthTone } from "@/components/state"
+import { useConfirm } from "@/components/sync-bits"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -14,6 +17,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import {
@@ -29,9 +33,11 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
+import { useAsked } from "@/hooks/use-asked"
 import { runAction } from "@/lib/actions"
-import { awsSignedOut } from "@/lib/api"
+import { ApiError, awsSignedOut } from "@/lib/api"
 import {
+  addedContext,
   anyChecking,
   awsClusters,
   clusterForwards,
@@ -48,18 +54,21 @@ import {
   type KubeconfigConfirm,
   type KubeContext,
   type KubeContexts,
+  type RemoveContextAsk,
 } from "@/lib/aws-clusters"
 import { awsDBKeys, sessionPath, type Forward } from "@/lib/aws-databases"
-import { plural, sentence, timeAgo } from "@/lib/format"
+import { plural, sentence, timeAgo, oldest } from "@/lib/format"
 import { queryCache } from "@/lib/query"
-import { Link, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
+import { Link, navigate, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
 import { byTone } from "@/lib/tone"
+import { removeContextPath, undoIf } from "@/lib/undo"
 import { useQuery } from "@/lib/use-query"
 import { CopyButton, NoProfiles, ProfilePicker, SignedOut, errorText, statusWord, useAWSProfile } from "@/pages/aws-databases"
 
 // ---- data
 
-export type ClustersLoad = { data?: AWSClusters; error?: unknown; loading: boolean }
+// at is when the answer came.
+export type ClustersLoad = { data?: AWSClusters; error?: unknown; loading: boolean; at?: number }
 
 // useClusters is a profile's EKS clusters from the query cache; the daemon
 // keeps the list for a minute, so it is asked again at that pace.
@@ -67,10 +76,10 @@ export function useClusters(profile?: string, region?: string): ClustersLoad {
   const q = useQuery<AWSClusters>(profile ? clusterKeys.list(profile, region) : null, {
     pollMs: 60_000,
     fetcher: () => awsClusters.list(profile!, region),
-    // Refresh asks AWS, not the daemon's one-minute cache.
+    // Check again asks AWS, not the daemon's one-minute cache.
     refresher: () => awsClusters.list(profile!, region, true),
   })
-  return { data: q.data, error: q.error, loading: q.loading || q.fetching }
+  return { data: q.data, error: q.error, loading: q.loading || q.fetching, at: q.data && q.updatedAt }
 }
 
 // useKubeContexts is the kubeconfig's contexts. The daemon checks their
@@ -81,7 +90,7 @@ export function useKubeContexts() {
   return useQuery<KubeContexts>(clusterKeys.contexts, {
     pollMs: checking ? 2_000 : 30_000,
     staleMs: checking ? 1_000 : 2_000,
-    // Refresh checks every context again now.
+    // Check again checks every context again now.
     refresher: () => awsClusters.contexts(true),
   })
 }
@@ -118,11 +127,24 @@ function refreshContexts() {
 export function useContextAction() {
   const [busy, setBusy] = React.useState<string>()
   const use = async (c: KubeContext) => {
+    const before = queryCache.state<KubeContexts>(clusterKeys.contexts).data?.contexts.find((x) => x.current && x.name !== c.name)?.name
     setBusy(c.name)
     await runAction(() => awsClusters.useContext(c.name), {
       success: {
         title: `kubectl now uses ${contextShortName(c.name)}`,
         description: "kubectl config use-context: new terminals and commands use it.",
+        undo: before
+          ? {
+              undo: () =>
+                void undoIf({
+                  unchanged: async () => (await awsClusters.contexts()).current === c.name,
+                  undo: () => awsClusters.useContext(before),
+                  success: `kubectl uses ${contextShortName(before)} again`,
+                  error: "kubectl's context was not put back",
+                  invalidate: clusterKeys.contexts,
+                }),
+            }
+          : undefined,
       },
       error: `Could not switch kubectl to ${contextShortName(c.name)}`,
       invalidate: clusterKeys.contexts,
@@ -268,6 +290,7 @@ function AddToKubeconfigDialog({
         success: (r) => ({
           title: `Added ${cluster.name} to the kubeconfig`,
           description: r.backup ? `Context ${contextShortName(r.context)}; the old file is in ${r.backup}.` : `Context ${contextShortName(r.context)} in ${r.file}.`,
+          undo: addedContext(r) ? { undo: () => navigate(removeContextPath(r.context)) } : undefined,
         }),
         error: `Could not add ${cluster.name} to the kubeconfig`,
         invalidate: [clusterKeys.lists, clusterKeys.contexts],
@@ -371,7 +394,7 @@ export function ClustersPage({ path }: { path: string }) {
   const contexts = path === contextsPath()
   return (
     <>
-      <PageHeader title="Clusters" actions={contexts ? <CheckContexts /> : <PickCluster />} />
+      <PageHeader title="Clusters" summary={contexts ? <>The clusters that kubectl on this Mac knows, and which one it talks to. <LearnMore slug="aws/clusters" what="contexts" /></> : <>The Kubernetes clusters in AWS that a profile can see. <LearnMore slug="aws/clusters" what="clusters" /></>} actions={contexts ? <CheckContexts /> : <PickCluster />} />
       <NavTabs tabs={tabs} path={path} label="Clusters" />
       {contexts ? <ContextsTab /> : <ClustersTab />}
     </>
@@ -386,22 +409,14 @@ function PickCluster() {
   return (
     <>
       <ProfilePicker profiles={profiles} value={profileName} onChange={(p) => setSearchParams({ profile: p })} />
-      <Button variant="outline" size="icon" aria-label="Ask AWS again" title="Ask AWS again" disabled={load.loading} onClick={() => askAgain(profileName)}>
-        {load.loading ? <Spinner /> : <RefreshCwIcon />}
-      </Button>
+      <CheckAgain at={load.at} busy={load.loading} onCheck={() => void askAgain(profileName)} />
     </>
   )
 }
 
 function CheckContexts() {
   const q = useKubeContexts()
-  const busy = q.fetching || anyChecking(q.data)
-  return (
-    <Button variant="outline" disabled={busy} onClick={refreshContexts}>
-      {busy ? <Spinner data-icon="inline-start" /> : <RefreshCwIcon data-icon="inline-start" />}
-      Check now
-    </Button>
-  )
+  return <CheckAgain at={oldest((q.data?.contexts ?? []).map((c) => c.health.checked))} busy={q.fetching || anyChecking(q.data)} onCheck={() => void refreshContexts()} />
 }
 
 function ClustersTab() {
@@ -414,7 +429,7 @@ function ClustersTab() {
 
   if (status.error && !status.data) return <Failed title="Could not read the AWS profiles" error={status.error} onRetry={() => void status.refresh()} />
   if (status.loading) return <Reading what="the clusters" />
-  if (!profileName) return <NoProfiles />
+  if (!profileName) return <NoProfiles what="clusters" />
 
   return (
     <>
@@ -482,7 +497,8 @@ function ClustersTable({
   }, [all, search])
 
   if (!load.data) return <Reading what="the clusters" />
-  if (all.length === 0) return <Nothing>No clusters in {profile}</Nothing>
+  if (all.length === 0)
+    return <EmptyPage illustration="clusters" title={`${profile} sees no cluster`} text="AWS lists no EKS cluster for this account, role and region. Pick another profile at the top, or ask AWS again if one was just made." guide="aws/clusters" />
   return (
     <section className="flex flex-col gap-4" aria-label="Clusters">
       {(all.length > 8 || !!search) && (
@@ -543,6 +559,7 @@ function ClustersTable({
           })}
         </TableBody>
       </Table>
+      <Learn page="clusters" count={all.length} />
     </section>
   )
 }
@@ -552,6 +569,9 @@ function ClustersTable({
 function ContextsTab() {
   const q = useKubeContexts()
   const { busy, use } = useContextAction()
+  const remove = useRemoveContext()
+  // The Undo of adding a cluster comes with ?remove=<context>.
+  useAsked("remove", !!q.data?.kubectl, remove.open)
 
   if (q.error && !q.data) return <Failed title="Could not read the kubeconfig" error={q.error} onRetry={refreshContexts} />
   if (!q.data) return <Reading what="the contexts" />
@@ -568,7 +588,17 @@ function ContextsTab() {
   return (
     <section className="flex flex-col gap-3" aria-label="kubectl contexts">
       {data.contexts.length === 0 ? (
-        <Nothing>No contexts yet. Add a cluster to the kubeconfig from the Clusters tab.</Nothing>
+        <EmptyPage
+          illustration="clusters"
+          title="kubectl knows no cluster yet"
+          text="A context is a cluster and how to sign in to it, under one name. Add a cluster from the Clusters tab, and kubectl can talk to it."
+          action={
+            <Button asChild>
+              <Link href={clustersPath()}>Open Clusters</Link>
+            </Button>
+          }
+          guide="aws/clusters"
+        />
       ) : (
         <Table aria-label="Contexts">
           <TableHeader>
@@ -585,16 +615,59 @@ function ContextsTab() {
           </TableHeader>
           <TableBody>
             {[...data.contexts].sort((a, b) => byTone(contextTone(a), contextTone(b))).map((c) => (
-              <ContextRow key={c.name} c={c} busy={busy === c.name} onUse={() => use(c)} />
+              <ContextRow key={c.name} c={c} busy={busy === c.name} onUse={() => use(c)} onRemove={() => remove.open(c.name)} />
             ))}
           </TableBody>
         </Table>
       )}
+      {remove.dialog}
+      <Learn page="contexts" count={data.contexts.length} />
     </section>
   )
 }
 
-function ContextRow({ c, busy, onUse }: { c: KubeContext; busy: boolean; onUse: () => void }) {
+// useRemoveContext takes a context out of the kubeconfig, after its dialog
+// said what goes. ferrybox backs the file up first.
+function useRemoveContext() {
+  const [name, setName] = React.useState("")
+  const asking = React.useRef("")
+  const short = contextShortName(name)
+  const confirm = useConfirm<RemoveContextAsk>({
+    ask: () => awsClusters.askRemoveContext(asking.current),
+    run: (token) => awsClusters.removeContext(asking.current, token),
+    title: `Remove ${short} from the kubeconfig?`,
+    body: (a) => (
+      <>
+        <dl className="grid grid-cols-[5rem_minmax(0,1fr)] gap-x-4 gap-y-2 text-foreground">
+          <dt className="text-muted-foreground">Removes</dt>
+          <dd className="wrap-anywhere">
+            The context{a.cluster && a.user ? ", its cluster and its user" : a.cluster ? " and its cluster" : a.user ? " and its user" : ""}
+          </dd>
+          <dt className="text-muted-foreground">From</dt>
+          <dd className="font-mono text-xs break-all">{a.file}</dd>
+          <dt className="text-muted-foreground">Backup in</dt>
+          <dd className="font-mono text-xs break-all">{a.backup_dir}</dd>
+        </dl>
+        {(!a.cluster || !a.user) && <p>What another context uses too stays.</p>}
+        {a.current && <p>It is the current context: kubectl has none after this, until you pick one with Use.</p>}
+        <p>Nothing changes in the cluster itself.</p>
+      </>
+    ),
+    action: "Remove from kubeconfig",
+    success: `Removed ${short} from the kubeconfig`,
+    error: `${short} was not removed`,
+    invalidate: [clusterKeys.lists, clusterKeys.contexts],
+    stale: (e) => e instanceof ApiError && e.status === 409,
+  })
+  const open = (context: string) => {
+    asking.current = context
+    setName(context)
+    confirm.open()
+  }
+  return { open, dialog: confirm.dialog }
+}
+
+function ContextRow({ c, busy, onUse, onRemove }: { c: KubeContext; busy: boolean; onUse: () => void; onRemove: () => void }) {
   const short = contextShortName(c.name)
   const page = c.eks_cluster && c.profile ? clusterPath(c.profile, c.eks_cluster) : undefined
   return (
@@ -632,6 +705,19 @@ function ContextRow({ c, busy, onUse }: { c: KubeContext; busy: boolean; onUse: 
             </Button>
           )}
           {!c.current && <UseContextButton c={c} busy={busy} onUse={onUse} />}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon-sm" aria-label={`More for ${short}`}>
+                <EllipsisIcon />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-auto min-w-44">
+              <DropdownMenuItem variant="destructive" onSelect={onRemove}>
+                <Trash2Icon />
+                Remove from kubeconfig…
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </span>
       </TableCell>
     </TableRow>

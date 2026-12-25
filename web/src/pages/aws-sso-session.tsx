@@ -1,10 +1,12 @@
 import * as React from "react"
-import { EllipsisIcon, LogInIcon, LogOutIcon, RefreshCwIcon, Trash2Icon, UserPlusIcon } from "lucide-react"
+import { EllipsisIcon, LogInIcon, LogOutIcon, Trash2Icon, UserPlusIcon } from "lucide-react"
 
 import { ProfileState, SignInText, useNow } from "@/components/aws-bits"
 import { DeleteSSODialog } from "@/components/aws-config-history"
 import { AWSSignInDialog, useFollowSignIns } from "@/components/aws-sign-in"
 import { PickRolesDialog, SignOutDialog } from "@/components/aws-sso-dialogs"
+import { CheckAgain } from "@/components/check-again"
+import { Learn } from "@/components/learn"
 import { Details, Facts, Failed, Field, Nothing, PageHeader, Reading, Section } from "@/components/page"
 import { Why } from "@/components/state"
 import { Button } from "@/components/ui/button"
@@ -21,7 +23,7 @@ import {
 import { runAction } from "@/lib/actions"
 import type { AWSStatus } from "@/lib/api"
 import { awsApi, awsKeys, lastSignInError, profilePath, profilesOf, signingIn, signInState, ssoListPath } from "@/lib/aws"
-import { countdown, dateTime, plural, sentence, timeAgo } from "@/lib/format"
+import { countdown, dateTime, plural, sentence, timeAgo, oldest } from "@/lib/format"
 import { Link, navigate, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
 import { useQuery } from "@/lib/use-query"
 import type { SSOList } from "@/pages/aws-sso"
@@ -156,10 +158,7 @@ export function AWSSSOSessionPage({ name }: { name: string }) {
         title="Profiles"
         plain
         actions={
-          <Button size="sm" variant="ghost" disabled={checking || profiles.length === 0} onClick={checkProfiles}>
-              {checking ? <Spinner data-icon="inline-start" /> : <RefreshCwIcon data-icon="inline-start" />}
-              Check now
-            </Button>
+          <CheckAgain size="sm" at={oldest(profiles.map((p) => p.checked_at))} busy={checking} disabled={profiles.length === 0} onCheck={() => void checkProfiles()} />
         }
       >
         {!status.data ? (
@@ -228,6 +227,8 @@ export function AWSSSOSessionPage({ name }: { name: string }) {
           </Field>
         </Section>
       </Details>
+
+      <Learn page="sso" count={Math.max(1, profiles.length)} />
 
       {showSignIn && <AWSSignInDialog session={s.name} onClose={closeSignIn} onDone={closeSignIn} />}
       {signOut && <SignOutDialog session={s.name} profiles={profiles} onClose={() => setSignOut(false)} />}

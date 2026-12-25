@@ -38,9 +38,21 @@ import {
   type AWSRoleProfile,
 } from "@/lib/api"
 import { awsApi, awsKeys } from "@/lib/aws"
+import { revertPath } from "@/lib/aws-history"
 import { plural, sentence } from "@/lib/format"
 import { queryCache } from "@/lib/query"
+import { navigate } from "@/lib/router"
+import { undoToast } from "@/lib/undo"
 import { useQuery } from "@/lib/use-query"
+
+// addedToast says what an edit of ~/.aws/config added. Its Undo opens the
+// revert of that change, which lists what goes.
+function addedToast(title: string, res: AWSEdit) {
+  const t = { title, description: res.backup ? `Backup: ${res.backup}` : undefined }
+  const id = res.history
+  if (id) undoToast(t, { undo: () => navigate(revertPath(id)) })
+  else toast.success(title, { description: t.description })
+}
 
 // The AWS SSO dialogs (convention 4): add an SSO session (form, the change
 // to confirm, the browser sign-in, then the roles to turn into profiles),
@@ -260,7 +272,7 @@ export function AddSessionDialog({ onClose }: { onClose: () => void }) {
             apply={(diff) => api.awsAddSSO(session, true, diff)}
             onCancel={() => setStep({ step: "form" })}
             onApplied={(res) => {
-              toast.success(`Added ${session.name}`, { description: res.backup ? `Backup: ${res.backup}` : undefined })
+              addedToast(`Added ${session.name}`, res)
               changed()
               setStep({ step: "sign-in" })
             }}
@@ -387,9 +399,7 @@ function PickRoles({ session, onDone, onSignIn }: { session: string; onDone: () 
         apply={(diff) => api.awsAddProfiles(chosen, true, diff)}
         onCancel={() => setEdit(undefined)}
         onApplied={(res) => {
-          toast.success(`Added ${plural(chosen.length, "profile")}`, {
-            description: res.backup ? `Backup: ${res.backup}` : undefined,
-          })
+          addedToast(`Added ${plural(chosen.length, "profile")}`, res)
           changed()
           onDone()
         }}

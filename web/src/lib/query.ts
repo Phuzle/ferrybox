@@ -74,9 +74,6 @@ export class QueryCache {
   private entries = new Map<string, Entry>()
   private all = new Set<() => void>()
   private inflight = 0
-  // Refreshers of data kept outside the cache (pages still on usePoll):
-  // the header's Refresh button calls them too.
-  private external = new Set<() => Promise<unknown>>()
   private now: () => number
   private defaultFetch: (key: string) => Promise<unknown>
 
@@ -206,25 +203,10 @@ export class QueryCache {
   }
 
   // refresh is a fetch the user asked for: it uses the key's refresher
-  // (e.g. "ask AWS again, skip the daemon's own cache") when there is one.
+  // (e.g. "ask AWS again, skip the daemon's own cache"; Check again) when there is one.
   refresh<T>(key: string): Promise<T> {
     const e = this.entry(key)
     return this.fetch<T>(key, { fetcher: (e.refresher ?? e.fetcher) as Fetcher<T> | undefined, force: true })
-  }
-
-  // refreshActive refreshes every key on screen and the external
-  // refreshers; it rejects with the first failure once all have settled.
-  async refreshActive(): Promise<void> {
-    const calls = [...this.activeKeys().map((k) => this.refresh(k)), ...[...this.external].map((f) => f())]
-    const results = await Promise.allSettled(calls)
-    const failed = results.find((r) => r.status === "rejected")
-    if (failed) throw (failed as PromiseRejectedResult).reason
-  }
-
-  // onRefreshAll adds a refresher for data the cache does not hold.
-  onRefreshAll(f: () => Promise<unknown>): () => void {
-    this.external.add(f)
-    return () => this.external.delete(f)
   }
 
   // ---- changing

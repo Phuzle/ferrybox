@@ -1,18 +1,21 @@
 import * as React from "react"
-import { CheckIcon, CopyIcon, EllipsisIcon, EyeIcon, EyeOffIcon, RefreshCcwDotIcon, ServerIcon, Trash2Icon, UploadIcon } from "lucide-react"
-import { toast } from "sonner"
+import { CheckIcon, CopyIcon, EllipsisIcon, EyeIcon, EyeOffIcon, RefreshCcwDotIcon, ServerIcon, ServerOffIcon, Trash2Icon, UploadIcon } from "lucide-react"
 
 import { RotateDialog, RotationSection, useRotation } from "@/components/key-rotation"
+import { Learn } from "@/components/learn"
 import { Details, Facts, Failed, Field, Nothing, PageHeader, Reading, Section } from "@/components/page"
+import { useRemoveFromHost } from "@/components/remove-from-host"
 import { State, healthLabel, healthTone } from "@/components/state"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { useAsked } from "@/hooks/use-asked"
 import { useSSHFolder } from "@/hooks/use-ssh-folder"
 import { copyText, runAction } from "@/lib/actions"
 import type { HostsResponse } from "@/lib/api"
 import { dateTime, timeAgo } from "@/lib/format"
+import { keyHosts, onHostText, type KeyHost } from "@/lib/key-hosts"
 import { baseName, findAnyKey, hideKey, hostPath, hostsUsing, keysKeys, typeText, type AnyKey } from "@/lib/keys"
 import { keysApi, type KeyDetail, type KeyList, type Prompt } from "@/lib/keys-api"
 import { shownHealth } from "@/lib/overview"
@@ -25,6 +28,7 @@ import {
   InstallDialog,
   RemoveDialog,
   storeWords,
+  toastInstall,
   WaitingPrompts,
   whereText,
   whereTip,
@@ -50,6 +54,10 @@ export function KeyPage({ id, hosts, prompts }: { id: string; hosts: Poll<HostsR
     [allHosts]
   )
 
+  const fromHost = useRemoveFromHost({ keys: list.data?.keys, hosts: hosts.data?.hosts })
+  // An install's Undo and the timeline come with ?remove=<host>.
+  useAsked("remove", k?.kind === "key" && !!hosts.data, (host) => k?.kind === "key" && fromHost.open(k.key, host))
+
   if (!k || !list.data) {
     return (
       <>
@@ -73,10 +81,8 @@ export function KeyPage({ id, hosts, prompts }: { id: string; hosts: Poll<HostsR
   }
 
   const v = view(k, store)
-  const using = hostsUsing(k, allHosts)
-  const installed = k.kind === "key" ? (k.key.hosts ?? []) : []
-
-  const others = installed.filter((n) => !using.some((h) => h.name === n))
+  const on: KeyHost[] =
+    k.kind === "key" ? keyHosts(k.key, allHosts) : hostsUsing(k, allHosts).map((h) => ({ dest: h.name, host: h, installed: false, logsIn: true }))
   const facts: [string, React.ReactNode][] = [
     ["Type", typeText(v.type, v.bits)],
     ["Kept in", <span key="w" title={v.whereHelp}>{v.where}</span>],
@@ -136,8 +142,8 @@ export function KeyPage({ id, hosts, prompts }: { id: string; hosts: Poll<HostsR
         }
       />
 
-      {/* The install dialog shows its own job's question. */}
-      {!installing.key && <WaitingPrompts prompts={prompts} />}
+      {/* The dialogs show their own job's question. */}
+      {!installing.key && !fromHost.shown && <WaitingPrompts prompts={prompts} />}
 
       {rotation && <RotationSection keyID={v.id} rotation={rotation} />}
 
@@ -149,35 +155,17 @@ export function KeyPage({ id, hosts, prompts }: { id: string; hosts: Poll<HostsR
         </Section>
       )}
 
-      <Section title="Hosts" plain>
-        {using.length === 0 ? (
-          <Nothing>No host logs in with this key</Nothing>
+      <Section title="On these hosts" plain>
+        {on.length === 0 ? (
+          <Nothing>{k.kind === "key" ? "On no host yet. Install it on one, then log in there with it." : "No host logs in with this key"}</Nothing>
         ) : (
-          <Table aria-label="Hosts that log in with it">
+          <Table aria-label="On these hosts" className="border-t">
             <TableBody>
-              {using.map((h) => (
-                <TableRow key={h.name} {...rowLink(hostPath(h.name))}>
-                  <TableCell>
-                    <Link href={hostPath(h.name)} className="font-medium underline-offset-4 hover:underline">
-                      {h.name}
-                    </Link>
-                  </TableCell>
-                  <TableCell className="hidden text-muted-foreground sm:table-cell">
-                    {h.user && `${h.user}@`}
-                    {h.hostname}
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <State tone={healthTone[shownHealth(h).state]}>{healthLabel[shownHealth(h).state]}</State>
-                  </TableCell>
-                </TableRow>
+              {on.map((x) => (
+                <OnHost key={x.dest} on={x} name={v.name} onRemove={k.kind === "key" ? () => fromHost.open(k.key, x.dest) : undefined} />
               ))}
             </TableBody>
           </Table>
-        )}
-        {others.length > 0 && (
-          <p className="text-muted-foreground">
-            Also installed on <HostLinks names={others} known={hostNames} />
-          </p>
         )}
       </Section>
 
@@ -204,6 +192,8 @@ export function KeyPage({ id, hosts, prompts }: { id: string; hosts: Poll<HostsR
         </Section>
       </Details>
 
+      <Learn page="key" count={Math.max(1, on.length)} />
+
       {rotating && k.kind === "key" && <RotateDialog target={k.key} keys={list.data.keys} onClose={() => setRotating(false)} />}
       <InstallDialog
         key={`s${installing.n}`}
@@ -212,10 +202,7 @@ export function KeyPage({ id, hosts, prompts }: { id: string; hosts: Poll<HostsR
         onOpenChange={(o) => !o && setInstalling((s) => ({ n: s.n }))}
         onFinished={(j) => {
           queryCache.invalidate(keysKeys.list)
-          if (!installing.key) {
-            if (j.state === "done") toast.success(`Installed ${j.key} on ${j.host}`)
-            else toast.error(`${j.key} was not installed on ${j.host}`, { description: j.error })
-          }
+          if (!installing.key) toastInstall(j)
         }}
       />
       <RemoveDialog
@@ -227,6 +214,7 @@ export function KeyPage({ id, hosts, prompts }: { id: string; hosts: Poll<HostsR
         }}
         onStale={(ks) => askRemove(ks[0], true)}
       />
+      {fromHost.dialog}
     </>
   )
 }
@@ -269,23 +257,37 @@ function view(k: AnyKey, store: StoreWords) {
   }
 }
 
-// HostLinks names hosts, each a link to its page; a name ssh's config does
-// not have (an install to user@address, or a host removed since) is text.
-function HostLinks({ names, known }: { names: string[]; known: string[] }) {
+// OnHost is one host of "On these hosts". One that ssh's config does not
+// have (an address given by hand, or a host removed since) is text.
+function OnHost({ on, name, onRemove }: { on: KeyHost; name: string; onRemove?: () => void }) {
+  const h = on.host
   return (
-    <span className="inline-flex flex-wrap gap-x-3 gap-y-1 text-foreground">
-      {names.map((n) =>
-        known.includes(n) ? (
-          <Link key={n} href={hostPath(n)} className="font-medium underline-offset-4 hover:underline">
-            {n}
+    <TableRow {...(h ? rowLink(hostPath(h.name)) : {})}>
+      <TableCell className="max-w-0 min-w-32 sm:w-1/4">
+        {h ? (
+          <Link href={hostPath(h.name)} className="block truncate font-medium underline-offset-4 hover:underline">
+            {h.name}
           </Link>
         ) : (
-          <span key={n} className="font-medium">
-            {n}
+          <span className="block truncate font-medium" title={on.dest}>
+            {on.dest}
           </span>
-        )
-      )}
-    </span>
+        )}
+      </TableCell>
+      <TableCell className="hidden text-muted-foreground lg:table-cell">{h ? `${h.user ? `${h.user}@` : ""}${h.hostname}` : "Not in your SSH config"}</TableCell>
+      <TableCell className="hidden text-muted-foreground sm:table-cell" title={on.installed ? "ferrybox put the key there" : "ferrybox did not put the key there: the host's entry names it"}>
+        {onHostText(on)}
+      </TableCell>
+      <TableCell className="hidden md:table-cell">{h && <State tone={healthTone[shownHealth(h).state]}>{healthLabel[shownHealth(h).state]}</State>}</TableCell>
+      <TableCell className="w-0 text-right">
+        {onRemove && (
+          <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={onRemove} aria-label={`Remove ${name} from ${on.dest}`}>
+            <ServerOffIcon data-icon="inline-start" />
+            Remove from host
+          </Button>
+        )}
+      </TableCell>
+    </TableRow>
   )
 }
 

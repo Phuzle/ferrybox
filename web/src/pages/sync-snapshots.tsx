@@ -1,6 +1,7 @@
 import * as React from "react"
 import { CalendarClockIcon, ChevronRightIcon, ChevronsLeftIcon } from "lucide-react"
 
+import { EmptyPage, Learn, LearnMore } from "@/components/learn"
 import { Failed, Nothing, PageHeader, Reading } from "@/components/page"
 import { State } from "@/components/state"
 import { NotHere, PageButton, When } from "@/components/sync-bits"
@@ -11,7 +12,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { dateTime } from "@/lib/format"
 import { withSearch } from "@/lib/paths"
 import { Link, navigate, rowLink, useSearchParam } from "@/lib/router"
-import { errorCode, formatBytes, jobPath, retentionText, snapshotPath, snapshotsPath, syncKeys, type SnapshotList, type SyncJob } from "@/lib/sync"
+import { appsPath, errorCode, formatBytes, jobPath, retentionText, snapshotPath, snapshotsPath, syncKeys, type SnapshotList, type SyncJob } from "@/lib/sync"
 import { useQuery } from "@/lib/use-query"
 
 // SyncSnapshotsPage (/sync/snapshots) lists every backup job, or with
@@ -34,6 +35,7 @@ function JobsList({ app }: { app?: string }) {
     <>
       <PageHeader
         title="Snapshots"
+        summary={<>Every backup that you can go back to, by job. <LearnMore slug="sync/restore" what="restoring a snapshot" /></>}
         actions={
           app && (
             <Button variant="outline" asChild>
@@ -46,10 +48,26 @@ function JobsList({ app }: { app?: string }) {
       {!q.data ? (
         q.error ? null : <Reading what="the list" />
       ) : jobs.length === 0 ? (
-        <Nothing>{app ? `${app} has no backup yet` : "No backups yet"}</Nothing>
+        app ? (
+          <Nothing>{app} has no backup yet</Nothing>
+        ) : (
+          <EmptyPage
+            illustration="snapshots"
+            title="Nothing to go back to yet"
+            text="A snapshot is your data as it was at one moment."
+            steps={["Every backup that works adds one here.", "Open it to look at its files, take one back, or see what changed.", "Old ones go by themselves. Each job says how long to keep them."]}
+            action={
+              <Button asChild>
+                <Link href={appsPath}>Open Apps</Link>
+              </Button>
+            }
+            guide="sync/restore"
+          />
+        )
       ) : (
         <SyncJobsTable jobs={jobs} showApp onRetention={setRetention} />
       )}
+      <Learn page="snapshots" count={jobs.length} />
       {retention && <RetentionDialog job={retention} onClose={() => setRetention(undefined)} />}
     </>
   )

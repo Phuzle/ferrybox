@@ -1,7 +1,8 @@
 import * as React from "react"
 import { PlusIcon } from "lucide-react"
 
-import { Failed, Nothing, PageHeader, Reading, ShowRest } from "@/components/page"
+import { EmptyPage, Learn, LearnMore } from "@/components/learn"
+import { Failed, PageHeader, Reading, ShowRest } from "@/components/page"
 import { State } from "@/components/state"
 import { When } from "@/components/sync-bits"
 import { AddAppDialog } from "@/components/sync-dialogs"
@@ -54,16 +55,27 @@ export function SyncAppsPage() {
   const pulls = useQuery<{ apps: PullApp[] }>(pullKeys.pulls, { pollMs: 30_000 }).data?.apps
   const schedules = useQuery<{ schedules: Schedule[] }>(pullKeys.schedules, { pollMs: 60_000 }).data?.schedules
   const list = backupApps(apps.data?.tenants ?? [], backupJobs(pulls ?? [], schedules ?? []))
+  const none = !!apps.data && list.length === 0
   const [more, setMore] = React.useState(false)
   const { shown, rest } = folded(list, (a) => a.tone === "ok", more)
   return (
     <>
-      <PageHeader title="Apps" actions={add} />
+      <PageHeader title="Apps" summary={<>What you back up. An app has jobs, such as its database and its uploads, and each job has its backups. <LearnMore slug="sync/overview" what="apps and backups" /></>} actions={!none && add} />
       {apps.error && <Failed title="Could not read the apps" error={apps.error} />}
       {!apps.data ? (
         apps.error ? null : <Reading what="the list" />
       ) : list.length === 0 ? (
-        <Nothing>{drafts ? "No apps yet. Set up a new backup, or add an app that sends its own." : "No apps yet. Add one: its backups show here."}</Nothing>
+        <EmptyPage
+          illustration="apps"
+          title="Back up your first app"
+          steps={
+            drafts
+              ? ["Say where the app runs: on one of your hosts, or on this Mac.", "Say what to save, such as its database and its uploads, and how often.", "Approve it once in a terminal. From then on ferrybox fetches it by itself."]
+              : ["Add an app. ferrybox shows its token once.", "Give the token to the ferrybox client in your app.", "Its backups arrive here, and each one becomes a snapshot."]
+          }
+          action={add}
+          guide="sync/overview"
+        />
       ) : (
         <Table aria-label="Apps">
           <TableHeader>
@@ -97,6 +109,7 @@ export function SyncAppsPage() {
         </Table>
       )}
       <ShowRest rest={rest} what="apps that are up to date" onShow={() => setMore(true)} />
+      <Learn page="apps" count={list.length} />
       {adding && <AddAppDialog onClose={() => setAdding(false)} />}
     </>
   )

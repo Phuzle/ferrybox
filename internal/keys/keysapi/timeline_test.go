@@ -17,8 +17,10 @@ func TestJobLine(t *testing.T) {
 	hist.Record(jobLine("install", k, "web", "", failed))
 	hist.Record(jobLine("uninstall", k, "web", "", nil))
 	hist.Record(jobLine("uninstall", k, "web", "", failed))
+	hist.Record(jobLine("uninstall", k, "web", keys.Absent, nil))
 	if got := hist.Take(); !slices.Equal(got, []string{"key ok deploy: Key installed on web (It was there already)", "key failed deploy: Key not installed on web",
-		"key ok deploy: Key removed from web", "key failed deploy: Key not removed from web"}) {
+		"key ok deploy: Key removed from web", "key failed deploy: Key not removed from web",
+		"key ok deploy: Key removed from web (It was not there)"}) {
 		t.Errorf("%q", got)
 	}
 }

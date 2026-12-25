@@ -16,9 +16,10 @@ import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { runAction } from "@/lib/actions"
 import type { HostsResponse } from "@/lib/api"
-import { connectionNameFor, connectionNameProblem, connectionPath, defaultLate, formOf, hostName, isDatabase, lateProblem, loginProblem, newSource, noLogin, pathProblem, pullApi, pullCommands, pullJobPath, pullKeys, runtimes, scheduleData, sizeProblem, sourceProblem, spanText, targetProblem, timingProblem, timingText, weekdays, withKind, type Connection, type DatabaseLogin, type PullApp, type PullAppForm, type PullJob, type PullJobForm, type Runtime, type Schedule, type Timing, type TimingKind } from "@/lib/pulls"
+import { connectionNameFor, connectionNameProblem, connectionPath, defaultLate, formOf, hostName, isDatabase, lateProblem, loginProblem, newSource, noLogin, pathProblem, pullApi, pullCommands, pullJobPath, pullKeys, runtimes, sameTiming, scheduleData, sizeProblem, sourceProblem, spanText, targetProblem, timingFrom, timingProblem, timingText, weekdays, withKind, type Connection, type DatabaseLogin, type PullApp, type PullAppForm, type PullJob, type PullJobForm, type Runtime, type Schedule, type Timing, type TimingKind } from "@/lib/pulls"
 import { navigate } from "@/lib/router"
 import { appNameProblem, appPath, wholeNumber } from "@/lib/sync"
+import { undoIf } from "@/lib/undo"
 import { useQuery } from "@/lib/use-query"
 
 // While a command waits to be run, the lists are asked for this often: the
@@ -384,6 +385,23 @@ function WhenFields({ when, onChange, pushed }: { when: When; onChange: (w: When
 }
 
 // ScheduleDialog saves when a job runs. pushed: see WhenFields.
+// undoSchedule puts a job's schedule back as it was before a save, if it is
+// still what the save made it. A removed one comes back with its times; its
+// pause does too.
+function undoSchedule(app: string, job: string, before: Schedule | undefined, saved: Timing | undefined) {
+  return undoIf<unknown>({
+    unchanged: async () => sameTiming((await pullApi.schedules()).schedules.find((s) => s.tenant === app && s.job === job), saved),
+    undo: async () => {
+      if (!before) return pullApi.removeSchedule(app, job)
+      await pullApi.setSchedule(app, job, timingFrom(before))
+      if (before.paused && !saved) await pullApi.pause(app, job, true)
+    },
+    success: `Put the schedule of ${app}/${job} back`,
+    error: "The schedule was not put back",
+    invalidate: scheduleData,
+  })
+}
+
 export function ScheduleDialog({ app, job, schedule, pushed, onClose }: { app: string; job: string; schedule?: Schedule; pushed?: boolean; onClose: () => void }) {
   const [w, setW] = React.useState(() => whenOf(schedule, pushed ? "none" : "daily"))
   const [busy, setBusy] = React.useState(false)
@@ -395,7 +413,11 @@ export function ScheduleDialog({ app, job, schedule, pushed, onClose }: { app: s
     setBusy(true)
     const t = timingOf(w)
     const r = await runAction<unknown>(() => (nothing(w) ? pullApi.removeSchedule(app, job) : pullApi.setSchedule(app, job, t)), {
-      success: pushed ? `Saved the alert of ${id}` : nothing(w) ? `${id} runs only when you start it` : { title: `Saved the schedule of ${id}`, description: timingText(t) },
+      success: {
+        title: pushed ? `Saved the alert of ${id}` : nothing(w) ? `${id} runs only when you start it` : `Saved the schedule of ${id}`,
+        description: pushed || nothing(w) ? undefined : timingText(t),
+        undo: { undo: () => void undoSchedule(app, job, schedule, nothing(w) ? undefined : t) },
+      },
       error: "The schedule was not saved",
       invalidate: scheduleData,
     })

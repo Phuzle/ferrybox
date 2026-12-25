@@ -1,6 +1,7 @@
 import * as React from "react"
 import { ArchiveRestoreIcon, ChevronRightIcon, ChevronsLeftIcon, PlayIcon, SquareIcon } from "lucide-react"
 
+import { EmptyPage, Learn, LearnMore } from "@/components/learn"
 import { Details, Facts, Failed, Nothing, PageHeader, Reading, Section, ShowRest } from "@/components/page"
 import { State } from "@/components/state"
 import { NotHere, When } from "@/components/sync-bits"
@@ -17,11 +18,17 @@ import { queryCache } from "@/lib/query"
 import { type Often, type RestoreTest, type TestApp, type TestDatabase, type TestSchedules, beforeText, firstTest, lastTest, oddTable, oftens, resultState, rowsText, stepState, testData, testKeys, testName, testPath, testState, testsApi, testsPath, testsSummary } from "@/lib/restore-tests"
 import { Link, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
 import { startTest } from "@/lib/start-test"
-import { appPath, errorCode, formatBytes, restorePath, snapshotPath } from "@/lib/sync"
+import { appPath, appsPath, errorCode, formatBytes, restorePath, snapshotPath } from "@/lib/sync"
 import { byTone } from "@/lib/tone"
 import { useQuery } from "@/lib/use-query"
 
 const listed = 25
+
+const about = (
+  <>
+    ferrybox restores a backup to a private folder on this Mac, opens it, and deletes the copy. <LearnMore slug="sync/checks" anchor="test-restores" what="test restores" />
+  </>
+)
 
 const TestState = ({ t, className }: { t: RestoreTest; className?: string }) => {
   const s = testState(t)
@@ -42,7 +49,7 @@ export function SyncTestsPage() {
   if (routeMissing(q.error))
     return (
       <>
-        <PageHeader title="Test restores" />
+        <PageHeader title="Test restores" summary={about} />
         <Nothing>This ferrybox cannot test backups yet: upgrade it first</Nothing>
       </>
     )
@@ -55,7 +62,8 @@ export function SyncTestsPage() {
     <>
       <PageHeader
         title="Test restores"
-        summary={
+        summary={about}
+        badges={
           now ? (
             <Link href={testPath(now.id)} className="underline-offset-4 hover:underline">
               <State tone="ok" spin>
@@ -63,16 +71,25 @@ export function SyncTestsPage() {
               </State>
             </Link>
           ) : (
-            apps && <State tone={said.tone}>{said.words}</State>
+            !!apps?.length && <State tone={said.tone}>{said.words}</State>
           )
         }
       />
       {q.error && <Failed title={apps ? "This may be out of date" : "Could not read the tests"} error={q.error} onRetry={() => void q.refresh()} />}
-      <p className="max-w-3xl text-muted-foreground">ferrybox restores a backup to a private folder on this Mac, opens it, and deletes the copy. Database dumps are not loaded.</p>
       {!apps ? (
         !q.error && <Reading what="the apps" />
       ) : apps.length === 0 ? (
-        <Nothing>No apps yet. After an app's first backup you can test it here.</Nothing>
+        <EmptyPage
+          illustration="tests"
+          title="Know that a backup works before you need it"
+          steps={["Make a first backup of an app.", "Test it here: ferrybox checks its files and opens its SQLite databases.", "Let it repeat that every week. You hear from it only if a test fails."]}
+          action={
+            <Button asChild>
+              <Link href={appsPath}>Open Apps</Link>
+            </Button>
+          }
+          guide={{ slug: "sync/checks", anchor: "test-restores" }}
+        />
       ) : (
         <Table aria-label="Apps">
           <TableHeader>
@@ -138,6 +155,7 @@ export function SyncTestsPage() {
           </div>
         </Section>
       )}
+      {!before && <Learn page="tests" count={(apps?.length ?? 0) + Math.min(tests?.length ?? 0, 3)} />}
     </>
   )
 }

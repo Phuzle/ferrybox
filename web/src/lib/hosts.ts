@@ -5,7 +5,7 @@
 import { PlusIcon, TerminalIcon, TerminalSquareIcon } from "lucide-react"
 
 import { copyText } from "@/lib/actions"
-import { request, type HostStatus, type HostsResponse, type LoginCheck, type LoginResult } from "@/lib/api"
+import { request, type HostRequest, type HostStatus, type HostsResponse, type LoginCheck, type LoginResult } from "@/lib/api"
 
 export type { LoginCheck, LoginResult } from "@/lib/api"
 import type { Forward } from "@/lib/aws-databases"
@@ -88,6 +88,22 @@ export function invalidateHostsSoon(cache: QueryCache = queryCache) {
   cache.invalidate(hostsKeys.list)
   setTimeout(() => cache.invalidate(hostsKeys.list), 2500)
 }
+
+// ---- undoing an edit
+
+const files = (h: HostStatus) => (h.identity_files ?? []).join("\n")
+
+// editRequest is what puts a host back as h is now; key is the ferrybox key
+// it logs in with. Undefined when it logs in with a key file of its own,
+// which a request cannot name.
+export function editRequest(h: HostStatus, key: string | undefined): HostRequest | undefined {
+  if (!key && files(h)) return undefined
+  return { address: h.hostname, user: h.user || undefined, port: h.port && h.port !== 22 ? h.port : undefined, key }
+}
+
+// sameLogin: a and b say the same of what an edit changes.
+export const sameLogin = (a: HostStatus, b: HostStatus): boolean =>
+  a.hostname === b.hostname && (a.user || "") === (b.user || "") && (a.port || 22) === (b.port || 22) && files(a) === files(b)
 
 // ---- the daemon's field checks (internal/sshm: plainWord, validAddr)
 

@@ -1,7 +1,8 @@
 #!/bin/sh
 # A fake kubectl for tests. The kubeconfig ($KUBECONFIG, its first file) is
 # JSON, which kubectl reads too, so "config view -o json" prints it as it
-# is and "config use-context" rewrites its current-context line.
+# is, "config use-context" rewrites its current-context line, and
+# "config delete-*" drops the entry's line.
 #
 #   get --raw=/readyz   answers as $FAKE_READY_DIR/<context, / and : as _>
 #                       says: ok (or no file), fail, expired (aws signed
@@ -27,6 +28,22 @@ case "$1 $2" in
 	grep -q "\"name\": \"$3\"" "$cfg" || { echo "error: no context exists with the name: \"$3\"" >&2; exit 1; }
 	sed "s|\"current-context\": \"[^\"]*\"|\"current-context\": \"$3\"|" "$cfg" > "$cfg.tmp" && mv "$cfg.tmp" "$cfg"
 	echo "Switched to context \"$3\"."
+	exit 0
+	;;
+"config delete-context" | "config delete-cluster" | "config delete-user")
+	[ "$3" = -- ] || { echo "error: no --" >&2; exit 1; }
+	# The entry's line in its section, and the comma before a section's end.
+	awk -v sec="\"${2#delete-}s\": [" -v name="{\"name\": \"$4\"," '
+		index($0, "\": [") { in_sec = index($0, sec) }
+		in_sec && index($0, name) { next }
+		/^  \]/ { sub(/,$/, "", prev) }
+		NR > 1 { print prev }
+		{ prev = $0 }
+		END { print prev }' "$cfg" > "$cfg.tmp" && mv "$cfg.tmp" "$cfg"
+	exit 0
+	;;
+"config unset")
+	sed 's|"current-context": "[^"]*"|"current-context": ""|' "$cfg" > "$cfg.tmp" && mv "$cfg.tmp" "$cfg"
 	exit 0
 	;;
 esac

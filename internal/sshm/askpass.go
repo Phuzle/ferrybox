@@ -217,10 +217,8 @@ func (a *Askpass) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 	}
 	if a.HoldFor == 0 {
 		a.HoldFor = DefaultHoldFor
-		if cfg, err := daemon.LoadConfig(ws.ConfigPath()); err == nil && cfg.HoldFor != "" {
-			if d, err := time.ParseDuration(cfg.HoldFor); err == nil && d > 0 {
-				a.HoldFor = d
-			}
+		if cfg, err := daemon.LoadConfig(ws.ConfigPath()); err == nil {
+			a.SettingsChanged(cfg)
 		}
 	}
 	if a.Executable == "" {
@@ -269,6 +267,21 @@ func (a *Askpass) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 		}
 		return nil
 	}, nil
+}
+
+// SettingsChanged implements daemon.SettingsUser: questions asked from now on
+// are held for c's hold_for. The ones that wait already keep their time.
+func (a *Askpass) SettingsChanged(c daemon.Config) {
+	d := DefaultHoldFor
+	if c.HoldFor != "" {
+		var err error
+		if d, err = time.ParseDuration(c.HoldFor); err != nil || d <= 0 {
+			return
+		}
+	}
+	a.mu.Lock()
+	a.HoldFor = d
+	a.mu.Unlock()
 }
 
 // sweep expires the prompts whose time has passed on the wall clock.

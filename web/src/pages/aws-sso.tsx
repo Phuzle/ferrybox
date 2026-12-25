@@ -5,7 +5,8 @@ import { SignInText, signInTone, useNow } from "@/components/aws-bits"
 import { DeleteSSODialog } from "@/components/aws-config-history"
 import { AWSSignInDialog, useFollowSignIns } from "@/components/aws-sign-in"
 import { AddSessionDialog, PickRolesDialog, SignOutDialog } from "@/components/aws-sso-dialogs"
-import { Failed, Nothing, PageHeader, Reading } from "@/components/page"
+import { EmptyPage, Learn, LearnMore } from "@/components/learn"
+import { Failed, PageHeader, Reading } from "@/components/page"
 import { Why } from "@/components/state"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -45,11 +46,18 @@ export function AWSSSOPage() {
   const sessions = [...(sso.data?.sessions ?? [])].sort((a, b) => byTone(signInTone[signInState(a, now, warnMs)], signInTone[signInState(b, now, warnMs)]))
   const profiles = status.data?.profiles
   useFollowSignIns(sso.data?.sessions)
+  const add = (
+    <Button onClick={() => setAdding(true)}>
+      <PlusIcon data-icon="inline-start" />
+      Add session
+    </Button>
+  )
 
   return (
     <>
       <PageHeader
         title="SSO"
+        summary={<>Your sign-ins to AWS. One sign-in opens all the accounts and roles under it. <LearnMore slug="aws/sign-in" what="AWS sign-ins" /></>}
         actions={
           <>
             <Button variant="ghost" className="text-muted-foreground" asChild>
@@ -58,10 +66,7 @@ export function AWSSSOPage() {
                 Changes
               </Link>
             </Button>
-            <Button onClick={() => setAdding(true)}>
-              <PlusIcon data-icon="inline-start" />
-              Add session
-            </Button>
+            {!(sso.data && sessions.length === 0) && add}
           </>
         }
       />
@@ -71,7 +76,13 @@ export function AWSSSOPage() {
       {!sso.data ? (
         sso.error ? null : <Reading what="the sign-ins" />
       ) : sessions.length === 0 ? (
-        <Nothing>No sign-ins yet. Add your organization&apos;s AWS access portal, then pick accounts and roles.</Nothing>
+        <EmptyPage
+          illustration="aws"
+          title="Sign in to AWS once, for every account"
+          steps={["Add your organization's access portal: the address that ends in awsapps.com/start.", "Sign in there in your browser. ferrybox warns you before the sign-in ends.", "Pick accounts and roles. Each one becomes a profile for the aws command and your tools."]}
+          action={add}
+          guide="aws/sign-in"
+        />
       ) : (
         <Table aria-label="Sign-ins">
           <TableHeader>
@@ -150,6 +161,8 @@ export function AWSSSOPage() {
           </TableBody>
         </Table>
       )}
+
+      <Learn page="sso" count={sessions.length} />
 
       {signIn && (
         <AWSSignInDialog session={signIn} onClose={() => setSignIn(undefined)} onDone={() => setSignIn(undefined)} />

@@ -355,6 +355,68 @@ func (k Kubectl) UseContext(ctx context.Context, name string) error {
 	return nil
 }
 
+// Removal is what taking a context out of the kubeconfig removes: the
+// context, and its cluster and user when no other context uses them ("" =
+// kept).
+type Removal struct {
+	Context string `json:"context"`
+	Cluster string `json:"cluster,omitempty"`
+	User    string `json:"user,omitempty"`
+	// Current: it is the current context, so none is current afterwards.
+	Current bool `json:"current"`
+}
+
+// Removal works out what removing the context called name removes.
+func (v View) Removal(name string) (Removal, bool) {
+	c, ok := v.Find(name)
+	if !ok {
+		return Removal{}, false
+	}
+	r := Removal{Context: name, Cluster: c.Cluster, User: c.User, Current: v.Current == name}
+	for _, o := range v.Contexts {
+		if o.Name == name {
+			continue
+		}
+		if o.Cluster == r.Cluster {
+			r.Cluster = ""
+		}
+		if o.User == r.User {
+			r.User = ""
+		}
+	}
+	return r, true
+}
+
+// Args are the kubectl commands that carry r out, in order.
+func (r Removal) Args() [][]string {
+	// "--" ends the flags: a cluster's or user's name is whatever the file
+	// says.
+	out := [][]string{{"config", "delete-context", "--", r.Context}}
+	if r.Cluster != "" {
+		out = append(out, []string{"config", "delete-cluster", "--", r.Cluster})
+	}
+	if r.User != "" {
+		out = append(out, []string{"config", "delete-user", "--", r.User})
+	}
+	if r.Current {
+		out = append(out, []string{"config", "unset", "current-context"})
+	}
+	return out
+}
+
+// Remove runs r's commands.
+func (k Kubectl) Remove(ctx context.Context, r Removal) error {
+	if err := ValidContext(r.Context); err != nil {
+		return err
+	}
+	for _, args := range r.Args() {
+		if _, stderr, err := k.run(ctx, 15*time.Second, args...); err != nil {
+			return fmt.Errorf("kubectl %s %s: %v%s", args[0], args[1], err, said(stderr))
+		}
+	}
+	return nil
+}
+
 // signedOutRE matches what aws (run by a context's exec) prints when the
 // profile's sign-in is missing or expired.
 var signedOutRE = regexp.MustCompile(`(?i)token has expired|sso session .*(expired|invalid)|ExpiredToken|Error loading SSO Token|error when retrieving token from sso|aws sso login|InvalidGrantException|unable to locate credentials`)

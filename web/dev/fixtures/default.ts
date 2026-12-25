@@ -722,6 +722,7 @@ const fixture: FixtureFn = (now) => {
     },
     loginRefused: ["pi"],
     installAsks: true,
+    onlyKeys: ["db-prod"],
     sync: healthySync(now),
     forwardLogs: {},
     forwardHistory: {},

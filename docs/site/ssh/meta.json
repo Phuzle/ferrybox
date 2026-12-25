@@ -1,0 +1,8 @@
+{
+  "title": "SSH",
+  "pages": [
+    "hosts",
+    "tunnels",
+    "server-setup"
+  ]
+}

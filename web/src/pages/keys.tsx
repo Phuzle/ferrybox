@@ -13,13 +13,17 @@ import {
   PlusIcon,
   SearchIcon,
   ServerIcon,
+  ServerOffIcon,
   Trash2Icon,
   TriangleAlertIcon,
+  Undo2Icon,
   UploadIcon,
   XIcon,
 } from "lucide-react"
 import { toast } from "sonner"
 
+import { useRemoveFromHost } from "@/components/remove-from-host"
+import { EmptyPage, Learn, LearnMore } from "@/components/learn"
 import { Cli, Failed, Nothing, PageHeader, Reading } from "@/components/page"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
@@ -77,7 +81,8 @@ import {
 } from "@/lib/keys-api"
 import { programLine, shellWord } from "@/lib/program"
 import { queryCache } from "@/lib/query"
-import { Link, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
+import { Link, navigate, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
+import { removeFromHostPath, undoToast } from "@/lib/undo"
 import { type Poll } from "@/lib/use-poll"
 import { useQuery } from "@/lib/use-query"
 import { cn } from "@/lib/utils"
@@ -349,7 +354,7 @@ function GenerateDialog({
                 Keep the private key as a file in {store.files} instead of {store.place}
               </FieldLabel>
             </Field>
-            <p className="text-xs text-muted-foreground">Security keys (-sk) need a touch: make them with <Cli args="keys new -type ed25519-sk" />.</p>
+            <p className="text-xs text-muted-foreground">Security keys (-sk) need a touch: make them with <Cli args="keys new -t ed25519-sk" />.</p>
             {error && (
               <Alert variant="destructive">
                 <TriangleAlertIcon />
@@ -646,14 +651,55 @@ export function PromptBox({
   )
 }
 
+// jobDone says what a finished job did, for its toast and its dialog.
+export function jobDone(j: Pick<KeyJob, "key" | "host" | "result">): { title: string; description: string } {
+  switch (j.result) {
+    case "present":
+      return { title: `${j.key} was already on ${j.host}`, description: "Nothing changed on the host." }
+    case "removed":
+      return { title: `Removed ${j.key} from ${j.host}`, description: "Its line is gone from ~/.ssh/authorized_keys there. The key stays in ferrybox and on other hosts." }
+    case "absent":
+      return { title: `${j.key} was not on ${j.host}`, description: "Nothing changed on the host. ferrybox no longer lists it there." }
+  }
+  return { title: `Installed ${j.key} on ${j.host}`, description: "Its line was added to ~/.ssh/authorized_keys there." }
+}
+
+// toastInstall says how an install ended. One that added the key can be
+// undone; one that found it there added nothing to take back.
+export function toastInstall(j: KeyJob) {
+  if (j.state !== "done") toast.error(`${j.key} was not installed on ${j.host}`, { description: j.error ? sentence(j.error) : undefined })
+  else if (j.result === "added") undoToast(jobDone(j).title, { undo: () => navigate(removeFromHostPath(j.key_id, j.host)) })
+  else toast.success(jobDone(j).title)
+}
+
+// UndoInstall is the same Undo in the dialog that installed the key.
+export function UndoInstall({ job, onLeave }: { job?: KeyJob; onLeave: () => void }) {
+  if (job?.state !== "done" || job.result !== "added") return null
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      onClick={() => {
+        onLeave()
+        navigate(removeFromHostPath(job.key_id, job.host))
+      }}
+    >
+      <Undo2Icon data-icon="inline-start" />
+      Undo
+    </Button>
+  )
+}
+
 export function JobStatus({ job, prompts, now, onAnswered }: { job: KeyJob; prompts: Prompt[]; now: number; onAnswered: () => void }) {
   const p = promptFor(job, prompts)
+  const removing = job.action === "uninstall"
   if (job.state === "done") {
+    const { title, description } = jobDone(job)
     return (
       <Alert>
         <CheckCircle2Icon />
-        <AlertTitle>{job.result === "present" ? `${job.key} was already on ${job.host}` : `Installed ${job.key} on ${job.host}`}</AlertTitle>
-        <AlertDescription>{job.result === "present" ? "Nothing changed on the host." : "Its line was added to ~/.ssh/authorized_keys there."}</AlertDescription>
+        <AlertTitle>{title}</AlertTitle>
+        <AlertDescription>{description}</AlertDescription>
       </Alert>
     )
   }
@@ -662,7 +708,7 @@ export function JobStatus({ job, prompts, now, onAnswered }: { job: KeyJob; prom
     return (
       <Alert variant="destructive">
         <TriangleAlertIcon />
-        <AlertTitle>{hk ? `${job.host}'s host key changed: nothing was installed` : "Not installed"}</AlertTitle>
+        <AlertTitle>{hk ? `${job.host}'s host key changed: nothing was ${removing ? "removed" : "installed"}` : removing ? "Not removed" : "Not installed"}</AlertTitle>
         <AlertDescription>
           {hk ? (
             <span>
@@ -670,7 +716,7 @@ export function JobStatus({ job, prompts, now, onAnswered }: { job: KeyJob; prom
               host), remove the old entry with <code className="font-mono">ssh-keygen -R {hk.Name || job.host}</code> and try again.
             </span>
           ) : (
-            sentence(job.error ?? "the install failed")
+            sentence(job.error?.replace(/^keys: /, "") ?? `the ${job.action} failed`)
           )}
         </AlertDescription>
       </Alert>
@@ -705,7 +751,8 @@ export function useNow(on: boolean) {
   return now
 }
 
-// useKeyJob starts an install of a key on a host and follows the job (and,
+// useKeyJob starts an install of a key on a host, or its removal from one
+// (with the token that confirms it), and follows the job (and,
 // while it waits, the held questions) once a second; onFinished gets the
 // job once it is done or failed.
 export function useKeyJob(onFinished: (job: KeyJob) => void) {
@@ -746,23 +793,27 @@ export function useKeyJob(onFinished: (job: KeyJob) => void) {
     }
   }, [jobID, live])
 
-  const start = (keyID: string, host: string) => {
+  // The job's end toasts the outcome; the dialog shows a failure to start.
+  const follow = async (begin: () => Promise<KeyJob>, success: string | undefined, error: string) => {
     setBusy(true)
     setError(undefined)
-    // The job's end toasts the outcome; the dialog shows a failure to start.
-    runAction(() => keysApi.install(keyID, host), {
-      success: (j) => `Installing ${j.key} on ${j.host}`,
-      error: "The install did not start",
-      quiet: true,
-      invalidate: "/v1/key-jobs",
-    }).then((r) => {
-      setBusy(false)
-      if (r.ok) setJob(r.value)
-      else setError(message(r.error as Error))
-    })
+    const r = await runAction(begin, { success, error, quiet: true, invalidate: keysKeys.jobs })
+    setBusy(false)
+    if (r.ok) setJob(r.value)
+    else setError(message(r.error as Error))
+    return r
+  }
+  const start = (k: { id: string; name: string }, host: string) =>
+    void follow(() => keysApi.install(k.id, host), `Installing ${k.name} on ${host}`, "The install did not start")
+  const startRemoval = (k: { id: string }, host: string, force: boolean, token: string) =>
+    follow(() => keysApi.uninstall(k.id, host, force, token), undefined, "The removal did not start")
+  const reset = () => {
+    setJob(undefined)
+    setPrompts([])
+    setError(undefined)
   }
 
-  return { job, prompts, busy, error, live, now, start, clearPrompts: () => setPrompts([]) }
+  return { job, prompts, busy, error, live, now, start, startRemoval, reset, clearPrompts: () => setPrompts([]) }
 }
 
 export function InstallDialog({
@@ -782,7 +833,7 @@ export function InstallDialog({
   const start = (e: React.FormEvent) => {
     e.preventDefault()
     if (!target || !host) return
-    startJob(target.id, host)
+    startJob(target, host)
   }
 
   return (
@@ -831,9 +882,12 @@ export function InstallDialog({
           </FieldGroup>
           <DialogFooter>
             {job && !live ? (
-              <Button type="button" onClick={() => onOpenChange(false)}>
-                Close
-              </Button>
+              <>
+                <UndoInstall job={job} onLeave={() => onOpenChange(false)} />
+                <Button type="button" onClick={() => onOpenChange(false)}>
+                  Close
+                </Button>
+              </>
             ) : (
               <Button type="submit" form="install-key" disabled={busy || !host || !!job}>
                 {(busy || live) && <Spinner data-icon="inline-start" />}
@@ -1018,6 +1072,7 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
   const [dialog, setDialog] = React.useState<{ kind?: "generate" | "import"; n: number }>({ n: 0 })
   const [installing, setInstalling] = React.useState<{ key?: KeyDetail; n: number }>({ n: 0 })
   const [removal, setRemoval] = React.useState<Removal>()
+  const fromHost = useRemoveFromHost({ keys: list.data?.keys, hosts: hosts.data?.hosts })
 
   // ?new=generate|import opens that dialog (the command box's actions).
   // The dialog opens while rendering (React's "adjust state when a prop
@@ -1105,27 +1160,29 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
   const anyKey = (r: Row) => (r.kind === "key" ? { kind: "key" as const, key: r.key } : { kind: "found" as const, found: r.found })
 
   const filtered = !!query.trim() || where !== "all" || type !== "all"
+  const add = (
+    <>
+      <Button variant="outline" onClick={() => setDialog((d) => ({ kind: "import", n: d.n + 1 }))}>
+        <UploadIcon data-icon="inline-start" />
+        Import
+      </Button>
+      <Button onClick={() => setDialog((d) => ({ kind: "generate", n: d.n + 1 }))}>
+        <PlusIcon data-icon="inline-start" />
+        New key
+      </Button>
+    </>
+  )
 
   return (
     <>
       <PageHeader
         title="Keys"
-        actions={
-          <>
-            <Button variant="outline" onClick={() => setDialog((d) => ({ kind: "import", n: d.n + 1 }))}>
-              <UploadIcon data-icon="inline-start" />
-              Import
-            </Button>
-            <Button onClick={() => setDialog((d) => ({ kind: "generate", n: d.n + 1 }))}>
-              <PlusIcon data-icon="inline-start" />
-              New key
-            </Button>
-          </>
-        }
+        summary={<>The SSH keys on this Mac: those that ferrybox keeps, and your own files in ~/.ssh. <LearnMore slug="keys/overview" what="keys" /></>}
+        actions={!(list.data && everything.length === 0) && add}
       />
 
-      {/* The install dialog shows its own job's question. */}
-      {!installing.key && <WaitingPrompts prompts={prompts} />}
+      {/* The dialogs show their own job's question. */}
+      {!installing.key && !fromHost.shown && <WaitingPrompts prompts={prompts} />}
 
       <div className="flex min-w-0 flex-col gap-4">
           {(all.length > 8 || filtered) && (
@@ -1184,7 +1241,13 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
               <Reading what="keys" />
             )
           ) : everything.length === 0 ? (
-            <Nothing>No keys yet. Make one, or import a key you already use.</Nothing>
+            <EmptyPage
+              illustration="keys"
+              title="Log in with a key instead of a password"
+              steps={["Make a key, or import one that you already use. Its private half stays on this Mac.", "Install it on a host. Only the public half goes there.", "From then on ssh logs in with it."]}
+              action={add}
+              guide="keys/overview"
+            />
           ) : rows.length === 0 ? (
             <Nothing>{all.length === 0 ? "Every key is hidden" : "No key matches"}</Nothing>
           ) : (
@@ -1329,6 +1392,10 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
                                       <ServerIcon />
                                       Install on a host…
                                     </DropdownMenuItem>
+                                    <DropdownMenuItem onSelect={() => fromHost.open(r.key)}>
+                                      <ServerOffIcon />
+                                      Remove from host…
+                                    </DropdownMenuItem>
                                   </>
                                 ) : (
                                   <DropdownMenuItem onSelect={() => setDialog((d) => ({ kind: "import", n: d.n + 1 }))}>
@@ -1370,6 +1437,7 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
             </Button>
           )}
       </div>
+      {!filtered && <Learn page="keys" count={all.length} />}
 
       <GenerateDialog key={`g${dialog.n}`} open={dialog.kind === "generate"} onOpenChange={(o) => !o && setDialog((d) => ({ n: d.n }))} onDone={added("Made")} store={store} />
       <ImportDialog key={`i${dialog.n}`} open={dialog.kind === "import"} onOpenChange={(o) => !o && setDialog((d) => ({ n: d.n }))} onDone={added("Imported")} store={store} />
@@ -1380,10 +1448,7 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
         onOpenChange={(o) => !o && setInstalling((s) => ({ n: s.n }))}
         onFinished={(j) => {
           queryCache.invalidate(keysKeys.list)
-          if (!installing.key) {
-            if (j.state === "done") toast.success(`Installed ${j.key} on ${j.host}`)
-            else toast.error(`${j.key} was not installed on ${j.host}`, { description: j.error })
-          }
+          if (!installing.key) toastInstall(j)
         }}
       />
       <RemoveDialog
@@ -1395,6 +1460,7 @@ export function KeysPage({ hosts, prompts }: { hosts: Poll<HostsResponse>; promp
         }}
         onStale={(ks) => askRemove(ks, true)}
       />
+      {fromHost.dialog}
     </>
   )
 }

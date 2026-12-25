@@ -6,6 +6,7 @@
 import { activityKeys, type ActivityItem } from "@/lib/activity"
 import { request } from "@/lib/api"
 import { plural } from "@/lib/format"
+import { shellLine, shellWord } from "@/lib/program"
 
 // GET /v1/hosts/{name}/drop (sshm.DropInfo).
 export type DropInfo = { folder: string; max_bytes: number; max_files: number }
@@ -42,6 +43,14 @@ export const dropInvalidations = (host: string) => [activityKeys.list, path(host
 // dropsOf are a host's drops in the activity list.
 export function dropsOf(items: ActivityItem[] | undefined, host: string): ActivityItem[] {
   return (items ?? []).filter((i) => i.kind === "drop" && i.ref === host)
+}
+
+// removeDropCommand deletes sent files from the host again, asking about
+// each. folder has no character a shell reads but ~, which means the home
+// folder there (folderProblem); a plain name could start with "-".
+export function removeDropCommand(host: string, folder: string, names: string[]): string {
+  const at = folder.replace(/\/$/, "")
+  return shellLine(["ssh", host, `rm -i -- ${names.map((n) => `${at}/${shellWord(n)}`).join(" ")}`])
 }
 
 const utf8Length = (s: string) => new TextEncoder().encode(s).length

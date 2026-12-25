@@ -1,6 +1,7 @@
 import * as React from "react"
 import { ArchiveRestoreIcon, ChevronLeftIcon, ChevronRightIcon } from "lucide-react"
 
+import { LearnMore } from "@/components/learn"
 import { BackupBars } from "@/components/backup-bars"
 import { Facts, Failed, Nothing, PageHeader, Reading, Section } from "@/components/page"
 import { State } from "@/components/state"
@@ -40,7 +41,7 @@ export function SyncRestorePage({ app }: { app: string }) {
     <>
       <PageHeader
         title={`Restore ${app}`}
-        summary="Into a new folder on this Mac. The app itself is not touched."
+        summary={<>Into a new folder on this Mac. The app itself is not touched. <LearnMore slug="sync/restore" what="restoring" /></>}
         actions={
           jobs.length > 1 && (
             <Select value={job.name} onValueChange={(v) => setSearchParams({ job: v }, { replace: true })}>

@@ -116,6 +116,26 @@
     --sidebar-border: var(--border);
     --sidebar-ring: var(--ring);
     --brand-mark: var(--ok);
+    /* The drawings (components/illustrations.tsx): a solid's top, left and
+       right side, in each of its four tones. */
+    --ill-line: #40565b;
+    --ill-faint: #a9b9bb;
+    --ill-plain-top: #ffffff;
+    --ill-plain-left: #dbe5e5;
+    --ill-plain-right: #edf3f3;
+    --ill-ground-top: #f4f8f8;
+    --ill-ground-left: #d5e0e0;
+    --ill-teal-top: #8fe0d3;
+    --ill-teal-left: #2ba898;
+    --ill-teal-right: #56c6b5;
+    --ill-deep-top: #7d9196;
+    --ill-deep-left: #4d6267;
+    --ill-deep-right: #64797e;
+    --ill-water: #7cc9bd;
+    --ill-light: #2fb5a3;
+    --ill-check: #0a7a6c;
+    --ill-glass: rgb(232 249 246 / 0.88);
+    --ill-beam: rgb(15 160 139 / 0.1);
 }
 
 .dark {
@@ -153,6 +173,24 @@
     --sidebar-foreground: #b9c2c6;
     --sidebar-accent: #171c20;
     --sidebar-accent-foreground: #eef1f2;
+    --ill-line: #72838a;
+    --ill-faint: #3c484e;
+    --ill-plain-top: #2a3338;
+    --ill-plain-left: #141a1d;
+    --ill-plain-right: #1e2529;
+    --ill-ground-top: #12171a;
+    --ill-ground-left: #0b0f11;
+    --ill-teal-top: #3fcab4;
+    --ill-teal-left: #17685d;
+    --ill-teal-right: #238f80;
+    --ill-deep-top: #55646b;
+    --ill-deep-left: #29333a;
+    --ill-deep-right: #38454c;
+    --ill-water: #1f6d63;
+    --ill-light: #45d6bf;
+    --ill-check: #45d6bf;
+    --ill-glass: rgb(16 38 36 / 0.88);
+    --ill-beam: rgb(69 214 191 / 0.09);
 }
 
 @layer base {
@@ -238,3 +276,23 @@
 /* The header's tools. */
 .top-bar [data-slot="button"][aria-label="Search and run commands"] { box-shadow: none; }
 .top-bar button > [data-slot="badge"] { top: 0; right: 0; height: 1rem; min-width: 1rem; padding-inline: 0.25rem; font-size: 10px; }
+
+/* The drawings: one line of one width at every size. */
+.ill { stroke: var(--ill-line); stroke-width: 1.25; stroke-linejoin: round; stroke-linecap: round; overflow: visible; }
+.ill * { vector-effect: non-scaling-stroke; }
+.ill .ill-soft { stroke: var(--ill-faint); }
+.ill .ill-bold { stroke-width: 2.5; }
+/* A pipe's width is its size, not its line. */
+.ill .ill-pipe { vector-effect: none; fill: none; stroke-linecap: butt; }
+.ill[data-size="spot"] { stroke-width: 1.1; }
+.ill[data-size="spot"] .ill-fine { display: none; }
+
+/* A guide beside the page takes 440 px of it, and a table's columns go by the
+   window's width: those for a wide screen wait until the guide is closed, or
+   until there is room for both. */
+@media (80rem <= width < 96rem) {
+  body:has([data-guide]) [data-slot="sidebar-inset"] :is(.lg\:table-cell, .xl\:table-cell) { display: none; }
+}
+@media (96rem <= width < 108rem) {
+  body:has([data-guide]) [data-slot="sidebar-inset"] .xl\:table-cell { display: none; }
+}

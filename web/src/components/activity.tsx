@@ -234,7 +234,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   )
 }
 
-// ActivityButton is the header's Activity button, beside Refresh: the
+// ActivityButton is the header's Activity button: the
 // number of jobs in flight, a spinner while any runs, and a panel with
 // what runs now and what ended in the last minutes. An SSO sign-in that
 // waits on the browser opens its sign-in dialog again from here.

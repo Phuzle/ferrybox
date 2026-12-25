@@ -36,7 +36,14 @@ func PasswordAgain(w http.ResponseWriter, r *http.Request, pw string) bool {
 		api.WriteJSON(w, http.StatusInternalServerError, api.Error{Error: "the dashboard password cannot be checked"})
 		return false
 	}
-	ok, err := a.check(WithClient(r.Context(), r.RemoteAddr), pw)
+	_, ok = a.again(w, r, pw)
+	return ok
+}
+
+// again is PasswordAgain for a request that came over HTTP for sure. hash is
+// the stored hash that pw matched.
+func (a *Auth) again(w http.ResponseWriter, r *http.Request, pw string) (hash string, ok bool) {
+	hash, ok, err := a.check(WithClient(r.Context(), r.RemoteAddr), pw)
 	switch {
 	case errors.Is(err, ErrTooManyTries):
 		w.Header().Set("Retry-After", strconv.Itoa(int(failWindow/time.Second)))
@@ -48,9 +55,9 @@ func PasswordAgain(w http.ResponseWriter, r *http.Request, pw string) bool {
 	case !ok:
 		api.WriteJSON(w, http.StatusForbidden, AgainError{ErrWrongPassword.Error(), "password_wrong"})
 	default:
-		return true
+		return hash, true
 	}
-	return false
+	return "", false
 }
 
 func withAuth(ctx context.Context, a *Auth) context.Context {

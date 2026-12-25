@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	"github.com/Phuzle/ferrybox/internal/keys"
@@ -195,15 +196,11 @@ func hostsKeepAlive(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return hostsFail(stderr, "keepalive", err)
 	}
-	var ours []string
+	ours := c.OwnHosts()
 	all := map[string]sshm.Host{}
 	for _, h := range c.Hosts(sshm.LocalUser()) {
-		if h.Shadowed {
-			continue
-		}
-		all[h.Name] = h
-		if h.Source == sshm.FromFerrybox {
-			ours = append(ours, h.Name)
+		if !h.Shadowed {
+			all[h.Name] = h
 		}
 	}
 	if len(pos) == 0 {
@@ -235,7 +232,6 @@ func hostsKeepAlive(args []string, stdout, stderr io.Writer) int {
 	if len(names) == 0 {
 		return hostsFail(stderr, "keepalive", errors.New("ferrybox has no hosts yet ("+prog+" hosts add)"))
 	}
-	f := c.Ferrybox
 	for _, n := range names {
 		h, ok := all[n]
 		switch {
@@ -244,11 +240,8 @@ func hostsKeepAlive(args []string, stdout, stderr io.Writer) int {
 		case h.Source != sshm.FromFerrybox:
 			return hostsFail(stderr, "keepalive", fmt.Errorf("%s is in your config (%s:%d), which ferrybox does not edit; move it into ferrybox first with: "+prog+" hosts move %s", n, h.File, h.Line, n))
 		}
-		if f, err = f.SetKeepAlive(n, on); err != nil {
-			return hostsFail(stderr, "keepalive", err)
-		}
 	}
-	if err := c.SaveFerrybox(f); err != nil {
+	if _, err := c.SaveKeepAlive(names, on, time.Now()); err != nil {
 		return hostsFail(stderr, "keepalive", err)
 	}
 	state := "off"

@@ -9,9 +9,9 @@
 
 import { KeyRoundIcon, PlusIcon, UploadIcon } from "lucide-react"
 
-import { runAction } from "@/lib/actions"
+import { runAction, type ActionResult } from "@/lib/actions"
 import { registerCommandProvider, type CommandItem } from "@/lib/commands"
-import { keysApi, type FoundKey, type KeyDetail, type KeyList, type KeyType } from "@/lib/keys-api"
+import { keysApi, type FoundKey, type HiddenKey, type KeyDetail, type KeyList, type KeyType } from "@/lib/keys-api"
 import { buildPath, withSearch } from "@/lib/paths"
 import type { QueryCache } from "@/lib/query"
 
@@ -71,12 +71,12 @@ export function hiddenCount(list: KeyList | undefined): number {
 
 // hideKey hides or shows again a key (with a toast), by ID for a ferrybox
 // key and by fingerprint for a file in ~/.ssh.
-export function hideKey(k: AnyKey, hide: boolean) {
+export function hideKey(k: AnyKey, hide: boolean): Promise<ActionResult<HiddenKey>> {
   const ref = k.kind === "key" ? k.key.id : k.found.Fingerprint
   const name = k.kind === "key" ? k.key.name : baseName(k.found.Path)
   return runAction(() => (hide ? keysApi.hide(ref) : keysApi.unhide(ref)), {
     success: hide
-      ? { title: `Hid ${name}`, description: "It still works: the agent signs with it and hosts keep using it. “Show hidden” lists it." }
+      ? { title: `Hid ${name}`, description: "It still works: the agent signs with it and hosts keep using it. “Show hidden” lists it.", undo: { undo: () => void hideKey(k, false) } }
       : `Showing ${name} again`,
     error: hide ? `Could not hide ${name}` : `Could not show ${name} again`,
     invalidate: keysKeys.list,

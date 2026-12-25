@@ -1,0 +1,19 @@
+{
+  "title": "Ferrybox",
+  "root": true,
+  "description": "SSH keys, hosts, tunnels, AWS sign-ins and backups, on your own computer.",
+  "pages": [
+    "index",
+    "install",
+    "quick-start",
+    "dashboard",
+    "keys",
+    "ssh",
+    "sync",
+    "aws",
+    "undo",
+    "security",
+    "troubleshooting",
+    "cli"
+  ]
+}

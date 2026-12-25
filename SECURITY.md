@@ -27,6 +27,8 @@ Until v1.0, fixes go to the `main` branch and the latest release only (v0.3.0 at
   and checks the Host and Origin of every request. Behind a local HTTPS proxy (`ferrybox setup --https`) the same checks
   apply and the cookie is also Secure; forwarded headers count only for the `.localhost` names in `config.json`, never at
   `127.0.0.1` or `localhost`.
+- **The dashboard password** can be changed in Settings with the current one, with sign-in's limit on wrong tries. That
+  ends every other session. The first password is only ever set in the terminal.
 - **Backups** are verified by hash on arrival, committed atomically and acknowledged with signed receipts; restores
   never overwrite files or follow symlinks.
 - **`~/.ssh/config`**, **`~/.aws/config`**, **`~/.aws/credentials`** and the kubeconfig are only changed when you ask,
@@ -37,7 +39,7 @@ Until v1.0, fixes go to the `main` branch and the latest release only (v0.3.0 at
 - **Dashboard changes** that reach your machine are limited: it won't create `-R` forwards or forwards that listen on
   a public address (use the CLI), and routes that delete things need a one-use confirmation bound to their target. A new
   backup filled in there does nothing until you approve it in the terminal, which shows what it would read.
-- **A server's setup** (`docs/server-setup.md`) runs as root there, so starting one from the dashboard needs the plan's
+- **A server's setup** ([how it works](docs/site/ssh/server-setup.md)) runs as root there, so starting one from the dashboard needs the plan's
   one-use confirmation and the dashboard password again, with sign-in's limit on wrong tries.
 - **Upgrades** only run Homebrew's own `brew update` and `brew upgrade`; the release check is an anonymous request
   that sends nothing about you.

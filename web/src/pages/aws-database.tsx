@@ -1,13 +1,13 @@
 import * as React from "react"
-import { CableIcon, RefreshCwIcon } from "lucide-react"
+import { CableIcon } from "lucide-react"
 
 import { AWSSignInDialog } from "@/components/aws-sign-in"
+import { CheckAgain } from "@/components/check-again"
 import { HistorySection, LogSection } from "@/components/forward-sections"
 import { Details, Facts, Failed, Field, Nothing, PageHeader, Reading, Section } from "@/components/page"
 import { State, healthTone } from "@/components/state"
 import { ProfileLink, TunnelActions, TunnelFacts, TunnelNeedsTool } from "@/components/tunnel-panels"
 import { Button } from "@/components/ui/button"
-import { Spinner } from "@/components/ui/spinner"
 import { awsDBKeys, databasePath, type AWSDatabase, type Forward } from "@/lib/aws-databases"
 import {
   connection,
@@ -44,7 +44,7 @@ export function AWSDatabasePage({ id }: { id: string }) {
         ) : status.loading || profileName ? (
           <Reading what="the database" />
         ) : (
-          <NoProfiles />
+          <NoProfiles what="databases" />
         )}
       </>
     )
@@ -162,9 +162,7 @@ export function AWSDatabasePage({ id }: { id: string }) {
         }
         actions={
           <>
-            <Button variant="ghost" size="icon" aria-label="Ask AWS again" title="Ask AWS again" disabled={dbs.loading} onClick={() => askAWSAgain(profileName)}>
-              {dbs.loading ? <Spinner /> : <RefreshCwIcon />}
-            </Button>
+            <CheckAgain at={dbs.at} busy={dbs.loading} onCheck={() => void askAWSAgain(profileName)} />
             {forward ? (
               <TunnelActions key={forward.id} f={forward} onRunAs={() => setRunAs(forward)} onSignIn={() => profile?.sso_session && setSignIn(profile.sso_session)} />
             ) : (

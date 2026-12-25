@@ -20,6 +20,7 @@ import rotation from "./rotation"
 import setup from "./setup"
 import slow from "./slow"
 import ssodelete from "./ssodelete"
+import { five, newuser, one, started, unchecked } from "./started"
 import sync from "./sync"
 import update from "./update"
 import type { FixtureFn } from "./types"
@@ -51,4 +52,9 @@ export const fixtures: Record<string, FixtureFn> = {
   busy,
   many,
   nohistory,
+  newuser,
+  started,
+  unchecked,
+  one,
+  five,
 }

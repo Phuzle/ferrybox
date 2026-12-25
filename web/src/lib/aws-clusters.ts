@@ -50,6 +50,17 @@ export type KubeconfigResult = {
   output: string
 }
 
+// What taking a context out of the kubeconfig removes (kube.RemoveConfirm):
+// its cluster and user too, when no other context uses them.
+export type RemoveContextAsk = Confirm & {
+  file: string
+  backup_dir: string
+  context: string
+  cluster?: string
+  user?: string
+  current: boolean
+}
+
 export type KubeHealthState = "ok" | "failing" | "aws-signed-out" | "checking" | "unknown"
 
 export type KubeHealth = {
@@ -94,6 +105,7 @@ export type KubeForwardRequest = {
 }
 
 const enc = encodeURIComponent
+const contextURL = (name: string) => `/v1/kube/contexts/${enc(name)}`
 
 function listQuery(profile: string, region?: string, refresh = false) {
   const p = new URLSearchParams({ profile })
@@ -135,6 +147,12 @@ export const awsClusters = {
   contexts: (refresh = false) =>
     request<KubeContexts>("GET", refresh ? `${clusterKeys.contexts}?refresh=1` : clusterKeys.contexts),
   useContext: (context: string) => request<{ current: string }>("POST", "/v1/kube/current", { context }),
+  askRemoveContext: async (context: string): Promise<RemoveContextAsk> => {
+    const r = await confirmFirst<unknown>("DELETE", contextURL(context))
+    if ("confirm" in r) return r.confirm as RemoveContextAsk
+    throw new Error("the daemon did not ask to confirm")
+  },
+  removeContext: (context: string, token: string) => request<unknown>("DELETE", `${contextURL(context)}?confirm=${enc(token)}`),
   openPortForward: (r: Omit<KubeForwardRequest, "via" | "kind">) =>
     request<AddForwardResponse>("POST", "/v1/forwards", {
       via: "kubectl",
@@ -173,6 +191,10 @@ export function contextShortName(name: string): string {
   const m = /^arn:aws[\w-]*:eks:[^:]*:[^:]*:cluster\/(.+)$/.exec(name)
   return m ? m[1] : name
 }
+
+// addedContext: aws added a context, rather than changing one that was
+// there: only then does removing it put the kubeconfig back.
+export const addedContext = (r: Pick<KubeconfigResult, "output">): boolean => /^Added new context /m.test(r.output)
 
 // clusterForwards are the kubectl port-forwards to cluster: those whose
 // context is the cluster's, and, when the cluster has no context (or AWS

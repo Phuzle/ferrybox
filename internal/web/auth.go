@@ -96,6 +96,9 @@ var (
 	ErrWrongPassword = errors.New("wrong password")
 	// ErrTooManyTries is returned by Login after too many wrong passwords.
 	ErrTooManyTries = errors.New("too many wrong passwords: wait a minute")
+	// ErrPasswordMoved is returned by changePassword when the password is not
+	// the one that was checked any more.
+	ErrPasswordMoved = errors.New("the password was changed somewhere else meanwhile: nothing was changed here")
 )
 
 // Auth checks the dashboard password and keeps sessions.
@@ -188,7 +191,7 @@ func (a *Auth) storedHash(ctx context.Context) (string, error) {
 
 // Login checks pw and returns a new session token.
 func (a *Auth) Login(ctx context.Context, pw string) (string, error) {
-	ok, err := a.check(ctx, pw)
+	hash, ok, err := a.check(ctx, pw)
 	if err != nil {
 		return "", err
 	}
@@ -206,11 +209,90 @@ func (a *Auth) Login(ctx context.Context, pw string) (string, error) {
 		now.Add(-SessionMax).Unix(), now.Add(-SessionIdle).Unix()); err != nil {
 		return "", err
 	}
-	if _, err := a.db.ExecContext(ctx, `INSERT INTO dashboard_sessions (token_hash, created_at, seen_at) VALUES (?, ?, ?)`,
-		sum, now.Unix(), now.Unix()); err != nil {
+	// Only while the password is still the one just checked: a sign-in that
+	// overlaps a change of the password must not outlive the change.
+	res, err := a.db.ExecContext(ctx, `INSERT INTO dashboard_sessions (token_hash, created_at, seen_at)
+		SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM dashboard_password WHERE hash = ?)`,
+		sum, now.Unix(), now.Unix(), hash)
+	if err != nil {
 		return "", err
 	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return "", errors.Join(err, ErrWrongPassword)
+	}
 	return token, nil
+}
+
+// changePassword replaces the password whose hash is old (from check) with pw.
+// In the same step it ends every session and starts a new one for the browser
+// that asked, which had session token mine: a copy of its old cookie is worth
+// nothing afterwards either. others is how many other browsers it signed out.
+// It never sets a first password: without old, it changes nothing.
+func (a *Auth) changePassword(ctx context.Context, old, pw, mine string) (token string, others int, err error) {
+	if err := CheckPassword(pw); err != nil {
+		return "", 0, err
+	}
+	hash, err := hashPassword(pw)
+	if err != nil {
+		return "", 0, err
+	}
+	token, sum, err := newToken()
+	if err != nil {
+		return "", 0, err
+	}
+	now := a.Now()
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", 0, err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `UPDATE dashboard_password SET hash = ?, set_at = ? WHERE id = 1 AND hash = ?`, hash, now.Unix(), old)
+	if err != nil {
+		return "", 0, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return "", 0, errors.Join(err, ErrPasswordMoved)
+	}
+	if others, err = a.countOthers(ctx, tx, mine); err != nil {
+		return "", 0, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM dashboard_sessions`); err != nil {
+		return "", 0, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO dashboard_sessions (token_hash, created_at, seen_at) VALUES (?, ?, ?)`,
+		sum, now.Unix(), now.Unix()); err != nil {
+		return "", 0, err
+	}
+	return token, others, tx.Commit()
+}
+
+// Others is how many live sessions there are besides mine's.
+func (a *Auth) Others(ctx context.Context, mine string) (int, error) {
+	return a.countOthers(ctx, a.db, mine)
+}
+
+func (a *Auth) countOthers(ctx context.Context, q interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}, mine string) (n int, err error) {
+	sum, _ := tokenHash(mine)
+	now := a.Now()
+	err = q.QueryRowContext(ctx, `SELECT count(*) FROM dashboard_sessions WHERE token_hash IS NOT ? AND created_at >= ? AND seen_at >= ?`,
+		sum, now.Add(-SessionMax).Unix(), now.Add(-SessionIdle).Unix()).Scan(&n)
+	return n, err
+}
+
+// EndOthers ends every session but mine's, and says how many were live.
+func (a *Auth) EndOthers(ctx context.Context, mine string) (int, error) {
+	sum, ok := tokenHash(mine)
+	if !ok {
+		return 0, errors.New("no session to keep")
+	}
+	n, err := a.Others(ctx, mine)
+	if err != nil {
+		return 0, err
+	}
+	_, err = a.db.ExecContext(ctx, `DELETE FROM dashboard_sessions WHERE token_hash IS NOT ?`, sum)
+	return n, err
 }
 
 // Session says whether token is a live session, and marks it as seen.
@@ -250,20 +332,20 @@ func (a *Auth) Logout(ctx context.Context, token string) error {
 	return err
 }
 
-// check says whether pw is the password, or ErrTooManyTries.
+// check says whether pw is the password, or ErrTooManyTries. hash is the stored
+// hash it was checked against.
 //
 // The lockout is checked again after taking the verify slot, and a wrong
 // password is recorded before giving it back. With one slot, the checks run
 // one after another, so at most maxFails are checked in any failWindow
 // however many requests arrive at once. The check before waiting only spares
 // requests a wait that would end in a refusal.
-func (a *Auth) check(ctx context.Context, pw string) (bool, error) {
+func (a *Auth) check(ctx context.Context, pw string) (hash string, ok bool, err error) {
 	if a.locked() {
-		return false, ErrTooManyTries
+		return "", false, ErrTooManyTries
 	}
-	hash, err := a.storedHash(ctx)
-	if err != nil {
-		return false, err
+	if hash, err = a.storedHash(ctx); err != nil {
+		return "", false, err
 	}
 	if len(pw) > 4*MaxPasswordLength {
 		pw = "" // no need to hash a huge string to know it is wrong
@@ -271,17 +353,17 @@ func (a *Auth) check(ctx context.Context, pw string) (bool, error) {
 	select {
 	case a.verify <- struct{}{}:
 	case <-ctx.Done():
-		return false, ctx.Err()
+		return "", false, ctx.Err()
 	}
 	defer func() { <-a.verify }()
 	if a.locked() {
-		return false, ErrTooManyTries
+		return "", false, ErrTooManyTries
 	}
-	ok, err := verifyPassword(hash, pw)
+	ok, err = verifyPassword(hash, pw)
 	if err == nil && !ok {
 		a.addFail(ctx)
 	}
-	return ok, err
+	return hash, ok, err
 }
 
 // locked says whether the window has had maxFails wrong passwords.

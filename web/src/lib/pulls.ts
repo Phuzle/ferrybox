@@ -134,10 +134,24 @@ export const pullApi = {
   // cancel answers when the run has ended.
   cancel: (id: number) => request<Run>("POST", `${runURL(id)}/cancel`),
   log: (id: number | string, since?: number) => request<RunLog>("GET", withSearch(pullKeys.log(id), { since: since ? String(since) : undefined })),
+  schedules: () => request<{ schedules: Schedule[] }>("GET", pullKeys.schedules),
   setSchedule: (app: string, job: string, t: Timing) => request<Schedule>("PUT", scheduleURL(app, job), t),
   removeSchedule: (app: string, job: string) => request<unknown>("DELETE", scheduleURL(app, job)),
   pause: (app: string, job: string, paused: boolean) => request<Schedule>("POST", `${scheduleURL(app, job)}/${paused ? "pause" : "resume"}`),
 }
+
+// timingFrom is the part of a schedule that a save sends.
+export const timingFrom = (s: Timing): Timing => ({
+  kind: s.kind,
+  ...(s.kind === "hours" && { hours: s.hours }),
+  ...((s.kind === "daily" || s.kind === "weekly") && { at: s.at }),
+  ...(s.kind === "weekly" && { weekday: s.weekday }),
+  alertAfter: s.alertAfter,
+})
+
+// sameTiming: a and b run and alert alike; undefined is no schedule.
+export const sameTiming = (a: Timing | undefined, b: Timing | undefined): boolean =>
+  JSON.stringify(a && timingFrom(a)) === JSON.stringify(b && timingFrom(b))
 
 // mergeRunLog adds the lines after old's to it. The run is the newer one.
 export function mergeRunLog(old: RunLog | undefined, more: RunLog): RunLog {

@@ -38,6 +38,7 @@ import {
   type SyncPush,
   type SyncToken,
 } from "@/lib/sync"
+import { undoIf } from "@/lib/undo"
 import { visibleText } from "@/lib/untrusted"
 
 function Code({ children }: { children: string }) {
@@ -68,8 +69,8 @@ export function ClientSnippet({ app, push, token }: { app: string; push: SyncPus
       </div>
       <Code>{how === "cli" ? clientCommand : clientCode}</Code>
       <p className="text-xs text-muted-foreground">
-        {push.url} works on this Mac. From another machine, use an SSH tunnel to it or an HTTPS address. The client, @phuzle/ferrybox, is not on npm yet: it is in
-        the ferrybox repository, in clients/js.
+        {push.url} works on this Mac. From another machine, use an SSH tunnel to it or an HTTPS address. The client is on npm:
+        @phuzle/ferrybox.
       </p>
     </div>
   )
@@ -211,6 +212,25 @@ export function RotateTokenDialog({ app, onClose }: { app: string; onClose: () =
   )
 }
 
+// undoRetention puts a job's retention back, if it is still saved and
+// nothing is given up by it: a snapshot that only the new values keep stays.
+function undoRetention(job: SyncJob, saved: { keepDays: number; keepLast: number }) {
+  const id = `${job.tenant}/${job.name}`
+  return undoIf({
+    unchanged: async () => {
+      const now = (await syncApi.jobs()).jobs.find((j) => j.tenant === job.tenant && j.name === job.name)
+      return now?.keepDays === saved.keepDays && now.keepLast === saved.keepLast
+    },
+    undo: async () => {
+      const ask = await syncApi.setRetention(job.tenant, job.name, { keepDays: job.keepDays, keepLast: job.keepLast })
+      if (ask) throw new Error(`The old values would give up ${plural(ask.removes.count, "snapshot")}. Change the retention itself to see which.`)
+    },
+    success: `Put the retention of ${id} back`,
+    error: "The retention was not put back",
+    invalidate: syncData,
+  })
+}
+
 export function RetentionDialog({ job, onClose }: { job: SyncJob; onClose: () => void }) {
   const [days, setDays] = React.useState(String(job.keepDays))
   const [last, setLast] = React.useState(String(job.keepLast))
@@ -234,7 +254,14 @@ export function RetentionDialog({ job, onClose }: { job: SyncJob; onClose: () =>
         }
       },
       {
-        success: (v) => (v === "saved" ? `Saved the retention of ${job.tenant}/${job.name}` : undefined),
+        // No Undo once snapshots are given up (a token): they do not come back.
+        success: (v) =>
+          v !== "saved"
+            ? undefined
+            : {
+                title: `Saved the retention of ${job.tenant}/${job.name}`,
+                undo: token ? undefined : { undo: () => void undoRetention(job, { keepDays, keepLast }) },
+              },
         error: "The retention was not saved",
         invalidate: syncData,
       }

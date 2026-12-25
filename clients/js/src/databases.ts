@@ -1,5 +1,5 @@
 // Database presets: each runs the engine's own dump tool, on this machine or
-// inside a container, and checks the dump it streams. docs/databases.md is the
+// inside a container, and checks the dump it streams. docs/site/sync/databases.md is the
 // user's side: what each needs, and how to load a dump back.
 import { CommandError, commandOutput, validEnvName, type Command } from "./command.js";
 

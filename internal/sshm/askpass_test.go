@@ -158,6 +158,31 @@ func startAskpass(t *testing.T, hold time.Duration) *askpassEnv {
 	return e
 }
 
+// A new hold_for is for the questions asked from then on.
+func TestAskpassHoldForChanges(t *testing.T) {
+	e := startAskpass(t, time.Hour)
+	held := func(job string) time.Duration {
+		t.Helper()
+		pid, _ := e.register("web", job)
+		r, err := e.a.Ask(pid, true, AskRequest{Prompt: "The authenticity of " + job + " (yes/no)? "})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.a.mu.Lock()
+		defer e.a.mu.Unlock()
+		return e.a.prompts[r.ID].Expires.Sub(e.a.prompts[r.ID].Created)
+	}
+	if d := held("one"); d != time.Hour {
+		t.Errorf("at first: %v", d)
+	}
+	for hold, want := range map[string]time.Duration{"4h": 4 * time.Hour, "": DefaultHoldFor, "72h": 72 * time.Hour} {
+		e.a.SettingsChanged(daemon.Config{HoldFor: hold})
+		if d := held("hold " + hold); d != want {
+			t.Errorf("hold_for %q: %v, want %v", hold, d, want)
+		}
+	}
+}
+
 func TestClassifyPrompt(t *testing.T) {
 	for _, c := range []struct {
 		text, ssh string

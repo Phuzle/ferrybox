@@ -1,11 +1,15 @@
 // The Overview: how everything is, and what needs you. The one page with
-// panels and more than one graph (conventions 10 and 11). It works without
-// the history routes: what is not known yet says so.
+// panels and more than one graph (conventions 10 and 11). A figure, column or
+// panel shows once it has something to say; until then the first steps and a
+// tip have its place. It works without the history routes.
 
 import * as React from "react"
-import { ArchiveIcon, ArrowRightIcon, CableIcon, CloudIcon, CopyIcon, KeyRoundIcon, PlayIcon, PlugZapIcon, ServerIcon, type LucideIcon } from "lucide-react"
+import { ArchiveIcon, ArrowRightIcon, CloudIcon, CopyIcon, KeyRoundIcon, PlayIcon, PlugZapIcon, ServerIcon, type LucideIcon } from "lucide-react"
 
 import { AWSSignInDialog } from "@/components/aws-sign-in"
+import { GetStarted, useKeptSteps, useShowsSteps } from "@/components/get-started"
+import { GoodToKnow, useTip } from "@/components/good-to-know"
+import { Illustration } from "@/components/illustrations"
 import { LineChart } from "@/components/line-chart"
 import { Failed, PageHeader } from "@/components/page"
 import { Segments } from "@/components/segments"
@@ -17,20 +21,23 @@ import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { copyText, runAction } from "@/lib/actions"
 import type { AWSStatus, HostsResponse } from "@/lib/api"
-import type { Forward } from "@/lib/aws-databases"
-import { newBackupPath } from "@/lib/drafts"
-import { sentence, timeAgo } from "@/lib/format"
+import { routeMissing, type Forward } from "@/lib/aws-databases"
+import { plural, sentence, timeAgo } from "@/lib/format"
+import { showSteps, stepsFrom } from "@/lib/get-started"
 import { type HostsHistory, type Range, type Timeline, type TunnelsHistory, allAnswerTimes, answerParts, answerText, answerTick, answerTimes, gapWords, historyFailed, historyKeys, hostCells, median, percent, ranges, uptime, worstCells } from "@/lib/history"
-import { hostsApi, hostsKeys, loginLabel } from "@/lib/hosts"
-import type { Prompt } from "@/lib/keys-api"
+import { address, hostsApi, hostsKeys, loginLabel } from "@/lib/hosts"
+import { rotationKeys } from "@/lib/key-rotation"
+import { keysKeys } from "@/lib/keys"
+import type { KeyList, Prompt } from "@/lib/keys-api"
 import { hostHref, hostsHref, linkPage, notificationPage } from "@/lib/links"
 import type { Need } from "@/lib/needs"
 import { notificationTitle } from "@/components/notification-bell"
 import { needsSummary, stillReading, type NeedPart, unreadText } from "@/lib/needs"
 import { useNotifications } from "@/lib/notifications"
-import { answerMs, backupApps, backupJobs, byHealth, carries, hostCounts, noAnswerWords, runBars, shownHealth, tunnelCounts, visible } from "@/lib/overview"
+import { answerMs, backupApps, backupJobs, byHealth, carries, hostCounts, noAnswerWords, runBars, shownHealth, tunnelCounts, visible, wellWords, type AppState, type JobState } from "@/lib/overview"
 import { programLine } from "@/lib/program"
 import { pullApi, runData, type PullApp, type Run, type Schedule } from "@/lib/pulls"
+import { testKeys, type TestSchedules } from "@/lib/restore-tests"
 import { Link, rowLink } from "@/lib/router"
 import { appPath, appsPath, formatBytes, type SyncApps } from "@/lib/sync"
 import type { Tone } from "@/lib/tone"
@@ -101,23 +108,49 @@ export function HomePage(p: Parts) {
   const counts = hostCounts(list)
   const checked = list.length - counts.unknown
   const said = needsSummary(p.needs, needParts(p))
-  const reading = p.hosts.loading || p.backups.loading || p.forwards.loading
+  const keys = useQuery<KeyList>(keysKeys.list, { pollMs: 60_000 })
+  const tests = useQuery<TestSchedules>(testKeys.schedules, { pollMs: 60_000 })
+  const rotations = useQuery<{ rotations: unknown[] }>(rotationKeys.list)
+  const drafts = useTakesDrafts()
+  const past = useQuery<HostsHistory>(historyKeys.hosts(range), { pollMs: 5 * 60_000 })
+  const { mode, seen } = useKeptSteps()
+  // The steps wait until all they are read from has answered, so that none
+  // of them changes its mind on screen.
+  const asking = keys.loading || tests.loading || p.aws.loading || p.pulls.loading
+  const reading = p.hosts.loading || p.backups.loading || p.forwards.loading || (asking && mode !== "hidden" && mode !== "done")
+  const sources = {
+    hosts: p.hosts.data && list,
+    keys: keys.data,
+    forwards: p.forwards.data?.forwards,
+    apps: p.backups.data?.tenants,
+    pulls: p.pulls.data?.apps,
+    tests: tests.data,
+    aws: p.aws.data?.profiles,
+    drafts,
+    rotations: rotations.data?.rotations?.length,
+  }
+  const steps = reading || asking ? [] : stepsFrom(sources, seen)
+  const whole = !!p.hosts.data && !!keys.data && !!p.backups.data && (!!tests.data || routeMissing(tests.error))
+  const starting = useShowsSteps(steps, whole)
+  const tip = useTip(sources, p.now)
   // Nothing set up: no host, tunnel, app or AWS profile, and all of that read.
   const fresh = !!p.hosts.data && !!p.backups.data && !!p.forwards.data && !!p.aws.data && !list.length && !p.backups.data.tenants.length && !p.forwards.data.forwards.length && !p.aws.data.profiles.length && !p.needs.length
+  const measured = !!past.data?.hosts.length
   return (
     <>
       <PageHeader
-        title="Overview"
+        title={fresh && !reading ? "Welcome to ferrybox" : "Overview"}
         summary={
-          !reading &&
-          !fresh && (
+          reading ? undefined : fresh ? (
+            "Your SSH keys, hosts, tunnels and backups in one place, on your own computer."
+          ) : (
             <>
-              {p.hosts.data && (
+              {p.hosts.data && list.length > 0 && (
                 <>
                   <span className={counts.down || !checked ? undefined : toneInk.ok}>
-                    {checked > 0 && `${counts.up + counts.slow} of ${checked} hosts up`}
+                    {checked > 0 && (checked === 1 && !counts.unknown ? (counts.down ? "0 of 1 host up" : "1 host up") : `${counts.up + counts.slow} of ${checked} hosts up`)}
                     {checked > 0 && counts.unknown > 0 && ", "}
-                    {(counts.unknown > 0 || !checked) && `${counts.unknown} not checked`}
+                    {(counts.unknown > 0 || !checked) && (checked ? `${counts.unknown} not checked` : `${plural(counts.unknown, "host")} not checked`)}
                   </span>
                   <span aria-hidden> · </span>
                 </>
@@ -126,18 +159,55 @@ export function HomePage(p: Parts) {
             </>
           )
         }
-        actions={!reading && !fresh && <Segments label="Time" value={range} options={ranges} onPick={setRange} />}
+        actions={!reading && !fresh && measured && <Segments label="Time" value={range} options={ranges} onPick={setRange} />}
       />
-      {reading ? <ReadingBoard /> : fresh ? <Start /> : <Board {...p} range={range} />}
+      {reading ? (
+        <ReadingBoard starting={!mode} />
+      ) : (
+        <>
+          {/* What is broken comes before what is new. */}
+          {starting && p.needs.length > 0 && <Needs {...p} />}
+          {starting && <GetStarted steps={steps} />}
+          {fresh ? (
+            <>
+              {!starting && <NothingYet />}
+              {tip && <GoodToKnow {...tip} sources={sources} line />}
+            </>
+          ) : (
+            <Board {...p} range={range} past={past} starting={starting} tip={(line) => tip && <GoodToKnow {...tip} sources={sources} line={line} className={line ? undefined : "flex-1"} />} />
+          )}
+        </>
+      )}
     </>
   )
 }
 
-function Board({ range, ...p }: Parts & { range: Range }) {
+// NothingYet is Home with nothing in it, after "Get started" was put away.
+function NothingYet() {
+  return (
+    <section aria-label="Nothing here yet" className="panel flex flex-col items-center rounded-xl border px-4 py-12 text-center">
+      <Illustration name="welcome" className="w-60" />
+      <h2 className="mt-5 text-base font-medium tracking-tight">Nothing here yet</h2>
+      <p className="mt-1 max-w-md text-muted-foreground">Add a host or set up a backup, and this page shows how they are.</p>
+      <div className="mt-5 flex flex-wrap justify-center gap-2">
+        <Button asChild>
+          <Link href="/ssh/hosts?new=1">Add host</Link>
+        </Button>
+        <Button variant="outline" onClick={showSteps}>
+          Show the first steps
+        </Button>
+      </div>
+    </section>
+  )
+}
+
+const columns: Record<number, string> = { 1: "", 2: "sm:grid-cols-2", 3: "sm:grid-cols-3", 4: "xl:grid-cols-4" }
+
+function Board({ range, past, starting, tip, ...p }: Parts & { range: Range; past: Poll<HostsHistory>; starting: boolean; tip: (line: boolean) => React.ReactNode }) {
   const { now } = p
-  const past = useQuery<HostsHistory>(historyKeys.hosts(range), { pollMs: 5 * 60_000 })
   const tunnelsPast = useQuery<TunnelsHistory>(historyKeys.tunnels(range), { pollMs: 5 * 60_000 })
   const runs = useQuery<{ runs: Run[] }>("/v1/sync/runs?limit=200", { pollMs: 60_000 })
+  const latest = useLatest()
   const list = p.hosts.data ? visible(p.hosts.data).sort(byHealth) : []
   const apps = p.backups.data?.tenants ?? []
   const jobs = backupJobs(p.pulls.data?.apps ?? [], p.schedules.data?.schedules ?? [])
@@ -149,75 +219,130 @@ function Board({ range, ...p }: Parts & { range: Range }) {
   // A host that was taken out keeps its history for a while: not counted here.
   const kept = p.hosts.data && past.data ? { ...past.data, hosts: past.data.hosts.filter((h) => list.some((x) => x.name === h.host)) } : past.data
   const up = uptime(kept)
-  const latency = median(list.map((h) => answerMs(h.health) ?? null))
-  const [answer, unit] = answerParts(latency)
+  const answer = median(list.map((h) => answerMs(h.health) ?? null))
+  const [ms, unit] = answerParts(answer)
   const times = allAnswerTimes(kept)
   const usual = median(times)
+  const charted = times.filter((x) => x !== null).length > 1
   const words = ranges.find((r) => r.id === range)!.words
   const cells = worstCells((kept?.hosts ?? []).map(hostCells), 24)
   const open = (tunnelsPast.data?.buckets ?? []).map((b) => b.open)
   const lost = <span className={toneInk.bad}>Could not be read</span>
-  const pastNote = past.loading ? "Reading" : historyFailed(past.error) ? lost : undefined
+  const pastLost = historyFailed(past.error)
+
+  // A figure without anything to count is left out, and one alone too: the
+  // lists below say the same.
+  const jobsRead = !!p.pulls.data && !!p.schedules.data
+  const jobsLost = !jobsRead && !p.pulls.loading && !p.schedules.loading
+  const figures = [
+    up !== undefined && <Stat key="up" label="Uptime" href="/ssh/hosts" value={percent(up)} foot={pastLost ? lost : words} chart={<Strip className="h-9 w-24" now={now} label="Whether any host was down, over time" cells={cells} />} />,
+    (!p.hosts.data || answer !== undefined || list.some((h) => h.health.state === "down")) && (
+      <Stat
+        key="answer"
+        label="Answer time"
+        href="/ssh/hosts"
+        value={ms}
+        unit={unit}
+        foot={p.hosts.data ? (usual !== undefined ? `Usually ${answerText(usual)}` : answer === undefined ? noAnswerWords(list) : list.length > 1 ? "Middle of all hosts now" : "Now") : lost}
+        chart={<Spark values={times} width={104} height={40} label="Answer time" />}
+      />
+    ),
+    (!p.forwards.data || t.on > 0) && (
+      <Stat
+        key="tunnels"
+        label="Tunnels open"
+        href="/tunnels"
+        value={p.forwards.data ? <Of n={t.open} all={t.on} /> : "-"}
+        foot={!p.forwards.data ? lost : t.stuck ? <span className={toneInk.warn}>{t.stuck} stuck</span> : t.open === t.on ? "All open" : "Opening"}
+        chart={<Spark values={open} width={104} height={40} label="Tunnels open" />}
+      />
+    ),
+    (jobsLost || watched.length > 0) && (
+      <Stat
+        key="backups"
+        label="Backups good"
+        href={appsPath}
+        value={jobsRead ? <Of n={watched.length - failing - late} all={watched.length} /> : "-"}
+        foot={!jobsRead ? lost : failing || late ? <span className={failing ? toneInk.bad : toneInk.warn}>{[failing && `${failing} failing`, late && `${late} late`].filter(Boolean).join(", ")}</span> : "All good"}
+        chart={!!runs.data?.runs.length && <RunBars n={16} now={now} label="The newest backups" bars={runBars(runs.data.runs, 16)} />}
+      />
+    ),
+  ].filter(Boolean)
+
+  // With few hosts their own trend says it all: the graph is for more.
+  // Apps without any backup are what the first steps are about.
+  const listed = states.length > 0 && states.length <= 3 && (!starting || apps.some((a) => a.lastBackup))
+  const chart = ((charted && list.length > 3) || pastLost) && (
+    <Panel key="chart" title="Answer time" note={usual !== undefined && <span className="text-xs text-muted-foreground tabular-nums">usually {answerText(usual)}</span>}>
+      {pastLost ? (
+        <Failed title="Could not read the history" error={past.error} onRetry={() => void past.refresh()} />
+      ) : (
+        <LineChart grid="rows" height={132} values={times} from={past.data ? Date.parse(past.data.from) : now - 86_400_000} to={past.data ? Date.parse(past.data.to) : now} format={answerText} tick={answerTick} gap={(at) => gapWords(kept?.hosts ?? [], at)} label="Answer time of all hosts" className="-ml-2 w-[calc(100%+0.5rem)]" />
+      )}
+    </Panel>
+  )
+  // The history is there but has no line yet: say when it comes.
+  const soon = !charted && !!past.data && answer !== undefined
+  const hosts = (!p.hosts.data || list.length > 0) && (
+    <Panel
+      key="hosts"
+      title={list.length > 1 ? "Hosts by health" : "Hosts"}
+      className={listed && tip(false) ? undefined : "flex-1"}
+      tools={
+        <Link href={hostsHref()} className={allLink}>
+          {list.length > shownHosts ? `All ${list.length}` : "All"}
+        </Link>
+      }
+    >
+      {!p.hosts.data ? (
+        <Failed title="Could not read the hosts" error={p.hosts.error ?? new Error("no answer")} />
+      ) : (
+        <HostRows list={list} past={past.data} forwards={p.forwards.data?.forwards ?? []} pulls={p.pulls.data?.apps ?? []} />
+      )}
+      {soon && <p className="mt-3 text-xs text-muted-foreground">ferrybox checks {list.length > 1 ? "them" : "it"} every 5 minutes. A graph of the answer times starts within the hour.</p>}
+    </Panel>
+  )
+  const backups = listed && (
+    <Panel
+      key="backups"
+      title="Backups"
+      className="flex-1"
+      tools={
+        <Link href={appsPath} className={allLink}>
+          All
+        </Link>
+      }
+    >
+      <AppRows states={states} runs={runs.data?.runs ?? []} now={now} />
+    </Panel>
+  )
+  const left = [hosts, backups].filter(Boolean)
+  // The tip is a card where there is a column with room for it, else a line.
+  const sideways = left.length > 0 && (latest.rows.length > 0 || !!chart)
+  const hint = sideways && (left.length > 1 || (list.length > 3 && (!chart || list.length <= 5))) && tip(false)
+  const news = latest.rows.length > 0 && <Latest key="latest" rows={latest.rows} timeline={latest.timeline} now={now} fill={!hint} />
+  const right = [chart, news].filter(Boolean)
+  // Only the news on the right (tips are off): no column of it, but a pair,
+  // and the backups below.
+  const below = !hint && !chart && left.length > 1
   return (
     <>
       {p.hosts.error && p.hosts.data && <Failed title="Hosts are out of date" error={p.hosts.error} />}
-      <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
-        <Stat label="Uptime" href="/ssh/hosts" value={percent(up)} foot={pastNote ?? (up === undefined ? "Not enough data yet" : words)} chart={up !== undefined && <Strip className="h-9 w-24" now={now} label="Whether any host was down, over time" cells={cells} />} />
-        <Stat
-          label="Answer time"
-          href="/ssh/hosts"
-          value={answer}
-          unit={unit}
-          foot={p.hosts.data ? (usual !== undefined ? `Usually ${answerText(usual)}` : latency === undefined ? noAnswerWords(list) : "Middle of all hosts now") : lost}
-          chart={<Spark values={times} width={104} height={40} label="Answer time" />}
-        />
-        <Stat
-          label="Tunnels open"
-          href="/tunnels"
-          value={p.forwards.data ? t.on ? <Of n={t.open} all={t.on} /> : 0 : "-"}
-          foot={!p.forwards.data ? lost : t.stuck ? <span className={toneInk.warn}>{t.stuck} stuck</span> : t.on ? "All open" : "None on"}
-          chart={<Spark values={open} width={104} height={40} label="Tunnels open" />}
-        />
-        <Stat
-          label="Backups good"
-          href={appsPath}
-          value={p.pulls.data && p.schedules.data ? watched.length ? <Of n={watched.length - failing - late} all={watched.length} /> : 0 : "-"}
-          foot={p.pulls.loading || p.schedules.loading ? "Reading" : !p.pulls.data || !p.schedules.data ? lost : failing || late ? <span className={failing ? toneInk.bad : toneInk.warn}>{[failing && `${failing} failing`, late && `${late} late`].filter(Boolean).join(", ")}</span> : watched.length ? "All good" : "None yet"}
-          chart={!!runs.data?.runs.length && <RunBars n={16} now={now} label="The newest backups" bars={runBars(runs.data.runs, 16)} />}
-        />
-      </div>
-      <Needs {...p} />
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1.9fr)_minmax(0,1fr)]">
-        <Panel
-          title="Hosts by health"
-          tools={
-            <Link href={hostsHref()} className={allLink}>
-              {list.length > shownHosts ? `All ${list.length}` : "All"}
-            </Link>
-          }
-        >
-          {!p.hosts.data ? (
-            <Failed title="Could not read the hosts" error={p.hosts.error ?? new Error("no answer")} />
-          ) : list.length === 0 ? (
-            <Quiet>No hosts yet</Quiet>
-          ) : (
-            <HostRows list={list} past={past.data} forwards={p.forwards.data?.forwards ?? []} pulls={p.pulls.data?.apps ?? []} />
-          )}
-        </Panel>
-        <div className="flex min-w-0 flex-col gap-4">
-          <Panel title="Answer time" note={usual !== undefined && <span className="text-xs text-muted-foreground tabular-nums">usually {answerText(usual)}</span>}>
-            {past.loading ? (
-              <Skeleton className="h-33 w-full" />
-            ) : historyFailed(past.error) ? (
-              <Failed title="Could not read the history" error={past.error} onRetry={() => void past.refresh()} />
-            ) : (
-              <LineChart grid="rows" height={132} values={times} from={past.data ? Date.parse(past.data.from) : now - 86_400_000} to={past.data ? Date.parse(past.data.to) : now} format={answerText} tick={answerTick} gap={(at) => gapWords(kept?.hosts ?? [], at)} label="Answer time of all hosts" className="-ml-2 w-[calc(100%+0.5rem)]" />
-            )}
-          </Panel>
-          <Latest now={now} />
+      {figures.length > 1 && <div className={cn("grid gap-4", figures.length !== 3 && "grid-cols-2", columns[figures.length])}>{figures}</div>}
+      {!(starting && (p.needs.length > 0 || !unsure(p))) && <Needs {...p} jobs={jobs} />}
+      {sideways ? (
+        <div className="grid gap-4 xl:grid-cols-[minmax(0,1.9fr)_minmax(0,1fr)]">
+          <div className="flex min-w-0 flex-col gap-4">{below ? hosts : left}</div>
+          <div className="flex min-w-0 flex-col gap-4">
+            {right}
+            {hint}
+          </div>
         </div>
-      </div>
-      {states.length > 0 && (
+      ) : (
+        <div className={cn("grid gap-4", left.length + right.length > 1 && "xl:grid-cols-2")}>{[...left, ...right].map((x, i) => <div key={i} className="flex min-w-0 flex-col">{x}</div>)}</div>
+      )}
+      {sideways && below && <div>{backups}</div>}
+      {states.length > 3 && (
         <Panel
           title="Backups"
           tools={
@@ -251,11 +376,46 @@ function Board({ range, ...p }: Parts & { range: Range }) {
           </ul>
         </Panel>
       )}
+      {!hint && tip(true)}
     </>
   )
 }
 
-const Quiet = ({ children }: { children: React.ReactNode }) => <p className="py-4 text-muted-foreground">{children}</p>
+// AppRows is a few apps as a list, beside the hosts; more of them are cards.
+function AppRows({ states, runs, now }: { states: AppState[]; runs: Run[]; now: number }) {
+  const bars = states.map((a) => runBars(runs.filter((r) => r.tenant === a.app.name), 18))
+  const some = states.some((a) => a.app.lastBackup)
+  return (
+    <Table>
+      <TableHeader>
+        <TableRow>
+          <TableHead>App</TableHead>
+          {some && <TableHead className="text-right">Last</TableHead>}
+          {some && <TableHead className="text-right max-sm:hidden">On disk</TableHead>}
+          {bars.some((b) => b.length > 0) && <TableHead className="hidden text-right md:table-cell">Runs</TableHead>}
+          <TableHead className="text-right">State</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {states.map((a, i) => (
+          <TableRow key={a.app.name} {...rowLink(appPath(a.app.name))}>
+            <TableCell>
+              <Link href={appPath(a.app.name)} className={nameLink}>
+                {a.app.name}
+              </Link>
+            </TableCell>
+            {some && <TableCell className="text-right text-muted-foreground tabular-nums">{a.app.lastBackup ? timeAgo(a.app.lastBackup, now) : "-"}</TableCell>}
+            {some && <TableCell className="text-right tabular-nums max-sm:hidden">{formatBytes(a.app.storedBytes)}</TableCell>}
+            {bars.some((b) => b.length > 0) && <TableCell className="hidden text-right md:table-cell">{bars[i].length > 0 && <RunBars n={18} now={now} bars={bars[i]} label={`Backups of ${a.app.name}`} />}</TableCell>}
+            <TableCell className="text-right">
+              <Pill tone={a.tone}>{a.words}</Pill>
+            </TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
+  )
+}
 
 // ---- what needs you
 
@@ -265,20 +425,23 @@ const icons: Record<Need["kind"], LucideIcon> = { host: ServerIcon, aws: CloudIc
 const needParts = (p: Parts): NeedPart[] =>
   ([[p.hosts, "hosts"], [p.aws, "AWS sign-ins"], [p.prompts, "waiting password prompts"], [p.backups, "backups"], [p.schedules, "backup times"]] as [Poll<unknown>, string][]).map(([q, name]) => ({ name, read: q.data !== undefined, failed: !!q.error }))
 
-function Needs(p: Parts) {
+// unsure: something the needs are read from is not read, so "nothing needs
+// you" would say too much.
+const unsure = (p: Parts) => stillReading(needParts(p)) || !!unreadText(needParts(p))
+
+function Needs(p: Parts & { jobs?: JobState[] }) {
   const { needs } = p
   const [all, setAll] = React.useState(false)
   const [signIn, setSignIn] = React.useState<string>()
   const urgent = needs.filter((n) => n.level === "error").length
   const parts = needParts(p)
   const missing = unreadText(parts)
-  if (!needs.length)
-    return (
+  if (!needs.length) return unsure(p) ? (
       <section aria-label="Needs you" className="panel flex items-center gap-3 rounded-xl border p-4">
-        <Light tone={missing || stillReading(parts) ? "idle" : "ok"} />
-        {missing || (stillReading(parts) ? "Reading the rest" : "Nothing needs you")}
+        <Light tone="idle" />
+        {missing || "Reading the rest"}
       </section>
-    )
+    ) : <AllWell {...p} />
   const shown = all ? needs : needs.slice(0, 4)
   return (
     <Panel
@@ -292,7 +455,7 @@ function Needs(p: Parts) {
         )
       }
     >
-      <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <ul className={cn("grid gap-3", shown.length > 1 && "sm:grid-cols-2", { 3: "xl:grid-cols-3", 4: "xl:grid-cols-4" }[Math.min(4, shown.length)])}>
         {shown.map((n) => {
           const Icon = icons[n.kind]
           const tone: Tone = n.level === "error" ? "bad" : "warn"
@@ -318,6 +481,23 @@ function Needs(p: Parts) {
       {missing && <p className="mt-3 text-xs text-muted-foreground">{missing}</p>}
       {signIn && <AWSSignInDialog session={signIn} onClose={() => setSignIn(undefined)} onDone={() => setSignIn(undefined)} />}
     </Panel>
+  )
+}
+
+// AllWell stands where "Needs you" would be: what works, and the harbour.
+function AllWell(p: Parts & { jobs?: JobState[] }) {
+  const said = wellWords({ hosts: p.hosts.data ? visible(p.hosts.data) : [], tunnels: tunnelCounts(p.forwards.data?.forwards ?? []), jobs: p.jobs ?? [], apps: p.backups.data?.tenants ?? [] }, (at) => timeAgo(at, p.now))
+  return (
+    <section aria-label="Needs you" className="panel flex min-h-24 items-center justify-between gap-4 rounded-xl border px-4 py-2 lg:pr-8">
+      <div className="min-w-0">
+        <h2 className="flex items-center gap-2.5 text-[0.9375rem] font-medium">
+          <Light tone={said.well ? "ok" : "idle"} />
+          {said.title}
+        </h2>
+        {said.text && <p className="mt-1 pl-4.25 text-muted-foreground">{said.text}</p>}
+      </div>
+      <Illustration name="welcome" className="w-28 max-sm:w-20" />
+    </section>
   )
 }
 
@@ -372,23 +552,36 @@ const shownHosts = 7
 
 function HostRows({ list, past, forwards, pulls }: { list: HostsResponse["hosts"]; past?: HostsHistory; forwards: Forward[]; pulls: PullApp[] }) {
   const trouble = list.filter((h) => ["down", "slow"].includes(shownHealth(h).state)).length
-  const shown = list.slice(0, Math.max(shownHosts, Math.min(trouble, 12)))
+  const rows = list.slice(0, Math.max(shownHosts, Math.min(trouble, 12))).map((h) => {
+    const was = past?.hosts.find((x) => x.host === h.name)
+    return { h, was, times: answerTimes(was), carries: carries(h.name, forwards, pulls) }
+  })
+  // A column shows when some host has something in it; the address fills in
+  // where most of them have nothing.
+  const has = {
+    uptime: rows.some((r) => typeof r.was?.upPercent === "number"),
+    answer: rows.some((r) => answerMs(r.h.health) !== undefined),
+    usual: rows.some((r) => typeof r.was?.latencyMs === "number"),
+    carries: rows.some((r) => r.carries > 0),
+    trend: rows.some((r) => r.times.filter((x) => x !== null).length > 1),
+  }
+  const addressed = !has.uptime && !has.usual
   return (
     <Table>
       <TableHeader>
         <TableRow>
           <TableHead>Host</TableHead>
-          <TableHead className="text-right max-sm:hidden">Uptime</TableHead>
-          <TableHead className="text-right">Answer</TableHead>
-          <TableHead className="hidden text-right sm:table-cell">Usual</TableHead>
-          <TableHead className="hidden text-right lg:table-cell" title="Tunnels and backups that go through it">Carries</TableHead>
-          <TableHead className="hidden text-right md:table-cell">Trend</TableHead>
+          {addressed && <TableHead className="w-2/5 max-sm:hidden">Address</TableHead>}
+          {has.uptime && <TableHead className="text-right max-sm:hidden">Uptime</TableHead>}
+          {has.answer && <TableHead className="text-right">Answer</TableHead>}
+          {has.usual && <TableHead className="hidden text-right sm:table-cell">Usual</TableHead>}
+          {has.carries && <TableHead className="hidden text-right lg:table-cell" title="Tunnels and backups that go through it">Carries</TableHead>}
+          {has.trend && <TableHead className="hidden text-right md:table-cell">Trend</TableHead>}
           <TableHead className="text-right">State</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
-        {shown.map((h) => {
-          const was = past?.hosts.find((x) => x.host === h.name)
+        {rows.map(({ h, was, times, carries }) => {
           const state = shownHealth(h).state
           const tone = healthTone[state]
           const low = was?.upPercent !== null && was?.upPercent !== undefined && was.upPercent < 99
@@ -400,13 +593,16 @@ function HostRows({ list, past, forwards, pulls }: { list: HostsResponse["hosts"
                 </Link>
                 <Why text={h.health.error ? sentence(h.health.error) : h.health.via && `Through ${h.health.via}`} />
               </TableCell>
-              <TableCell className={cn("text-right tabular-nums max-sm:hidden", low && toneInk.bad)}>{percent(was?.upPercent)}</TableCell>
-              <TableCell className={cn("text-right tabular-nums", state === "slow" && toneInk.warn)}>{answerText(answerMs(h.health))}</TableCell>
-              <TableCell className="hidden text-right text-muted-foreground tabular-nums sm:table-cell">{answerText(was?.latencyMs)}</TableCell>
-              <TableCell className="hidden text-right text-muted-foreground tabular-nums lg:table-cell">{carries(h.name, forwards, pulls) || "-"}</TableCell>
-              <TableCell className="hidden text-right md:table-cell">
-                <Spark values={answerTimes(was)} tone={tone === "idle" ? "ok" : tone} width={92} height={24} label={`Answer time of ${h.name}`} />
-              </TableCell>
+              {addressed && <TableCell className="max-w-0 truncate text-muted-foreground max-sm:hidden" title={address(h)}>{address(h)}</TableCell>}
+              {has.uptime && <TableCell className={cn("text-right tabular-nums max-sm:hidden", low && toneInk.bad)}>{percent(was?.upPercent)}</TableCell>}
+              {has.answer && <TableCell className={cn("text-right tabular-nums", state === "slow" && toneInk.warn)}>{answerText(answerMs(h.health))}</TableCell>}
+              {has.usual && <TableCell className="hidden text-right text-muted-foreground tabular-nums sm:table-cell">{answerText(was?.latencyMs)}</TableCell>}
+              {has.carries && <TableCell className="hidden text-right text-muted-foreground tabular-nums lg:table-cell">{carries || "-"}</TableCell>}
+              {has.trend && (
+                <TableCell className="hidden text-right md:table-cell">
+                  <Spark values={times} tone={tone === "idle" ? "ok" : tone} width={92} height={24} label={`Answer time of ${h.name}`} />
+                </TableCell>
+              )}
               <TableCell className="text-right">
                 <Pill tone={tone}>{healthLabel[state]}</Pill>
               </TableCell>
@@ -426,83 +622,65 @@ const severityTone: Record<string, Tone> = { error: "bad", warning: "warn", succ
 // lower starts a text in lower case, unless its first word is a name ("AWS").
 const lower = (s: string) => (/^[A-Z][a-z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s)
 
-// Latest is the newest of the timeline; a daemon without one has the
+type News = { id: number; tone: Tone; what: string; at: string; href?: string }
+
+// useLatest is the newest of the timeline; a daemon without one has the
 // notifications.
-function Latest({ now }: { now: number }) {
+function useLatest(): { rows: News[]; timeline: boolean } {
   const line = useQuery<Timeline>(historyKeys.timeline({ limit: 5 }), { pollMs: 60_000 })
   const { list: notes } = useNotifications()
+  const timeline = !!line.data?.events.length
   const rows = line.data?.events.length
     ? line.data.events.map((e) => ({ id: e.id, tone: eventTone[e.result] ?? "idle", what: `${e.object}: ${lower(e.text)}${e.count > 1 ? `, ${e.count} times` : ""}`, at: e.at, href: linkPage(e.link) }))
     : (notes?.notifications ?? []).filter((n) => !n.dismissed).slice(0, 5).map((n) => ({ id: n.id, tone: severityTone[n.severity] ?? "idle", what: notificationTitle(n), at: n.updatedAt, href: notificationPage(n) }))
+  return { rows, timeline }
+}
+
+function Latest({ rows, timeline, now, fill }: { rows: News[]; timeline: boolean; now: number; fill?: boolean }) {
   return (
-    <Panel title="Latest" className="flex-1" tools={!!line.data?.events.length && <Link href="/timeline" className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">Timeline</Link>}>
-      {!rows.length ? (
-        <Quiet>{line.loading ? "Reading" : "Nothing yet"}</Quiet>
-      ) : (
-        <ol className="-my-1 flex flex-1 flex-col justify-between">
-          {rows.map((r) => (
-            <li key={r.id} className="flex items-center gap-2.5 py-1">
-              <Light tone={r.tone} className="size-1.5" />
-              {r.href ? (
-                <Link href={r.href} title={r.what} className={cn(nameLink, "min-w-0 truncate font-normal")}>
-                  {r.what}
-                </Link>
-              ) : (
-                <span className="min-w-0 truncate" title={r.what}>{r.what}</span>
-              )}
-              <span className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums">{timeAgo(r.at, now)}</span>
-            </li>
-          ))}
-        </ol>
-      )}
+    <Panel title="Latest" className={fill ? "flex-1" : undefined} tools={timeline && <Link href="/timeline" className={allLink}>Timeline</Link>}>
+      <ol className="-my-1 flex flex-col">
+        {rows.map((r) => (
+          <li key={r.id} className="flex items-center gap-2.5 py-1.5">
+            <Light tone={r.tone} className="size-1.5" />
+            {r.href ? (
+              <Link href={r.href} title={r.what} className={cn(nameLink, "min-w-0 truncate font-normal")}>
+                {r.what}
+              </Link>
+            ) : (
+              <span className="min-w-0 truncate" title={r.what}>{r.what}</span>
+            )}
+            <span className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums">{timeAgo(r.at, now)}</span>
+          </li>
+        ))}
+      </ol>
     </Panel>
   )
 }
 
-// ---- before there is anything
+// ---- while it is read
 
-const steps: { title: string; text: string; kind?: "backup"; icon: LucideIcon; label: string; href: string }[] = [
-  { title: "Add a host", text: "Its name and address.", icon: ServerIcon, label: "Add host", href: "/ssh/hosts?new=1" },
-  { title: "Open a tunnel", text: "A port there, on this Mac.", icon: CableIcon, label: "New tunnel", href: "/tunnels?new=1" },
-  { title: "Keep a backup", text: "Of an app, on this Mac.", kind: "backup", icon: ArchiveIcon, label: "Add app", href: `${appsPath}?new=1` },
-]
-
-function Start() {
-  const drafts = useTakesDrafts()
-  return (
-    <div className="mx-auto grid w-full max-w-4xl gap-4 pt-[8vh] md:grid-cols-3">
-      {steps.map((s, i) => {
-        const [label, href] = s.kind === "backup" && drafts ? ["New backup", newBackupPath] : [s.label, s.href]
-        return (
-        <section key={s.title} className="panel flex flex-col items-start gap-1 rounded-xl border p-5">
-          <span className="mb-3 grid size-10 place-items-center rounded-xl bg-ok-soft text-ok-text">
-            <s.icon className="size-5" strokeWidth={1.6} aria-hidden />
-          </span>
-          <h2 className="text-[0.9375rem] font-medium">{s.title}</h2>
-          <p className="text-muted-foreground">{s.text}</p>
-          <Button variant={i ? "outline" : "default"} className="mt-4" asChild>
-            <Link href={href}>{label}</Link>
-          </Button>
-        </section>
-        )
-      })}
-    </div>
-  )
-}
-
-function ReadingBoard() {
+// ReadingBoard has the shape of what comes: the first steps, or the figures.
+function ReadingBoard({ starting }: { starting: boolean }) {
   return (
     <div role="status" className="flex flex-col gap-4">
       <span className="sr-only">Reading everything</span>
-      <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
-        {[0, 1, 2, 3].map((i) => (
-          <div key={i} className="panel flex flex-col gap-3 rounded-xl border p-4">
-            <Skeleton className="h-3 w-20" />
-            <Skeleton className="h-7 w-24" />
-            <Skeleton className="h-3 w-28" />
-          </div>
-        ))}
-      </div>
+      {starting ? (
+        <div className="panel flex h-76 flex-col gap-3 rounded-xl border p-5">
+          <Skeleton className="h-4 w-28" />
+          <Skeleton className="h-3 w-56" />
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="panel flex flex-col gap-3 rounded-xl border p-4">
+              <Skeleton className="h-3 w-20" />
+              <Skeleton className="h-7 w-24" />
+              <Skeleton className="h-3 w-28" />
+            </div>
+          ))}
+        </div>
+      )}
       <div className="panel flex flex-col gap-5 rounded-xl border p-4">
         {[0, 1, 2, 3, 4].map((i) => (
           <Skeleton key={i} className="h-4 w-full" />

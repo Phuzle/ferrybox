@@ -2,6 +2,7 @@ import * as React from "react"
 import { PlusIcon, Trash2Icon } from "lucide-react"
 
 import { HealthDot } from "@/components/health-dot"
+import { EmptyPage, Learn, LearnMore } from "@/components/learn"
 import { Facts, Failed, Nothing, PageHeader, Reading, Section } from "@/components/page"
 import { JobFlags, PullJobsTable, type PulledJob } from "@/components/pull-bits"
 import { AddConnectionDialog, CommandDialog, PullAppDialog, PullJobDialog, ScheduleDialog, watchMs } from "@/components/pull-dialogs"
@@ -68,15 +69,22 @@ export function SyncConnectionsPage() {
     </Button>
   )
   const list = q.data?.connections ?? []
+  const none = !!q.data && list.length === 0
   return (
     <>
-      <PageHeader title="Connections" actions={add} />
+      <PageHeader title="Connections" summary={<>The hosts that ferrybox fetches backups from, over ssh. <LearnMore slug="sync/connections" what="connections" /></>} actions={!none && add} />
       {q.error && <Failed title="Could not read the connections" error={q.error} />}
       {pulls.error && !q.error && <Failed title="Could not read the apps on them" error={pulls.error} />}
       {!q.data ? (
         q.error ? null : <Reading what="the list" />
       ) : list.length === 0 ? (
-        <Nothing>No connections yet. Add a host you reach over ssh, or this Mac, and ferrybox fetches its backups by itself.</Nothing>
+        <EmptyPage
+          illustration="connections"
+          title="Fetch backups from a host you already have"
+          steps={["Add a connection: pick a host that you reach with ssh, or this Mac.", "Say which app to back up there, and what of it.", "ferrybox logs in with your own ssh and fetches it. Nothing is installed there."]}
+          action={add}
+          guide="sync/connections"
+        />
       ) : (
         <Table>
           <TableHeader>
@@ -137,6 +145,7 @@ export function SyncConnectionsPage() {
           </TableBody>
         </Table>
       )}
+      <Learn page="connections" count={list.length} />
       {adding && <AddConnectionDialog onClose={() => setAdding(false)} />}
     </>
   )
@@ -173,7 +182,7 @@ export function SyncConnectionPage({ name }: { name: string }) {
     <>
       <PageHeader
         title={c.name}
-                actions={
+        actions={
           <>
             <Button variant="ghost" className="text-destructive" onClick={() => setOpen("remove")}>
               <Trash2Icon data-icon="inline-start" />
@@ -200,7 +209,7 @@ export function SyncConnectionPage({ name }: { name: string }) {
         {!pulls.data ? (
           pulls.error ? null : <Reading what="the list" />
         ) : apps.length === 0 ? (
-          <Nothing>Nothing is backed up from here yet</Nothing>
+          <Nothing>Nothing is backed up from here yet. Choose Back up an app to say what to fetch.</Nothing>
         ) : (
           <Table>
             <TableHeader>
@@ -232,6 +241,7 @@ export function SyncConnectionPage({ name }: { name: string }) {
           <PullJobsTable jobs={jobs} showApp onSchedule={setSchedule} onEdit={setEdit} />
         </Section>
       )}
+      {pulls.data && <Learn page="connection" count={Math.max(1, apps.length + jobs.length)} />}
 
       {open === "app" && <PullAppDialog connection={name} onClose={() => setOpen(undefined)} />}
       {open === "remove" && (

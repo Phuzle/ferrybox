@@ -3,6 +3,8 @@ import { DatabaseIcon, EllipsisIcon, KeyRoundIcon, RefreshCwIcon, StarIcon } fro
 
 import { Countdown, ProfileState, profileTone, useNow } from "@/components/aws-bits"
 import { KeysDialog } from "@/components/aws-keys-dialog"
+import { CheckAgain } from "@/components/check-again"
+import { EmptyPage, Learn, LearnMore } from "@/components/learn"
 import { Failed, Nothing, PageHeader, Reading } from "@/components/page"
 import { State, Why } from "@/components/state"
 import { Button } from "@/components/ui/button"
@@ -21,18 +23,35 @@ import { api, type AWSProfile, type AWSStatus } from "@/lib/api"
 import { databasesPath } from "@/lib/aws-databases"
 import { awsApi, awsKeys, profilePath, ssoListPath, ssoPath, type AWSProfiles } from "@/lib/aws"
 import { keysState } from "@/lib/aws-keys"
-import { sentence } from "@/lib/format"
+import { sentence, oldest } from "@/lib/format"
 import { programLine } from "@/lib/program"
 import { Link, navigate, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
 import { byTone } from "@/lib/tone"
+import { undoIf } from "@/lib/undo"
 import { useQuery } from "@/lib/use-query"
 
 // setDefault makes profile the one new shells use ("" for none).
-export function setDefaultProfile(profile: string) {
+// before is the one until now: the toast's Undo puts it back.
+export function setDefaultProfile(profile: string, before = "") {
+  const undo =
+    before === profile
+      ? undefined
+      : {
+          undo: () =>
+            void undoIf({
+              unchanged: async () => ((await api.awsStatus()).settings.default_profile ?? "") === profile,
+              undo: () => api.awsSetDefault(before),
+              success: before ? `New shells use ${before} again` : "No default profile again",
+              error: "The default profile was not put back",
+              invalidate: awsKeys.all,
+            }),
+        }
   return runAction(() => api.awsSetDefault(profile), {
-    success: profile
-      ? { title: `New shells use ${profile}`, description: `Through eval "$(${programLine("aws env")})" in your shell profile.` }
-      : "No default profile",
+    success: {
+      title: profile ? `New shells use ${profile}` : "No default profile",
+      description: profile ? `Through eval "$(${programLine("aws env")})" in your shell profile.` : undefined,
+      undo,
+    },
     error: "Could not set the default profile",
     invalidate: awsKeys.all,
   })
@@ -54,7 +73,7 @@ export function checkProfile(profile: string) {
 // themselves are on their own page (/aws/sso).
 export function AWSSessionsPage() {
   const status = useQuery<AWSStatus>(awsKeys.status, { pollMs: 15_000 })
-  const config = useQuery<AWSProfiles>(awsKeys.profiles)
+  const config = useQuery<AWSProfiles>(awsKeys.profiles, { pollMs: 60_000 })
   const sso = useSearchParam("sso")
   const now = useNow()
   const [busy, setBusy] = React.useState<string | null>(null)
@@ -74,17 +93,19 @@ export function AWSSessionsPage() {
     <>
       <PageHeader
         title="Sessions"
+        summary={<>The AWS profiles on this Mac, one for each account and role, and whether they work now. <LearnMore slug="aws/sign-in" what="AWS profiles" /></>}
         actions={
           <>
             {status.data?.settings.default_profile && (
-              <Button variant="ghost" className="text-muted-foreground" disabled={busy !== null} onClick={() => run("default", () => setDefaultProfile(""))}>
+              <Button variant="ghost" className="text-muted-foreground" disabled={busy !== null} onClick={() => run("default", () => setDefaultProfile("", status.data?.settings.default_profile))}>
                 Clear default
               </Button>
             )}
-            <Button
-              variant="outline"
+            <CheckAgain
+              at={oldest(shown.map((p) => p.checked_at))}
+              busy={busy === "all"}
               disabled={busy !== null || shown.length === 0}
-              onClick={() =>
+              onCheck={() =>
                 run("all", async () => {
                   if (!sso) return checkProfile("")
                   return runAction(
@@ -95,10 +116,7 @@ export function AWSSessionsPage() {
                   )
                 })
               }
-            >
-              {busy === "all" ? <Spinner data-icon="inline-start" /> : <RefreshCwIcon data-icon="inline-start" />}
-              Check {sso ? "these" : "all"}
-            </Button>
+            />
           </>
         }
       />
@@ -123,12 +141,27 @@ export function AWSSessionsPage() {
       {!status.data ? (
         status.error ? null : <Reading what="the list" />
       ) : shown.length === 0 ? (
-        <Nothing>
-          {sso ? "No profile uses this sign-in yet." : "No AWS profiles yet. Add an SSO session, then pick its accounts and roles."}{" "}
-          <Link href={sso ? ssoPath(sso) : ssoListPath} className="text-foreground underline underline-offset-4">
-            {sso ? `Open ${sso}` : "Open SSO"}
-          </Link>
-        </Nothing>
+        sso ? (
+          <Nothing>
+            No profile uses this sign-in yet.{" "}
+            <Link href={ssoPath(sso)} className="text-foreground underline underline-offset-4">
+              Open {sso}
+            </Link>
+          </Nothing>
+        ) : (
+          <EmptyPage
+            illustration="aws"
+            title="No AWS profile yet"
+            text="A profile is one account and one role, with a name that the aws command knows."
+            steps={["Add a sign-in under SSO.", "Pick its accounts and roles. Each one becomes a profile.", "Use one in any terminal: aws s3 ls --profile and its name."]}
+            action={
+              <Button asChild>
+                <Link href={ssoListPath}>Open SSO</Link>
+              </Button>
+            }
+            guide="aws/sign-in"
+          />
+        )
       ) : (
         <ProfilesTable
           profiles={shown}
@@ -137,10 +170,11 @@ export function AWSSessionsPage() {
           now={now}
           warnMs={warnMs}
           busy={busy}
-          onDefault={(p) => run("default:" + p, () => setDefaultProfile(p))}
+          onDefault={(p) => run("default:" + p, () => setDefaultProfile(p, status.data?.settings.default_profile))}
           onCheck={(p) => run("check:" + p, () => checkProfile(p))}
         />
       )}
+      {!sso && <Learn page="sessions" count={shown.length} />}
       {moveKeys && <KeysDialog profile={moveKeys} action="move" onClose={() => setMoveKeys(undefined)} />}
     </>
   )

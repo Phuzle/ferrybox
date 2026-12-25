@@ -12,6 +12,7 @@ import {
   Reading,
   Section,
 } from "@/components/page"
+import { EmptyPage } from "@/components/learn"
 import { Command } from "@/components/pull-bits"
 import {
   LookButton,
@@ -306,18 +307,18 @@ function FoundStage({
   if (!look)
     return (
       <>
-        <section className="flex max-w-2xl flex-col gap-4">
-          <h2 className="section-title text-base">
-            First, a look at the server
-          </h2>
-          <p className="text-muted-foreground">
-            ferrybox logs in to {name} and reads its system, who can log in, its
-            firewall and what is installed. It changes nothing there. Then you
-            choose what to set up, and read all of it before anything runs.
-          </p>
-          <LookButton looking={looking} className="w-fit" />
-          <LookProgress name={name} looking={looking} />
-        </section>
+        <EmptyPage
+          illustration="hosts"
+          title="First, a look at the server"
+          steps={[
+            <>ferrybox logs in to {name} and reads its system, its firewall and who can log in. It changes nothing.</>,
+            "You choose what to set up: a user of your own, a firewall, updates, tools.",
+            "You read the whole plan before anything runs.",
+          ]}
+          action={<LookButton looking={looking} />}
+          guide="ssh/server-setup"
+        />
+        <LookProgress name={name} looking={looking} />
         <Runs runs={setup.runs ?? []} />
       </>
     )

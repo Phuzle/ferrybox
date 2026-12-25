@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 
 import type { Health, HostStatus } from "../src/lib/api"
-import { answerMs, backupApps, hostCounts, noAnswerWords, shownHealth, type JobState } from "../src/lib/overview"
+import { answerMs, backupApps, hostCounts, noAnswerWords, shownHealth, wellWords, type JobState } from "../src/lib/overview"
 import type { SyncApp } from "../src/lib/sync"
 
 const host = (health: Health) => ({ name: "db", health }) as HostStatus
@@ -38,4 +38,21 @@ test("no answer time is not always a host that does not answer", () => {
   expect(noAnswerWords([])).toBe("No hosts yet")
   expect(noAnswerWords([host({ state: "unknown" })])).toBe("No host checked yet")
   expect(noAnswerWords([host({ state: "unknown" }), host({ state: "down" })])).toBe("No host answers")
+})
+
+test("when nothing needs you, Home says what works, and never more than is known", () => {
+  const up = host({ state: "up" })
+  const calm = { hosts: [up], tunnels: { on: 0, open: 0, stuck: 0 }, jobs: [], apps: [] }
+  const say = (s: Partial<Parameters<typeof wellWords>[0]>) => wellWords({ ...calm, ...s }, () => "2 h ago")
+  expect(say({})).toEqual({ title: "All is well", text: "Your host answers.", well: true })
+  expect(say({ hosts: [up, up, up], tunnels: { on: 2, open: 2, stuck: 0 }, apps: [{ lastBackup: "2026-01-02" }] as SyncApp[] }).text).toBe("All 3 hosts answer, 2 tunnels are open and the last backup was 2 h ago.")
+  expect(say({ hosts: [up, host({ state: "unknown" })] }).text).toBe("1 of 2 hosts answers.")
+  // Nothing is known to work.
+  expect(say({ hosts: [host({ state: "unknown" })] })).toEqual({ title: "Nothing needs you", text: "", well: false })
+  // An app that was never backed up is told, and is not "well".
+  expect(say({ apps: [{ name: "blog" }] as SyncApp[] })).toEqual({ title: "Nothing needs you", text: "Your host answers. blog has no backup yet.", well: false })
+  // A slow host, a stuck tunnel or a late backup is no "need", but not well.
+  expect(say({ hosts: [up, host({ state: "slow" })] }).well).toBeFalse()
+  expect(say({ tunnels: { on: 1, open: 0, stuck: 1 } }).well).toBeFalse()
+  expect(say({ jobs: [{ app: "shop", job: "db", tone: "bad", words: "Failing" }] }).well).toBeFalse()
 })

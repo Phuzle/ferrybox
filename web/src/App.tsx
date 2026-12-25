@@ -2,6 +2,7 @@ import * as React from "react"
 import {
   ActivityIcon,
   BellIcon,
+  BookOpenIcon,
   CheckCheckIcon,
   CircleArrowUpIcon,
   LockIcon,
@@ -17,7 +18,8 @@ import { toast } from "sonner"
 import { ActivityButton } from "@/components/activity"
 import { AppSidebar } from "@/components/app-sidebar"
 import { CommandBox, useCommandShortcut } from "@/components/command-box"
-import { CommandHint, InFlight, refreshPage, RefreshButton } from "@/components/header-actions"
+import { GuideButton, GuidePanel } from "@/components/guide-panel"
+import { CommandHint, InFlight } from "@/components/header-actions"
 import { NotificationBell, notificationTitle } from "@/components/notification-bell"
 import { Breadcrumbs, crumbsFor } from "@/components/page-breadcrumbs"
 import { Cli } from "@/components/page"
@@ -52,6 +54,7 @@ import {
   type Status,
 } from "@/lib/api"
 import { commandBoxHeld, onCommandBoxHold, type CommandItem } from "@/lib/commands"
+import { allGuides, openGuide } from "@/lib/guides"
 import { hostsKeys } from "@/lib/hosts"
 import type { Prompt } from "@/lib/keys-api"
 import { notificationPage } from "@/lib/links"
@@ -105,7 +108,6 @@ import { SyncSnapshotPage } from "@/pages/sync-snapshot"
 import { SyncSnapshotsPage } from "@/pages/sync-snapshots"
 import { SyncTaskPage, SyncTasksPage } from "@/pages/sync-tasks"
 import { ActivityPage } from "@/pages/activity"
-import { AboutPage } from "@/pages/about"
 
 // showToast puts a notification that just arrived on the stream on screen.
 // One toast per notification id: a folded repeat replaces it.
@@ -176,9 +178,9 @@ export function App() {
 
   React.useEffect(() => {
     load().catch(() => {})
-    setSignedOutHandler(() =>
-      setSession((s) => (s ? { ...s, authenticated: false } : s))
-    )
+    // A refused call: ask whether this browser is still signed in, which it is
+    // when only its session changed (a new password).
+    setSignedOutHandler(() => void load().catch(() => {}))
   }, [load])
 
   if (!session) {
@@ -340,7 +342,7 @@ function Dashboard({
             <UpgradeButton update={update} onOpen={() => setUpgradeOpen(true)} />
             <CommandHint onOpen={() => setCommandOpen(true)} />
             <InFlight />
-            <RefreshButton />
+            <GuideButton path={path} />
             <ActivityButton open={activityOpen} onOpenChange={setActivityOpen} />
             <NotificationBell open={bellOpen} onOpenChange={setBellOpen} />
           </div>
@@ -417,7 +419,7 @@ function Dashboard({
           ) : page.path === "/aws/sessions" ? (
             <AWSSessionsPage />
           ) : page.parent === "/settings" ? (
-            <SettingsPage status={status} path={page.path} />
+            <SettingsPage status={status} path={page.path} onLock={onSignOut} />
           ) : page.path === "/aws/databases" ? (
             <AWSDatabasesPage />
           ) : page.path === "/aws/clusters" || page.parent === "/aws/clusters" ? (
@@ -444,13 +446,12 @@ function Dashboard({
             <SyncIntegrityPage />
           ) : page.path === "/activity" ? (
             <ActivityPage />
-          ) : page.path === "/about" ? (
-            <AboutPage status={status} />
           ) : (
             <PlaceholderPage page={page} />
           )}
         </div>
       </SidebarInset>
+      <GuidePanel />
     </SidebarProvider>
   )
 }
@@ -483,7 +484,6 @@ function ShellCommandBox({
     (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches)
   const actions = React.useMemo<CommandItem[]>(
     () => [
-      { id: "act:refresh", group: "Actions", label: "Refresh this page", icon: RefreshCwIcon, keywords: ["reload"], run: () => void refreshPage() },
       { id: "act:notifications", group: "Actions", label: "Open notifications", icon: BellIcon, keywords: ["bell", "alerts"], run: onOpenNotifications },
       {
         id: "act:activity",
@@ -527,6 +527,15 @@ function ShellCommandBox({
             },
           ]
         : []),
+      ...allGuides().map((g) => ({
+        id: `guide:${g.slug}`,
+        group: "Guides",
+        label: `Guide: ${g.title}`,
+        icon: BookOpenIcon,
+        keywords: ["help", "docs", g.description, ...g.headings.map((h) => h.text)],
+        takesFocus: true,
+        run: () => openGuide(g.slug),
+      })),
     ],
     [dark, onOpenActivity, onOpenNotifications, onOpenUpgrade, onSignOut, readAll, setTheme, toggleSidebar, unread, update]
   )

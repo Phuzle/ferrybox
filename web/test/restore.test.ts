@@ -20,7 +20,7 @@ describe("which backup", () => {
 })
 
 describe("loading a dump", () => {
-  test("into a new database, as docs/databases.md says", () => {
+  test("into a new database, as docs/site/sync/databases.md says", () => {
     expect(loadSteps("postgres", "/tmp/x/", "main/shop.sql")).toEqual(["createdb shop_restored", "psql -X -v ON_ERROR_STOP=1 -1 -d shop_restored -f /tmp/x/main/shop.sql"])
     expect(loadSteps("mysql", "/tmp/x", "main/shop.sql")[1]).toBe("mysql shop_restored < /tmp/x/main/shop.sql")
     expect(loadSteps("mongodb", "/tmp/x", "main/shop.archive")).toEqual(["mongorestore --archive=/tmp/x/main/shop.archive --nsFrom='shop.*' --nsTo='shop_restored.*'"])

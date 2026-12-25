@@ -10,7 +10,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from "@/components/ui/sidebar"
+import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar"
 import type { Status } from "@/lib/api"
 import { formatUptime, versionLabel } from "@/lib/format"
 import { pendingText } from "@/lib/update"
@@ -18,9 +18,9 @@ import type { Poll } from "@/lib/use-poll"
 import { cn } from "@/lib/utils"
 
 // DaemonStatus is the sidebar footer: whether the daemon answers, and the
-// dashboard's own menu.
+// dashboard's own menu, which opens upwards, as wide as the button (or as its
+// words need, while the side panel is collapsed to icons).
 export function DaemonStatus({ status, onSignOut }: { status: Poll<Status>; onSignOut: () => void }) {
-  const { isMobile } = useSidebar()
   const { theme, setTheme } = useTheme()
   const dark =
     theme === "dark" || (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches)
@@ -59,9 +59,9 @@ export function DaemonStatus({ status, onSignOut }: { status: Poll<Status>; onSi
             </SidebarMenuButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent
-            className="w-(--radix-dropdown-menu-trigger-width) min-w-56"
-            side={isMobile ? "bottom" : "right"}
-            align="end"
+            className="w-(--radix-dropdown-menu-trigger-width) min-w-52"
+            side="top"
+            align="start"
             sideOffset={4}
           >
             {status.data && (

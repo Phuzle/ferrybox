@@ -77,7 +77,7 @@ import type {
   SSODeleteResult,
 } from "../src/lib/aws-history"
 import type { HostKnownHosts } from "../src/lib/hosts"
-import type { KeyDetail, KeyJob, KeyList, KeyType } from "../src/lib/keys-api"
+import type { HostConfirm, KeyDetail, KeyJob, KeyList, KeyType } from "../src/lib/keys-api"
 import { noPluginMessage } from "./fixtures/tunnel-log"
 import { noSync } from "./fixtures/sync-data"
 import { cli, iso, type Fixture, type MockHistory, type MockKube } from "./fixtures/types"
@@ -85,8 +85,9 @@ import { pullCLI, type PullChange } from "./pulls"
 import { answeredRotation, cancelRotation, rotating, rotationActivity, rotationRoutes } from "./rotation"
 import { cancelSetup, setupActivity, setupRoutes } from "./setup"
 import { answerDraft } from "./drafts"
+import { settingsRoutes, type MockSettings } from "./settings"
 import { appOut, syncAct, syncActivity, syncRoutes } from "./sync"
-import type { KubeconfigConfirm, KubeconfigResult, KubeContext, KubeContexts } from "../src/lib/aws-clusters"
+import type { KubeconfigConfirm, KubeconfigResult, KubeContext, KubeContexts, RemoveContextAsk } from "../src/lib/aws-clusters"
 
 const port = Number(Bun.env.MOCK_PORT ?? 7499)
 const strict = Bun.env.MOCK_STRICT === "1"
@@ -105,6 +106,8 @@ type State = Fixture & {
   startedAt: number
   confirms: Map<string, { target: string; expires: number }>
   refusedOnce: Set<string>
+  // Hosts that took a password since the mock started: ssh asks once.
+  answered: Set<string>
   logins: Map<string, AWSLogin>
   // The timers that finish running sign-ins (cleared by a cancel).
   loginTimers: Map<string, ReturnType<typeof setTimeout>>
@@ -120,6 +123,8 @@ type State = Fixture & {
   kubeWaits: Map<string, number>
   // Drop folders saved, by host (T-89).
   dropFolders?: Record<string, string>
+  // Settings > General (dev/settings.ts).
+  settings?: MockSettings
   // Profiles whose static keys were moved into the Keychain (T-44).
   movedKeys: Set<string>
 }
@@ -169,6 +174,7 @@ function load(name: string): State {
     startedAt: now,
     confirms: new Map(),
     refusedOnce: new Set(),
+    answered: new Set(),
     logins: new Map(Object.entries(copy.signIns ?? {})),
     loginTimers: new Map(),
     dismissedActivity: new Map(),
@@ -844,7 +850,7 @@ function hostFrom(req: HostRequest, name: string, s: State, old?: HostStatus): H
   }
 }
 
-function startJob(s: State, k: KeyDetail, host: string, action: "install" | "uninstall"): KeyJob {
+function startJob(s: State, k: KeyDetail, host: string, action: "install" | "uninstall", force = false): KeyJob {
   const job: KeyJob = {
     id: `j_${token().slice(0, 8)}`,
     action,
@@ -856,7 +862,15 @@ function startJob(s: State, k: KeyDetail, host: string, action: "install" | "uni
   }
   s.jobs.unshift(job)
   setTimeout(() => {
-    if (action === "install" && s.installAsks) {
+    // Like the daemon: ssh gets any name, and says what is wrong with it.
+    const at = hostByName(s, host)
+    if (!at && !host.includes("@")) return finishJob(s, job, false, `keys: ssh ${host}: exit status 255: ssh: Could not resolve hostname ${host}: nodename nor servname provided, or not known`)
+    if (at?.health.state === "down") return finishJob(s, job, false, `keys: ssh ${host}: exit status 255: ssh: connect to host ${at.hostname} port ${at.port}: Connection refused`)
+    if (action === "uninstall" && !force && s.onlyKeys?.includes(host) && !s.keys.some((x) => x !== k && x.hosts?.includes(host))) {
+      job.last_key = true
+      return finishJob(s, job, false, `keys: that is the last key in the server's authorized_keys on ${host}: removing "${k.name}" would leave no key, which can lock you out (use -force to remove it anyway)`)
+    }
+    if (s.installAsks && !s.answered.has(host)) {
       job.state = "waiting-for-you"
       const h = hostByName(s, host)
       const now = Date.now()
@@ -864,7 +878,7 @@ function startJob(s: State, k: KeyDetail, host: string, action: "install" | "uni
       s.prompts.push({
         id,
         host,
-        job: `key install ${k.name}`,
+        job: `key ${action} ${k.name}`,
         kind: "password",
         text: `${h?.user ?? "you"}@${h?.hostname ?? host}'s password:`,
         state: "waiting",
@@ -875,7 +889,7 @@ function startJob(s: State, k: KeyDetail, host: string, action: "install" | "uni
         kind: "prompt.waiting",
         severity: "warning",
         title: `${host} is asking for a password`,
-        body: `key install ${k.name}`,
+        body: `key ${action} ${k.name}`,
         link: "/keys",
         key: `prompt:${id}`,
       })
@@ -891,7 +905,8 @@ function finishJob(s: State, job: KeyJob, ok: boolean, error?: string) {
   job.finished = iso(Date.now())
   const k = s.keys.find((x) => x.id === job.key_id)
   if (ok) {
-    job.result = job.action === "install" ? "added" : "removed"
+    const on = k?.hosts?.includes(job.host)
+    job.result = job.action === "install" ? (on ? "present" : "added") : on || hostByName(s, job.host)?.identity_files?.some((f) => f.includes(job.key_id)) ? "removed" : "absent"
     if (k && job.action === "install" && !k.hosts?.includes(job.host)) k.hosts = [...(k.hosts ?? []), job.host]
     if (k && job.action === "uninstall") k.hosts = (k.hosts ?? []).filter((h) => h !== job.host)
   } else {
@@ -1464,7 +1479,7 @@ const routes: Route[] = [
       c.s.hosts.hosts = c.s.hosts.hosts.filter((x) => x !== h)
       // The host of the same name in ~/.ssh/config, if any, is ssh's now.
       for (const x of c.s.hosts.hosts) if (x.name === h.name) x.shadowed = false
-      for (const k of c.s.keys) k.hosts = (k.hosts ?? []).filter((x) => x !== h.name)
+      // A key's list of hosts keeps the name, as the daemon's does.
       return noContent()
     },
   },
@@ -1567,6 +1582,22 @@ const routes: Route[] = [
         backup: "/Users/you/.ssh/ferrybox/backups/config." + new Date().toISOString().replace(/[:.]/g, "-"),
         changed: true,
       } satisfies IncludeResponse)
+    },
+  },
+  {
+    method: "DELETE",
+    pattern: "/v1/ssh/include",
+    handle: (c) => {
+      const file = "/Users/you/.ssh/config"
+      const line = "Include ~/.ssh/ferrybox/config"
+      if (!c.s.hosts.link.linked) return json(200, { link: c.s.hosts.link, line, file, changed: false } satisfies IncludeResponse)
+      if (!c.s.hosts.link.at_top) return fail(409, `ferrybox did not write the Include line in ${file}:${c.s.hosts.link.line}: remove it there yourself`)
+      const asked = confirmed(c, "include:remove", (confirm, expires) =>
+        json(409, { error: `this removes "${line}" from ${file}. Send the request again with ?confirm=<token>.`, confirm, expires, line, file } satisfies Confirm)
+      )
+      if (asked) return asked
+      c.s.hosts.link = { linked: false, file, at_top: false }
+      return json(200, { link: c.s.hosts.link, line, file, backup: "/Users/you/.ssh/ferrybox/backups/config." + new Date().toISOString().replace(/[:.]/g, "-"), changed: true } satisfies IncludeResponse)
     },
   },
 
@@ -1686,16 +1717,25 @@ const routes: Route[] = [
       },
     })
   ),
-  ...(["install", "uninstall"] as const).map(
+  ...(["install", "uninstall", "forget"] as const).map(
     (action): Route => ({
       method: "POST",
       pattern: `/v1/keys/{ref}/${action}`,
       handle: async (c) => {
         const k = findKey(c.s, c.p.ref)
         if (!k) return fail(404, `no such ferrybox key: ${c.p.ref}`)
-        const { host } = await c.body<{ host?: string }>()
-        if (!host || !hostByName(c.s, host)) return fail(400, `bad request: no host named ${host ?? ""}`)
-        return json(202, startJob(c.s, k, host, action))
+        const { host = "", force = false } = await c.body<{ host?: string; force?: boolean }>()
+        if (!host || host.startsWith("-") || /\s/.test(host)) return fail(400, `keys: invalid host: ${JSON.stringify(host)}`)
+        if (action === "install") return json(202, startJob(c.s, k, host, action))
+        if (action === "forget" && !k.hosts?.includes(host)) return fail(404, `${host} is not on the list of ${k.name}`)
+        const what = action === "forget" ? `this takes ${host} off the list of ${k.name}, and changes nothing on the host` : `this removes the key ${k.name} from ${host}`
+        const asked = confirmed(c, `${action}:${k.id}:${host}:${force}`, (confirm, expires) =>
+          json(409, { error: `${what}. Send the request again with ?confirm=<token>.`, confirm, expires, key: k, host } satisfies HostConfirm)
+        )
+        if (asked) return asked
+        if (action === "uninstall") return json(202, startJob(c.s, k, host, action, force))
+        k.hosts = k.hosts!.filter((h) => h !== host)
+        return json(200, k)
       },
     })
   ),
@@ -1735,6 +1775,7 @@ const routes: Route[] = [
       answeredRotation(c.s, held.prompt)
       const job = c.s.jobs.find((j) => j.host === held.prompt.host && `key ${j.action} ${j.key}` === held.prompt.job)
       if (job) {
+        c.s.answered.add(job.host)
         job.state = "running"
         setTimeout(() => finishJob(c.s, job, true), 800)
       }
@@ -2100,6 +2141,7 @@ const routes: Route[] = [
       if (asked) return asked
       const name = alias ?? cl.arn
       cl.context = name
+      const known = kube.contexts.some((x) => x.name === name)
       if (!kube.contexts.some((x) => x.name === name)) {
         const ctx: KubeContext = {
           name,
@@ -2123,7 +2165,7 @@ const routes: Route[] = [
         context: name,
         file: kube.file,
         backup: `${backupDir}/config-${historyId()}`,
-        output: `Added new context ${name} to ${kube.file}`,
+        output: `${known ? "Updated" : "Added new"} context ${name} ${known ? "in" : "to"} ${kube.file}`,
       } satisfies KubeconfigResult)
     },
   },
@@ -2143,6 +2185,32 @@ const routes: Route[] = [
       if (!ctx) return fail(404, `no context "${req.context ?? ""}" in ${kube.file}`)
       for (const x of kube.contexts) x.current = x === ctx
       return json(200, { current: ctx.name })
+    },
+  },
+  {
+    method: "DELETE",
+    pattern: "/v1/kube/contexts/{name}",
+    handle: (c) => {
+      const kube = kubeOf(c.s)
+      if (!kube.kubectl) return fail(503, "kubectl is not installed: brew install kubectl")
+      const ctx = kube.contexts.find((x) => x.name === c.p.name)
+      if (!ctx) return fail(404, `no context ${c.p.name} in the kubeconfig`)
+      const others = kube.contexts.filter((x) => x !== ctx)
+      const what = {
+        file: kube.file,
+        context: ctx.name,
+        cluster: others.some((x) => x.cluster === ctx.cluster) ? undefined : ctx.cluster,
+        user: others.some((x) => x.user === ctx.user) ? undefined : ctx.user,
+        current: !!ctx.current,
+      }
+      const backup_dir = kube.file.replace(/\/[^/]*$/, "/ferrybox/backups")
+      const asked = confirmed(c, `context:${ctx.name}`, (confirm, expires) =>
+        json(409, { error: `this backs up ${kube.file} into ${backup_dir} and removes the context ${ctx.name} from it. Send the request again with ?confirm=<token>.`, confirm, expires, backup_dir, ...what } satisfies RemoveContextAsk)
+      )
+      if (asked) return asked
+      kube.contexts = others
+      for (const l of Object.values(c.s.aws.clusters ?? {})) for (const cl of l) if (cl.context === ctx.name) cl.context = undefined
+      return json(200, { ...what, backup: `${backup_dir}/config-${historyId()}` })
     },
   },
   // Forwards and tunnels (T-16, T-41), on HTTP since T-58.
@@ -2317,6 +2385,9 @@ const routes: Route[] = [
     },
   },
 ]
+
+// Settings > General (dev/settings.ts).
+for (const r of settingsRoutes) routes.push(r)
 
 // Key rotations (dev/rotation.ts).
 for (const r of rotationRoutes)
