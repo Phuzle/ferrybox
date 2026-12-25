@@ -134,7 +134,7 @@ function Terminal({ settings }: { settings: Settings }) {
         title="Open sessions in"
         note={
           <>
-            The app that <Cli args="ssh -open <host>" /> opens.
+            The app that <strong className="font-medium">Open in terminal</strong> on a host opens, and <Cli args="ssh -open <host>" />.
           </>
         }
       >

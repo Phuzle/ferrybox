@@ -229,7 +229,7 @@ export function Bar({
   children: React.ReactNode
 }) {
   return (
-    <div className="sticky bottom-0 z-10 -mx-4 -mb-6 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t bg-background/90 px-4 py-3 backdrop-blur-md lg:-mx-10 lg:-mb-9 lg:px-10">
+    <div className="sticky bottom-(--dock-h,0px) z-10 -mx-4 -mb-6 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t bg-background/90 px-4 py-3 backdrop-blur-md lg:-mx-10 lg:-mb-9 lg:px-10">
       <p
         aria-live="polite"
         className="min-w-0 flex-1 basis-56 text-xs text-muted-foreground"

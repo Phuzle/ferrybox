@@ -43,8 +43,11 @@ To take the line out again, choose **Remove the line** on the Hosts page, or run
 
 ## Log in
 
-- Copy the command with **Copy ssh**, or type `ssh vps`.
-- `ferrybox ssh -open vps` opens a new window of your terminal app.
+- **Open in terminal**, on the host's page and in the Hosts list, opens a new window of your terminal app, logged in. In a terminal: `ferrybox ssh -open vps`.
+- You choose the app in [Settings, General](dashboard:/settings/general): Terminal, iTerm2, Ghostty or Warp.
+- **Open here**, on the same page and in the menu of the host, logs in at the bottom of the dashboard. It asks for your dashboard password first, once in each browser tab, and locks 15 minutes after the last key.
+- What runs there goes on while you look at other pages, and after a reload. **Ctrl** with the backquote key hides and shows it. It works only in a browser on the Mac that ferrybox runs on.
+- Or type `ssh vps` in any terminal. The menu of the host copies it for you.
 - **Test login** checks that your key works, without opening a session. In a terminal: `ferrybox hosts check vps`.
 
 ## Send files

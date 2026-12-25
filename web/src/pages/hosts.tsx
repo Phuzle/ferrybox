@@ -6,12 +6,14 @@ import {
   CheckIcon,
   CopyIcon,
   EllipsisIcon,
+  PanelBottomIcon,
   KeyRoundIcon,
   LinkIcon,
   PencilIcon,
   PlusIcon,
   SearchIcon,
   ServerCogIcon,
+  TerminalIcon,
   ServerIcon,
   Trash2Icon,
   TriangleAlertIcon,
@@ -22,6 +24,7 @@ import { toast } from "sonner"
 import { EmptyPage, Learn, LearnMore } from "@/components/learn"
 import { Failed, PageHeader, Reading, ShowRest } from "@/components/page"
 import { State, Why, healthLabel, healthTone } from "@/components/state"
+import { keepInDock } from "@/components/terminal-dock"
 import { answerText } from "@/lib/history"
 import { answerMs, byHealth, shownHealth } from "@/lib/overview"
 import { folded } from "@/lib/tone"
@@ -59,13 +62,14 @@ import { useSSHFolder } from "@/hooks/use-ssh-folder"
 import { copyText, runAction } from "@/lib/actions"
 import { api, ApiError, type Confirm, type HostStatus, type HostsResponse } from "@/lib/api"
 import { plural, sentence } from "@/lib/format"
-import { address, addressProblem, copySSH, editRequest, fileName, findHost, hostPath, hostsKeys, invalidateHostsSoon, nameProblem, sameLogin, suggestKeyName, userProblem } from "@/lib/hosts"
+import { address, addressProblem, copySSH, editRequest, fileName, findHost, hostPath, hostsKeys, invalidateHostsSoon, nameProblem, openTerminal, sameLogin, suggestKeyName, userProblem } from "@/lib/hosts"
 import { findAnyKey, hostsUsing, keyIDOf, keyOf, keyPath, keysKeys, typeLabel } from "@/lib/keys"
 import { keysApi, type KeyDetail, type KeyJob, type KeyList, type KeyType } from "@/lib/keys-api"
 import { queryCache } from "@/lib/query"
 import { canSetUp, setupPath } from "@/lib/server-setup"
 import { Link, navigate, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
 import { removeHostPath, removeIncludePath, undoIf, type Undo } from "@/lib/undo"
+import { terminals } from "@/lib/terminals"
 import { useQuery } from "@/lib/use-query"
 import { JobStatus, message, storeWords, toastInstall, UndoInstall, useKeyJob, type StoreWords } from "@/pages/keys"
 
@@ -1165,13 +1169,13 @@ export function HostsPage() {
                               variant="ghost"
                               size="icon-sm"
                               className="hidden sm:inline-flex"
-                              aria-label={`Copy ssh ${h.name}`}
-                              onClick={() => void copySSH(h.name)}
+                              aria-label={`Open ${h.name} in a terminal`}
+                              onClick={() => void openTerminal(h.name)}
                             >
-                              <CopyIcon />
+                              <TerminalIcon />
                             </Button>
                           </TooltipTrigger>
-                          <TooltipContent>Copy ssh {h.name}</TooltipContent>
+                          <TooltipContent>Open in terminal</TooltipContent>
                         </Tooltip>
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
@@ -1179,8 +1183,16 @@ export function HostsPage() {
                               <EllipsisIcon />
                             </Button>
                           </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end" className="w-auto max-w-64 min-w-44">
+                          <DropdownMenuContent align="end" className="w-auto max-w-64 min-w-44" onCloseAutoFocus={keepInDock}>
                             <DropdownMenuGroup>
+                              <DropdownMenuItem onSelect={() => void openTerminal(h.name)}>
+                                <TerminalIcon />
+                                Open in terminal
+                              </DropdownMenuItem>
+                              <DropdownMenuItem onSelect={() => void terminals.openHere(h.name)}>
+                                <PanelBottomIcon />
+                                Open here
+                              </DropdownMenuItem>
                               <DropdownMenuItem onSelect={() => void copySSH(h.name)}>
                                 <CopyIcon />
                                 Copy ssh {h.name}

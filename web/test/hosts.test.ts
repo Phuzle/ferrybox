@@ -137,7 +137,7 @@ describe("the command box's hosts", () => {
       entries: [],
     })
     const items = hostCommands(cache)
-    expect(items.map((i) => i.id)).toEqual(["act:new-host", "host:web", "host-ssh:web", "host:staging", "host-ssh:staging"])
+    expect(items.map((i) => i.id)).toEqual(["act:new-host", "host:web", "host-ssh:web", "host-here:web", "host:staging", "host-ssh:staging", "host-here:staging"])
     expect(items.find((i) => i.id === "host:staging")?.href).toBe("/ssh/hosts/staging")
     expect(items.find((i) => i.id === "act:new-host")?.href).toBe("/ssh/hosts?new=1")
     expect(items.find((i) => i.id === "host-ssh:web")?.run).toBeDefined()

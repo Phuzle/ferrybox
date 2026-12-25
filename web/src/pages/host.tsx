@@ -1,5 +1,5 @@
 import * as React from "react"
-import { CheckIcon, CopyIcon, EllipsisIcon, PencilIcon, PlugZapIcon, ScrollTextIcon, ServerCogIcon, ServerOffIcon, TerminalIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
+import { CheckIcon, CopyIcon, EllipsisIcon, PanelBottomIcon, PencilIcon, PlugZapIcon, ScrollTextIcon, ServerCogIcon, ServerOffIcon, TerminalIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { AnswerChart } from "@/components/answer-chart"
@@ -25,7 +25,7 @@ import { copyText, errorMessage, runAction } from "@/lib/actions"
 import type { HostStatus, HostsResponse } from "@/lib/api"
 import { sentence, timeAgo } from "@/lib/format"
 import { answerText } from "@/lib/history"
-import { address, findHost, hostPath, hostsApi, hostsKeys, loginLabel, sshCommand, type HostKnownHosts, type LoginCheck } from "@/lib/hosts"
+import { address, copySSH, findHost, hostPath, hostsApi, hostsKeys, loginLabel, openTerminal, sshCommand, type HostKnownHosts, type LoginCheck } from "@/lib/hosts"
 import { hostKeys, onHostText, type HostKey } from "@/lib/key-hosts"
 import { keyOf, keyPath, keysKeys, typeText } from "@/lib/keys"
 import type { KeyList } from "@/lib/keys-api"
@@ -35,6 +35,7 @@ import { programLine, shellWord } from "@/lib/program"
 import { pullJobPath, pullKeys, type PullApp, type Schedule, until } from "@/lib/pulls"
 import { Link, navigate, rowLink } from "@/lib/router"
 import { canSetUp, setupPath } from "@/lib/server-setup"
+import { terminals } from "@/lib/terminals"
 import { useQuery } from "@/lib/use-query"
 import { HostDialog, useHostConfirms } from "@/pages/hosts"
 import { HostForwards } from "@/pages/ssh-forwards"
@@ -76,7 +77,6 @@ export function HostPage({ name }: { name: string }) {
   const ours = h.source === "ferrybox"
   const k = keyOf(h, keys.data?.keys ?? [])
   const login = newer(check, h.login_check)
-  const openCommand = programLine(`ssh ${shellWord(h.name)} -open`)
   const jump = h.proxy_jump
     ? findHost(
         hosts.data,
@@ -169,9 +169,9 @@ export function HostPage({ name }: { name: string }) {
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-auto max-w-[min(24rem,calc(100vw-2rem))] min-w-52">
-                <DropdownMenuItem onSelect={() => void copyText(openCommand, openCommand)}>
-                  <TerminalIcon />
-                  <span className="wrap-anywhere">Copy {openCommand}</span>
+                <DropdownMenuItem onSelect={() => void copySSH(h.name)}>
+                  <CopyIcon />
+                  <span className="wrap-anywhere">Copy {sshCommand(h.name)}</span>
                 </DropdownMenuItem>
                 {canSetUp(h) && (
                   <DropdownMenuItem asChild>
@@ -199,13 +199,17 @@ export function HostPage({ name }: { name: string }) {
                 {!ours && <p className="px-2 py-1.5 text-xs text-muted-foreground">In your own config: edit it there.</p>}
               </DropdownMenuContent>
             </DropdownMenu>
-            <Button variant="outline" onClick={() => void copyText(sshCommand(h.name), sshCommand(h.name))}>
-              <CopyIcon data-icon="inline-start" />
-              Copy ssh
-            </Button>
-            <Button onClick={() => void test()} disabled={checking}>
+            <Button variant="outline" onClick={() => void test()} disabled={checking}>
               {checking ? <Spinner data-icon="inline-start" /> : <PlugZapIcon data-icon="inline-start" />}
               Test login
+            </Button>
+            <Button variant="outline" onClick={() => void terminals.openHere(h.name)}>
+              <PanelBottomIcon data-icon="inline-start" />
+              Open here
+            </Button>
+            <Button onClick={() => void openTerminal(h.name)}>
+              <TerminalIcon data-icon="inline-start" />
+              Open in terminal
             </Button>
           </>
         }

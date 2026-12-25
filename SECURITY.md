@@ -41,6 +41,11 @@ Until v1.0, fixes go to the `main` branch and the latest release only (v0.3.0 at
   backup filled in there does nothing until you approve it in the terminal, which shows what it would read.
 - **A server's setup** ([how it works](docs/site/ssh/server-setup.md)) runs as root there, so starting one from the dashboard needs the plan's
   one-use confirmation and the dashboard password again, with sign-in's limit on wrong tries.
+- **A terminal in the dashboard** is a shell on your server, so being signed in is not enough. It asks for the dashboard
+  password again, for that one page (a copied cookie does not open it), and locks 15 minutes after the last key (and after 8 hours in any case): then
+  nothing is shown and nothing can be typed. It only runs `ferrybox ssh` for a host in your ssh config, works only at a
+  localhost address on the computer ferrybox runs on, and ends when you sign out or change the password. The timeline
+  says when one was opened and closed. What you type and see is never logged or stored on disk.
 - **Upgrades** only run Homebrew's own `brew update` and `brew upgrade`; the release check is an anonymous request
   that sends nothing about you.
 

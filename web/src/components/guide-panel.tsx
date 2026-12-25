@@ -96,7 +96,7 @@ function Panel({ guide, modal }: { guide: OpenGuide; modal: boolean }) {
       role={modal ? "dialog" : undefined}
       aria-modal={modal || undefined}
       aria-label="Guide"
-      className="fixed inset-y-0 right-0 z-30 flex w-full flex-col bg-background shadow-2xl md:w-[27.5rem] md:border-l xl:sticky xl:top-0 xl:z-auto xl:h-svh xl:shrink-0 xl:shadow-none motion-safe:animate-in motion-safe:duration-150 motion-safe:fade-in motion-safe:max-xl:slide-in-from-right-4"
+      className="fixed top-0 right-0 bottom-(--dock-h,0px) z-30 flex w-full flex-col bg-background shadow-2xl md:w-[27.5rem] md:border-l xl:sticky xl:bottom-auto xl:z-auto xl:h-svh xl:shrink-0 xl:shadow-none motion-safe:animate-in motion-safe:duration-150 motion-safe:fade-in motion-safe:max-xl:slide-in-from-right-4"
     >
       <div className="flex h-14 shrink-0 items-center gap-1 border-b pr-3 pl-5">
         {guide.back.length > 0 && (
@@ -120,7 +120,7 @@ function Panel({ guide, modal }: { guide: OpenGuide; modal: boolean }) {
           <XIcon />
         </IconButton>
       </div>
-      <div ref={body} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 48)} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+      <div ref={body} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 48)} className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <div className="px-5 pt-6 pb-12">
           <h2 ref={title} tabIndex={-1} className="page-title outline-none">
             {text?.title ?? <span className="sr-only">Reading the guide</span>}
