@@ -61,6 +61,7 @@ soon, a menu bar app. Nothing it writes locks you in: plain `ssh <host>` keeps w
 - **Server setup**: a new Ubuntu or Debian server gets a user, a firewall, safer SSH and addons; a change that would lock you
   out undoes itself
 - `ferrybox ssh <host>`: open in Terminal, iTerm2, Ghostty or Warp, straight into a container
+- The same in the dashboard: **Open in terminal**, or **Open here** for a terminal right on the page
 - **Saved port forwards** you switch on and off; they reconnect on their own
 - A **Tunnels** page for every tunnel ferrybox keeps up: ssh forwards, tunnels to AWS databases through SSM, and
   `kubectl port-forward`s, each with its history and live log

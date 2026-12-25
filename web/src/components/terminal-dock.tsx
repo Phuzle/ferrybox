@@ -21,6 +21,7 @@ import { sentence } from "@/lib/format"
 import { closeGuide, useGuide } from "@/lib/guides"
 import { hostsKeys } from "@/lib/hosts"
 import { visible } from "@/lib/overview"
+import { usePath } from "@/lib/router"
 import { passwordProblem } from "@/lib/server-setup"
 import { dockHeight, isDockKey, tabNames, type Terminal, terminals, useTerminals } from "@/lib/terminals"
 import { useQuery } from "@/lib/use-query"
@@ -150,6 +151,16 @@ export function TerminalDock() {
     else if (phone) terminals.hide()
     else terminals.setFull(false)
   }, [guide, phone, s.shown, s.full])
+
+  // Going to another page shows it: what covers it makes way.
+  const path = usePath()
+  const wasAt = React.useRef(path)
+  React.useEffect(() => {
+    if (wasAt.current === path) return
+    wasAt.current = path
+    if (phone) terminals.hide()
+    else terminals.setFull(false)
+  }, [path, phone])
 
   if (!used) return null
   return (
@@ -315,7 +326,10 @@ function Bar() {
           </BarButton>
         )}
         {!phone && (
-          <BarButton label={s.full ? "Make smaller" : "Fill the page"} pressed={s.full} onClick={() => terminals.setFull(!s.full)}>
+          <BarButton label={s.full ? "Make smaller" : "Fill the page"} pressed={s.full} onClick={() => {
+              terminals.setFull(!s.full)
+              terminals.ask()
+            }}>
             {s.full ? <Minimize2Icon /> : <Maximize2Icon />}
           </BarButton>
         )}
