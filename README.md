@@ -186,7 +186,33 @@ choose **Always Allow**.
 A downloaded binary does not upgrade itself: the dashboard and `ferrybox upgrade` link the new release. Replace the
 binary, then run `ferrybox setup` to restart the service on it.
 
-A container image (`ghcr.io/phuzle/ferrybox`) comes later.
+### Container image
+
+> [!NOTE]
+> The image comes with the next release (v0.4.0).
+
+`ghcr.io/phuzle/ferrybox` (amd64 and arm64) runs `ferrybox serve` on a Linux server that receives or pulls backups. On a
+Mac, use Homebrew: a container has no Keychain.
+
+```bash
+docker run -d --name ferrybox --network host --restart unless-stopped --stop-timeout 25 \
+  --cap-drop ALL --security-opt no-new-privileges -e TZ=Europe/Berlin \
+  -v ferrybox:/data ghcr.io/phuzle/ferrybox:latest
+docker exec -it ferrybox ferrybox password       # every command works like this
+ssh -L 17319:127.0.0.1:7319 you@server           # on your computer; then open http://127.0.0.1:17319
+```
+
+- **The dashboard** listens on loopback only, in a container too, so publishing its port (`-p 7319:7319`) does not
+  work. With `--network host` that loopback is the server's, and the `ssh -L` above reaches it.
+- **Apps that push backups** use `http://127.0.0.1:7320` on the server itself. From elsewhere they need HTTPS: point the
+  server's reverse proxy (Caddy, nginx) at that address. Without `--network host`, set `"push_addr": "0.0.0.0:7320"` in
+  `/data/ferrybox/config.json`, restart, and let only the proxy reach that port.
+- **Everything is in `/data`**: the backups, `~/.ssh`, and the keys and saved passwords as unencrypted files (0600).
+  Whoever can read the volume can read those. The container runs as user 10001, so a folder mounted there instead of a
+  volume must belong to it (`chown 10001:10001`). Do not use `--user`.
+- **To upgrade**, pull the new image and make the container again with the same volume. ferrybox does not upgrade itself
+  there, and `ferrybox setup` is not needed.
+- `ssh` is in the image; `aws` and `kubectl` are not.
 
 ### From source
 
@@ -317,9 +343,9 @@ This is `main`. Key rotation, Sync and file drops in the dashboard, backups over
 | AWS | SSO sessions (sign-in, delete with undo), accounts and roles to profiles, whoami, expiry alerts, default profile; RDS list, SSM tunnels, IAM tokens, a Connect section; EKS clusters, kubeconfig contexts and kubectl port-forwards; plaintext keys into the Keychain; History with revert; Sessions, Databases and Clusters screens | |
 | Activity and upgrades | Background jobs with cancel, stop and retry; `brew upgrade` is enough: ferrybox restarts itself on the new version; Upgrade available in the header | |
 | Notifications | In the dashboard and as system alerts, set per event in Settings | Menu bar app |
-| Sync | Store, push API, signed receipts, retention, scrub, restore, TypeScript client, pull over SSH on demand and on schedules, alerts for failed and late backups, test restores; Sync screens. The dashboard only fills in a new backup: `ferrybox approve` sets it up | npm release |
+| Sync | Store, push API, signed receipts, retention, scrub, restore, TypeScript client, pull over SSH on demand and on schedules, alerts for failed and late backups, test restores; Sync screens. The dashboard only fills in a new backup: `ferrybox approve` sets it up | |
 | Dashboard | Sign-in, Home, Timeline, Keys, Hosts, Tunnels, Sync (Apps, Connections, Runs, Snapshots, Tasks, Integrity, Test restores, Storage), AWS (SSO, Sessions, Databases, Clusters, History), Activity, Settings (General, Notifications, Updates), About; `https://ferrybox.localhost` through alm proxy | HTTPS without alm |
-| Releases | v0.3.0: Homebrew tap, macOS and Linux binaries (signed ad hoc), shell completions | Developer ID signing and notarization, container image, npm |
+| Releases | v0.3.0: Homebrew tap, macOS and Linux binaries (signed ad hoc), shell completions | Container image (next release), Developer ID signing and notarization |
 
 ## Documentation
 
