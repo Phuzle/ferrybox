@@ -58,6 +58,8 @@ soon, a menu bar app. Nothing it writes locks you in: plain `ssh <host>` keeps w
 
 - Reads `~/.ssh/config`; keeps its own hosts in `~/.ssh/ferrybox/config`, linked by one `Include` line
 - Groups, health checks, keep-alive, jump hosts
+- **Server setup**: a new Ubuntu or Debian server gets a user, a firewall, safer SSH and addons; a change that would lock you
+  out undoes itself
 - `ferrybox ssh <host>`: open in Terminal, iTerm2, Ghostty or Warp, straight into a container
 - **Saved port forwards** you switch on and off; they reconnect on their own
 - A **Tunnels** page for every tunnel ferrybox keeps up: ssh forwards, tunnels to AWS databases through SSM, and
@@ -238,6 +240,7 @@ eval "$(ferrybox agent)"           # point this shell at the ferrybox agent
 # Hosts
 ferrybox hosts link                # add the one Include line to ~/.ssh/config (asks first, keeps a backup)
 ferrybox hosts add vps -hostname 203.0.113.10 -user deploy -key deploy   # then plain `ssh vps` works
+ferrybox setup-server -dry-run vps # a new server: user, firewall, safer SSH, addons (shows the plan): docs/server-setup.md
 ferrybox hosts ls                  # every host, with its health
 ferrybox ssh prod                  # or plain: ssh prod
 ferrybox forwards add prod -L 5432:localhost:5432   # runs in the background from now on
@@ -327,6 +330,7 @@ This is `main`. Key rotation, Sync and file drops in the dashboard, backups over
 - [`docs/databases.md`](docs/databases.md): backing up Postgres, MySQL, MariaDB, MongoDB and Redis, and loading the dumps back
 - [`clients/js`](clients/js): the TypeScript client and its `ferrybox-client` CLI
 - `ferrybox <command> -h`: every command and flag
+- [`docs/server-setup.md`](docs/server-setup.md): turning a new server into a ready one, and why it cannot lock you out
 - [`docs/key-rotation.md`](docs/key-rotation.md): what `keys rotate` does on a server, and what it leaves to you
 - [`docs/release.md`](docs/release.md): how releases are built, signed and published
 - [`SECURITY.md`](SECURITY.md): how to report a vulnerability, and what ferrybox protects
