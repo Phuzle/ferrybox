@@ -50,6 +50,7 @@ func readConfig(ws daemon.Workspace) (daemon.Config, error) {
 func almNotice(w io.Writer, alm setup.Alm, port int) {
 	fmt.Fprintf(w, "ferrybox can serve the dashboard at https://%s through alm proxy, next to http://127.0.0.1:%d.\n", httpsHost(), port)
 	fmt.Fprintf(w, "It reads alm's links (an existing link of that name is left alone), then runs:\n  %s\n", alm.LinkStep(port, httpsHost()))
+	fmt.Fprintln(w, "Then it restarts the background service, if that runs: open tunnels close for a moment and reconnect, and a backup in progress stops.")
 	fmt.Fprintln(w, "The first time you use alm proxy, alm makes its own certificate authority and asks for your password to trust it.")
 	fmt.Fprintf(w, "Undo it at any time with: %s setup --remove-https\n", prog)
 }
