@@ -7,8 +7,6 @@ ferrybox is an app that runs on your own computer. It keeps your SSH keys, your 
 
 Nothing goes to a cloud of ours. The backups are on your disk, and the private keys are in your Keychain.
 
-![The ferrybox logo, a box on the water](../assets/logo.svg)
-
 ## Start here
 
 - [Install ferrybox](install.md)
