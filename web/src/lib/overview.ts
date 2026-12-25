@@ -106,3 +106,24 @@ export const runBars = (runs: Run[], n: number): RunBar[] =>
     .slice(0, n)
     .reverse()
     .map((r) => ({ id: String(r.id), at: Date.parse(r.started), bad: !!runProblem(r), value: r.stored }))
+
+// ---- what Home shows of it (nothing is drawn that has nothing to say)
+
+export type WellSources = { hosts: HostStatus[]; tunnels: ReturnType<typeof tunnelCounts>; jobs: JobState[]; apps: SyncApp[] }
+
+// wellWords is Home when nothing needs you: all that works, in a sentence.
+// "All is well" only when something is known to work and nothing is not.
+export function wellWords({ hosts, tunnels, jobs, apps }: WellSources, ago: (iso: string) => string): { title: string; text: string; well: boolean } {
+  const n = hostCounts(hosts)
+  const parts: string[] = []
+  const answer = n.up + n.slow
+  if (answer) parts.push(hosts.length === 1 ? "your host answers" : answer === hosts.length ? `all ${answer} hosts answer` : `${answer} of ${hosts.length} hosts ${answer === 1 ? "answers" : "answer"}`)
+  if (tunnels.open) parts.push(tunnels.open === 1 ? "1 tunnel is open" : `${tunnels.open} tunnels are open`)
+  const last = apps.map((a) => a.lastBackup ?? "").sort().at(-1)
+  if (last) parts.push(`the last backup was ${ago(last)}`)
+  const bare = apps.filter((a) => !a.disabled && !a.lastBackup)
+  const text = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : (parts[0] ?? "")
+  const well = parts.length > 0 && !bare.length && !n.down && !n.slow && !tunnels.stuck && jobs.every((j) => j.tone === "ok" || j.tone === "idle")
+  const without = bare.length === 1 ? `${bare[0].name} has no backup yet.` : bare.length ? `${bare.length} apps have no backup yet.` : ""
+  return { title: well ? "All is well" : "Nothing needs you", text: [text && `${text[0].toUpperCase()}${text.slice(1)}.`, without].filter(Boolean).join(" "), well }
+}
