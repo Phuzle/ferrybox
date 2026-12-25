@@ -124,7 +124,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 			askpass, kubeSvc, forwards, awsConfig, awsSessions, awsDatabases},
 		Dashboard: ui.App(), Update: updater.Status, ShortName: hasShortName}
 	opts.Services = append(opts.Services, keysSvc, rotations, setups)
-	opts.Services = append(opts.Services, &sshm.HostEditor{})
+	opts.Services = append(opts.Services, &sshm.HostEditor{}, &sshm.TerminalOpener{Executable: sshExecutable})
 	opts.Services = append(opts.Services, pulls) // after sync and askpass, which it uses
 	opts.Services = append(opts.Services, tests) // after sync and pulls, whose backups go first
 	opts.Services = append(opts.Services, drops)

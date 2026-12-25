@@ -12,6 +12,7 @@ import {
   PlusIcon,
   SearchIcon,
   ServerCogIcon,
+  TerminalIcon,
   ServerIcon,
   Trash2Icon,
   TriangleAlertIcon,
@@ -59,7 +60,7 @@ import { useSSHFolder } from "@/hooks/use-ssh-folder"
 import { copyText, runAction } from "@/lib/actions"
 import { api, ApiError, type Confirm, type HostStatus, type HostsResponse } from "@/lib/api"
 import { plural, sentence } from "@/lib/format"
-import { address, addressProblem, copySSH, editRequest, fileName, findHost, hostPath, hostsKeys, invalidateHostsSoon, nameProblem, sameLogin, suggestKeyName, userProblem } from "@/lib/hosts"
+import { address, addressProblem, copySSH, editRequest, fileName, findHost, hostPath, hostsKeys, invalidateHostsSoon, nameProblem, openTerminal, sameLogin, suggestKeyName, userProblem } from "@/lib/hosts"
 import { findAnyKey, hostsUsing, keyIDOf, keyOf, keyPath, keysKeys, typeLabel } from "@/lib/keys"
 import { keysApi, type KeyDetail, type KeyJob, type KeyList, type KeyType } from "@/lib/keys-api"
 import { queryCache } from "@/lib/query"
@@ -1165,13 +1166,13 @@ export function HostsPage() {
                               variant="ghost"
                               size="icon-sm"
                               className="hidden sm:inline-flex"
-                              aria-label={`Copy ssh ${h.name}`}
-                              onClick={() => void copySSH(h.name)}
+                              aria-label={`Open ${h.name} in a terminal`}
+                              onClick={() => void openTerminal(h.name)}
                             >
-                              <CopyIcon />
+                              <TerminalIcon />
                             </Button>
                           </TooltipTrigger>
-                          <TooltipContent>Copy ssh {h.name}</TooltipContent>
+                          <TooltipContent>Open in terminal</TooltipContent>
                         </Tooltip>
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
@@ -1181,6 +1182,10 @@ export function HostsPage() {
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end" className="w-auto max-w-64 min-w-44">
                             <DropdownMenuGroup>
+                              <DropdownMenuItem onSelect={() => void openTerminal(h.name)}>
+                                <TerminalIcon />
+                                Open in terminal
+                              </DropdownMenuItem>
                               <DropdownMenuItem onSelect={() => void copySSH(h.name)}>
                                 <CopyIcon />
                                 Copy ssh {h.name}

@@ -68,9 +68,10 @@ func CommandLine(argv []string) (string, error) {
 type Launch struct {
 	Argv []string
 	// File and Data: a file to write first, 0600 (Warp's launch
-	// configuration).
-	File string
-	Data []byte
+	// configuration), or 0700 when it is a script that the app runs.
+	File   string
+	Data   []byte
+	Script bool
 }
 
 // Script lines for osascript. The command goes in as an argument (item 1 of
@@ -143,6 +144,28 @@ func OpenIn(t Terminal, argv []string, home, name string) (Launch, error) {
 	return Launch{}, fmt.Errorf("terminal %q is not supported", t)
 }
 
+// OpenFileIn is OpenIn for the daemon. Terminal and iTerm2 are given a script
+// to open instead of AppleScript: macOS asks before a program may control
+// another app, and would ask again after every update of a ferrybox that is
+// signed ad hoc. The script ends with ssh, so the window says that it is over
+// and keeps what ssh printed.
+func OpenFileIn(t Terminal, argv []string, home, name string) (Launch, error) {
+	app := map[Terminal]string{TerminalApp: "Terminal", ITerm2: "iTerm"}[t]
+	if app == "" {
+		return OpenIn(t, argv, home, name)
+	}
+	line, err := CommandLine(argv)
+	if err != nil {
+		return Launch{}, err
+	}
+	path := filepath.Join(Paths{Home: home}.FerryboxDir(), "launch", safeFileName(name)+".command")
+	return Launch{
+		Argv: []string{"open", "-a", app, path},
+		File: path, Script: true,
+		Data: []byte("#!/bin/sh\n# Written by ferrybox to open ssh in a terminal. Safe to delete.\nexec " + line + "\n"),
+	}, nil
+}
+
 // safeFileName keeps letters, digits, . _ and -, and replaces the rest.
 func safeFileName(s string) string {
 	b := []byte(s)
@@ -189,7 +212,7 @@ func warpConfig(name, line string) []byte {
 }
 
 // WriteLaunchFile writes l.File (if any): its folder made 0700 if missing,
-// the file 0600, replaced in one rename.
+// the file 0600 (a script 0700), replaced in one rename.
 func WriteLaunchFile(l Launch) error {
 	if l.File == "" {
 		return nil
@@ -197,5 +220,9 @@ func WriteLaunchFile(l Launch) error {
 	if err := os.MkdirAll(filepath.Dir(l.File), 0o700); err != nil {
 		return err
 	}
-	return writeAtomic(l.File, l.Data, 0o600)
+	perm := os.FileMode(0o600)
+	if l.Script {
+		perm = 0o700
+	}
+	return writeAtomic(l.File, l.Data, perm)
 }

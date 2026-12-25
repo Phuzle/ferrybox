@@ -1484,6 +1484,20 @@ const routes: Route[] = [
     },
   },
   {
+    // Opens nothing here: only answers as the daemon does.
+    method: "POST",
+    pattern: "/v1/hosts/{name}/open",
+    handle: async (c) => {
+      const h = hostByName(c.s, c.p.name)
+      if (!h) return fail(404, `no host named ${c.p.name}`)
+      await sleep(300)
+      const terminal = c.s.status.terminal
+      if (terminal === "print") return json(200, { terminal, command: `/opt/homebrew/bin/ferrybox ssh -workspace ${c.s.status.workspace} -- ${h.name}` })
+      if (terminal === "ghostty") return fail(502, "opening ghostty: Unable to find application named 'Ghostty'; pick another terminal in Settings, General")
+      return json(200, { terminal })
+    },
+  },
+  {
     // A real ssh login in BatchMode (T-68: on HTTP for "Test connection").
     // A host that is down cannot be reached; one with no key the server
     // knows is refused (the fixture's loginRefused).

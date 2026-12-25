@@ -4,7 +4,7 @@
 
 import { PlusIcon, TerminalIcon, TerminalSquareIcon } from "lucide-react"
 
-import { copyText } from "@/lib/actions"
+import { copyText, runAction } from "@/lib/actions"
 import { request, type HostRequest, type HostStatus, type HostsResponse, type LoginCheck, type LoginResult } from "@/lib/api"
 
 export type { LoginCheck, LoginResult } from "@/lib/api"
@@ -12,6 +12,7 @@ import type { Forward } from "@/lib/aws-databases"
 import { registerCommandProvider, type CommandItem } from "@/lib/commands"
 import { buildPath } from "@/lib/paths"
 import { queryCache, type QueryCache } from "@/lib/query"
+import { terminalName } from "@/lib/settings"
 
 const ref = (name: string) => encodeURIComponent(name)
 
@@ -50,6 +51,7 @@ export type HostKnownHosts = {
 export const hostsApi = {
   check: (name: string) => request<LoginCheck>("POST", `/v1/hosts/${ref(name)}/check`),
   knownHosts: (name: string) => request<HostKnownHosts>("GET", hostsKeys.knownHosts(name)),
+  open: (name: string) => request<{ terminal: string; command?: string }>("POST", `/v1/hosts/${ref(name)}/open`),
 }
 
 export const loginLabel: Record<LoginResult, string> = {
@@ -80,6 +82,17 @@ export const sshCommand = (name: string) => `ssh ${name}`
 
 export function copySSH(name: string) {
   return copyText(sshCommand(name), `ssh ${name}`)
+}
+
+// openTerminal opens the terminal app of Settings > General, on the Mac that
+// ferrybox runs on, logged in to the host. With no app chosen it copies the
+// command.
+export async function openTerminal(name: string) {
+  const r = await runAction(() => hostsApi.open(name), {
+    success: (v) => (v.command ? undefined : { title: `Opened ${name} in ${terminalName(v.terminal)}` }),
+    error: "Could not open a terminal",
+  })
+  if (r.ok && r.value.command) await copyText(r.value.command, "the command")
 }
 
 // After a change, ssh's config is read again by the daemon on its next file
@@ -184,10 +197,10 @@ export function hostCommands(cache: QueryCache): CommandItem[] {
         id: `host-ssh:${h.name}`,
         group: "Hosts",
         label: `Connect to ${h.name}`,
-        hint: `copies ssh ${h.name}`,
+        hint: "opens a terminal",
         keywords: ["ssh", "terminal", ...keywords],
         icon: TerminalSquareIcon,
-        run: () => void copySSH(h.name),
+        run: () => void openTerminal(h.name),
       })
     }
   }

@@ -43,8 +43,9 @@ To take the line out again, choose **Remove the line** on the Hosts page, or run
 
 ## Log in
 
-- Copy the command with **Copy ssh**, or type `ssh vps`.
-- `ferrybox ssh -open vps` opens a new window of your terminal app.
+- **Open in terminal**, on the host's page and in the Hosts list, opens a new window of your terminal app, logged in. In a terminal: `ferrybox ssh -open vps`.
+- You choose the app in [Settings, General](dashboard:/settings/general): Terminal, iTerm2, Ghostty or Warp.
+- Or type `ssh vps` in any terminal. The menu of the host copies it for you.
 - **Test login** checks that your key works, without opening a session. In a terminal: `ferrybox hosts check vps`.
 
 ## Send files
