@@ -554,7 +554,7 @@ function minSec(seconds: number): string {
 // PromptBox shows the question an install's ssh waits on. A password is
 // answered here (sent once to that ssh; never saved or shown again);
 // anything else is answered in the terminal.
-function PromptBox({
+export function PromptBox({
   prompt,
   now,
   onAnswered,

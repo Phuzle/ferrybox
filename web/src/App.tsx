@@ -73,6 +73,7 @@ import type { Forward } from "@/lib/aws-databases"
 import { forwardsKeys } from "@/lib/forwards"
 import { HostPage } from "@/pages/host"
 import { HostsPage } from "@/pages/hosts"
+import { ServerSetupPage } from "@/pages/server-setup"
 import { SSHForwardPage } from "@/pages/ssh-forward"
 import { SSHForwardsPage } from "@/pages/ssh-forwards"
 import { KeysPage } from "@/pages/keys"
@@ -358,6 +359,8 @@ function Dashboard({
             <AWSClusterPage key={route.params.name} name={route.params.name} />
           ) : route?.detail?.pattern === "/ssh/hosts/:name" ? (
             <HostPage key={route.params.name} name={route.params.name} />
+          ) : route?.detail?.pattern === "/ssh/hosts/:name/setup" ? (
+            <ServerSetupPage key={route.params.name} name={route.params.name} />
           ) : route?.detail?.pattern === "/tunnels/:id" ? (
             <SSHForwardPage key={route.params.id} id={route.params.id} />
           ) : route?.detail?.pattern === "/aws/sso/:name" ? (
