@@ -4,6 +4,7 @@ import { toast } from "sonner"
 
 import { ActivityActions, ActivityStateBadge, useActivityList } from "@/components/activity"
 import { Section } from "@/components/page"
+import { Command } from "@/components/pull-bits"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
@@ -22,10 +23,12 @@ import {
   dropsOf,
   filesProblem,
   folderProblem,
+  removeDropCommand,
   sizeText,
   totalSize,
   type DropFile,
   type DropInfo,
+  type DropStarted,
 } from "@/lib/drop"
 import { plural, sentence } from "@/lib/format"
 import { programLine, shellWord } from "@/lib/program"
@@ -38,21 +41,23 @@ import { cn } from "@/lib/utils"
 // them to a folder on the host, and follow the drops in Activity.
 export function HostDrop({ host }: { host: string }) {
   const info = useQuery<DropInfo>(dropKeys.info(host))
+  // How to take back what this page sent: only it knows the files' names.
+  const [sent, setSent] = React.useState<Record<string, string>>({})
   return (
     <Section plain title="Send files">
       {info.data ? (
-        <DropForm host={host} info={info.data} />
+        <DropForm host={host} info={info.data} onSent={(d, names) => setSent((s) => ({ ...s, [d.activity]: removeDropCommand(host, d.folder, names) }))} />
       ) : info.error ? (
         <p className="text-sm text-muted-foreground">The drop folder could not be read: {errorMessage(info.error)}</p>
       ) : (
         <Skeleton className="h-14 w-full" />
       )}
-      <HostDrops host={host} />
+      <HostDrops host={host} sent={sent} />
     </Section>
   )
 }
 
-function DropForm({ host, info }: { host: string; info: DropInfo }) {
+function DropForm({ host, info, onSent }: { host: string; info: DropInfo; onSent: (d: DropStarted, names: string[]) => void }) {
   const [files, setFiles] = React.useState<DropFile[]>([])
   // The folder as typed; undefined is the host's drop folder.
   const [typed, setTyped] = React.useState<string>()
@@ -93,6 +98,7 @@ function DropForm({ host, info }: { host: string; info: DropInfo }) {
     window.clearTimeout(soon)
     setSending(false)
     if (!r.ok) return
+    onSent(r.value, files.map((f) => f.name))
     setFiles([])
     setSave(false)
   }
@@ -212,7 +218,7 @@ function DropForm({ host, info }: { host: string; info: DropInfo }) {
 
 // HostDrops are the host's drops that run or ended lately, from Activity,
 // with a toast when one ends while the page is open.
-function HostDrops({ host }: { host: string }) {
+function HostDrops({ host, sent }: { host: string; sent: Record<string, string> }) {
   const list = useActivityList(false)
   const drops = sortActivity(dropsOf(list.data?.items, host))
   const running = React.useRef(new Set<string>())
@@ -236,6 +242,13 @@ function HostDrops({ host }: { host: string }) {
               <ActivityStateBadge state={d.state} />
             </ItemTitle>
             {d.detail && <ItemDescription className="break-words">{sentence(d.detail)}</ItemDescription>}
+            {d.state === "done" && sent[d.id] && (
+              <details className="mt-1 text-sm text-muted-foreground">
+                <summary className="w-fit cursor-pointer rounded underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">Take the files back</summary>
+                <p className="my-2">ferrybox deletes no files on a host. This command does, and asks about each file first:</p>
+                <Command text={sent[d.id]} />
+              </details>
+            )}
           </ItemContent>
           <ItemActions className="shrink-0">
             {d.state === "waiting" && (

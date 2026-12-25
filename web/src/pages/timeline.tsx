@@ -1,5 +1,5 @@
 import * as React from "react"
-import { ChevronRightIcon, ChevronsLeftIcon, SearchIcon } from "lucide-react"
+import { ChevronRightIcon, ChevronsLeftIcon, SearchIcon, Undo2Icon } from "lucide-react"
 
 import { Failed, Nothing, PageHeader, Reading, Section } from "@/components/page"
 import { State } from "@/components/state"
@@ -12,10 +12,17 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { sentence } from "@/lib/format"
 import { eventKinds, eventTone, eventWhen, historyKeys, timelineDays, type Timeline, type TimelineEvent } from "@/lib/history"
 import { routeMissing } from "@/lib/aws-databases"
+import type { HostsResponse } from "@/lib/api"
+import { historyKeys as awsHistoryKeys, historyPath, type AWSHistoryList } from "@/lib/aws-history"
+import { hostsKeys } from "@/lib/hosts"
+import { keysKeys } from "@/lib/keys"
+import type { KeyList } from "@/lib/keys-api"
 import { linkPage } from "@/lib/links"
 import { Link, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
+import { timelineUndo, type EventUndo } from "@/lib/timeline-undo"
 import { useNow } from "@/components/aws-bits"
 import { useQuery } from "@/lib/use-query"
+import { cn } from "@/lib/utils"
 
 const perPage = 50
 
@@ -35,6 +42,8 @@ export function TimelinePage() {
   const filtered = kinds.length > 0 || problems || !!q || !!object
   const events = list.data?.events
   const first = !filtered && !before && events?.length === 0
+
+  const undo = useTimelineUndo(events)
 
   return (
     <>
@@ -88,7 +97,7 @@ export function TimelinePage() {
             <Table aria-label={d.label} className="border-t">
               <TableBody>
                 {d.events.map((e) => (
-                  <EventRow key={e.id} e={e} />
+                  <EventRow key={e.id} e={e} undo={undo.get(e.id)} />
                 ))}
               </TableBody>
             </Table>
@@ -118,7 +127,17 @@ export function TimelinePage() {
   )
 }
 
-function EventRow({ e }: { e: TimelineEvent }) {
+// useTimelineUndo is what of events can still be taken back. It asks how
+// things are now only for the kinds of rows that are there.
+function useTimelineUndo(events: TimelineEvent[] | undefined) {
+  const has = (f: (e: TimelineEvent) => boolean) => !!events?.some(f)
+  const keys = useQuery<KeyList>(has((e) => e.kind === "key") ? keysKeys.list : null).data?.keys
+  const hosts = useQuery<HostsResponse>(has((e) => e.text === "Host added") ? hostsKeys.list : null).data?.hosts
+  const aws = useQuery<AWSHistoryList>(has((e) => e.link === historyPath) ? awsHistoryKeys.list : null).data?.entries
+  return React.useMemo(() => timelineUndo(events ?? [], { keys, hosts, aws }), [events, keys, hosts, aws])
+}
+
+function EventRow({ e, undo }: { e: TimelineEvent; undo?: EventUndo }) {
   const href = linkPage(e.link)
   const more = [e.count > 1 && `${e.count} times, ${eventWhen(e)}`, e.detail && sentence(e.detail)].filter(Boolean).join(". ")
   const state = (
@@ -126,11 +145,23 @@ function EventRow({ e }: { e: TimelineEvent }) {
       {e.text}
     </State>
   )
+  // In the last cell there is: a column of its own would take the room of the
+  // names on every row.
+  const back = (className: string) =>
+    undo && (
+      <Button variant="ghost" size="sm" className={cn("-my-1.5 text-muted-foreground", className)} asChild>
+        <Link href={undo.href} aria-label={undo.label} title={undo.label}>
+          <Undo2Icon data-icon="inline-start" />
+          Undo
+        </Link>
+      </Button>
+    )
   return (
     <TableRow {...(href ? rowLink(href) : {})}>
       <TableCell className="w-14 align-top text-muted-foreground">{eventWhen({ ...e, count: 1 })}</TableCell>
       <TableCell className="hidden w-56 align-top sm:table-cell">{state}</TableCell>
       <TableCell className="align-top whitespace-normal">
+        {back("float-right ml-2 lg:hidden")}
         <span className="block sm:hidden">{state}</span>
         {href ? (
           <Link href={href} className="font-medium underline-offset-4 wrap-anywhere hover:underline">
@@ -141,7 +172,10 @@ function EventRow({ e }: { e: TimelineEvent }) {
         )}
         {more && <span className="block text-xs text-muted-foreground lg:hidden">{more}</span>}
       </TableCell>
-      <TableCell className="hidden w-2/5 align-top whitespace-normal text-muted-foreground lg:table-cell">{more}</TableCell>
+      <TableCell className="hidden w-2/5 align-top whitespace-normal text-muted-foreground lg:table-cell">
+        {back("float-right ml-2")}
+        {more}
+      </TableCell>
     </TableRow>
   )
 }

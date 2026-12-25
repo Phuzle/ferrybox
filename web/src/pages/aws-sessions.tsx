@@ -26,14 +26,31 @@ import { sentence, oldest } from "@/lib/format"
 import { programLine } from "@/lib/program"
 import { Link, navigate, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
 import { byTone } from "@/lib/tone"
+import { undoIf } from "@/lib/undo"
 import { useQuery } from "@/lib/use-query"
 
 // setDefault makes profile the one new shells use ("" for none).
-export function setDefaultProfile(profile: string) {
+// before is the one until now: the toast's Undo puts it back.
+export function setDefaultProfile(profile: string, before = "") {
+  const undo =
+    before === profile
+      ? undefined
+      : {
+          undo: () =>
+            void undoIf({
+              unchanged: async () => ((await api.awsStatus()).settings.default_profile ?? "") === profile,
+              undo: () => api.awsSetDefault(before),
+              success: before ? `New shells use ${before} again` : "No default profile again",
+              error: "The default profile was not put back",
+              invalidate: awsKeys.all,
+            }),
+        }
   return runAction(() => api.awsSetDefault(profile), {
-    success: profile
-      ? { title: `New shells use ${profile}`, description: `Through eval "$(${programLine("aws env")})" in your shell profile.` }
-      : "No default profile",
+    success: {
+      title: profile ? `New shells use ${profile}` : "No default profile",
+      description: profile ? `Through eval "$(${programLine("aws env")})" in your shell profile.` : undefined,
+      undo,
+    },
     error: "Could not set the default profile",
     invalidate: awsKeys.all,
   })
@@ -78,7 +95,7 @@ export function AWSSessionsPage() {
         actions={
           <>
             {status.data?.settings.default_profile && (
-              <Button variant="ghost" className="text-muted-foreground" disabled={busy !== null} onClick={() => run("default", () => setDefaultProfile(""))}>
+              <Button variant="ghost" className="text-muted-foreground" disabled={busy !== null} onClick={() => run("default", () => setDefaultProfile("", status.data?.settings.default_profile))}>
                 Clear default
               </Button>
             )}
@@ -136,7 +153,7 @@ export function AWSSessionsPage() {
           now={now}
           warnMs={warnMs}
           busy={busy}
-          onDefault={(p) => run("default:" + p, () => setDefaultProfile(p))}
+          onDefault={(p) => run("default:" + p, () => setDefaultProfile(p, status.data?.settings.default_profile))}
           onCheck={(p) => run("check:" + p, () => checkProfile(p))}
         />
       )}

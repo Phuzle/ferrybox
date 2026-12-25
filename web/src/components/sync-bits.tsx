@@ -225,6 +225,9 @@ export type ConfirmOptions<T> = {
   success: string
   error: string
   invalidate: KeyMatch
+  // stale says that a failure means the token is no longer good, for a
+  // route without the sync routes' codes.
+  stale?: (e: unknown) => boolean
   onDone?: () => void
 }
 
@@ -252,7 +255,7 @@ export function useConfirm<T extends { confirm: string }>(o: ConfirmOptions<T>) 
           await o.run(asked.value.confirm)
           return "done"
         } catch (e) {
-          if (errorCode(e) === "confirm_stale") return "stale"
+          if (errorCode(e) === "confirm_stale" || o.stale?.(e)) return "stale"
           throw e
         }
       },

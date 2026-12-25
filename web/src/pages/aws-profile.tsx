@@ -70,7 +70,7 @@ export function AWSProfilePage({ profile }: { profile: string }) {
         actions={
           <>
             {p.kind !== "other" && !p.default && (
-              <Button variant="ghost" disabled={busy !== null} onClick={() => run("default", () => setDefaultProfile(p.profile))}>
+              <Button variant="ghost" disabled={busy !== null} onClick={() => run("default", () => setDefaultProfile(p.profile, status.data?.settings.default_profile))}>
                 {busy === "default" ? <Spinner data-icon="inline-start" /> : <StarIcon data-icon="inline-start" />}
                 Make default
               </Button>

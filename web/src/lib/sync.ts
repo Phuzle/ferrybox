@@ -225,6 +225,7 @@ async function ask<T>(method: string, path: string, body?: unknown): Promise<T> 
 const confirmed = (path: string, token: string) => withSearch(path, { confirm: token })
 
 export const syncApi = {
+  jobs: () => request<{ jobs: SyncJob[] }>("GET", syncKeys.jobs),
   // addApp and rotateToken answer with the token: keep it in component state.
   addApp: (name: string) => request<SyncToken>("POST", syncKeys.apps, { name }),
   rotateToken: (app: string) => request<SyncToken>("POST", `${appURL(app)}/token`),
