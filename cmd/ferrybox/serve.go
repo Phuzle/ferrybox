@@ -118,7 +118,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	dockerAlerts := &docker.Alerts{Engine: dockerSvc, Control: dockerControl}
 	dockerRules := &docker.Rules{Engine: dockerSvc, Control: dockerControl}
 	dockerCleanup := &docker.Cleanup{Engine: dockerSvc, Control: dockerControl}
-	activitySources := []activity.Source{awsConfig, forwards, health, drops, awsSessions, updater, syncSvc, rotations, setups, pulls, tests, dockerControl}
+	activitySources := []activity.Source{awsConfig, forwards, health, drops, awsSessions, updater, syncSvc, rotations, setups, pulls, tests, dockerControl, dockerCleanup}
 	// What a restart into a new version waits for (selfupdate.Busy): the
 	// finite jobs in Activity (sign-ins, login and profile checks, backup
 	// pulls, restores, verifies and test restores; not forwards and tunnels, which the new daemon starts again), key jobs
