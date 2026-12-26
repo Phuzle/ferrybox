@@ -241,7 +241,7 @@ func (e *env) must(run Run, state string) {
 func quiet(s *Service) { s.guardSeconds = 40 }
 
 func TestRealSetup(t *testing.T) {
-	for _, system := range []string{"ubuntu:22.04", "ubuntu:24.04", "debian:12", "debian:13"} {
+	for _, system := range []string{"ubuntu:22.04", "ubuntu:24.04", "ubuntu:26.04", "debian:12", "debian:13"} {
 		t.Run(system, func(t *testing.T) {
 			t.Parallel()
 			e, b := realEnv(t, system, quiet)

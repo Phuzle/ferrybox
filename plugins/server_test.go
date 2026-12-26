@@ -32,7 +32,7 @@ import (
 //go:embed testdata/Dockerfile
 var dockerfile []byte
 
-var systems = []string{"ubuntu:22.04", "ubuntu:24.04", "debian:12", "debian:13"}
+var systems = []string{"ubuntu:22.04", "ubuntu:24.04", "ubuntu:26.04", "debian:12", "debian:13"}
 
 // mirror has Docker Hub's official images too, and needs no login.
 const mirror = "public.ecr.aws/docker/library/"
