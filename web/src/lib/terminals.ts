@@ -9,6 +9,7 @@ import * as React from "react"
 
 import { runAction as realRunAction } from "@/lib/actions"
 import { ApiError, request, send } from "@/lib/api"
+import { pressed, type KeyPress } from "@/lib/shortcuts"
 import { errorCode } from "@/lib/sync"
 
 // ---- the API
@@ -524,13 +525,11 @@ export function linksIn(line: string): { text: string; start: number }[] {
 
 // ---- keys
 
-type Key = Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey">
-
 // isDockKey: Ctrl+` shows and hides the terminals, from anywhere.
-export const isDockKey = (e: Key) => e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && (e.code === "Backquote" || e.key === "`")
+export const isDockKey = (e: KeyPress) => pressed("terminals", e)
 
 // isBoxKey: Cmd+K stays the command box. Ctrl+K is the terminal's.
-export const isBoxKey = (e: Key) => e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k"
+export const isBoxKey = (e: KeyPress) => pressed("command", e, true)
 
 // ---- words
 

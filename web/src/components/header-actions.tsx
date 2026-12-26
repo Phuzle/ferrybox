@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Kbd, KbdGroup } from "@/components/ui/kbd"
 import { Spinner } from "@/components/ui/spinner"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { isMac } from "@/lib/platform"
+import { keyCaps } from "@/lib/shortcuts"
 import { useInFlight } from "@/lib/use-query"
 
 // InFlight is the header's spinner (convention 3): shown while a fetch or
@@ -42,8 +42,9 @@ export function CommandHint({ onOpen }: { onOpen: () => void }) {
         <SearchIcon data-icon="inline-start" />
         <span className="flex-1 text-left">Search…</span>
         <KbdGroup>
-          <Kbd>{isMac ? "⌘" : "Ctrl"}</Kbd>
-          <Kbd>K</Kbd>
+          {keyCaps("command").map((k) => (
+            <Kbd key={k}>{k}</Kbd>
+          ))}
         </KbdGroup>
       </Button>
       <Tooltip>

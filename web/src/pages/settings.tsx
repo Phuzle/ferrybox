@@ -18,6 +18,7 @@ import { queryCache } from "@/lib/query"
 import { useQuery, type Query } from "@/lib/use-query"
 import { AboutSettings } from "@/pages/about"
 import { GeneralSettings } from "@/pages/settings-general"
+import { ShortcutsSettings } from "@/pages/settings-shortcuts"
 import { UpdatesSettings } from "@/pages/settings-updates"
 
 // What each kind is, in the order the daemon lists them.
@@ -244,6 +245,8 @@ export function SettingsPage({ status, path, onLock }: { status: Query<Status>; 
         <NotificationsCard />
       ) : tab === "/settings/updates" ? (
         <UpdatesSettings status={status} />
+      ) : tab === "/settings/shortcuts" ? (
+        <ShortcutsSettings />
       ) : tab === aboutPage.path ? (
         <AboutSettings status={status} />
       ) : (
