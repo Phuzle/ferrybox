@@ -4,8 +4,8 @@
 //   - It asks GitHub for the latest release every CheckEvery (and on
 //     demand), and /v1/status says when a newer one is out.
 //   - POST /v1/update/upgrade (the dashboard's Upgrade button, fbx upgrade)
-//     runs brew update and brew upgrade for a Homebrew install, as a job
-//     whose output GET /v1/update shows. Other installs get the release page.
+//     updates ferrybox's tap and runs brew upgrade for a Homebrew install, as
+//     a job whose output and progress GET /v1/update shows. Other installs get the release page.
 //   - Whoever ran brew upgrade, the daemon notices: Homebrew moves the opt
 //     link (<prefix>/opt/ferrybox/bin/ferrybox, the path the service runs)
 //     to the new version, and the running daemon keeps the old file until it
@@ -36,6 +36,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -129,8 +130,11 @@ type Updater struct {
 	since      time.Time // when the pending restart was found
 	restarting bool
 	lastCheck  time.Time
+	archive    Asset // the latest release's, for this computer
 	job        *api.UpdateJob
 	jobLog     []byte
+	progress   *progress // of the running job
+	cancelJob  context.CancelFunc
 	wg         sync.WaitGroup
 }
 
@@ -179,7 +183,7 @@ func (u *Updater) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 		u.BinaryVersion = BinaryVersion
 	}
 	if u.RunBrew == nil {
-		u.RunBrew = RunExec
+		u.RunBrew = RunExecGroup
 	}
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	u.mu.Lock()
@@ -426,6 +430,7 @@ func (u *Updater) Check(ctx context.Context) {
 	}
 	t := u.now().UTC().Truncate(time.Second)
 	u.st.Latest, u.st.NotesURL, u.st.CheckedAt, u.st.Error = r.Tag, r.URL, &t, ""
+	u.archive = r.archive(runtime.GOOS, runtime.GOARCH)
 }
 
 // Status is the update part of /v1/status; nil for a development build.
@@ -454,6 +459,10 @@ func (u *Updater) snapshot() api.UpdateResponse {
 		j.Log = string(u.jobLog)
 		r.Job = &j
 		r.Update.Upgrading = j.Running
+		if j.Running && u.progress != nil {
+			p := u.progress.report(u.now())
+			r.Update.Progress = &p
+		}
 	}
 	return r
 }
@@ -464,8 +473,31 @@ var ErrNotBrew = errors.New("this ferrybox was not installed with Homebrew, so i
 // ErrUpgradeRunning means an upgrade job runs already.
 var ErrUpgradeRunning = errors.New("an upgrade is running already")
 
-// Upgrade starts brew update and brew upgrade in the background. When they
-// install a new version, the loop restarts into it as soon as nothing is
+// ErrNoUpgrade: there is no upgrade to cancel.
+var ErrNoUpgrade = errors.New("no upgrade is running")
+
+// ErrInstalling: Homebrew is replacing files, so stopping it could leave
+// ferrybox half installed.
+var ErrInstalling = errors.New("Homebrew is installing the new version already; it finishes in a moment")
+
+// Cancel stops the running upgrade, unless Homebrew installs already.
+func (u *Updater) Cancel() error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.job == nil || !u.job.Running {
+		return ErrNoUpgrade
+	}
+	u.progress.sample(u.now())
+	if !u.progress.cancellable() {
+		return ErrInstalling
+	}
+	u.job.Cancelled = true
+	u.cancelJob()
+	return nil
+}
+
+// Upgrade starts reading the newest formula and brew upgrade in the
+// background. When they install a new version, the loop restarts into it as soon as nothing is
 // busy (the user asked, so there is no other wait).
 func (u *Updater) Upgrade() error {
 	u.mu.Lock()
@@ -490,17 +522,32 @@ func (u *Updater) Upgrade() error {
 	u.jobLog = nil
 	job := u.job
 	ctx := u.ctx
+	bctx, cancel := context.WithCancel(ctx)
+	u.cancelJob = cancel
+	u.progress = newProgress(u.now(), u.archive)
 	u.wg.Go(func() {
+		defer cancel()
 		u.log.Info("upgrading with brew", "brew", brew)
-		err := RunBrew(ctx, u.RunBrew, brew, jobWriter{u})
+		u.wg.Go(func() { u.follow(bctx, brew) })
+		err := RunBrew(bctx, u.RunBrew, brew, jobWriter{u}, func(step string) {
+			u.mu.Lock()
+			defer u.mu.Unlock()
+			u.progress.start(step, u.now())
+		})
+		cancel()
 		u.watch(ctx) // what brew installed, now
 		u.mu.Lock()
 		t := u.now().UTC()
 		job.Running, job.Ended = false, &t
-		if err != nil {
-			job.Error = err.Error()
-		} else {
+		switch {
+		case err == nil:
+			job.Cancelled = false // it was done before it could be stopped
 			job.Installed = u.st.AvailableVersion
+		case job.Cancelled:
+			err = nil // as asked
+			u.log.Info("upgrade cancelled")
+		default:
+			job.Error = err.Error()
 		}
 		u.mu.Unlock()
 		if err != nil {
@@ -530,13 +577,14 @@ func (w jobWriter) Write(p []byte) (int, error) {
 var _ io.Writer = jobWriter{}
 
 // Routes implements daemon.Router: GET /v1/update, POST /v1/update/check,
-// POST /v1/update/upgrade, on the socket and (behind the dashboard
+// POST /v1/update/upgrade and /v1/update/cancel, on the socket and (behind the dashboard
 // session) on the HTTP address.
 func (u *Updater) Routes() []api.Route {
 	return []api.Route{
 		{Pattern: "GET /v1/update", Handler: http.HandlerFunc(u.serveGet)},
 		{Pattern: "POST /v1/update/check", Handler: http.HandlerFunc(u.serveCheck)},
 		{Pattern: "POST /v1/update/upgrade", Handler: http.HandlerFunc(u.serveUpgrade)},
+		{Pattern: "POST /v1/update/cancel", Handler: http.HandlerFunc(u.serveCancel)},
 	}
 }
 
@@ -577,6 +625,17 @@ func (u *Updater) serveUpgrade(w http.ResponseWriter, r *http.Request) {
 	api.WriteJSON(w, http.StatusAccepted, u.snapshot())
 }
 
+func (u *Updater) serveCancel(w http.ResponseWriter, r *http.Request) {
+	if u.disabled(w) {
+		return
+	}
+	if err := u.Cancel(); err != nil {
+		api.WriteJSON(w, http.StatusConflict, api.Error{Error: err.Error()})
+		return
+	}
+	api.WriteJSON(w, http.StatusAccepted, u.snapshot())
+}
+
 func exists(p string) bool { _, err := os.Stat(p); return err == nil }
 
 // UpgradeDirect runs the upgrade without a daemon (fbx upgrade when none is
@@ -586,7 +645,7 @@ func UpgradeDirect(ctx context.Context, exe string, run Exec, out io.Writer) err
 	if !ok {
 		return ErrNotBrew
 	}
-	return RunBrew(ctx, run, FindBrew(stable, execLookPath, exists), out)
+	return RunBrew(ctx, run, FindBrew(stable, execLookPath, exists), out, nil)
 }
 
 // Describe is one line about st for ferrybox status, or "" when there is
@@ -597,6 +656,9 @@ func Describe(st *api.Update) string {
 	}
 	switch {
 	case st.Upgrading:
+		if st.Progress != nil {
+			return "upgrading: " + ProgressText(*st.Progress)
+		}
 		return "upgrading (brew upgrade is running)"
 	case st.RestartError != "":
 		return "a new version is installed but does not run: " + st.RestartError

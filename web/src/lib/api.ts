@@ -47,6 +47,19 @@ export type UpdateInfo = {
   restart_error?: string
   /** An upgrade job runs (GET /v1/update has its log). */
   upgrading?: boolean
+  progress?: UpdateProgress
+}
+
+/** How far a running upgrade is. The sizes are missing while they are not known. */
+export type UpdateProgress = {
+  step: "formula" | "download" | "install"
+  since: string
+  done_bytes?: number
+  total_bytes?: number
+  bytes_per_second?: number
+  /** How long the download has brought nothing. */
+  idle_seconds?: number
+  cancellable?: boolean
 }
 
 // UpdateJob is an upgrade started from the dashboard (GET /v1/update).
@@ -56,6 +69,7 @@ export type UpdateJob = {
   error?: string
   started: string
   ended?: string
+  cancelled?: boolean
   /** The version brew installed, when it changed. */
   installed?: string
 }

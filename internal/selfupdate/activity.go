@@ -54,10 +54,12 @@ func (u *Updater) Activity() []activity.Item {
 			Started: j.Started, Updated: j.Started, Link: updatesPage, Actions: []string{}}
 		switch {
 		case j.Running:
-			it.State, it.Detail = activity.Running, lastLine(string(u.jobLog))
-			if it.Detail == "" {
-				it.Detail = "brew update"
+			it.State, it.Detail = activity.Running, ProgressText(u.progress.report(u.now()))
+			if u.progress.cancellable() {
+				it.Actions = []string{activity.Cancel}
 			}
+		case j.Cancelled:
+			it.State, it.Detail = activity.Stopped, "Cancelled; nothing was changed"
 		case j.Error != "":
 			it.State, it.Detail = activity.Failed, j.Error
 		case j.Installed != "":
@@ -92,21 +94,17 @@ func (u *Updater) Activity() []activity.Item {
 	return out
 }
 
-// Act implements activity.Source: the items offer no actions.
+// Act implements activity.Source: a running upgrade can be cancelled until
+// Homebrew installs.
 func (u *Updater) Act(_ context.Context, id, action string) error {
+	if id == activityUpgrade && action == activity.Cancel {
+		if err := u.Cancel(); err != nil {
+			return fmt.Errorf("%w: %v", activity.ErrAction, err)
+		}
+		return nil
+	}
 	if id != activityUpgrade && id != activityRestart {
 		return fmt.Errorf("%w: %s", activity.ErrUnknown, id)
 	}
 	return fmt.Errorf("%w: %s", activity.ErrAction, action)
-}
-
-// lastLine is the last non-empty line of s.
-func lastLine(s string) string {
-	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		if l := strings.TrimSpace(lines[i]); l != "" {
-			return l
-		}
-	}
-	return ""
 }

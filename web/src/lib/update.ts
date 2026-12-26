@@ -2,10 +2,11 @@
 // upgrade job, and the pure rules the header badge, the upgrade dialog and
 // the reload after an update go by.
 
-import { request, type Status, type UpdateInfo, type UpdateJob, type UpdateState } from "@/lib/api"
+import { request, type Status, type UpdateInfo, type UpdateJob, type UpdateProgress, type UpdateState } from "@/lib/api"
+import { formatUptime } from "@/lib/format"
 
 // The types are api.ts's (UpdateInfo, UpdateJob, UpdateState).
-export type { UpdateInfo, UpdateJob } from "@/lib/api"
+export type { UpdateInfo, UpdateJob, UpdateProgress } from "@/lib/api"
 export type UpdateResponse = UpdateState
 
 export const updateKeys = { status: "/v1/status", update: "/v1/update" }
@@ -14,12 +15,13 @@ export const updateApi = {
   get: () => request<UpdateResponse>("GET", "/v1/update"),
   check: () => request<UpdateInfo>("POST", "/v1/update/check"),
   upgrade: () => request<UpdateResponse>("POST", "/v1/update/upgrade"),
+  cancel: () => request<UpdateResponse>("POST", "/v1/update/cancel"),
 }
 
 export const releasesURL = "https://github.com/Phuzle/ferrybox/releases"
 
 export const brewSteps = [
-  "brew update --quiet",
+  'git -C "$(brew --repository phuzle/tap)" pull --ff-only',
   "brew upgrade phuzle/tap/ferrybox",
 ]
 
@@ -86,6 +88,7 @@ export type UpgradePhase =
   | "manual" // not a Homebrew install: the download steps
   | "running" // brew runs
   | "failed" // brew failed
+  | "cancelled" // stopped before anything was installed
   | "restarting" // a new version is installed; the daemon restarts (when idle)
   | "manual-restart" // installed, but the daemon cannot restart itself
   | "current" // brew ran and installed nothing newer
@@ -100,6 +103,7 @@ export function upgradePhase(
   if (u.pending_restart) return "restarting"
   if (u.available_version)
     return u.auto_restart ? "restarting" : "manual-restart"
+  if (started && job?.cancelled) return "cancelled"
   if (started && job && !job.running)
     return job.error ? "failed" : job.installed ? "restarting" : "current"
   if (u.install_method !== "brew") return "manual"
@@ -124,4 +128,47 @@ export function pendingText(u: UpdateInfo | undefined): string | undefined {
   if (u.available_version)
     return `${v(u.available_version)} installed: restart ferrybox to use it`
   return undefined
+}
+
+// ---- How far a running upgrade is
+
+const MB = 1024 ** 2
+const mb = (n: number) => (n / MB).toFixed(1)
+
+// downloadPercent is 0 to 100, or undefined while the size is not known.
+export function downloadPercent(p: UpdateProgress | undefined): number | undefined {
+  if (p?.step !== "download" || !p.total_bytes) return undefined
+  return Math.min(100, Math.floor(((p.done_bytes ?? 0) / p.total_bytes) * 100))
+}
+
+// downloadText is "2.4 of 9.2 MB · 41 KB/s".
+export function downloadText(p: UpdateProgress): string | undefined {
+  if (!p.done_bytes && !p.total_bytes) return undefined
+  const done = mb(p.done_bytes ?? 0)
+  const size = p.total_bytes ? `${done} of ${mb(p.total_bytes)} MB` : `${done} MB so far`
+  const rate = p.bytes_per_second
+  if (!rate) return size
+  return `${size} · ${rate >= MB ? `${mb(rate)} MB/s` : `${Math.max(1, Math.round(rate / 1024))} KB/s`}`
+}
+
+// secondsLeft is a guess from the speed of the last seconds.
+export function secondsLeft(p: UpdateProgress): number | undefined {
+  if (!p.total_bytes || !p.bytes_per_second) return undefined
+  return Math.ceil((p.total_bytes - (p.done_bytes ?? 0)) / p.bytes_per_second)
+}
+
+export function leftText(p: UpdateProgress): string | undefined {
+  const s = secondsLeft(p)
+  if (s === undefined) return undefined
+  return s < 60 ? "less than a minute left" : `about ${formatUptime(s + 59)} left`
+}
+
+// Connection is how the download goes: "stalled" when nothing has arrived
+// for 20 s, "slow" when more than 3 minutes are left.
+export type Connection = "ok" | "slow" | "stalled"
+
+export function connection(p: UpdateProgress | undefined): Connection {
+  if (p?.step !== "download") return "ok"
+  if ((p.idle_seconds ?? 0) >= 20) return "stalled"
+  return (secondsLeft(p) ?? 0) > 180 ? "slow" : "ok"
 }

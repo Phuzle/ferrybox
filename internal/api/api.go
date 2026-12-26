@@ -80,9 +80,35 @@ type Update struct {
 	RestartError string `json:"restart_error,omitempty"`
 	// Upgrading says an upgrade job runs (GET /v1/update has its log).
 	Upgrading bool `json:"upgrading,omitempty"`
+	// Progress is how far a running upgrade is.
+	Progress *UpdateProgress `json:"progress,omitempty"`
 }
 
-// UpdateJob is the running or last upgrade: brew update, then brew upgrade.
+// The steps of an upgrade, in order.
+const (
+	UpdateStepFormula  = "formula"  // reading the tap's newest formula
+	UpdateStepDownload = "download" // brew downloads the release
+	UpdateStepInstall  = "install"  // brew puts it in place
+)
+
+// UpdateProgress is how far a running upgrade is.
+type UpdateProgress struct {
+	Step string `json:"step"`
+	// Since is when the step began.
+	Since time.Time `json:"since"`
+	// Done and Total are the download's bytes, and Rate its bytes a second
+	// over the last seconds; 0 when they are not known.
+	Done  int64 `json:"done_bytes"`
+	Total int64 `json:"total_bytes,omitempty"`
+	Rate  int64 `json:"bytes_per_second,omitempty"`
+	// IdleSeconds is how long the download has brought nothing.
+	IdleSeconds int64 `json:"idle_seconds,omitempty"`
+	// Cancellable: stopping now leaves everything as it was.
+	Cancellable bool `json:"cancellable,omitempty"`
+}
+
+// UpdateJob is the running or last upgrade: the tap's newest formula, then
+// brew upgrade.
 type UpdateJob struct {
 	Running bool       `json:"running"`
 	Started time.Time  `json:"started"`
@@ -90,6 +116,8 @@ type UpdateJob struct {
 	// Log is what brew printed (its last 64 KiB).
 	Log   string `json:"log"`
 	Error string `json:"error,omitempty"`
+	// Cancelled: the user stopped it before anything was installed.
+	Cancelled bool `json:"cancelled,omitempty"`
 	// Installed is the version brew put on disk, when it changed.
 	Installed string `json:"installed,omitempty"`
 }

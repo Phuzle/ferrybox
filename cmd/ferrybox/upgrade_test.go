@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -73,6 +74,9 @@ func TestUpgradeThroughDaemon(t *testing.T) {
 		Checker:  &selfupdate.Checker{URL: srv.URL},
 		FindBrew: func(string) string { return "/fake/brew" },
 		RunBrew: func(_ context.Context, name string, args, env []string, out io.Writer) error {
+			if strings.HasPrefix(args[0], "--") {
+				return errors.New("no such folder")
+			}
 			ran = append(ran, strings.Join(args, " "))
 			io.WriteString(out, "==> "+args[0]+" done\n")
 			if args[0] == "upgrade" {
@@ -105,7 +109,7 @@ func TestUpgradeThroughDaemon(t *testing.T) {
 	if code != exitOK {
 		t.Fatalf("code %d, stdout %q, stderr %q", code, out, errOut)
 	}
-	for _, want := range []string{"brew update --quiet", "brew upgrade phuzle/tap/ferrybox", "Saved tunnels", "Keychain",
+	for _, want := range []string{"pull --ff-only", "brew upgrade phuzle/tap/ferrybox", "Saved tunnels", "Keychain",
 		"$ brew upgrade phuzle/tap/ferrybox", "==> upgrade done", "Installed 1.1.0"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("stdout missing %q:\n%s", want, out)

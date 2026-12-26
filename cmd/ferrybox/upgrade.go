@@ -30,10 +30,11 @@ func runUpgrade(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("upgrade", stderr)
 	yes := fs.Bool("y", false, "upgrade without asking")
 	check := fs.Bool("check", false, "only check for a newer release and print it")
+	stop := fs.Bool("cancel", false, "stop the upgrade that is running, as long as nothing is installed yet")
 	wsFlag := fs.String("workspace", "", "workspace folder (default $"+daemon.WorkspaceEnv+", else "+daemon.DefaultWorkspace+")")
 	fs.Usage = func() {
 		fmt.Fprintf(stderr, "Usage of %s upgrade:\n\n", prog)
-		fmt.Fprintf(stderr, "Checks for a newer ferrybox and, for a Homebrew install, runs brew update and brew upgrade\n")
+		fmt.Fprintf(stderr, "Checks for a newer ferrybox and, for a Homebrew install, gets the newest formula and runs brew upgrade\n")
 		fmt.Fprintf(stderr, "through the daemon, which then restarts into the new version once nothing is busy.\n\n")
 		fs.PrintDefaults()
 	}
@@ -57,6 +58,13 @@ func runUpgrade(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx := context.Background()
 	c := api.NewSocketClient(ws.SocketPath())
+	if *stop {
+		if err := c.Do(ctx, http.MethodPost, "/v1/update/cancel", nil, nil); err != nil {
+			return fail(err)
+		}
+		fmt.Fprintln(stdout, "The upgrade is being stopped. Nothing was changed.")
+		return exitOK
+	}
 	var st api.Update
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	err = c.Do(cctx, http.MethodPost, "/v1/update/check", nil, &st)
@@ -76,7 +84,7 @@ func runUpgrade(args []string, stdout, stderr io.Writer) int {
 	}
 	switch {
 	case st.Upgrading:
-		fmt.Fprintln(stdout, "An upgrade is running already; follow it on the dashboard or with "+prog+" status.")
+		fmt.Fprintln(stdout, "An upgrade is running already; follow it on the dashboard or with "+prog+" status, or stop it with "+prog+" upgrade --cancel.")
 		return exitOK
 	case st.InstallMethod != "brew":
 		printManual(stdout, st.NotesURL)
@@ -105,6 +113,8 @@ func runUpgrade(args []string, stdout, stderr io.Writer) int {
 	}
 	u := res.Update
 	switch {
+	case res.Job != nil && res.Job.Cancelled:
+		fmt.Fprintln(stdout, "The upgrade was stopped. Nothing was changed.")
 	case u.AvailableVersion == "":
 		fmt.Fprintln(stdout, "Homebrew has no newer ferrybox yet (the tap can lag the release by a few minutes); nothing changed.")
 	case u.PendingRestart && len(u.BlockedBy) > 0:
@@ -138,7 +148,7 @@ func printManual(w io.Writer, notes string) {
 func printPlan(w io.Writer, autoRestart bool, blockedBy []string) {
 	fmt.Fprintln(w, "This runs:")
 	for _, s := range selfupdate.BrewSteps() {
-		fmt.Fprintf(w, "  brew %s\n", strings.Join(s, " "))
+		fmt.Fprintf(w, "  %s\n", s)
 	}
 	switch {
 	case !autoRestart:
@@ -152,9 +162,12 @@ func printPlan(w io.Writer, autoRestart bool, blockedBy []string) {
 	fmt.Fprintln(w, "macOS may ask again to allow ferrybox's Keychain items (release builds are signed ad hoc): choose Always Allow.")
 }
 
-// followUpgrade prints the job's output as it comes until the job ends.
+// followUpgrade prints the job's output as it comes until the job ends. In
+// a terminal the last line shows how far it is.
 func followUpgrade(ctx context.Context, c *api.Client, w io.Writer) (api.UpdateResponse, error) {
 	printed := 0
+	live := stdoutIsTTY(w)
+	const clear = "\r\x1b[K"
 	for {
 		var res api.UpdateResponse
 		if err := c.Get(ctx, "/v1/update", &res); err != nil {
@@ -164,9 +177,18 @@ func followUpgrade(ctx context.Context, c *api.Client, w io.Writer) (api.UpdateR
 			if len(j.Log) < printed {
 				printed = 0 // the kept tail moved on
 			}
+			if live && len(j.Log) > printed {
+				io.WriteString(w, clear)
+			}
 			io.WriteString(w, j.Log[printed:])
 			printed = len(j.Log)
+			if p := res.Update.Progress; live && p != nil && j.Running && (printed == 0 || strings.HasSuffix(j.Log, "\n")) {
+				io.WriteString(w, clear+"  "+selfupdate.ProgressText(*p))
+			}
 			if !j.Running {
+				if live {
+					io.WriteString(w, clear)
+				}
 				return res, nil
 			}
 		}
@@ -211,7 +233,7 @@ func upgradeWithoutDaemon(ctx context.Context, check, yes bool, stdout, stderr i
 	}
 	fmt.Fprintln(stdout, "This runs:")
 	for _, s := range selfupdate.BrewSteps() {
-		fmt.Fprintf(stdout, "  brew %s\n", strings.Join(s, " "))
+		fmt.Fprintf(stdout, "  %s\n", s)
 	}
 	if !yes && !confirm(stderr, "Upgrade now?") {
 		fmt.Fprintln(stdout, "Nothing was changed.")

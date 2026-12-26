@@ -66,7 +66,7 @@ With Homebrew, `brew upgrade ferrybox` is enough. ferrybox sees the new version 
 
 You can also upgrade from ferrybox:
 
-- In the dashboard: [Settings, Updates](dashboard:/settings/updates), then **Upgrade…**. ferrybox looks for a new version every 6 hours, and the header shows **Upgrade available**.
+- In the dashboard: [Settings, Updates](dashboard:/settings/updates), then **Upgrade…**. ferrybox looks for a new version every 6 hours, and the header shows **Upgrade available**. The dialog shows how far the download is, and **Cancel** stops it until Homebrew installs.
 - In a terminal: `ferrybox upgrade`. With `ferrybox upgrade -check` it only looks.
 
 A downloaded program does not upgrade itself. Replace the file, then run `ferrybox setup`.

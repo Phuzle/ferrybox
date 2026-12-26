@@ -43,6 +43,9 @@ func TestUpdaterActivity(t *testing.T) {
 		u.Busy = []Busy{busy}
 		u.FindBrew = func(string) string { return "/fake/brew" }
 		u.RunBrew = func(_ context.Context, _ string, args, _ []string, out io.Writer) error {
+			if strings.HasPrefix(args[0], "--") {
+				return errors.New("no such folder")
+			}
 			io.WriteString(out, "==> "+args[0]+"\n")
 			if args[0] == "upgrade" {
 				<-release
@@ -60,7 +63,7 @@ func TestUpdaterActivity(t *testing.T) {
 	}
 	waitFor(t, func() bool {
 		items := r.u.Activity()
-		return len(items) == 1 && items[0].State == activity.Running && items[0].Detail == "==> upgrade"
+		return len(items) == 1 && items[0].State == activity.Running && items[0].Detail == "Downloading"
 	})
 	close(release)
 	waitFor(t, func() bool {

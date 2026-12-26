@@ -133,36 +133,56 @@ type State = Fixture & {
   movedKeys: Set<string>
 }
 
-const brewLines = [
-  "$ brew update --quiet\n",
-  "Updated 1 tap (phuzle/tap).\n",
-  "$ brew upgrade phuzle/tap/ferrybox\n",
-  "==> Upgrading 1 outdated package:\nphuzle/tap/ferrybox 0.1.0 -> 0.2.0\n",
-  "==> Pouring ferrybox--0.2.0.arm64_sequoia.bottle.tar.gz\n",
-  "🍺  /opt/homebrew/Cellar/ferrybox/0.2.0: 9 files, 31.2MB\n",
-]
+// The download of the mock's upgrade, by scenario of MOCK_UPGRADE: it takes
+// about 12 s, or with "slow" goes at 9 KB/s, or with "stalled" stops halfway.
+const upgradeSize = 9_603_159
+const upgradeMode = Bun.env.MOCK_UPGRADE ?? ""
+let upgradeTimer: ReturnType<typeof setInterval> | undefined
 
-// startUpgrade runs the upgrade job: brew's lines appear one by one, then
-// the "daemon" waits for its restart and comes back as the new version.
+// startUpgrade runs the upgrade job step by step, then the "daemon" waits
+// for its restart and comes back as the new version.
 function startUpgrade(s: State) {
-  const job: UpdateJob = { running: true, log: "", started: iso(Date.now()) }
+  const job: UpdateJob = { running: true, log: "$ git -C /opt/homebrew/Library/Taps/phuzle/homebrew-tap pull --ff-only --quiet\n", started: iso(Date.now()) }
   s.updateJob = job
   const u = s.status.update!
   const latest = (u.latest ?? "0.2.0").replace(/^v/, "")
   u.upgrading = true
-  brewLines.forEach((line, i) =>
-    setTimeout(() => {
-      job.log += line
-      if (i < brewLines.length - 1) return
-      job.running = false
-      job.ended = iso(Date.now())
-      job.installed = latest
-      Object.assign(u, { upgrading: false, available: false, pending_restart: true, available_version: latest })
+  u.progress = { step: "formula", since: iso(Date.now()), cancellable: true }
+  let tick = 0
+  let moved = 0
+  upgradeTimer = setInterval(() => {
+    tick++
+    const p = u.progress!
+    if (p.step === "formula" && tick === 3) {
+      job.log += `$ brew upgrade phuzle/tap/ferrybox\n==> Fetching phuzle/tap/ferrybox\n`
+      u.progress = { step: "download", since: iso(Date.now()), cancellable: true, done_bytes: 0, total_bytes: upgradeSize, idle_seconds: 0 }
+      moved = tick
+    } else if (p.step === "download") {
+      const rate = upgradeMode === "slow" ? 9_000 : 800_000
+      const stop = upgradeMode === "stalled" && (p.done_bytes ?? 0) > upgradeSize * 0.25
+      if (!stop) moved = tick
+      Object.assign(p, { done_bytes: Math.min(upgradeSize, (p.done_bytes ?? 0) + (stop ? 0 : rate)), bytes_per_second: stop ? undefined : rate, idle_seconds: (tick - moved) * (upgradeMode === "stalled" ? 5 : 1) })
+      if (p.done_bytes === upgradeSize) {
+        job.log += `==> Upgrading 1 outdated package:\nphuzle/tap/ferrybox ${u.current} -> ${latest}\n`
+        u.progress = { step: "install", since: iso(Date.now()) }
+        tick = 1000
+      }
+    } else if (p.step === "install" && tick === 1003) {
+      clearInterval(upgradeTimer)
+      job.log += `🍺  /opt/homebrew/Cellar/ferrybox/${latest}: 9 files, 31.2MB\n`
+      Object.assign(job, { running: false, ended: iso(Date.now()), installed: latest })
+      Object.assign(u, { upgrading: false, progress: undefined, available: false, pending_restart: true, available_version: latest })
       setTimeout(() => {
         s.status = { ...s.status, version: latest, update: { ...u, current: latest, pending_restart: false, available_version: undefined } }
       }, 3000)
-    }, 700 * (i + 1))
-  )
+    }
+  }, 1000)
+}
+
+function cancelUpgrade(s: State) {
+  clearInterval(upgradeTimer)
+  Object.assign(s.updateJob!, { running: false, cancelled: true, ended: iso(Date.now()) })
+  Object.assign(s.status.update!, { upgrading: false, progress: undefined })
 }
 
 const states = new Map<string, State>()
@@ -1429,6 +1449,18 @@ const routes: Route[] = [
       if (u.install_method !== "brew") return fail(409, "this ferrybox was not installed with Homebrew, so it cannot upgrade itself")
       if (!u.available || !u.latest) return fail(409, "ferrybox is up to date")
       startUpgrade(c.s)
+      return json(202, { update: u, job: c.s.updateJob })
+    },
+  },
+  {
+    method: "POST",
+    pattern: "/v1/update/cancel",
+    handle: (c) => {
+      const u = c.s.status.update
+      if (!u) return notFound()
+      if (!c.s.updateJob?.running) return fail(409, "no upgrade is running")
+      if (!u.progress?.cancellable) return fail(409, "Homebrew is installing the new version already; it finishes in a moment")
+      cancelUpgrade(c.s)
       return json(202, { update: u, job: c.s.updateJob })
     },
   },
