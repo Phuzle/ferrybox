@@ -252,7 +252,7 @@ export function SettingsPage({ status, path, onLock }: { status: Query<Status>; 
   return (
     <>
       <PageHeader title="Settings" />
-      <NavTabs tabs={tabs} path={path} label="Settings" />
+      <NavTabs tabs={tabs} path={path} label="Settings" listed />
       {tab === "/settings/notifications" ? (
         <NotificationsCard />
       ) : tab === "/settings/updates" ? (

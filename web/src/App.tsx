@@ -18,7 +18,7 @@ import {
 import { toast } from "sonner"
 
 import { ActivityButton } from "@/components/activity"
-import { AppSidebar } from "@/components/app-sidebar"
+import { AppSidebar, AppSidebarProvider, AppSidebarTrigger } from "@/components/app-sidebar"
 import { CommandBox, useCommandShortcut } from "@/components/command-box"
 import { GuideButton, GuidePanel } from "@/components/guide-panel"
 import { CommandHint, InFlight } from "@/components/header-actions"
@@ -38,11 +38,8 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
-import { Separator } from "@/components/ui/separator"
 import {
   SidebarInset,
-  SidebarProvider,
-  SidebarTrigger,
   useSidebar,
 } from "@/components/ui/sidebar"
 import { Toaster } from "@/components/ui/sonner"
@@ -63,7 +60,7 @@ import { hostsKeys } from "@/lib/hosts"
 import type { Prompt } from "@/lib/keys-api"
 import { notificationPage } from "@/lib/links"
 import { appTitle, releaseNamespace } from "@/lib/namespace"
-import { navPath, pageTitle as titleFor, redirectFor, routeFor } from "@/lib/nav"
+import { pageTitle as titleFor, redirectFor, routeFor } from "@/lib/nav"
 import { needsFrom } from "@/lib/needs"
 import { NotificationsProvider, useNotifications } from "@/lib/notifications"
 import { queryCache } from "@/lib/query"
@@ -326,7 +323,7 @@ function Dashboard({
   if (commandHeld && commandOpen) setCommandOpen(false)
   useCommandShortcut(() => setCommandOpen((o) => !o && !commandHeld))
 
-  const badges: Record<string, React.ReactNode> = {}
+  const badges: Record<string, number> = {}
   if (needs.length > 0) badges["/"] = needs.length
   if (hosts.data) badges["/ssh/hosts"] = visible(hosts.data).length
 
@@ -338,7 +335,7 @@ function Dashboard({
   }, [pageTitle, title])
 
   return (
-    <SidebarProvider defaultOpen={sidebarOpenAtStart()}>
+    <AppSidebarProvider defaultOpen={sidebarOpenAtStart()}>
       <ShellCommandBox
         open={commandOpen}
         onOpenChange={setCommandOpen}
@@ -351,15 +348,13 @@ function Dashboard({
       <Shortcuts onSearch={() => setCommandOpen(!commandHeld)} />
       <UpgradeDialog open={upgradeOpen} onOpenChange={setUpgradeOpen} />
       <AppSidebar
-        current={navPath(route)}
         badges={badges}
         status={status}
         onSignOut={onSignOut}
       />
       <SidebarInset className="min-w-0">
         <header inert={covered === "all"} className="top-bar sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b bg-background/90 px-3 backdrop-blur-md lg:px-4">
-          <SidebarTrigger />
-          <Separator orientation="vertical" className="mr-2 data-vertical:h-4 data-vertical:self-center" />
+          <AppSidebarTrigger />
           <div className="min-w-0 flex-1">
             <Breadcrumbs crumbs={crumbs} />
           </div>
@@ -499,7 +494,7 @@ function Dashboard({
         <TerminalDock />
       </SidebarInset>
       <GuidePanel />
-    </SidebarProvider>
+    </AppSidebarProvider>
   )
 }
 

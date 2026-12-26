@@ -22,13 +22,14 @@ You stay signed in for 7 days after your last visit, and 30 days at most.
 | Part | Pages |
 | --- | --- |
 | Keys | [Keys](dashboard:/keys) |
-| SSH | [Hosts](dashboard:/ssh/hosts) |
-| Tunnels | [Tunnels](dashboard:/tunnels) |
-| Sync | [Apps](dashboard:/sync/apps), [Connections](dashboard:/sync/connections), [Runs](dashboard:/sync/runs), [Snapshots](dashboard:/sync/snapshots), [Tasks](dashboard:/sync/tasks), [Integrity](dashboard:/sync/integrity), [Test restores](dashboard:/sync/tests), [Storage](dashboard:/sync/storage) |
-| Docker | [Overview](dashboard:/docker/overview), [Containers](dashboard:/docker/containers), [Cleanup](dashboard:/docker/cleanup), [Colima](dashboard:/docker/colima) |
+| SSH | [Hosts](dashboard:/ssh/hosts), [Tunnels](dashboard:/tunnels), and your hosts by name |
+| Sync | [Apps](dashboard:/sync/apps), [Snapshots](dashboard:/sync/snapshots), [Connections](dashboard:/sync/connections), [Runs](dashboard:/sync/runs), [Tasks](dashboard:/sync/tasks), [Integrity](dashboard:/sync/integrity), [Test restores](dashboard:/sync/tests), [Storage](dashboard:/sync/storage) |
+| Docker | [Overview](dashboard:/docker/overview), [Containers](dashboard:/docker/containers), [Alerts](dashboard:/docker/alerts), [Rules](dashboard:/docker/rules), [Cleanup](dashboard:/docker/cleanup), [Colima](dashboard:/docker/colima) |
 | AWS | [SSO](dashboard:/aws/sso), [Sessions](dashboard:/aws/sessions), [Databases](dashboard:/aws/databases), [Clusters](dashboard:/aws/clusters) |
 
-Click a part's name to put its pages away, and again to bring them back. The page you are on stays in view, and this browser remembers which parts are closed.
+Each part is an icon at the left edge, with Home above them, and [Timeline](dashboard:/timeline) and [Settings](dashboard:/settings) below. Point at an icon to see its name. A part with more than one page lists them in a panel beside the icons, and its icon takes you back to the page you were on last.
+
+Click the icon of the part you are in to close the panel, and again to open it. While it is closed, pointing at an icon shows the pages of that part. On a phone the button at the top left opens the parts, and a tap on one shows its pages.
 
 What the words of Sync mean is in [Sync](sync/overview.md#words).
 
