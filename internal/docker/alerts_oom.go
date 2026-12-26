@@ -144,6 +144,9 @@ func (x *Alerts) suspect(d death) bool {
 func (x *Alerts) kernelWait(now time.Time) time.Duration {
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	if x.Engine.server != nil {
+		return oomGather // nothing is read
+	}
 	return max(oomGather, oomReadEvery-now.Sub(x.oom.readAt))
 }
 

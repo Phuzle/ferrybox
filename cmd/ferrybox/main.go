@@ -189,6 +189,7 @@ var flagSetHook func(*flag.FlagSet)
 func newFlagSet(name string, stderr io.Writer) *flag.FlagSet {
 	fs := flag.NewFlagSet(prog+" "+name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	dockerOnFlag(fs, name)
 	if flagSetHook != nil {
 		flagSetHook(fs)
 	}

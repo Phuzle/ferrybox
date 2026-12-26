@@ -121,6 +121,7 @@ var compSubs = map[string][]command{
 	"sync tests":       syncTestsCommands,
 	"docker alerts":    dockerAlertCommands,
 	"docker cleanup":   dockerCleanupCommands,
+	"docker servers":   dockerServersCommands,
 	"aws db": {
 		{"ls", "list a profile's RDS and Aurora databases", nil},
 		{"tunnels", "list a database's tunnels", nil},
@@ -201,6 +202,9 @@ var compArgs = map[string][]string{
 	"docker protect":    {"containers..."},
 	"docker unprotect":  {"containers..."},
 	"docker rules add":  {"=schedule,threshold,idle"},
+
+	"docker servers add":    {"hosts"},
+	"docker servers remove": {"servers"},
 
 	"sync tests schedule": {"tenants", "=off,each,week,month"},
 }
@@ -319,6 +323,8 @@ func commandFlags(key string) []compFlag {
 			switch {
 			case compFlagPaths[key+" -"+f.Name] != "":
 				cf.kind = compFlagPaths[key+" -"+f.Name]
+			case f.Name == "on" && strings.HasPrefix(key+" ", "docker ") && key != "docker alerts settings":
+				cf.kind = "servers"
 			case compFlagKinds[f.Name] != "":
 				cf.kind = compFlagKinds[f.Name]
 			case valueName == "dir":

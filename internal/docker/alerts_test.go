@@ -1,6 +1,7 @@
 package docker
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -40,6 +41,8 @@ type alertRig struct {
 	kernel  func() ([]byte, error) // its log
 	reads   int
 	h       http.Handler
+	server  *server       // nil: this computer's
+	every   time.Duration // between rounds, 0 is 10 seconds
 }
 
 func newAlertRig(t *testing.T) *alertRig {
@@ -73,6 +76,9 @@ func (g *alertRig) start() {
 	}}
 	s.init(newStore(g.db.DB, s.now), slog.New(slog.DiscardHandler))
 	s.place = place{lima: "/x/colima", provider: ProviderColima}
+	if s.server = g.server; g.server != nil {
+		s.place = place{provider: ProviderServer}
+	}
 	g.Alerts = &Alerts{Engine: s, Now: func() time.Time { return g.at }}
 	g.Notify = notify.PostFunc(func(_ context.Context, e notify.Event) error {
 		if g.fail != nil {
@@ -90,12 +96,12 @@ func (g *alertRig) start() {
 
 func (g *alertRig) turn(h Health) { g.health, g.since = h, g.at }
 
-// run lets time go by, with a round every 10 seconds.
+// run lets time go by, with a round every 10 seconds, or as g.every has it.
 func (g *alertRig) run(d time.Duration) {
 	g.t.Helper()
 	for end := g.at.Add(d); g.at.Before(end); {
-		g.at = g.at.Add(10 * time.Second)
-		st := Status{Health: g.health, Since: g.since, Provider: ProviderColima, Machine: g.machine, At: g.at}
+		g.at = g.at.Add(cmp.Or(g.every, 10*time.Second))
+		st := Status{Health: g.health, Since: g.since, Provider: g.Engine.place.provider, Machine: g.machine, At: g.at}
 		s := g.Engine
 		s.mu.Lock()
 		s.status = st

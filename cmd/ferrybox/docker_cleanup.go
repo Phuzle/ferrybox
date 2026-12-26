@@ -282,7 +282,7 @@ func askCleanup(ctx context.Context, ids []string) (docker.ConfirmCleanup, error
 	if err != nil {
 		return ask, err
 	}
-	err = api.NewSocketClient(sock).Do(ctx, http.MethodPost, cleanupPath, docker.CleanupRequest{IDs: ids}, nil)
+	err = api.NewSocketClient(sock).Do(ctx, http.MethodPost, dockerAt(cleanupPath), docker.CleanupRequest{IDs: ids}, nil)
 	var no *api.StatusError
 	if errors.As(err, &no) && no.Code == http.StatusConflict && json.Unmarshal(no.Body, &ask) == nil && ask.Confirm != "" {
 		return ask, nil
