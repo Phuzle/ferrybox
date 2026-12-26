@@ -1,5 +1,7 @@
-// The place switcher at the top of every Docker page: which Docker this is
-// about, how each of them is, and "Add a server".
+// The place switcher: which Docker the page is about, how each of them is, and
+// "Add a server". It goes by the address alone, so it works anywhere (a page's
+// header, a side panel) from 12rem on: in a narrow one it fills the width and
+// leaves out the counts.
 
 import * as React from "react"
 import { CheckIcon, ChevronsUpDownIcon, PlusIcon, SearchIcon } from "lucide-react"
@@ -8,54 +10,55 @@ import { Light } from "@/components/state"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { useListKeys } from "@/hooks/use-list-keys"
-import { switched } from "@/lib/docker-place"
-import { findPlaces, manyPlaces, placeLine, placeState, placeTitle, type PlaceInfo } from "@/lib/docker-places"
-import { Link, navigate, plainClick, setSearchParams } from "@/lib/router"
-import { usePlace } from "@/lib/use-place"
+import { isDockerPath, linkPlace, switched } from "@/lib/docker-place"
+import { addPath, findPlaces, manyPlaces, placeLine, placeState, placeTitle, type PlaceInfo } from "@/lib/docker-places"
+import { Link, navigate, plainClick, setSearchParams, usePath, useSearch } from "@/lib/router"
 import { usePlaces } from "@/lib/use-places"
 import { cn } from "@/lib/utils"
 
-// Another place mounts the page anew, this too: the focus goes on to the new
-// one.
+// Another place mounts the page anew, and this with it when it is in there: the
+// focus goes on to the new one.
 let picked = false
 
-export function PlaceSwitcher() {
+export function PlaceSwitcher({ className }: { className?: string }) {
   const trigger = React.useRef<HTMLButtonElement>(null)
+  const at = linkPlace(usePath(), useSearch())
   React.useEffect(() => {
     if (picked) trigger.current?.focus()
     picked = false
-  }, [])
-  const { at } = usePlace()
+  }, [at])
   const { places } = usePlaces()
   const [open, setOpen] = React.useState(false)
   const list = React.useRef<HTMLDivElement>(null)
-  if (!places) return at ? <div className="-mb-2 flex h-8 items-center font-medium wrap-anywhere">{at}</div> : null
+  if (!places) return at ? <div className={cn("flex h-9 items-center px-2.5 font-medium wrap-anywhere", className)}>{at}</div> : null
   const mine = places.find((p) => p.at === at)
   const name = mine ? placeTitle(mine) : at
   const line = mine && placeLine(mine)
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button ref={trigger} variant="ghost" className="-mb-3 -ml-2.5 max-w-full self-start px-2.5 has-[>svg]:px-2.5" aria-label={`Docker on ${name}${line ? `, ${line}` : ""}. Switch`}>
-          <Light tone={mine ? placeState(mine).tone : "idle"} />
-          <span className="truncate font-medium">{name}</span>
-          {line && <span className="truncate font-normal text-muted-foreground max-sm:hidden">{line}</span>}
-          <ChevronsUpDownIcon className="text-muted-foreground" />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent
-        align="start"
-        className="w-88 max-w-[calc(100vw-2rem)] p-0"
-        onOpenAutoFocus={(e) => {
-          e.preventDefault()
-          list.current?.querySelector<HTMLElement>("[data-focus]")?.focus()
-        }}
-      >
-        <div ref={list}>
-          <Places places={places} at={at} onDone={() => setOpen(false)} />
-        </div>
-      </PopoverContent>
-    </Popover>
+    <div className={cn("@container min-w-0", className)}>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <Button ref={trigger} variant="ghost" className="max-w-full px-2.5 has-[>svg]:px-2.5 @max-xs:w-full" aria-label={`Docker on ${name}${line ? `, ${line}` : ""}. Switch`}>
+            <Light tone={mine ? placeState(mine).tone : "idle"} />
+            <span className="truncate font-medium">{name}</span>
+            {line && <span className="truncate font-normal text-muted-foreground @max-md:hidden">{line}</span>}
+            <ChevronsUpDownIcon className="text-muted-foreground @max-xs:ml-auto" />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent
+          align="start"
+          className="w-88 max-w-[calc(100vw-2rem)] p-0"
+          onOpenAutoFocus={(e) => {
+            e.preventDefault()
+            list.current?.querySelector<HTMLElement>("[data-focus]")?.focus()
+          }}
+        >
+          <div ref={list}>
+            <Places places={places} at={at} onDone={() => setOpen(false)} />
+          </div>
+        </PopoverContent>
+      </Popover>
+    </div>
   )
 }
 
@@ -65,11 +68,15 @@ function Places({ places, at, onDone }: { places: PlaceInfo[]; at: string; onDon
   const [query, setQuery] = React.useState("")
   const search = places.length >= manyPlaces
   const shown = findPlaces(places, query)
-  const hrefOf = (to: string) => (to === at ? window.location.pathname + window.location.search : switched(window.location.pathname, window.location.search, to))
+  const path = usePath()
+  const params = useSearch()
+  const hrefOf = (to: string) => (to === at && isDockerPath(path) ? path + params : switched(path, params, to))
   const pick = (id: string) => {
     onDone()
-    if (id === add) setSearchParams({ new: "server", host: undefined, like: undefined })
-    else {
+    if (id === add) {
+      if (isDockerPath(path)) setSearchParams({ new: "server", host: undefined, like: undefined })
+      else navigate(addPath())
+    } else {
       picked = id !== `=${at}`
       navigate(hrefOf(id.slice(1)))
       window.scrollTo(0, 0)

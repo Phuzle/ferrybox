@@ -5,7 +5,7 @@ import { groupsOf, GB, imageParts, isFinished, isOff, killedOften, looksOf, MB, 
 import { alertKeys, alertPath, fixLink, kindsAt, withAlerts, withKills, type AlertList, type DockerAlert } from "../src/lib/docker-alerts"
 import { containerPath, dockerKeys, placeAt, type Container, type DockerHealth, type DockerStatus } from "../src/lib/docker-api"
 import { cleanupChanged, cleanupKeys } from "../src/lib/docker-cleanup"
-import { atPlace, dockerLink, lastPlace, linkPlace, onPlace, pageAt, placeIn, placeName, placeOf, rememberPlace, switched } from "../src/lib/docker-place"
+import { atPlace, dockerLink, hasPage, lastPlace, linkPlace, onPlace, pageAt, placeIn, placeName, placeOf, rememberPlace, switched } from "../src/lib/docker-place"
 import { addFailure, addPath, countText, findPlaces, hostsToAdd, placeCommands, placeLine, placesKey, placeState, sortPlaces, unknownPlace, type PlaceInfo } from "../src/lib/docker-places"
 import { ruleKeys, rulePath } from "../src/lib/docker-rules"
 import { thisComputer } from "../src/lib/platform"
@@ -50,6 +50,7 @@ describe("the place in an address", () => {
     expect(switched("/docker/containers/web", "?at=shop&tab=logs", "far")).toBe("/docker/containers?at=far")
     expect(switched("/docker/alerts/4", "?at=shop", "")).toBe("/docker/alerts")
     expect(switched("/docker/colima", "", "shop")).toBe("/docker/overview?at=shop")
+    expect(switched("/keys", "?state=x", "shop")).toBe("/docker/overview?at=shop")
     expect(switched("/docker/overview", "?new=server&host=x", "shop")).toBe("/docker/overview?at=shop")
   })
 
@@ -60,6 +61,7 @@ describe("the place in an address", () => {
     expect(dockerLink("/docker/rules", "shop")).toBe("/docker/rules?at=shop")
     expect(dockerLink("/docker/colima", "shop")).toBe("/docker/colima")
     expect(dockerLink("/ssh/hosts", "shop")).toBe("/ssh/hosts")
+    expect([hasPage("/docker/colima", ""), hasPage("/docker/colima", "shop"), hasPage("/docker/rules", "shop")]).toEqual([true, false, true])
   })
 
   test("the last place is remembered, and storage may be off", () => {

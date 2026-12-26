@@ -8,6 +8,7 @@ import { EmptyPage } from "@/components/learn"
 import { Failed, Nothing, PageHeader, Reading } from "@/components/page"
 import { Command } from "@/components/pull-bits"
 import { State } from "@/components/state"
+import { PlaceSwitcher } from "@/components/docker-place-switcher"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import type { HostsResponse } from "@/lib/api"
@@ -25,7 +26,6 @@ import { usePlaces } from "@/lib/use-places"
 import { useQuery } from "@/lib/use-query"
 import { cn } from "@/lib/utils"
 import { AddServer } from "@/pages/docker/add-server"
-import { PlaceSwitcher } from "@/pages/docker/place-switcher"
 
 export const quietLink = "rounded-xs text-foreground underline decoration-muted-foreground/40 underline-offset-4 outline-none hover:decoration-current focus-visible:ring-2 focus-visible:ring-ring"
 
@@ -178,7 +178,7 @@ function Unknown({ at }: { at: string }) {
 export function DockerPage({ v, header, what, children }: { v: Docker; header: React.ReactNode; what: string; children: React.ReactNode }) {
   return (
     <>
-      <PlaceSwitcher />
+      <PlaceSwitcher className="-mb-3 -ml-2.5" />
       {v.unknown ? <PageHeader title="Docker" /> : header}
       {v.unknown ? (
         <Unknown at={v.place} />

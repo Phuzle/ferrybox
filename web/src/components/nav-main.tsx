@@ -13,16 +13,15 @@ import {
 } from "@/components/ui/sidebar"
 import { homePage, sections, timelinePage, type Page } from "@/lib/nav"
 import { closedGroups, shownPages, toggleGroup } from "@/lib/nav-groups"
-import { atPlace, colimaPath, isDockerPath, linkPlace } from "@/lib/docker-place"
-import { Link, usePath, useSearch } from "@/lib/router"
+import { Link } from "@/lib/router"
 import { cn } from "@/lib/utils"
 
-function NavItem({ page, href = page.path, current, badge }: { href?: string; page: Page; current: string; badge?: React.ReactNode }) {
+function NavItem({ page, current, badge }: { page: Page; current: string; badge?: React.ReactNode }) {
   const Icon = page.icon
   return (
     <SidebarMenuItem>
       <SidebarMenuButton asChild isActive={current === page.path} tooltip={page.title}>
-        <Link href={href}>
+        <Link href={page.path}>
           <Icon />
           <span>{page.title}</span>
         </Link>
@@ -37,10 +36,6 @@ export function NavMain({ current, badges }: { current: string; badges: Record<s
   const { state, isMobile } = useSidebar()
   // As a rail of icons there are no labels to open a group with: all show.
   const rail = state === "collapsed" && !isMobile
-  // Docker's pages are of the place one looks at, or looked at last. Colima is
-  // only on this computer.
-  const place = linkPlace(usePath(), useSearch())
-  const hrefOf = (p: Page) => (isDockerPath(p.path) ? atPlace(place, p.path) : undefined)
   const [closed, setClosed] = React.useState(() => closedGroups())
   return (
     <>
@@ -69,8 +64,8 @@ export function NavMain({ current, badges }: { current: string; badges: Record<s
             </SidebarGroupLabel>
             <SidebarGroupContent id={list}>
               <SidebarMenu>
-                {pages.filter((p) => !place || p.path !== colimaPath).map((page) => (
-                  <NavItem key={page.path} page={page} href={hrefOf(page)} current={current} badge={badges[page.path]} />
+                {pages.map((page) => (
+                  <NavItem key={page.path} page={page} current={current} badge={badges[page.path]} />
                 ))}
               </SidebarMenu>
             </SidebarGroupContent>

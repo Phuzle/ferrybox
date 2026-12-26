@@ -73,6 +73,10 @@ export function dockerLink(href: string, at: string = linkPlace(window.location.
   return isDockerPath(href) && href !== colimaPath ? atPlace(at, href) : href
 }
 
+// hasPage: is there such a page for this place? Colima's is only for this
+// computer.
+export const hasPage = (href: string, at: string) => !at || href !== colimaPath
+
 // switched is the page to show when one goes to another place: the same list,
 // with what still fits. A container or an alert is one place's own.
 export function switched(path: string, search: string, to: string): string {
