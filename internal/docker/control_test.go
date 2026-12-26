@@ -84,7 +84,7 @@ func dockerNo(w http.ResponseWriter, code int, text string) {
 func (f *ctlFakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	path, ok := strings.CutPrefix(r.URL.Path, apiVersion)
-	if !ok {
+	if !ok && path != "/_ping" {
 		f.t.Errorf("path %s", r.URL.Path)
 	}
 	key := r.Method + " " + path

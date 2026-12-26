@@ -112,20 +112,11 @@ func (x *Compose) Start(ctx context.Context, _ daemon.Host) (func(context.Contex
 }
 
 // where is this Docker's computer in words.
-func (x *Compose) where() string {
-	if x.Server != "" {
-		return x.Server
-	}
-	return "this computer"
-}
+func (x *Compose) where() string { return here(x.Server) }
 
 // root has a folder for each project.
 func (x *Compose) root() string {
-	id := x.ID
-	if id == "" {
-		id = "local"
-	}
-	return filepath.Join(x.Control.ws.Dir, "docker", "compose", id)
+	return composeFolder(x.Control.ws.Dir, x.ID)
 }
 
 func (x *Compose) home(project string) string { return filepath.Join(x.root(), project) }
@@ -167,7 +158,11 @@ type composeSaved struct {
 }
 
 func errNoProject(name string) *ctlError {
-	return ctlRefuse(http.StatusNotFound, "not_found", "ferrybox has no compose file of a project %s.", name)
+	return ctlRefuse(http.StatusNotFound, "not_found", "No project %s was started from here, so ferrybox has no compose file of it, and changes nothing of it.", name)
+}
+
+func errElsewhere(name, from string) *ctlError {
+	return ctlRefuse(http.StatusConflict, "name_taken", "The containers of %s were made elsewhere%s. ferrybox shows such a project, and does not change it.", name, from)
 }
 
 func (x *Compose) notes(name string) (composeNotes, error) {
@@ -238,7 +233,8 @@ type ComposeList struct {
 type ComposeProjectShort struct {
 	Name string `json:"name"`
 	composeNotes
-	// Containers is how many it has now; -1 while Docker does not answer.
+	// Containers is how many it has now; -1 while Docker does not answer. Is
+	// it in Others too, then they are not from here, and it has none.
 	Containers int `json:"containers"`
 }
 
@@ -273,12 +269,16 @@ func (x *Compose) list(ctx context.Context) ComposeList {
 		}
 		p := ComposeProjectShort{Name: e.Name(), composeNotes: n, Containers: -1}
 		if known {
-			p.Containers = len(see.of(p.Name))
+			if p.Containers = len(see.of(p.Name)); p.Containers > 0 {
+				if _, other := x.foreign(see, p.Name); other {
+					p.Containers = 0
+				}
+			}
 		}
 		out.Projects = append(out.Projects, p)
 	}
 	for _, name := range see.projectNames() {
-		if _, other := see.elsewhere(name, x.home(name)); !other {
+		if _, other := x.foreign(see, name); !other {
 			continue
 		}
 		o := ComposeOther{Name: name, Files: []string{}}
@@ -387,22 +387,6 @@ func (s composeSeen) projectNames() []string {
 	}
 	slices.Sort(out)
 	return out
-}
-
-// elsewhere says whether a project has containers that were not made from the
-// folder home, and where from.
-func (s composeSeen) elsewhere(project, home string) (from string, other bool) {
-	for _, b := range s.of(project) {
-		dir := b.Labels[labelFolder]
-		if dir != "" && samePath(realPath(dir), realPath(home)) {
-			continue
-		}
-		if dir != "" {
-			from = ", in " + dir
-		}
-		return from, true
-	}
-	return "", false
 }
 
 // sees asks Docker what is there.

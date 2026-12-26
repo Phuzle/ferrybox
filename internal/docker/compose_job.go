@@ -32,7 +32,7 @@ const (
 	ComposeRemove = "remove"
 )
 
-// States of a ComposeJob; the last five are the end.
+// States of a ComposeJob; the last six are the end.
 const (
 	ComposePulling   = "pulling"
 	ComposeStarting  = "starting"
@@ -43,6 +43,9 @@ const (
 	ComposeFailed    = "failed"
 	ComposeCancelled = "cancelled"
 	ComposeRemoved   = "removed"
+	// ComposeUnknown: Docker stopped answering in the middle of it, and nobody
+	// knows how far it came. It is never told as done.
+	ComposeUnknown = "unknown"
 )
 
 // States of a service in a job.
@@ -53,6 +56,7 @@ const (
 	SvcRunning  = "running"
 	SvcDone     = "done" // it ran and ended with 0
 	SvcFailed   = "failed"
+	SvcUnknown  = "unknown" // Docker stopped answering
 )
 
 const composeKept = 20 // jobs that ended
@@ -84,6 +88,8 @@ type ComposeJob struct {
 	Error string   `json:"error,omitempty"`
 	Code  string   `json:"code,omitempty"`
 	Notes []string `json:"notes"`
+	// Waits says that nothing is heard of Docker now, while that is so.
+	Waits string `json:"waits,omitempty"`
 }
 
 // ComposeImage is an image on its way.
@@ -121,6 +127,10 @@ type composeJob struct {
 	cancel    context.CancelFunc
 	cancelled bool
 	layers    map[string]map[string]*ComposeImage // by image and layer
+	// secret and every hide values (composeCheck.hiding), and quiet is Error
+	// without any, for the log and the activity.
+	secret, every func(string) string
+	quiet         string
 }
 
 func (j *composeJob) view() ComposeJob {
@@ -148,6 +158,9 @@ func (x *Compose) set(j *composeJob, change func(*ComposeJob)) {
 func (x *Compose) begin(j *composeJob, do func(ctx context.Context)) (ComposeJob, error) {
 	id := make([]byte, 8)
 	rand.Read(id)
+	if j.secret == nil {
+		j.secret, j.every = hider(nil), hider(nil)
+	}
 	j.ID, j.Started, j.Notes = hex.EncodeToString(id), x.Control.Now().UTC(), []string{}
 	if j.Images == nil {
 		j.Images = []ComposeImage{}
@@ -270,6 +283,7 @@ func (k *composeCheck) whyNot() error {
 
 func (x *Compose) start(kind string, k *composeCheck, by string) (ComposeJob, error) {
 	j := &composeJob{by: by, layers: map[string]map[string]*ComposeImage{}}
+	j.secret, j.every = k.hiding()
 	j.Kind, j.Project, j.State, j.Cancellable = kind, k.plan.Name, ComposeStarting, true
 	pull := kind == ComposeUpdate
 	for _, s := range k.plan.Services {
@@ -301,8 +315,16 @@ func (x *Compose) start(kind string, k *composeCheck, by string) (ComposeJob, er
 func (x *Compose) apply(ctx context.Context, j *composeJob, k *composeCheck, pull bool) {
 	base := context.WithoutCancel(ctx)
 	name := k.plan.Name
-	before, err := x.snapshot(base, k.cl, name)
-	if err != nil {
+	// Before anything is changed: what is there, and whether it is ours.
+	var before composeBefore
+	first := func() error {
+		err := x.surely(j, k.cl, func() (err error) { before, err = x.snapshot(base, k.cl, name); return err })
+		if err == nil {
+			err = x.ours(name, before)
+		}
+		return err
+	}
+	if err := first(); err != nil {
 		x.finish(j, ComposeFailed, err)
 		return
 	}
@@ -318,6 +340,10 @@ func (x *Compose) apply(ctx context.Context, j *composeJob, k *composeCheck, pul
 			default:
 				x.finish(j, ComposeFailed, err)
 			}
+			return
+		}
+		if err := first(); err != nil { // that took a while
+			x.finish(j, ComposeFailed, err)
 			return
 		}
 	}
@@ -360,25 +386,35 @@ func (x *Compose) apply(ctx context.Context, j *composeJob, k *composeCheck, pul
 	x.set(j, func(j *ComposeJob) { j.Cancellable = false })
 	x.Control.Engine.Refresh()
 	cancelled := x.wasCancelled(j)
+	var blind error // nobody said how it does
 	if err == nil && !cancelled {
 		x.dropOff(base, j, k)
 		x.set(j, func(j *ComposeJob) { j.State = ComposeWatching })
-		x.settle(base, j, k)
+		blind = x.settle(base, j, k)
 	} else {
-		x.look(base, j, k)
+		blind = x.surely(j, k.cl, func() error { return x.look(base, j, k) })
 	}
-	after, seen := x.snapshot(base, k.cl, name)
-	if seen == nil {
-		made := after.minus(before)
-		x.set(j, func(j *ComposeJob) { j.Made = made })
-		if fresh && err != nil && len(after.boxes) == 0 && len(made.Volumes)+len(made.Networks) == 0 {
-			os.RemoveAll(x.home(name)) // nothing was made: nothing is left
-		}
-		if k.req.Edit && err == nil && !cancelled {
-			x.tellNew(j, before, after)
-		}
+	var after composeBefore
+	if blind == nil {
+		blind = x.surely(j, k.cl, func() (err error) { after, err = x.snapshot(base, k.cl, name); return err })
 	}
-	if j.Kind == ComposeUp && seen == nil && len(after.boxes) == 0 && err != nil && !cancelled {
+	if blind != nil {
+		what := "in the middle of this, so ferrybox does not know how far it came. Look at " + name + " when it answers again."
+		if err == nil && !cancelled {
+			what = "right after " + name + " was started, so ferrybox does not know whether it works. Look at it when it answers again."
+		}
+		x.unknown(j, blind, what)
+		return
+	}
+	made := after.minus(before)
+	x.set(j, func(j *ComposeJob) { j.Made = made })
+	if fresh && err != nil && len(after.boxes) == 0 && len(made.Volumes)+len(made.Networks) == 0 {
+		os.RemoveAll(x.home(name)) // nothing was made: nothing is left
+	}
+	if k.req.Edit && err == nil && !cancelled {
+		x.tellNew(j, before, after)
+	}
+	if j.Kind == ComposeUp && len(after.boxes) == 0 && err != nil && !cancelled {
 		x.finish(j, ComposeFailed, x.explainUp(err))
 		return
 	}
@@ -434,12 +470,15 @@ func (x *Compose) explainUp(err error) error {
 		return err
 	}
 	said := strings.TrimPrefix(no.said, "Error response from daemon: ")
+	if low := strings.ToLower(said); strings.Contains(low, "connect to the docker daemon") || strings.Contains(low, "connect to the docker api") || strings.Contains(low, "error during connect") {
+		return ctlRefuse(http.StatusServiceUnavailable, "unavailable", "%s.", x.gone(nil))
+	}
 	better := x.Control.explainRun(&APIError{Message: said}, &runPlan{})
 	var mine *ctlError
 	if errors.As(better, &mine) {
 		return mine
 	}
-	return ctlRefuse(http.StatusBadGateway, "docker", "docker compose says: %s", x.Control.words(said))
+	return composeSaid{ctlRefuse(http.StatusBadGateway, "docker", "docker compose says: %s", said)}
 }
 
 // composeBefore is what a project has in Docker at one time.
@@ -642,7 +681,7 @@ func (x *Compose) pull(ctx context.Context, j *composeJob, k *composeCheck, run 
 		}
 		return nil
 	}
-	why := x.Control.explainPull(&APIError{Status: http.StatusInternalServerError, Message: bad[0].Error}, bad[0].Image)
+	why := x.said(x.Control.explainPull(&APIError{Status: http.StatusInternalServerError, Message: bad[0].Error}, bad[0].Image))
 	if !update || len(bad) == all {
 		return why
 	}
@@ -652,7 +691,7 @@ func (x *Compose) pull(ctx context.Context, j *composeJob, k *composeCheck, run 
 			return err
 		}
 		if !here {
-			return x.Control.explainPull(&APIError{Status: http.StatusInternalServerError, Message: b.Error}, b.Image)
+			return x.said(x.Control.explainPull(&APIError{Status: http.StatusInternalServerError, Message: b.Error}, b.Image))
 		}
 		x.note(j, b.Image+" could not be downloaded, so the one that is here stays.")
 	}
@@ -681,7 +720,7 @@ func (x *Compose) heardPull(j *composeJob, e composeEvent, ofService map[string]
 	if e.Parent == "" {
 		switch {
 		case e.Status == "Error":
-			one.State, one.Error = SvcFailed, x.Control.words(e.Details)
+			one.State, one.Error = SvcFailed, x.Control.words(j.secret(e.Details))
 		case e.Status == "Done":
 			one.State, one.Done, one.LayersDone = SvcDone, one.Total, one.Layers
 		case e.Status == "Working":
@@ -723,9 +762,14 @@ func (x *Compose) whileWatching(ctx context.Context, j *composeJob, k *composeCh
 	for {
 		select {
 		case err := <-done:
+			x.waits(j, nil)
 			return err
 		case <-tick.C:
-			_, _ = x.states(ctx, j, k)
+			_, err := x.states(ctx, j, k)
+			if err != nil && !lost(err) {
+				err = nil
+			}
+			x.waits(j, err)
 		}
 	}
 }
@@ -793,14 +837,13 @@ func (b composeBox) does() (state string, exit *int) {
 }
 
 // settle waits until each service runs, is healthy where it can say so, or
-// has ended.
-func (x *Compose) settle(ctx context.Context, j *composeJob, k *composeCheck) {
+// has ended. An error is that this is not known.
+func (x *Compose) settle(ctx context.Context, j *composeJob, k *composeCheck) error {
 	began := time.Now()
 	for {
-		boxes, err := x.states(ctx, j, k)
-		if err != nil {
-			x.note(j, "It was started, but Docker does not say how it does: "+x.Control.explain(err).Refusal.Error)
-			return
+		var boxes []composeBox
+		if err := x.surely(j, k.cl, func() (err error) { boxes, err = x.states(ctx, j, k); return err }); err != nil {
+			return err
 		}
 		waits := slices.ContainsFunc(boxes, func(b composeBox) bool { s, _ := b.does(); return s == SvcChecking })
 		long := time.Since(began)
@@ -808,8 +851,7 @@ func (x *Compose) settle(ctx context.Context, j *composeJob, k *composeCheck) {
 			if waits {
 				x.note(j, "Some of it still starts: its health checks have not said yes so far.")
 			}
-			x.look(ctx, j, k)
-			return
+			return x.surely(j, k.cl, func() error { return x.look(ctx, j, k) })
 		}
 		select {
 		case <-time.After(composeStep):
@@ -820,10 +862,10 @@ func (x *Compose) settle(ctx context.Context, j *composeJob, k *composeCheck) {
 
 // look reads the states once more, and says of each service that does not
 // work why, with the end of its log.
-func (x *Compose) look(ctx context.Context, j *composeJob, k *composeCheck) {
+func (x *Compose) look(ctx context.Context, j *composeJob, k *composeCheck) error {
 	boxes, err := x.states(ctx, j, k)
 	if err != nil {
-		return
+		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*askFor)
 	defer cancel()
@@ -840,7 +882,9 @@ func (x *Compose) look(ctx context.Context, j *composeJob, k *composeCheck) {
 				ExitCode  int
 			}
 		}
-		if err := k.cl.Get(ctx, "/containers/"+b.ID+"/json", nil, &more); err != nil {
+		if err := k.cl.Get(ctx, "/containers/"+b.ID+"/json", nil, &more); lost(err) {
+			return err
+		} else if err != nil {
 			continue
 		}
 		why := ""
@@ -867,6 +911,9 @@ func (x *Compose) look(ctx context.Context, j *composeJob, k *composeCheck) {
 		if box, err := ctlInspect(ctx, k.cl, b.ID); err == nil {
 			if logs, err := x.Control.lastLines(ctx, k.cl, box, logsQuery{tail: runLogLines}); err == nil {
 				log = logs.Lines
+				for i := range log {
+					log[i].Text = j.secret(log[i].Text)
+				}
 			}
 		}
 		x.set(j, func(j *ComposeJob) {
@@ -899,6 +946,7 @@ func (x *Compose) look(ctx context.Context, j *composeJob, k *composeCheck) {
 			}
 		}
 	})
+	return nil
 }
 
 func (k *composeCheck) needsOf(service string) []string {
@@ -915,6 +963,9 @@ func (k *composeCheck) needsOf(service string) []string {
 func (x *Compose) dropOff(ctx context.Context, j *composeJob, k *composeCheck) {
 	now, err := x.snapshot(ctx, k.cl, k.plan.Name)
 	if err != nil {
+		return
+	}
+	if x.ours(k.plan.Name, now) != nil {
 		return
 	}
 	off := slices.DeleteFunc(now.boxes, func(b composeBox) bool { return k.on[b.service()] != nil || k.all[b.service()] == nil })
@@ -1026,7 +1077,7 @@ func (x *Compose) remove(ctx context.Context, name string, volumes []string, tok
 	if err != nil {
 		return nil, none, err
 	}
-	if _, other := (composeSeen{boxes: now.boxes}).elsewhere(name, x.home(name)); other {
+	if x.ours(name, now) != nil {
 		now = composeBefore{} // somebody else's project of that name
 	}
 	ask := &ConfirmComposeRemove{Code: "confirm_needed", Project: name, Containers: []string{}, Networks: orEmpty(now.networks), Volumes: []ComposeRemoveVolume{}}
@@ -1059,7 +1110,12 @@ func (x *Compose) remove(ctx context.Context, name string, volumes []string, tok
 	j.Kind, j.Project, j.State = ComposeRemove, name, ComposeRemoving
 	job, err := x.begin(j, func(ctx context.Context) {
 		base := context.WithoutCancel(ctx)
-		if err := x.takeAway(base, cl, name, now, volumes); err != nil {
+		err := x.surely(j, cl, func() error { return x.takeAway(base, cl, name, now, volumes) })
+		switch {
+		case lost(err):
+			x.unknown(j, err, "in the middle of this, so ferrybox does not know what of "+name+" is gone. Remove it once more when it answers again.")
+			return
+		case err != nil:
 			x.finish(j, ComposeFailed, err)
 			return
 		}
@@ -1075,12 +1131,16 @@ func (x *Compose) takeAway(ctx context.Context, cl *Client, name string, now com
 	ctx, cancel := context.WithTimeout(ctx, 4*askFor)
 	defer cancel()
 	for _, n := range now.networks {
-		if err := cl.Do(ctx, http.MethodDelete, "/networks/"+url.PathEscape(n), nil, nil, nil); err != nil && !IsNotFound(err) {
+		if err := cl.Do(ctx, http.MethodDelete, "/networks/"+url.PathEscape(n), nil, nil, nil); lost(err) {
+			return err
+		} else if err != nil && !IsNotFound(err) {
 			return ctlRefuse(http.StatusConflict, "in_use", "The containers are gone, but the network %s is still in use: %s", n, x.Control.words(err.Error()))
 		}
 	}
 	for _, v := range volumes {
-		if err := cl.Do(ctx, http.MethodDelete, "/volumes/"+url.PathEscape(v), nil, nil, nil); err != nil && !IsNotFound(err) {
+		if err := cl.Do(ctx, http.MethodDelete, "/volumes/"+url.PathEscape(v), nil, nil, nil); lost(err) {
+			return err
+		} else if err != nil && !IsNotFound(err) {
 			return ctlRefuse(http.StatusConflict, "in_use", "The containers are gone, but the volume %s could not be removed: %s", v, x.Control.words(err.Error()))
 		}
 	}
@@ -1097,15 +1157,20 @@ func projectLink(name string) string { return "/docker/containers?project=" + ur
 func (x *Compose) finish(j *composeJob, state string, why error) {
 	now := x.Control.Now().UTC()
 	x.mu.Lock()
-	j.State, j.Ended, j.Cancellable = state, &now, false
+	j.State, j.Ended, j.Cancellable, j.Waits = state, &now, false, ""
 	if why != nil {
 		e := x.Control.explain(why)
-		j.Error, j.Code = e.Refusal.Error, e.Code
+		j.Error, j.Code, j.quiet = e.Refusal.Error, e.Code, e.Refusal.Error
+		if said := (composeSaid{}); errors.As(why, &said) {
+			j.Error, j.quiet = x.Control.words(j.secret(j.Error)), x.Control.words(j.every(j.Error))
+		}
 	}
+	quiet := j.quiet
 	v := j.view()
 	x.mu.Unlock()
 	x.Control.Engine.Refresh()
 
+	doing := map[string]string{ComposeUp: "starting", ComposeEdit: "changing", ComposeUpdate: "updating", ComposeStart: "starting", ComposeRemove: "removing"}[v.Kind]
 	did := map[string][3]string{ComposeUp: {"Started the project from a compose file", "Could not start the project from a compose file", "Cancelled starting the project"},
 		ComposeEdit: {"Changed the project's compose file", "Could not change the project", "Cancelled changing the project"}, ComposeUpdate: {"Updated the project", "Could not update the project", "Cancelled updating the project"},
 		ComposeStart: {"Started the project", "Could not start the project", "Cancelled starting the project"}, ComposeRemove: {"Removed the project", "Could not remove the project"}}[v.Kind]
@@ -1115,13 +1180,15 @@ func (x *Compose) finish(j *composeJob, state string, why error) {
 		e.Result, e.Text = history.Failed, did[1]
 	case ComposeTrouble:
 		e.Result, e.Text = history.Failed, did[0]+", and not all of it works,"
+	case ComposeUnknown:
+		e.Result, e.Text = history.Failed, "Docker stopped answering while "+doing+" the project"
 	case ComposeCancelled:
 		e.Result, e.Text = history.Info, did[2]
 	}
 	e.Text += " " + j.by
 	level, args := slog.LevelInfo, []any{"project", v.Project, "state", state}
-	if v.Error != "" {
-		level, args = slog.LevelWarn, append(args, "err", v.Error)
+	if quiet != "" {
+		level, args = slog.LevelWarn, append(args, "err", quiet)
 	}
 	x.Control.log.Log(context.Background(), level, "docker: compose "+v.Kind+" ended", args...)
 	if x.Control.History != nil {
@@ -1175,8 +1242,11 @@ func (x *Compose) Activity() []activity.Item {
 			if n := len(j.Made.Containers); n > 0 {
 				it.Detail = "What was made by then is still there"
 			}
-		case ComposeTrouble, ComposeFailed:
-			it.State, it.Detail = activity.Failed, j.Error
+		case ComposeTrouble, ComposeFailed, ComposeUnknown:
+			it.State, it.Detail = activity.Failed, j.quiet
+		}
+		if j.Waits != "" {
+			it.Detail = j.Waits
 		}
 		out = append(out, it)
 	}

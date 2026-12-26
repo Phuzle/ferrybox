@@ -29,10 +29,16 @@ type composeFake struct {
 	up   func(ctx context.Context) error
 	// have are the containers: service, state, status.
 	have [][3]string
+	// folder is where they are from; "": ferrybox's.
+	folder *string
+	gone   bool // Docker does not answer
+	env    string
 }
 
-func fakeCompose(t *testing.T) *composeFake {
-	g := newComposeRig(t, "")
+func fakeCompose(t *testing.T) *composeFake { return fakeComposeOn(t, "") }
+
+func fakeComposeOn(t *testing.T, server string) *composeFake {
+	g := newComposeRig(t, server)
 	f := &composeFake{g: g}
 	g.x.find = func(context.Context, string) (composeProgram, error) {
 		return composeProgram{path: os.Args[0], version: "5.0.0"}, nil
@@ -41,14 +47,29 @@ func fakeCompose(t *testing.T) *composeFake {
 	list := func(w http.ResponseWriter, _ *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		if f.gone {
+			panic(http.ErrAbortHandler)
+		}
 		out := []map[string]any{}
+		folder := g.x.home("shop")
+		if f.folder != nil {
+			folder = *f.folder
+		}
 		for i, h := range f.have {
 			out = append(out, map[string]any{"Id": strings.Repeat(fmt.Sprint(i+1), 64), "Names": []string{"/shop-" + h[0] + "-1"}, "State": h[1], "Status": h[2],
-				"Labels": map[string]string{labelProject: "shop", labelService: h[0], labelFolder: g.x.home("shop")}})
+				"Labels": map[string]string{labelProject: "shop", labelService: h[0], labelFolder: folder}})
 		}
 		json.NewEncoder(w).Encode(out)
 	}
 	g.docker.over["GET /containers/json"] = list
+	g.docker.over["GET /_ping"] = func(w http.ResponseWriter, _ *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.gone {
+			panic(http.ErrAbortHandler)
+		}
+		io.WriteString(w, "OK")
+	}
 	g.docker.over["GET /volumes"] = func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, `{"Volumes":null}`) }
 	g.docker.over["GET /networks"] = func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, `[]`) }
 	for i := range 2 {
@@ -67,7 +88,7 @@ func (f *composeFake) run(ctx context.Context, r composeRun) ([]byte, error) {
 	case strings.Contains(line, "--variables"):
 		return []byte("{}"), nil
 	case strings.Contains(line, "--environment"):
-		return []byte("PATH=/bin\n"), nil
+		return []byte("PATH=/bin\n" + f.env), nil
 	case strings.Contains(line, "--services"):
 		return []byte("web\njob\n"), nil
 	case strings.Contains(line, "config") && strings.Contains(line, "json"):
@@ -90,7 +111,7 @@ func (f *composeFake) set(have ...[3]string) {
 
 func (f *composeFake) begin() ComposeJob {
 	f.g.t.Helper()
-	q := ComposeRequest{File: "services: {}"}
+	q := ComposeRequest{File: "services: {}", Env: f.env}
 	p := f.g.check(f.g.page, q)
 	var j ComposeJob
 	f.g.ask(f.g.page, "POST", "/v1/docker/compose/up?confirm="+p.Confirm, jsonOf(q), 202, &j)

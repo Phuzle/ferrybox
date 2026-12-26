@@ -155,7 +155,7 @@ func (g *placesRig) start() {
 		g.t.Fatal(err)
 	}
 	g.history, g.posts = &historytest.Log{}, make(chan notify.Event, 100)
-	g.Places = &Places{SSH: exe, History: g.history, Known: func(h string) bool { return h != "typo" },
+	g.Places = &Places{SSH: exe, With: WithCompose, History: g.history, Known: func(h string) bool { return h != "typo" },
 		Network: func() string { s := <-g.net; g.net <- s; return s },
 		Notify:  notify.PostFunc(func(_ context.Context, e notify.Event) error { g.posts <- e; return nil })}
 	stop, err := g.Places.Start(context.Background(), realHost{ctlHost{dir: g.ws, closing: make(chan struct{}), log: io.Discard}, g.db})

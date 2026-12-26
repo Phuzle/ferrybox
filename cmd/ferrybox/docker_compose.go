@@ -35,7 +35,7 @@ const composePath = "/v1/docker/compose"
 func dockerCompose(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("docker compose", stderr)
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, "Usage: %s <command> [flags]\nStarts whole projects from a compose file. ferrybox keeps the file, so that the\nproject can be changed and updated from the dashboard too.\n\n", fs.Name())
+		fmt.Fprintf(stderr, "Usage: %s <command> [flags]\nStarts whole projects from a compose file. ferrybox keeps the file, so that the\nproject can be changed and updated from the dashboard too. -on <server> does it on\na server: the file stays here. A project that was made elsewhere is only listed.\n\n", fs.Name())
 		writeCommands(stderr, dockerComposeCommands)
 	}
 	if code, ok := parse(fs, args); !ok {
@@ -63,7 +63,7 @@ func dockerComposeUp(args []string, stdout, stderr io.Writer) int {
 	open := fs.Bool("open-ports", false, "open the ports to other computers too, where the file says so")
 	yes := fs.Bool("y", false, "do not ask")
 	asJSON := fs.Bool("json", false, "print how it ended as JSON, and no progress")
-	pos, code, ok := syncArgs(fs, args, "[flags] <compose file>\n\nShows what will be made, asks, and starts it. If the project was started from here\nbefore, it is changed to what the file says now. Only this computer reaches its\nports, unless -open-ports says otherwise.\n", 1, 1, stderr)
+	pos, code, ok := syncArgs(fs, args, "[flags] <compose file>\n\nShows what will be made, asks, and starts it. If the project was started from here\nbefore, it is changed to what the file says now. Only the computer that it runs on\nreaches its ports, unless -open-ports says otherwise. With -on <server>, a folder\nin the file is one of the server, so it needs its whole path.\n", 1, 1, stderr)
 	if !ok {
 		return code
 	}
@@ -124,9 +124,9 @@ func dockerComposeUp(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "%s: this needs a yes, so without a terminal it needs -y\n", fs.Name())
 			return exitError
 		}
-		question := "Start " + plan.Name + "?"
+		question := "Start " + plan.Name + dockerThere() + "?"
 		if q.Edit {
-			question = "Change " + plan.Name + " to this?"
+			question = "Change " + plan.Name + dockerThere() + " to this?"
 		}
 		if !confirm(stderr, question) {
 			return exitError
@@ -303,9 +303,9 @@ func endCompose(ctx context.Context, job docker.ComposeJob, asJSON bool, stdout,
 	}
 	switch job.State {
 	case docker.ComposeRunning:
-		fmt.Fprintf(stdout, "%s runs.\n", job.Project)
+		fmt.Fprintf(stdout, "%s runs%s.\n", job.Project, dockerThere())
 	case docker.ComposeRemoved:
-		fmt.Fprintf(stdout, "Removed %s\n", job.Project)
+		fmt.Fprintf(stdout, "Removed %s%s\n", job.Project, dockerThere())
 	case docker.ComposeCancelled:
 		fmt.Fprintln(stderr, "Cancelled.")
 	default:
@@ -314,13 +314,16 @@ func endCompose(ctx context.Context, job docker.ComposeJob, asJSON bool, stdout,
 	if m := job.Made; code != exitOK && len(m.Containers)+len(m.Volumes)+len(m.Networks) > 0 {
 		fmt.Fprintf(stderr, "Made by then: %s\n", strings.Join(slices.Concat(m.Containers, m.Volumes, m.Networks), ", "))
 		if job.Kind == docker.ComposeUp {
-			fmt.Fprintf(stderr, "To remove it: ferrybox docker compose down %s\n", job.Project)
+			fmt.Fprintf(stderr, "To remove it: %s docker compose down%s %s\n", prog, dockerOnArg(), job.Project)
 		}
 	}
 	return code
 }
 
 func composeDoing(j docker.ComposeJob) string {
+	if j.Waits != "" {
+		return j.Waits
+	}
 	switch j.State {
 	case docker.ComposePulling:
 		var done, total int64
@@ -392,14 +395,14 @@ func dockerComposeList(args []string, stdout, stderr io.Writer) int {
 	}
 	tw.Flush()
 	if len(list.Projects) == 0 {
-		fmt.Fprintln(stdout, "No project was started from here.")
+		fmt.Fprintf(stdout, "No project%s was started from here.\n", dockerThere())
 	}
 	for _, o := range list.Others {
 		from := ""
 		if o.Folder != "" {
 			from = ", in " + o.Folder
 		}
-		fmt.Fprintf(stdout, "%s was made elsewhere%s.\n", o.Name, from)
+		fmt.Fprintf(stdout, "%s was made elsewhere%s. ferrybox does not change it.\n", o.Name, from)
 	}
 	return exitOK
 }
@@ -436,7 +439,7 @@ func dockerComposeDown(args []string, stdout, stderr io.Writer) int {
 	ctx := context.Background()
 	path := composePath + "/projects/" + url.PathEscape(pos[0])
 	q := url.Values{"volume": volumes}
-	ask, err := askComposeDown(ctx, path+"?"+q.Encode())
+	ask, err := askComposeDown(ctx, strings.TrimSuffix(path+"?"+q.Encode(), "?"))
 	if err != nil {
 		return syncFail(fs, stderr, err)
 	}
@@ -449,7 +452,7 @@ func dockerComposeDown(args []string, stdout, stderr io.Writer) int {
 				fmt.Fprintf(stderr, "The volume %s stays.\n", v.Name)
 			}
 		}
-		if !confirm(stderr, "Remove the project "+pos[0]+"?") {
+		if !confirm(stderr, "Remove the project "+pos[0]+dockerThere()+"?") {
 			return exitError
 		}
 	}
@@ -469,7 +472,7 @@ func askComposeDown(ctx context.Context, path string) (docker.ConfirmComposeRemo
 	if err != nil {
 		return ask, err
 	}
-	err = api.NewSocketClient(sock).Do(ctx, http.MethodDelete, path, nil, nil)
+	err = api.NewSocketClient(sock).Do(ctx, http.MethodDelete, dockerAt(path), nil, nil)
 	var no *api.StatusError
 	if errors.As(err, &no) && no.Code == http.StatusConflict && json.Unmarshal(no.Body, &ask) == nil && ask.Confirm != "" {
 		return ask, nil

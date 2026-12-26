@@ -138,6 +138,7 @@ type composeRig struct {
 
 func newComposeRig(t *testing.T, server string) *composeRig {
 	g := &composeRig{ctlRig: newCtlRig(t)}
+	g.Control.Host = server
 	g.x = &Compose{Control: g.Control, Server: server}
 	stop, err := g.x.Start(context.Background(), nil)
 	if err != nil {
@@ -380,22 +381,6 @@ func TestComposeRefuses(t *testing.T) {
 	}
 	for _, name := range []string{"../x", "/etc/x", "compose.yaml", ".env", "a/../../b", "", "ferrybox.json"} {
 		g.refused(g.page, "POST", "/v1/docker/compose/check", jsonOf(ComposeRequest{File: "x", Files: []ComposeTextFile{{Name: name}}}), 400, "bad_request")
-	}
-}
-
-func TestComposeOnServer(t *testing.T) {
-	g := newComposeRig(t, "vps")
-	g.needProgram()
-	g.unlocked = true
-	for _, v := range []string{"/srv/data:/d", "./site:/site", "./a.conf:/a.conf"} {
-		p := g.check(g.page, ComposeRequest{Name: "x", File: "services:\n  web:\n    image: app:1\n    volumes: [\"" + v + "\"]\n", Files: []ComposeTextFile{{Name: "a.conf"}}})
-		if p.OK || len(p.Refused)+len(p.Missing) != 1 {
-			t.Errorf("%s: %+v", v, p)
-		}
-		b, _ := json.Marshal(p)
-		if strings.Contains(string(b), "this computer") || !strings.Contains(string(b), "vps") {
-			t.Errorf("%s: %s", v, b)
-		}
 	}
 }
 

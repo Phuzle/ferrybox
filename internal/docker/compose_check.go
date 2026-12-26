@@ -274,7 +274,9 @@ type composeCheck struct {
 	ports  bool // composePorts is there
 	needs  bool // the password
 	files  map[string]string
-	images []string // of the services that are on
+	have   map[string]string // the variables with their values, as docker compose reads them
+	wrote  map[string]string // see asWritten
+	images []string          // of the services that are on
 	// binds are the services that see a file of the project, by its name.
 	binds map[string][]string
 	mark  string // what a token is for
@@ -413,7 +415,8 @@ func (k *composeCheck) errored(said string) {
 		}
 	}
 	p := composeSays(said, k.dir, file, k.files[file])
-	p.Text = k.x.Control.words(p.Text)
+	secret, _ := k.hiding()
+	p.Text = k.x.Control.words(secret(p.Text))
 	k.plan.Errors = append(k.plan.Errors, p)
 }
 
@@ -548,6 +551,7 @@ func (k *composeCheck) variables(ctx context.Context) error {
 		}
 	}
 	have, err := k.x.dotenvNames(ctx, k.dir)
+	k.have = have
 	var no *composeError
 	if errors.As(err, &no) {
 		p := composeSays(no.said, k.dir, composeDotenv, "")
@@ -605,6 +609,9 @@ func (k *composeCheck) read(ctx context.Context) error {
 				return err
 			}
 		}
+	}
+	if err := k.asWritten(ctx); err != nil {
+		return err
 	}
 	if k.plan.Name == "" {
 		k.plan.Name, k.plan.NameFrom = k.model.Name, "file"
@@ -741,7 +748,11 @@ func (k *composeCheck) taken(see composeSeen) {
 		refuse("There is a project %s already, started from here. Edit that one, or choose another name.", name)
 		return
 	}
-	if from, other := see.elsewhere(name, k.x.home(name)); other {
+	from, other := k.x.foreign(see, name)
+	switch {
+	case other && mine:
+		k.plan.Refused = append(k.plan.Refused, ComposeProblem{Code: "name_taken", Text: errElsewhere(name, from).Refusal.Error})
+	case other:
 		refuse("There is a project %s already, made elsewhere%s. Choose another name.", name, from)
 	}
 }
@@ -769,7 +780,7 @@ func (k *composeCheck) service(name string, s *composeSvc) {
 		case "privileged", "devices", "device_cgroup_rules", "volumes_from", "cgroup_parent", "runtime", "credential_spec":
 			k.refuse(name, key, "ferrybox never runs a container with %s: %s.", key, k.words(takesOver))
 		case "use_api_socket":
-			k.refuse(name, key, "use_api_socket gives the container Docker itself, and with it this computer. ferrybox does not do that.")
+			k.refuse(name, key, "use_api_socket gives the container Docker itself, and with it %s. ferrybox does not do that.", k.x.where())
 		case "provider":
 			k.refuse(name, key, "provider runs a program on this computer, not a container. ferrybox does not do that.")
 		case "pid", "ipc", "uts", "userns_mode", "cgroup":
@@ -805,7 +816,7 @@ func (k *composeCheck) service(name string, s *composeSvc) {
 			}
 		default:
 			if !composeKnown[key] {
-				k.refuse(name, key, "ferrybox does not know %s, so it cannot say what it does to this computer.", key)
+				k.refuse(name, key, "ferrybox does not know %s, so it cannot say what it does to %s.", key, k.x.where())
 			}
 		}
 	}
@@ -816,7 +827,7 @@ func (k *composeCheck) service(name string, s *composeSvc) {
 		switch {
 		case inside && have:
 		case !inside:
-			k.refuse(name, "env_file", "env_file %s is somewhere else on this computer, where ferrybox does not look. Add the file here, and write its name only.", f.Path)
+			k.refuse(name, "env_file", "env_file %s is read here, and it is somewhere else on this computer, where ferrybox does not look. Add the file here, and write its name only.", f.Path)
 		case f.Required != nil && !*f.Required:
 			k.warn(name, line, "%s is not here. The file says that %s also works without it.", rel, name)
 		default:
@@ -837,7 +848,7 @@ func (k *composeCheck) service(name string, s *composeSvc) {
 				k.refuse(name, "volumes", "ferrybox does not share a folder both ways (propagation %s).", v.Bind.Propagation)
 				continue
 			}
-			k.bind(name, line, v.Source, v.Target, v.ReadOnly)
+			k.bind(name, line, k.real("mount "+name+" "+v.Target, v.Source), v.Target, v.ReadOnly)
 		default:
 			k.refuse(name, "volumes", "ferrybox does not know mounts of the kind %s.", v.Type)
 		}
@@ -849,7 +860,7 @@ func (k *composeCheck) service(name string, s *composeSvc) {
 		}
 		for _, r := range refs {
 			if f := from[r.Source].File; f != "" {
-				k.bind(name, k.line(what, r.Source), f, cmp.Or(r.Target, r.Source), true)
+				k.bind(name, k.line(what, r.Source), k.real(what+" "+r.Source, f), cmp.Or(r.Target, r.Source), true)
 			}
 		}
 	}
@@ -895,19 +906,17 @@ func (k *composeCheck) missing(what, file, service string, line int, canAdd bool
 
 // bind looks at a file or folder that a container shall see.
 func (k *composeCheck) bind(service string, line int, source, target string, readOnly bool) {
-	rel, inside := k.inside(source)
-	if inside {
+	if k.x.Server != "" && !path.IsAbs(source) {
+		k.notThere(service, line, source)
+		return
+	}
+	if rel, inside := k.inside(source); inside {
 		_, have := k.files[rel]
 		switch {
 		case rel == composeFile || rel == composeDotenv || rel == "." || rel == composePorts || rel == composeAbout:
 			k.refuse(service, "volumes", "ferrybox does not give a container the project's own folder. Use a volume, or the whole path of a folder.")
-		case have && k.x.Server != "":
-			k.plan.Missing = append(k.plan.Missing, ComposeMissing{Path: rel, For: "file", Services: []string{service}, Line: line,
-				Text: fmt.Sprintf("%s wants to see the file %s, which is here and not on %s. Write what is in it under configs: with content: instead.", service, rel, k.x.Server)})
 		case have:
 			k.binds[rel] = append(k.binds[rel], service)
-		case k.x.Server != "":
-			k.missing("folder", rel, service, line, false, fmt.Sprintf("%s wants to see %s, which would be next to the compose file. On %s there is no such folder. Use a volume, or configs: with content: for a file.", service, rel, k.x.Server))
 		case path.Ext(rel) != "" && path.Ext(target) != "" || readOnly && path.Ext(rel) != "":
 			k.missing("file", rel, service, line, true, fmt.Sprintf("%s wants to see the file %s, which is next to the compose file.", service, rel))
 		default:
@@ -915,16 +924,11 @@ func (k *composeCheck) bind(service string, line int, source, target string, rea
 		}
 		return
 	}
-	if k.x.Server != "" {
-		k.plan.Refused = append(k.plan.Refused, ComposeProblem{Service: service, Line: line, Code: "refused",
-			Text: fmt.Sprintf("%s wants to see the folder %s of %s. ferrybox cannot look at what is in a folder there, so it does not hand it out. Use a volume.", service, source, k.x.Server)})
-		return
-	}
 	k.needs = true
 	if !k.open {
 		return // what is on this computer is not for a locked page
 	}
-	if _, err := k.x.Control.folder(k.cl, source); err != nil {
+	if _, err := k.x.Control.folderOf(k.cl, source); err != nil {
 		k.refuseErr(service, line, err)
 		return
 	}
@@ -932,7 +936,7 @@ func (k *composeCheck) bind(service string, line int, source, target string, rea
 	if readOnly {
 		can = "read"
 	}
-	k.warn(service, line, "%s can %s what is in %s.", service, can, source)
+	k.warn(service, line, "%s can %s what is in %s%s.", service, can, source, onHost(k.x.Server))
 }
 
 // networks looks at the ones that services which are on use.
@@ -991,19 +995,15 @@ func (k *composeCheck) volumes(ctx context.Context, see composeSeen) error {
 			k.plan.Refused = append(k.plan.Refused, ComposeProblem{Line: line, Code: "refused", Text: fmt.Sprintf(format, a...)})
 		}
 		// A volume can be a folder of this computer in disguise.
-		if dev := v.DriverOpts["device"]; path.IsAbs(dev) || filepath.IsAbs(dev) || strings.Contains(v.DriverOpts["o"], "bind") {
-			if k.x.Server != "" {
-				refuse("The volume %s is the folder %s of %s. ferrybox cannot look at what is in a folder there, so it does not hand it out.", key, dev, k.x.Server)
-				continue
-			}
+		if dev := k.real("volumes "+key, v.DriverOpts["device"]); path.IsAbs(dev) || filepath.IsAbs(dev) || strings.Contains(v.DriverOpts["o"], "bind") {
 			k.needs = true
 			if k.open {
 				if strings.HasPrefix(dev, "/dev/") {
-					refuse("The volume %s is a disk of this computer (%s). ferrybox does not hand it out.", key, dev)
-				} else if _, err := k.x.Control.folder(k.cl, dev); err != nil {
+					refuse("The volume %s is a disk of %s (%s). ferrybox does not hand it out.", key, k.x.where(), dev)
+				} else if _, err := k.x.Control.folderOf(k.cl, dev); err != nil {
 					k.refuseErr("", line, err)
 				} else {
-					k.warn("", line, "The volume %s is the folder %s.", key, dev)
+					k.warn("", line, "The volume %s is the folder %s%s.", key, dev, onHost(k.x.Server))
 				}
 			}
 			continue
@@ -1129,7 +1129,9 @@ func (k *composeCheck) rest(ctx context.Context) error {
 			switch v.Type {
 			case "bind":
 				m.Type = "folder"
-				if rel, inside := k.inside(v.Source); inside {
+				if k.x.Server != "" {
+					m.Source = k.wrote["mount "+name+" "+v.Target]
+				} else if rel, inside := k.inside(v.Source); inside {
 					m.Source, m.Type = rel, "file"
 				}
 			case "volume":
