@@ -66,8 +66,8 @@ ports_open() {
 [ "$(id -u)" = 0 ] || fail "This must run as root."
 os=$(. /etc/os-release && printf '%s %s' "${ID:-}" "${VERSION_ID:-}")
 case $os in
-"ubuntu 22.04" | "ubuntu 24.04" | "debian 12" | "debian 13") ;;
-*) fail_code=2; fail "This system is not supported ($os). Supported: Ubuntu 22.04 and 24.04, Debian 12 and 13." ;;
+"ubuntu 22.04" | "ubuntu 24.04" | "ubuntu 26.04" | "debian 12" | "debian 13") ;;
+*) fail_code=2; fail "This system is not supported ($os). Supported: Ubuntu 22.04, 24.04 and 26.04, Debian 12 and 13." ;;
 esac
 os_id=${os% *} os_version=${os#* }
 [ -d /run/systemd/system ] || { fail_code=2; fail "This server does not run systemd, which the setup needs."; }

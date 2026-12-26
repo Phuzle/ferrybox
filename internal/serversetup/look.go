@@ -85,7 +85,7 @@ var (
 )
 
 // supported are the systems that a setup knows.
-var supported = map[string][]string{"ubuntu": {"22.04", "24.04"}, "debian": {"12", "13"}}
+var supported = map[string][]string{"ubuntu": {"22.04", "24.04", "26.04"}, "debian": {"12", "13"}}
 
 // probe looks at the server at the end of s. public is the ferrybox key that
 // the host logs in with, if any: the user step is done when its user has it.
@@ -298,7 +298,7 @@ func (o *OS) judge() {
 	if name == "" {
 		name = "a system ferrybox does not know"
 	}
-	o.Why = "ferrybox sets up Ubuntu 22.04 and 24.04 and Debian 12 and 13; this is " + name
+	o.Why = "ferrybox sets up Ubuntu 22.04, 24.04 and 26.04 and Debian 12 and 13; this is " + name
 }
 
 // serverState is /etc/ferrybox/setup.json.
