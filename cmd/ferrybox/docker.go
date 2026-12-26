@@ -38,6 +38,8 @@ var dockerCommands = []command{
 	{"repair", "bring the connection to Docker back, without a restart", dockerRepair},
 	{"alerts", "list what is wrong with Docker and its containers, and what was", dockerAlerts},
 	{"rules", "list the rules, turn them on or off, and see what they did", dockerRules},
+	{"protect", "keep rules away from containers", dockerProtect("protect", true)},
+	{"unprotect", "let rules stop, restart and limit containers", dockerProtect("unprotect", false)},
 	{"cleanup", "show what Docker keeps and nothing uses, and free it", dockerCleanup},
 }
 

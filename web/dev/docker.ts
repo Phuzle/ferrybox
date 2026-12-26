@@ -19,7 +19,7 @@ import type { ActivityItem } from "../src/lib/activity"
 import type { Acted, ContainerDetail, ContainerList, DockerHealth, DockerStatus, HistoryRange, LogLine, Run, RunRequest, Series } from "../src/lib/docker-api"
 import { alertRoutesFor } from "./docker-alerts"
 import { cleanupRoutes } from "./docker-cleanup"
-import { ruleRoutes } from "./docker-rules"
+import { guarded, ruleRoutes } from "./docker-rules"
 import { containers, images, machine, made, type MockContainer } from "./fixtures/docker"
 import { iso } from "./fixtures/types"
 import { uneven } from "./history"
@@ -33,9 +33,9 @@ const isState = (x: string | null | undefined): x is State => states.includes(x 
 export type DockerCtx = { req: Request; url: URL; s: { terminals?: MockTerminals }; p: Record<string, string>; body: <T>() => Promise<T> }
 export type DockerRoute = { method: string; pattern: string; handle: (c: DockerCtx) => Response | Promise<Response> }
 
-const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } })
+export const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } })
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
-const fail = (status: number, code: string, error: string, more: object = {}) => json(status, { error, code, ...more })
+export const fail = (status: number, code: string, error: string, more: object = {}) => json(status, { error, code, ...more })
 
 // ---- what there is
 
@@ -68,9 +68,11 @@ function look(c: DockerCtx) {
   }
 }
 let asked: State | undefined
+// boxes are the containers there are, for the other parts of the mock.
+export const boxes = () => all
 
 const healthOf: Record<State, DockerHealth> = { normal: "healthy", empty: "healthy", other: "healthy", unreachable: "unreachable", stopped: "stopped", fault: "fault", absent: "absent", loading: "checking" }
-const health = () => healthOf[state]
+export const health = () => healthOf[state]
 
 function status(): DockerStatus {
   const h = health()
@@ -117,7 +119,7 @@ const listAt = () => iso(state === "fault" ? since : Date.now())
 const plain = (c: MockContainer) => {
   const { setup, ...rest } = seen(c)
   void setup
-  return rest
+  return { ...rest, protected: guarded(c) }
 }
 
 const acted = (c: MockContainer): Acted => ({ id: c.id, name: c.name, image: c.image, state: c.state, since: c.since, exit: c.exit ?? null, restarts: c.restarts, restart: c.restart, mem_limit: c.mem_limit ?? 0, cpu_limit: c.cpu_limit ?? 0 })
@@ -325,7 +327,7 @@ const own: DockerRoute[] = [
     pattern: "/v1/docker/containers/{name}",
     handle: (c) => {
       const box = all.find((x) => x.name === c.p.name)
-      return box ? json(200, { ...seen(box), health: health(), at: listAt() } satisfies ContainerDetail) : fail(404, "not_found", `There is no container ${c.p.name}.`)
+      return box ? json(200, { ...seen(box), protected: guarded(box), health: health(), at: listAt() } satisfies ContainerDetail) : fail(404, "not_found", `There is no container ${c.p.name}.`)
     },
   },
   { method: "GET", pattern: "/v1/docker/history", handle: (c) => (steps[c.url.searchParams.get("range") as HistoryRange] ? json(200, series(c.url.searchParams.get("range") as HistoryRange, "", machine.cpu, machine.memory_used)) : fail(400, "bad_request", "range is 1h, 24h, 7d, 30d or 1y")) },

@@ -122,8 +122,8 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	// What a restart into a new version waits for (selfupdate.Busy): the
 	// finite jobs in Activity (sign-ins, login and profile checks, backup
 	// pulls, restores, verifies and test restores; not forwards and tunnels, which the new daemon starts again), key jobs
-	// and backup uploads and downloads. Held prompts, terminals in the dashboard and a scrub only for so long.
-	updater.Busy = []selfupdate.Busy{selfupdate.ActivityBusy(activitySources...), keysSvc, syncSvc}
+	// and backup uploads and downloads, and what a Docker rule does now. Held prompts, terminals in the dashboard and a scrub only for so long.
+	updater.Busy = []selfupdate.Busy{selfupdate.ActivityBusy(activitySources...), keysSvc, syncSvc, dockerRules}
 	updater.Soft = []selfupdate.Busy{askpass, terminals, selfupdate.BusyFunc(syncSvc.Scrubbing)}
 
 	opts := daemon.Options{Workspace: ws, HTTPAddr: *httpAddr, Version: version, Commit: commit,

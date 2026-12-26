@@ -112,6 +112,7 @@ var compSubs = map[string][]command{
 		{"ls", "list a profile's EKS clusters", nil},
 		{"add", "add a cluster to the kubeconfig", nil},
 	},
+	"docker rules":     dockerRulesCommands,
 	"sync connections": syncConnectionsCommands,
 	"sync apps":        syncAppsCommands,
 	"sync jobs":        syncJobsCommands,
@@ -196,6 +197,9 @@ var compArgs = map[string][]string{
 	"docker restart":    {"containers"},
 	"docker rm":         {"containers"},
 	"docker limits":     {"containers"},
+	"docker protect":    {"containers..."},
+	"docker unprotect":  {"containers..."},
+	"docker rules add":  {"=schedule,threshold,idle"},
 
 	"sync tests schedule": {"tenants", "=off,each,week,month"},
 }
@@ -226,6 +230,15 @@ var (
 		"knownhosts ls -host": "hosts",
 
 		"docker history -range": "=1h,24h,7d,30d,1y",
+
+		"docker rules add -container":     "containers",
+		"docker rules add -days":          "=daily,weekdays,weekends",
+		"docker rules add -of":            "=memory,cpu",
+		"docker rules add -do":            "=tell,restart,stop,limit",
+		"docker rules preview -container": "containers",
+		"docker rules preview -days":      "=daily,weekdays,weekends",
+		"docker rules preview -of":        "=memory,cpu",
+		"docker rules preview -do":        "=tell,restart,stop,limit",
 	}
 )
 

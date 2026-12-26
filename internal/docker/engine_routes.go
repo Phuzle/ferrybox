@@ -169,6 +169,7 @@ func (s *Service) view(b *box) Container {
 		c.Usage = &u
 	}
 	c.MemPeak = s.peaks[c.Name]
+	c.Protected = s.protects(&c)
 	// All of the machine is no limit. Docker cannot take one away, so that is
 	// what "no limit" becomes.
 	if m := s.about; m.Memory > 0 && c.MemLimit >= m.Memory {

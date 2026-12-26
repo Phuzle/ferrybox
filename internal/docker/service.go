@@ -56,6 +56,7 @@ type Service struct {
 	// peaks are the most memory in 30 days, by name.
 	peaks map[string]int64
 	own   own
+	kept  map[string]bool // what the user said about protection (rules_protect.go)
 }
 
 var (
