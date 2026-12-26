@@ -35,6 +35,7 @@ var dockerCommands = []command{
 	{"rm", "remove stopped containers; their volumes stay (asks first)", dockerRemove},
 	{"limits", "change how much memory and CPU a container may use", dockerLimits},
 	{"run", "make and start a new container from an image", dockerRun},
+	{"compose", "start a whole project from a compose file, and look after it", dockerCompose},
 	{"repair", "bring the connection to Docker back, without a restart", dockerRepair},
 	{"alerts", "list what is wrong with Docker and its containers, and what was", dockerAlerts},
 	{"rules", "list the rules, turn them on or off, and see what they did", dockerRules},
