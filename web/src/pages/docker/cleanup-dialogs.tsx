@@ -127,7 +127,7 @@ export function FreeDialog({ ids, job: jobId, open, onStarted, onClose }: { ids:
         ) : question ? (
           <List label="What goes">
             {lost.length > 0 && <Going title="Cannot be undone" bad items={lost} />}
-            {safe.length > 0 && <Going title="Docker can make or download it again" items={safe} />}
+            {safe.length > 0 && <Going title="Docker can usually make or download these again" items={safe} />}
           </List>
         ) : (
           <p role="status" className="flex items-center gap-2 text-muted-foreground">

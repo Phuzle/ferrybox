@@ -83,7 +83,7 @@ type Words = {
   risk: string
   // One of them, beside its name.
   one: string
-  // Docker can make or download it again, so it is ticked from the start.
+  // Docker can usually make or download these again, so it is ticked from the start.
   safe: boolean
 }
 export const groupWords: Record<GroupId, Words> = {

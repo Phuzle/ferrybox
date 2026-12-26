@@ -17,7 +17,7 @@ The least risk comes first.
 | Volumes nothing uses | All data in them | No |
 
 - An image that a stopped container was made from is in use. It is not in the list until that container is gone.
-- What is **protected**, or part of ferrybox, says so. It stays unless you tick it by itself.
+- What is **protected**, part of ferrybox, or stopped by a [rule](docker-rules.md) that will start it again says so. It stays unless you tick it by itself.
 - Volumes that are not on this computer's own disk are left out.
 
 > [!WARNING]
