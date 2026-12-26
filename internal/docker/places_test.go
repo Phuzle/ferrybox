@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -471,6 +472,33 @@ func TestPlaceLostAndBack(t *testing.T) {
 }
 
 // TestPlacesLeftOver is a ferrybox that was killed: its ssh does not stay.
+// A server far away gets more time and more questions at once, and events
+// alone do not make a list that was never read.
+func TestFarAway(t *testing.T) {
+	here, far := &Service{}, &Service{server: &server{}}
+	if here.allow(time.Second) != time.Second || far.allow(time.Second) <= time.Second {
+		t.Errorf("allowed: %s here, %s far away", here.allow(time.Second), far.allow(time.Second))
+	}
+	for s, want := range map[*Service]int32{here: atOnce, far: atOnceFar} {
+		var now, most atomic.Int32
+		s.each(30, func(int) {
+			n := now.Add(1)
+			for old := most.Load(); n > old && !most.CompareAndSwap(old, n); old = most.Load() {
+			}
+			time.Sleep(5 * time.Millisecond)
+			now.Add(-1)
+		})
+		if most.Load() > want || most.Load() < want/2 {
+			t.Errorf("%d at once, want %d", most.Load(), want)
+		}
+	}
+	far.following, far.client = 1, &Client{}
+	far.status.Health = Healthy
+	if far.current(time.Now()); !far.listAt.IsZero() || far.Containers().Health != Checking {
+		t.Error("a list that was never read counts as read")
+	}
+}
+
 // Until the first list of a server is read, nobody says that none runs there.
 func TestPlacesFirstList(t *testing.T) {
 	g := newPlacesRig(t)

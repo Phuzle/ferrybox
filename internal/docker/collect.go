@@ -19,6 +19,8 @@ import (
 const (
 	// atOnce is how many questions Docker gets at the same time.
 	atOnce     = 4
+	atOnceFar  = 10 // of a server: there it is the way that takes long
+	farLonger  = 6  // times as long as this computer's Docker may take
 	statsLimit = 5 * time.Second
 	listLimit  = 10 * time.Second
 	// What costs Docker something: the sizes of containers and logs.
@@ -396,7 +398,7 @@ func (s *Service) readChanged(ctx context.Context, c *Client) error {
 
 // readList reads the containers with these IDs, or all of them for nil.
 func (s *Service) readList(ctx context.Context, c *Client, ids []string) error {
-	ctx, cancel := context.WithTimeout(ctx, listLimit)
+	ctx, cancel := context.WithTimeout(ctx, s.allow(listLimit))
 	defer cancel()
 	s.mu.Lock()
 	stale, dirty, all := s.stale, s.dirty, s.dirtyAll
@@ -429,7 +431,7 @@ func (s *Service) readList(ctx context.Context, c *Client, ids []string) error {
 		return err
 	}
 	fresh, failed := make([]*box, len(list)), make([]bool, len(list))
-	each(len(list), func(i int) {
+	s.each(len(list), func(i int) {
 		l := list[i]
 		if word, ok := was[l.ID]; ok && !all && !dirty[l.ID] && word == l.State {
 			return
@@ -482,11 +484,31 @@ func (s *Service) readList(ctx context.Context, c *Client, ids []string) error {
 	return nil
 }
 
+// allow is how long something may take that takes d at most here. Each answer
+// of a server on the other side of the world can take a second or two.
+func (s *Service) allow(d time.Duration) time.Duration {
+	if s.server != nil {
+		return farLonger * d
+	}
+	return d
+}
+
+// each is the function each, with more at a time for a server.
+func (s *Service) each(n int, do func(int)) {
+	if s.server != nil {
+		eachOf(atOnceFar, n, do)
+		return
+	}
+	each(n, do)
+}
+
 // each runs do for 0 to n-1, atOnce at a time.
-func each(n int, do func(int)) {
+func each(n int, do func(int)) { eachOf(atOnce, n, do) }
+
+func eachOf(most, n int, do func(int)) {
 	var wg sync.WaitGroup
 	next := make(chan int)
-	for range min(atOnce, n) {
+	for range min(most, n) {
 		wg.Go(func() {
 			for i := range next {
 				do(i)
@@ -514,8 +536,8 @@ func (s *Service) readStats(ctx context.Context, c *Client, first bool) {
 	s.mu.Unlock()
 	// one-shot: without it Docker waits a second to make a rate of its own.
 	q := url.Values{"stream": {"false"}, "one-shot": {"true"}}
-	each(len(ids), func(i int) {
-		ctx, cancel := context.WithTimeout(ctx, statsLimit)
+	s.each(len(ids), func(i int) {
+		ctx, cancel := context.WithTimeout(ctx, s.allow(statsLimit))
 		defer cancel()
 		var st stats
 		if err := c.Get(ctx, "/containers/"+ids[i]+"/stats", q, &st); IsNotFound(err) || err == nil && st.Read.Year() <= 1 {
@@ -547,7 +569,7 @@ func (s *Service) readStats(ctx context.Context, c *Client, first bool) {
 
 // connected reads once what does not change while Docker runs.
 func (s *Service) connected(ctx context.Context, c *Client) {
-	ctx, cancel := context.WithTimeout(ctx, listLimit)
+	ctx, cancel := context.WithTimeout(ctx, s.allow(listLimit))
 	defer cancel()
 	var v struct{ Version, Arch string }
 	var info struct {
@@ -717,7 +739,7 @@ func (s *Service) recall(ctx context.Context, c *Client) {
 	if len(s.heard) == 0 {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, statsLimit)
+	ctx, cancel := context.WithTimeout(ctx, s.allow(statsLimit))
 	defer cancel()
 	now := s.now()
 	filter, _ := json.Marshal(map[string][]string{"type": {"container"}, "event": {"oom"}})
@@ -914,7 +936,8 @@ func (s *Service) collect(ctx context.Context) {
 func (s *Service) current(at time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.following > 0 && s.client != nil {
+	// Events alone make no list: the first one may still be to be read.
+	if s.following > 0 && s.client != nil && !s.listAt.IsZero() {
 		s.listAt = at
 	}
 	return s.following > 0

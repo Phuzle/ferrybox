@@ -34,7 +34,7 @@ func NewClient(path string) *Client {
 	return &Client{socket: path, http: &http.Client{
 		Transport: &http.Transport{
 			DialContext:         func(ctx context.Context, _, _ string) (net.Conn, error) { return d.DialContext(ctx, "unix", path) },
-			MaxIdleConnsPerHost: 4,
+			MaxIdleConnsPerHost: atOnceFar,
 			IdleConnTimeout:     30 * time.Second,
 		},
 		// Docker does not redirect.
