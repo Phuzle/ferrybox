@@ -665,8 +665,9 @@ func (s *Service) follow(ctx context.Context, c *Client, open chan<- struct{}) {
 		s.mu.Unlock()
 	}
 	filter, _ := json.Marshal(map[string][]string{"type": {"container"},
-		// Not the exec ones: every health check makes three.
-		"event": {"create", "start", "die", "pause", "unpause", "destroy", "rename", "update", "health_status", "oom"}})
+		// Not the exec ones: every health check makes three. kill is someone
+		// asking a container to stop.
+		"event": {"create", "start", "kill", "die", "pause", "unpause", "destroy", "rename", "update", "health_status", "oom"}})
 	since := ""
 	for ctx.Err() == nil {
 		q := url.Values{"filters": {string(filter)}}
