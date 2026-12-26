@@ -582,6 +582,10 @@ func (x *Alerts) tell(ctx context.Context, at time.Time) {
 		was bool   // told before
 	}
 	var posts []post
+	here := make(map[string]Container, len(x.snap.Containers))
+	for _, c := range x.snap.Containers {
+		here[c.Name] = c
+	}
 	list := slices.SortedFunc(maps.Values(x.open), func(a, b *alert) int { return cmp.Compare(a.id, b.id) })
 	for _, a := range list {
 		if !a.until.IsZero() && !at.Before(a.until) {
@@ -595,6 +599,12 @@ func (x *Alerts) tell(ctx context.Context, at time.Time) {
 			a.pending = false
 			x.keep(a)
 			continue
+		case here[a.key.object].Temporary:
+			a.pending = false // a test may well do that; it is in the list
+			x.keep(a)
+			continue
+		case a.key.object != "" && here[a.key.object].ID == "":
+			continue // not seen yet, or gone already: then nobody needs to know
 		case !a.until.IsZero(), x.muted[a.key], quiet && !(a.urgent && x.settings.Quiet.Urgent), a.key.kind != AlertConnection && x.health != Healthy:
 			continue
 		}

@@ -656,6 +656,33 @@ func TestAlertPostFails(t *testing.T) {
 	}
 }
 
+// Tests start containers that fail on purpose, and are gone in a moment:
+// that is in the list, and nobody is told.
+func TestAlertsOfTests(t *testing.T) {
+	g := newAlertRig(t)
+	c := g.box("test-minio")
+	c.State, c.Temporary = StateUnhealthy, true
+	g.run(20 * time.Second)
+	g.said()
+	if a := g.one(); a.Told || a.Container != "test-minio" {
+		t.Errorf("%+v", a.Alert)
+	}
+	g.drop("test-minio")
+	g.run(2 * time.Minute)
+	g.none()
+	g.said()
+
+	// One for memory, whose container the next round does not have any more.
+	g.event(Event{At: g.at, Action: "oom", ID: id64(9), Name: "quick"})
+	g.Alerts.kernel(context.Background(), g.at.Add(3*time.Second))
+	if a := g.one(); a.Told || a.Container != "quick" {
+		t.Errorf("%+v", a.Alert)
+	}
+	g.run(20 * time.Minute)
+	g.none()
+	g.said()
+}
+
 func TestAlertsKept(t *testing.T) {
 	g := newAlertRig(t)
 	tx, err := g.db.Begin()
@@ -728,5 +755,19 @@ func TestAlertsService(t *testing.T) {
 	}
 	if len(told) != 1 {
 		t.Errorf("told %q", told)
+	}
+}
+
+// Lines as the kernel of Colima's machine writes them, with IDs made up.
+func TestParseKillsColima(t *testing.T) {
+	id := id64(7)
+	uptime, kills := parseKills("334021.14 2221674.45\n" +
+		"[290963.132221] oom-kill:constraint=CONSTRAINT_MEMCG,nodemask=(null),cpuset=" + id + ",mems_allowed=0,oom_memcg=/docker/" + id + ",task_memcg=/docker/" + id + ",task=sh,pid=2389711,uid=0\n" +
+		"[290963.132230] Memory cgroup out of memory: Killed process 2389711 (sh) total-vm:12212kB, anon-rss:7040kB, file-rss:1920kB, shmem-rss:0kB, UID:0 pgtables:68kB oom_score_adj:0\n")
+	if uptime != 334021.14 || len(kills) != 1 {
+		t.Fatalf("%v %+v", uptime, kills)
+	}
+	if k := kills[0]; k.process != "sh" || k.pid != 2389711 || k.container != id || !k.own || k.memory != 8960<<10 {
+		t.Errorf("%+v", k)
 	}
 }
