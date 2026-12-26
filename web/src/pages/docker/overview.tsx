@@ -11,15 +11,18 @@ import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { asOf, countUp, cpuNow, cpuText, drawn, fullTone, GB, live, looksOf, memNow, percent, size, whyOf, type DockerView, type Look } from "@/lib/docker"
 import { containerPath, containersPath, dockerKeys, runPath, type HistoryRange, type Machine, type Series } from "@/lib/docker-api"
+import { alertsPath, withAlerts } from "@/lib/docker-alerts"
 import { Link, rowLink } from "@/lib/router"
 import { useDocker } from "@/lib/use-docker"
+import { useAlerts } from "@/lib/use-docker-alerts"
 import { useQuery } from "@/lib/use-query"
 import { DockerPage, Meter, quietLink } from "@/pages/docker/bits"
 import { historyPoll, ranges } from "@/pages/docker/ranges"
 
 export function DockerOverviewPage() {
   const v = useDocker()
-  const looks = looksOf(v)
+  const alerts = useAlerts().data
+  const looks = live(v) ? withAlerts(looksOf(v), alerts?.open) : []
   const n = v.containers.length
   const summary = live(v) && n > 0 ? `${countUp(v.containers)} of ${n} containers running${v.status?.provider === "colima" ? ", through Colima" : ""}` : undefined
   // With Docker off there is nothing in use.
@@ -82,7 +85,15 @@ function Room({ m, at }: { m: Machine; at?: string }) {
 
 function Looks({ looks }: { looks: Look[] }) {
   return (
-    <Section title="Needs a look" plain>
+    <Section
+      title="Needs a look"
+      plain
+      actions={
+        <Button asChild variant="ghost" className="text-muted-foreground">
+          <Link href={alertsPath}>All alerts</Link>
+        </Button>
+      }
+    >
       <ul className="flex flex-col border-t">
         {looks.map((l) => (
           <li key={l.id} className="border-b">

@@ -17,7 +17,7 @@
 
 import type { ActivityItem } from "../src/lib/activity"
 import type { Acted, ContainerDetail, ContainerList, DockerHealth, DockerStatus, HistoryRange, LogLine, Run, RunRequest, Series } from "../src/lib/docker-api"
-import { alertRoutes } from "./docker-alerts"
+import { alertRoutesFor } from "./docker-alerts"
 import { cleanupRoutes } from "./docker-cleanup"
 import { ruleRoutes } from "./docker-rules"
 import { containers, images, machine, made, type MockContainer } from "./fixtures/docker"
@@ -420,7 +420,7 @@ const own: DockerRoute[] = [
   },
 ]
 
-export const dockerRoutes: DockerRoute[] = [...own, ...alertRoutes, ...ruleRoutes, ...cleanupRoutes].map((r) => ({
+export const dockerRoutes: DockerRoute[] = [...own, ...alertRoutesFor(status), ...ruleRoutes, ...cleanupRoutes].map((r) => ({
   ...r,
   handle: (c) => {
     look(c)
