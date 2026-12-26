@@ -232,6 +232,19 @@ export class QueryCache {
     this.write(e, { data: next, error: undefined, updatedAt: this.now(), fetching: false })
   }
 
+  // drop forgets what is known under the matching keys: what they are about
+  // is gone. A fetch that still runs does not bring it back.
+  drop(match: KeyMatch): void {
+    const m = matcher(match)
+    for (const [key, e] of this.entries) {
+      if (!m(key)) continue
+      e.seq++
+      e.promise = undefined
+      e.stale = false
+      this.write(e, empty)
+    }
+  }
+
   // track counts p as in flight (the header's spinner) until it settles.
   track<T>(p: Promise<T>): Promise<T> {
     this.inflight++

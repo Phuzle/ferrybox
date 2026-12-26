@@ -454,9 +454,9 @@ export const detailRoutes: DetailRoute[] = [
   { pattern: "/sync/snapshots/:tag", parent: "/sync/snapshots", title: (p) => p.tag, listParams: ["app", "job"] },
   { pattern: "/sync/tasks/:id", parent: "/sync/tasks", title: (p) => syncTaskTitle(p.id) },
   { pattern: "/sync/tests/:id", parent: "/sync/tests", title: (p) => restoreTestTitle(p.id) },
-  { pattern: "/docker/containers/:name", parent: "/docker/containers", title: (p) => p.name, listParams: [] },
-  { pattern: "/docker/alerts/:id", parent: "/docker/alerts", title: (p) => dockerAlertTitle(p.id) },
-  { pattern: "/docker/rules/:id", parent: "/docker/rules", title: (p) => dockerRuleTitle(p.id) },
+  { pattern: "/docker/containers/:name", parent: "/docker/containers", title: (p) => p.name, listParams: ["at"] },
+  { pattern: "/docker/alerts/:id", parent: "/docker/alerts", title: (p) => dockerAlertTitle(p.id), listParams: ["at"] },
+  { pattern: "/docker/rules/:id", parent: "/docker/rules", title: (p) => dockerRuleTitle(p.id), listParams: ["at"] },
   { pattern: "/aws/sso/:name", parent: "/aws/sso", title: (p) => p.name },
   { pattern: "/aws/sessions/:profile", parent: "/aws/sessions", title: (p) => p.profile },
 ]

@@ -4,6 +4,7 @@ import { toast } from "sonner"
 
 import { AnswerChart } from "@/components/answer-chart"
 import { Changes } from "@/components/changes"
+import { HostDocker } from "@/components/host-docker"
 import { HostDrop } from "@/components/host-drop"
 import { healthLabel } from "@/components/health-dot"
 import { Command } from "@/components/pull-bits"
@@ -234,6 +235,7 @@ export function HostPage({ name }: { name: string }) {
       )}
 
       {canSetUp(h) && <ServerSetupCard name={h.name} />}
+      {canSetUp(h) && <HostDocker name={h.name} />}
 
       {/* A host behind another is not checked itself, so it has no times. */}
       {!h.proxy_jump && !h.proxy_command && <AnswerChart host={h.name} slow={health.state === "slow"} />}

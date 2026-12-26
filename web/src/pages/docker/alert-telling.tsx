@@ -11,18 +11,20 @@ import { Label } from "@/components/ui/label"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { errorMessage, runAction } from "@/lib/actions"
-import { alertApi, alertKeys, alertKinds, alertsChanged, kindTitle, type AlertSettings } from "@/lib/docker-alerts"
+import { alertApi, alertKeys, alertsChanged, kindsAt, kindTitle, type AlertSettings } from "@/lib/docker-alerts"
 import { queryCache } from "@/lib/query"
 import { Link } from "@/lib/router"
+import { usePlace } from "@/lib/use-place"
 import type { Query } from "@/lib/use-query"
 
 export function TellingDialog({ settings, open, onOpenChange }: { settings: Query<AlertSettings>; open: boolean; onOpenChange: (open: boolean) => void }) {
+  const { at } = usePlace()
   const done = () => onOpenChange(false)
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[calc(100svh-2rem)] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>What to tell me</DialogTitle>
+          <DialogTitle className="pr-8 leading-snug wrap-anywhere">What to tell me{at && ` about ${at}`}</DialogTitle>
           <DialogDescription>
             Alerts that are off still show up here in the dashboard. How they reach you is in{" "}
             <Link href="/settings/notifications" onClick={done}>
@@ -43,10 +45,12 @@ export function TellingDialog({ settings, open, onOpenChange }: { settings: Quer
   )
 }
 
-const save = async (s: AlertSettings) => queryCache.set<AlertSettings>(alertKeys.settings, await alertApi.save(s))
+const saveAt = async (at: string, s: AlertSettings) => queryCache.set<AlertSettings>(alertKeys(at).settings, await alertApi(at).save(s))
 
 // Its own part, so that it starts from what is saved each time it opens.
 function TellingForm({ saved, onDone }: { saved: AlertSettings; onDone: () => void }) {
+  const { at } = usePlace()
+  const save = (s: AlertSettings) => saveAt(at, s)
   const [d, setD] = React.useState(saved)
   const [before] = React.useState(saved)
   const [busy, setBusy] = React.useState(false)
@@ -64,7 +68,7 @@ function TellingForm({ saved, onDone }: { saved: AlertSettings; onDone: () => vo
     setBusy(true)
     const r = await runAction(() => save(d), {
       success: {
-        title: "Saved what to tell you",
+        title: `Saved what to tell you${at && ` about ${at}`}`,
         undo: { undo: () => void runAction(() => save(before), { success: "What to tell you is as before", error: "Could not take it back", invalidate: alertsChanged }) },
       },
       error: "Could not save what to tell you",
@@ -78,7 +82,7 @@ function TellingForm({ saved, onDone }: { saved: AlertSettings; onDone: () => vo
   return (
     <form onSubmit={(e) => void submit(e)} className="flex min-w-0 flex-col gap-5">
       <ul className="flex flex-col">
-        {alertKinds.map((k) => (
+        {kindsAt(at).map((k) => (
           <li key={k.id} className="flex items-center justify-between gap-4 border-b py-2 last:border-b-0">
             <div className="min-w-0">
               <Label htmlFor={`${id}${k.id}`}>{k.title}</Label>

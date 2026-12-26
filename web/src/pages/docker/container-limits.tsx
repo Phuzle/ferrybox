@@ -8,15 +8,18 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/c
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { runAction } from "@/lib/actions"
-import { cores, cpusFit, cpusRange, dockerChanged, GB, inGB, memNow, memoryFits, memoryRange, size, suggestMemory } from "@/lib/docker"
-import { dockerApi, dockerKeys, type Container, type DockerStatus } from "@/lib/docker-api"
+import { cores, cpusFit, cpusRange, GB, inGB, memNow, memoryFits, memoryRange, size, suggestMemory } from "@/lib/docker"
+import { type Container, type DockerStatus } from "@/lib/docker-api"
+import { onPlace } from "@/lib/docker-place"
 import { refusal } from "@/lib/docker-run"
 import { sentence } from "@/lib/format"
+import { usePlace } from "@/lib/use-place"
 import { useQuery } from "@/lib/use-query"
 import { took } from "@/pages/docker/container-actions"
 
 export function LimitsDialog({ c, open, onOpenChange }: { c: Container; open: boolean; onOpenChange: (open: boolean) => void }) {
-  const machine = useQuery<DockerStatus>(dockerKeys.status).data?.machine ?? undefined
+  const p = usePlace()
+  const machine = useQuery<DockerStatus>(p.keys.status).data?.machine ?? undefined
   const id = React.useId()
   const suggested = suggestMemory(c, machine)
   const [mem, setMem] = React.useState(c.mem_limit ? inGB(c.mem_limit) : suggested ? inGB(suggested) : "")
@@ -45,21 +48,21 @@ export function LimitsDialog({ c, open, onOpenChange }: { c: Container; open: bo
     const change = { ...(mem !== inGB(before.memory) && memory !== before.memory && { memory }), ...(cpus !== before.cpus && { cpus }) }
     if (Object.keys(change).length === 0) return onOpenChange(false)
     setBusy(true)
-    const r = await runAction(() => dockerApi.limits(c.name, { ...change, ...(failed?.below && { force: true }) }), {
+    const r = await runAction(() => p.api.limits(c.name, { ...change, ...(failed?.below && { force: true }) }), {
       success: (a) => ({
-        title: `Changed the limits of ${c.name}`,
+        title: `Changed the limits of ${c.name}${onPlace(p.at)}`,
         description: [`${memory ? size(memory) : "No limit on"} memory, ${cpus ? cores(cpus) : "no limit on CPU"}`, ...a.notes.map(sentence)].join(". "),
         undo: {
           undo: () =>
-            void runAction(async () => took(await dockerApi.limits(c.name, { ...before, force: true })), { success: `The limits of ${c.name} are as before`, error: `Could not change the limits of ${c.name}`, invalidate: dockerChanged }),
+            void runAction(async () => took(p, await p.api.limits(c.name, { ...before, force: true })), { success: `The limits of ${c.name}${onPlace(p.at)} are as before`, error: `Could not change the limits of ${c.name}${onPlace(p.at)}`, invalidate: p.changed }),
         },
       }),
-      error: `Could not change the limits of ${c.name}`,
+      error: `Could not change the limits of ${c.name}${onPlace(p.at)}`,
       quiet: true,
     })
     setBusy(false)
     if (r.ok) {
-      took(r.value)
+      took(p, r.value)
       return onOpenChange(false)
     }
     const no = refusal(r.error)
@@ -75,7 +78,7 @@ export function LimitsDialog({ c, open, onOpenChange }: { c: Container; open: bo
       <DialogContent className="sm:max-w-lg">
         <form onSubmit={(e) => void save(e)} className="contents" noValidate>
           <DialogHeader>
-            <DialogTitle className="pr-8 leading-snug wrap-anywhere">Limits of {c.name}</DialogTitle>
+            <DialogTitle className="pr-8 leading-snug wrap-anywhere">Limits of {c.name}{onPlace(p.at)}</DialogTitle>
             <DialogDescription>They work at once, without a restart. Leave one empty for no limit.</DialogDescription>
           </DialogHeader>
           <FieldGroup>

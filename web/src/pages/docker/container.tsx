@@ -10,12 +10,13 @@ import { Segments } from "@/components/segments"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { copyText } from "@/lib/actions"
-import { blocked, cores, cpuNow, cpuText, drawn, gapOf, GB, isUp, live, MB, memNow, percent, published, size, statesKnown, stateWord, suggestMemory, whyOf, type DockerView, type Metric } from "@/lib/docker"
-import { containerPath, containersPath, dockerKeys, likePath, type Container, type ContainerDetail, type RestartRule, type Series } from "@/lib/docker-api"
+import { blocked, cores, cpuNow, cpuText, drawn, gapOf, GB, isUp, live, MB, memNow, percent, published, size, statesKnown, suggestMemory, whyOf, wordOf, isFinished, type DockerView, type Metric } from "@/lib/docker"
+import { containerPath, containersPath, likePath, type Container, type ContainerDetail, type RestartRule, type Series } from "@/lib/docker-api"
+import { pageAt, placeName } from "@/lib/docker-place"
 import { timeAgo } from "@/lib/format"
-import { thisComputer } from "@/lib/platform"
 import { Link, navigate, setSearchParams, useSearchParam } from "@/lib/router"
 import { useDocker } from "@/lib/use-docker"
+import { usePlace } from "@/lib/use-place"
 import { useQuery } from "@/lib/use-query"
 import { ContainerState, DockerPage, quietLink } from "@/pages/docker/bits"
 import { useContainerActions, useRemove, type ContainerActions } from "@/pages/docker/container-actions"
@@ -39,8 +40,9 @@ const restarts: Record<RestartRule, string> = {
 }
 
 export function ContainerPage({ name }: { name: string }) {
+  const p = usePlace()
   const v = useDocker()
-  const detail = useQuery<ContainerDetail>(dockerKeys.container(name), { pollMs: 5_000 })
+  const detail = useQuery<ContainerDetail>(p.keys.container(name), { pollMs: 5_000 })
   const { act, dialogs } = useContainerActions(v.containers)
   const asked = useSearchParam("tab")
   const tab = tabs.find((t) => t.id === asked)?.id ?? "overview"
@@ -56,7 +58,7 @@ export function ContainerPage({ name }: { name: string }) {
         ) : (
           <Nothing>
             There is no container with this name. It may have been removed.{" "}
-            <Link href={containersPath} className={quietLink}>
+            <Link href={p.to(containersPath)} className={quietLink}>
               All containers
             </Link>
           </Nothing>
@@ -86,11 +88,11 @@ function Summary({ v, c }: { v: DockerView; c: Container }) {
     <span className="flex flex-wrap items-baseline gap-x-2">
       <ContainerState v={v} c={c} />
       <span className="min-w-0">
-        {!statesKnown(v) ? `Last known: ${stateWord[c.state].toLowerCase()}. ${why}` : why ? (v.health === "stopped" ? `${why} Start it to use this container.` : why) : whyOf(c)}
+        {!statesKnown(v) ? `Last known: ${wordOf(c).toLowerCase()}. ${why}` : why ? (v.health === "stopped" ? `${why} Start it to use this container.` : why) : whyOf(c)}
         {live(v) && c.state === "restarting" && (
           <>
             {". "}
-            <Link href={`${containerPath(c.name)}?tab=logs`} className={quietLink}>
+            <Link href={containerPath(c.name, v.place, "logs")} className={quietLink}>
               See its log
             </Link>
           </>
@@ -103,7 +105,10 @@ function Summary({ v, c }: { v: DockerView; c: Container }) {
 function Actions({ v, c, act }: { v: DockerView; c: Container; act: ContainerActions }) {
   const why = blocked(v)
   const off = !!why
-  const remove = useRemove(c.name, () => navigate(containersPath))
+  const p = usePlace()
+  // Not when one has gone to another page meanwhile.
+  const own = containerPath(c.name, p.at).split("?")[0]
+  const remove = useRemove(c.name, () => window.location.pathname === own && pageAt() === p.at && navigate(p.to(containersPath)))
   return (
     <>
       <DropdownMenu>
@@ -117,7 +122,7 @@ function Actions({ v, c, act }: { v: DockerView; c: Container; act: ContainerAct
             <GaugeIcon />
             Change limits
           </DropdownMenuItem>
-          <DropdownMenuItem disabled={off} onSelect={() => navigate(likePath(c.name))}>
+          <DropdownMenuItem disabled={off} onSelect={() => navigate(p.to(likePath(c.name)))}>
             <CopyPlusIcon />
             Run another like this
           </DropdownMenuItem>
@@ -136,7 +141,7 @@ function Actions({ v, c, act }: { v: DockerView; c: Container; act: ContainerAct
       {c.state === "stopped" ? (
         <Button disabled={off} title={why} onClick={() => act.start(c)}>
           <PlayIcon data-icon="inline-start" />
-          Start
+          {isFinished(c) ? "Run it again" : "Start"}
         </Button>
       ) : (
         <>
@@ -156,15 +161,17 @@ function Actions({ v, c, act }: { v: DockerView; c: Container; act: ContainerAct
 }
 
 function Overview({ v, c, act }: { v: DockerView; c: Container; act: ContainerActions }) {
+  const p = usePlace()
+  const where = placeName(p.at)
   const why = blocked(v)
   const ports = published(c)
   const facts: [string, React.ReactNode][] = [["Image", <span key="image" className="wrap-anywhere">{c.image}</span>]]
-  if (ports.length) facts.push([ports.length > 1 ? `Ports on ${thisComputer}` : `Port on ${thisComputer}`, `${ports.join(", ")}${c.ports.some((p) => p.host && p.open) ? ", for other computers too" : ""}`])
-  if (statesKnown(v) && v.health !== "stopped" && Date.parse(c.since) > 0) facts.push([c.state === "stopped" ? "Stopped" : "Started", timeAgo(c.since)])
+  if (ports.length) facts.push([ports.length > 1 ? `Ports on ${where}` : `Port on ${where}`, `${ports.join(", ")}${c.ports.some((p) => p.host && p.open) ? ", for other computers too" : ""}`])
+  if (statesKnown(v) && v.health !== "stopped" && Date.parse(c.since) > 0) facts.push([isFinished(c) ? "Finished" : c.state === "stopped" ? "Stopped" : "Started", timeAgo(c.since)])
   if (c.project)
     facts.push([
       "Project",
-      <Link key="project" href={`${containersPath}?project=${encodeURIComponent(c.project)}`} className={quietLink}>
+      <Link key="project" href={p.to(`${containersPath}?project=${encodeURIComponent(c.project)}`)} className={quietLink}>
         {c.project}
       </Link>,
     ])
@@ -202,7 +209,7 @@ function Overview({ v, c, act }: { v: DockerView; c: Container; act: ContainerAc
         <Field label="Written inside it">{size(c.written)}</Field>
         {c.log_size !== undefined && (
           <Field label="Log">
-            <Link href={`${containerPath(c.name)}?tab=logs`} className={quietLink}>
+            <Link href={containerPath(c.name, p.at, "logs")} className={quietLink}>
               {size(c.log_size)}
             </Link>
             <span className="text-muted-foreground">{c.log_cap ? `, kept under ${size(c.log_cap)}` : ", no size limit"}</span>
@@ -221,7 +228,7 @@ function Others({ v, names }: { v: DockerView; names: string[] }) {
         const o = v.containers.find((x) => x.name === n)
         return (
           <li key={n} className="flex flex-wrap items-baseline gap-x-4">
-            {o ? <Link href={containerPath(n)} className={quietLink}>{n}</Link> : n}
+            {o ? <Link href={containerPath(n, v.place)} className={quietLink}>{n}</Link> : n}
             {o ? <ContainerState v={v} c={o} /> : <span className="text-muted-foreground">Removed</span>}
           </li>
         )
@@ -232,13 +239,14 @@ function Others({ v, names }: { v: DockerView; names: string[] }) {
 
 // UsageChart is the page's one chart: its CPU or its memory, with its limit.
 function UsageChart({ v, c }: { v: DockerView; c: Container }) {
+  const { keys } = usePlace()
   const metric: Metric = useSearchParam("show") === "cpu" ? "cpu" : "memory"
   const askedRange = useSearchParam("range")
   const range = ranges.find((r) => r.id === askedRange) ?? ranges[1]
   const pollMs = historyPoll(range.id)
-  const history = useQuery<Series>(dockerKeys.history(range.id, c.name), { pollMs })
+  const history = useQuery<Series>(keys.history(range.id, c.name), { pollMs })
   // The machine's, to tell a container that did not run from nobody measuring.
-  const machine = useQuery<Series>(dockerKeys.history(range.id), { pollMs })
+  const machine = useQuery<Series>(keys.history(range.id), { pollMs })
   const cpu = metric === "cpu"
   const limit = cpu ? c.cpu_limit && c.cpu_limit * 100 : c.mem_limit
   const d = history.data && drawn(history.data, metric)

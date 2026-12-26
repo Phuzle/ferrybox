@@ -13,7 +13,7 @@ import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { copyText } from "@/lib/actions"
-import { blocked, countUp, filters, groupsOf, isUp, live, matches, memNow, needsLook, statesKnown, type DockerView, type Group } from "@/lib/docker"
+import { blocked, filters, groupsOf, isOff, isUp, live, matches, memNow, needsLook, runningText, statesKnown, tally, type DockerView, type Group } from "@/lib/docker"
 import type { Container } from "@/lib/docker-api"
 import { plural } from "@/lib/format"
 import { setSearchParams, useSearchParam } from "@/lib/router"
@@ -29,10 +29,10 @@ const example = "docker run -d --name mailpit -p 8025:8025 axllent/mailpit"
 function summaryOf(v: DockerView): string | undefined {
   const n = v.containers.length
   if (v.loading || n === 0) return undefined
-  if (v.health === "stopped") return `${plural(n, "container")}, all stopped with Docker`
-  if (!statesKnown(v)) return "Which ones run is not known. The figures are from before Docker stopped answering."
+  if (v.health === "stopped" && !v.place) return `${plural(n, "container")}, all stopped with Docker`
+  if (!statesKnown(v)) return `${v.place ? "The last known list. " : ""}Which ones run is not known. The figures are from before Docker stopped answering.`
   const looks = live(v) ? v.containers.filter(needsLook).length : 0
-  return `${countUp(v.containers)} of ${plural(n, "container")} running${looks ? `, ${looks} ${looks === 1 ? "needs" : "need"} a look` : ""}`
+  return `${runningText(v.containers)}${looks ? `, ${looks} ${looks === 1 ? "needs" : "need"} a look` : ""}`
 }
 
 export function ContainersPage() {
@@ -178,7 +178,7 @@ function GroupRows({ v, g, first, act, most, open, onOpen }: { v: DockerView; g:
           <span className="font-medium wrap-anywhere text-foreground">{g.name}</span>
           {statesKnown(v) && v.health !== "stopped" && (
             <span className="ml-2 whitespace-nowrap">
-              {countUp(g.all)} of {g.all.length} running
+              {tally(g.all)}
             </span>
           )}
         </TableHead>
@@ -217,7 +217,7 @@ function GroupActions({ why, g, act }: { why?: string; g: Group; act: ContainerA
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-auto max-w-64 min-w-44">
-        <DropdownMenuItem disabled={!!why || !g.all.some((c) => c.state === "stopped")} onSelect={() => act.startAll(g.all, g.name)}>
+        <DropdownMenuItem disabled={!!why || !g.all.some(isOff)} onSelect={() => act.startAll(g.all, g.name)}>
           <PlayIcon />
           Start all
         </DropdownMenuItem>

@@ -1,7 +1,7 @@
 // Docker > Overview: does it work, what is filling up, and who uses it.
 
 import * as React from "react"
-import { ChevronRightIcon } from "lucide-react"
+import { ChevronRightIcon, PlusIcon } from "lucide-react"
 
 import { LineChart } from "@/components/line-chart"
 import { Failed, Nothing, PageHeader, Reading, Section } from "@/components/page"
@@ -9,32 +9,68 @@ import { Segments } from "@/components/segments"
 import { State, Why } from "@/components/state"
 import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { asOf, countUp, cpuNow, cpuText, drawn, fullTone, GB, live, looksOf, memNow, percent, size, whyOf, type DockerView, type Look } from "@/lib/docker"
-import { cleanupPath, containerPath, containersPath, dockerKeys, runPath, type HistoryRange, type Machine, type Series } from "@/lib/docker-api"
+import { asOf, cpuNow, cpuText, drawn, fullTone, GB, live, looksOf, memNow, percent, runningText, size, whyOf, type DockerView, type Look } from "@/lib/docker"
+import { cleanupPath, containerPath, containersPath, runPath, type HistoryRange, type Machine, type Series } from "@/lib/docker-api"
 import { alertsPath, withAlerts } from "@/lib/docker-alerts"
-import { Link, rowLink } from "@/lib/router"
+import { placeName } from "@/lib/docker-place"
+import { plural } from "@/lib/format"
+import { Link, rowLink, setSearchParams } from "@/lib/router"
 import { useDocker } from "@/lib/use-docker"
 import { useAlerts } from "@/lib/use-docker-alerts"
+import { usePlace } from "@/lib/use-place"
+import { usePlaces } from "@/lib/use-places"
 import { useQuery } from "@/lib/use-query"
 import { DockerPage, Meter, quietLink } from "@/pages/docker/bits"
+import { PlacesTable } from "@/pages/docker/places-table"
 import { historyPoll, ranges } from "@/pages/docker/ranges"
+import { ServerMenu } from "@/pages/docker/server-actions"
 
 export function DockerOverviewPage() {
+  const p = usePlace()
   const v = useDocker()
+  const { places } = usePlaces()
   const alerts = useAlerts().data
-  const looks = live(v) ? withAlerts(looksOf(v), alerts?.open) : []
+  const looks = live(v) ? withAlerts(looksOf(v), alerts?.open, p.at) : []
   const n = v.containers.length
-  const summary = live(v) && n > 0 ? `${countUp(v.containers)} of ${n} containers running${v.status?.provider === "colima" ? ", through Colima" : ""}` : undefined
+  const summary = live(v) && n > 0 ? `${runningText(v.containers)}${v.status?.provider === "colima" ? ", through Colima" : ""}` : undefined
   // With Docker off there is nothing in use.
-  const last = v.health !== "stopped"
+  const last = v.health !== "stopped" && (live(v) || !v.place || !!v.machine)
+  const badges = <Answer v={v} looks={looks.length} />
+  const servers = places?.filter((x) => x.at).length ?? 0
+  // With servers, this computer's overview begins with all of them.
+  const header =
+    p.server || servers === 0 ? (
+      <PageHeader title="Docker" badges={badges} summary={summary} actions={p.server && <ServerMenu at={p.at} />} />
+    ) : (
+      <>
+        <PageHeader
+          title="Docker"
+          summary={`On ${placeName("")} and ${plural(servers, "server")}`}
+          actions={
+            <Button variant="outline" onClick={() => setSearchParams({ new: "server" })}>
+              <PlusIcon data-icon="inline-start" />
+              Add a server
+            </Button>
+          }
+        />
+        <PlacesTable places={places!} />
+        <div className="mt-4">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <h2 className="text-lg font-medium tracking-[-0.01em] first-letter:uppercase">{placeName("")}</h2>
+            {badges}
+          </div>
+          {summary && <p className="mt-0.5 text-muted-foreground">{summary}</p>}
+        </div>
+      </>
+    )
   return (
-    <DockerPage v={v} what="Docker" header={<PageHeader title="Docker" badges={<Answer v={v} looks={looks.length} />} summary={summary} />}>
+    <DockerPage v={v} what="Docker" header={header}>
       {v.machine && last && <Room m={v.machine} at={live(v) ? undefined : v.status?.at} />}
       {looks.length > 0 && <Looks looks={looks} />}
       {n === 0 && live(v) ? (
         <Nothing>
           No containers yet.{" "}
-          <Link href={runPath} className={quietLink}>
+          <Link href={p.to(runPath)} className={quietLink}>
             Run one
           </Link>
           , or start one with docker or docker compose as usual: it shows up here by itself.
@@ -53,13 +89,14 @@ export function DockerOverviewPage() {
 
 function Answer({ v, looks }: { v: DockerView; looks: number }) {
   if (v.loading || v.health === "absent" || v.health === "stopped") return null
-  if (!live(v)) return <State tone="bad">Not answering</State>
+  if (!live(v)) return <State tone="bad">{v.health === "no_permission" ? "No permission" : v.place && v.health === "unreachable" ? "Can't be reached" : "Not answering"}</State>
   return looks > 0 ? <State tone="warn">{looks === 1 ? "1 thing needs a look" : `${looks} things need a look`}</State> : <State tone="ok">All fine</State>
 }
 
 // Room: the three things that run out. at is when they were read, while that
 // is not now.
 function Room({ m, at }: { m: Machine; at?: string }) {
+  const place = usePlace()
   const parts: [string, number, string][] = [
     ["Memory", percent(m.memory_used, m.memory), `${size(m.memory_used)} of ${size(m.memory)}`],
     ["Processor", m.cpu, `${cpuText(m.cpu)} of ${m.cpus} cores`],
@@ -79,7 +116,7 @@ function Room({ m, at }: { m: Machine; at?: string }) {
           </dd>
           {label === "Disk" && !at && fullTone(p) !== "ok" && (
             <dd className="mt-2">
-              <Link href={cleanupPath} className={quietLink}>
+              <Link href={place.to(cleanupPath)} className={quietLink}>
                 See what can be freed
               </Link>
             </dd>
@@ -94,6 +131,7 @@ function Room({ m, at }: { m: Machine; at?: string }) {
 const fewLooks = 6
 
 function Looks({ looks }: { looks: Look[] }) {
+  const p = usePlace()
   const [all, setAll] = React.useState(false)
   const shown = all || looks.length <= fewLooks + 2 ? looks : looks.slice(0, fewLooks)
   return (
@@ -102,7 +140,7 @@ function Looks({ looks }: { looks: Look[] }) {
       plain
       actions={
         <Button asChild variant="ghost" className="text-muted-foreground">
-          <Link href={alertsPath}>All alerts</Link>
+          <Link href={p.to(alertsPath)}>All alerts</Link>
         </Button>
       }
     >
@@ -132,7 +170,8 @@ function Looks({ looks }: { looks: Look[] }) {
 
 function MemoryChart({ machine }: { machine?: Machine }) {
   const [range, setRange] = React.useState<HistoryRange>("24h")
-  const history = useQuery<Series>(dockerKeys.history(range), { pollMs: historyPoll(range) })
+  const { keys, at } = usePlace()
+  const history = useQuery<Series>(keys.history(range), { pollMs: historyPoll(range) })
   const d = history.data && drawn(history.data, "memory")
   return (
     <Section title="Memory in use" plain actions={<Segments label="Time" value={range} options={ranges} onPick={setRange} />}>
@@ -147,7 +186,7 @@ function MemoryChart({ machine }: { machine?: Machine }) {
           points={400}
           format={(x) => size(x * GB)}
           tick={(x) => `${Number(x.toFixed(2))} GB`}
-          label="Memory in use on the machine Docker runs on"
+          label={at ? `Memory in use on ${at}` : "Memory in use on the machine Docker runs on"}
           level={machine && { value: machine.memory / GB, label: "All there is" }}
           gap="Not measured"
         />
@@ -161,6 +200,7 @@ function MemoryChart({ machine }: { machine?: Machine }) {
 }
 
 function Users({ v }: { v: DockerView }) {
+  const p = usePlace()
   const [by, setBy] = React.useState<"mem" | "cpu">("mem")
   const uses = by === "mem" ? memNow : cpuNow
   const top = v.containers.filter((c) => c.usage).sort((a, b) => uses(b) - uses(a) || a.name.localeCompare(b.name)).slice(0, 5)
@@ -182,9 +222,9 @@ function Users({ v }: { v: DockerView }) {
           </TableHeader>
           <TableBody>
             {top.map((c) => (
-              <TableRow key={c.id} {...rowLink(containerPath(c.name))}>
+              <TableRow key={c.id} {...rowLink(containerPath(c.name, v.place))}>
                 <TableCell className="whitespace-normal">
-                  <Link href={containerPath(c.name)} className="font-medium wrap-anywhere underline-offset-4 hover:underline">
+                  <Link href={containerPath(c.name, v.place)} className="font-medium wrap-anywhere underline-offset-4 hover:underline">
                     {c.name}
                   </Link>
                   {known && <Why text={whyOf(c)} />}
@@ -199,7 +239,7 @@ function Users({ v }: { v: DockerView }) {
         </Table>
       )}
       <Button asChild variant="ghost" className="self-start text-muted-foreground">
-        <Link href={containersPath}>{v.containers.length === 1 ? "All containers" : `All ${v.containers.length} containers`}</Link>
+        <Link href={p.to(containersPath)}>{v.containers.length === 1 ? "All containers" : `All ${v.containers.length} containers`}</Link>
       </Button>
     </Section>
   )

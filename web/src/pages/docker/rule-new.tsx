@@ -6,6 +6,7 @@ import { Segments } from "@/components/segments"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { draftOf, settingsOf, sparedBy, wrong, type OwnKind } from "@/lib/docker-rules"
+import { onPlace } from "@/lib/docker-place"
 import type { Docker } from "@/lib/use-docker"
 import { addRule } from "@/pages/docker/rule-actions"
 import { DryRun, RuleSentence, Spared } from "@/pages/docker/rule-fields"
@@ -37,13 +38,13 @@ function NewRuleForm({ v, onDone }: { v: Docker; onDone: () => void }) {
     e.preventDefault()
     if (by.all || why || busy) return
     setBusy(true)
-    if (await addRule(kind, settings)) onDone()
+    if (await addRule(v.place, kind, settings)) onDone()
     else setBusy(false)
   }
   return (
     <form onSubmit={(e) => void save(e)} className="flex min-w-0 flex-col gap-5">
       <DialogHeader>
-        <DialogTitle>New rule</DialogTitle>
+        <DialogTitle className="pr-8 leading-snug wrap-anywhere">New rule{onPlace(v.place)}</DialogTitle>
         <DialogDescription>When should ferrybox do something by itself?</DialogDescription>
       </DialogHeader>
       <Segments label="Kind of rule" value={kind} options={kinds} onPick={setKind} />

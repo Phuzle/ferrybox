@@ -5,7 +5,9 @@
 import { runAction } from "@/lib/actions"
 import { activityKeys } from "@/lib/activity"
 import { ApiError, confirmFirst, request, type Confirm } from "@/lib/api"
-import { dockerChanged, size } from "@/lib/docker"
+import { size } from "@/lib/docker"
+import { placeAt } from "@/lib/docker-api"
+import { atPlace, onPlace } from "@/lib/docker-place"
 import { sentence, timeAgo } from "@/lib/format"
 import { queryCache } from "@/lib/query"
 
@@ -56,24 +58,25 @@ export type CleanupJob = {
 }
 
 const base = "/v1/docker/cleanup"
-export const cleanupKeys = { list: base, job: (id: string) => `${base}/jobs/${encodeURIComponent(id)}` }
+// cleanupKeys and cleanupApi are those of one place (lib/docker-place).
+export const cleanupKeys = (at: string) => ({ list: atPlace(at, base), job: (id: string) => atPlace(at, `${base}/jobs/${encodeURIComponent(id)}`) })
 
-export const cleanupApi = {
+export const cleanupApi = (at: string) => ({
   // fresh asks Docker, which can take many seconds. Without it the daemon
   // gives what it read a moment ago.
-  fresh: () => request<CleanupList>("GET", `${base}?fresh=1`),
+  fresh: () => request<CleanupList>("GET", atPlace(at, `${base}?fresh=1`)),
   // ask changes nothing: it answers with exactly what would go.
   ask: async (ids: string[]): Promise<CleanupQuestion> => {
-    const r = await confirmFirst<unknown>("POST", base, { ids })
+    const r = await confirmFirst<unknown>("POST", atPlace(at, base), { ids })
     if ("confirm" in r) return r.confirm as CleanupQuestion
     throw new Error("the daemon answered without asking to confirm")
   },
-  free: (ids: string[], token: string) => request<CleanupJob>("POST", `${base}?confirm=${encodeURIComponent(token)}`, { ids }),
-  cancel: (id: string) => request<CleanupJob>("POST", `${cleanupKeys.job(id)}/cancel`),
-}
+  free: (ids: string[], token: string) => request<CleanupJob>("POST", atPlace(at, `${base}?confirm=${encodeURIComponent(token)}`), { ids }),
+  cancel: (id: string) => request<CleanupJob>("POST", atPlace(at, `${base}/jobs/${encodeURIComponent(id)}/cancel`)),
+})
 
 // cleanupChanged are the keys to ask again after something was freed.
-export const cleanupChanged = (key: string) => key === base || key === activityKeys.list || dockerChanged(key)
+export const cleanupChanged = (at: string) => (key: string) => key === cleanupKeys(at).list || key === activityKeys.list || placeAt(at).changed(key)
 
 // ---- the list
 
@@ -183,20 +186,20 @@ export async function followed(id: string, get: () => Promise<CleanupJob>, pause
 // freeNow starts it, and says how it ended wherever the user is by then.
 // started gets the job as soon as there is one; when it could not even start,
 // that is the answer.
-export async function freeNow(ids: string[], token: string, started: (j: CleanupJob) => void): Promise<unknown> {
+export async function freeNow(at: string, ids: string[], token: string, started: (j: CleanupJob) => void): Promise<unknown> {
   let begun = false
   const r = await runAction(
     async () => {
-      const j = await cleanupApi.free(ids, token)
+      const j = await cleanupApi(at).free(ids, token)
       begun = true
-      queryCache.set(cleanupKeys.job(j.id), j)
+      queryCache.set(cleanupKeys(at).job(j.id), j)
       started(j)
-      const end = await followed(j.id, () => queryCache.fetch<CleanupJob>(cleanupKeys.job(j.id)))
+      const end = await followed(j.id, () => queryCache.fetch<CleanupJob>(cleanupKeys(at).job(j.id)))
       const said = resultOf(end)
       if (!end.items.some((i) => i.state === "removed") && end.state !== "cancelled") throw new Error(said.text)
       return said
     },
-    { success: (said) => ({ title: said.title, description: said.good ? undefined : said.text }), error: "Nothing was freed", invalidate: cleanupChanged }
+    { success: (said) => ({ title: `${said.title}${onPlace(at)}`, description: said.good ? undefined : said.text }), error: `Nothing was freed${onPlace(at)}`, invalidate: cleanupChanged(at) }
   )
   return r.ok || begun ? undefined : r.error
 }

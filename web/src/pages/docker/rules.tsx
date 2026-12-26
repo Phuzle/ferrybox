@@ -13,6 +13,7 @@ import { ruleKeys, rulePath, waiting, type Rule, type RuleList } from "@/lib/doc
 import { sentence } from "@/lib/format"
 import { Link, rowLink } from "@/lib/router"
 import { useDocker } from "@/lib/use-docker"
+import { usePlace } from "@/lib/use-place"
 import { useQuery } from "@/lib/use-query"
 import { DockerPage } from "@/pages/docker/bits"
 import { flipRule } from "@/pages/docker/rule-actions"
@@ -21,12 +22,13 @@ import { TurnOnRepair } from "@/pages/docker/rule-repair"
 
 export function DockerRulesPage() {
   const v = useDocker()
-  const rules = useQuery<RuleList>(ruleKeys.list, { pollMs: 10_000 })
+  const rules = useQuery<RuleList>(ruleKeys(v.place).list, { pollMs: 10_000 })
   const [adding, setAdding] = React.useState(false)
   const [asking, setAsking] = React.useState(false)
   const list = rules.data?.rules ?? []
   const plain = list.filter((r) => r.kind !== "repair")
-  const repair = list.find((r) => r.kind === "repair")
+  // A server's connection comes back by itself anyway.
+  const repair = v.place ? undefined : list.find((r) => r.kind === "repair")
   const wait = waiting(v.health)
   return (
     <DockerPage
@@ -35,7 +37,7 @@ export function DockerRulesPage() {
       header={
         <PageHeader
           title="Rules"
-          summary="What ferrybox does with your containers by itself."
+          summary={v.place ? `What ferrybox does with the containers of ${v.place} by itself.` : "What ferrybox does with your containers by itself."}
           actions={
             <Button disabled={!rules.data || v.loading || v.health === "absent"} onClick={() => setAdding(true)}>
               <PlusIcon data-icon="inline-start" />
@@ -70,6 +72,7 @@ export function DockerRulesPage() {
 }
 
 function RuleTable({ label, list, headless, onTurnOn }: { label: string; list: Rule[]; headless?: boolean; onTurnOn?: () => void }) {
+  const { at } = usePlace()
   const now = useNow()
   return (
     <Table aria-label={label} className={headless ? "border-t" : undefined}>
@@ -84,7 +87,7 @@ function RuleTable({ label, list, headless, onTurnOn }: { label: string; list: R
       )}
       <TableBody>
         {list.map((r) => {
-          const href = rulePath(r.id)
+          const href = rulePath(r.id, at)
           const last = r.last ? clock(Date.parse(r.last.at), now) : undefined
           return (
             <TableRow key={r.id} {...rowLink(href)}>
@@ -96,7 +99,7 @@ function RuleTable({ label, list, headless, onTurnOn }: { label: string; list: R
               </TableCell>
               <TableCell className="hidden w-44 text-muted-foreground tabular-nums sm:table-cell">{last ? sentence(last) : r.on ? "Not yet" : ""}</TableCell>
               <TableCell className="w-12 text-right">
-                <Switch checked={r.on} aria-label={r.text} onCheckedChange={(on) => (on && onTurnOn ? onTurnOn() : void flipRule(r, on))} />
+                <Switch checked={r.on} aria-label={r.text} onCheckedChange={(on) => (on && onTurnOn ? onTurnOn() : void flipRule(at, r, on))} />
               </TableCell>
             </TableRow>
           )

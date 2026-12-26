@@ -6,9 +6,9 @@ import { ContainerIcon } from "lucide-react"
 
 import type { Values } from "@/lib/chart"
 import { registerCommandProvider } from "@/lib/commands"
-import { cleanupPath, containerPath, dockerKeys, type Acted, type Container, type ContainerList, type ContainerState, type DockerHealth, type DockerStatus, type Machine, type Series } from "@/lib/docker-api"
+import { cleanupPath, containerPath, placeAt, type Acted, type Container, type ContainerList, type ContainerState, type DockerHealth, type DockerStatus, type Machine, type Series } from "@/lib/docker-api"
+import { atPlace, pageAt, placeName, placeOf } from "@/lib/docker-place"
 import { clockText, dateTime, sentence, timeAgo } from "@/lib/format"
-import { thisComputer } from "@/lib/platform"
 import { byTone, type Tone } from "@/lib/tone"
 
 export const MB = 1024 ** 2
@@ -33,6 +33,8 @@ export function nameList(names: string[]): string {
 
 // DockerView is the two answers every page is made from.
 export type DockerView = {
+  // Whose Docker it is: "" is this computer, else a server.
+  place: string
   health: DockerHealth
   status?: DockerStatus
   containers: Container[]
@@ -43,12 +45,15 @@ export type DockerView = {
   loading: boolean
 }
 
-export function viewOf(status: DockerStatus | undefined, list: ContainerList | undefined): DockerView {
+export function viewOf(status: DockerStatus | undefined, list: ContainerList | undefined, place = ""): DockerView {
   const health = status?.health ?? list?.health ?? "checking"
   return {
+    place,
     health,
-    status,
-    containers: list?.containers ?? [],
+    // A server's socket is one of ferrybox's own here: it says nothing about
+    // the server.
+    status: status && place ? { ...status, socket: "" } : status,
+    containers: withOneShots(list?.containers ?? []),
     at: list?.at && Date.parse(list.at) > 0 ? list.at : undefined,
     machine: status?.machine ?? undefined,
     loading: !status || !list || health === "checking",
@@ -59,9 +64,12 @@ export const live = (v: DockerView) => v.health === "healthy" && !v.loading
 
 // statesKnown: is each container's state true now? With Docker off nothing
 // runs. When only the way to Docker is broken, the daemon reads the list
-// inside the virtual machine, so one from after the break is true too.
+// inside the virtual machine, so one from after the break is true too. A
+// server can't be looked into another way.
 export function statesKnown(v: DockerView): boolean {
-  if (live(v) || v.health === "stopped") return true
+  if (live(v)) return true
+  if (v.place) return false
+  if (v.health === "stopped") return true
   return v.health === "unreachable" && !!v.at && !!v.status && Date.parse(v.at) >= Date.parse(v.status.since)
 }
 
@@ -78,26 +86,58 @@ export function blocked(v: DockerView): string | undefined {
       return starting(v) ? "Docker is starting." : "Docker is turned off."
     case "absent":
       return "ferrybox found no Docker."
+    case "no_permission":
+      return `ferrybox may not use Docker on ${v.place}.`
     default:
-      return "Actions wait until Docker answers again."
+      return v.place ? `Actions wait until Docker on ${v.place} answers again.` : "Actions wait until Docker answers again."
   }
 }
 
-export type Trouble = { tone: Tone; title: string; body: string }
+// command is what helps, to be run on the server by its owner.
+export type Trouble = { tone: Tone; title: string; body: string; command?: string }
+
+export const permissionCommand = (user?: string) => `sudo usermod -aG docker ${user && /^[\w.-]+$/.test(user) ? user : "$USER"}`
+
+// serverTrouble is the same for a server: since when, why, and how old the
+// list is.
+function serverTrouble(v: DockerView, now: number, user?: string): Trouble | undefined {
+  const s = v.status!
+  const why = s.why ? `${sentence(s.why).replace(/\.?$/, ".")} ` : ""
+  const since = `Since ${asOf(s.since, now)}, ${timeAgo(s.since, now)}.`
+  const old = v.at ? ` What you see here is the last known list, from ${asOf(v.at, now)}.` : ""
+  switch (v.health) {
+    case "unreachable":
+      return { tone: "bad", title: `${v.place} can't be reached`, body: `${since} ${why}Its containers don't need this connection, so they most likely still run.${old}` }
+    case "fault":
+      return { tone: "bad", title: `Docker on ${v.place} does not answer`, body: `${since} ${why}Nobody can tell which containers still run.${old}` }
+    case "stopped":
+      return { tone: "bad", title: `Docker on ${v.place} is turned off`, body: `${since} ${why}Its containers don't run until it is started there.${old}`, command: "sudo systemctl start docker" }
+    case "no_permission":
+      return {
+        tone: "bad",
+        title: `ferrybox may not use Docker on ${v.place}`,
+        body: `${since} The user it logs in with is not in the docker group. Run this on ${v.place}, then connect again. Who is in this group can do anything there, as root can.${old}`,
+        command: permissionCommand(user),
+      }
+    default:
+      return undefined
+  }
+}
 
 // asOf is the moment of the last reading: the time, with the day when that
 // was not today.
 export const asOf = (iso: string, now = Date.now()) => (new Date(iso).toDateString() === new Date(now).toDateString() ? clockText(iso) : dateTime(iso))
 
 // troubleOf is the one line above every Docker page while Docker does not
-// answer.
-export function troubleOf(v: DockerView, now = Date.now()): Trouble | undefined {
+// answer. user is who ferrybox logs in as on a server.
+export function troubleOf(v: DockerView, now = Date.now(), user?: string): Trouble | undefined {
   if (v.loading || !v.status) return undefined
+  if (v.place) return serverTrouble(v, now, user)
   const why = v.status.why ? sentence(v.status.why).replace(/\.?$/, ".") : ""
   const from = v.at ? ` What you see here is from ${asOf(v.at, now)}.` : ""
   switch (v.health) {
     case "unreachable":
-      return { tone: "bad", title: "Docker can't be reached", body: `Its containers are still running. Only the connection from ${thisComputer} to Docker broke, ${timeAgo(v.status.since, now)}.${from}` }
+      return { tone: "bad", title: "Docker can't be reached", body: `Its containers are still running. Only the connection from ${placeName("")} to Docker broke, ${timeAgo(v.status.since, now)}.${from}` }
     case "fault":
       return {
         tone: "bad",
@@ -132,6 +172,48 @@ export const stateWord: Record<ContainerState, string> = { running: "Running", s
 export const isUp = (c: Container) => c.state === "running" || c.state === "unhealthy"
 export const countUp = (list: Container[]) => list.filter(isUp).length
 
+// isFinished: it was to run once, such as a migration, and did. That is no
+// container that is off, and no trouble.
+export const isFinished = (c: Container) => c.state === "stopped" && c.exit === 0 && !!c.one_shot
+export const isOff = (c: Container) => c.state === "stopped" && !isFinished(c)
+
+// withOneShots finds those that ran once where the daemon does not say: what
+// ended well, and is not to start again, before something that needs it
+// began. One that somebody stopped ended after that.
+function withOneShots(all: Container[]): Container[] {
+  const once = (c: Container) =>
+    c.state === "stopped" && c.exit === 0 && (c.restart === "no" || c.restart === "on-failure") && all.some((o) => isUp(o) && o.project === c.project && o.depends_on.includes(c.name) && Date.parse(o.since) >= Date.parse(c.since))
+  return all.map((c) => (c.one_shot === undefined && once(c) ? { ...c, one_shot: true } : c))
+}
+
+export const wordOf = (c: Container) => (isFinished(c) ? "Finished" : stateWord[c.state])
+
+// runningText is the same as one figure of all that should run.
+export function runningText(list: Container[]): string {
+  const done = list.filter(isFinished).length
+  const n = list.length - done
+  return `${countUp(list)} of ${n === 1 ? "1 container" : `${n} containers`} running${done ? `, ${done} finished` : ""}`
+}
+
+// tally is how many are in which state: "8 running, 1 finished".
+export function tally(list: Container[]): string {
+  const n = (word: string, has: (c: Container) => boolean) => {
+    const many = list.filter(has).length
+    return many ? `${many} ${word}` : ""
+  }
+  return [n("running", isUp), n("restarting", (c) => c.state === "restarting"), n("paused", (c) => c.state === "paused"), n("stopped", isOff), n("finished", isFinished)].filter(Boolean).join(", ")
+}
+
+// imageParts takes an image apart: where it is from, its name, and the tag
+// that says which version it is.
+export function imageParts(image: string): { from: string; name: string; tag: string } {
+  const [ref, digest] = image.split("@")
+  const slash = ref.lastIndexOf("/")
+  const colon = ref.indexOf(":", slash + 1)
+  const end = colon < 0 ? ref.length : colon
+  return { from: ref.slice(0, slash + 1), name: ref.slice(slash + 1, end), tag: colon < 0 ? (digest ? digest.replace(/^(sha256:)?(.{12}).*$/, "$2") : "") : ref.slice(colon + 1) }
+}
+
 export const memNow = (c: Container) => c.usage?.memory ?? 0
 export const cpuNow = (c: Container) => c.usage?.cpu ?? 0
 
@@ -150,12 +232,16 @@ const logText = (c: Container) => `${size(c.log_size ?? 0)}${c.log_cap ? `, kept
 // Look is one thing that needs a look, and where to look.
 export type Look = { id: string; tone: Tone; title: string; body: string; href: string }
 
+// killedOften: once can be bad luck.
+export const killedOften = (c: Container) => (c.mem_kills ?? 0) > 1
+
 // containerLooks is trouble, or what will become it.
-function containerLooks(c: Container): Look[] {
+function containerLooks(c: Container, at = ""): Look[] {
   const out: Look[] = []
-  const say = (id: string, tone: Tone, title: string, body: string, tab?: string) => out.push({ id: `${id}:${c.name}`, tone, title, body, href: containerPath(c.name) + (tab ? `?tab=${tab}` : "") })
+  const say = (id: string, tone: Tone, title: string, body: string, tab?: "logs") => out.push({ id: `${id}:${c.name}`, tone, title, body, href: containerPath(c.name, at, tab) })
   if (c.state === "restarting") say("restarting", "bad", `${c.name} keeps restarting`, c.restarts > 0 ? `It ended and started again ${c.restarts === 1 ? "once" : `${c.restarts} times`}` : "It keeps ending and starting again", "logs")
   if (c.state === "unhealthy") say("unhealthy", "warn", `${c.name} is unhealthy`, "Its own health check fails", "logs")
+  if (killedOften(c)) say("kills", "warn", `${c.name} was killed for memory ${c.mem_kills} times`, `Killed ${c.mem_kills} times in 7 days, at its memory limit${c.mem_limit ? ` of ${size(c.mem_limit)}` : ""}`)
   if (c.mem_limit && percent(memNow(c), c.mem_limit) >= nearLimit) say("memory", "warn", `${c.name} is near its memory limit`, `It uses ${size(memNow(c))} of ${size(c.mem_limit)}`)
   if ((c.log_size ?? 0) >= bigLog) say("log", "warn", `The log of ${c.name} is large`, `Its log is ${logText(c)}`, "logs")
   return out
@@ -167,10 +253,10 @@ export const needsLook = (c: Container) => containerLooks(c).length > 0
 // does not answer nobody knows.
 export function looksOf(v: DockerView): Look[] {
   if (!live(v)) return []
-  const out = v.containers.flatMap(containerLooks)
+  const out = v.containers.flatMap((c) => containerLooks(c, v.place))
   const m = v.machine
   const full = m?.disk && m.disk_used !== undefined ? percent(m.disk_used, m.disk) : 0
-  if (full >= diskFull) out.push({ id: "disk", tone: fullTone(full), title: "Docker's disk is nearly full", body: `${size(m!.disk_used!)} of ${size(m!.disk!)} are used. See what can be freed`, href: cleanupPath })
+  if (full >= diskFull) out.push({ id: "disk", tone: fullTone(full), title: v.place ? `The disk of ${v.place} is nearly full` : "Docker's disk is nearly full", body: `${size(m!.disk_used!)} of ${size(m!.disk!)} are used. See what can be freed`, href: atPlace(v.place, cleanupPath) })
   return out.sort((a, b) => byTone(a.tone, b.tone))
 }
 
@@ -183,6 +269,7 @@ const calmExits = [0, 137, 143]
 export function whyOf(c: Container): string {
   return [
     ...containerLooks(c).map((l) => l.body),
+    isFinished(c) && "It runs once, and ended well",
     c.state === "stopped" && c.exit !== undefined && !calmExits.includes(c.exit) && `It ended with exit code ${c.exit}`,
     c.written >= bigWritten && `It wrote ${size(c.written)} inside itself`,
   ]
@@ -214,7 +301,7 @@ export const filters: { id: Filter; name: string; has: (c: Container) => boolean
   { id: "all", name: "All", has: () => true },
   { id: "trouble", name: "Needs a look", has: needsLook },
   { id: "running", name: "Running", has: isUp },
-  { id: "stopped", name: "Stopped", has: (c) => c.state === "stopped" },
+  { id: "stopped", name: "Stopped", has: isOff },
 ]
 
 // matches: q is in its name, project, image or ports.
@@ -224,7 +311,7 @@ export function matches(c: Container, q: string): boolean {
 }
 
 // Trouble first, what is off last.
-const rank = (c: Container) => (c.state === "restarting" ? 0 : c.state === "unhealthy" ? 1 : needsLook(c) ? 2 : c.state === "running" ? 3 : 4)
+const rank = (c: Container) => (c.state === "restarting" ? 0 : c.state === "unhealthy" ? 1 : needsLook(c) ? 2 : c.state === "running" ? 3 : isFinished(c) ? 5 : 4)
 
 export type Group = { id: string; name: string; kind: "project" | "test" | "none"; all: Container[]; rows: Container[] }
 
@@ -292,9 +379,9 @@ export function gapOf(at: number, machine: Series | undefined): string {
 
 // ---- the cache
 
-// dockerChanged are the keys to ask again after something was done: not the
-// histories.
-export const dockerChanged = (key: string) => key === dockerKeys.status || (key.startsWith(dockerKeys.containers) && !key.includes("/history"))
+// dockerChanged are the keys to ask again after something was done, of the
+// page's place: not the histories. usePlace has them of one place.
+export const dockerChanged = (key: string) => placeAt(pageAt()).changed(key)
 
 // withActed is c after an action, before the daemon's list has it.
 export function withActed<T extends Container>(c: T, a: Acted): T {
@@ -303,14 +390,18 @@ export function withActed<T extends Container>(c: T, a: Acted): T {
   return { ...c, id: a.id, state: a.state, since: a.since, exit: a.exit ?? undefined, restarts: a.restarts, usage: off ? null : c.usage, mem_limit: a.mem_limit || undefined, cpu_limit: a.cpu_limit || undefined }
 }
 
+// Every place that was looked at has its containers here.
 registerCommandProvider("docker-containers", (cache) =>
-  (cache.state<ContainerList>(dockerKeys.containers).data?.containers ?? []).map((c) => ({
-    id: `container:${c.name}`,
-    group: "Containers",
-    label: c.name,
-    hint: c.project ?? c.image,
-    keywords: ["docker", "container", c.image, ...published(c)],
-    icon: ContainerIcon,
-    href: containerPath(c.name),
-  }))
+  cache.data<ContainerList>((key) => key.split("?")[0] === placeAt("").keys.containers).flatMap(({ key, data }) => {
+    const at = placeOf(key)
+    return data.containers.map((c) => ({
+      id: `container:${at}:${c.name}`,
+      group: "Containers",
+      label: c.name,
+      hint: [c.project ?? c.image, at].filter(Boolean).join(", "),
+      keywords: ["docker", "container", c.image, ...published(c)],
+      icon: ContainerIcon,
+      href: containerPath(c.name, at),
+    }))
+  })
 )

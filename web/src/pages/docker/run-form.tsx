@@ -13,7 +13,7 @@ import { cores, GB, size } from "@/lib/docker"
 import { imageOf, notesOf, type Filled } from "@/lib/docker-run-draft"
 import { inTerminal } from "@/lib/docker-run-safety"
 import { plural } from "@/lib/format"
-import { thisComputer } from "@/lib/platform"
+import { placeName } from "@/lib/docker-place"
 import { Ports } from "@/pages/docker/run-fields"
 import { More } from "@/pages/docker/run-more"
 import type { RunFormState } from "@/pages/docker/use-run-form"
@@ -102,7 +102,7 @@ export function RunFormView({ form, like, onRun, onClose }: { form: RunFormState
             {nameProblem && <FieldError id={`${id}-name-error`}>{nameProblem}</FieldError>}
           </Field>
 
-          <Ports f={f} none={form.imageFine && !here ? "Which ones it uses is not known before the download." : `None: nothing on ${thisComputer} can connect to it.`} />
+          <Ports f={f} none={form.imageFine && !here ? "Which ones it uses is not known before the download." : `None: nothing on ${placeName()} can connect to it.`} />
 
           <Collapsible open={form.more} onOpenChange={form.setMore} className="border-t pt-2">
             <CollapsibleTrigger asChild>

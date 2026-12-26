@@ -32,8 +32,9 @@ type Asked = { n: number; open: boolean; ids: string[]; job?: string }
 
 export function DockerCleanupPage() {
   const v = useDocker()
-  const known = !!queryCache.state<CleanupList>(cleanupKeys.list).data
-  const list = useQuery<CleanupList>(live(v) || known ? cleanupKeys.list : null, { refresher: cleanupApi.fresh, staleMs: listAge })
+  const keys = cleanupKeys(v.place)
+  const known = !!queryCache.state<CleanupList>(keys.list).data
+  const list = useQuery<CleanupList>(live(v) || known ? keys.list : null, { refresher: cleanupApi(v.place).fresh, staleMs: listAge })
   const [ticks, setTicks] = React.useState<Ticks>({})
   const [open, setOpen] = React.useState<string[]>([])
   const [volume, setVolume] = React.useState<CleanupItem>()
@@ -42,18 +43,18 @@ export function DockerCleanupPage() {
   // The job that goes on may be from before this page was opened, or from a
   // terminal.
   const jobId = list.data?.job ?? asked?.job
-  const job = useQuery<CleanupJob>(jobId ? cleanupKeys.job(jobId) : null, { pollMs: jobPoll, staleMs: 0 }).data
+  const job = useQuery<CleanupJob>(jobId ? keys.job(jobId) : null, { pollMs: jobPoll, staleMs: 0 }).data
   const going = !!jobId && !!job && !over(job)
   const ended = over(job) ? job!.id : undefined
   React.useEffect(() => {
-    if (ended && list.data?.job === ended) queryCache.invalidate(cleanupChanged)
-  }, [ended, list.data?.job])
+    if (ended && list.data?.job === ended) queryCache.invalidate(cleanupChanged(v.place))
+  }, [ended, list.data?.job, v.place])
 
   const why = blocked(v)
   const groups = list.data?.groups ?? []
   const picked = tickedOf(list.data, ticks)
   const m = v.machine
-  const uses = m?.disk && m.disk_used !== undefined ? `Docker uses ${size(m.disk_used)} of its ${size(m.disk)} disk` : undefined
+  const uses = m?.disk && m.disk_used !== undefined ? (v.place ? `${size(m.disk_used)} of the ${size(m.disk)} disk of ${v.place} are used` : `Docker uses ${size(m.disk_used)} of its ${size(m.disk)} disk`) : undefined
   const ask = (x: Pick<Asked, "ids" | "job">) => setAsked((a) => ({ ...x, n: (a?.n ?? 0) + 1, open: true }))
   const flip = (i: CleanupItem) => {
     const on = isTicked(i, ticks)

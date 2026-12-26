@@ -7,7 +7,7 @@ import type { Container, ContainerSetup, DockerImage, Machine, RestartRule, RunR
 import { joinWords, openToAll, splitWords, type RunCommand, type RunSpec } from "@/lib/docker-run-command"
 import { isSecret } from "@/lib/docker-run-env"
 import { inTerminal, unsafeFolder } from "@/lib/docker-run-safety"
-import { thisComputer } from "@/lib/platform"
+import { placeName } from "@/lib/docker-place"
 
 export type PortRow = { id: string; host: string; inside: string }
 // missing: a value that was not copied and has to be filled in.
@@ -169,8 +169,8 @@ export function notesOf(c: RunCommand): string[] {
   if (c.left.length) notes.push(`Left out, as there is no place for it here: ${c.left.join(", ")}`)
   if (c.envFiles.length) notes.push(`ferrybox can't read ${c.envFiles.join(", ")} from here. Paste its text under Environment.`)
   if (c.shell.length) notes.push(`A terminal fills in ${c.shell.join(", ")}. Put the real value there.`)
-  if (spec.ports.some((p) => p.ip === undefined)) notes.push(`Its ports are open to ${thisComputer} only. In a terminal, other computers could reach them too.`)
-  else if (spec.ports.some((p) => p.ip !== "127.0.0.1" && p.ip !== "::1" && !(openToAll(p) && spec.ports.every(openToAll)))) notes.push(`It opens some ports on other addresses. Here they are open to ${thisComputer} only.`)
+  if (spec.ports.some((p) => p.ip === undefined)) notes.push(`Its ports are open to ${placeName()} only. In a terminal, other computers could reach them too.`)
+  else if (spec.ports.some((p) => p.ip !== "127.0.0.1" && p.ip !== "::1" && !(openToAll(p) && spec.ports.every(openToAll)))) notes.push(`It opens some ports on other addresses. Here they are open to ${placeName()} only.`)
   if (!spec.memory) notes.push("It sets no memory limit, so one is filled in.")
   if (spec.mounts.some((m) => m.volume && !m.from)) notes.push("A volume without a name got one, so that you find it again.")
   if (spec.interactive || spec.tty) notes.push("It runs in the background here.")
@@ -258,10 +258,10 @@ export function problemsOf(d: Filled, h: Here): Problems {
     const inside = insideOf(p.inside)
     if (!p.inside.trim()) say(`${p.id}-inside`, "Which port in the container?", true)
     else if (!inside) say(`${p.id}-inside`, "In the container: a number from 1 to 65535")
-    if (!p.host.trim()) say(`${p.id}-host`, `Which port on ${thisComputer}?`, true)
-    else if (!/^\s*\d+\s*$/.test(p.host) || !insideOf(p.host)) say(`${p.id}-host`, `On ${thisComputer}: a number from 1 to 65535`)
+    if (!p.host.trim()) say(`${p.id}-host`, `Which port on ${placeName()}?`, true)
+    else if (!/^\s*\d+\s*$/.test(p.host) || !insideOf(p.host)) say(`${p.id}-host`, `On ${placeName()}: a number from 1 to 65535`)
     const key = `${Number(p.host)}${inside?.udp}`
-    if (p.host.trim() && used.has(key)) say(`${p.id}-host`, `Port ${p.host.trim()} on ${thisComputer} is used twice here`)
+    if (p.host.trim() && used.has(key)) say(`${p.id}-host`, `Port ${p.host.trim()} on ${placeName()} is used twice here`)
     used.add(key)
   }
 
@@ -283,7 +283,7 @@ export function problemsOf(d: Filled, h: Here): Problems {
     if (m.volume) {
       if (!from) say(`${m.id}-from`, "What is the volume's name?", true)
       else if (!dockerName.test(from)) say(`${m.id}-from`, from.includes("/") ? "This is a folder, not a volume" : nameRule)
-    } else if (!from) say(`${m.id}-from`, `Which folder of ${thisComputer}?`, true)
+    } else if (!from) say(`${m.id}-from`, `Which folder of ${placeName()}?`, true)
     else if (!folderOf(from, h)) say(`${m.id}-from`, h.home ? "Write the whole path, from / or ~/" : "Write the whole path, from /")
     else {
       const why = unsafeFolder(from)
