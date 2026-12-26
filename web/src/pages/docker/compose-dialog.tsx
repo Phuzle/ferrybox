@@ -10,11 +10,13 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Spinner } from "@/components/ui/spinner"
 import { errorMessage } from "@/lib/actions"
 import { blocked, type DockerView } from "@/lib/docker"
-import { changesOf, composeApi, composeChanged, composeKeys, draftOf, emptyDraft, isEmptyDraft, mainFile, requestOf, sameThings, takeFiles, textOf, withFile, withShown, type ComposeJob, type ComposeList, type Draft, type Plan, type Problem, type ProjectFiles, type TextFile } from "@/lib/docker-compose"
+import { changesOf, draftOf, emptyDraft, isEmptyDraft, mainFile, requestOf, sameThings, takeFiles, textOf, withFile, withShown, type ComposeJob, type ComposeList, type Draft, type Plan, type Problem, type ProjectFiles, type TextFile } from "@/lib/docker-compose"
+import { onPlace, placeName } from "@/lib/docker-place"
 import { refusal } from "@/lib/docker-run"
 import { sentence } from "@/lib/format"
 import { queryCache } from "@/lib/query"
 import { setSearchParams, useSearchParam } from "@/lib/router"
+import { useComposePlace } from "@/lib/use-place"
 import { useQuery } from "@/lib/use-query"
 import { ComposeFiles, type Place } from "@/pages/docker/compose-files"
 import { PlanView, Refused } from "@/pages/docker/compose-plan"
@@ -33,7 +35,7 @@ export function useLast(value: string | undefined): string | undefined {
 }
 
 const passwordFor = {
-  plan: { title: "Your password first", body: "This project uses a folder of this computer, or opens a port to other computers. Type your dashboard password to go on." },
+  plan: (at: string) => ({ title: "Your password first", body: `This project uses a folder of ${placeName(at)}, or opens a port to other computers. Type your dashboard password to go on.` }),
   show: { title: "Your password first", body: "To see the passwords and keys in these files, type your dashboard password." },
 }
 
@@ -60,6 +62,8 @@ type Props = {
 
 export function ComposeSteps({ v, shown = true, draft, onDraft, edit, was, hidden, onShow, choice, onHold, onClose, onStarted }: Props) {
   const id = React.useId()
+  // The place it is for: its calls stay there.
+  const on = useComposePlace()
   const [look, setLook] = React.useState<Look>({ at: "files" })
   const [busy, setBusy] = React.useState<"check" | "send">()
   const [errors, setErrors] = React.useState<Problem[]>([])
@@ -67,7 +71,7 @@ export function ComposeSteps({ v, shown = true, draft, onDraft, edit, was, hidde
   const [at, setAt] = React.useState<Place>({ file: mainFile })
   // stale: something was typed since the plan was made.
   const [stale, setStale] = React.useState(false)
-  const list = useQuery<ComposeList>(composeKeys.list)
+  const list = useQuery<ComposeList>(on.keys.list)
   const program = list.data?.program
   const why = blocked(v)
   const plan = look.at === "files" ? undefined : look.plan
@@ -83,7 +87,7 @@ export function ComposeSteps({ v, shown = true, draft, onDraft, edit, was, hidde
     setBusy("check")
     setFailed(undefined)
     try {
-      const p = await composeApi.check(requestOf(d, edit))
+      const p = await on.api.check(requestOf(d, edit))
       if (mine !== turn.current) return undefined
       setErrors(p.errors)
       setStale(false)
@@ -96,7 +100,7 @@ export function ComposeSteps({ v, shown = true, draft, onDraft, edit, was, hidde
     } catch (e) {
       if (mine === turn.current) {
         setFailed(sentence(refusal(e).error))
-        if (refusal(e).code === "no_compose") queryCache.invalidate(composeKeys.list)
+        if (refusal(e).code === "no_compose") queryCache.invalidate(on.keys.list)
       }
     } finally {
       if (mine === turn.current) setBusy(undefined)
@@ -109,8 +113,8 @@ export function ComposeSteps({ v, shown = true, draft, onDraft, edit, was, hidde
     setBusy("send")
     setFailed(undefined)
     try {
-      onStarted(await composeApi.up(q, p.confirm!))
-      queryCache.invalidate(composeChanged)
+      onStarted(await on.api.up(q, p.confirm!))
+      queryCache.invalidate(on.changed)
       return
     } catch (e) {
       const no = refusal(e)
@@ -120,8 +124,8 @@ export function ComposeSteps({ v, shown = true, draft, onDraft, edit, was, hidde
         if (now && sameThings(now, p))
           try {
             setBusy("send")
-            onStarted(await composeApi.up(q, now.confirm!))
-            queryCache.invalidate(composeChanged)
+            onStarted(await on.api.up(q, now.confirm!))
+            queryCache.invalidate(on.changed)
             return
           } catch (e) {
             setFailed(errorMessage(e))
@@ -154,7 +158,7 @@ export function ComposeSteps({ v, shown = true, draft, onDraft, edit, was, hidde
   }
 
   if (!shown) return null
-  if (look.at === "unlock") return <UnlockRun why={passwordFor.plan} action="Unlock" onBack={() => setLook({ at: "plan", plan: look.plan })} onUnlocked={() => void check(draft)} />
+  if (look.at === "unlock") return <UnlockRun why={passwordFor.plan(on.at)} action="Unlock" onBack={() => setLook({ at: "plan", plan: look.plan })} onUnlocked={() => void check(draft)} />
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
@@ -171,8 +175,8 @@ export function ComposeSteps({ v, shown = true, draft, onDraft, edit, was, hidde
   return (
     <form onSubmit={submit} className="contents" noValidate>
       <DialogHeader>
-        <DialogTitle className="pr-8 leading-snug wrap-anywhere">{edit ? `Edit ${edit}` : "Run a project"}</DialogTitle>
-        <DialogDescription>{plan && !plan.services.length ? "It needs something from you first. Nothing is made yet." : plan ? (edit ? "Look it over. Nothing changes before you apply it." : "Look it over. Nothing is made before you start it.") : edit ? "Only what changed is made anew. Volumes stay." : "Paste a compose file, drop it here, or choose it."}</DialogDescription>
+        <DialogTitle className="pr-8 leading-snug wrap-anywhere">{edit ? `Edit ${edit}` : "Run a project"}{onPlace(on.at)}</DialogTitle>
+        <DialogDescription>{plan && !plan.services.length ? "It needs something from you first. Nothing is made yet." : plan ? (edit ? "Look it over. Nothing changes before you apply it." : "Look it over. Nothing is made before you start it.") : edit ? "Only what changed is made anew. Volumes stay." : `Paste a compose file, drop it here, or choose it.${on.at ? ` A folder in it is one of ${on.at}, so it needs its whole path.` : ""}`}</DialogDescription>
       </DialogHeader>
       {!plan && choice}
 
@@ -181,7 +185,7 @@ export function ComposeSteps({ v, shown = true, draft, onDraft, edit, was, hidde
           <div role="alert" className="flex flex-col gap-3 border-l-3 border-warn bg-warn-soft px-4 py-3">
             <p className="wrap-anywhere">{sentence(program.why ?? "docker compose is not here")}</p>
             {program.install && <Command text={program.install} what="the command that installs it" />}
-            <Button type="button" variant="outline" size="sm" className="self-start" onClick={() => queryCache.invalidate(composeKeys.list)}>
+            <Button type="button" variant="outline" size="sm" className="self-start" onClick={() => queryCache.invalidate(on.keys.list)}>
               Look again
             </Button>
           </div>
@@ -198,7 +202,7 @@ export function ComposeSteps({ v, shown = true, draft, onDraft, edit, was, hidde
                 {look.note}
               </p>
             )}
-            <PlanView id={id} plan={plan} draft={draft} edit={!!edit} changes={was && changesOf(was, draft.files)} busy={!!busy} onDraft={change} onGo={goTo} onFile={(path, l) => void addFile(path, l)} />
+            <PlanView id={id} at={on.at} plan={plan} draft={draft} edit={!!edit} changes={was && changesOf(was, draft.files)} busy={!!busy} onDraft={change} onGo={goTo} onFile={(path, l) => void addFile(path, l)} />
           </>
         ) : (
           <>
@@ -261,6 +265,7 @@ export function EditDialog({ v, onStarted }: { v: DockerView; onStarted: (j: Com
 }
 
 function EditOne({ v, name, onHold, onClose, onStarted }: { v: DockerView; name: string } & Pick<Props, "onHold" | "onClose" | "onStarted">) {
+  const { at, api } = useComposePlace()
   const [read, setRead] = React.useState<{ project?: ProjectFiles; error?: unknown }>({})
   const [draft, setDraft] = React.useState(emptyDraft)
   const [step, setStep] = React.useState<"edit" | "unlock">("edit")
@@ -268,7 +273,7 @@ function EditOne({ v, name, onHold, onClose, onStarted }: { v: DockerView; name:
   // The files are not kept in the cache: they can have passwords in them.
   React.useEffect(() => {
     let on = true
-    composeApi.project(name).then(
+    api.project(name).then(
       (project) => {
         if (!on) return
         setRead({ project })
@@ -279,13 +284,13 @@ function EditOne({ v, name, onHold, onClose, onStarted }: { v: DockerView; name:
     return () => {
       on = false
     }
-  }, [name, round])
+  }, [api, name, round])
 
   // show reads them once more, with the values. A line that was changed
   // meanwhile stays as it was typed.
   const show = async () => {
     try {
-      const now = await composeApi.project(name, true)
+      const now = await api.project(name, true)
       const before = draftOf(read.project!)
       const after = draftOf(now)
       setDraft((d) => ({ ...d, files: d.files.map((f) => ({ ...f, text: withShown(f.text, textOf(before.files, f.name), textOf(after.files, f.name)) })) }))
@@ -301,10 +306,10 @@ function EditOne({ v, name, onHold, onClose, onStarted }: { v: DockerView; name:
   return (
     <>
       <DialogHeader>
-        <DialogTitle className="pr-8 leading-snug wrap-anywhere">Edit {name}</DialogTitle>
+        <DialogTitle className="pr-8 leading-snug wrap-anywhere">Edit {name}{onPlace(at)}</DialogTitle>
         <DialogDescription>Its files are kept by ferrybox.</DialogDescription>
       </DialogHeader>
-      {!read.error ? <Reading what="its files" /> : refusal(read.error).code === "not_found" ? <Nothing>ferrybox has no compose file of a project {name}.</Nothing> : <Failed title="Its files could not be read" error={read.error} onRetry={() => { setRead({}); setRound(round + 1) }} />}
+      {!read.error ? <Reading what="its files" /> : refusal(read.error).code === "not_found" ? <Nothing>{name} was not started from here, so ferrybox has no file of it to change.</Nothing> : <Failed title="Its files could not be read" error={read.error} onRetry={() => { setRead({}); setRound(round + 1) }} />}
     </>
   )
 }

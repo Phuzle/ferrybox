@@ -4,8 +4,9 @@
 
 import { activityKeys } from "@/lib/activity"
 import { ApiError, request } from "@/lib/api"
-import { dockerChanged, nameList, size } from "@/lib/docker"
-import { containersPath, type LogLine, type Port } from "@/lib/docker-api"
+import { nameList, size } from "@/lib/docker"
+import { placeAt, type LogLine, type Port } from "@/lib/docker-api"
+import { atPlace, onPlace, placeOf } from "@/lib/docker-place"
 import { plural } from "@/lib/format"
 import type { Tone } from "@/lib/tone"
 import { unlockHeaders } from "@/lib/terminals"
@@ -73,14 +74,15 @@ export type Plan = {
 }
 
 export type JobImage = { image: string; state: "waiting" | "pulling" | "done" | "failed"; done: number; total: number; layers_done: number; layers: number; error?: string }
-export type ServiceState = "waiting" | "starting" | "checking" | "running" | "done" | "failed"
+export type ServiceState = "waiting" | "starting" | "checking" | "running" | "done" | "failed" | "unknown"
 export type JobService = { name: string; image: string; state: ServiceState; containers: string[]; exit: number | null; error?: string; log: LogLine[] }
 export type JobKind = "up" | "edit" | "update" | "start" | "remove"
 export type ComposeJob = {
   id: string
   kind: JobKind
   project: string
-  state: "pulling" | "starting" | "watching" | "removing" | "running" | "trouble" | "failed" | "cancelled" | "removed"
+  // unknown: Docker stopped answering in the middle of it. It is not done.
+  state: "pulling" | "starting" | "watching" | "removing" | "running" | "trouble" | "failed" | "cancelled" | "removed" | "unknown"
   started: string
   ended: string | null
   cancellable: boolean
@@ -90,6 +92,8 @@ export type ComposeJob = {
   error?: string
   code?: string
   notes: string[]
+  /** Nothing is heard of Docker now; it is asked again. */
+  waits?: string
 }
 
 type Notes = { made: string; changed: string; profiles: string[]; open_ports: boolean; services: string[]; files: string[] }
@@ -109,43 +113,61 @@ export type ProjectFiles = Omit<Notes, "files"> & { name: string; file: string; 
 export type RemoveQuestion = { confirm: string; expires: string; project: string; containers: string[]; networks: string[]; volumes: { name: string; goes: boolean }[] }
 
 const base = "/v1/docker/compose"
-const at = (name: string) => `${base}/projects/${encodeURIComponent(name)}`
 
-export const composeKeys = {
-  list: base,
-  project: at,
-  job: (id: string) => `${base}/jobs/${encodeURIComponent(id)}`,
+function make(at: string) {
+  const to = (path: string) => atPlace(at, base + path)
+  const own = (name: string, rest = "") => to(`/projects/${encodeURIComponent(name)}${rest}`)
+  const keys = { list: to(""), project: (name: string) => own(name), job: (id: string) => to(`/jobs/${encodeURIComponent(id)}`) }
+  const removal = (name: string, volumes: string[], confirm?: string) => {
+    const q = new URLSearchParams([...volumes.map((v) => ["volume", v]), ...(confirm ? [["confirm", confirm]] : [])])
+    return own(name, q.size ? `?${q}` : "")
+  }
+  return {
+    at,
+    keys,
+    api: {
+      check: (q: ComposeRequest) => request<Plan>("POST", to("/check"), q, { headers: unlockHeaders() }),
+      up: (q: ComposeRequest, token: string) => request<ComposeJob>("POST", to(`/up?confirm=${encodeURIComponent(token)}`), q, { headers: unlockHeaders() }),
+      // show is with every value: it needs the password.
+      project: (name: string, show = false) => request<ProjectFiles>("GET", own(name, show ? "?show=1" : ""), undefined, { headers: unlockHeaders() }),
+      update: (name: string) => request<ComposeJob>("POST", own(name, "/update")),
+      start: (name: string) => request<ComposeJob>("POST", own(name, "/start")),
+      // askRemove changes nothing: the daemon answers with what would go.
+      askRemove: async (name: string, volumes: string[]): Promise<RemoveQuestion> => {
+        try {
+          await request<ComposeJob>("DELETE", removal(name, volumes))
+        } catch (e) {
+          const body = e instanceof ApiError && e.status === 409 ? (e.body as (RemoveQuestion & { code?: string }) | undefined) : undefined
+          if (body?.code === "confirm_needed" && body.confirm) return body
+          throw e
+        }
+        throw new Error("the daemon answered without asking to confirm")
+      },
+      remove: (name: string, volumes: string[], token: string) => request<ComposeJob>("DELETE", removal(name, volumes, token)),
+      cancel: (id: string) => request<ComposeJob>("POST", to(`/jobs/${encodeURIComponent(id)}/cancel`)),
+    },
+    // changed are the keys to ask again after a project changed there.
+    changed: (key: string) => key === keys.list || (key.startsWith(`${base}/projects/`) && placeOf(key) === at) || key === activityKeys.list || placeAt(at).changed(key),
+  }
 }
 
-const removal = (name: string, volumes: string[], confirm?: string) => {
-  const q = new URLSearchParams([...volumes.map((v) => ["volume", v]), ...(confirm ? [["confirm", confirm]] : [])])
-  return `${at(name)}${q.size ? `?${q}` : ""}`
+// ComposePlace is compose at one place, with its keys and calls. What a
+// dialog began there stays there (see Place).
+export type ComposePlace = ReturnType<typeof make>
+const places = new Map<string, ComposePlace>()
+export function composeAt(at: string): ComposePlace {
+  let p = places.get(at)
+  if (!p) places.set(at, (p = make(at)))
+  return p
 }
 
-export const composeApi = {
-  check: (q: ComposeRequest) => request<Plan>("POST", `${base}/check`, q, { headers: unlockHeaders() }),
-  up: (q: ComposeRequest, token: string) => request<ComposeJob>("POST", `${base}/up?confirm=${encodeURIComponent(token)}`, q, { headers: unlockHeaders() }),
-  // show is with every value: it needs the password.
-  project: (name: string, show = false) => request<ProjectFiles>("GET", `${at(name)}${show ? "?show=1" : ""}`, undefined, { headers: unlockHeaders() }),
-  update: (name: string) => request<ComposeJob>("POST", `${at(name)}/update`),
-  start: (name: string) => request<ComposeJob>("POST", `${at(name)}/start`),
-  // askRemove changes nothing: the daemon answers with what would go.
-  askRemove: async (name: string, volumes: string[]): Promise<RemoveQuestion> => {
-    try {
-      await request<ComposeJob>("DELETE", removal(name, volumes))
-    } catch (e) {
-      const body = e instanceof ApiError && e.status === 409 ? (e.body as (RemoveQuestion & { code?: string }) | undefined) : undefined
-      if (body?.code === "confirm_needed" && body.confirm) return body
-      throw e
-    }
-    throw new Error("the daemon answered without asking to confirm")
-  },
-  remove: (name: string, volumes: string[], token: string) => request<ComposeJob>("DELETE", removal(name, volumes, token)),
-  cancel: (id: string) => request<ComposeJob>("POST", `${composeKeys.job(id)}/cancel`),
+// ownOf are the projects that ferrybox started. One with containers from
+// elsewhere is not among them, even when a file of that name is kept here: it
+// is only shown.
+export function ownOf(list: ComposeList | undefined): Map<string, OwnProject> {
+  const others = new Set(list?.others.map((p) => p.name))
+  return new Map(list?.projects.filter((p) => !others.has(p.name)).map((p) => [p.name, p]))
 }
-
-// composeChanged are the keys to ask again after a project changed.
-export const composeChanged = (key: string) => key === base || key.startsWith(`${base}/projects/`) || key === activityKeys.list || dockerChanged(key)
 
 // ---- the files
 
@@ -357,7 +379,7 @@ export function planWords(p: Plan): string {
   const on = p.services.filter((s) => s.on)
   const n = on.reduce((all, s) => all + s.containers.length, 0)
   const pull = new Set(on.filter((s) => !s.here).map((s) => s.image)).size
-  return [plural(n, "container"), p.volumes.length > 0 && plural(p.volumes.length, "volume"), pull > 0 ? `${plural(pull, "image")} to download` : "every image is here"].filter(Boolean).join(", ")
+  return [plural(n, "container"), p.volumes.length > 0 && plural(p.volumes.length, "volume"), pull > 0 ? `${plural(pull, "image")} to download` : "no download"].filter(Boolean).join(", ")
 }
 
 // ---- a job
@@ -371,28 +393,34 @@ export const serviceWords: Record<ServiceState, { word: string; tone: Tone }> = 
   running: { word: "Running", tone: "ok" },
   done: { word: "Done", tone: "ok" },
   failed: { word: "Failed", tone: "bad" },
+  unknown: { word: "Not known", tone: "warn" },
 }
 
 const verbs: Record<JobKind, string> = { up: "Starting", edit: "Changing", update: "Updating", start: "Starting", remove: "Removing" }
 
-export function jobTitle(j: ComposeJob): string {
+// at is the place, which a server has said in the title.
+export function jobTitle(j: ComposeJob, at = ""): string {
+  const it = j.project + onPlace(at)
   switch (j.state) {
     case "running":
-      return `${j.project} is running`
+      return `${it} is running`
     case "removed":
-      return `${j.project} is removed`
+      return `${it} is removed`
     case "cancelled":
       return "Cancelled"
     case "trouble":
-      return `Not all of ${j.project} works`
+      return `Not all of ${it} works`
     case "failed":
-      return { up: `${j.project} could not be started`, start: `${j.project} could not be started`, edit: `${j.project} was not changed`, update: `${j.project} was not updated`, remove: `${j.project} could not be removed` }[j.kind]
+      return { up: `${it} could not be started`, start: `${it} could not be started`, edit: `${it} was not changed`, update: `${it} was not updated`, remove: `${it} could not be removed` }[j.kind]
+    case "unknown":
+      return j.kind === "remove" ? `It is not known what of ${it} is gone` : `It is not known how ${it} is`
   }
-  return `${verbs[j.kind]} ${j.project}`
+  return `${verbs[j.kind]} ${it}`
 }
 
 // jobText is the line under the title.
 export function jobText(j: ComposeJob): string {
+  if (j.waits) return j.waits
   const list = j.services
   const ready = list.filter((s) => s.state === "running" || s.state === "done").length
   switch (j.state) {
@@ -404,7 +432,11 @@ export function jobText(j: ComposeJob): string {
       return "All are started. Waiting to see that they stay up."
     case "removing":
       return "Stopping its containers and removing them"
+    case "unknown":
+      return j.error ?? ""
     case "failed":
+      // Some of it may be gone.
+      if (j.kind === "remove") return j.error ?? ""
       return `${j.error ?? ""} ${madeCount(j) ? "" : j.kind === "up" ? "Nothing was made." : "What was there before still is."}`.trim()
     case "trouble": {
       const bad = list.filter((s) => s.state === "failed").map((s) => s.name)
@@ -427,12 +459,7 @@ export function madeWords(j: ComposeJob): string {
 
 export function imageWords(i: JobImage): string {
   if (i.state === "failed") return i.error ?? "Failed"
-  if (i.state === "done") return i.total ? size(i.total) : "Here"
+  if (i.state === "done") return i.total ? size(i.total) : "There already"
   if (i.total) return `${size(i.done)} of ${size(i.total)}`
   return i.state === "pulling" ? "Looking for it" : "Waiting"
 }
-
-// ---- addresses
-
-export const projectPath = (name: string) => `${containersPath}?project=${encodeURIComponent(name)}`
-export const composePath = `${containersPath}?new=compose`

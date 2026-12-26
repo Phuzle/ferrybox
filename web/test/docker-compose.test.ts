@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 
-import { changesOf, composeChanged, diffOf, draftOf, emptyDraft, envFile, goodName, imageWords, isEmptyDraft, jobText, jobTitle, looksCompose, madeWords, mainFile, nameFor, planWords, portWords, requestOf, sameThings, takeFiles, toFill, withFile, withPort, withShown, type ComposeJob, type Plan, type PlanService } from "../src/lib/docker-compose"
+import { activityInvalidations } from "../src/lib/activity"
+import { changesOf, composeAt, diffOf, draftOf, emptyDraft, envFile, goodName, imageWords, isEmptyDraft, jobOver, jobText, jobTitle, looksCompose, madeWords, mainFile, nameFor, ownOf, planWords, portWords, requestOf, sameThings, serviceWords, takeFiles, toFill, withFile, withPort, withShown, type ComposeJob, type ComposeList, type Plan, type PlanService } from "../src/lib/docker-compose"
 
 const file = (name: string, text: string, size = text.length) => ({ name, size, text: async () => text })
 const main = (text = "") => [{ name: mainFile, text }]
@@ -82,7 +83,7 @@ const plan = (x: Partial<Plan> = {}): Plan => ({ name: "shop", name_from: "file"
 
 describe("a plan", () => {
   test("in one line", () => {
-    expect(planWords(plan())).toBe("1 container, every image is here")
+    expect(planWords(plan())).toBe("1 container, no download")
     const p = plan({ services: [service("web", { here: false, containers: ["a", "b"] }), service("api", { here: false, image: "web" }), service("off", { on: false, here: false })], volumes: [{ name: "v", exists: false }] })
     expect(planWords(p)).toBe("3 containers, 1 volume, 1 image to download")
   })
@@ -132,9 +133,46 @@ describe("a job in words", () => {
   })
 })
 
-test("what is read again after a change", () => {
-  expect(["/v1/docker/compose", "/v1/docker/compose/projects/shop", "/v1/docker/containers", "/v1/activity"].every(composeChanged)).toBe(true)
-  expect(["/v1/docker/compose/jobs/j", "/v1/docker/images"].some(composeChanged)).toBe(false)
+describe("on a server", () => {
+  test("its keys and what is read again are those of one place", () => {
+    const here = composeAt("")
+    const there = composeAt("harbor")
+    expect(here.keys.list).toBe("/v1/docker/compose")
+    expect(there.keys.project("a b")).toBe("/v1/docker/compose/projects/a%20b?at=harbor")
+    expect(there.keys.job("j")).toBe("/v1/docker/compose/jobs/j?at=harbor")
+    expect([here.keys.list, here.keys.project("shop"), "/v1/docker/containers", "/v1/activity"].every(here.changed)).toBe(true)
+    expect([there.keys.list, there.keys.project("shop"), "/v1/docker/containers?at=harbor", "/v1/activity"].every(there.changed)).toBe(true)
+    expect([here.keys.job("j"), "/v1/docker/images", there.keys.list, there.keys.project("shop")].some(here.changed)).toBe(false)
+    expect([here.keys.list, here.keys.project("shop"), "/v1/docker/containers", "/v1/docker/compose?at=quay"].some(there.changed)).toBe(false)
+    expect(composeAt("harbor")).toBe(there)
+  })
+  test("Activity reads its part of the place again", () => {
+    expect(activityInvalidations({ kind: "docker-compose", link: "/docker/containers?project=notes&at=harbor" })).toEqual(["/v1/activity", "/v1/docker/compose?at=harbor", "/v1/docker/containers?at=harbor"])
+    expect(activityInvalidations({ kind: "docker-run", link: "/docker/containers?run=1" })).toEqual(["/v1/activity", "/v1/docker/containers"])
+  })
+  test("titles say the server", () => {
+    expect(jobTitle(job({ state: "starting" }), "harbor")).toBe("Starting shop on harbor")
+    expect(jobTitle(job({ state: "trouble" }), "harbor")).toBe("Not all of shop on harbor works")
+  })
+})
+
+test("not known is never done, and never says that nothing happened", () => {
+  const j = job({ state: "unknown", error: "The connection to Docker on harbor broke.", services: [{ name: "pad", image: "a", state: "unknown", containers: [], exit: null, log: [] }] })
+  expect(jobOver({ ...j, ended: "2026-12-26T10:00:00Z" })).toBe(true)
+  expect(jobTitle(j, "harbor")).toBe("It is not known how shop on harbor is")
+  expect(jobTitle({ ...j, kind: "remove" })).toBe("It is not known what of shop is gone")
+  expect(jobText(j)).toBe("The connection to Docker on harbor broke.")
+  expect(jobText(job({ kind: "remove", state: "failed", error: "It did not stop." }))).toBe("It did not stop.")
+  expect(serviceWords.unknown.tone).toBe("warn")
+  // While it is asked again, that is what is said.
+  expect(jobText(job({ state: "starting", waits: "The connection broke. ferrybox tries again." }))).toBe("The connection broke. ferrybox tries again.")
+})
+
+test("a project made elsewhere is not ours, also when a file of its name is kept here", () => {
+  const p = (name: string, containers: number) => ({ name, containers, made: "", changed: "", profiles: [], open_ports: false, services: [], files: [] })
+  const list: ComposeList = { program: { ok: true }, projects: [p("notes", 2), p("depot", 0)], others: [{ name: "depot", folder: "/srv/depot", files: [] }] }
+  expect([...ownOf(list).keys()]).toEqual(["notes"])
+  expect(ownOf(undefined).size).toBe(0)
 })
 
 test("a new file goes behind the others, and over one of its name", () => {

@@ -9,6 +9,7 @@ import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui
 import { Input } from "@/components/ui/input"
 import { cores, nameList, size } from "@/lib/docker"
 import { mainFile, planWords, portWords, textOf, toFill, withFile, withPort, type changesOf, type DiffLine, type Draft, type Plan, type PlanService, type Problem } from "@/lib/docker-compose"
+import { onPlace, placeName } from "@/lib/docker-place"
 import { cn } from "@/lib/utils"
 import { ChooseFiles, type Place } from "@/pages/docker/compose-files"
 
@@ -60,6 +61,8 @@ type Changes = ReturnType<typeof changesOf>
 
 type Props = {
   id: string
+  // at is the place it is for.
+  at: string
   plan: Plan
   draft: Draft
   edit: boolean
@@ -71,7 +74,7 @@ type Props = {
   onFile: (path: string, list: File[]) => void
 }
 
-export function PlanView({ id, plan, draft, edit, changes, busy, onDraft, onGo, onFile }: Props) {
+export function PlanView({ id, at, plan, draft, edit, changes, busy, onDraft, onGo, onFile }: Props) {
   const fill = toFill(plan, draft.values)
   const taken = plan.refused.find((p) => p.code === "name_taken" && !p.line)
   const refused = plan.refused.filter((p) => p !== taken)
@@ -92,7 +95,7 @@ export function PlanView({ id, plan, draft, edit, changes, busy, onDraft, onGo, 
       {refused.length > 0 && (
         <div className="flex flex-col gap-2">
           <Refused title={busyOnes ? "Something is taken already" : "ferrybox does not do this"} list={refused} onGo={onGo} fix={otherPort} />
-          {!busyOnes && <p className="text-muted-foreground">If you need it, start this project with docker compose in a terminal.</p>}
+          {!busyOnes && <p className="text-muted-foreground">If you need it, start this project with docker compose in a terminal{onPlace(at)}.</p>}
         </div>
       )}
 
@@ -190,7 +193,7 @@ export function PlanView({ id, plan, draft, edit, changes, busy, onDraft, onGo, 
               onChange={(on) => onDraft({ ...draft, profiles: plan.profiles.filter((o) => (o.name === p.name ? on : o.on)).map((o) => o.name) }, true)}
             />
           ))}
-          {plan.asks_open && <Choice id={`${id}-open`} on={draft.open} busy={busy} label="Other computers may reach its ports" text="As the file says. Without this, only this computer does." onChange={(open) => onDraft({ ...draft, open }, true)} />}
+          {plan.asks_open && <Choice id={`${id}-open`} on={draft.open} busy={busy} label="Other computers may reach its ports" text={`As the file says. Without this, only ${at ? `${at} itself` : placeName(at)} does.`} onChange={(open) => onDraft({ ...draft, open }, true)} />}
         </Part>
       )}
     </div>

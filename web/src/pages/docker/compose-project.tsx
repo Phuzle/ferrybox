@@ -13,10 +13,12 @@ import { Spinner } from "@/components/ui/spinner"
 import { TableBody, TableCell, TableHead, TableRow } from "@/components/ui/table"
 import { runAction } from "@/lib/actions"
 import { nameList } from "@/lib/docker"
-import { composeApi, composeChanged, composeKeys, type ComposeJob, type ComposeList, type OtherProject, type OwnProject, type RemoveQuestion } from "@/lib/docker-compose"
+import { composeAt, ownOf, type ComposeJob, type ComposeList, type OtherProject, type OwnProject, type RemoveQuestion } from "@/lib/docker-compose"
+import { onPlace, pageAt } from "@/lib/docker-place"
 import { plural } from "@/lib/format"
 import { queryCache } from "@/lib/query"
 import { setSearchParams } from "@/lib/router"
+import { useComposePlace } from "@/lib/use-place"
 import { useQuery } from "@/lib/use-query"
 import { errorCode } from "@/lib/sync"
 
@@ -29,26 +31,29 @@ export type ComposeActions = {
   remove: (project: string, volumes?: string[]) => void
 }
 
-export const showJob = (j: ComposeJob) => {
-  queryCache.set<ComposeJob>(composeKeys.job(j.id), () => j)
+export const showJob = (at: string, j: ComposeJob) => {
+  queryCache.set<ComposeJob>(composeAt(at).keys.job(j.id), () => j)
+  // The page went on to another place meanwhile: Activity has it.
+  if (pageAt() !== at) return
   setSearchParams({ job: j.id, new: undefined, edit: undefined, like: undefined }, { replace: true })
 }
 
 export function useCompose(): { compose: ComposeActions; dialogs: React.ReactNode } {
-  const list = useQuery<ComposeList>(composeKeys.list, { pollMs: 10_000 }).data
+  const { at, keys, api, changed } = useComposePlace()
+  const list = useQuery<ComposeList>(keys.list, { pollMs: 10_000 }).data
   const [ask, setAsk] = React.useState<{ p: OwnProject; open: boolean }>()
   const [removing, setRemoving] = React.useState<{ project: string; volumes: string[]; open: boolean; n: number }>()
-  const own = React.useMemo(() => new Map(list?.projects.map((p) => [p.name, p])), [list])
+  const own = React.useMemo(() => ownOf(list), [list])
   const others = React.useMemo(() => new Map(list?.others.map((p) => [p.name, p])), [list])
   const begin = async (what: () => Promise<ComposeJob>, error: string) => {
-    const r = await runAction(what, { error, invalidate: composeChanged })
-    if (r.ok) showJob(r.value)
+    const r = await runAction(what, { error, invalidate: changed })
+    if (r.ok) showJob(at, r.value)
   }
   const compose: ComposeActions = {
     own,
     others,
     update: (p) => setAsk({ p, open: true }),
-    start: (p) => void begin(() => composeApi.start(p.name), `Could not start ${p.name}`),
+    start: (p) => void begin(() => api.start(p.name), `Could not start ${p.name}${onPlace(at)}`),
     remove: (project, volumes = []) => setRemoving((r) => ({ project, volumes, open: true, n: (r?.n ?? 0) + 1 })),
   }
   const dialogs = (
@@ -56,14 +61,14 @@ export function useCompose(): { compose: ComposeActions; dialogs: React.ReactNod
       <AlertDialog open={!!ask?.open} onOpenChange={(open) => ask && setAsk({ ...ask, open })}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle className="wrap-anywhere">Update {ask?.p.name}?</AlertDialogTitle>
+            <AlertDialogTitle className="wrap-anywhere">Update {ask?.p.name}{onPlace(at)}?</AlertDialogTitle>
             <AlertDialogDescription>
               ferrybox downloads its images again. A service with a newer one is stopped and made anew, so it is away for a moment. Volumes stay.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => ask && void begin(() => composeApi.update(ask.p.name), `Could not update ${ask.p.name}`)}>Update</AlertDialogAction>
+            <AlertDialogAction onClick={() => ask && void begin(() => api.update(ask.p.name), `Could not update ${ask.p.name}${onPlace(at)}`)}>Update</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -79,6 +84,7 @@ const things = (q: RemoveQuestion) => JSON.stringify([q.containers, q.networks, 
 // ticked, and the daemon is asked once more with those that are.
 function RemoveDialog({ project, volumes, open, onClose }: { project: string; volumes: string[]; open: boolean; onClose: () => void }) {
   const id = React.useId()
+  const { at, api, changed } = useComposePlace()
   const [question, setQuestion] = React.useState<RemoveQuestion>()
   const [failed, setFailed] = React.useState<unknown>()
   const [ticked, setTicked] = React.useState(volumes)
@@ -87,30 +93,30 @@ function RemoveDialog({ project, volumes, open, onClose }: { project: string; vo
   const [round, setRound] = React.useState(0)
   React.useEffect(() => {
     let on = true
-    composeApi.askRemove(project, []).then(
+    api.askRemove(project, []).then(
       (q) => on && setQuestion(q),
       (e: unknown) => on && setFailed(e)
     )
     return () => {
       on = false
     }
-  }, [project, round])
+  }, [api, project, round])
 
   const list = question?.volumes ?? []
   const go = list.filter((v) => ticked.includes(v.name)).map((v) => v.name)
   const run = async () => {
     setBusy(true)
     try {
-      const now = await composeApi.askRemove(project, go)
+      const now = await api.askRemove(project, go)
       if (things(now) !== things(question!)) {
         setQuestion(now)
         setAgain(true)
         return setBusy(false)
       }
-      const job = await composeApi.remove(project, go, now.confirm)
+      const job = await api.remove(project, go, now.confirm)
       onClose()
-      showJob(job)
-      queryCache.invalidate(composeChanged)
+      showJob(at, job)
+      queryCache.invalidate(changed)
     } catch (e) {
       if (errorCode(e) === "confirm_stale") {
         setAgain(true)
@@ -123,7 +129,7 @@ function RemoveDialog({ project, volumes, open, onClose }: { project: string; vo
     <AlertDialog open={open} onOpenChange={(o) => !o && !busy && onClose()}>
       <AlertDialogContent className="data-[size=default]:sm:max-w-lg">
         <AlertDialogHeader>
-          <AlertDialogTitle className="wrap-anywhere">Remove {project}?</AlertDialogTitle>
+          <AlertDialogTitle className="wrap-anywhere">Remove {project}{onPlace(at)}?</AlertDialogTitle>
           <AlertDialogDescription>{again ? "Something changed since you were asked. Look once more: " : ""}This cannot be undone. ferrybox forgets its compose file too.</AlertDialogDescription>
         </AlertDialogHeader>
         {failed ? (
@@ -195,13 +201,15 @@ export function ProjectItems({ p, why, compose }: { p: OwnProject; why?: string;
   )
 }
 
-// MadeElsewhere says where the file of another project is.
+// MadeElsewhere says where the file of another project is. ferrybox never
+// starts, updates or changes one: only its own script may know what the file
+// needs.
 export function MadeElsewhere({ p }: { p: OtherProject }) {
   const file = p.files.length ? p.files.join(", ") : p.folder
   return (
     <>
       <DropdownMenuSeparator />
-      <p className="max-w-64 px-2 py-1.5 text-xs wrap-anywhere text-muted-foreground">{file ? `Started elsewhere, from ${file}. Change it there.` : "Started elsewhere with docker compose. Change it there."}</p>
+      <p className="max-w-64 px-2 py-1.5 text-xs wrap-anywhere text-muted-foreground">{file ? `Started elsewhere, from ${file}. ` : "Started elsewhere with docker compose. "}ferrybox does not change its file or its versions.</p>
     </>
   )
 }

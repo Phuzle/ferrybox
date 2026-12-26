@@ -20,6 +20,7 @@ import { placeName } from "@/lib/docker-place"
 import { queryCache } from "@/lib/query"
 import { navigate, setSearchParams, useSearchParam } from "@/lib/router"
 import { useSetups } from "@/lib/use-docker"
+import { usePlace } from "@/lib/use-place"
 import { useQuery } from "@/lib/use-query"
 import { ComposeSteps, type Hold } from "@/pages/docker/compose-dialog"
 import { showJob } from "@/pages/docker/compose-project"
@@ -37,6 +38,7 @@ const isKind = (s: string | undefined): s is Kind => kinds.some((k) => k.id === 
 // draft is the project while it is written: it outlives this dialog, for
 // when it could not be started.
 export function RunDialog({ v, draft, onDraft }: { v: DockerView; draft: Draft; onDraft: (d: Draft) => void }) {
+  const { at } = usePlace()
   const asked = useSearchParam("new")
   const open = isKind(asked)
   const like = useSearchParam("like")
@@ -89,7 +91,7 @@ export function RunDialog({ v, draft, onDraft }: { v: DockerView; draft: Draft; 
             onClose={close}
             onStarted={(j) => {
               setHolds({})
-              showJob(j)
+              showJob(at, j)
             }}
           />
         )}

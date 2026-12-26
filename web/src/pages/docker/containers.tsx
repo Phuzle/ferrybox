@@ -20,6 +20,7 @@ import { plural } from "@/lib/format"
 import { setSearchParams, useSearchParam } from "@/lib/router"
 import { folded } from "@/lib/tone"
 import { useDocker } from "@/lib/use-docker"
+import { usePlace } from "@/lib/use-place"
 import { DockerPage } from "@/pages/docker/bits"
 import { EditDialog } from "@/pages/docker/compose-dialog"
 import { ComposeJobDialog } from "@/pages/docker/compose-job"
@@ -43,6 +44,7 @@ export function ContainersPage() {
   const v = useDocker()
   const all = v.containers
   const { act, dialogs } = useContainerActions(all)
+  const { at } = usePlace()
   const { compose, dialogs: composeDialogs } = useCompose()
   const [draft, setDraft] = React.useState(emptyDraft)
   const [query, setQuery] = React.useState("")
@@ -162,7 +164,7 @@ export function ContainersPage() {
       {dialogs}
       {composeDialogs}
       <RunDialog v={v} draft={draft} onDraft={setDraft} />
-      <EditDialog v={v} onStarted={showJob} />
+      <EditDialog v={v} onStarted={(j) => showJob(at, j)} />
       <ComposeJobDialog
         containers={all}
         has={(p) => compose.own.has(p)}

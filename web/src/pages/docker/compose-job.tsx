@@ -14,11 +14,13 @@ import { runAction } from "@/lib/actions"
 import { ApiError } from "@/lib/api"
 import { percent, published } from "@/lib/docker"
 import type { Container } from "@/lib/docker-api"
-import { composeApi, composeChanged, composeKeys, imageWords, jobOver, jobText, jobTitle, madeCount, madeWords, serviceWords, type ComposeJob, type JobImage, type JobService } from "@/lib/docker-compose"
+import { imageWords, jobOver, jobText, jobTitle, madeCount, madeWords, serviceWords, type ComposeJob, type JobImage, type JobService } from "@/lib/docker-compose"
 import { levelOf } from "@/lib/docker-log"
+import { onPlace } from "@/lib/docker-place"
 import { sentence } from "@/lib/format"
 import { queryCache } from "@/lib/query"
 import { setSearchParams, useSearchParam } from "@/lib/router"
+import { useComposePlace } from "@/lib/use-place"
 import { useQuery } from "@/lib/use-query"
 import { cn } from "@/lib/utils"
 import { bigDialog, useLast } from "@/pages/docker/compose-dialog"
@@ -44,18 +46,19 @@ export function ComposeJobDialog(p: Props) {
 }
 
 function Job({ id, containers, has, onNew, onRemove, onClose }: { id: string; onClose: () => void } & Props) {
-  const key = composeKeys.job(id)
+  const { at, keys, api, changed } = useComposePlace()
+  const key = keys.job(id)
   const over = jobOver(queryCache.state<ComposeJob>(key).data)
   const { data: job, error } = useQuery<ComposeJob>(key, { pollMs: over ? undefined : 500 })
   const [busy, setBusy] = React.useState(false)
   const done = jobOver(job)
   React.useEffect(() => {
-    if (done) queryCache.invalidate(composeChanged)
-  }, [done])
+    if (done) queryCache.invalidate(changed)
+  }, [done, changed])
   // Nothing is left to look at.
   const gone = job?.state === "removed"
   const leave = React.useEffectEvent(() => {
-    toast.success(`Removed ${job!.project}`, { id: job!.id })
+    toast.success(`Removed ${job!.project}${onPlace(at)}`, { id: job!.id })
     onClose()
   })
   React.useEffect(() => {
@@ -77,10 +80,12 @@ function Job({ id, containers, has, onNew, onRemove, onClose }: { id: string; on
 
   const cancel = async () => {
     setBusy(true)
-    await runAction(() => composeApi.cancel(id), { error: "Could not cancel it", invalidate: key })
+    await runAction(() => api.cancel(id), { error: "Could not cancel it", invalidate: key })
     setBusy(false)
   }
   const bad = job.state === "failed" || job.state === "trouble"
+  // It is over, and nobody knows how: neither a success nor a no.
+  const unknown = job.state === "unknown"
   const kept = done && job.kind === "up" && has(job.project)
   const removable = kept && job.state !== "running" && madeCount(job) > 0
   const again = () => (job.kind === "up" && !has(job.project) ? onNew() : setSearchParams({ job: undefined, edit: job.project }))
@@ -89,8 +94,8 @@ function Job({ id, containers, has, onNew, onRemove, onClose }: { id: string; on
   const images = job.images.filter((i) => job.state === "pulling" || (i.state === "failed" && i.error !== job.error))
   return (
     <>
-      <DialogHeader role={bad ? "alert" : undefined}>
-        <DialogTitle className="pr-8 leading-snug wrap-anywhere">{jobTitle(job)}</DialogTitle>
+      <DialogHeader role={bad || unknown ? "alert" : undefined}>
+        <DialogTitle className="pr-8 leading-snug wrap-anywhere">{jobTitle(job, at)}</DialogTitle>
         <DialogDescription role="status" className="wrap-anywhere">
           {jobText(job)}
         </DialogDescription>
