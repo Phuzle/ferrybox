@@ -177,19 +177,19 @@ test("an image's tag is told from its name, and from a registry's port", () => {
 })
 
 describe("killed at its memory limit", () => {
-  const oom = (id: number, at: string, container = "shop-home-1") => ({ id, kind: "oom", container, at, title: "", text: "", tone: "bad" }) as unknown as DockerAlert
+  const oom = (id: number, at: string, container = "shop-web-1") => ({ id, kind: "oom", container, at, title: "", text: "", tone: "bad" }) as unknown as DockerAlert
   const alerts = (...ended: DockerAlert[]) => ({ health: "healthy", open: [], ended, ended_total: ended.length, waiting: 0 }) as AlertList
 
   test("again and again needs a look, once does not", () => {
-    expect(killedOften(box("home", { mem_kills: 1 }))).toBe(false)
-    const v = seen([box("home", { mem_kills: 3, mem_limit: 256 * MB })])
-    expect(looksOf(v)[0]).toMatchObject({ tone: "warn", title: "shop-home-1 was killed for memory 3 times", body: "Killed 3 times in 7 days, at its memory limit of 256 MB", href: "/docker/containers/shop-home-1?at=shop" })
+    expect(killedOften(box("web", { mem_kills: 1 }))).toBe(false)
+    const v = seen([box("web", { mem_kills: 4, mem_limit: 320 * MB })])
+    expect(looksOf(v)[0]).toMatchObject({ tone: "warn", title: "shop-web-1 was killed for memory 4 times", body: "Killed 4 times in 7 days, at its memory limit of 320 MB", href: "/docker/containers/shop-web-1?at=shop" })
   })
 
   test("the alerts of the last week count where the daemon does not", () => {
     const list = alerts(oom(1, "2026-12-26T09:00:00Z"), oom(2, "2026-12-24T09:00:00Z"), oom(3, "2026-12-01T09:00:00Z"), oom(4, "2026-12-26T09:00:00Z", "shop-api-1"))
-    expect(withKills([box("home"), box("api"), box("db")], list, now).map((c) => c.mem_kills)).toEqual([2, 1, undefined])
-    expect(withKills([box("home", { mem_kills: 5 })], list, now)[0].mem_kills).toBe(5)
+    expect(withKills([box("web"), box("api"), box("db")], list, now).map((c) => c.mem_kills)).toEqual([2, 1, undefined])
+    expect(withKills([box("web", { mem_kills: 5 })], list, now)[0].mem_kills).toBe(5)
   })
 })
 
