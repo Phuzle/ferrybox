@@ -405,13 +405,6 @@ export function isActivePath(href: string, path: string): boolean {
   return p === h || p.startsWith(h + "/")
 }
 
-// navPath is the path the sidebar marks for a route: a tab's parent (the
-// Settings item for every Settings tab), else the page itself.
-export function navPath(route: Route | undefined): string {
-  if (!route) return ""
-  return route.page.parent ?? route.page.path
-}
-
 // pageTitle is the page's name in the browser title, before the app's:
 // "orders · Databases", "Notifications · Settings", "Hosts"; "" for Home.
 export function pageTitle(route: Route | undefined): string {

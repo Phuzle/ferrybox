@@ -24,7 +24,8 @@ const menuId = "dashboard-menu"
 // DaemonStatus is the sidebar footer: whether the daemon answers, and the
 // dashboard's own menu, which opens upwards, as wide as the button (or as its
 // words need, while the side panel is collapsed to icons).
-export function DaemonStatus({ status, onSignOut }: { status: Poll<Status>; onSignOut: () => void }) {
+// small is only the light, for the rail of icons.
+export function DaemonStatus({ status, onSignOut, small }: { status: Poll<Status>; onSignOut: () => void; small?: boolean }) {
   const { theme, setTheme } = useTheme()
   const [singleKeys] = useSingleKeys()
   const dark =
@@ -38,14 +39,16 @@ export function DaemonStatus({ status, onSignOut }: { status: Poll<Status>; onSi
     (up && status.data ? `up ${formatUptime(status.data.uptime_seconds)} · ${versionLabel(status.data.version)}` : status.error?.message)
 
   return (
-    <SidebarMenu>
+    <SidebarMenu className={cn(small && "w-10")}>
       <SidebarMenuItem>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <SidebarMenuButton
               id={menuId}
               size="lg"
-              className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
+              aria-label={small ? `${title}. Menu` : undefined}
+              title={small ? [title, detail].filter(Boolean).join(", ") : undefined}
+              className={cn("data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground", small && "size-10! justify-center p-0!")}
             >
               <span className="flex aspect-square size-8 items-center justify-center rounded-lg bg-sidebar-accent">
                 <span
@@ -55,13 +58,13 @@ export function DaemonStatus({ status, onSignOut }: { status: Poll<Status>; onSi
                   )}
                 />
               </span>
-              <span className="grid flex-1 text-left text-sm leading-tight">
+              <span className={cn("grid flex-1 text-left text-sm leading-tight", small && "hidden")}>
                 <span className="truncate font-medium">{title}</span>
                 <span className="truncate text-xs text-muted-foreground" title={pending}>
                   {detail}
                 </span>
               </span>
-              <EllipsisIcon className="ml-auto" />
+              <EllipsisIcon className={cn("ml-auto", small && "hidden")} />
             </SidebarMenuButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent

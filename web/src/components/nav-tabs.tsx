@@ -21,6 +21,7 @@ export function NavTabs({
   tabs,
   path,
   label,
+  listed,
   className,
 }: {
   tabs: NavTab[]
@@ -29,6 +30,9 @@ export function NavTabs({
   path: string
   // label names the group for screen readers ("Settings").
   label: string
+  // listed tabs are pages in the side panel, too: while it shows them, the
+  // group does not.
+  listed?: boolean
   className?: string
 }) {
   const listRef = React.useRef<HTMLDivElement>(null)
@@ -55,7 +59,7 @@ export function NavTabs({
   }
 
   return (
-    <nav aria-label={label} className={cn("-mx-1 max-w-full overflow-x-auto px-1 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden", className)}>
+    <nav aria-label={label} className={cn("-mx-1 max-w-full overflow-x-auto px-1 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden", listed && "[[data-nav-panel]_&]:hidden", className)}>
       <div
         ref={listRef}
         onKeyDown={onKeyDown}

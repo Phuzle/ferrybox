@@ -7,7 +7,8 @@ import { describe, expect, test } from "bun:test"
 import { crumbsFor } from "@/components/page-breadcrumbs"
 import type { NotifyPref, UpdateInfo } from "@/lib/api"
 import { rankCommands, type CommandItem } from "@/lib/commands"
-import { allPages, isActivePath, navPath, pageKeywords, pageTitle, redirectFor, routeFor, settingsPage, settingsTabs } from "@/lib/nav"
+import { areaOf, currentPage } from "@/lib/areas"
+import { allPages, isActivePath, pageKeywords, pageTitle, redirectFor, routeFor, settingsPage, settingsTabs } from "@/lib/nav"
 import { customPrefs, defaultModes } from "@/pages/settings"
 import { checkMessage } from "@/pages/settings-updates"
 
@@ -67,10 +68,10 @@ describe("settings tabs", () => {
   })
 
   test("the sidebar marks Settings on every tab", () => {
-    for (const t of settingsTabs) expect(navPath(routeFor(t.path))).toBe("/settings")
-    expect(navPath(routeFor("/keys"))).toBe("/keys")
-    expect(navPath(routeFor("/keys/k1"))).toBe("/keys")
-    expect(navPath(undefined)).toBe("")
+    for (const t of settingsTabs) {
+      expect(areaOf(t.path)?.id).toBe("settings")
+      expect(currentPage(areaOf(t.path)!, t.path)).toBe(t.path)
+    }
   })
 
   test("breadcrumbs go Settings > tab, and the title tab · Settings", () => {
