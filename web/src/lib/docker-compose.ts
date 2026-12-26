@@ -4,7 +4,7 @@
 
 import { activityKeys } from "@/lib/activity"
 import { ApiError, request } from "@/lib/api"
-import { dockerChanged, size } from "@/lib/docker"
+import { dockerChanged, nameList, size } from "@/lib/docker"
 import { containersPath, type LogLine, type Port } from "@/lib/docker-api"
 import { plural } from "@/lib/format"
 import type { Tone } from "@/lib/tone"
@@ -340,6 +340,19 @@ export const sameThings = (a: Plan, b: Plan) => {
 // those that were filled in here.
 export const toFill = (p: Plan, values: Record<string, string>) => p.variables.filter((v) => !v.set || values[v.name] !== undefined)
 
+// withPort is the file with another port on a line, or none when that line
+// does not have it (it can come from a ${VARIABLE}).
+export function withPort(text: string, p: Problem): string | undefined {
+  if (!p.line || !p.port || !p.free_port || p.file) return undefined
+  const lines = text.split("\n")
+  const line = lines[p.line - 1] ?? ""
+  // The last one is the container's: "80:80" is not "80:81".
+  const at = new RegExp(`(?<!\\d)${p.port}(?=:\\d)|(?<=published:\\s*["']?)${p.port}(?!\\d)`)
+  if (!at.test(line)) return undefined
+  lines[p.line - 1] = line.replace(at, String(p.free_port))
+  return lines.join("\n")
+}
+
 export function planWords(p: Plan): string {
   const on = p.services.filter((s) => s.on)
   const n = on.reduce((all, s) => all + s.containers.length, 0)
@@ -393,8 +406,10 @@ export function jobText(j: ComposeJob): string {
       return "Stopping its containers and removing them"
     case "failed":
       return `${j.error ?? ""} ${madeCount(j) ? "" : j.kind === "up" ? "Nothing was made." : "What was there before still is."}`.trim()
-    case "trouble":
-      return j.error ?? ""
+    case "trouble": {
+      const bad = list.filter((s) => s.state === "failed").map((s) => s.name)
+      return bad.length && !j.code ? `${nameList(bad)} failed.` : (j.error ?? "")
+    }
     case "cancelled":
       return madeCount(j) ? "What was made by then is still there." : j.kind === "up" ? "Nothing was made." : "What was there before still is."
     case "running":

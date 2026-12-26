@@ -2,6 +2,7 @@
 // service, and what came of it. It goes on without this dialog.
 
 import * as React from "react"
+import { toast } from "sonner"
 
 import { Nothing, Reading } from "@/components/page"
 import { State } from "@/components/state"
@@ -20,7 +21,7 @@ import { queryCache } from "@/lib/query"
 import { setSearchParams, useSearchParam } from "@/lib/router"
 import { useQuery } from "@/lib/use-query"
 import { cn } from "@/lib/utils"
-import { bigDialog } from "@/pages/docker/compose-dialog"
+import { bigDialog, useLast } from "@/pages/docker/compose-dialog"
 
 type Props = {
   containers: Container[]
@@ -33,10 +34,11 @@ type Props = {
 
 export function ComposeJobDialog(p: Props) {
   const id = useSearchParam("job")
+  const shown = useLast(id)
   const close = () => setSearchParams({ job: undefined })
   return (
     <Dialog open={!!id} onOpenChange={(o) => !o && close()}>
-      <DialogContent className={`${bigDialog} sm:max-w-xl`}>{id && <Job key={id} id={id} {...p} onClose={close} />}</DialogContent>
+      <DialogContent className={`${bigDialog} sm:max-w-xl`}>{shown && <Job key={shown} id={shown} {...p} onClose={close} />}</DialogContent>
     </Dialog>
   )
 }
@@ -50,6 +52,15 @@ function Job({ id, containers, has, onNew, onRemove, onClose }: { id: string; on
   React.useEffect(() => {
     if (done) queryCache.invalidate(composeChanged)
   }, [done])
+  // Nothing is left to look at.
+  const gone = job?.state === "removed"
+  const leave = React.useEffectEvent(() => {
+    toast.success(`Removed ${job!.project}`, { id: job!.id })
+    onClose()
+  })
+  React.useEffect(() => {
+    if (gone) leave()
+  }, [gone])
 
   if (!job) {
     const lost = error instanceof ApiError && error.status === 404
@@ -75,7 +86,7 @@ function Job({ id, containers, has, onNew, onRemove, onClose }: { id: string; on
   const again = () => (job.kind === "up" && !has(job.project) ? onNew() : setSearchParams({ job: undefined, edit: job.project }))
   // Removing has nothing to change and try again.
   const fixable = (bad || job.state === "cancelled") && (job.kind === "up" || (job.kind === "edit" && has(job.project)))
-  const images = job.images.filter((i) => job.state === "pulling" || i.state === "failed")
+  const images = job.images.filter((i) => job.state === "pulling" || (i.state === "failed" && i.error !== job.error))
   return (
     <>
       <DialogHeader role={bad ? "alert" : undefined}>

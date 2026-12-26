@@ -40,7 +40,10 @@ export function RunDialog({ v, draft, onDraft }: { v: DockerView; draft: Draft; 
   const asked = useSearchParam("new")
   const open = isKind(asked)
   const like = useSearchParam("like")
-  const kind = asked === "compose" && !like ? "compose" : "run"
+  // While it closes it still shows what it had; the next time is a new one.
+  const [last, setLast] = React.useState({ open, asked, like, n: 0 })
+  if (open !== last.open || (open && (asked !== last.asked || like !== last.like))) setLast(open ? { open, asked, like, n: last.n + (last.open ? 0 : 1) } : { ...last, open })
+  const kind = last.asked === "compose" && !last.like ? "compose" : "run"
   // What a click beside the dialog would lose, in each of the two forms.
   const [holds, setHolds] = React.useState<Partial<Record<Kind, Hold>>>({})
   const hold = Object.values(holds).includes("busy") ? "busy" : Object.values(holds).find(Boolean)
@@ -62,10 +65,11 @@ export function RunDialog({ v, draft, onDraft }: { v: DockerView; draft: Draft; 
       <DialogContent showCloseButton={hold !== "busy"} onInteractOutside={keep} onEscapeKeyDown={keep} className="flex max-h-[calc(100svh-2rem)] flex-col max-sm:h-svh max-sm:max-h-none max-sm:max-w-none max-sm:rounded-none sm:max-w-2xl">
         {/* Each keeps what was typed while the other is shown. */}
         <RunWith
+          key={`run ${last.n}`}
           v={v}
-          like={like}
+          like={last.like}
           shown={kind === "run"}
-          choice={!like && choice}
+          choice={!last.like && choice}
           onCompose={(text) => {
             onDraft({ ...draft, files: withFile(draft.files, { name: mainFile, text }) })
             pick("compose")
@@ -73,8 +77,9 @@ export function RunDialog({ v, draft, onDraft }: { v: DockerView; draft: Draft; 
           onHold={holdRun}
           onClose={close}
         />
-        {!like && (
+        {!last.like && (
           <ComposeSteps
+            key={`compose ${last.n}`}
             v={v}
             shown={kind === "compose"}
             draft={draft}

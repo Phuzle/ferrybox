@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
-import { changesOf, composeChanged, diffOf, draftOf, emptyDraft, envFile, goodName, imageWords, isEmptyDraft, jobText, jobTitle, looksCompose, madeWords, mainFile, nameFor, planWords, portWords, requestOf, sameThings, takeFiles, toFill, withFile, withShown, type ComposeJob, type Plan, type PlanService } from "../src/lib/docker-compose"
+import { changesOf, composeChanged, diffOf, draftOf, emptyDraft, envFile, goodName, imageWords, isEmptyDraft, jobText, jobTitle, looksCompose, madeWords, mainFile, nameFor, planWords, portWords, requestOf, sameThings, takeFiles, toFill, withFile, withPort, withShown, type ComposeJob, type Plan, type PlanService } from "../src/lib/docker-compose"
 
 const file = (name: string, text: string, size = text.length) => ({ name, size, text: async () => text })
 const main = (text = "") => [{ name: mainFile, text }]
@@ -91,6 +91,14 @@ describe("a plan", () => {
     expect(portWords({ host: 0, container: 53, protocol: "udp" })).toBe("a free port → 53/udp")
     expect(portWords({ range: "80-90", container: 80, protocol: "tcp" })).toBe("80-90 → 80")
   })
+  test("another port on its line", () => {
+    const at = { line: 2, port: 80, free_port: 81, text: "" }
+    expect(withPort("ports:\n  - 80:80", at)).toBe("ports:\n  - 81:80")
+    expect(withPort("ports:\n  - 127.0.0.1:80:80", at)).toBe("ports:\n  - 127.0.0.1:81:80")
+    expect(withPort("x:\n  ports: [\"8080:80\", \"80:8080\"]", at)).toBe("x:\n  ports: [\"8080:80\", \"81:8080\"]")
+    expect(withPort("- target: 80\n  published: \"80\"", at)).toBe("- target: 80\n  published: \"81\"")
+    expect(withPort("ports:\n  - ${PORT}:80", at)).toBeUndefined()
+  })
   test("a yes to one is a yes to the same thing only", () => {
     expect(sameThings(plan({ confirm: "a" }), plan({ confirm: "b" }))).toBe(true)
     expect(sameThings(plan(), plan({ services: [service("web", { image: "other" })] }))).toBe(false)
@@ -109,6 +117,7 @@ describe("a job in words", () => {
     expect(jobText(job({ state: "failed", error: "No image." }))).toBe("No image. Nothing was made.")
     expect(jobText(job({ kind: "edit", state: "failed", error: "No image." }))).toBe("No image. What was there before still is.")
     expect(jobText(job({ state: "cancelled", made: { containers: ["a"], volumes: [], networks: [] } }))).toBe("What was made by then is still there.")
+    expect(jobText(job({ state: "trouble", error: "x", services: [{ name: "api", image: "a", state: "failed", containers: [], exit: 1, log: [] }] }))).toBe("api failed.")
     expect(madeWords(job({ made: { containers: ["a", "b"], volumes: ["v"], networks: [] } }))).toBe("2 containers, 1 volume")
   })
   test("titles", () => {

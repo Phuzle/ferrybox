@@ -24,6 +24,14 @@ export type Hold = "typed" | "busy" | undefined
 // bigDialog is the whole screen on a phone, with its buttons at the end of it.
 export const bigDialog = "flex max-h-[calc(100svh-2rem)] flex-col max-sm:h-svh max-sm:max-h-none max-sm:max-w-none max-sm:rounded-none"
 
+// useLast is a value of the address, and after it is gone still the last one:
+// a dialog that closes keeps what it shows.
+export function useLast(value: string | undefined): string | undefined {
+  const [last, setLast] = React.useState(value)
+  if (value && value !== last) setLast(value)
+  return value ?? last
+}
+
 const passwordFor = {
   plan: { title: "Your password first", body: "This project uses a folder of this computer, or opens a port to other computers. Type your dashboard password to go on." },
   show: { title: "Your password first", body: "To see the passwords and keys in these files, type your dashboard password." },
@@ -156,7 +164,7 @@ export function ComposeSteps({ v, shown = true, draft, onDraft, edit, was, hidde
     void start(plan)
   }
   const empty = !textOf(draft.files, mainFile).trim()
-  const action = !plan ? (edit ? "See what changes" : "Check it") : stale || (!plan.ok && !plan.locked) ? "Check again" : plan.locked ? "Go on with your password" : edit ? "Apply" : `Start ${plan.name}`
+  const action = !plan ? (edit ? "See what changes" : "Check it") : stale || (!plan.ok && !plan.locked) ? (plan.services.length ? "Check again" : "Go on") : plan.locked ? "Go on with your password" : edit ? "Apply" : `Start ${plan.name}`
   // Something in the file has to change first: checking again would say the same.
   const stuck = !!plan && !stale && !plan.ok && !plan.locked && (plan.refused.length > 0 || plan.missing.length > 0)
   const missingValue = !!plan && plan.variables.some((x) => x.required && !x.set && !draft.values[x.name])
@@ -164,7 +172,7 @@ export function ComposeSteps({ v, shown = true, draft, onDraft, edit, was, hidde
     <form onSubmit={submit} className="contents" noValidate>
       <DialogHeader>
         <DialogTitle className="pr-8 leading-snug wrap-anywhere">{edit ? `Edit ${edit}` : "Run a project"}</DialogTitle>
-        <DialogDescription>{plan ? (edit ? "Look it over. Nothing changes before you apply it." : "Look it over. Nothing is made before you start it.") : edit ? "Only what changed is made anew. Volumes stay." : "Paste a compose file, drop it here, or choose it."}</DialogDescription>
+        <DialogDescription>{plan && !plan.services.length ? "It needs something from you first. Nothing is made yet." : plan ? (edit ? "Look it over. Nothing changes before you apply it." : "Look it over. Nothing is made before you start it.") : edit ? "Only what changed is made anew. Volumes stay." : "Paste a compose file, drop it here, or choose it."}</DialogDescription>
       </DialogHeader>
       {!plan && choice}
 
@@ -231,6 +239,10 @@ export function ComposeSteps({ v, shown = true, draft, onDraft, edit, was, hidde
 // EditDialog changes a project (/docker/containers?edit=shop).
 export function EditDialog({ v, onStarted }: { v: DockerView; onStarted: (j: ComposeJob) => void }) {
   const name = useSearchParam("edit")
+  const shown = useLast(name)
+  // Each time it is a new one: the files may be others by now.
+  const [turn, setTurn] = React.useState({ open: !!name, n: 0 })
+  if (turn.open !== !!name) setTurn({ open: !!name, n: turn.n + (name ? 1 : 0) })
   const [hold, setHold] = React.useState<Hold>()
   const close = () => {
     setHold(undefined)
@@ -242,7 +254,7 @@ export function EditDialog({ v, onStarted }: { v: DockerView; onStarted: (j: Com
   return (
     <Dialog open={!!name} onOpenChange={(o) => !o && hold !== "busy" && close()}>
       <DialogContent showCloseButton={hold !== "busy"} onInteractOutside={keep} onEscapeKeyDown={keep} className={`${bigDialog} sm:max-w-2xl`}>
-        {name && <EditOne key={name} v={v} name={name} onHold={setHold} onClose={close} onStarted={onStarted} />}
+        {shown && <EditOne key={`${shown} ${turn.n}`} v={v} name={shown} onHold={setHold} onClose={close} onStarted={(j) => { setHold(undefined); onStarted(j) }} />}
       </DialogContent>
     </Dialog>
   )

@@ -61,8 +61,17 @@ export function ContainersPage() {
   const empties = known && !filtered && !byMemory ? [...compose.own.values()].filter((p) => p.containers === 0 && !all.some((c) => c.project === p.name)) : []
   const none = all.length === 0 && !empties.length
 
+  // They come after the other projects.
+  const empty = empties.map((p) => <EmptyProject key={p.name} p={p} why={why} compose={compose} />)
+  const groups = groupsOf(all, rows)
+  const projects = groups.filter((g) => g.kind === "project").length
+
   const runButton = (
-    <Button disabled={!!why} title={why} onClick={() => setSearchParams({ new: "run", like: undefined })}>
+    <Button disabled={!!why} title={why} onClick={() => {
+        setDraft(emptyDraft)
+        setSearchParams({ new: "run", like: undefined })
+      }}
+    >
       <PlusIcon data-icon="inline-start" />
       Run a container
     </Button>
@@ -137,14 +146,15 @@ export function ContainersPage() {
               {byMemory ? (
                 <ByMemory v={v} rows={rows} act={act} open={filtered || open.includes("memory")} onOpen={() => setOpen([...open, "memory"])} />
               ) : (
-                groupsOf(all, rows).map((g, i) => (
+                groups.map((g, i) => (
                   // A long list opens with what needs a look; the rest folds, project by project.
-                  <GroupRows key={g.id} v={v} g={g} first={i === 0} act={act} compose={compose} most={all.length > 12 && known ? 1 : 12} open={filtered || open.includes(g.id)} onOpen={() => setOpen([...open, g.id])} />
+                  <React.Fragment key={g.id}>
+                    {i === projects && empty}
+                    <GroupRows v={v} g={g} first={i === 0} act={act} compose={compose} most={all.length > 12 && known ? 1 : 12} open={filtered || open.includes(g.id)} onOpen={() => setOpen([...open, g.id])} />
+                  </React.Fragment>
                 ))
               )}
-              {empties.map((p) => (
-                <EmptyProject key={p.name} p={p} why={why} compose={compose} />
-              ))}
+              {projects === groups.length && empty}
             </Table>
           )}
         </>

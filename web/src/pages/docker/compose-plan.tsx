@@ -8,14 +8,14 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { cores, nameList, size } from "@/lib/docker"
-import { mainFile, planWords, portWords, toFill, type changesOf, type DiffLine, type Draft, type Plan, type PlanService, type Problem } from "@/lib/docker-compose"
+import { mainFile, planWords, portWords, textOf, toFill, withFile, withPort, type changesOf, type DiffLine, type Draft, type Plan, type PlanService, type Problem } from "@/lib/docker-compose"
 import { cn } from "@/lib/utils"
 import { ChooseFiles, type Place } from "@/pages/docker/compose-files"
 
 const quiet = "rounded-xs font-medium text-foreground underline decoration-muted-foreground/40 underline-offset-4 outline-none hover:decoration-current focus-visible:ring-2 focus-visible:ring-ring"
 
 // Problems are lines of the files, each with a way there.
-export function Problems({ list, onGo }: { list: Problem[]; onGo: (at: Place) => void }) {
+export function Problems({ list, onGo, fix }: { list: Problem[]; onGo: (at: Place) => void; fix?: (p: Problem) => React.ReactNode }) {
   return (
     <ul className="flex flex-col gap-1.5 text-muted-foreground">
       {list.map((p, i) => {
@@ -30,7 +30,7 @@ export function Problems({ list, onGo }: { list: Problem[]; onGo: (at: Place) =>
                 {": "}
               </>
             )}
-            {p.text}
+            {p.text} {fix?.(p)}
           </li>
         )
       })}
@@ -47,11 +47,11 @@ function Part({ title, children }: { title: string; children: React.ReactNode })
   )
 }
 
-export function Refused({ title, list, onGo }: { title: string; list: Problem[]; onGo: (at: Place) => void }) {
+export function Refused({ title, ...rest }: { title: string } & React.ComponentProps<typeof Problems>) {
   return (
     <div role="alert" className="border-l-3 border-bad bg-bad-soft px-4 py-3">
       <p className="mb-1 font-medium">{title}</p>
-      <Problems list={list} onGo={onGo} />
+      <Problems {...rest} />
     </div>
   )
 }
@@ -77,11 +77,21 @@ export function PlanView({ id, plan, draft, edit, changes, busy, onDraft, onGo, 
   const refused = plan.refused.filter((p) => p !== taken)
   // Ports and names that others have can be changed; the rest is a no.
   const busyOnes = refused.length > 0 && refused.every((p) => p.code)
+  const otherPort = (p: Problem) => {
+    const text = withPort(textOf(draft.files, mainFile), p)
+    return (
+      text !== undefined && (
+        <button type="button" className={quiet} disabled={busy} onClick={() => onDraft({ ...draft, files: withFile(draft.files, { name: mainFile, text }) }, true)}>
+          Use {p.free_port}
+        </button>
+      )
+    )
+  }
   return (
     <div className="flex flex-col gap-6">
       {refused.length > 0 && (
         <div className="flex flex-col gap-2">
-          <Refused title={busyOnes ? "Something is taken already" : "ferrybox does not do this"} list={refused} onGo={onGo} />
+          <Refused title={busyOnes ? "Something is taken already" : "ferrybox does not do this"} list={refused} onGo={onGo} fix={otherPort} />
           {!busyOnes && <p className="text-muted-foreground">If you need it, start this project with docker compose in a terminal.</p>}
         </div>
       )}
@@ -127,6 +137,7 @@ export function PlanView({ id, plan, draft, edit, changes, busy, onDraft, onGo, 
                 </FieldLabel>
                 <Input
                   id={`${id}-value-${i}`}
+                  autoFocus={i === 0 && !plan.services.length}
                   type={v.secret ? "password" : "text"}
                   autoComplete={v.secret ? "new-password" : "off"}
                   autoCapitalize="none"
@@ -205,7 +216,7 @@ function Choice({ id, on, busy, label, text, onChange }: { id: string; on: boole
 function Service({ s }: { s: PlanService }) {
   const facts = [
     s.containers.length > 1 && `${s.containers.length} containers`,
-    ...s.mounts.filter((m) => m.source).map((m) => `${m.type === "folder" ? "the folder " : m.type === "file" ? "the file " : ""}${m.source} at ${m.target}${m.read_only ? ", read only" : ""}`),
+    ...s.mounts.filter((m) => m.source).map((m) => `${m.type} ${m.source} at ${m.target}${m.read_only ? ", read only" : ""}`),
     s.memory > 0 && `up to ${size(s.memory)}`,
     s.cpus > 0 && `up to ${cores(s.cpus)}`,
     s.once && "runs once and ends",

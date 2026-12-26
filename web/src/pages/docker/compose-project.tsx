@@ -133,7 +133,7 @@ function RemoveDialog({ project, volumes, open, onClose }: { project: string; vo
             <p className="wrap-anywhere">{question.containers.length ? `${plural(question.containers.length, "container")}: ${nameList(question.containers)}` : "It has no containers now."}</p>
             {list.length > 0 && (
               <fieldset className="flex flex-col gap-2.5">
-                <legend className="mb-2">{list.length === 1 ? "Its volume stays. Tick it to remove it too." : "Its volumes stay. Tick those to remove too."}</legend>
+                <legend className="mb-2">{list.length === 1 ? "Its volume stays, unless you tick it:" : "Its volumes stay, unless you tick them:"}</legend>
                 {list.map((v, i) => (
                   <div key={v.name} className="flex items-start gap-3">
                     <Checkbox id={`${id}-${i}`} className="mt-0.5" disabled={busy} checked={ticked.includes(v.name)} onCheckedChange={(on) => setTicked(on === true ? [...ticked, v.name] : ticked.filter((n) => n !== v.name))} />
