@@ -13,13 +13,16 @@ import { Progress } from "@/components/ui/progress"
 import { Spinner } from "@/components/ui/spinner"
 import { runAction } from "@/lib/actions"
 import { cleanupApi, cleanupKeys, freeNow, freeWords, groupWords, itemSize, over, progressOf, resultOf, whenOf, whysOf, type CleanupItem, type CleanupJob, type CleanupQuestion, type CleanupResult } from "@/lib/docker-cleanup"
+import { onPlace } from "@/lib/docker-place"
 import { queryCache } from "@/lib/query"
 import { errorCode } from "@/lib/sync"
+import { usePlace } from "@/lib/use-place"
 import { useQuery } from "@/lib/use-query"
 import { cn } from "@/lib/utils"
 
 // VolumeDialog asks about one volume before it is ticked.
 export function VolumeDialog({ volume, onYes, onClose }: { volume?: CleanupItem; onYes: (v: CleanupItem) => void; onClose: () => void }) {
+  const { at } = usePlace()
   const now = useNow()
   // Its text stays while it closes.
   const [shown, setShown] = React.useState(volume)
@@ -37,7 +40,7 @@ export function VolumeDialog({ volume, onYes, onClose }: { volume?: CleanupItem;
     <AlertDialog open={!!volume} onOpenChange={(o) => !o && onClose()}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle className="wrap-anywhere">Include the volume {v?.name}?</AlertDialogTitle>
+          <AlertDialogTitle className="wrap-anywhere">Include the volume {v?.name}{onPlace(at)}?</AlertDialogTitle>
           <AlertDialogDescription>Once freed, its data cannot be brought back. Nothing goes yet: you see the whole list first.</AlertDialogDescription>
         </AlertDialogHeader>
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-1.5 text-sm">
@@ -65,24 +68,25 @@ export function VolumeDialog({ volume, onYes, onClose }: { volume?: CleanupItem;
 // FreeDialog asks the daemon what exactly goes, shows that, and follows it.
 // With a job it shows that one. Closing it stops nothing.
 export function FreeDialog({ ids, job: jobId, open, onStarted, onClose }: { ids: string[]; job?: string; open: boolean; onStarted: (id: string) => void; onClose: () => void }) {
+  const { at } = usePlace()
   const [question, setQuestion] = React.useState<CleanupQuestion>()
   const [failed, setFailed] = React.useState<unknown>()
   const [round, setRound] = React.useState(0)
   const [starting, setStarting] = React.useState(false)
   const [again, setAgain] = React.useState(false)
-  const job = useQuery<CleanupJob>(jobId ? cleanupKeys.job(jobId) : null, { pollMs: 1_000, staleMs: 0 }).data
+  const job = useQuery<CleanupJob>(jobId ? cleanupKeys(at).job(jobId) : null, { pollMs: 1_000, staleMs: 0 }).data
 
   const asks = !jobId
   React.useEffect(() => {
     if (!asks) return
     let on = true
-    cleanupApi.ask(ids).then(
+    cleanupApi(at).ask(ids).then(
       (q) => on && setQuestion(q),
       (e: unknown) => {
         if (!on) return
         setFailed(e)
         // The list was from before: read what is true now.
-        if (errorCode(e) === "changed") queryCache.invalidate(cleanupKeys.list)
+        if (errorCode(e) === "changed") queryCache.invalidate(cleanupKeys(at).list)
       }
     )
     return () => {
@@ -99,7 +103,7 @@ export function FreeDialog({ ids, job: jobId, open, onStarted, onClose }: { ids:
   }
   const run = async () => {
     setStarting(true)
-    const no = await freeNow(ids, question!.confirm, (j) => onStarted(j.id))
+    const no = await freeNow(at, ids, question!.confirm, (j) => onStarted(j.id))
     if (!no) return
     setStarting(false)
     // The question is good for two minutes: show it once more.
@@ -119,7 +123,7 @@ export function FreeDialog({ ids, job: jobId, open, onStarted, onClose }: { ids:
     <Dialog open={open} onOpenChange={(o) => !o && !starting && onClose()}>
       <DialogContent className="sm:max-w-lg" showCloseButton={!starting}>
         <DialogHeader>
-          <DialogTitle className="pr-8 leading-snug">{title}?</DialogTitle>
+          <DialogTitle className="pr-8 leading-snug wrap-anywhere">{title}{onPlace(at)}?</DialogTitle>
           <DialogDescription>{again ? `The question was too old, so here it is again. ${exactly}` : `${exactly} Running containers keep running.`}</DialogDescription>
         </DialogHeader>
         {failed !== undefined ? (
@@ -152,6 +156,7 @@ export function FreeDialog({ ids, job: jobId, open, onStarted, onClose }: { ids:
 }
 
 function JobDialog({ job, open, onClose }: { job?: CleanupJob; open: boolean; onClose: () => void }) {
+  const place = usePlace().at
   const [stopping, setStopping] = React.useState(false)
   const done = over(job)
   const said = job && done ? resultOf(job) : undefined
@@ -159,14 +164,14 @@ function JobDialog({ job, open, onClose }: { job?: CleanupJob; open: boolean; on
   const whys = job && done ? whysOf(job) : []
   const cancel = async () => {
     setStopping(true)
-    const r = await runAction(() => cleanupApi.cancel(job!.id), { error: "Could not cancel" })
+    const r = await runAction(() => cleanupApi(place).cancel(job!.id), { error: "Could not cancel" })
     if (!r.ok) setStopping(false)
   }
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle className="pr-8 leading-snug">{said ? said.title : "Freeing space"}</DialogTitle>
+          <DialogTitle className="pr-8 leading-snug">{said ? said.title : "Freeing space"}{onPlace(place)}</DialogTitle>
           <DialogDescription>{said ? said.text : "It goes on when you close this. Cancel leaves what was not reached yet."}</DialogDescription>
         </DialogHeader>
         {!said && (

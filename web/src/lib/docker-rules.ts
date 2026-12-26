@@ -3,6 +3,7 @@
 
 import { request } from "@/lib/api"
 import type { Container, DockerHealth, Machine } from "@/lib/docker-api"
+import { atPlace } from "@/lib/docker-place"
 import { buildPath } from "@/lib/paths"
 
 export type RuleKind = "schedule" | "threshold" | "idle" | "tests" | "repair"
@@ -61,20 +62,21 @@ export type RulePreview = {
 }
 
 const base = "/v1/docker/rules"
-export const ruleKeys = { list: base, rule: (id: string) => `${base}/${encodeURIComponent(id)}` }
+// ruleKeys and rulesApi are those of one place (lib/docker-place).
+export const ruleKeys = (at: string) => ({ list: atPlace(at, base), rule: (id: string) => atPlace(at, `${base}/${encodeURIComponent(id)}`) })
 export const rulesChanged = (key: string) => key.startsWith(base)
 
-export const rulesApi = {
-  read: (id: string) => request<RuleDetail>("GET", ruleKeys.rule(id)),
-  add: (kind: RuleKind, settings: RuleSettings, on = true) => request<RuleDetail>("POST", base, { kind, settings, on }),
-  change: (id: string, change: { on?: boolean; settings?: RuleSettings }) => request<RuleDetail>("PATCH", ruleKeys.rule(id), change),
-  remove: (id: string) => request<void>("DELETE", ruleKeys.rule(id)),
-  preview: (kind: RuleKind, settings: RuleSettings, signal?: AbortSignal) => request<RulePreview>("POST", `${base}/preview`, { kind, settings }, { signal }),
-  protect: (name: string, on: boolean) => request<{ name: string; protected: boolean }>("PUT", `/v1/docker/containers/${encodeURIComponent(name)}/protected`, { protected: on }),
-}
+export const rulesApi = (at: string) => ({
+  read: (id: string) => request<RuleDetail>("GET", ruleKeys(at).rule(id)),
+  add: (kind: RuleKind, settings: RuleSettings, on = true) => request<RuleDetail>("POST", ruleKeys(at).list, { kind, settings, on }),
+  change: (id: string, change: { on?: boolean; settings?: RuleSettings }) => request<RuleDetail>("PATCH", ruleKeys(at).rule(id), change),
+  remove: (id: string) => request<void>("DELETE", ruleKeys(at).rule(id)),
+  preview: (kind: RuleKind, settings: RuleSettings, signal?: AbortSignal) => request<RulePreview>("POST", atPlace(at, `${base}/preview`), { kind, settings }, { signal }),
+  protect: (name: string, on: boolean) => request<{ name: string; protected: boolean }>("PUT", atPlace(at, `/v1/docker/containers/${encodeURIComponent(name)}/protected`), { protected: on }),
+})
 
 export const rulesPath = "/docker/rules"
-export const rulePath = (id: string) => buildPath("/docker/rules/:id", { id })
+export const rulePath = (id: string, at = "") => atPlace(at, buildPath("/docker/rules/:id", { id }))
 
 // dockerRuleTitle is what the breadcrumb and the tab say. The rule's own
 // sentence is the page's title: it is too long for either.
@@ -163,6 +165,7 @@ export function waiting(health: DockerHealth | undefined): string | undefined {
     case "stopped":
       return "Rules about containers wait while Docker is turned off."
     case "unreachable":
+    case "no_permission":
     case "fault":
       return "Rules about containers wait until Docker answers again."
     default:

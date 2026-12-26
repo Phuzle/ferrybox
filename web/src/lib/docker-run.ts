@@ -4,7 +4,7 @@
 import { ApiError } from "@/lib/api"
 import type { DockerRefusal, LogLine, Run } from "@/lib/docker-api"
 import { sentence } from "@/lib/format"
-import { thisComputer } from "@/lib/platform"
+import { placeName } from "@/lib/docker-place"
 
 export const isOver = (r: Run) => r.ended !== null
 
@@ -39,7 +39,7 @@ export function failureOf(e: Said, name: string, image: string): Failure {
     case "image_login":
       return say("image", `${image} could not be downloaded`)
     case "image_arch":
-      return say("image", `${image} does not run on ${thisComputer}`)
+      return say("image", `${image} does not run on ${placeName()}`)
     case "image_rate":
       return say("again", "No more downloads for now")
     case "image_offline":

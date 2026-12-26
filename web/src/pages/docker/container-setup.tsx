@@ -4,12 +4,14 @@ import { Failed, Field, Nothing, Reading, Section } from "@/components/page"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import type { Container, ContainerSetup } from "@/lib/docker-api"
 import { joinWords } from "@/lib/docker-run-command"
+import { placeName } from "@/lib/docker-place"
 import { dateTime } from "@/lib/format"
-import { thisComputer } from "@/lib/platform"
+import { usePlace } from "@/lib/use-place"
 
-const kindOf: Record<string, string> = { volume: "Volume", bind: `On ${thisComputer}`, tmpfs: "In memory only" }
+const kindOf = (type: string, where: string) => ({ volume: "Volume", bind: `On ${where}`, tmpfs: "In memory only" })[type] ?? type
 
 export function ContainerSetupView({ c, setup, error, onRetry }: { c: Container; setup?: ContainerSetup | null; error?: Error; onRetry: () => void }) {
+  const where = placeName(usePlace().at)
   if (error) return <Failed title="Could not read its details" error={error} onRetry={onRetry} />
   if (setup === undefined) return <Reading what="its details" />
   if (setup === null) return <Nothing>Its details are read once Docker answers</Nothing>
@@ -21,7 +23,7 @@ export function ContainerSetupView({ c, setup, error, onRetry }: { c: Container;
         {setup.command.length > 0 && <Field label="Command"><code className="font-mono text-xs wrap-anywhere">{joinWords(setup.command)}</code></Field>}
         {setup.folder && <Field label="Works in"><code className="font-mono text-xs wrap-anywhere">{setup.folder}</code></Field>}
         {setup.user && <Field label="Runs as">{setup.user}</Field>}
-        {ports.length > 0 && <Field label="Ports">{[...new Set(ports.map((p) => `${p.host} on ${thisComputer} to ${p.container}${p.protocol === "udp" ? "/udp" : ""} in it`))].join(", ")}</Field>}
+        {ports.length > 0 && <Field label="Ports">{[...new Set(ports.map((p) => `${p.host} on ${where} to ${p.container}${p.protocol === "udp" ? "/udp" : ""} in it`))].join(", ")}</Field>}
         <Field label="Network">{setup.networks.length ? setup.networks.map((n) => (n.address ? `${n.name} (${n.address})` : n.name)).join(", ") : "None"}</Field>
         <Field label="Made">{dateTime(setup.created)}</Field>
         {c.state === "stopped" && c.exit !== undefined && <Field label="Exit code">{c.exit}{c.exit === 0 && ", it ended normally"}</Field>}
@@ -66,7 +68,7 @@ export function ContainerSetupView({ c, setup, error, onRetry }: { c: Container;
                   <TableCell className="align-top whitespace-normal">
                     <span className="wrap-anywhere">{m.source || "None"}</span>
                     <span className="block text-xs text-muted-foreground">
-                      {kindOf[m.type] ?? m.type}
+                      {kindOf(m.type, where)}
                       {m.read_only && <span className="sm:hidden">, read only</span>}
                     </span>
                   </TableCell>

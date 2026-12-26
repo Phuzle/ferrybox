@@ -1,12 +1,13 @@
-// The gentle repair: a new connection from this computer to Docker, which
-// restarts nothing. It can take half a minute, so what it does is kept here
-// and every Docker page shows the same.
+// The gentle repair: a new connection from this computer to Docker, here or
+// on a server, which restarts nothing. It can take half a minute, so what it
+// does is kept here, for each place, and all of its pages show the same.
 
 import * as React from "react"
 
 import { runAction } from "@/lib/actions"
-import { dockerChanged, nameList } from "@/lib/docker"
-import { dockerApi, type Reconnected } from "@/lib/docker-api"
+import { nameList } from "@/lib/docker"
+import { placeAt, type Reconnected } from "@/lib/docker-api"
+import { placesKey } from "@/lib/docker-places"
 import { refusal } from "@/lib/docker-run"
 import { sentence } from "@/lib/format"
 import { queryCache } from "@/lib/query"
@@ -35,34 +36,39 @@ export function cameBack(r: Reconnected): string {
 }
 
 const lookTime = 1_000
-let state: Repair = {}
+const none: Repair = {}
+const states = new Map<string, Repair>()
 const listeners = new Set<() => void>()
-const set = (s: Repair) => {
-  state = s
-  listeners.forEach((f) => f())
-}
 
-export async function repairConnection() {
-  if (state.busy) return
+export async function repairConnection(at: string) {
+  const set = (s: Repair) => {
+    states.set(at, s)
+    listeners.forEach((f) => f())
+  }
+  if (states.get(at)?.busy) return
   set({ busy: true })
-  const r = await runAction(dockerApi.reconnect, {
-    success: (did) => ({ title: "Docker works again", description: cameBack(did) }),
+  const place = placeAt(at)
+  const r = await runAction(place.api.reconnect, {
+    success: (did) => (at ? `Connected to ${at} again` : { title: "Docker works again", description: cameBack(did) }),
     error: "Could not repair the connection",
     quiet: true,
   })
   // The daemon looks again by itself; until then it still says "unreachable".
   await new Promise((done) => setTimeout(done, lookTime))
-  queryCache.invalidate(dockerChanged)
-  if (r.ok) return set(r.value.lost.length ? { lost: r.value.lost.map(lostPort) } : {})
+  queryCache.invalidate((key) => place.changed(key) || key === placesKey)
+  if (r.ok) return set(r.value.lost?.length ? { lost: r.value.lost.map(lostPort) } : {})
   const no = refusal(r.error)
   // It answers already: the page shows that by itself.
   set(no.code === "not_needed" ? {} : { failed: { why: sentence(no.error), at: Date.now() } })
 }
 
-export const putAway = () => set({})
+export function putAway(at: string) {
+  states.delete(at)
+  listeners.forEach((f) => f())
+}
 
 const subscribe = (f: () => void) => {
   listeners.add(f)
   return () => void listeners.delete(f)
 }
-export const useRepair = () => React.useSyncExternalStore(subscribe, () => state)
+export const useRepair = (at: string) => React.useSyncExternalStore(subscribe, () => states.get(at) ?? none)

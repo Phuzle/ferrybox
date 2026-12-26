@@ -23,7 +23,7 @@ type Extra = Partial<Omit<Container, "ports">> & {
   setup?: Partial<ContainerSetup>
 }
 
-function make(now: number, name: string, project: string | undefined, image: string, x: Extra): MockContainer {
+export function make(now: number, name: string, project: string | undefined, image: string, x: Extra): MockContainer {
   const { ports = [], cpu = 1, mem = 80 * MB, setup, ...rest } = x
   const since = rest.since ?? iso(now - (project === "shop" ? 18 * hour : 2 * day + 2.5 * hour))
   const off = rest.state === "stopped" || rest.state === "restarting"

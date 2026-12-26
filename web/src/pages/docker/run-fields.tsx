@@ -12,7 +12,7 @@ import { nameList } from "@/lib/docker"
 import { freePort, insideOf, rowId, takenBy, volumesOf, volumeUsers, type Draft, type EnvRow, type Filled, type Here, type MountRow, type PortRow } from "@/lib/docker-run-draft"
 import { isSecret, readEnvText } from "@/lib/docker-run-env"
 import { plural } from "@/lib/format"
-import { thisComputer } from "@/lib/platform"
+import { pageAt, placeName } from "@/lib/docker-place"
 import { cn } from "@/lib/utils"
 
 export type RunForm = {
@@ -94,7 +94,7 @@ export function Ports({ f, none }: { f: RunForm; none: string }) {
         <FieldDescription>{none}</FieldDescription>
       ) : (
         <div aria-hidden className={cn(pair, "text-xs text-muted-foreground")}>
-          <span>On {thisComputer}</span>
+          <span>On {placeName()}</span>
           <span />
           <span>In the container</span>
         </div>
@@ -105,7 +105,7 @@ export function Ports({ f, none }: { f: RunForm; none: string }) {
         return (
           <div key={p.id} className="flex flex-col gap-1.5">
             <div className={pair}>
-              <Cell f={f} k={`${p.id}-host`} inputMode="numeric" aria-label={`Port on ${thisComputer}`} value={p.host} onChange={(e) => change(p.id, { host: e.target.value })} />
+              <Cell f={f} k={`${p.id}-host`} inputMode="numeric" aria-label={`Port on ${placeName()}`} value={p.host} onChange={(e) => change(p.id, { host: e.target.value })} />
               {arrow}
               <Cell f={f} k={`${p.id}-inside`} aria-label="Port in the container" value={p.inside} onChange={(e) => change(p.id, { inside: e.target.value })} />
               <Remove label={`Remove port ${p.host || p.inside}`} onClick={() => remove(p.id)} />
@@ -113,7 +113,7 @@ export function Ports({ f, none }: { f: RunForm; none: string }) {
             <Errors f={f} keys={[`${p.id}-host`, `${p.id}-inside`]} />
             {by && (
               <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                <span className="text-warn-text">{by} uses port {Number(p.host)} on {thisComputer} now.</span>
+                <span className="text-warn-text">{by} uses port {Number(p.host)} on {placeName()} now.</span>
                 <Button type="button" variant="outline" size="sm" onClick={() => { change(p.id, { host: free || p.host }); f.focus(`${p.id}-host`) }}>
                   Use {free}
                 </Button>
@@ -130,7 +130,7 @@ export function Ports({ f, none }: { f: RunForm; none: string }) {
           <Checkbox id={`${f.id}-shared`} checked={d.shared} onCheckedChange={(v) => set({ shared: v === true })} aria-describedby={`${f.id}-shared-help`} />
           <FieldContent>
             <FieldLabel htmlFor={`${f.id}-shared`} className="font-normal">Other computers can reach it too</FieldLabel>
-            <FieldDescription id={`${f.id}-shared-help`}>{d.shared ? "Everyone in the same network can connect, also in a café. Give it a password." : `Now only ${thisComputer} can connect.`}</FieldDescription>
+            <FieldDescription id={`${f.id}-shared-help`}>{d.shared ? (pageAt() ? `Everyone who reaches ${pageAt()} can connect. Docker opens it past a firewall such as ufw, so give it a password.` : "Everyone in the same network can connect, also in a café. Give it a password.") : `Now only ${placeName()} can connect.`}</FieldDescription>
           </FieldContent>
         </Field>
       )}
@@ -275,7 +275,7 @@ export function Storage({ f }: { f: RunForm }) {
                 <SelectContent>
                   <SelectGroup>
                     <SelectItem value="volume">Volume</SelectItem>
-                    <SelectItem value="folder">Folder of {thisComputer}</SelectItem>
+                    <SelectItem value="folder">Folder of {placeName()}</SelectItem>
                   </SelectGroup>
                 </SelectContent>
               </Select>
@@ -288,7 +288,7 @@ export function Storage({ f }: { f: RunForm }) {
               </span>
             </div>
             <div className="grid grid-cols-[minmax(0,1fr)_1rem_minmax(0,1fr)] items-center gap-x-2">
-              <Cell f={f} k={`${m.id}-from`} aria-label={m.volume ? "Name of the volume" : `Folder of ${thisComputer}`} placeholder={m.volume ? "Name of it" : "~/Devs/my-app"} list={m.volume ? `${f.id}-volumes` : undefined} value={m.from} onChange={(e) => change(m.id, { from: e.target.value })} />
+              <Cell f={f} k={`${m.id}-from`} aria-label={m.volume ? "Name of the volume" : `Folder of ${placeName()}`} placeholder={m.volume ? "Name of it" : "~/Devs/my-app"} list={m.volume ? `${f.id}-volumes` : undefined} value={m.from} onChange={(e) => change(m.id, { from: e.target.value })} />
               {arrow}
               <Cell f={f} k={`${m.id}-to`} aria-label="Path in the container" placeholder="/data" value={m.to} onChange={(e) => change(m.id, { to: e.target.value })} />
             </div>

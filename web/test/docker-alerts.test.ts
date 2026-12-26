@@ -84,5 +84,5 @@ test("a chart has the unit that gives round steps", () => {
 })
 
 test("a notification asks the alerts again", () => {
-  expect(invalidationsFor("docker.alert")).toEqual(["/v1/docker/alerts"])
+  expect(invalidationsFor("docker.alert")).toEqual(["/v1/docker/alerts", "/v1/docker/places"])
 })

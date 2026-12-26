@@ -1,28 +1,38 @@
 // What the Docker pages share.
 
 import * as React from "react"
-import { WrenchIcon, XIcon } from "lucide-react"
+import { PlugZapIcon, WrenchIcon, XIcon } from "lucide-react"
 
 import { useNow } from "@/components/aws-bits"
 import { EmptyPage } from "@/components/learn"
-import { Failed, Reading } from "@/components/page"
+import { Failed, Nothing, PageHeader, Reading } from "@/components/page"
+import { Command } from "@/components/pull-bits"
 import { State } from "@/components/state"
+import { PlaceSwitcher } from "@/components/docker-place-switcher"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
-import { stateTone, statesKnown, stateWord, troubleOf, type DockerView } from "@/lib/docker"
-import type { Container } from "@/lib/docker-api"
+import type { HostsResponse } from "@/lib/api"
+import { isFinished, stateTone, statesKnown, troubleOf, wordOf, type DockerView } from "@/lib/docker"
+import { overviewPath, type Container } from "@/lib/docker-api"
+import { lastPlace, placeName, rememberPlace } from "@/lib/docker-place"
+import { addPath } from "@/lib/docker-places"
 import { putAway, repairConnection, useRepair } from "@/lib/docker-repair"
-import { thisComputer } from "@/lib/platform"
+import { hostsKeys } from "@/lib/hosts"
+import { Link } from "@/lib/router"
+import { setupPath } from "@/lib/server-setup"
 import type { Tone } from "@/lib/tone"
 import type { Docker } from "@/lib/use-docker"
+import { usePlaces } from "@/lib/use-places"
+import { useQuery } from "@/lib/use-query"
 import { cn } from "@/lib/utils"
+import { AddServer } from "@/pages/docker/add-server"
 
 export const quietLink = "rounded-xs text-foreground underline decoration-muted-foreground/40 underline-offset-4 outline-none hover:decoration-current focus-visible:ring-2 focus-visible:ring-ring"
 
 // ContainerState: while Docker does not answer, nobody knows, so it says so.
 export function ContainerState({ v, c }: { v: DockerView; c: Container }) {
   if (!statesKnown(v)) return <State tone="idle">Not known</State>
-  return <State tone={stateTone[c.state]}>{stateWord[c.state]}</State>
+  return <State tone={isFinished(c) ? "idle" : stateTone[c.state]}>{wordOf(c)}</State>
 }
 
 // Meter is how full something is: the figure stands beside it in words.
@@ -53,11 +63,13 @@ function Band({ tone, title, children, action }: { tone: Tone; title: string; ch
 // container waits until it does.
 function Trouble({ v }: { v: DockerView }) {
   const now = useNow()
-  const repair = useRepair()
-  const t = troubleOf(v, now)
+  const { place } = v
+  const repair = useRepair(place)
+  const hosts = useQuery<HostsResponse>(place ? hostsKeys.list : null)
+  const t = troubleOf(v, now, hosts.data?.hosts.find((h) => h.name === place)?.user)
   if (!t)
     return repair.lost && v.health === "healthy" ? (
-      <Band tone="warn" title={repair.lost.length === 1 ? "One port did not come back" : `${repair.lost.length} ports did not come back`} action={<Button variant="ghost" size="icon-sm" aria-label="Put this away" onClick={putAway}><XIcon /></Button>}>
+      <Band tone="warn" title={repair.lost.length === 1 ? "One port did not come back" : `${repair.lost.length} ports did not come back`} action={<Button variant="ghost" size="icon-sm" aria-label="Put this away" onClick={() => putAway(place)}><XIcon /></Button>}>
         <p>Docker works again, and no container was restarted. Once the reason is gone, restart the container of that port.</p>
         <ul className="mt-1 flex flex-col gap-0.5">
           {repair.lost.map((l) => (
@@ -69,7 +81,8 @@ function Trouble({ v }: { v: DockerView }) {
         </ul>
       </Band>
     ) : null
-  const can = v.health === "unreachable" && v.status?.provider === "colima"
+  // On a server a new connection is also how one says that it is fixed.
+  const can = place ? true : v.health === "unreachable" && v.status?.provider === "colima"
   // Not why an earlier repair failed.
   const failed = repair.failed && v.status && repair.failed.at >= Date.parse(v.status.since) ? repair.failed.why : undefined
   return (
@@ -78,38 +91,110 @@ function Trouble({ v }: { v: DockerView }) {
       title={t.title}
       action={
         can && (
-          <Button disabled={repair.busy} onClick={() => void repairConnection()}>
-            {repair.busy ? <Spinner data-icon="inline-start" /> : <WrenchIcon data-icon="inline-start" />}
-            {repair.busy ? "Connecting again" : "Repair the connection"}
+          <Button disabled={repair.busy} onClick={() => void repairConnection(place)}>
+            {repair.busy ? <Spinner data-icon="inline-start" /> : place ? <PlugZapIcon data-icon="inline-start" /> : <WrenchIcon data-icon="inline-start" />}
+            {repair.busy ? "Connecting again" : place ? "Connect again" : "Repair the connection"}
           </Button>
         )
       }
     >
       <p>{t.body}</p>
-      {can && repair.busy && <p className="mt-1 text-foreground">ferrybox makes a new connection to Docker. Nothing stops.</p>}
+      {t.command && (
+        <div className="mt-2 max-w-xl text-foreground">
+          <Command text={t.command} />
+        </div>
+      )}
+      {can && repair.busy && <p className="mt-1 text-foreground">ferrybox makes a new connection to Docker{place && ` on ${place}`}. Nothing stops.</p>}
       {can && failed && <p className="mt-1 text-bad-text">{failed}</p>}
     </Band>
   )
 }
 
-// DockerPage: the trouble line first, then the page, or what it shows while
-// it is still being read or there is no Docker.
+// NoDocker: there is none at this place.
+function NoDocker({ v }: { v: Docker }) {
+  const { places } = usePlaces()
+  const repair = useRepair(v.place)
+  if (v.place)
+    return (
+      <EmptyPage
+        illustration="apps"
+        title={`There is no Docker on ${v.place} any more`}
+        text="It was there when the server was added. Server setup can install it again."
+        action={
+          <>
+            <Button asChild>
+              <Link href={setupPath(v.place)}>Open server setup</Link>
+            </Button>
+            <Button variant="outline" disabled={repair.busy} onClick={() => void repairConnection(v.place)}>
+              {repair.busy && <Spinner data-icon="inline-start" />}
+              Look again
+            </Button>
+          </>
+        }
+      />
+    )
+  // Who has it on servers may well want none here.
+  if (places?.some((p) => p.at)) return <Nothing>ferrybox found no Docker on {placeName("")}. Once there is one, for example with Colima, it shows up here by itself.</Nothing>
+  return (
+    <EmptyPage
+      illustration="apps"
+      title={`ferrybox found no Docker on ${placeName("")}`}
+      text="Docker runs programs in containers, such as a database for a project. Once there is one here, for example with Colima, this page shows it by itself. ferrybox can also look after the Docker of your servers."
+      guide="docker-dashboard"
+      action={
+        places && (
+          <Button asChild variant="outline">
+            <Link href={addPath()}>Add a server</Link>
+          </Button>
+        )
+      }
+    />
+  )
+}
+
+// Unknown: the server of the address is none of those here. It was removed,
+// or the link is from another ferrybox.
+function Unknown({ at }: { at: string }) {
+  React.useEffect(() => {
+    if (lastPlace() === at) rememberPlace("")
+  }, [at])
+  return (
+    <div className="flex flex-col items-start gap-4 border-t pt-4">
+      <p className="wrap-anywhere text-muted-foreground">ferrybox does not look after Docker on {at}. It may have been removed here.</p>
+      <div className="flex flex-wrap gap-2">
+        <Button asChild>
+          <Link href={overviewPath}>Docker on {placeName("")}</Link>
+        </Button>
+        <Button asChild variant="outline">
+          <Link href={addPath(at)}>Add this server</Link>
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+// DockerPage: which Docker, then the trouble line, then the page, or what it
+// shows while it is still being read or there is no Docker.
 export function DockerPage({ v, header, what, children }: { v: Docker; header: React.ReactNode; what: string; children: React.ReactNode }) {
   return (
     <>
-      {header}
-      {v.error ? (
+      <PlaceSwitcher className="-mb-3 -ml-2.5" />
+      {v.unknown ? <PageHeader title="Docker" /> : header}
+      {v.unknown ? (
+        <Unknown at={v.place} />
+      ) : v.error ? (
         <Failed title="Could not read Docker" error={v.error} onRetry={v.refresh} />
       ) : v.loading ? (
         <Reading what={what} />
       ) : v.health === "absent" ? (
-        <EmptyPage illustration="apps" title={`ferrybox found no Docker on ${thisComputer}`} text="Docker runs programs in containers, such as a database for a project. Once there is one here, for example with Colima, this page shows it by itself." guide="docker-dashboard" />
+        <NoDocker v={v} />
       ) : (
         <>
           <Trouble v={v} />
           {children}
         </>
       )}
+      <AddServer />
     </>
   )
 }

@@ -14,6 +14,7 @@ import { clock } from "@/lib/chart"
 import { size } from "@/lib/docker"
 import { alertsPath, chartOf, growthText, possiblyText, snoozeText, stateOf, wakeWord, whenText, type AlertChart, type AlertDetail, type AlertStep, type AlertTodo } from "@/lib/docker-alerts"
 import { containerPath } from "@/lib/docker-api"
+import { atPlace } from "@/lib/docker-place"
 import { sentence } from "@/lib/format"
 import { Link } from "@/lib/router"
 import { visibleText } from "@/lib/untrusted"
@@ -37,7 +38,7 @@ export function DockerAlertPage({ id }: { id: string }) {
         {none ? (
           <Nothing>
             This alert is not here any more.{" "}
-            <Link href={alertsPath} className={quietLink}>
+            <Link href={atPlace(v.place, alertsPath)} className={quietLink}>
               See all alerts
             </Link>
           </Nothing>
@@ -70,7 +71,7 @@ export function DockerAlertPage({ id }: { id: string }) {
           actions={
             <>
               {a.snoozed ? (
-                <Button variant="outline" onClick={() => wake(a)}>
+                <Button variant="outline" onClick={() => wake(v.place, a)}>
                   {wakeWord(a)}
                 </Button>
               ) : (
@@ -138,7 +139,7 @@ function Chart({ chart }: { chart: AlertChart }) {
 function ContainerName({ v, name }: { v: Docker; name: string }) {
   if (!v.containers.some((c) => c.name === name)) return <span className="font-medium wrap-anywhere text-foreground">{name}</span>
   return (
-    <Link href={containerPath(name)} className="font-medium wrap-anywhere text-foreground underline-offset-4 hover:underline">
+    <Link href={containerPath(name, v.place)} className="font-medium wrap-anywhere text-foreground underline-offset-4 hover:underline">
       {name}
     </Link>
   )
@@ -252,7 +253,7 @@ const fewTodo = 4
 function WhatToDo({ v, act, todo }: { v: Docker; act: ContainerActions; todo: AlertTodo[] }) {
   const [all, setAll] = React.useState(false)
   // The line at the top of the page has the repair already.
-  const list = v.health === "unreachable" ? todo.filter((t) => t.fix?.do !== "repair") : todo
+  const list = v.health !== "healthy" ? todo.filter((t) => t.fix?.do !== "repair") : todo
   if (list.length === 0) return null
   const shown = all || list.length <= fewTodo + 1 ? list : list.slice(0, fewTodo)
   return (

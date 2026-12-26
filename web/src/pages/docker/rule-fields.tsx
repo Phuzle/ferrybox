@@ -16,6 +16,7 @@ import { aboutContainer, aboutProject, everything, ranText, rulesApi, targetsOf,
 import { sentence } from "@/lib/format"
 import { Link } from "@/lib/router"
 import { cn } from "@/lib/utils"
+import { usePlace } from "@/lib/use-place"
 import { quietLink } from "@/pages/docker/bits"
 
 function Pick<T extends string>({ label, value, options, onPick }: { label: string; value: T; options: [T, string][]; onPick: (v: T) => void }) {
@@ -168,10 +169,11 @@ export function RuleSentence({ kind, d, set, containers, cpus }: { kind: RuleKin
 }
 
 export function Names({ list }: { list: string[] }) {
+  const { at } = usePlace()
   return list.map((n, i) => (
     <React.Fragment key={n}>
       {i > 0 && (i === list.length - 1 ? " and " : ", ")}
-      <Link href={containerPath(n)} className={quietLink}>
+      <Link href={containerPath(n, at)} className={quietLink}>
         {n}
       </Link>
     </React.Fragment>
@@ -200,6 +202,7 @@ export function Spared({ about, by }: { about: string; by: SparedBy }) {
 
 // DryRun: the same rule, held against the last 7 days. Nothing is done.
 export function DryRun({ kind, settings }: { kind: RuleKind; settings: RuleSettings }) {
+  const place = usePlace().at
   const key = JSON.stringify([kind, settings])
   const now = useNow()
   const [got, setGot] = React.useState<{ key: string; data?: RulePreview; error?: string }>()
@@ -208,7 +211,7 @@ export function DryRun({ kind, settings }: { kind: RuleKind; settings: RuleSetti
     // Not for each digit that is typed.
     const timer = window.setTimeout(() => {
       const [k, s] = JSON.parse(key) as [RuleKind, RuleSettings]
-      rulesApi.preview(k, s, stop.signal).then(
+      rulesApi(place).preview(k, s, stop.signal).then(
         (data) => !stop.signal.aborted && setGot({ key, data }),
         (e) => !stop.signal.aborted && setGot({ key, error: errorMessage(e) })
       )
@@ -217,7 +220,7 @@ export function DryRun({ kind, settings }: { kind: RuleKind; settings: RuleSetti
       window.clearTimeout(timer)
       stop.abort()
     }
-  }, [key])
+  }, [key, place])
   if (!got)
     return (
       <div role="status" className="flex h-5 items-center">

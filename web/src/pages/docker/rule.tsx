@@ -12,7 +12,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { ApiError } from "@/lib/api"
 import { nameList } from "@/lib/docker"
 import { dockerRuleTitle, draftOf, ruleKeys, rulesPath, sameSettings, settingsOf, sparedBy, waiting, wrong, type Draft, type RuleDetail } from "@/lib/docker-rules"
-import { thisComputer } from "@/lib/platform"
+import { atPlace, onPlace, placeName } from "@/lib/docker-place"
 import { Link, navigate } from "@/lib/router"
 import { useDocker, type Docker } from "@/lib/use-docker"
 import { useQuery } from "@/lib/use-query"
@@ -24,8 +24,9 @@ import { RepairRule } from "@/pages/docker/rule-repair"
 
 export function DockerRulePage({ id }: { id: string }) {
   const v = useDocker()
-  const rule = useQuery<RuleDetail>(ruleKeys.rule(id), { pollMs: 10_000 })
-  const gone = rule.error instanceof ApiError && rule.error.status === 404
+  const rule = useQuery<RuleDetail>(ruleKeys(v.place).rule(id), { pollMs: 10_000 })
+  // The automatic repair is this computer's own.
+  const gone = (rule.error instanceof ApiError && rule.error.status === 404) || (!!v.place && rule.data?.kind === "repair")
   const r = gone ? undefined : rule.data
   if (!r)
     return (
@@ -33,7 +34,7 @@ export function DockerRulePage({ id }: { id: string }) {
         {gone ? (
           <Nothing>
             This rule is not here any more.{" "}
-            <Link href={rulesPath} className={quietLink}>
+            <Link href={atPlace(v.place, rulesPath)} className={quietLink}>
               See all rules
             </Link>
           </Nothing>
@@ -77,7 +78,7 @@ function PlainRule({ v, r }: { v: Docker; r: RuleDetail }) {
     e.preventDefault()
     if (by.all || why || !changed || busy) return
     setBusy(true)
-    if (await saveRule(r, settings)) reset()
+    if (await saveRule(v.place, r, settings)) reset()
     setBusy(false)
   }
   const cooldowns = pauses.some(([m]) => m === d.cooldown) ? pauses : [...pauses, [d.cooldown, `${d.cooldown} min`] as [number, string]].sort((a, b) => a[0] - b[0])
@@ -98,7 +99,7 @@ function PlainRule({ v, r }: { v: Docker; r: RuleDetail }) {
                   Delete
                 </Button>
               )}
-              <Button variant={r.on ? "outline" : "default"} onClick={() => void flipRule(r, !r.on)}>
+              <Button variant={r.on ? "outline" : "default"} onClick={() => void flipRule(v.place, r, !r.on)}>
                 {r.on ? "Turn off" : "Turn on"}
               </Button>
             </>
@@ -127,7 +128,7 @@ function PlainRule({ v, r }: { v: Docker; r: RuleDetail }) {
             </Field>
           )}
           {r.kind === "schedule" ? (
-            <Field label="After sleep">If {thisComputer} slept through a time, ferrybox makes up for it when it wakes. A stop that would be over by then is left out.</Field>
+            <Field label="After sleep">If {placeName("")} slept through a time, ferrybox makes up for it when it wakes. A stop that would be over by then is left out.</Field>
           ) : (
             <Field label="Then waits">
               <div className="flex flex-wrap items-center gap-2">
@@ -172,14 +173,14 @@ function PlainRule({ v, r }: { v: Docker; r: RuleDetail }) {
       <AlertDialog open={asking} onOpenChange={setAsking}>
         <AlertDialogContent className="data-[size=default]:sm:max-w-lg">
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete this rule?</AlertDialogTitle>
+            <AlertDialogTitle className="wrap-anywhere">Delete this rule{onPlace(v.place)}?</AlertDialogTitle>
             <AlertDialogDescription>
               {r.text}. {r.stopped.length > 0 ? `It will not start ${nameList(r.stopped)} again: ${r.stopped.length === 1 ? "it stays" : "they stay"} off.` : "Containers stay as they are now."} What it did stays in the timeline.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={() => void removeRule(r).then((ok) => ok && navigate(rulesPath))}>
+            <AlertDialogAction variant="destructive" onClick={() => void removeRule(v.place, r).then((ok) => ok && navigate(atPlace(v.place, rulesPath)))}>
               Delete
             </AlertDialogAction>
           </AlertDialogFooter>

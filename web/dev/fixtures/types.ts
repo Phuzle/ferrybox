@@ -24,6 +24,7 @@ import type {
 import type { AWSCluster, KubeContext, KubeHealth } from "../../src/lib/aws-clusters"
 import type { AWSDatabase, AWSInstance, Forward, HistoryEntry, LogLine } from "../../src/lib/aws-databases"
 import type { KnownHost } from "../../src/lib/hosts"
+import type { MockServer } from "../docker-servers"
 import type { MockSetups } from "../setup"
 import type { MockSync } from "./sync-data"
 import type { MockPast } from "../history"
@@ -116,6 +117,8 @@ export type Fixture = {
   past?: MockPast
   // Server setups by host (M4b). Absent: nobody looked yet.
   setups?: MockSetups
+  // The servers whose Docker ferrybox looks after (dev/docker-servers.ts).
+  dockerServers?: MockServer[]
   // Backups (T-82). Absent: no apps.
   sync?: MockSync
   // config.json does not load as it is now (GET /v1/settings problem).

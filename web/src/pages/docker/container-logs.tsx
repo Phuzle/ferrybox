@@ -9,9 +9,10 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { blocked, isUp, size, type DockerView } from "@/lib/docker"
-import { dockerApi, type Container } from "@/lib/docker-api"
+import type { Container } from "@/lib/docker-api"
 import { firstRows, levelOf, LogStream, mostRows, newLog, type LogState } from "@/lib/docker-log"
 import { clockText, dateTime, plural, sentence, timeAgo } from "@/lib/format"
+import { usePlace } from "@/lib/use-place"
 import { cn } from "@/lib/utils"
 
 const inkOf = { info: "", warn: "text-warn-text", error: "text-bad-text" }
@@ -19,15 +20,16 @@ const inkOf = { info: "", warn: "text-warn-text", error: "text-bad-text" }
 // useLog follows a container's log while on. since changes when it starts or
 // stops: a log that had ended goes on then.
 function useLog(name: string, since: string, on: boolean): LogState {
+  const { api } = usePlace()
   const [log, setLog] = React.useState(newLog)
   const stream = React.useRef<LogStream>(null)
   React.useEffect(() => {
     if (!on) return
-    stream.current ??= new LogStream({ connect: (after, signal) => dockerApi.logStream(name, firstRows, after, signal), onChange: setLog })
+    stream.current ??= new LogStream({ connect: (after, signal) => api.logStream(name, firstRows, after, signal), onChange: setLog })
     const s = stream.current
     s.start()
     return () => s.stop()
-  }, [name, on])
+  }, [name, on, api])
   React.useEffect(() => {
     if (on) stream.current?.wake()
   }, [since, on])

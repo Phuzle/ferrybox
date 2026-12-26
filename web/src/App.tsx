@@ -71,6 +71,8 @@ import { pullKeys, type PullApp, type Schedule } from "@/lib/pulls"
 import { keysText, openShortcuts, useSingleKeys } from "@/lib/shortcuts"
 import { syncKeys, type SyncApps } from "@/lib/sync"
 import { terminals, useTerminals } from "@/lib/terminals"
+import { placeIn } from "@/lib/docker-place"
+import { placesKey, type PlaceList } from "@/lib/docker-places"
 import { useQuery } from "@/lib/use-query"
 import { cn } from "@/lib/utils"
 import { HomePage } from "@/pages/home"
@@ -94,6 +96,7 @@ import { AWSDatabasePage } from "@/pages/aws-database"
 import { ClustersPage } from "@/pages/aws-clusters"
 import { DockerAlertPage } from "@/pages/docker/alert"
 import { DockerAlertsPage } from "@/pages/docker/alerts"
+import { DockerArea } from "@/pages/docker/area"
 import { DockerCleanupPage } from "@/pages/docker/cleanup"
 import { ColimaPage } from "@/pages/docker/colima"
 import { ContainerPage } from "@/pages/docker/container"
@@ -293,6 +296,8 @@ function Dashboard({
   const aws = useQuery<AWSStatus>("/v1/aws/status", { pollMs: 60_000 })
   const prompts = useQuery<{ prompts: Prompt[] }>("/v1/prompts", { pollMs: 10_000 })
   // For Home, what needs you, and the command box's apps.
+  // For the command box and the hosts' pages.
+  useQuery<PlaceList>(placesKey, { pollMs: 60_000 })
   const backups = useQuery<SyncApps>(syncKeys.apps, { pollMs: 60_000 })
   const schedules = useQuery<{ schedules: Schedule[] }>(pullKeys.schedules, { pollMs: 60_000 })
   const pulls = useQuery<{ apps: PullApp[] }>(pullKeys.pulls, { pollMs: 60_000 })
@@ -330,9 +335,12 @@ function Dashboard({
   const title = appTitle(status.data?.namespace)
   const crumbs = crumbsFor(route, search)
   const pageTitle = titleFor(route)
+  // Docker's pages also say of which server they are.
+  const place = placeIn(path, search) ?? ""
+  const fullTitle = [pageTitle, place, title].filter(Boolean).join(" · ")
   React.useEffect(() => {
-    document.title = pageTitle ? `${pageTitle} · ${title}` : title
-  }, [pageTitle, title])
+    document.title = fullTitle
+  }, [fullTitle])
 
   return (
     <AppSidebarProvider defaultOpen={sidebarOpenAtStart()}>
@@ -383,11 +391,17 @@ function Dashboard({
           ) : route?.detail?.pattern === "/aws/clusters/:name" ? (
             <AWSClusterPage key={route.params.name} name={route.params.name} />
           ) : route?.detail?.pattern === "/docker/containers/:name" ? (
-            <ContainerPage key={route.params.name} name={route.params.name} />
+            <DockerArea at={place}>
+              <ContainerPage key={route.params.name} name={route.params.name} />
+            </DockerArea>
           ) : route?.detail?.pattern === "/docker/alerts/:id" ? (
-            <DockerAlertPage key={route.params.id} id={route.params.id} />
+            <DockerArea at={place}>
+              <DockerAlertPage key={route.params.id} id={route.params.id} />
+            </DockerArea>
           ) : route?.detail?.pattern === "/docker/rules/:id" ? (
-            <DockerRulePage key={route.params.id} id={route.params.id} />
+            <DockerArea at={place}>
+              <DockerRulePage key={route.params.id} id={route.params.id} />
+            </DockerArea>
           ) : route?.detail?.pattern === "/ssh/hosts/:name" ? (
             <HostPage key={route.params.name} name={route.params.name} />
           ) : route?.detail?.pattern === "/ssh/hosts/:name/setup" ? (
@@ -454,17 +468,29 @@ function Dashboard({
           ) : page.path === "/aws/clusters" || page.parent === "/aws/clusters" ? (
             <ClustersPage path={page.path} />
           ) : page.path === "/docker/overview" ? (
-            <DockerOverviewPage />
+            <DockerArea at={place}>
+              <DockerOverviewPage />
+            </DockerArea>
           ) : page.path === "/docker/containers" ? (
-            <ContainersPage />
+            <DockerArea at={place}>
+              <ContainersPage />
+            </DockerArea>
           ) : page.path === "/docker/alerts" ? (
-            <DockerAlertsPage />
+            <DockerArea at={place}>
+              <DockerAlertsPage />
+            </DockerArea>
           ) : page.path === "/docker/rules" ? (
-            <DockerRulesPage />
+            <DockerArea at={place}>
+              <DockerRulesPage />
+            </DockerArea>
           ) : page.path === "/docker/cleanup" ? (
-            <DockerCleanupPage />
+            <DockerArea at={place}>
+              <DockerCleanupPage />
+            </DockerArea>
           ) : page.path === "/docker/colima" ? (
-            <ColimaPage />
+            <DockerArea at={place}>
+              <ColimaPage />
+            </DockerArea>
           ) : page.path === "/sync/apps" ? (
             <SyncAppsPage />
           ) : page.path === "/sync/connections" ? (

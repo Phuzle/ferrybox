@@ -29,7 +29,7 @@ export function RepairRule({ v, r }: { v: Docker; r: RuleDetail }) {
     e.preventDefault()
     if (!d || why || busy) return
     setBusy(true)
-    if (await saveRule(r, settingsOf("repair", d))) setD(undefined)
+    if (await saveRule("", r, settingsOf("repair", d))) setD(undefined)
     setBusy(false)
   }
   return (
@@ -42,7 +42,7 @@ export function RepairRule({ v, r }: { v: Docker; r: RuleDetail }) {
           badges={<State tone={r.on ? "ok" : "idle"}>{r.on ? "On" : "Off"}</State>}
           summary={`When ${thisComputer} loses its connection to Docker, ferrybox makes a new one. It never restarts a container.`}
           actions={
-            <Button variant={r.on ? "outline" : "default"} onClick={() => (r.on ? void flipRule(r, false) : setAsking(true))}>
+            <Button variant={r.on ? "outline" : "default"} onClick={() => (r.on ? void flipRule("", r, false) : setAsking(true))}>
               {r.on ? "Turn off" : "Turn on"}
             </Button>
           }
@@ -147,7 +147,7 @@ export function TurnOnRepair({ r, open, onOpenChange }: { r: Rule; open: boolean
           <Button
             onClick={() => {
               onOpenChange(false)
-              void flipRule(r, true)
+              void flipRule("", r, true)
             }}
           >
             Turn on
