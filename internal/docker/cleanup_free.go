@@ -179,9 +179,12 @@ func (x *Cleanup) freeOne(before *cleanRead, i cleanItem) (CleanupResult, error)
 	if is.stamp != i.stamp {
 		return skip("It changed since you saw it.")
 	}
+	if is.Kept != "" && i.Kept == "" {
+		return skip("%s: it was not when you were asked.", is.Kept)
+	}
 	ctx, cancel := context.WithTimeout(x.ctx, cleanupLimit)
 	defer cancel()
-	size := int64(0)
+	size, off := int64(0), []string(nil)
 	why, err := x.inUse(ctx, before.cl, i)
 	if err == nil && why == "" {
 		switch i.Group {
@@ -190,7 +193,7 @@ func (x *Cleanup) freeOne(before *cleanRead, i cleanItem) (CleanupResult, error)
 			// Docker says no.
 			err = before.cl.Do(ctx, http.MethodDelete, "/containers/"+i.ref, url.Values{"v": {"0"}, "force": {"0"}}, nil, nil)
 		case CleanImages:
-			why, err = x.freeImage(ctx, before.cl, i)
+			why, off, err = x.freeImage(ctx, before.cl, i)
 		case CleanVolumes:
 			err = before.cl.Do(ctx, http.MethodDelete, "/volumes/"+url.PathEscape(i.ref), url.Values{"force": {"0"}}, nil, nil)
 		case CleanCache:
@@ -206,6 +209,8 @@ func (x *Cleanup) freeOne(before *cleanRead, i cleanItem) (CleanupResult, error)
 	}
 	var said *APIError
 	switch {
+	case len(off) > 0 && err == nil && why != "":
+		return CleanupResult{State: ItemFailed, Why: withoutNames(why, off)}, nil // not skipped: something was done
 	case err == nil && why == "":
 		return CleanupResult{State: ItemRemoved, Size: size}, nil
 	case err == nil:
@@ -310,24 +315,25 @@ func (c *Control) willUse(i cleanItem) bool {
 // freeImage takes an image's names off, all but one, and then removes it with
 // that. By its ID Docker refuses while there are several, but for with force;
 // and it refuses it, too, when it got another name meanwhile.
-func (x *Cleanup) freeImage(ctx context.Context, cl *Client, i cleanItem) (why string, err error) {
+func (x *Cleanup) freeImage(ctx context.Context, cl *Client, i cleanItem) (why string, off []string, err error) {
 	// Its parents stay: they were not in the list.
 	q := url.Values{"force": {"0"}, "noprune": {"1"}}
-	off := []string{}
 	for n := 1; n < len(i.names); n++ {
 		name := i.names[n]
 		id, _, err := imageNow(ctx, cl, name)
-		if err == nil && id != i.ref {
+		if IsNotFound(err) || err == nil && id != i.ref {
+			err = nil
 			why = "It changed since you saw it."
 		} else if err == nil {
 			err = cl.Do(ctx, http.MethodDelete, "/images/"+url.PathEscape(name), q, nil, nil)
 		}
 		if err != nil || why != "" {
-			return withoutNames(why, off), x.namesOff(err, off)
+			return why, off, x.namesOff(err, off)
 		}
 		off = append(off, name)
 	}
-	return "", x.namesOff(cl.Do(ctx, http.MethodDelete, "/images/"+url.PathEscape(i.ref), q, nil, nil), off)
+	err = cl.Do(ctx, http.MethodDelete, "/images/"+url.PathEscape(i.ref), q, nil, nil)
+	return "", off, x.namesOff(err, off)
 }
 
 func withoutNames(why string, off []string) string {

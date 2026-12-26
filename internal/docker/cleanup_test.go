@@ -648,6 +648,53 @@ func TestCleanupStarting(t *testing.T) {
 	same(t, "the results", outcome(g.free("image:"+imgID("b"), "volume:shop_pgdata")), []string{"web:1" + why, "shop_pgdata" + why})
 }
 
+// An image with several names loses them one by one: when it has to stay in the
+// middle of that, it says which are gone.
+func TestCleanupNames(t *testing.T) {
+	g := newCleanRig(t)
+	c := imgID("c")
+	g.fake.images[c].tags = []string{"job:1", "job:2", "job:3"}
+	g.fake.may["DELETE /images/job:2"] = true
+	g.fake.before = func(key string) {
+		if key == "DELETE /images/job:2" { // and another one takes job:3
+			g.fake.do(func() {
+				g.fake.images[c].tags = []string{"job:1", "job:2"}
+				g.fake.images[imgID("e")].tags = []string{"job:3"}
+			})
+		}
+	}
+	same(t, "moved", outcome(g.free("image:"+c)), []string{"job:1: failed It changed since you saw it. It is not named job:2 any more."})
+	same(t, "the timeline", g.history.Take(), []string{"docker failed Cleanup: Could not free space on Docker's disk from the dashboard (1 failed)"})
+
+	g = newCleanRig(t)
+	n := 0
+	g.fake.before = func(key string) {
+		if key == "GET /images/registry.test/team/job:1/json" {
+			g.fake.do(func() { n++; g.fake.images[c].tags = []string{"job:1"} })
+		}
+	}
+	same(t, "a name gone", outcome(g.free("image:"+c)), []string{"job:1: skipped It changed since you saw it."})
+	if n != 1 {
+		t.Errorf("looked at %d times", n)
+	}
+}
+
+// One that was protected after the question stays.
+func TestCleanupProtectedSince(t *testing.T) {
+	g := newCleanRig(t)
+	ids := []string{"container:" + oldID}
+	c := g.question(g.page, ids...)
+	g.x.Engine.mu.Lock()
+	g.x.Engine.boxes[oldID] = &box{c: Container{ID: oldID, Name: "old", Protected: true}}
+	g.x.Engine.mu.Unlock()
+	var j CleanupJob
+	g.ask(g.page, "POST", cleanPath+"?confirm="+c.Confirm, idsBody(ids), http.StatusAccepted, &j)
+	same(t, "the results", outcome(g.wait(j.ID)), []string{"old: skipped Protected: it was not when you were asked."})
+	// Asked about by itself, it goes.
+	g.fake.may["DELETE /containers/"+oldID] = true
+	same(t, "the results", outcome(g.free(ids...)), []string{"old: removed"})
+}
+
 func TestCleanupPartly(t *testing.T) {
 	g := newCleanRig(t)
 	del := func(s string) string { return "DELETE /images/" + s }
