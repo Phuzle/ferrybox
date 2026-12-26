@@ -14,15 +14,8 @@ concurrency:
 
 jobs:
   go:
-    name: Go (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        # GitHub's Macs can take long to come. A pull request is tested on
-        # Linux here and on a contributor's own Mac (go test -race ./...);
-        # macOS runs once it is on main, and has to be green before a release.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
-    runs-on: ${{ matrix.os }}
+    name: Go (ubuntu-latest)
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
 
@@ -48,7 +41,6 @@ jobs:
       # Builds for a platform no runner tests: files that need unix (flock,
       # syscall.Kill, O_NOFOLLOW) must keep their build tags.
       - name: go vet (windows)
-        if: matrix.os == 'ubuntu-latest'
         env:
           GOOS: windows
         run: go vet ./...
@@ -56,11 +48,42 @@ jobs:
       # The completion tests check each script with its shell, and skip a
       # shell that is missing; the runner has bash only.
       - name: Install zsh and fish
-        if: matrix.os == 'ubuntu-latest'
         run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends zsh fish
 
       - name: go test
         run: go test -race ./...
+
+  # On a Mac of @shivam's, as GitHub's own can take hours to come
+  # (docs/ci-runner.md). This repository is public, so only commits on main run
+  # there, never a pull request: a contributor tests on their own Mac
+  # (go test -race ./...). It has to be green before a release.
+  go-macos:
+    name: Go (macOS)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Phuzle/ferrybox'
+    runs-on: [self-hosted, macOS, ARM64, ferrybox-ci]
+    timeout-minutes: 60
+    env:
+      FERRYBOX_KEYCHAIN_TESTS: "0"
+      FERRYBOX_NO_DOCKER: "1"
+    steps:
+      - name: Only as the account made for this
+        run: |
+          [ "$(id -un)" = ferrybox-ci ] || { echo "This runs as $(id -un), not as ferrybox-ci"; exit 1; }
+          case " $(id -Gn) " in *" admin "*) echo "ferrybox-ci is an admin"; exit 1 ;; esac
+
+      # Pinned to commits: this is not a machine that is thrown away.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - run: go build ./...
+      - run: go vet ./...
+      - run: go test -race -p 4 ./...
 
   js:
     name: JS client (${{ matrix.name }})
