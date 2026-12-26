@@ -255,7 +255,7 @@ export function verdict(l: Look): Verdict {
       title: "ferrybox cannot set this server up",
       why: l.os.why
         ? said(l.os.why)
-        : `It runs ${l.os.name}. ferrybox sets up Ubuntu 22.04 and 24.04, and Debian 12 and 13.`,
+        : `It runs ${l.os.name}. ferrybox sets up Ubuntu 22.04, 24.04 and 26.04, and Debian 12 and 13.`,
       next: "To set it up, install one of these on it first, then look again.",
       stop: true,
     }
