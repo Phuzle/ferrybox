@@ -327,10 +327,12 @@ func TestHostsAPIEditRemove(t *testing.T) {
 		t.Errorf("~/.ssh/config changed: %q", b)
 	}
 
-	// DELETE asks first; the token is for vps only, and one use.
+	// DELETE asks first; the token is for vps only, and one use. It says when
+	// ferrybox has its monitoring program there.
 	var ask RemoveConfirm
+	he.e.Monitored = func(host string) bool { return host == "vps" }
 	json.Unmarshal(he.want(http.StatusConflict, "DELETE", "/v1/hosts/vps", nil), &ask)
-	if ask.Confirm == "" || ask.Host.Name != "vps" || ask.Host.Source != FromFerrybox {
+	if ask.Confirm == "" || ask.Host.Name != "vps" || ask.Host.Source != FromFerrybox || !ask.Monitored {
 		t.Fatalf("DELETE ask %+v", ask)
 	}
 	if c, _ = Load(he.p); !hasHost(c, "vps") {

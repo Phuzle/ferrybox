@@ -18,6 +18,7 @@ on:
       - .github/workflows/npm.yml
       - docker/**
       - scripts/build-image.sh
+      - scripts/build-probe.sh
       - scripts/test-image.sh
       - scripts/pack-npm.sh
       - clients/js/package.json

@@ -91,7 +91,11 @@ func (x *Alerts) alertRoutes() []api.Route {
 			if err := readControl(w, r, &q); err != nil {
 				return nil, err
 			}
-			return x.set(r.Context(), q)
+			s, err := x.set(r.Context(), q)
+			if err == nil && q.Quiet != nil && x.OnQuiet != nil {
+				x.OnQuiet(*s.Quiet)
+			}
+			return s, err
 		}),
 	}
 }

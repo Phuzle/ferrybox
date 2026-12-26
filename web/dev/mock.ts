@@ -34,6 +34,7 @@
 // This file and dev/fixtures are never imported by src/, so they are not in
 // the production build or the Go embed.
 
+import { alertsRoutes } from "./alerts"
 import { cancelCleanup, cancelCompose, cancelDockerRun, dockerActivity, dockerRoutes } from "./docker"
 import { hostsHistory, isRange, storageHistory, timeline, tunnelsHistory } from "./history"
 import type {
@@ -83,6 +84,7 @@ import { noPluginMessage } from "./fixtures/tunnel-log"
 import { noSync } from "./fixtures/sync-data"
 import { cli, iso, type Fixture, type MockHistory, type MockKube } from "./fixtures/types"
 import { pullCLI, type PullChange } from "./pulls"
+import { answeredMonitor, monitorRoutes } from "./monitor"
 import { answeredRotation, cancelRotation, rotating, rotationActivity, rotationRoutes } from "./rotation"
 import { cancelSetup, setupActivity, setupRoutes } from "./setup"
 import { answerDraft } from "./drafts"
@@ -1836,6 +1838,7 @@ const routes: Route[] = [
       if (!answer) return fail(400, "bad request: answer is empty")
       held.prompt.state = "answered"
       answeredRotation(c.s, held.prompt)
+      answeredMonitor(c.s, held.prompt.id, answer)
       const job = c.s.jobs.find((j) => j.host === held.prompt.host && `key ${j.action} ${j.key}` === held.prompt.job)
       if (job) {
         c.s.answered.add(job.host)
@@ -1852,6 +1855,7 @@ const routes: Route[] = [
       const held = heldPrompt(c)
       if (held instanceof Response) return held
       held.prompt.state = "dismissed"
+      answeredMonitor(c.s, held.prompt.id)
       const job = c.s.jobs.find((j) => j.host === held.prompt.host && `key ${j.action} ${j.key}` === held.prompt.job)
       if (job) finishJob(c.s, job, false, "you skipped the password question")
       return json(200, { state: "dismissed" })
@@ -2454,6 +2458,22 @@ for (const r of settingsRoutes) routes.push(r)
 
 // Terminals (dev/terminals.ts).
 for (const r of terminalRoutes) routes.push(r)
+
+// Monitoring and the alerts (dev/monitor.ts, dev/alerts.ts).
+for (const r of [...monitorRoutes, ...alertsRoutes])
+  routes.push({
+    method: r.method,
+    pattern: r.pattern,
+    handle: (c) =>
+      // An older daemon knows none of these routes.
+      c.s.monitor
+        ? r.handle({
+            ...c,
+            confirm: (target, error, more = {}) => confirmed(c, target, (confirm, expires) => json(409, { error, code: "confirm_needed", confirm, expires, ...more })),
+            tell: (n) => void notify(c.s, n),
+          })
+        : new Response("404 page not found\n", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } }),
+  })
 
 // Docker (dev/docker.ts).
 for (const r of dockerRoutes) routes.push(r)

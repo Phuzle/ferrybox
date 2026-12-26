@@ -5,7 +5,7 @@ description: Let ferrybox stop, start or limit containers by itself, and repair 
 
 A rule does something with your containers by itself: it turns a project off at night, or tells you when a container uses too much.
 
-No rule is on until you turn it on or add it. See [Rules](dashboard:/docker/rules).
+No rule is on until you turn it on or add it. See [Automation](dashboard:/docker/rules).
 
 ## Add a rule
 
@@ -86,7 +86,7 @@ It touches only the containers you ran as a **Test container**, and those that T
 
 ## Automatic repair
 
-With Colima, the connection from this computer to Docker can break while Docker and your containers still run. Turn on **Automatic repair** on the [Rules](dashboard:/docker/rules) page, and ferrybox makes a new connection when Docker was out of reach for 30 seconds.
+With Colima, the connection from this computer to Docker can break while Docker and your containers still run. Turn on **Automatic repair** on the [Automation](dashboard:/docker/rules) page, and ferrybox makes a new connection when Docker was out of reach for 30 seconds.
 
 It never stops or restarts a container, or Colima. It tries 3 times at most, with longer pauses between. If that does not help, it tells you and stops trying. It begins anew once Docker has answered for 10 minutes.
 

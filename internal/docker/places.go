@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/activity"
@@ -92,6 +93,8 @@ type Places struct {
 	Unlocked func(*http.Request) bool
 	History  history.Recorder
 	Notify   notify.Poster
+	// OnQuiet hears of quiet hours that the user changed for one place.
+	OnQuiet func(QuietHours)
 	// With makes more parts for a place. They start after the others, and
 	// their routes are the same in each place.
 	With func(*Parts) []daemon.Service
@@ -115,6 +118,8 @@ type Places struct {
 	stop    context.CancelFunc
 	wg      sync.WaitGroup
 	tokens  confirm.Tokens
+
+	started atomic.Bool // this computer's parts are
 
 	mu      sync.Mutex
 	stopped bool
@@ -182,6 +187,7 @@ func (p *Places) parts(at string, sv *server) *Parts {
 // hear gives parts who to tell. It is not known before Start.
 func (p *Places) hear(x *Parts) {
 	x.Control.History, x.Alerts.Notify, x.Rules.Notify = p.History, p.Notify, p.Notify
+	x.Alerts.OnQuiet = p.OnQuiet
 	if x.At == "" {
 		return
 	}
@@ -281,6 +287,7 @@ func (p *Places) Start(ctx context.Context, h daemon.Host) (func(context.Context
 		p.stop()
 		return nil, err
 	}
+	p.started.Store(true)
 	saved, err := p.store.list(ctx)
 	if err != nil {
 		p.stop()

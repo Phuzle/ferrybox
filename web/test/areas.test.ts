@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test"
 
 import { areaBadge, areaOf, areaPath, areas, currentPage, hasPanel, pagesOf, rememberPage, type Area } from "@/lib/areas"
-import { allPages, detailRoutes, homePage, sections, settingsTabs, timelinePage } from "@/lib/nav"
+import { alertTabs, allPages, detailRoutes, homePage, sections, settingsTabs, timelinePage } from "@/lib/nav"
 import { buildPath } from "@/lib/paths"
 
 const area = (id: string) => areas.find((a) => a.id === id)!
@@ -15,9 +15,9 @@ function memory(first?: string) {
 }
 
 describe("areas", () => {
-  test("each page of a section, Home, Timeline and Settings' tabs are in the panel once", () => {
+  test("each page of a section, Home, Timeline and the tabs of Alerts and Settings are in the panel once", () => {
     const listed = areas.flatMap(pagesOf).map((p) => p.path)
-    const all = [homePage, timelinePage, ...sections.flatMap((s) => s.pages), ...settingsTabs].map((p) => p.path)
+    const all = [homePage, timelinePage, ...alertTabs, ...sections.flatMap((s) => s.pages), ...settingsTabs].map((p) => p.path)
     expect(listed.toSorted()).toEqual(all.toSorted())
   })
 
@@ -35,6 +35,8 @@ describe("areas", () => {
     expect(at("/")).toEqual(["home", "/"])
     expect(at("/ssh/hosts/web/setup")).toEqual(["ssh", "/ssh/hosts"])
     expect(at("/tunnels/t1")).toEqual(["ssh", "/tunnels"])
+    expect(at("/alerts/docker:web:4")).toEqual(["alerts", "/alerts/now"])
+    expect(at("/alerts/rules")).toEqual(["alerts", "/alerts/rules"])
     expect(at("/sync/new")).toEqual(["sync", "/sync/apps"])
     expect(at("/aws/contexts")).toEqual(["aws", "/aws/clusters"])
     expect(at("/settings/about")).toEqual(["settings", "/settings/about"])

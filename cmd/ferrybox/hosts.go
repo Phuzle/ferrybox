@@ -36,6 +36,8 @@ var hostsCommands = []command{
 	{"move", "move a host from your ~/.ssh/config into ferrybox's file (asks first)", hostsMove},
 	{"link", "add the Include line for ferrybox's file to ~/.ssh/config (asks first)", hostsLink},
 	{"unlink", "remove that Include line again (asks first)", hostsUnlink},
+	{"monitor", "measure a server: on, off or status (asks first)", hostsMonitor},
+	{"usage", "what a monitored server uses, now and in the past", hostsUsageCmd},
 	{"groups", "list, add, rename and remove groups", hostsGroups},
 }
 
@@ -659,6 +661,9 @@ func hostsRemove(args []string, stdout, stderr io.Writer) int {
 		if nf, err = nf.RemoveHost(name); err != nil {
 			return hostsFail(stderr, "rm", err)
 		}
+	}
+	for _, name := range monitoredOf(names) {
+		fmt.Fprintf(stderr, "%s is monitored, and the program for that stays there. To take it away first: %s hosts monitor %s off\n", name, prog, name)
 	}
 	if !*yes {
 		if !confirm(stderr, fmt.Sprintf("Remove %s from %s?", strings.Join(names, ", "), c.Paths.FerryboxConfig())) {

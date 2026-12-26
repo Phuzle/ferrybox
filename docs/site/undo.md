@@ -20,6 +20,7 @@ Words in capitals are for you to fill in. `ferrybox forwards ls` shows the ID of
 | Hid a key | The key, **More**, **Show in lists** | `ferrybox keys unhide KEY` |
 | Rotated a key on a server | The key, **Rotation**, **Undo**, while the old line is there | `ferrybox keys rotate -undo HOST KEY` |
 | Set a server up | **Stop** ends it after a step. No undo for finished steps, see [below](#what-cannot-be-taken-back) | `ferrybox setup-server -cancel HOST` |
+| Switched monitoring on | The host, **Usage**, **Switch off** | `ferrybox hosts monitor HOST off` |
 | Sent files to a server | The host, **Take the files back**, shows the command, until you leave the page | `ssh HOST rm FILE` |
 
 ### Hosts and SSH config

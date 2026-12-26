@@ -43,7 +43,7 @@ func TestStatusRunning(t *testing.T) {
 	if code != exitOK {
 		t.Fatalf("code %d, stderr %q", code, errOut)
 	}
-	for _, want := range []string{"ferrybox " + version + " is running", "workspace  " + dir, "dashboard  http://" + d.HTTPAddr(), "database   core 1"} {
+	for _, want := range []string{"ferrybox " + version + " is running", "workspace  " + dir, "dashboard  http://" + d.HTTPAddr(), "database   ", "core 1"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("stdout missing %q:\n%s", want, out)
 		}

@@ -75,6 +75,8 @@ test("the timeline goes on where the last page ended", () => {
 test("a change of the history asks for it again", () => {
   expect(changeInvalidations({ kind: "history.hosts" })).toEqual(["/v1/history/hosts"])
   expect(changeInvalidations({ kind: "timeline" })).toEqual(["/v1/timeline"])
+  expect(changeInvalidations({ kind: "monitor" })).toEqual(["/v1/monitor", "/v1/activity"])
+  expect(changeInvalidations({ kind: "alerts" })).toEqual(["/v1/alerts"])
 })
 
 test("the timeline is by day, and a repeat says from when to when", () => {

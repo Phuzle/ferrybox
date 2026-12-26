@@ -21,6 +21,7 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 
+import { UseCells, UseHeads, UseLine } from "@/components/host-use"
 import { EmptyPage, Learn, LearnMore } from "@/components/learn"
 import { Failed, PageHeader, Reading, ShowRest } from "@/components/page"
 import { State, Why, healthLabel, healthTone } from "@/components/state"
@@ -65,12 +66,14 @@ import { plural, sentence } from "@/lib/format"
 import { address, addressProblem, copySSH, editRequest, fileName, findHost, hostPath, hostsKeys, invalidateHostsSoon, nameProblem, openTerminal, sameLogin, suggestKeyName, userProblem } from "@/lib/hosts"
 import { findAnyKey, hostsUsing, keyIDOf, keyOf, keyPath, keysKeys, typeLabel } from "@/lib/keys"
 import { keysApi, type KeyDetail, type KeyJob, type KeyList, type KeyType } from "@/lib/keys-api"
+import { monitored, monitorKeys, type MonitorList } from "@/lib/monitor"
 import { queryCache } from "@/lib/query"
 import { canSetUp, setupPath } from "@/lib/server-setup"
 import { Link, navigate, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
 import { removeHostPath, removeIncludePath, undoIf, type Undo } from "@/lib/undo"
 import { terminals } from "@/lib/terminals"
 import { useQuery } from "@/lib/use-query"
+import { cn } from "@/lib/utils"
 import { JobStatus, message, storeWords, toastInstall, UndoInstall, useKeyJob, type StoreWords } from "@/pages/keys"
 
 type SortKey = "state" | "name" | "address"
@@ -928,6 +931,11 @@ export function HostsPage() {
   const hosts = useQuery<HostsResponse>(hostsKeys.list, { pollMs: 15_000 })
   const keysQuery = useQuery<KeyList>(keysKeys.list, { pollMs: 60_000 })
   const keys = React.useMemo(() => keysQuery.data?.keys ?? [], [keysQuery.data])
+  // How full the monitored ones are. Without one, or on an older daemon, the
+  // table is as it was.
+  const monitor = useQuery<MonitorList>(monitorKeys.list, { pollMs: 15_000 })
+  const figuresOf = (name: string) => monitor.data?.hosts?.find((m) => m.host === name)
+  const use = !!monitor.data?.hosts?.some((m) => monitored(m) && m.now)
   const query = useSearchParam("q") ?? ""
   const setQuery = (q: string) => setSearchParams({ q: q || undefined }, { replace: true })
   const keyFilter = useSearchParam("key")
@@ -1116,9 +1124,10 @@ export function HostsPage() {
                 <SortHead k="address" sort={sort} onSort={onSort} className="hidden md:table-cell">
                   Address
                 </SortHead>
-                <TableHead className="text-right">Answer</TableHead>
-                <TableHead className="hidden lg:table-cell">Key</TableHead>
-                <TableHead className="hidden xl:table-cell">Group</TableHead>
+                <TableHead className={cn("text-right", use && "hidden sm:table-cell md:pr-6")}>Answer</TableHead>
+                {use && <UseHeads />}
+                <TableHead className={cn("hidden", use ? "2xl:table-cell" : "lg:table-cell")}>Key</TableHead>
+                {!use && <TableHead className="hidden xl:table-cell">Group</TableHead>}
                 <TableHead className="w-0">
                   <span className="sr-only">Actions</span>
                 </TableHead>
@@ -1140,10 +1149,12 @@ export function HostsPage() {
                         {h.name}
                       </Link>
                       <Why text={h.health.error && sentence(h.health.error)} />
+                      <UseLine m={figuresOf(h.name)} />
                     </TableCell>
                     <TableCell className="hidden text-muted-foreground md:table-cell">{address(h)}</TableCell>
-                    <TableCell className="text-right">{h.health.via ? <span className="text-muted-foreground">through {h.health.via}</span> : answerMs(health) !== undefined && answerText(answerMs(health))}</TableCell>
-                    <TableCell className="hidden lg:table-cell">
+                    <TableCell className={cn("text-right", use && "hidden sm:table-cell md:pr-6")}>{h.health.via ? <span className="text-muted-foreground">through {h.health.via}</span> : answerMs(health) !== undefined && answerText(answerMs(health))}</TableCell>
+                    {use && <UseCells m={figuresOf(h.name)} />}
+                    <TableCell className={cn("hidden", use ? "2xl:table-cell" : "lg:table-cell")}>
                       {k ? (
                         <Link href={keyPath(k.id)} className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
                           {k.name}
@@ -1154,13 +1165,15 @@ export function HostsPage() {
                         </span>
                       )}
                     </TableCell>
-                    <TableCell className="hidden xl:table-cell">
-                      {h.group && (
-                        <Link href={`/ssh/hosts?group=${encodeURIComponent(h.group)}`} className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
-                          {h.group}
-                        </Link>
-                      )}
-                    </TableCell>
+                    {!use && (
+                      <TableCell className="hidden xl:table-cell">
+                        {h.group && (
+                          <Link href={`/ssh/hosts?group=${encodeURIComponent(h.group)}`} className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
+                            {h.group}
+                          </Link>
+                        )}
+                      </TableCell>
+                    )}
                     <TableCell>
                       <div className="flex items-center justify-end gap-1">
                         <Tooltip>

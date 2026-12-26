@@ -2,6 +2,7 @@
 .DS_Store
 node_modules
 dist
+!/internal/probe/dist/
 !/web/dist/
 /web/dist/*
 !/web/dist/README.md
@@ -10,3 +11,7 @@ dist
 /completions/
 # The pull client (bun run build:pull in clients/js).
 /clients/js/pull/client.cjs
+# The probe for servers (scripts/build-probe.sh).
+/internal/probe/dist/bin/version
+/internal/probe/dist/bin/ferrybox-probe-linux-*
+/ferrybox-probe

@@ -89,10 +89,18 @@ const kindText: Record<
   },
   "docker.alert": {
     title: "Docker needs a look",
-    description: "Docker does not answer or runs out of room, or a container has a problem. Docker > Alerts says which of these to tell.",
+    description: "Docker does not answer or runs out of room, or a container has a problem. Alerts, Rules says which of these to tell.",
   },
   "docker.recovered": {
     title: "Docker is fine again",
+    description: "Something you were told about is over.",
+  },
+  "server.alert": {
+    title: "A server needs a look",
+    description: "A monitored server runs out of room, or one of its containers has a problem. Alerts, Rules says which of these to tell.",
+  },
+  "server.recovered": {
+    title: "A server is fine again",
     description: "Something you were told about is over.",
   },
   "docker.rule": {

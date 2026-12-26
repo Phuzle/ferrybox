@@ -8,7 +8,7 @@ import { profilePath, ssoPath } from "@/lib/aws"
 import { hostPath } from "@/lib/hosts"
 import { keyPath } from "@/lib/keys"
 import { forwardPath, listedHere } from "@/lib/forwards"
-import { allPages, detailRoutes } from "@/lib/nav"
+import { alertsPage, allPages, detailRoutes } from "@/lib/nav"
 import { buildPath, withSearch } from "@/lib/paths"
 
 // detailHref is pattern's page for params when the dashboard has that
@@ -89,9 +89,11 @@ const kindPages: Record<string, string> = {
   "sync.test.failed": "/sync/apps",
   "setup.failed": "/ssh/hosts",
   "setup.done": "/ssh/hosts",
-  "docker.alert": "/docker/alerts",
+  "docker.alert": "/docker/alerts", // leads on to /alerts/now
   "docker.recovered": "/docker/alerts",
   "docker.rule": "/docker/rules",
+  "server.alert": "/alerts/now",
+  "server.recovered": "/alerts/now",
   "ferrybox.update": "/settings/updates",
   // prompt.waiting: Home lists waiting prompts.
 }
@@ -100,8 +102,10 @@ const kindPages: Record<string, string> = {
 // detail pages sit under ("/ssh/hosts/" for /ssh/hosts/:name): the pages
 // and details of notify.Page. A page below an object's own (its Restore)
 // is not one: no alert links there, but for a host's setup (knownLink).
-export const linkPages = allPages.map((p) => p.path)
-export const detailPrefixes = detailRoutes.filter((d) => /^[^:]*\/:\w+$/.test(d.pattern)).map((d) => d.pattern.replace(/[^/]*$/, ""))
+// Docker's alerts had pages of their own: links from then lead on (redirectFor
+// in lib/nav). No alert links to /alerts itself.
+export const linkPages = [...allPages.filter((p) => p !== alertsPage).map((p) => p.path), "/docker/alerts"]
+export const detailPrefixes = [...detailRoutes.filter((d) => /^[^:]*\/:\w+$/.test(d.pattern)).map((d) => d.pattern.replace(/[^/]*$/, "")), "/docker/alerts/"]
 
 // detailSegment is one escaped path segment, as notify.Page's.
 const detailSegment = /^[A-Za-z0-9._~%@+-]+$/

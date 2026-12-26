@@ -3,6 +3,7 @@
   "pages": [
     "hosts",
     "tunnels",
-    "server-setup"
+    "server-setup",
+    "monitoring"
   ]
 }

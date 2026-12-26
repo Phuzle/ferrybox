@@ -11,7 +11,8 @@ import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { asOf, cpuNow, cpuText, drawn, fullTone, GB, live, looksOf, memNow, percent, runningText, size, whyOf, type DockerView, type Look } from "@/lib/docker"
 import { cleanupPath, containerPath, containersPath, runPath, type HistoryRange, type Machine, type Series } from "@/lib/docker-api"
-import { alertsPath, withAlerts } from "@/lib/docker-alerts"
+import { nowPath } from "@/lib/alerts"
+import { withAlerts } from "@/lib/docker-alerts"
 import { placeName } from "@/lib/docker-place"
 import { plural } from "@/lib/format"
 import { Link, rowLink, setSearchParams } from "@/lib/router"
@@ -131,7 +132,6 @@ function Room({ m, at }: { m: Machine; at?: string }) {
 const fewLooks = 6
 
 function Looks({ looks }: { looks: Look[] }) {
-  const p = usePlace()
   const [all, setAll] = React.useState(false)
   const shown = all || looks.length <= fewLooks + 2 ? looks : looks.slice(0, fewLooks)
   return (
@@ -140,7 +140,7 @@ function Looks({ looks }: { looks: Look[] }) {
       plain
       actions={
         <Button asChild variant="ghost" className="text-muted-foreground">
-          <Link href={p.to(alertsPath)}>All alerts</Link>
+          <Link href={nowPath}>All alerts</Link>
         </Button>
       }
     >

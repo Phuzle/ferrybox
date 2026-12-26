@@ -121,7 +121,8 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		_, ok := c.Host(host, sshm.LocalUser())
 		return ok
 	}, With: docker.WithCompose}
-	activitySources := []activity.Source{awsConfig, forwards, health, drops, awsSessions, updater, syncSvc, rotations, setups, pulls, tests, dockerPlaces}
+	monitoring := newMonitor(sshConfig, askpass)
+	activitySources := []activity.Source{awsConfig, forwards, health, drops, awsSessions, updater, syncSvc, rotations, setups, pulls, tests, dockerPlaces, monitoring}
 	// What a restart into a new version waits for (selfupdate.Busy): the
 	// finite jobs in Activity (sign-ins, login and profile checks, backup
 	// pulls, restores, verifies and test restores; not forwards and tunnels, which the new daemon starts again), key jobs
@@ -134,13 +135,17 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 			askpass, kubeSvc, forwards, awsConfig, awsSessions, awsDatabases},
 		Dashboard: ui.App(), Update: updater.Status, ShortName: hasShortName}
 	opts.Services = append(opts.Services, keysSvc, rotations, setups, terminals)
-	opts.Services = append(opts.Services, &sshm.HostEditor{}, &sshm.TerminalOpener{Executable: sshExecutable})
+	opts.Services = append(opts.Services, &sshm.HostEditor{Monitored: monitoring.Monitors}, &sshm.TerminalOpener{Executable: sshExecutable})
 	opts.Services = append(opts.Services, pulls) // after sync and askpass, which it uses
 	opts.Services = append(opts.Services, tests) // after sync and pulls, whose backups go first
 	opts.Services = append(opts.Services, drops)
 	opts.Services = append(opts.Services, dockerPlaces) // after terminals, whose unlock it asks for, and the ssh settings
+	opts.Services = append(opts.Services, monitoring)   // after askpass and the ssh settings
 	opts.Services = append(opts.Services, updater)
 	opts.Services = append(opts.Services, &activity.Registry{Sources: activitySources})
+	alerting := newAlerts(health, dockerPlaces, pulls)
+	joinMonitoring(monitoring, alerting)
+	opts.Services = append([]daemon.Service{alerting}, opts.Services...) // before those it hears from
 	opts.Services = withNotifications(withHistory(opts.Services))
 	if !*quiet {
 		opts.Stderr = stderr

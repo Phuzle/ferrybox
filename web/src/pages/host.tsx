@@ -11,6 +11,7 @@ import { Command } from "@/components/pull-bits"
 import { Learn } from "@/components/learn"
 import { Details, Facts, Failed, Field, Nothing, PageHeader, Reading, Section } from "@/components/page"
 import { useRemoveFromHost } from "@/components/remove-from-host"
+import { Segments } from "@/components/segments"
 import { ServerSetupCard } from "@/components/server-setup-card"
 import { State, healthTone } from "@/components/state"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -34,11 +35,12 @@ import { answerMs, backupJobs, shownHealth } from "@/lib/overview"
 import { withSearch } from "@/lib/paths"
 import { programLine, shellWord } from "@/lib/program"
 import { pullJobPath, pullKeys, type PullApp, type Schedule, until } from "@/lib/pulls"
-import { Link, navigate, rowLink } from "@/lib/router"
+import { Link, navigate, rowLink, setSearchParams, useSearchParam } from "@/lib/router"
 import { canSetUp, setupPath } from "@/lib/server-setup"
 import { terminals } from "@/lib/terminals"
 import { useQuery } from "@/lib/use-query"
 import { HostDialog, useHostConfirms } from "@/pages/hosts"
+import { UsageTab } from "@/pages/monitor/usage"
 import { HostForwards } from "@/pages/ssh-forwards"
 
 // HostPage is one host's own page (/ssh/hosts/:name, convention 2): how
@@ -50,6 +52,8 @@ export function HostPage({ name }: { name: string }) {
   const h = findHost(hosts.data, name)
   const known = useQuery<HostKnownHosts>(h ? hostsKeys.knownHosts(name) : null, { pollMs: 60_000 })
   const [editing, setEditing] = React.useState({ open: false, n: 0 })
+  // A host with nothing to log in to (github.com) has no such tab.
+  const usage = useSearchParam("tab") === "usage" && !!h && canSetUp(h)
   const [checking, setChecking] = React.useState(false)
   // The check just run: shown until the list has it.
   const [check, setCheck] = React.useState<LoginCheck>()
@@ -216,6 +220,23 @@ export function HostPage({ name }: { name: string }) {
         }
       />
 
+      {canSetUp(h) && (
+        <div data-usage-top className="scroll-mt-20">
+          <Segments
+            label="What to show"
+            value={usage ? "usage" : "overview"}
+            options={[
+              { id: "overview", name: "Overview" },
+              { id: "usage", name: "Usage" },
+            ]}
+            onPick={(t) => setSearchParams({ tab: t === "usage" ? t : undefined, range: undefined, container: undefined })}
+          />
+        </div>
+      )}
+      {usage ? (
+        <UsageTab h={h} />
+      ) : (
+        <>
       {h.uncertain && h.uncertain.length > 0 && (
         <Alert>
           <TriangleAlertIcon />
@@ -276,6 +297,8 @@ export function HostPage({ name }: { name: string }) {
       </Details>
 
       <Learn page="host" count={1} />
+        </>
+      )}
 
       <HostDialog key={editing.n} open={editing.open} editing={h} onOpenChange={(open) => setEditing((e) => ({ ...e, open }))} />
       {confirmDialog}
