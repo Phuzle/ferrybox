@@ -312,6 +312,7 @@ func (x *Rules) keepTime(s Snapshot, now time.Time) {
 // stopped, also when the time for it passed unseen; what should be on again is
 // started. So a night that was slept through begins nothing.
 func (x *Rules) keepSchedule(r *rule, s Snapshot, now time.Time) {
+	var missed func() // says that a stop was not seen
 	if stop, ok := r.set.lastStop(now); ok && stop.After(r.state.Handled) {
 		if now.Before(r.set.offUntil(stop)) {
 			x.begin(r, func(j job) { j.scheduledStop(s, stop) })
@@ -319,10 +320,10 @@ func (x *Rules) keepSchedule(r *rule, s Snapshot, now time.Time) {
 		}
 		r.state.Handled = stop
 		who, when := r.set.who("every container"), hourText(r.set.StopAt)
-		x.wg.Go(func() {
+		missed = func() {
 			x.save(r)
 			x.note(r, ruleSkipped, "Did not stop %s at %s: this computer slept, or Docker or ferrybox was off", who, when)
-		})
+		}
 	}
 	var due []stoppedBox
 	for _, b := range r.stopped {
@@ -330,7 +331,15 @@ func (x *Rules) keepSchedule(r *rule, s Snapshot, now time.Time) {
 			due = append(due, b)
 		}
 	}
-	if len(due) > 0 {
-		x.begin(r, func(j job) { j.scheduledStart(s, due) })
+	switch {
+	case len(due) > 0:
+		x.begin(r, func(j job) {
+			if missed != nil {
+				missed() // first, so that the log has them in this order
+			}
+			j.scheduledStart(s, due)
+		})
+	case missed != nil:
+		x.wg.Go(missed)
 	}
 }

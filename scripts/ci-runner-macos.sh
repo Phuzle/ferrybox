@@ -4,6 +4,7 @@
 #
 #   ./ci-runner-macos.sh            set it up (asks for your password and a registration token)
 #   ./ci-runner-macos.sh --check    show whether the limits are in place; changes nothing
+#   ./ci-runner-macos.sh --update   write the limits of this version again and restart the runner
 #   ./ci-runner-macos.sh --remove   stop it and remove everything that it made
 #
 # The jobs run as an account of their own, ferrybox-ci. It has no password, no
@@ -20,7 +21,7 @@ home=/Users/$account
 dir=$home/runner
 label=dev.phuzle.ferrybox-ci
 plist=/Library/LaunchDaemons/$label.plist
-root_dir=/Library/Application\ Support/ferrybox-ci # root's: jobs can't change it
+root_dir=/Library/ferrybox-ci # root's: jobs can't change it. No space: the runner can't start a hook with one
 fence=$root_dir/only-main.sh
 version=2.339.1
 sum=7858ee3f0b31047857e4d2a5ab1858ac57dc585152033cc3c806434376826962
@@ -30,6 +31,62 @@ die() { printf 'ci-runner: %s\n' "$*" >&2; exit 1; }
 exists() { dscl . -read "/Users/$account" UniqueID >/dev/null 2>&1; }
 # as_ci runs a command as the account, with nothing of this shell's environment.
 as_ci() { sudo -u "$account" env -i HOME="$home" USER="$account" LOGNAME="$account" PATH="$PATH" "$@"; }
+
+# limits writes what only root can change, and starts the runner with it.
+limits() {
+	# The fence: the runner runs it before each job and ends the job if it fails.
+	sudo mkdir -p "$root_dir"
+	sudo tee "$fence" >/dev/null <<-END
+		#!/bin/bash
+		# Written by ferrybox's scripts/ci-runner-macos.sh. Only CI of a commit on main.
+		if [ "\$GITHUB_REPOSITORY" = "$repo" ] && [ "\$GITHUB_EVENT_NAME" = push ] && [ "\$GITHUB_REF" = refs/heads/main ] &&
+			[ "\$GITHUB_WORKFLOW_REF" = "$repo/.github/workflows/ci.yml@refs/heads/main" ]; then
+			exit 0
+		fi
+		echo "This Mac takes only the CI jobs of pushes to main: not \$GITHUB_EVENT_NAME, \$GITHUB_REF, \$GITHUB_WORKFLOW_REF."
+		exit 1
+	END
+	sudo tee "$plist" >/dev/null <<-END
+		<?xml version="1.0" encoding="UTF-8"?>
+		<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+		<plist version="1.0">
+		<dict>
+		<key>Label</key><string>$label</string>
+		<key>UserName</key><string>$account</string>
+		<key>GroupName</key><string>$account</string>
+		<key>WorkingDirectory</key><string>$dir</string>
+		<key>ProgramArguments</key><array><string>$dir/run.sh</string></array>
+		<key>EnvironmentVariables</key>
+		<dict>
+		<key>HOME</key><string>$home</string>
+		<key>USER</key><string>$account</string>
+		<key>LOGNAME</key><string>$account</string>
+		<key>PATH</key><string>$PATH</string>
+		<key>LANG</key><string>en_US.UTF-8</string>
+		<key>ACTIONS_RUNNER_HOOK_JOB_STARTED</key><string>$fence</string>
+		</dict>
+		<key>RunAtLoad</key><true/>
+		<key>KeepAlive</key><true/>
+		<key>Nice</key><integer>10</integer>
+		<key>Umask</key><integer>63</integer>
+		<key>StandardOutPath</key><string>$home/runner.log</string>
+		<key>StandardErrorPath</key><string>$home/runner.log</string>
+		</dict>
+		</plist>
+	END
+	sudo chown -R root:wheel "$root_dir" "$plist"
+	sudo chmod 755 "$root_dir" "$fence"
+	sudo chmod 644 "$plist"
+	plutil -lint -s "$plist"
+	sudo launchctl bootout "system/$label" 2>/dev/null || :
+	for _ in 1 2 3 4 5; do
+		if sudo launchctl bootstrap system "$plist" 2>/dev/null; then break; fi
+		sleep 2 # the one before is still ending
+	done
+	sudo launchctl print "system/$label" >/dev/null || die "macOS did not start the runner"
+	# An earlier version of this script had the hook here.
+	sudo rm -rf "/Library/Application Support/ferrybox-ci"
+}
 
 check() {
 	local bad=0
@@ -42,6 +99,14 @@ check() {
 	if as_ci /bin/ls "$HOME/Library/Keychains" >/dev/null 2>&1; then no "it can see your Keychain's files"; else ok "it cannot see your Keychain's files"; fi
 	if [ -e "$home/Library/Keychains/login.keychain-db" ]; then no "it has a login Keychain"; else ok "it has no login Keychain"; fi
 	if as_ci test -w "$fence" || as_ci test -w "$root_dir" || as_ci test -w "$plist"; then no "it can change its own limits"; else ok "it cannot change its own limits"; fi
+	if [ -x "$fence" ]; then
+		if as_ci /bin/bash --noprofile --norc -e -o pipefail "$fence" >/dev/null 2>&1; then no "the hook lets any job in"; else ok "the hook refuses a job that is not from main"; fi
+		if as_ci GITHUB_REPOSITORY="$repo" GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main \
+			GITHUB_WORKFLOW_REF="$repo/.github/workflows/ci.yml@refs/heads/main" \
+			/bin/bash --noprofile --norc -e -o pipefail "$fence" >/dev/null 2>&1; then ok "the hook lets main's tests in"; else no "the hook refuses main's tests"; fi
+	else
+		no "the hook $fence is missing: run --update"
+	fi
 	if pgrep -u "$account" -f Runner.Listener >/dev/null; then ok "the runner runs as $account"; else no "the runner does not run as $account"; fi
 	local others
 	others=$(ps -axo user=,command= | awk -v me="$account" '/[R]unner\.Listener/ && $1 != me')
@@ -74,6 +139,15 @@ remove() {
 [ "$(id -u)" != 0 ] || die "run this from your own account, without sudo"
 case ${1:-} in
 --check) check && exit 0 || exit 1 ;;
+--update)
+	exists || die "the account $account does not exist: run this without --update"
+	say "This writes the hook and the launchd file again, and restarts the runner. A job that runs now is lost."
+	read -r -p "Go on? [y/N] " yes
+	[ "$yes" = y ] || die "nothing was changed"
+	limits
+	sleep 5
+	check && exit 0 || exit 1
+	;;
 --remove) remove; exit 0 ;;
 '') ;;
 *) die "unknown option $1" ;;
@@ -138,51 +212,7 @@ as_ci bash -c 'read -r ACTIONS_RUNNER_INPUT_TOKEN; export ACTIONS_RUNNER_INPUT_T
 	- "$dir" "https://github.com/$repo" "ferrybox-ci-$(scutil --get LocalHostName)" <<<"$token"
 unset token
 
-# The fence: the runner runs it before each job and ends the job if it fails.
-sudo mkdir -p "$root_dir"
-sudo tee "$fence" >/dev/null <<-END
-	#!/bin/bash
-	# Written by ferrybox's scripts/ci-runner-macos.sh. Only CI of a commit on main.
-	if [ "\$GITHUB_REPOSITORY" = "$repo" ] && [ "\$GITHUB_EVENT_NAME" = push ] && [ "\$GITHUB_REF" = refs/heads/main ] &&
-		[ "\$GITHUB_WORKFLOW_REF" = "$repo/.github/workflows/ci.yml@refs/heads/main" ]; then
-		exit 0
-	fi
-	echo "This Mac takes only the CI jobs of pushes to main: not \$GITHUB_EVENT_NAME, \$GITHUB_REF, \$GITHUB_WORKFLOW_REF."
-	exit 1
-END
-sudo tee "$plist" >/dev/null <<-END
-	<?xml version="1.0" encoding="UTF-8"?>
-	<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-	<plist version="1.0">
-	<dict>
-	<key>Label</key><string>$label</string>
-	<key>UserName</key><string>$account</string>
-	<key>GroupName</key><string>$account</string>
-	<key>WorkingDirectory</key><string>$dir</string>
-	<key>ProgramArguments</key><array><string>$dir/run.sh</string></array>
-	<key>EnvironmentVariables</key>
-	<dict>
-	<key>HOME</key><string>$home</string>
-	<key>USER</key><string>$account</string>
-	<key>LOGNAME</key><string>$account</string>
-	<key>PATH</key><string>$PATH</string>
-	<key>LANG</key><string>en_US.UTF-8</string>
-	<key>ACTIONS_RUNNER_HOOK_JOB_STARTED</key><string>$fence</string>
-	</dict>
-	<key>RunAtLoad</key><true/>
-	<key>KeepAlive</key><true/>
-	<key>Nice</key><integer>10</integer>
-	<key>Umask</key><integer>63</integer>
-	<key>StandardOutPath</key><string>$home/runner.log</string>
-	<key>StandardErrorPath</key><string>$home/runner.log</string>
-	</dict>
-	</plist>
-END
-sudo chown -R root:wheel "$root_dir" "$plist"
-sudo chmod 755 "$root_dir" "$fence"
-sudo chmod 644 "$plist"
-plutil -lint -s "$plist"
-sudo launchctl bootstrap system "$plist"
+limits
 
 sleep 5
 say
