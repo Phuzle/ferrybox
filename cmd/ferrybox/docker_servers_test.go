@@ -22,7 +22,7 @@ func TestDockerServersCLI(t *testing.T) {
 		"GET /v1/docker/containers/web/logs/stream":     {"200 event: end\ndata: {\"container\":null}\n\n"},
 		"GET /v1/docker/alerts/settings":                {`200 {"kinds":{},"quiet":{},"muted":[]}`},
 		"POST /v1/docker/run":                           {`202 {"id":"r1","state":"running","name":"db","ended":"2026-12-26T10:00:00Z","ports":[{"host":5432,"container":5432,"protocol":"tcp"}]}`},
-		"GET /v1/docker/compose":                        {`200 {"program":{"ok":true},"projects":[{"name":"notes","containers":2,"services":["pad"],"changed":"2026-12-26T10:00:00Z"}],"others":[{"name":"depot","folder":"/opt/depot"}]}`},
+		"GET /v1/docker/compose":                        {`200 {"program":{"ok":true},"projects":[{"name":"notes","containers":2,"services":["pad"],"changed":"2026-12-26T10:00:00Z"}],"others":[{"name":"depot","folder":"/home/ana/depot"}]}`},
 		"POST /v1/docker/compose/projects/notes/update": {`202 {"id":"j1","kind":"update","project":"notes","state":"unknown","error":"The connection to Docker on web1 broke in the middle of this.","ended":"2026-12-26T10:00:00Z"}`},
 		"POST /v1/docker/compose/projects/depot/update": {`404 {"error":"No project depot was started from here.","code":"not_found"}`},
 		"DELETE /v1/docker/compose/projects/notes": {`409 {"code":"confirm_needed","confirm":"tok","project":"notes","containers":["notes-pad-1"],"volumes":[]}`,
@@ -67,7 +67,7 @@ func TestDockerServersCLI(t *testing.T) {
 	check("run --on web1 -v ./x:/x db", exitUsage, "whole path", "")
 	check("run --on web1 -v ~/x:/x db", exitUsage, "whole path", "")
 	check("run --on web1 -v /srv/x:/x -p 5432:5432 db", exitOK, "Port 5432 of web1", `POST /v1/docker/run?at=web1 {"image":"db","name":"","ports":[{"host":5432,"container":5432,"protocol":"tcp"}],"env":null,"mounts":[{"folder":"/srv/x","target":"/x"}],"memory":0,"cpus":0,"restart":"","temporary":false,"command":[],"network":""}`)
-	check("compose --on web1 ls", exitOK, "depot was made elsewhere, in /opt/depot. ferrybox does not change it.", "GET /v1/docker/compose?at=web1")
+	check("compose --on web1 ls", exitOK, "depot was made elsewhere, in /home/ana/depot. ferrybox does not change it.", "GET /v1/docker/compose?at=web1")
 	// What is not known is not done.
 	check("compose update --on web1 notes", exitError, "broke in the middle", "POST /v1/docker/compose/projects/notes/update?at=web1")
 	check("compose update --on web1 depot", exitError, "No project depot was started from here", "POST /v1/docker/compose/projects/depot/update?at=web1")

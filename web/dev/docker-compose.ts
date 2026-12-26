@@ -550,7 +550,7 @@ function worldOf(x: Server): World {
       add: (c) => void x.boxes.push(c),
       remove: (id) => void x.boxes.splice(x.boxes.findIndex((b) => b.id === id), 1),
       away: () => (x.health === "healthy" ? undefined : fail(503, "unavailable", `Docker on ${x.at} does not answer now.`, { health: x.health })),
-      from: (project) => `/opt/${project}`,
+      from: (project) => `/home/deploy/${project}`,
       saved: new Map(has ? [["guestbook", { file: guestbook, env: "DB_PASSWORD=mock-password-3\n", files: [], profiles: [], open: false, services: ["db", "pages"], made: at, changed: at }]] : []),
       jobs: new Map(),
       tokens: new Map(),

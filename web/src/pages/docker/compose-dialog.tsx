@@ -303,13 +303,14 @@ function EditOne({ v, name, onHold, onClose, onStarted }: { v: DockerView; name:
   }
   if (step === "unlock") return <UnlockRun why={passwordFor.show} action="Show them" onBack={() => setStep("edit")} onUnlocked={() => void show()} />
   if (read.project) return <ComposeSteps v={v} draft={draft} onDraft={setDraft} edit={name} was={draftOf(read.project).files} hidden={read.project.hidden} onShow={() => void show()} onHold={onHold} onClose={onClose} onStarted={onStarted} />
+  const none = !!read.error && refusal(read.error).code === "not_found"
   return (
     <>
       <DialogHeader>
         <DialogTitle className="pr-8 leading-snug wrap-anywhere">Edit {name}{onPlace(at)}</DialogTitle>
-        <DialogDescription>Its files are kept by ferrybox.</DialogDescription>
+        <DialogDescription>{none ? "ferrybox changes only what it started." : "Its files are kept by ferrybox."}</DialogDescription>
       </DialogHeader>
-      {!read.error ? <Reading what="its files" /> : refusal(read.error).code === "not_found" ? <Nothing>{name} was not started from here, so ferrybox has no file of it to change.</Nothing> : <Failed title="Its files could not be read" error={read.error} onRetry={() => { setRead({}); setRound(round + 1) }} />}
+      {!read.error ? <Reading what="its files" /> : none ? <Nothing>{name} was not started from here, so ferrybox has no file of it to change.</Nothing> : <Failed title="Its files could not be read" error={read.error} onRetry={() => { setRead({}); setRound(round + 1) }} />}
     </>
   )
 }

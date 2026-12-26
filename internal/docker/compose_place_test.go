@@ -84,7 +84,7 @@ func TestComposeOnServer(t *testing.T) {
 // versions of its images from what only its own script sets.
 func TestComposeForeign(t *testing.T) {
 	for _, server := range []string{"", "harbor"} {
-		for name, folder := range map[string]string{"a folder": "/opt/shop", "no label": "", "the same folder on another computer": "home"} {
+		for name, folder := range map[string]string{"a folder": "/home/ana/shop", "no label": "", "the same folder on another computer": "home"} {
 			t.Run(server+" "+name, func(t *testing.T) {
 				f := fakeComposeOn(t, server)
 				g := f.g
@@ -142,7 +142,7 @@ func (f *composeFake) untouched() {
 func TestComposeForeignLater(t *testing.T) {
 	f := fakeCompose(t)
 	g := f.g
-	there := "/opt/shop"
+	there := "/home/ana/shop"
 	f.pull = func(context.Context, func(string)) error {
 		f.mu.Lock()
 		f.folder = &there
@@ -171,7 +171,7 @@ func TestComposeForeignLater(t *testing.T) {
 	f.folder = &there
 	at := "/v1/docker/compose/projects/shop"
 	for _, what := range []string{"/update", "/start"} {
-		if no := g.refused(g.cli, "POST", at+what, "", 422, "not_ok"); !strings.Contains(no.Error, "made elsewhere, in /opt/shop") {
+		if no := g.refused(g.cli, "POST", at+what, "", 422, "not_ok"); !strings.Contains(no.Error, "made elsewhere, in /home/ana/shop") {
 			t.Errorf("%+v", no)
 		}
 	}
