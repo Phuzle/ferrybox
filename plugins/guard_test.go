@@ -68,6 +68,10 @@ func TestGuardPutsBack(t *testing.T) {
 				back := func(what, id, why string, limit time.Duration) {
 					t.Helper()
 					s.waitState(id, "put_back", limit)
+					// It says so first, and then removes its own unit.
+					s.wait(5*time.Second, "the boot unit to be gone", func() bool {
+						return s.sh("cd /etc/systemd/system && ls ferrybox-guard-boot.service multi-user.target.wants/ferrybox-guard-boot.service 2>/dev/null || :") == ""
+					})
 					if out, _ := s.guard("state", id); out != fmt.Sprintf("put_back id=%s kind=%s why=%s", id, g.id, why) {
 						t.Fatalf("%s: %s", what, out)
 					}

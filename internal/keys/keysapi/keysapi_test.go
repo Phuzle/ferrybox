@@ -241,6 +241,15 @@ func (e *env) do(method, path string, body any, out any) int {
 	return resp.StatusCode
 }
 
+// waitNotes waits for n notifications: a job's comes just after its state.
+func (e *env) waitNotes(n int) []notify.Event {
+	e.t.Helper()
+	for end := time.Now().Add(20 * time.Second); len(e.notes.all()) < n && time.Now().Before(end); {
+		time.Sleep(5 * time.Millisecond)
+	}
+	return e.notes.all()
+}
+
 func (e *env) waitJob(id string, what string, ok func(Job) bool) Job {
 	e.t.Helper()
 	deadline := time.Now().Add(20 * time.Second)
@@ -506,7 +515,7 @@ func TestInstallJobs(t *testing.T) {
 	if k, _ = e.m.Resolve("deploy"); !slices.Equal(k.Hosts, []string{"web"}) {
 		t.Errorf("hosts after install: %v", k.Hosts)
 	}
-	ev := e.notes.all()
+	ev := e.waitNotes(1)
 	if len(ev) != 1 || ev[0].Kind != notify.KeyInstalled || !strings.Contains(ev[0].Title, "web") || ev[0].Link != "/keys/"+k.ID {
 		t.Errorf("notifications %+v", ev)
 	}
@@ -518,7 +527,7 @@ func TestInstallJobs(t *testing.T) {
 	if j.State != JobFailed || !strings.Contains(j.Error, "Permission denied") {
 		t.Errorf("failed job %+v", j)
 	}
-	if ev := e.notes.all(); len(ev) != 2 || ev[1].Kind != notify.KeyInstallFailed {
+	if ev := e.waitNotes(2); len(ev) != 2 || ev[1].Kind != notify.KeyInstallFailed {
 		t.Errorf("notifications %+v", ev)
 	}
 

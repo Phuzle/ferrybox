@@ -248,11 +248,14 @@ func TestCancelledEverywhere(t *testing.T) {
 		t.Run(fmt.Sprintf("%s %d", p.what, p.nth), func(t *testing.T) {
 			t.Parallel()
 			w := newWorld()
+			// Their clock runs 100 times faster than a busy computer may.
+			w.wait = 600
 			var at []string
 			var id string
 			ready := make(chan struct{})
 			e := newEnv(t, func(s *Service) {
 				w.set(s)
+				s.guardSeconds = w.wait
 				enterless(s)
 				s.hook = func(point string) error {
 					<-ready
