@@ -161,12 +161,16 @@ type serverLook struct {
 	socket string // "" when there is none
 	usable bool   // this user may use it
 	client bool   // the docker program is there
-	user   string
+	// answers: Docker answered the docker program there. Without the program
+	// it is not known.
+	answers bool
+	user    string
 }
 
 // lookScript finds the socket: where the user's settings say, then where it is
 // for everyone, then the user's own (rootless). One that this user may use
-// goes first. It changes nothing.
+// goes first. If the docker program is there, it asks Docker for its version.
+// It changes nothing.
 const lookScript = `s=; use=no
 for p in "${DOCKER_HOST#unix://}" /var/run/docker.sock "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/docker.sock"; do
   case $p in /*) ;; *) continue ;; esac
@@ -175,7 +179,11 @@ for p in "${DOCKER_HOST#unix://}" /var/run/docker.sock "${XDG_RUNTIME_DIR:-/run/
   [ -n "$s" ] || s=$p
 done
 c=no; command -v docker >/dev/null 2>&1 && c=yes
-printf 'ferrybox-look\nsocket=%s\nuse=%s\nclient=%s\nuser=%s\n' "$s" "$use" "$c" "$(id -un)"`
+a=no; if [ $use$c = yesyes ]; then
+  t=; command -v timeout >/dev/null 2>&1 && t='timeout 10'
+  [ -n "$($t docker -H "unix://$s" version -f '{{.Server.APIVersion}}' 2>/dev/null </dev/null)" ] && a=yes
+fi
+printf 'ferrybox-look\nsocket=%s\nuse=%s\nclient=%s\nanswers=%s\nuser=%s\n' "$s" "$use" "$c" "$a" "$(id -un)"`
 
 const sshLookLimit = 40 * time.Second
 
@@ -201,6 +209,8 @@ func (t sshTool) look(ctx context.Context, host string) (serverLook, error) {
 			l.usable = value == "yes"
 		case "client":
 			l.client = value == "yes"
+		case "answers":
+			l.answers = value == "yes"
 		case "user":
 			l.user = value
 		}

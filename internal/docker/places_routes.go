@@ -314,13 +314,11 @@ func (p *Places) try(ctx context.Context, host string) (*placeSet, string, error
 		drop()
 		return nil, "", cannotAdd(codeOldDocker, oldDocker(host, version))
 	case err != nil:
-		time.Sleep(50 * time.Millisecond) // ssh says why just after
-		refused := sv.tunnel.refused()
 		drop()
 		switch {
 		case ctx.Err() != nil:
 			return nil, "", ctx.Err()
-		case refused:
+		case look.answers:
 			return nil, "", cannotAdd(codeSSH, noForwarding(host))
 		}
 		return nil, "", cannotAdd(codeNoDocker, "Docker is installed on "+host+", but it does not answer")

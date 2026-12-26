@@ -159,7 +159,7 @@ func TestDockerControlCLI(t *testing.T) {
 			t.Errorf("%s: %+v", name, cmd)
 		}
 		args := map[string][]string{"limits": {"-m", "1g", "web"}, "rm": {"-y", "web"}, "logs": {"-f", "web"},
-			"status": {}, "diagnose": {}, "containers": {}, "usage": {}, "repair": {}, "alerts": {}, "rules": {}, "cleanup": {}}[name]
+			"status": {}, "diagnose": {}, "containers": {}, "usage": {}, "repair": {}, "alerts": {}, "rules": {}, "cleanup": {}, "servers": {}}[name]
 		if args == nil {
 			args = []string{"web"}
 		}

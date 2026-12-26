@@ -189,7 +189,17 @@ func (m *serverMonitor) look(ctx context.Context) (verdict, bool) {
 		return say(Stopped, why)
 	case code == codeNoDocker:
 		return say(Absent, why)
-	case m.sv.tunnel.refused():
+	case m.looked.answers:
+		// It answers there, so it should here, unless it began just now.
+		pctx, cancel := context.WithTimeout(ctx, serverPing)
+		c := NewClient(m.sv.tunnel.local)
+		_, err := c.ping(pctx)
+		cancel()
+		c.Close()
+		if err == nil {
+			m.lookedAt = time.Time{}
+			return verdict{}, false // the next look sees it
+		}
 		return say(Fault, noForwarding(host))
 	}
 	// It should answer. A new connection may help, as when the socket was made
@@ -214,7 +224,7 @@ func oldDocker(host, api string) string {
 }
 
 func noForwarding(host string) string {
-	return "The ssh server on " + host + " does not let ferrybox reach Docker's socket. Its AllowTcpForwarding and AllowStreamLocalForwarding must not be off"
+	return "The ssh server on " + host + " does not let ferrybox reach Docker's socket. In its sshd_config, AllowStreamLocalForwarding must not be off, and DisableForwarding not on"
 }
 
 // serverSilence is pingProblem for the socket of a tunnel: what the other end

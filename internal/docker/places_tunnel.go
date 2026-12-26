@@ -47,7 +47,6 @@ type tunnel struct {
 	since time.Time // of up
 	tried bool      // a first try is over
 	err   error     // why it is not up
-	words *tunnelWords
 	// moved is called when the connection is there, or no longer. It must not
 	// wait.
 	moved func()
@@ -132,14 +131,6 @@ func (t *tunnel) aim(remote string) bool {
 	return true
 }
 
-// refused says whether the server's sshd does not forward to a socket at all.
-func (t *tunnel) refused() bool {
-	t.mu.Lock()
-	w := t.words
-	t.mu.Unlock()
-	return w != nil && strings.Contains(w.String(), "administratively prohibited")
-}
-
 // run keeps the connection until ctx ends. No process is left then.
 func (t *tunnel) run(ctx context.Context) {
 	defer os.Remove(t.local)
@@ -210,9 +201,6 @@ func (t *tunnel) once(ctx context.Context) (lasted time.Duration, kicked bool, e
 	_ = os.Remove(t.local)
 	said := &tunnelWords{login: make(chan struct{})}
 	cmd.Stderr, cmd.Env = said, t.ssh.env()
-	t.mu.Lock()
-	t.words = said
-	t.mu.Unlock()
 	sshm.ProcessGroup(cmd)
 	if err := cmd.Start(); err != nil {
 		return 0, false, fmt.Errorf("ssh could not be started: %w", err)

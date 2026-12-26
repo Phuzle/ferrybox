@@ -25,6 +25,7 @@ ferrybox connects and looks if Docker answers. It adds the server only if it doe
 | ssh needs a password | [Put a key on the server](keys/install.md) |
 | The server's key is not known, or it changed | Log in once with `ferrybox ssh web1`, and compare the key |
 | Docker was not found | Install Docker there. [Server setup](ssh/server-setup.md) can do it on a new server |
+| The ssh server does not let ferrybox reach Docker's socket | Allow `AllowStreamLocalForwarding` in the server's `sshd_config`, and restart sshd |
 | Docker is too old | Upgrade Docker on the server to 25 or newer |
 
 > [!WARNING]

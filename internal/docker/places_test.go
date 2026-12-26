@@ -273,6 +273,7 @@ func TestPlacesAddErrors(t *testing.T) {
 	look("bare", "", "no", "no")
 	look("off", "", "no", "yes")
 	look("closed", "/var/run/docker.sock", "no", "yes")
+	g.set("blocked", "look", strings.Replace(lookFine, "user=", "answers=yes\nuser=", 1))
 	g.set("asks", "says", "ana@asks: Permission denied (publickey,password).")
 	g.set("nokey", "says", "ana@nokey: Permission denied (publickey).")
 	g.set("new", "says", "No ED25519 host key is known for new and you have requested strict checking.\nHost key verification failed.")
@@ -288,6 +289,7 @@ func TestPlacesAddErrors(t *testing.T) {
 		{"silent", "no_docker", "does not answer"},
 		{"closed", "no_permission", "sudo usermod -aG docker ana"},
 		{"old", "old_docker", "1.44"},
+		{"blocked", "ssh", "AllowStreamLocalForwarding"},
 	} {
 		var no Refusal
 		g.ask("POST", "/v1/docker/places", `{"host":"`+c.host+`"}`, 422, &no)
