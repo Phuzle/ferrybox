@@ -146,7 +146,7 @@ export function lookFor(
         version: "7",
         name: "CentOS Linux 7 (Core)",
         supported: false,
-        why: "it runs CentOS 7. ferrybox sets up Ubuntu 22.04 and 24.04, and Debian 12 and 13.",
+        why: "it runs CentOS 7. ferrybox sets up Ubuntu 22.04, 24.04 and 26.04, and Debian 12 and 13.",
       },
       new: false,
       reasons: [],

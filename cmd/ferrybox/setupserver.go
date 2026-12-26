@@ -79,7 +79,7 @@ func runSetupServer(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "Usage: "+prog+" setup-server [-look | -dry-run] [-user name] [-key key] [-addons list] [-without list]")
 		fmt.Fprintln(stderr, "                    [-swap size] [-hostname name] [-timezone zone] [-input step.name=value]... [-yes] host")
 		fmt.Fprintln(stderr, "       "+prog+" setup-server -status | -resume | -cancel  host")
-		fmt.Fprintln(stderr, "Turns a new server (Ubuntu 22.04 or 24.04, Debian 12 or 13) into a ready one: updates, a user of")
+		fmt.Fprintln(stderr, "Turns a new server (Ubuntu 22.04, 24.04 or 26.04, Debian 12 or 13) into a ready one: updates, a user of")
 		fmt.Fprintln(stderr, "your own with your key, a firewall, no login for root or with a password, and automatic updates.")
 		fmt.Fprintln(stderr, "ferrybox looks at the server, shows the plan and asks. If a new login does not work after a change")
 		fmt.Fprintln(stderr, "to the firewall or SSH, the server undoes that change by itself.")

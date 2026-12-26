@@ -10,7 +10,7 @@ A new server usually lets everybody try to log in as root. Server setup gives it
 - You just rented a server and got an address and a root login.
 - You want Docker, Caddy, Tailscale or Node.js on a server.
 
-It works on **Ubuntu 22.04 and 24.04** and **Debian 12 and 13**. On another system ferrybox can look, but does not set up.
+It works on **Ubuntu 22.04, 24.04 and 26.04** and **Debian 12 and 13**. On another system ferrybox can look, but does not set up.
 
 ## What you see
 
