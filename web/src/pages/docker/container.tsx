@@ -22,6 +22,7 @@ import { useContainerActions, useRemove, type ContainerActions } from "@/pages/d
 import { ContainerLogs } from "@/pages/docker/container-logs"
 import { ContainerSetupView } from "@/pages/docker/container-setup"
 import { historyPoll, ranges } from "@/pages/docker/ranges"
+import { RulesAbout } from "@/pages/docker/rules-about"
 
 type Tab = "overview" | "logs" | "details"
 const tabs: { id: Tab; name: string }[] = [
@@ -195,6 +196,7 @@ function Overview({ v, c, act }: { v: DockerView; c: Container; act: ContainerAc
           {needed.length > 0 && <Field label="Needed by"><Others v={v} names={needed} /></Field>}
         </Section>
       )}
+      <RulesAbout c={c} />
       <Section title="Network and disk">
         {isUp(c) && !why && c.usage && <Field label="Network">{size(c.usage.net_in)} in and {size(c.usage.net_out)} out each second</Field>}
         <Field label="Written inside it">{size(c.written)}</Field>
