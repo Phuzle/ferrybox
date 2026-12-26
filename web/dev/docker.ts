@@ -19,6 +19,7 @@ import type { ActivityItem } from "../src/lib/activity"
 import type { Acted, ContainerDetail, ContainerList, DockerHealth, DockerStatus, HistoryRange, LogLine, Run, RunRequest, Series } from "../src/lib/docker-api"
 import { alertRoutesFor } from "./docker-alerts"
 import { cleanupActivity, cleanupRoutes } from "./docker-cleanup"
+import { composeActivity, composeRoutes } from "./docker-compose"
 import { guarded, ruleRoutes } from "./docker-rules"
 import { containers, images, machine, made, type MockContainer } from "./fixtures/docker"
 import { iso } from "./fixtures/types"
@@ -136,8 +137,10 @@ export const mockDocker = {
   state: () => state,
   containers: () => all,
   remove: (id: string) => void (all = all.filter((c) => c.id !== id)),
+  add: (c: MockContainer) => void all.push(c),
 }
 export { cancelCleanup } from "./docker-cleanup"
+export { cancelCompose } from "./docker-compose"
 const away = () => (health() === "healthy" ? undefined : fail(503, "unavailable", "Docker does not answer now.", { health: health() }))
 
 // ---- history
@@ -307,7 +310,7 @@ export function dockerActivity(): ActivityItem[] {
     link: r.container ? `/docker/containers/${r.name}` : "/docker/containers",
     actions: r.cancellable ? ["cancel"] : [],
   }))
-  return [...own, ...cleanupActivity()]
+  return [...own, ...composeActivity(), ...cleanupActivity()]
 }
 export const cancelDockerRun = (id: string) => {
   const r = runs.get(id)
@@ -431,7 +434,7 @@ const own: DockerRoute[] = [
   },
 ]
 
-export const dockerRoutes: DockerRoute[] = [...own, ...alertRoutesFor(status), ...ruleRoutes, ...cleanupRoutes].map((r) => ({
+export const dockerRoutes: DockerRoute[] = [...own, ...alertRoutesFor(status), ...ruleRoutes, ...cleanupRoutes, ...composeRoutes].map((r) => ({
   ...r,
   handle: (c) => {
     look(c)

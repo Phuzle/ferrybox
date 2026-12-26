@@ -125,7 +125,8 @@ type composeJob struct {
 
 func (j *composeJob) view() ComposeJob {
 	out := j.ComposeJob
-	out.Images, out.Services, out.Notes = slices.Clone(out.Images), slices.Clone(out.Services), slices.Clone(out.Notes)
+	out.Images, out.Services, out.Notes = append([]ComposeImage{}, out.Images...), append([]ComposeResult{}, out.Services...), append([]string{}, out.Notes...)
+	out.Made = ComposeMade{append([]string{}, out.Made.Containers...), append([]string{}, out.Made.Volumes...), append([]string{}, out.Made.Networks...)}
 	return out
 }
 
@@ -1144,7 +1145,7 @@ func (x *Compose) Activity() []activity.Item {
 			title += " on " + x.Server
 		}
 		it := activity.Item{ID: composeActivity + j.ID, Kind: activity.KindDockerCompose, Ref: j.ID, Title: title,
-			State: activity.Running, Started: j.Started, Updated: j.Started, Link: projectLink(j.Project), Actions: []string{}}
+			State: activity.Running, Started: j.Started, Updated: j.Started, Link: projectLink(j.Project) + "&job=" + j.ID, Actions: []string{}}
 		if j.Cancellable {
 			it.Actions = append(it.Actions, activity.Cancel)
 		}

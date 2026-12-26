@@ -1,15 +1,18 @@
 // "Run a container". The address opens it (/docker/containers?new=run, with
-// &like= for another like one). The daemon runs it; this asks how far it is.
+// &like= for another like one; ?new=compose is a whole project). The daemon
+// runs it; this asks how far it is.
 
 import * as React from "react"
 import { toast } from "sonner"
 
 import { Nothing, Reading } from "@/components/page"
+import { Segments } from "@/components/segments"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { ApiError } from "@/lib/api"
 import { runAction } from "@/lib/actions"
 import { dockerChanged, homeOf, nameList, published, type DockerView } from "@/lib/docker"
 import { containerPath, dockerApi, dockerKeys, type Container, type ContainerDetail, type ContainerList, type DockerImage, type Run } from "@/lib/docker-api"
+import { emptyDraft, mainFile, withFile, type Draft } from "@/lib/docker-compose"
 import { failureOf, isOver, refusal, runFailure, type Failure } from "@/lib/docker-run"
 import { hereOf, requestOf, type Filled, type Here } from "@/lib/docker-run-draft"
 import { sentence } from "@/lib/format"
@@ -18,35 +21,79 @@ import { queryCache } from "@/lib/query"
 import { navigate, setSearchParams, useSearchParam } from "@/lib/router"
 import { useSetups } from "@/lib/use-docker"
 import { useQuery } from "@/lib/use-query"
+import { ComposeSteps, type Hold } from "@/pages/docker/compose-dialog"
+import { showJob } from "@/pages/docker/compose-project"
 import { RunFormView } from "@/pages/docker/run-form"
 import { FailedRun, Running, UnlockRun } from "@/pages/docker/run-progress"
 import { useRunForm } from "@/pages/docker/use-run-form"
 
-// What a click beside the dialog would lose.
-type Hold = "typed" | "busy" | undefined
+const kinds = [
+  { id: "run", name: "One container" },
+  { id: "compose", name: "Compose file" },
+] as const
+type Kind = (typeof kinds)[number]["id"]
+const isKind = (s: string | undefined): s is Kind => kinds.some((k) => k.id === s)
 
-export function RunDialog({ v }: { v: DockerView }) {
-  const open = useSearchParam("new") === "run"
+// draft is the project while it is written: it outlives this dialog, for
+// when it could not be started.
+export function RunDialog({ v, draft, onDraft }: { v: DockerView; draft: Draft; onDraft: (d: Draft) => void }) {
+  const asked = useSearchParam("new")
+  const open = isKind(asked)
   const like = useSearchParam("like")
-  const [hold, setHold] = React.useState<Hold>()
+  const kind = asked === "compose" && !like ? "compose" : "run"
+  // What a click beside the dialog would lose, in each of the two forms.
+  const [holds, setHolds] = React.useState<Partial<Record<Kind, Hold>>>({})
+  const hold = Object.values(holds).includes("busy") ? "busy" : Object.values(holds).find(Boolean)
+  const holdRun = React.useCallback((h: Hold) => setHolds((o) => ({ ...o, run: h })), [])
+  const holdCompose = React.useCallback((h: Hold) => setHolds((o) => ({ ...o, compose: h })), [])
   const close = () => {
-    setHold(undefined)
+    setHolds({})
+    onDraft(emptyDraft)
     setSearchParams({ new: undefined, like: undefined })
   }
+  const pick = (k: Kind) => setSearchParams({ new: k }, { replace: true })
+  const choice = <Segments label="What to run" value={kind} options={[...kinds]} onPick={pick} />
   const keep = (e: Event) => {
     if (hold) e.preventDefault()
   }
   return (
     <Dialog open={open} onOpenChange={(o) => !o && hold !== "busy" && close()}>
       {/* On a phone it is the whole screen, with its buttons at the end of it. */}
-      <DialogContent showCloseButton={hold !== "busy"} onInteractOutside={keep} onEscapeKeyDown={keep} className="flex max-h-[calc(100svh-2rem)] flex-col max-sm:h-svh max-sm:max-h-none max-sm:max-w-none max-sm:rounded-none sm:max-w-xl">
-        <RunWith v={v} like={like} onHold={setHold} onClose={close} />
+      <DialogContent showCloseButton={hold !== "busy"} onInteractOutside={keep} onEscapeKeyDown={keep} className="flex max-h-[calc(100svh-2rem)] flex-col max-sm:h-svh max-sm:max-h-none max-sm:max-w-none max-sm:rounded-none sm:max-w-2xl">
+        {/* Each keeps what was typed while the other is shown. */}
+        <RunWith
+          v={v}
+          like={like}
+          shown={kind === "run"}
+          choice={!like && choice}
+          onCompose={(text) => {
+            onDraft({ ...draft, files: withFile(draft.files, { name: mainFile, text }) })
+            pick("compose")
+          }}
+          onHold={holdRun}
+          onClose={close}
+        />
+        {!like && (
+          <ComposeSteps
+            v={v}
+            shown={kind === "compose"}
+            draft={draft}
+            onDraft={onDraft}
+            choice={choice}
+            onHold={holdCompose}
+            onClose={close}
+            onStarted={(j) => {
+              setHolds({})
+              showJob(j)
+            }}
+          />
+        )}
       </DialogContent>
     </Dialog>
   )
 }
 
-type Steps = { onHold: (h: Hold) => void; onClose: () => void }
+type Steps = { shown: boolean; choice: React.ReactNode; onCompose: (text: string) => void; onHold: (h: Hold) => void; onClose: () => void }
 
 // RunWith reads what the form goes by: the images that are here, and how the
 // other containers were made. One like another waits for that.
@@ -61,6 +108,7 @@ function RunWith({ v, like, ...rest }: { v: DockerView; like?: string } & Steps)
   const [ready, setReady] = React.useState(false)
   if (!ready && !v.loading && (!like || (done && model.data))) setReady(true)
   if (ready) return <RunSteps here={here} model={model.data} {...rest} />
+  if (!rest.shown) return null
   return (
     <>
       <DialogHeader>
@@ -84,7 +132,7 @@ async function removeEnded(name: string) {
   if (queryCache.state<ContainerList>(dockerKeys.containers).data) queryCache.set<ContainerList>(dockerKeys.containers, (l) => ({ ...l!, containers: l!.containers.filter((c) => c.name !== name) }))
 }
 
-function RunSteps({ here, model, onHold, onClose }: { here: Here; model?: Container & Pick<ContainerDetail, "setup" | "health" | "at"> } & Steps) {
+function RunSteps({ here, model, shown, choice, onCompose, onHold, onClose }: { here: Here; model?: Container & Pick<ContainerDetail, "setup" | "health" | "at"> } & Steps) {
   // The one it is made like, as it was when this opened.
   const [like] = React.useState(model)
   const form = useRunForm(here, like)
@@ -161,8 +209,9 @@ function RunSteps({ here, model, onHold, onClose }: { here: Here; model?: Contai
     void send({ ...sent, ports })
   }
 
+  if (!shown) return null
   if (goes) return <Running name={run?.name ?? form.name} image={form.d.image.trim()} run={run} busy={busy} onStop={() => void cancel()} />
   if (why?.fix === "locked") return <UnlockRun why={why} onBack={() => setStep({ at: "form" })} onUnlocked={again} />
   if (why) return <FailedRun why={why} busy={busy} onBack={() => void back()} onPort={onPort} onAgain={again} onOpen={() => navigate(containerPath(run?.name ?? form.name), { replace: true })} />
-  return <RunFormView form={form} like={like?.name} onRun={(d) => void send(d)} onClose={onClose} />
+  return <RunFormView form={form} like={like?.name} choice={choice} onCompose={onCompose} onRun={(d) => void send(d)} onClose={onClose} />
 }
