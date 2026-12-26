@@ -1,4 +1,4 @@
-import { ActivityIcon, ArchiveIcon, BellIcon, BoxesIcon, CableIcon, CircleArrowUpIcon, CloudIcon, ContainerIcon, CpuIcon, DatabaseIcon, FlaskConicalIcon, GaugeIcon, HardDriveIcon, HeartPulseIcon, HistoryIcon, KeyRoundIcon, LayoutDashboardIcon, LifeBuoyIcon, ListChecksIcon, type LucideIcon, PlusIcon, ScrollTextIcon, ServerIcon, Settings2Icon, ShieldCheckIcon, ShipWheelIcon, SlidersHorizontalIcon, TerminalIcon } from "lucide-react"
+import { ActivityIcon, ArchiveIcon, BellIcon, BoxesIcon, CableIcon, CircleArrowUpIcon, CloudIcon, ContainerIcon, CpuIcon, DatabaseIcon, FlaskConicalIcon, GaugeIcon, HardDriveIcon, HeartPulseIcon, HistoryIcon, KeyboardIcon, KeyRoundIcon, LayoutDashboardIcon, LifeBuoyIcon, ListChecksIcon, type LucideIcon, PlusIcon, ScrollTextIcon, ServerIcon, Settings2Icon, ShieldCheckIcon, ShipWheelIcon, SlidersHorizontalIcon, TerminalIcon } from "lucide-react"
 
 import type { Forward } from "@/lib/aws-databases"
 import { findForward, forwardsKeys, forwardTitle } from "@/lib/forwards"
@@ -271,14 +271,14 @@ export const settingsPage: Page = {
   icon: SlidersHorizontalIcon,
 }
 
-// aboutPage is which ferrybox this is, the CLI's common commands, the
-// shortcuts, and where to get help: the last tab of Settings.
+// aboutPage is which ferrybox this is, the CLI's common commands, and where
+// to get help: the last tab of Settings.
 export const aboutPage: Page = {
   title: "About",
   path: "/settings/about",
   icon: LifeBuoyIcon,
   parent: settingsPage.path,
-  keywords: ["help", "version", "shortcuts", "keyboard", "docs", "report a problem", "bug", "issue"],
+  keywords: ["help", "version", "docs", "report a problem", "bug", "issue"],
 }
 
 // settingsTabs are Settings' own pages, in the order its tab group shows
@@ -304,6 +304,13 @@ export const settingsTabs: Page[] = [
     icon: CircleArrowUpIcon,
     parent: settingsPage.path,
     keywords: ["upgrade", "version", "release"],
+  },
+  {
+    title: "Shortcuts",
+    path: "/settings/shortcuts",
+    icon: KeyboardIcon,
+    parent: settingsPage.path,
+    keywords: ["keyboard", "keys", "hotkeys"],
   },
   aboutPage,
 ]

@@ -13,6 +13,7 @@ import { useIsMobile } from "@/hooks/use-mobile"
 import { guidePictures } from "@/lib/guide-files"
 import { closeGuide, guideBack, guideExists, guideFor, guideURL, missingGuide, openedFrom, openGuide, readGuide, useGuide, type OpenGuide } from "@/lib/guides"
 import type { GuideText } from "@/lib/markdown"
+import { pressed } from "@/lib/shortcuts"
 
 const buttonId = "guide-button"
 
@@ -81,7 +82,7 @@ function Panel({ guide, modal }: { guide: OpenGuide; modal: boolean }) {
     const onKey = (e: KeyboardEvent) => {
       // A dialog or a menu that closed on this Escape has taken it, and a
       // field keeps its own.
-      if (e.key !== "Escape" || e.defaultPrevented) return
+      if (!pressed("guide.close", e) || e.defaultPrevented) return
       const t = e.target as HTMLElement
       if (t.closest?.("input,textarea,select,[contenteditable=true],[role=dialog]:not([data-guide])")) return
       close()

@@ -7,6 +7,8 @@ import { providedCommands, rankCommands, type CommandItem } from "@/lib/commands
 import { allPages, pageFor, pageKeywords } from "@/lib/nav"
 import { queryCache } from "@/lib/query"
 import { navigate, plainClick } from "@/lib/router"
+import { pressed } from "@/lib/shortcuts"
+import { isBoxKey } from "@/lib/terminals"
 import { useCacheVersion } from "@/lib/use-query"
 import { cn } from "@/lib/utils"
 
@@ -35,7 +37,8 @@ export function useCommandShortcut(toggle: () => void) {
   })
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() === "k" && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
+      // isBoxKey: out of a terminal, where Ctrl-K is the shell's.
+      if (pressed("command", e) || isBoxKey(e)) {
         e.preventDefault()
         ref.current()
       }
@@ -58,14 +61,20 @@ export function CommandBox({
   actions: CommandItem[]
 }) {
   const focusTaken = React.useRef(false)
+  // from is what had the focus: it gets it back.
+  const from = React.useRef<Element | null>(null)
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         showCloseButton={false}
         className="top-[12vh] translate-y-0 gap-0 overflow-hidden p-0 sm:max-w-lg"
         aria-describedby="command-box-help"
-        onOpenAutoFocus={() => (focusTaken.current = false)}
-        onCloseAutoFocus={(e) => focusTaken.current && e.preventDefault()}
+        onCloseAutoFocus={(e) => {
+          e.preventDefault()
+          if (!focusTaken.current && from.current instanceof HTMLElement) from.current.focus({ preventScroll: true })
+          focusTaken.current = false
+          from.current = null
+        }}
       >
         <DialogTitle className="sr-only">Search and run commands</DialogTitle>
         <DialogDescription id="command-box-help" className="sr-only">
@@ -74,6 +83,7 @@ export function CommandBox({
         {open && (
           <CommandList
             actions={actions}
+            from={from}
             onDone={(item) => {
               focusTaken.current = !!item.takesFocus
               onOpenChange(false)
@@ -85,7 +95,7 @@ export function CommandBox({
   )
 }
 
-function CommandList({ actions, onDone }: { actions: CommandItem[]; onDone: (item: CommandItem) => void }) {
+function CommandList({ actions, from, onDone }: { actions: CommandItem[]; from: React.RefObject<Element | null>; onDone: (item: CommandItem) => void }) {
   const [query, setQuery] = React.useState("")
   const [active, setActive] = React.useState(0)
   const version = useCacheVersion()
@@ -108,24 +118,25 @@ function CommandList({ actions, onDone }: { actions: CommandItem[]; onDone: (ite
   const run = (item: CommandItem) => {
     onDone(item)
     if (item.href) navigate(item.href)
-    else item.run?.()
+    else item.run?.(from.current)
   }
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     const n = flat.length
-    if (e.key === "ArrowDown" || (e.key === "n" && e.ctrlKey)) {
+    if (!pressed("command.move", e) && !pressed("command.open", e)) return
+    if (e.key === "ArrowDown" || e.key === "n") {
       e.preventDefault()
       if (n) setActive((current + 1) % n)
-    } else if (e.key === "ArrowUp" || (e.key === "p" && e.ctrlKey)) {
+    } else if (e.key === "ArrowUp" || e.key === "p") {
       e.preventDefault()
       if (n) setActive((current - 1 + n) % n)
-    } else if (e.key === "Home" && e.ctrlKey) {
+    } else if (e.key === "Home") {
       e.preventDefault()
       setActive(0)
-    } else if (e.key === "End" && e.ctrlKey) {
+    } else if (e.key === "End") {
       e.preventDefault()
       setActive(Math.max(0, n - 1))
-    } else if (e.key === "Enter") {
+    } else {
       e.preventDefault()
       const item = flat[current]
       if (item) run(item)
@@ -152,6 +163,7 @@ function CommandList({ actions, onDone }: { actions: CommandItem[]; onDone: (ite
             setQuery(e.target.value)
             setActive(0)
           }}
+          onFocus={(e) => (from.current ??= e.relatedTarget)}
           onKeyDown={onKeyDown}
         />
       </div>

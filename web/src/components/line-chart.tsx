@@ -4,6 +4,7 @@
 import * as React from "react"
 
 import { clock, linePath, n1, runsOf, steps, thin, timeTicks, type Values } from "@/lib/chart"
+import { pressed } from "@/lib/shortcuts"
 import { cn } from "@/lib/utils"
 
 // useWidth measures an element, so that a chart's text is never stretched.
@@ -93,7 +94,7 @@ export function LineChart({ values, from, to, format, tick = format, label, heig
       onKeyDown={(e) => {
         const next = { ArrowLeft: (picked ?? v.length) - 1, ArrowRight: (picked ?? v.length - 2) + 1, Home: 0, End: v.length - 1 }[e.key]
         if (e.key === "Escape") setAt(undefined)
-        if (next === undefined) return
+        if (next === undefined || !pressed("chart", e)) return
         e.preventDefault()
         move(next)
       }}

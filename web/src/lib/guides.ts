@@ -18,6 +18,7 @@ export const pageGuides: [pattern: string, slug: string, anchor?: string][] = [
   ["/about", "index"],
   ["/settings", "dashboard", "settings"],
   ["/settings/about", "index"],
+  ["/settings/shortcuts", "dashboard", "keyboard-shortcuts"],
   ["/settings/:tab", "dashboard", "settings"],
   ["/keys", "keys/overview"],
   ["/keys/:id", "keys/install"],

@@ -1,4 +1,4 @@
-import { EllipsisIcon, LogOutIcon, MoonIcon, SunIcon } from "lucide-react"
+import { EllipsisIcon, KeyboardIcon, LogOutIcon, MoonIcon, SunIcon } from "lucide-react"
 
 import { useTheme } from "@/components/theme-provider"
 import {
@@ -8,20 +8,25 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar"
 import type { Status } from "@/lib/api"
 import { formatUptime, versionLabel } from "@/lib/format"
+import { keysText, openShortcuts, useSingleKeys } from "@/lib/shortcuts"
 import { pendingText } from "@/lib/update"
 import type { Poll } from "@/lib/use-poll"
 import { cn } from "@/lib/utils"
+
+const menuId = "dashboard-menu"
 
 // DaemonStatus is the sidebar footer: whether the daemon answers, and the
 // dashboard's own menu, which opens upwards, as wide as the button (or as its
 // words need, while the side panel is collapsed to icons).
 export function DaemonStatus({ status, onSignOut }: { status: Poll<Status>; onSignOut: () => void }) {
   const { theme, setTheme } = useTheme()
+  const [singleKeys] = useSingleKeys()
   const dark =
     theme === "dark" || (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches)
   const up = status.data !== undefined && status.error === undefined
@@ -38,6 +43,7 @@ export function DaemonStatus({ status, onSignOut }: { status: Poll<Status>; onSi
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <SidebarMenuButton
+              id={menuId}
               size="lg"
               className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
             >
@@ -77,6 +83,11 @@ export function DaemonStatus({ status, onSignOut }: { status: Poll<Status>; onSi
               <DropdownMenuItem onSelect={() => setTheme(dark ? "light" : "dark")}>
                 {dark ? <SunIcon /> : <MoonIcon />}
                 {dark ? "Light mode" : "Dark mode"}
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => openShortcuts(document.getElementById(menuId))}>
+                <KeyboardIcon />
+                Keyboard shortcuts
+                {singleKeys && <DropdownMenuShortcut aria-hidden>{keysText("help")}</DropdownMenuShortcut>}
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={onSignOut}>
                 <LogOutIcon />
