@@ -75,11 +75,10 @@ export class PageKey {
   }
 }
 
+const keyHeaders = (key: string | undefined): Record<string, string> => (key ? { [keyHeader]: key } : {})
+
 export const terminalsApiWith = (key: () => string | undefined) => {
-  const headers = (): Record<string, string> => {
-    const k = key()
-    return k ? { [keyHeader]: k } : {}
-  }
+  const headers = () => keyHeaders(key())
   const ask = <T,>(method: string, path: string, body?: unknown) => request<T>(method, path, body, { headers: headers() })
   return {
     list: () => ask<TerminalList>("GET", base),
@@ -958,6 +957,10 @@ const storage = (name: "localStorage" | "sessionStorage") => {
 const pageKey = new PageKey(storage("sessionStorage"))
 
 export const terminalsApi = terminalsApiWith(pageKey.get)
+
+// unlockHeaders are for other requests that the daemon only takes from a page
+// that typed the password (a container with a folder of this computer).
+export const unlockHeaders = () => keyHeaders(pageKey.get())
 
 export const terminals = new Terminals({ api: terminalsApi, key: pageKey, run: realRunAction, local: storage("localStorage"), session: storage("sessionStorage") })
 

@@ -5,9 +5,8 @@ import { Button } from "@/components/ui/button"
 import { Kbd, KbdGroup } from "@/components/ui/kbd"
 import { Spinner } from "@/components/ui/spinner"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { isMac } from "@/lib/platform"
 import { useInFlight } from "@/lib/use-query"
-
-export const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
 
 // InFlight is the header's spinner (convention 3): shown while a fetch or
 // an action runs, after a short delay so quick polls do not blink.

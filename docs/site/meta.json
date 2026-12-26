@@ -11,6 +11,8 @@
     "ssh",
     "sync",
     "aws",
+    "docker-dashboard",
+    "docker",
     "undo",
     "security",
     "troubleshooting",

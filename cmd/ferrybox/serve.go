@@ -17,6 +17,7 @@ import (
 	"github.com/Phuzle/ferrybox/internal/cli"
 	"github.com/Phuzle/ferrybox/internal/cloud/aws"
 	"github.com/Phuzle/ferrybox/internal/daemon"
+	"github.com/Phuzle/ferrybox/internal/docker"
 	keysagent "github.com/Phuzle/ferrybox/internal/keys/agent"
 	"github.com/Phuzle/ferrybox/internal/keys/keysapi"
 	"github.com/Phuzle/ferrybox/internal/keys/rotate"
@@ -112,7 +113,9 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	})
 	// What runs in the background (GET /v1/activity), each part from its
 	// own state.
-	activitySources := []activity.Source{awsConfig, forwards, health, drops, awsSessions, updater, syncSvc, rotations, setups, pulls, tests}
+	dockerSvc := &docker.Service{}
+	dockerControl := &docker.Control{Engine: dockerSvc, Reconnect: dockerSvc.Reconnect, Unlocked: terminals.Unlocked, Hide: docker.HideText}
+	activitySources := []activity.Source{awsConfig, forwards, health, drops, awsSessions, updater, syncSvc, rotations, setups, pulls, tests, dockerControl}
 	// What a restart into a new version waits for (selfupdate.Busy): the
 	// finite jobs in Activity (sign-ins, login and profile checks, backup
 	// pulls, restores, verifies and test restores; not forwards and tunnels, which the new daemon starts again), key jobs
@@ -129,6 +132,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	opts.Services = append(opts.Services, pulls) // after sync and askpass, which it uses
 	opts.Services = append(opts.Services, tests) // after sync and pulls, whose backups go first
 	opts.Services = append(opts.Services, drops)
+	opts.Services = append(opts.Services, dockerSvc, dockerControl) // after terminals, whose unlock it asks for
 	opts.Services = append(opts.Services, updater)
 	opts.Services = append(opts.Services, &activity.Registry{Sources: activitySources})
 	opts.Services = withNotifications(withHistory(opts.Services))

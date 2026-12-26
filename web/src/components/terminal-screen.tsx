@@ -14,12 +14,12 @@ import { Terminal as Xterm, type ILink, type ILinkProvider, type ITheme } from "
 import { RotateCcwIcon } from "lucide-react"
 import { toast } from "sonner"
 
-import { isMac } from "@/components/header-actions"
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { errorMessage } from "@/lib/actions"
 import { ApiError } from "@/lib/api"
+import { isMac } from "@/lib/platform"
 import {
   endedText,
   inputHeld,
