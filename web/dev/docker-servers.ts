@@ -5,6 +5,7 @@
 // server's answers slow.
 
 import type { HostStatus } from "../src/lib/api"
+import { isUp, needsLook } from "../src/lib/docker"
 import type { AlertDetail, AlertList, AlertSettings, DockerAlert } from "../src/lib/docker-alerts"
 import type { Acted, Container, DockerHealth, DockerStatus, HistoryRange, Machine, Series } from "../src/lib/docker-api"
 import type { CleanupItem, CleanupJob, GroupId } from "../src/lib/docker-cleanup"
@@ -107,7 +108,8 @@ function server({ at, health = "healthy" }: MockServer): Server {
   const releases = ["2026.11.28", "2026.11.21", "2026.11.14", "2026.11.3", "2026.10.27"]
   const images = at !== "shop-staging" ? [] : releases.flatMap((v, i) => (["api", "admin", "home"] as const).map((s, k): CleanupItem => ({ id: `image:sha256:${`${i}${k}`.padStart(64, "0")}`, group: "images", name: `ghcr.io/shop/${s}:${v}`, size: [1.1, 0.7, 0.5][k] * GB, about: true, made: iso(now - (28 + i * 7) * day), final: false })))
   const volumes = at !== "shop-staging" ? [] : Array.from({ length: 32 }, (_, i): CleanupItem => {
-    const name = Array.from({ length: 64 }, (_, k) => ((i * 7 + k * (i + 3)) % 16).toString(16)).join("")
+    let n = i + 1
+    const name = Array.from({ length: 64 }, () => ((n = (n * 48271) % 2147483647) % 16).toString(16)).join("")
     return { id: `volume:${name}`, group: "volumes", name: name.slice(0, 12), note: "Without a name", size: Math.round((1 + uneven(i) * 40) * MB), made: iso(now - (20 + i) * day), final: true }
   })
   return {
@@ -149,9 +151,10 @@ function status(x: Server): DockerStatus {
 }
 
 const running = (c: Container) => c.state !== "stopped"
+// countsOf are a place's counts, as the pages count.
+export const countsOf = (l: Container[]) => ({ running: l.filter(isUp).length, stopped: l.filter((c) => !running(c)).length, problems: l.filter(needsLook).length })
 export function placeOf(x: Server): PlaceInfo {
-  const n = x.boxes.filter(running).length
-  return { at: x.at, name: x.at, kind: "server", status: status(x), containers: { running: n, stopped: x.boxes.length - n, problems: x.boxes.filter((c) => c.state === "restarting" || c.state === "unhealthy" || (c.mem_kills ?? 0) > 1).length } }
+  return { at: x.at, name: x.at, kind: "server", status: status(x), containers: countsOf(x.boxes) }
 }
 
 // ---- places

@@ -8,6 +8,11 @@ export function useListKeys(ids: string[], first: string | undefined, onPick: (i
   const [active, setActive] = React.useState(first)
   const at = active !== undefined && ids.includes(active) ? active : ids[0]
   const optionId = (id: string) => `${base}-${ids.indexOf(id)}`
+  // The one it begins with may be far down.
+  const begin = React.useRef(at === undefined ? "" : optionId(at))
+  React.useEffect(() => {
+    document.getElementById(begin.current)?.scrollIntoView({ block: "nearest" })
+  }, [])
   const move = (id: string | undefined) => {
     if (id === undefined) return
     setActive(id)
@@ -29,7 +34,8 @@ export function useListKeys(ids: string[], first: string | undefined, onPick: (i
     active: at,
     // keys go on what has the focus.
     keys: { onKeyDown, "aria-controls": base, "aria-activedescendant": at === undefined ? undefined : optionId(at) },
-    list: { id: base, role: "listbox" as const },
+    // It scrolls, which would make it a stop of its own for Tab.
+    list: { id: base, role: "listbox" as const, tabIndex: -1 },
     option: (id: string) => ({ id: optionId(id), role: "option" as const, onMouseMove: () => id !== at && setActive(id) }),
   }
 }

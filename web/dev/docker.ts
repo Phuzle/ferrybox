@@ -18,7 +18,7 @@
 import type { ActivityItem } from "../src/lib/activity"
 import type { Acted, ContainerDetail, ContainerList, DockerHealth, DockerStatus, HistoryRange, LogLine, Run, RunRequest, Series } from "../src/lib/docker-api"
 import { alertRoutesFor } from "./docker-alerts"
-import { atServer, placeRoutes } from "./docker-servers"
+import { atServer, countsOf, placeRoutes } from "./docker-servers"
 import { cleanupActivity, cleanupRoutes } from "./docker-cleanup"
 import { guarded, ruleRoutes } from "./docker-rules"
 import { containers, images, machine, made, type MockContainer } from "./fixtures/docker"
@@ -437,8 +437,7 @@ const own: DockerRoute[] = [
 // place is this computer among the places.
 function place(): PlaceInfo {
   const list = health() === "absent" ? [] : all.map(seen)
-  const up = list.filter((c) => c.state !== "stopped").length
-  return { at: "", name: "This Mac", kind: "local", status: status(), containers: { running: up, stopped: list.length - up, problems: list.filter((c) => c.state === "restarting" || c.state === "unhealthy").length } }
+  return { at: "", name: "This Mac", kind: "local", status: status(), containers: countsOf(list) }
 }
 
 export const dockerRoutes: DockerRoute[] = [...own, ...alertRoutesFor(status), ...ruleRoutes, ...cleanupRoutes, ...placeRoutes(place)].map((r) => ({

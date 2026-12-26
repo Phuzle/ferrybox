@@ -29,15 +29,14 @@ const newHost = "/ssh/hosts?new=1"
 export function AddServer() {
   const open = useSearchParam("new") === "server"
   const asked = useSearchParam("host")
-  // What was typed and found goes with each opening.
-  const [n, setN] = React.useState(0)
-  const close = () => {
-    setSearchParams({ new: undefined, host: undefined }, { replace: true })
-    setN(n + 1)
-  }
+  // Each opening begins anew, with the host it was asked for; that stays while
+  // it closes.
+  const [shown, setShown] = React.useState({ open, asked, n: 0 })
+  if (open !== shown.open) setShown(open ? { open, asked, n: shown.n + 1 } : { ...shown, open })
+  const close = () => setSearchParams({ new: undefined, host: undefined }, { replace: true })
   return (
     <Dialog open={open} onOpenChange={(o) => !o && close()}>
-      <DialogContent className="max-h-[calc(100svh-2rem)] overflow-y-auto sm:max-w-lg">{open && <AddForm key={`${n} ${asked ?? ""}`} asked={asked} onClose={close} />}</DialogContent>
+      <DialogContent className="max-h-[calc(100svh-2rem)] overflow-y-auto sm:max-w-lg"><AddForm key={shown.n} asked={shown.asked} onClose={close} /></DialogContent>
     </Dialog>
   )
 }
@@ -147,7 +146,7 @@ function Hosts({ hosts, places, picked, disabled, onPick }: { hosts: HostStatus[
     <div className="flex min-w-0 flex-col gap-2">
       <div className="relative">
         <SearchIcon aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-        <Input role="combobox" aria-expanded="true" aria-label="Search your ssh hosts" placeholder="Search your ssh hosts" autoComplete="off" spellCheck={false} className="pl-8" value={query} onChange={(e) => setQuery(e.target.value)} {...keys} />
+        <Input autoFocus role="combobox" aria-expanded="true" aria-label="Search your ssh hosts" placeholder="Search your ssh hosts" autoComplete="off" spellCheck={false} className="pl-8" value={query} onChange={(e) => setQuery(e.target.value)} {...keys} />
       </div>
       <div {...list} aria-label="ssh hosts" className="max-h-56 overflow-y-auto rounded-md border p-1 text-sm">
         {shown.map(({ host: h, added }) => {

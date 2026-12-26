@@ -241,7 +241,7 @@ export class QueryCache {
       e.seq++
       e.promise = undefined
       e.stale = false
-      this.write(e, empty)
+      this.write(e, { ...empty, data: undefined, error: undefined })
     }
   }
 

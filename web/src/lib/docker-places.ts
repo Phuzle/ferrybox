@@ -15,7 +15,7 @@ import { isMac } from "@/lib/platform"
 import { queryCache, type QueryCache } from "@/lib/query"
 import { canSetUp, setupPath } from "@/lib/server-setup"
 import { errorCode } from "@/lib/sync"
-import { byTone, type Tone } from "@/lib/tone"
+import type { Tone } from "@/lib/tone"
 
 export type PlaceInfo = {
   /** "" is this computer, else the ssh host's name. */
@@ -85,8 +85,6 @@ export function placeLine(p: PlaceInfo): string {
 // from does not jump about when one gets into trouble.
 export const sortPlaces = (list: PlaceInfo[]) => [...list].sort((a, b) => Number(!!a.at) - Number(!!b.at) || a.at.localeCompare(b.at))
 
-export const worstPlace = (list: PlaceInfo[]) => [...list].sort((a, b) => byTone(placeState(a).tone, placeState(b).tone))[0]
-
 // findPlaces are those whose name has every word of q.
 export function findPlaces(list: PlaceInfo[], q: string): PlaceInfo[] {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean)
@@ -99,14 +97,13 @@ export const manyPlaces = 7
 // ---- adding one
 
 // AddFailure is why a server could not be added, and what to do: a command
-// to run (where: on the server, or in a terminal here), or a page.
+// to run, or a page.
 export type AddFailure = {
   title: string
   text: string
   // What ssh or Docker said, word for word.
   said?: string
   command?: string
-  where?: "server" | "terminal"
   link?: { label: string; href: string }
 }
 
@@ -115,11 +112,11 @@ export function addFailure(e: unknown, host: Pick<HostStatus, "name" | "user" | 
   const { name } = host
   switch (errorCode(e)) {
     case "ssh":
-      return { title: `ferrybox can't log in to ${name}`, text: "Try it in a terminal. Once ssh logs in there without a question, it works here too.", said, command: sshCommand(name), where: "terminal", link: { label: `Open ${name}`, href: hostPath(name) } }
+      return { title: `ferrybox can't log in to ${name}`, text: "Try it in a terminal. Once ssh logs in there without a question, it works here too.", said, command: sshCommand(name), link: { label: `Open ${name}`, href: hostPath(name) } }
     case "needs_password":
       return { title: `${name} asks for a password`, text: "ferrybox keeps this connection open in the background, where nobody can type one. Put a key on the server, then try again.", link: { label: "Set up a key", href: hostPath(name) } }
     case "host_key":
-      return { title: `The key of ${name} is not known, or it changed`, text: "Log in once in a terminal, compare the fingerprint that ssh shows with the server's, and accept it. If it changed and you don't know why, stop: it may be another server.", said, command: sshCommand(name), where: "terminal" }
+      return { title: `The key of ${name} is not known, or it changed`, text: "Log in once in a terminal, compare the fingerprint that ssh shows with the server's, and accept it. Then try again. If it changed and you don't know why, stop: it may be another server.", said, command: sshCommand(name) }
     case "no_docker":
       return {
         title: `There is no Docker on ${name}`,
@@ -131,7 +128,6 @@ export function addFailure(e: unknown, host: Pick<HostStatus, "name" | "user" | 
         title: `${host.user || "The user"} may not use Docker on ${name}`,
         text: "Run this on the server. The group counts from the next login, so log out there and in again, then try again here. Who is in this group can do anything on that server, as root can.",
         command: permissionCommand(host.user),
-        where: "server",
       }
     case "old_docker":
       return { title: `Docker on ${name} is too old`, text: "ferrybox needs Docker 25 or newer (API 1.44). Update it there, then try again.", said }

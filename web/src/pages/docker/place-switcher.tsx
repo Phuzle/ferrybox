@@ -10,12 +10,21 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { useListKeys } from "@/hooks/use-list-keys"
 import { switched } from "@/lib/docker-place"
 import { findPlaces, manyPlaces, placeLine, placeState, placeTitle, type PlaceInfo } from "@/lib/docker-places"
-import { Link, navigate, setSearchParams } from "@/lib/router"
+import { Link, navigate, plainClick, setSearchParams } from "@/lib/router"
 import { usePlace } from "@/lib/use-place"
 import { usePlaces } from "@/lib/use-places"
 import { cn } from "@/lib/utils"
 
+// Another place mounts the page anew, this too: the focus goes on to the new
+// one.
+let picked = false
+
 export function PlaceSwitcher() {
+  const trigger = React.useRef<HTMLButtonElement>(null)
+  React.useEffect(() => {
+    if (picked) trigger.current?.focus()
+    picked = false
+  }, [])
   const { at } = usePlace()
   const { places } = usePlaces()
   const [open, setOpen] = React.useState(false)
@@ -27,7 +36,7 @@ export function PlaceSwitcher() {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="ghost" className="-mb-3 -ml-2.5 max-w-full self-start px-2.5 has-[>svg]:px-2.5" aria-label={`Docker on ${name}${line ? `, ${line}` : ""}. Switch`}>
+        <Button ref={trigger} variant="ghost" className="-mb-3 -ml-2.5 max-w-full self-start px-2.5 has-[>svg]:px-2.5" aria-label={`Docker on ${name}${line ? `, ${line}` : ""}. Switch`}>
           <Light tone={mine ? placeState(mine).tone : "idle"} />
           <span className="truncate font-medium">{name}</span>
           {line && <span className="truncate font-normal text-muted-foreground max-sm:hidden">{line}</span>}
@@ -61,6 +70,7 @@ function Places({ places, at, onDone }: { places: PlaceInfo[]; at: string; onDon
     onDone()
     if (id === add) setSearchParams({ new: "server", host: undefined, like: undefined })
     else {
+      picked = id !== `=${at}`
       navigate(hrefOf(id.slice(1)))
       window.scrollTo(0, 0)
     }
@@ -76,21 +86,35 @@ function Places({ places, at, onDone }: { places: PlaceInfo[]; at: string; onDon
           <input data-focus role="combobox" aria-expanded="true" aria-label="Search places" placeholder="Search" value={query} onChange={(e) => setQuery(e.target.value)} className="h-10 w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground" autoComplete="off" spellCheck={false} {...keys} />
         </div>
       )}
-      <div {...list} aria-label="Where Docker runs" className="max-h-[min(24rem,60vh)] overflow-y-auto rounded-md p-1 text-sm outline-none" {...(!search && { ...keys, "data-focus": true, tabIndex: 0 })}>
-        {shown.map((p) => {
-          const id = `=${p.at}`
-          return (
-            <Link key={id} {...option(id)} href={hrefOf(p.at)} tabIndex={-1} aria-selected={p.at === at} className={look(id)} onClick={onDone}>
-              <Light tone={placeState(p).tone} />
-              <span className="min-w-0 flex-1">
-                <span className="block truncate font-medium">{placeTitle(p)}</span>
-                <span className="block truncate text-xs text-muted-foreground">{placeLine(p) || placeState(p).word}</span>
-              </span>
-              {p.at === at && <CheckIcon aria-hidden className="size-4 shrink-0" />}
-            </Link>
-          )
-        })}
-        {shown.length === 0 && <p className="px-2 py-3 text-muted-foreground">No place has this name</p>}
+      <div {...list} aria-label="Where Docker runs" className="rounded-md p-1 text-sm outline-none" {...(!search && { ...keys, "data-focus": true, tabIndex: 0 })}>
+        {/* Only the places scroll: adding one stays in sight. */}
+        <div role="presentation" tabIndex={-1} className="-m-1 max-h-[min(22rem,50vh)] overflow-y-auto p-1">
+          {shown.map((p) => {
+            const id = `=${p.at}`
+            return (
+              <Link
+                key={id}
+                {...option(id)}
+                href={hrefOf(p.at)}
+                tabIndex={-1}
+                aria-selected={p.at === at}
+                className={look(id)}
+                onClick={(e) => {
+                  onDone()
+                  picked = plainClick(e) && p.at !== at
+                }}
+              >
+                <Light tone={placeState(p).tone} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium">{placeTitle(p)}</span>
+                  <span className="block truncate text-xs text-muted-foreground">{placeLine(p) || placeState(p).word}</span>
+                </span>
+                {p.at === at && <CheckIcon aria-hidden className="size-4 shrink-0" />}
+              </Link>
+            )
+          })}
+          {shown.length === 0 && <p className="px-2 py-3 text-muted-foreground">No place has this name</p>}
+        </div>
         <div role="presentation" className="-mx-1 my-1 h-px bg-border" />
         <div {...option(add)} aria-selected={false} className={look(add)} onClick={() => pick(add)}>
           <PlusIcon aria-hidden className="-mx-1 size-4 shrink-0 text-muted-foreground" />

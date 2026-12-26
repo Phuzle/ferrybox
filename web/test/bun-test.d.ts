@@ -15,6 +15,7 @@ declare module "bun:test" {
     toBeLessThan(n: number): R
     toContain(item: unknown): R
     toHaveLength(n: number): R
+    toMatch(pattern: string | RegExp): R
     toThrow(message?: string | RegExp): R
     not: Matchers<R>
     resolves: Matchers<Promise<void>>
@@ -24,4 +25,5 @@ declare module "bun:test" {
   export function test(name: string, fn: () => void | Promise<void>): void
   export function describe(name: string, fn: () => void): void
   export function beforeEach(fn: () => void | Promise<void>): void
+  export function afterEach(fn: () => void | Promise<void>): void
 }
