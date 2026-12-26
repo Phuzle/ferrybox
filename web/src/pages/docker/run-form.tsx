@@ -10,6 +10,7 @@ import { DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/co
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { cores, GB, size } from "@/lib/docker"
+import { looksCompose } from "@/lib/docker-compose"
 import { imageOf, notesOf, type Filled } from "@/lib/docker-run-draft"
 import { inTerminal } from "@/lib/docker-run-safety"
 import { plural } from "@/lib/format"
@@ -18,7 +19,7 @@ import { Ports } from "@/pages/docker/run-fields"
 import { More } from "@/pages/docker/run-more"
 import type { RunFormState } from "@/pages/docker/use-run-form"
 
-export function RunFormView({ form, like, onRun, onClose }: { form: RunFormState; like?: string; onRun: (d: Filled) => void; onClose: () => void }) {
+export function RunFormView({ form, like, choice, onCompose, onRun, onClose }: { form: RunFormState; like?: string; choice?: React.ReactNode; onCompose: (text: string) => void; onRun: (d: Filled) => void; onClose: () => void }) {
   const { id, f, d, draft, look, pasted, here: known } = form
   const why = known.why
   const here = form.imageFine && !!imageOf(look, known)
@@ -37,6 +38,7 @@ export function RunFormView({ form, like, onRun, onClose }: { form: RunFormState
         <DialogTitle className="pr-8 leading-snug wrap-anywhere">{like ? `Run another like ${like}` : "Run a container"}</DialogTitle>
         <DialogDescription>{like ? "It gets a name, ports and volumes of its own, and runs the command of its image." : "Name an image, or paste a docker run command."}</DialogDescription>
       </DialogHeader>
+      {choice}
 
       <div className="-mx-4 min-h-0 flex-auto overflow-y-auto px-4 py-1">
         <FieldGroup>
@@ -52,7 +54,12 @@ export function RunFormView({ form, like, onRun, onClose }: { form: RunFormState
               spellCheck={false}
               value={draft.image}
               onChange={(e) => form.typeImage(e.target.value)}
-              onPaste={(e) => form.readImage(e.clipboardData.getData("text")) && e.preventDefault()}
+              onPaste={(e) => {
+                const text = e.clipboardData.getData("text")
+                if (!like && looksCompose(text)) onCompose(text)
+                else if (!form.readImage(text)) return
+                e.preventDefault()
+              }}
               onBlur={form.leaveImage}
               aria-invalid={!!imageProblem || undefined}
               aria-describedby={`${id}-image-help`}

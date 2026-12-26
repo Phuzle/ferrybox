@@ -12,6 +12,7 @@ import type { CleanupItem, CleanupJob, GroupId } from "../src/lib/docker-cleanup
 import type { PlaceInfo } from "../src/lib/docker-places"
 import type { RuleDetail, RuleKind, RuleSettings } from "../src/lib/docker-rules"
 import type { DockerCtx, DockerRoute } from "./docker"
+import { composeAt, composeOf, guestbookBoxes } from "./docker-compose"
 import { make, type MockContainer } from "./fixtures/docker"
 import { iso } from "./fixtures/types"
 import { uneven } from "./history"
@@ -101,7 +102,7 @@ const rule = (id: string, kind: RuleKind, on: boolean, settings: RuleSettings): 
 function server({ at, health = "healthy" }: MockServer): Server {
   const now = Date.now()
   const full = at !== "far-away" || health === "healthy"
-  const boxes = at === "shop-staging" ? shop(now) : full && health !== "no_permission" ? [make(now, "web", undefined, "nginx:1.29-alpine", { ports: [[80, 80]], mem: 12 * MB, mem_peak: 15 * MB })] : [
+  const boxes = at === "shop-staging" ? [...shop(now), ...guestbookBoxes(now)] : full && health !== "no_permission" ? [make(now, "web", undefined, "nginx:1.29-alpine", { ports: [[80, 80]], mem: 12 * MB, mem_peak: 15 * MB })] : [
     make(now, "metrics-prometheus-1", "metrics", "prom/prometheus:v3.7", { cpu: 5, mem: 410 * MB, mem_peak: 520 * MB, since: iso(now - 9 * day) }),
     make(now, "metrics-grafana-1", "metrics", "grafana/grafana:12.1", { cpu: 1, mem: 170 * MB, mem_peak: 190 * MB, since: iso(now - 9 * day) }),
   ]
@@ -206,7 +207,7 @@ export const placeRoutes = (local: () => PlaceInfo): DockerRoute[] => [
     handle: (c) => {
       const all = serversOf(c.s)
       if (!all.has(c.p.at)) return fail(404, "no_place", `ferrybox does not look after Docker on ${c.p.at}.`)
-      const no = confirmed(c, `place ${c.p.at}`, `this forgets ${c.p.at} and its history here. Send the request again with ?confirm=<token>.`)
+      const no = confirmed(c, `place ${c.p.at}`, `this forgets ${c.p.at} and its history here. Send the request again with ?confirm=<token>.`, { projects: composeOf(all.get(c.p.at)!) })
       if (no) return no
       all.delete(c.p.at)
       return none()
@@ -423,7 +424,7 @@ export function atServer(method: string, pattern: string, c: DockerCtx): Respons
   const x = serversOf(c.s).get(at)
   if (!x) return fail(404, "no_place", `ferrybox does not look after Docker on ${at}.`)
   const f = own[`${method} ${pattern.slice("/v1/docker".length)}`]
-  const answer = () => f?.(c, x) ?? fail(501, "not_in_mock", `The mock has no ${method} ${pattern} for a server.`)
+  const answer = () => f?.(c, x) ?? composeAt(x, method, pattern, c) ?? fail(501, "not_in_mock", `The mock has no ${method} ${pattern} for a server.`)
   const ref = c.req.headers.get("referer")
   const wait = ref && URL.canParse(ref) ? Number(new URL(ref).searchParams.get("wait")) : 0
   return wait ? sleep(wait).then(answer) : answer()

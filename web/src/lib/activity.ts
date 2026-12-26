@@ -4,9 +4,10 @@
 // this file has the types, the API calls and the pure helpers (grouping,
 // labels, elapsed time) that bun test drives.
 
-import { ActivityIcon, ArchiveIcon, ArchiveRestoreIcon, BrushCleaningIcon, CableIcon, CircleArrowUpIcon, CloudIcon, ContainerIcon, FlaskConicalIcon, FolderUpIcon, KeyRoundIcon, LogInIcon, type LucideIcon, PlugZapIcon, ServerCogIcon, ShieldCheckIcon } from "lucide-react"
+import { ActivityIcon, ArchiveIcon, ArchiveRestoreIcon, BrushCleaningIcon, CableIcon, CircleArrowUpIcon, CloudIcon, ContainerIcon, FlaskConicalIcon, FolderUpIcon, KeyRoundIcon, LayersIcon, LogInIcon, type LucideIcon, PlugZapIcon, ServerCogIcon, ShieldCheckIcon } from "lucide-react"
 
 import { request } from "@/lib/api"
+import { atPlace, placeOf } from "@/lib/docker-place"
 import { buildPath } from "@/lib/paths"
 import type { KeyMatch } from "@/lib/query"
 import { activityRunPath } from "@/lib/pulls"
@@ -20,7 +21,7 @@ export type ActivityState = "running" | "waiting" | "retrying" | "up" | "failed"
 
 export type ActivityAction = "cancel" | "stop" | "retry" | "dismiss"
 
-export type ActivityKind = "sso-login" | "forward" | "host-check" | "aws-check" | "drop" | "upgrade" | "sync-restore" | "sync-verify" | "sync-pull" | "sync-test" | "key-rotation" | "server-setup" | "docker-run" | "docker-cleanup"
+export type ActivityKind = "sso-login" | "forward" | "host-check" | "aws-check" | "drop" | "upgrade" | "sync-restore" | "sync-verify" | "sync-pull" | "sync-test" | "key-rotation" | "server-setup" | "docker-run" | "docker-compose" | "docker-cleanup"
 
 // An activity.Item.
 export type ActivityItem = {
@@ -182,6 +183,8 @@ export function kindInfo(kind: string): { label: string; icon: LucideIcon } {
       return { label: "Test restore", icon: FlaskConicalIcon }
     case "docker-run":
       return { label: "New container", icon: ContainerIcon }
+    case "docker-compose":
+      return { label: "Compose project", icon: LayersIcon }
     case "docker-cleanup":
       return { label: "Docker cleanup", icon: BrushCleaningIcon }
   }
@@ -214,8 +217,10 @@ export function actionToast(item: ActivityItem, action: ActivityAction): string 
 
 // invalidationsFor is what an action on item makes stale: the list, and
 // the keys of the item's own part of the dashboard.
-export function activityInvalidations(item: Pick<ActivityItem, "kind">): KeyMatch {
+export function activityInvalidations(item: Pick<ActivityItem, "kind"> & Partial<Pick<ActivityItem, "link">>): KeyMatch {
   const keys = [activityKeys.list]
+  // Docker is that of one place, which its link says.
+  const docker = (...paths: string[]) => keys.push(...paths.map((p) => atPlace(placeOf(item.link ?? ""), `/v1/docker/${p}`)))
   switch (item.kind) {
     case "sso-login":
       keys.push("/v1/aws", "/v1/forwards")
@@ -239,10 +244,13 @@ export function activityInvalidations(item: Pick<ActivityItem, "kind">): KeyMatc
       keys.push("/v1/setup-runs", "/v1/hosts")
       break
     case "docker-run":
-      keys.push("/v1/docker/containers")
+      docker("containers")
+      break
+    case "docker-compose":
+      docker("compose", "containers")
       break
     case "docker-cleanup":
-      keys.push("/v1/docker/cleanup", "/v1/docker/containers")
+      docker("cleanup", "containers")
       break
     case "sync-restore":
     case "sync-verify":

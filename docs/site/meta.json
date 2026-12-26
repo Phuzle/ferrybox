@@ -12,6 +12,7 @@
     "sync",
     "aws",
     "docker-dashboard",
+    "docker-compose",
     "docker-alerts",
     "docker-rules",
     "docker-cleanup",

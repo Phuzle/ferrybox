@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -55,6 +56,9 @@ type ConfirmPlace struct {
 	Confirm string    `json:"confirm"`
 	Expires time.Time `json:"expires"`
 	Place   Place     `json:"place"`
+	// Projects were started from here with a compose file, which goes. They
+	// stay on the server, and are then like any that was made there.
+	Projects []string `json:"projects"`
 }
 
 func noPlace(at string) *ctlError {
@@ -330,6 +334,13 @@ func (p *Places) try(ctx context.Context, host string) (*placeSet, string, error
 	return &placeSet{server: sv, hangUp: hangUp, hungUp: hungUp}, look.socket, nil
 }
 
+// composeProjects are the projects whose compose files ferrybox has for a
+// server, also when it could not be started.
+func (p *Places) composeProjects(at string) []string {
+	x := Compose{Control: &Control{ws: p.host.Workspace()}, ID: composeID(at)}
+	return x.projects()
+}
+
 // Remove forgets a server and its history here. Nothing changes there. ask is
 // for the dashboard, which confirms with a token.
 func (p *Places) Remove(ctx context.Context, at string, ask bool, token, by string) (*ConfirmPlace, error) {
@@ -352,11 +363,15 @@ func (p *Places) Remove(ctx context.Context, at string, ask bool, token, by stri
 			return nil, err
 		}
 		if !ok {
-			out := &ConfirmPlace{Code: "confirm_needed", Place: Place{At: at, Name: at, Kind: KindServer}}
+			out := &ConfirmPlace{Code: "confirm_needed", Place: Place{At: at, Name: at, Kind: KindServer}, Projects: p.composeProjects(at)}
 			if s != nil {
 				out.Place = s.place()
 			}
-			out.Error = fmt.Sprintf("ferrybox forgets %s, with its charts, alerts and rules here. Nothing changes on %s. Send the request again with ?confirm=<token>.", at, at)
+			files := ""
+			if len(out.Projects) > 0 {
+				files = " The compose files of " + strings.Join(out.Projects, ", ") + " go too, and ferrybox cannot change these projects after that."
+			}
+			out.Error = fmt.Sprintf("ferrybox forgets %s, with its charts, alerts and rules here. Nothing changes on %s.%s Send the request again with ?confirm=<token>.", at, at, files)
 			out.Confirm, out.Expires = p.tokens.Issue(p.now(), target)
 			return out, nil
 		}
@@ -395,6 +410,9 @@ func (p *Places) Remove(ctx context.Context, at string, ask bool, token, by stri
 	}
 	if err := p.dropFiles(at); err != nil {
 		p.log.Warn("docker: the history of a removed server is still there", "server", at, "err", err)
+	}
+	if err := os.RemoveAll(composeFolder(p.host.Workspace().Dir, composeID(at))); err != nil {
+		p.log.Warn("docker: the compose files of a removed server are still there", "server", at, "err", err)
 	}
 	p.log.Info("docker: a server was removed", "server", at)
 	if p.History != nil {

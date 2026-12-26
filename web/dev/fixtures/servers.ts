@@ -1,7 +1,7 @@
 // servers: Docker on this computer and on three servers. shop-staging works,
 // and has what a real one has: a compose project of 9 with a migration that
 // ran once, a container that is killed for memory, old images and unnamed
-// volumes. far-away lost its connection, and billing-old lets ferrybox no
+// volumes. Beside it is guestbook, which ferrybox started from a compose file. far-away lost its connection, and billing-old lets ferrybox no
 // longer use Docker (what each does is in dev/docker-servers.ts).
 //
 // A host's name says what comes of adding it: no-ssh, needs-password,

@@ -148,6 +148,24 @@ func dockerServersAdd(args []string, stdout, stderr io.Writer) int {
 	return exitOK
 }
 
+// composeOfServer are the projects on a server that were started from here.
+func composeOfServer(host string) (string, error) {
+	on := dockerOn
+	dockerOn = host
+	defer func() { dockerOn = on }()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	var list docker.ComposeList
+	if err := dockerDo(ctx, http.MethodGet, composePath, nil, &list); err != nil {
+		return "", err
+	}
+	var names []string
+	for _, p := range list.Projects {
+		names = append(names, p.Name)
+	}
+	return strings.Join(names, ", "), nil
+}
+
 func dockerServersRemove(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("docker servers remove", stderr)
 	yes := fs.Bool("y", false, "do not ask")
@@ -159,6 +177,11 @@ func dockerServersRemove(args []string, stdout, stderr io.Writer) int {
 		if !stdinIsTTY() {
 			fmt.Fprintf(stderr, "%s: this cannot be undone, so it needs -y without a terminal\n", fs.Name())
 			return exitError
+		}
+		if files, err := composeOfServer(pos[0]); err != nil {
+			fmt.Fprintln(stderr, "The compose files of projects that were started there from here go too.")
+		} else if files != "" {
+			fmt.Fprintf(stderr, "The compose files of %s go too. These projects stay on the server, and ferrybox cannot change them after that.\n", files)
 		}
 		if !confirm(stderr, fmt.Sprintf("Forget %s, with its charts, alerts and rules here? Nothing changes on the server.", pos[0])) {
 			return exitError
