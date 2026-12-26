@@ -148,7 +148,11 @@ func (a *alert) connection(st Status) {
 	}
 	var seen []string
 	for _, c := range st.Evidence {
-		seen = append(seen, c.Name+": "+map[bool]string{true: "yes", false: "no"}[c.OK]+", "+HideText(c.Detail)+".")
+		said := HideText(c.Detail)
+		if word := map[bool]string{true: "yes", false: "no"}[c.OK]; !strings.HasPrefix(said, word) {
+			said = word + ", " + said
+		}
+		seen = append(seen, c.Name+": "+said+".")
 	}
 	if len(seen) > 0 {
 		a.fact("What was checked", strings.Join(seen, " "))

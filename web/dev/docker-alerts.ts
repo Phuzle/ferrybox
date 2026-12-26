@@ -120,7 +120,7 @@ function normal(now: number): AlertDetail[] {
       ],
       facts: [
         { label: "What broke", text: "Only the connection from this computer to Docker." },
-        { label: "What was checked", text: "Docker answers on this computer: no, the socket is there, and nobody answers: connection refused. The virtual machine runs: yes, its process runs, 1 day. Docker answers inside the virtual machine: yes, yes, asked over ssh." },
+        { label: "What was checked", text: "Docker answers on this computer: no, the socket is there, and nobody answers: connection refused. The virtual machine runs: yes, its process runs, 1 day. Docker answers inside the virtual machine: yes, asked over ssh." },
         { label: "What kept running", text: "All 12 containers that run now. They never stopped." },
         { label: "Gap in the history", text: "Nothing was measured in these 6 minutes, so charts show a hole there." },
       ],
@@ -193,7 +193,7 @@ function broken(status: DockerStatus): AlertDetail {
     facts: [
       { label: "What broke", text: fault ? "Docker itself. To connect again will not help." : "Only the connection from this computer to Docker." },
       { label: "What still runs", text: fault ? "Nobody can tell until Docker answers." : "All containers. Programs on this computer can't reach them for now." },
-      { label: "What was checked", text: status.evidence.map((e) => `${e.name}: ${e.ok ? "yes" : "no"}, ${e.detail}.`).join(" ") },
+      { label: "What was checked", text: status.evidence.map((e) => `${e.name}: ${e.detail.startsWith(e.ok ? "yes" : "no") ? "" : e.ok ? "yes, " : "no, "}${e.detail}.`).join(" ") },
     ],
     fix: fault ? null : { do: "repair" },
     todo: fault

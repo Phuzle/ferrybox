@@ -121,11 +121,15 @@ function TellingForm({ saved, onDone }: { saved: AlertSettings; onDone: () => vo
         </div>
         {d.quiet.on && (
           <>
-            <div className="flex flex-wrap items-center gap-2">
-              From
-              <Input type="time" required aria-label="Quiet from" className="w-30" value={d.quiet.from} aria-invalid={same} onChange={(e) => quiet({ from: e.target.value })} />
-              to
-              <Input type="time" required aria-label="Quiet until" className="w-30" value={d.quiet.to} aria-invalid={same} onChange={(e) => quiet({ to: e.target.value })} />
+            <div className="grid grid-cols-2 gap-3 sm:max-w-72">
+              {(["from", "to"] as const).map((end) => (
+                <div key={end} className="flex min-w-0 flex-col gap-1.5">
+                  <Label htmlFor={`${id}${end}`} className="font-normal">
+                    {end === "from" ? "From" : "To"}
+                  </Label>
+                  <Input id={`${id}${end}`} type="time" required className="dark:scheme-dark" value={d.quiet[end]} aria-invalid={same} onChange={(e) => quiet({ [end]: e.target.value })} />
+                </div>
+              ))}
             </div>
             {same && (
               <p role="alert" className="text-bad-text">

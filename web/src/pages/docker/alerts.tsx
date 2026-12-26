@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { clock } from "@/lib/chart"
 import { live } from "@/lib/docker"
-import { alertPath, lasted, quietText, snoozeText, stateOf, type AlertList, type DockerAlert } from "@/lib/docker-alerts"
+import { alertPath, lasted, quietText, snoozeText, stateOf, wakeWord, type AlertList, type DockerAlert } from "@/lib/docker-alerts"
 import { sentence, timeAgo } from "@/lib/format"
 import { Link, rowLink } from "@/lib/router"
 import { useDocker, type Docker } from "@/lib/use-docker"
@@ -111,8 +111,8 @@ function Lists({ v, act, list, all, onAll }: { v: Docker; act: ContainerActions;
                     <span className="block text-xs text-muted-foreground">{snoozeText(a, now)}</span>
                   </TableCell>
                   <TableCell className="w-0">
-                    <Button variant="outline" size="sm" aria-label={`End the snooze: ${a.title}`} onClick={() => wake(a)}>
-                      End the snooze
+                    <Button variant="outline" size="sm" aria-label={`${wakeWord(a)}: ${a.title}`} onClick={() => wake(a)}>
+                      {wakeWord(a)}
                     </Button>
                   </TableCell>
                 </TableRow>

@@ -83,7 +83,12 @@ function Room({ m, at }: { m: Machine; at?: string }) {
   )
 }
 
+// How many show at first, the worst of them.
+const fewLooks = 6
+
 function Looks({ looks }: { looks: Look[] }) {
+  const [all, setAll] = React.useState(false)
+  const shown = all || looks.length <= fewLooks + 2 ? looks : looks.slice(0, fewLooks)
   return (
     <Section
       title="Needs a look"
@@ -95,7 +100,7 @@ function Looks({ looks }: { looks: Look[] }) {
       }
     >
       <ul className="flex flex-col border-t">
-        {looks.map((l) => (
+        {shown.map((l) => (
           <li key={l.id} className="border-b">
             <Link href={l.href} className="group flex min-h-12 items-center gap-4 py-2 outline-none focus-visible:ring-2 focus-visible:ring-ring">
               <span className="min-w-0 flex-1">
@@ -109,6 +114,11 @@ function Looks({ looks }: { looks: Look[] }) {
           </li>
         ))}
       </ul>
+      {looks.length > shown.length && (
+        <Button variant="ghost" className="self-start text-muted-foreground" onClick={() => setAll(true)}>
+          Show {looks.length - shown.length} more
+        </Button>
+      )}
     </Section>
   )
 }

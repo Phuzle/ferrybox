@@ -12,7 +12,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { ApiError } from "@/lib/api"
 import { clock } from "@/lib/chart"
 import { size } from "@/lib/docker"
-import { alertsPath, chartOf, growthText, possiblyText, snoozeText, stateOf, whenText, type AlertChart, type AlertDetail, type AlertStep, type AlertTodo } from "@/lib/docker-alerts"
+import { alertsPath, chartOf, growthText, possiblyText, snoozeText, stateOf, wakeWord, whenText, type AlertChart, type AlertDetail, type AlertStep, type AlertTodo } from "@/lib/docker-alerts"
 import { containerPath } from "@/lib/docker-api"
 import { sentence } from "@/lib/format"
 import { Link } from "@/lib/router"
@@ -51,6 +51,8 @@ export function DockerAlertPage({ id }: { id: string }) {
   }
   const s = stateOf(a)
   const snoozed = snoozeText(a, now)
+  // The line at the top of the page says it while Docker does not answer.
+  const said = a.kind === "connection" && !a.ended ? "" : a.waiting ? "It is about a container, so it is paused until Docker answers again." : a.body
   return (
     <DockerPage
       v={v}
@@ -61,7 +63,7 @@ export function DockerAlertPage({ id }: { id: string }) {
           badges={<State tone={s.tone}>{s.word}</State>}
           summary={
             <>
-              {whenText(a, now)}. {a.waiting ? "It is about a container, so it is paused until Docker answers again." : a.body}
+              {whenText(a, now)}. {said}
               {snoozed && ` ${a.snoozed?.until ? `Snoozed ${snoozed.toLowerCase()}` : snoozed}.`}
             </>
           }
@@ -69,7 +71,7 @@ export function DockerAlertPage({ id }: { id: string }) {
             <>
               {a.snoozed ? (
                 <Button variant="outline" onClick={() => wake(a)}>
-                  {a.snoozed.always ? "Tell again" : "End the snooze"}
+                  {wakeWord(a)}
                 </Button>
               ) : (
                 <SnoozeMenu a={a} />
@@ -105,7 +107,7 @@ function Story({ v, act, a, now }: { v: Docker; act: ContainerActions; a: AlertD
       {a.output && (
         <Section title={a.output.title} plain>
           <pre tabIndex={0} aria-label={a.output.title} className="max-h-96 min-w-0 overflow-auto rounded-md bg-muted p-3 font-mono text-xs leading-relaxed outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            {a.output.text.split("\n").map(visibleText).join("\n")}
+            {a.output.text}
           </pre>
         </Section>
       )}

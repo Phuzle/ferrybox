@@ -114,6 +114,8 @@ export function snoozeText(a: DockerAlert, now = Date.now()): string {
   return a.snoozed?.until ? `Until ${clock(Date.parse(a.snoozed.until), now)}` : ""
 }
 
+export const wakeWord = (a: DockerAlert) => (a.snoozed?.always ? "Tell again" : "End the snooze")
+
 // quietText is the quiet hours in one line, when there are some.
 export const quietText = (s: AlertSettings | undefined) => (s?.quiet.on ? `Quiet from ${s.quiet.from} to ${s.quiet.to}${s.quiet.urgent ? ", except for urgent ones" : ""}.` : undefined)
 
