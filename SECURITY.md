@@ -13,7 +13,7 @@ report within a few days, keep you updated, and credit you in the advisory unles
 
 ## Supported versions
 
-Until v1.0, fixes go to the `main` branch and the latest release only (v0.3.0 at the time of writing).
+Until v1.0, fixes go to the `main` branch and the latest release only (v0.4.0 at the time of writing).
 
 ## What ferrybox protects
 
@@ -39,7 +39,7 @@ Until v1.0, fixes go to the `main` branch and the latest release only (v0.3.0 at
 - **Dashboard changes** that reach your machine are limited: it won't create `-R` forwards or forwards that listen on
   a public address (use the CLI), and routes that delete things need a one-use confirmation bound to their target. A new
   backup filled in there does nothing until you approve it in the terminal, which shows what it would read.
-- **A server's setup** ([how it works](docs/site/ssh/server-setup.md)) runs as root there, so starting one from the dashboard needs the plan's
+- **A server's setup** ([how it works](https://docs.phuzle.com/ferrybox/ssh/server-setup)) runs as root there, so starting one from the dashboard needs the plan's
   one-use confirmation and the dashboard password again, with sign-in's limit on wrong tries.
 - **A terminal in the dashboard** is a shell on your server, so being signed in is not enough. It asks for the dashboard
   password again, for that one page (a copied cookie does not open it), and locks 15 minutes after the last key (and after 8 hours in any case): then

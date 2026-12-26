@@ -19,10 +19,10 @@
 ---
 
 > [!IMPORTANT]
-> **ferrybox is at v0.3.** It covers Keys, Hosts, Tunnels, AWS (SSO sign-in, databases, EKS clusters and kubectl,
-> AWS keys in the Keychain), an Activity view, self-upgrade, the dashboard and notifications, and Sync from the CLI.
-> The next release adds Sync to the dashboard; server setup and the menu bar app come later. Every change is
-> security-reviewed before it lands. Expect breaking changes until v1.0. See [Status](#status) for what works today.
+> **ferrybox is at v0.4.** It covers Keys, Hosts, server setup, terminals, Tunnels, Docker, AWS (SSO sign-in, databases,
+> EKS clusters and kubectl, AWS keys in the Keychain), Sync in the dashboard and the CLI, a timeline, self-upgrade and
+> notifications. The menu bar app comes later. Every change is security-reviewed before it lands. Expect breaking
+> changes until v1.0. See [Status](#status) for what works today.
 
 ## Why
 
@@ -88,7 +88,7 @@ soon, a menu bar app. Nothing it writes locks you in: plain `ssh <host>` keeps w
 - Every blob is checked on arrival; every snapshot comes with a **signed receipt**
 - Retention, a weekly scrub, and `ferrybox restore` to a folder or a tar stream
 - SQLite, Postgres, MySQL/MariaDB, MongoDB and Redis presets, in the client your app runs and in the backups
-  ferrybox fetches over ssh, with nothing installed on the server ([docs](docs/site/sync/databases.md))
+  ferrybox fetches over ssh, with nothing installed on the server ([docs](https://docs.phuzle.com/ferrybox/sync/databases))
 - Schedules, with an alert when a backup fails or is late
 - Describe a new backup in the dashboard, then `ferrybox approve` it in the terminal
 - **Test restores**: restore to a private folder, check the files, open the SQLite databases (dumps are not loaded)
@@ -105,6 +105,8 @@ soon, a menu bar app. Nothing it writes locks you in: plain `ssh <host>` keeps w
 - Runs as a background service (launchd or systemd), and **upgrades itself** after `brew upgrade`
 - A **Docker** section (`ferrybox docker`): if Docker answers, what each container uses and used, logs, limits, start, stop
   and run; and a repair of a broken connection to Colima that restarts no container
+- Docker **alerts** (`ferrybox docker alerts`), **rules** that stop, start and repair (`docker rules`, off until you turn them
+  on), and a **cleanup** that lists what nothing uses before it frees anything (`docker cleanup`)
 - A **timeline** (`ferrybox timeline`) of what ended in the last 90 days: backups, restores, tunnels, hosts down and up, sign-ins, keys and changes
 - The last 30 days of each host and tunnel, and how fast your backups grow
 - An **Activity** view (and `ferrybox activity`) of sign-ins, tunnels, login checks and upgrades, with cancel, stop and retry
@@ -193,9 +195,6 @@ binary, then run `ferrybox setup` to restart the service on it.
 
 ### Container image
 
-> [!NOTE]
-> The image comes with the next release (v0.4.0).
-
 `ghcr.io/phuzle/ferrybox` (amd64 and arm64) runs `ferrybox serve` on a Linux server that receives or pulls backups. On a
 Mac, use Homebrew: a container has no Keychain.
 
@@ -263,13 +262,13 @@ ferrybox password                  # set the dashboard password, then open http:
 # Keys
 ferrybox keys new deploy           # a new Ed25519 key, kept in the Keychain
 ferrybox keys install deploy prod  # add it to prod's authorized_keys
-ferrybox keys rotate deploy        # replace it on every server that uses it (previews, asks): docs/site/keys/rotation.md
+ferrybox keys rotate deploy        # replace it on every server that uses it (previews, asks): docs.phuzle.com/ferrybox/keys/rotation
 eval "$(ferrybox agent)"           # point this shell at the ferrybox agent
 
 # Hosts
 ferrybox hosts link                # add the one Include line to ~/.ssh/config (asks first, keeps a backup)
 ferrybox hosts add vps -hostname 203.0.113.10 -user deploy -key deploy   # then plain `ssh vps` works
-ferrybox setup-server -dry-run vps # a new server: user, firewall, safer SSH, addons (shows the plan): docs/site/ssh/server-setup.md
+ferrybox setup-server -dry-run vps # a new server: user, firewall, safer SSH, addons (shows the plan): docs.phuzle.com/ferrybox/ssh/server-setup
 ferrybox hosts ls                  # every host, with its health
 ferrybox ssh prod                  # or plain: ssh prod
 ferrybox forwards add prod -L 5432:localhost:5432   # runs in the background from now on
@@ -291,6 +290,7 @@ ferrybox forwards add -kube <context> -n <ns> svc/web 8080:80   # a supervised k
 
 ferrybox docker containers         # what runs, and what it uses; also logs, start, stop, limits, run
 ferrybox docker diagnose           # why Docker does not answer; `ferrybox docker repair` mends the connection to Colima
+ferrybox docker alerts             # what needs you in Docker; also `docker rules` and `docker cleanup`
 ferrybox timeline                  # what happened: backups, tunnels, hosts, sign-ins, keys; `-problems`, `-kind host`
 ferrybox activity                  # what runs in the background; `activity cancel|stop|retry|dismiss <id>`
 ferrybox upgrade --check           # is there a newer release?
@@ -340,30 +340,29 @@ flowchart LR
 
 ## Status
 
-This is `main`. Key rotation, Sync and file drops in the dashboard, backups over SSH, test restores, the timeline and
-`https://ferrybox.localhost` are newer than v0.3.0 and come with the next release.
+What v0.4.0 has. `main` may be ahead of it: see the [releases](https://github.com/Phuzle/ferrybox/releases).
 
 | Area | Today | Next |
 | --- | --- | --- |
 | Keys | Generate, import, hide, Keychain store, agent, install and uninstall, rotation; Keys screen and a page per key | Secure Enclave and Touch ID (menu bar app) |
-| Hosts | `~/.ssh/config` read and watched; add, edit and remove ferrybox's hosts behind one `Include` line; Hosts screen and a page per host, with its history and file drops. In the CLI: groups, health, quick connect, prompts, `known_hosts`, drop | Server setup |
+| Hosts | `~/.ssh/config` read and watched; add, edit and remove ferrybox's hosts behind one `Include` line; Hosts screen and a page per host, with its history and file drops. In the CLI: groups, health, quick connect, prompts, `known_hosts`, drop. Server setup for a new Ubuntu or Debian server; terminals on this computer or in the dashboard | Dokploy and Coolify addons |
 | Tunnels | One Tunnels page for ssh forwards (`-L`, `-R`, `-D`), SSM tunnels to AWS databases and kubectl port-forwards: on/off, history, live log. The dashboard creates `-L` and `-D` forwards bound to loopback; `-R` and public listeners are CLI only | |
 | AWS | SSO sessions (sign-in, delete with undo), accounts and roles to profiles, whoami, expiry alerts, default profile; RDS list, SSM tunnels, IAM tokens, a Connect section; EKS clusters, kubeconfig contexts and kubectl port-forwards; plaintext keys into the Keychain; History with revert; Sessions, Databases and Clusters screens | |
-| Docker | Colima and any other local Docker: health, usage with a year of history, containers (start, stop, restart, remove, limits, logs, run), and a repair of Colima's connection | Alerts and rules, clean-up, Colima's settings |
+| Docker | Colima and any other local Docker: health, usage with a year of history, containers (start, stop, restart, remove, limits, logs, run), a repair of Colima's connection, alerts, rules and cleanup | Restarting the virtual machine, Colima's settings |
 | Activity and upgrades | Background jobs with cancel, stop and retry; `brew upgrade` is enough: ferrybox restarts itself on the new version; Upgrade available in the header | |
 | Notifications | In the dashboard and as system alerts, set per event in Settings | Menu bar app |
 | Sync | Store, push API, signed receipts, retention, scrub, restore, TypeScript client, pull over SSH on demand and on schedules, alerts for failed and late backups, test restores; Sync screens. The dashboard only fills in a new backup: `ferrybox approve` sets it up | |
-| Dashboard | Sign-in, Home, Timeline, Keys, Hosts, Tunnels, Sync (Apps, Connections, Runs, Snapshots, Tasks, Integrity, Test restores, Storage), Docker (Overview, Containers, Colima), AWS (SSO, Sessions, Databases, Clusters, History), Activity, Settings (General, Notifications, Updates), About; `https://ferrybox.localhost` through alm proxy | HTTPS without alm |
-| Releases | v0.3.0: Homebrew tap, macOS and Linux binaries (signed ad hoc), shell completions | Container image (next release), Developer ID signing and notarization |
+| Dashboard | Sign-in, Home, Timeline, Keys, Hosts, Tunnels, Sync (Apps, Connections, Runs, Snapshots, Tasks, Integrity, Test restores, Storage), Docker (Overview, Containers, Alerts, Rules, Cleanup, Colima), AWS (SSO, Sessions, Databases, Clusters, History), Activity, Settings, a terminal, guides, keyboard shortcuts; `https://ferrybox.localhost` through alm proxy | HTTPS without alm |
+| Releases | v0.4.0: Homebrew tap, macOS and Linux binaries (signed ad hoc), shell completions, npm client, container image | Developer ID signing and notarization |
 
 ## Documentation
 
-- [**The guides**](docs/site/index.md): what each part of ferrybox is for and how to use it, in plain words. Good places to start:
-  [Quick start](docs/site/quick-start.md), [what the words of Sync mean](docs/site/sync/overview.md#words) and
-  [how to take each change back](docs/site/undo.md). The dashboard shows the same pages under **Guide**
-- [Backing up databases](docs/site/sync/databases.md): Postgres, MySQL, MariaDB, MongoDB and Redis, and loading the dumps back
-- [Server setup](docs/site/ssh/server-setup.md): turning a new server into a ready one, and why it cannot lock you out
-- [Rotating a key](docs/site/keys/rotation.md): what `keys rotate` does on a server, and what it leaves to you
+- [**The guides**](https://docs.phuzle.com/ferrybox): what each part of ferrybox is for and how to use it, in plain words. Good places to start:
+  [Quick start](https://docs.phuzle.com/ferrybox/quick-start), [what the words of Sync mean](https://docs.phuzle.com/ferrybox/sync/overview#words) and
+  [how to take each change back](https://docs.phuzle.com/ferrybox/undo). The dashboard shows the same pages under **Guide**
+- [Backing up databases](https://docs.phuzle.com/ferrybox/sync/databases): Postgres, MySQL, MariaDB, MongoDB and Redis, and loading the dumps back
+- [Server setup](https://docs.phuzle.com/ferrybox/ssh/server-setup): turning a new server into a ready one, and why it cannot lock you out
+- [Rotating a key](https://docs.phuzle.com/ferrybox/keys/rotation): what `keys rotate` does on a server, and what it leaves to you
 - [`docs/protocol.md`](docs/protocol.md): the Sync wire format, manifests, receipts and the client outbox
 - [`clients/js`](clients/js): the TypeScript client and its `ferrybox-client` CLI
 - `ferrybox <command> -h`: every command and flag

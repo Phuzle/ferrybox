@@ -9,6 +9,7 @@ import { Details, Facts, Field, Reading, Section } from "@/components/page"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import type { Status } from "@/lib/api"
 import { formatUptime, versionLabel } from "@/lib/format"
+import { docsURL } from "@/lib/guides"
 import { releaseNamespace } from "@/lib/namespace"
 import { programLine } from "@/lib/program"
 import { Link } from "@/lib/router"
@@ -34,7 +35,7 @@ const commands: { command: string; does: string }[] = [
 
 const links: { label: string; href: string; note: string }[] = [
   { label: "README", href: `${repoURL}#readme`, note: "Install, quick start and what works today" },
-  { label: "Guides", href: `${repoURL}/tree/main/docs/site`, note: "Every part explained. The same as the Guide panel, to read in the browser" },
+  { label: "Guides", href: docsURL, note: "Every part explained. The same as the Guide panel, to read in the browser" },
   { label: "Releases", href: `${repoURL}/releases`, note: "What changed in each version" },
   { label: "Report a problem", href: `${repoURL}/issues/new`, note: "Open an issue on GitHub" },
   {

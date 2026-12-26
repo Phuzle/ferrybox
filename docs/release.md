@@ -1,7 +1,7 @@
 # Release notes for M7
 
 Notes for packaging ferrybox. The pipeline (T-53) published v0.1.0, tagged on f241533, with its formula in
-`Phuzle/homebrew-tap`; v0.2.0 (2026-12-20) and v0.3.0 (2026-12-21) followed the same way. No more tags or releases
+`Phuzle/homebrew-tap`; v0.2.0 (2026-12-20), v0.3.0 (2026-12-21) and v0.4.0 (2026-12-26) followed the same way. No more tags or releases
 until @shivam says so.
 
 ## The pipeline

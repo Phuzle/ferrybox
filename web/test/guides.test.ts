@@ -5,7 +5,7 @@ import { describe, expect, test } from "bun:test"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { guideFor, pageGuides } from "@/lib/guides"
+import { guideFor, guideURL, pageGuides } from "@/lib/guides"
 import { linkTarget, parseGuide, type Block, type Inline } from "@/lib/markdown"
 import { allPages, detailRoutes } from "@/lib/nav"
 import { learnPages, tipsFor, type Know } from "@/lib/tips"
@@ -39,7 +39,21 @@ describe("the table", () => {
   })
 })
 
+test("a guide's public page", () => {
+  expect(guideURL({ slug: "index" })).toBe("https://docs.phuzle.com/ferrybox")
+  expect(guideURL({ slug: "sync/overview", anchor: "words" })).toBe("https://docs.phuzle.com/ferrybox/sync/overview#words")
+})
+
 describe("docs/site has", () => {
+  test("the public pages that the READMEs link to", () => {
+    const links = ["README.md", "SECURITY.md", "clients/js/README.md"].flatMap((f) => {
+      const text = readFileSync(join(web, "..", f), "utf8")
+      return [...text.matchAll(/docs\.phuzle\.com\/ferrybox(?:\/([\w/-]+))?(?:#([\w-]+))?/g)].map((m) => ({ slug: m[1] ?? "index", anchor: m[2] }))
+    })
+    expect(links.length).toBeGreaterThan(8)
+    expect(missing(links)).toEqual([])
+  })
+
   test("the guides of the table", () => {
     expect(missing(pageGuides.map(([, slug, anchor]) => ({ slug, anchor })))).toEqual([])
   })
