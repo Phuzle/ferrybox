@@ -30,6 +30,9 @@ type Rules struct {
 	Control *Control
 	// Notify tells the user. nil: nobody is told.
 	Notify notify.Poster
+	// Alerted says whether an alert told the user that Docker cannot be
+	// reached. nil: there are no alerts.
+	Alerted func() bool
 	// Now is the clock and Zone the time zone; nil is this computer's.
 	Now  func() time.Time
 	Zone func() *time.Location
@@ -197,6 +200,21 @@ func (x *Rules) Busy() []string {
 		}
 	}
 	return out
+}
+
+// StartsAgain says whether a rule stopped the container with this ID and will
+// start it again.
+func (x *Rules) StartsAgain(id string) bool {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	for _, r := range x.rules {
+		for _, b := range r.stopped {
+			if r.on && b.id == id {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // sorted are the rules as they are shown: the user's own with the newest

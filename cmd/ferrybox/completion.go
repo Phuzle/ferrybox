@@ -120,6 +120,7 @@ var compSubs = map[string][]command{
 	"sync schedule":    syncScheduleCommands,
 	"sync tests":       syncTestsCommands,
 	"docker alerts":    dockerAlertCommands,
+	"docker cleanup":   dockerCleanupCommands,
 	"aws db": {
 		{"ls", "list a profile's RDS and Aurora databases", nil},
 		{"tunnels", "list a database's tunnels", nil},

@@ -382,6 +382,15 @@ func (x *Alerts) work(ctx context.Context) {
 	}
 }
 
+// ToldAway says whether the user was told that Docker cannot be reached, and
+// so will be told when it can.
+func (x *Alerts) ToldAway() bool {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	a := x.open[alertKey{AlertConnection, ""}]
+	return a != nil && a.told
+}
+
 // Routes implements daemon.Router.
 func (x *Alerts) Routes() []api.Route { return x.alertRoutes() }
 

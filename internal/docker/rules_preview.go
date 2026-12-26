@@ -366,14 +366,14 @@ func (t *tryout) repair(list []outage) {
 		}
 		text := "Repair the connection"
 		if !o.ended.IsZero() {
-			text += ". It was gone for " + longText(o.ended.Sub(o.began))
+			text += ". It was gone for " + goneText(o.ended.Sub(o.began))
 		}
 		t.add(at, "%s", text)
 	}
 }
 
-// longText is "18 min" or "2 h 5 min".
-func longText(d time.Duration) string {
+// goneText is "18 min" or "2 h 5 min".
+func goneText(d time.Duration) string {
 	m := int(d.Round(time.Minute) / time.Minute)
 	switch {
 	case m < 1:

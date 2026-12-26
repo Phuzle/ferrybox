@@ -81,6 +81,13 @@ func (s *Service) protected(name string) bool {
 	return err == nil && d.Protected
 }
 
+// keeps is protects for a container that the engine may not have seen yet.
+func (s *Service) keeps(name, image string, labels map[string]string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.protects(&Container{Name: name, Image: image, Temporary: isTemporary(labels)})
+}
+
 // listed says whether the containers were read at least once.
 func (s *Service) listed() bool {
 	s.mu.Lock()

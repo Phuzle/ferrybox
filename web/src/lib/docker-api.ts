@@ -194,6 +194,7 @@ export const dockerApi = {
 
 export const containersPath = "/docker/containers"
 export const colimaPath = "/docker/colima"
+export const cleanupPath = "/docker/cleanup"
 export const containerPath = (name: string) => buildPath("/docker/containers/:name", { name })
 export const runPath = `${containersPath}?new=run`
 export const likePath = (name: string) => `${runPath}&like=${encodeURIComponent(name)}`

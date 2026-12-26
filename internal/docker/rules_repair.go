@@ -126,7 +126,9 @@ func (j job) repair() {
 		if len(did.Lost) > 0 {
 			sev = notify.Warning
 		}
-		j.tell(j.r, sev, "Docker works again", text, "", false)
+		// Who was alerted hears from the alert that it is over.
+		quiet := len(did.Lost) == 0 && j.Alerted != nil && j.Alerted()
+		j.tell(j.r, sev, "Docker works again", text, "", quiet)
 		return
 	}
 	j.note(j.r, ruleFailed, "Try %d of %d did not help: %s", n, len(repairWaits), j.Control.explain(err).Refusal.Error)

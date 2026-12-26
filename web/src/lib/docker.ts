@@ -6,7 +6,7 @@ import { ContainerIcon } from "lucide-react"
 
 import type { Values } from "@/lib/chart"
 import { registerCommandProvider } from "@/lib/commands"
-import { colimaPath, containerPath, dockerKeys, type Acted, type Container, type ContainerList, type ContainerState, type DockerHealth, type DockerStatus, type Machine, type Series } from "@/lib/docker-api"
+import { cleanupPath, containerPath, dockerKeys, type Acted, type Container, type ContainerList, type ContainerState, type DockerHealth, type DockerStatus, type Machine, type Series } from "@/lib/docker-api"
 import { clockText, dateTime, sentence, timeAgo } from "@/lib/format"
 import { thisComputer } from "@/lib/platform"
 import { byTone, type Tone } from "@/lib/tone"
@@ -170,7 +170,7 @@ export function looksOf(v: DockerView): Look[] {
   const out = v.containers.flatMap(containerLooks)
   const m = v.machine
   const full = m?.disk && m.disk_used !== undefined ? percent(m.disk_used, m.disk) : 0
-  if (full >= diskFull) out.push({ id: "disk", tone: fullTone(full), title: "Docker's disk is nearly full", body: `${size(m!.disk_used!)} of ${size(m!.disk!)} are used`, href: colimaPath })
+  if (full >= diskFull) out.push({ id: "disk", tone: fullTone(full), title: "Docker's disk is nearly full", body: `${size(m!.disk_used!)} of ${size(m!.disk!)} are used. See what can be freed`, href: cleanupPath })
   return out.sort((a, b) => byTone(a.tone, b.tone))
 }
 

@@ -110,6 +110,8 @@ See [Docker](docker.md).
 | `ferrybox docker limits NAME` | Changes how much memory and CPU one may use |
 | `ferrybox docker run IMAGE` | Makes and starts a new container |
 | `ferrybox docker repair` | Brings the connection to Docker back, without a restart |
+| `ferrybox docker cleanup` | Lists what Docker keeps and nothing uses |
+| `ferrybox docker cleanup free` | Removes what you name of it, after a question |
 
 ## ferrybox itself
 

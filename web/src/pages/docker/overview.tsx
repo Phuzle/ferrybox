@@ -10,7 +10,7 @@ import { State, Why } from "@/components/state"
 import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { asOf, countUp, cpuNow, cpuText, drawn, fullTone, GB, live, looksOf, memNow, percent, size, whyOf, type DockerView, type Look } from "@/lib/docker"
-import { containerPath, containersPath, dockerKeys, runPath, type HistoryRange, type Machine, type Series } from "@/lib/docker-api"
+import { cleanupPath, containerPath, containersPath, dockerKeys, runPath, type HistoryRange, type Machine, type Series } from "@/lib/docker-api"
 import { alertsPath, withAlerts } from "@/lib/docker-alerts"
 import { Link, rowLink } from "@/lib/router"
 import { useDocker } from "@/lib/use-docker"
@@ -77,6 +77,13 @@ function Room({ m, at }: { m: Machine; at?: string }) {
           <dd>
             <Meter value={p} label={label} tone={at ? "idle" : fullTone(p)} />
           </dd>
+          {label === "Disk" && !at && fullTone(p) !== "ok" && (
+            <dd className="mt-2">
+              <Link href={cleanupPath} className={quietLink}>
+                See what can be freed
+              </Link>
+            </dd>
+          )}
         </div>
       ))}
     </dl>

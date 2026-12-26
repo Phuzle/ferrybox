@@ -22,7 +22,7 @@ A container needs a look when it
 - uses 90% or more of its memory limit,
 - has a log of 500 MB or more.
 
-Docker's disk needs one when it is 85% full.
+Docker's disk needs one when it is 85% full. [Docker cleanup](docker-cleanup.md) shows what can be freed.
 
 ## Containers
 
