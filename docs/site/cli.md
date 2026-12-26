@@ -91,6 +91,28 @@ See [AWS sign-in](aws/sign-in.md), [Databases](aws/databases.md) and [Clusters](
 | `ferrybox aws history` | Lists changes to your AWS files |
 | `ferrybox aws revert ID` | Takes one back |
 
+## Docker
+
+See [Docker](docker.md).
+
+| Command | What it does |
+| --- | --- |
+| `ferrybox docker status` | Says if Docker answers |
+| `ferrybox docker diagnose` | Says what is wrong with it, and what to do |
+| `ferrybox docker containers` | Lists containers, with what they use |
+| `ferrybox docker history NAME` | Shows what a container used |
+| `ferrybox docker usage` | Shows what ferrybox itself uses |
+| `ferrybox docker logs NAME` | Prints a container's log. `-f` goes on |
+| `ferrybox docker start NAME` | Starts containers |
+| `ferrybox docker stop NAME` | Stops them |
+| `ferrybox docker restart NAME` | Restarts them |
+| `ferrybox docker rm NAME` | Removes stopped ones. Volumes stay |
+| `ferrybox docker limits NAME` | Changes how much memory and CPU one may use |
+| `ferrybox docker run IMAGE` | Makes and starts a new container |
+| `ferrybox docker repair` | Brings the connection to Docker back, without a restart |
+| `ferrybox docker cleanup` | Lists what Docker keeps and nothing uses |
+| `ferrybox docker cleanup free` | Removes what you name of it, after a question |
+
 ## ferrybox itself
 
 | Command | What it does |

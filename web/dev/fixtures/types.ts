@@ -120,6 +120,9 @@ export type Fixture = {
   sync?: MockSync
   // config.json does not load as it is now (GET /v1/settings problem).
   configProblem?: string
+  // Why no terminal opens in this dashboard (GET /v1/terminals reason).
+  // Absent: they do.
+  terminalsNotHere?: string
   // Confirm tokens are refused once ("unknown, used or expired: ask
   // again"), as when the target changed after the dialog opened.
   staleConfirm?: boolean
@@ -160,6 +163,9 @@ const kinds: NotificationKind[] = [
   "sync.test.failed",
   "setup.failed",
   "setup.done",
+  "docker.alert",
+  "docker.recovered",
+  "docker.rule",
   "ferrybox.update",
 ]
 
@@ -179,6 +185,9 @@ const defaultMode: Record<NotificationKind, NotifyMode> = {
   "sync.test.failed": "alert",
   "setup.failed": "alert",
   "setup.done": "in-app",
+  "docker.alert": "alert",
+  "docker.recovered": "in-app",
+  "docker.rule": "alert",
   "ferrybox.update": "alert",
 }
 

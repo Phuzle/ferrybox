@@ -1,0 +1,51 @@
+name: Docs
+
+# Publishes docs/site to the public docs, docs.phuzle.com/ferrybox: one commit
+# to content/docs/ferrybox in Phuzle/docs. That repository's workflow does the
+# work; it is pinned to a commit, because its last job holds our deploy key.
+#
+# release.yml calls this for each release. By hand it publishes to the live
+# site too, unless docs-branch names another branch of Phuzle/docs:
+#   gh workflow run docs.yml --ref v0.4.0 -f version=0.4.0
+#
+# Secret:
+#   DOCS_DEPLOY_KEY     private half of a deploy key with write access to Phuzle/docs only
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version that the docs show, such as 0.4.0. Not older than the published one."
+        required: true
+        type: string
+      docs-branch:
+        description: "Branch of Phuzle/docs. main is the live site."
+        required: true
+        default: main
+        type: string
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+      docs-branch:
+        required: true
+        type: string
+    secrets:
+      # Not required: without it only this workflow fails, not the release.
+      DOCS_DEPLOY_KEY:
+        required: false
+
+permissions: {}
+
+jobs:
+  publish:
+    permissions:
+      contents: read
+    uses: Phuzle/docs/.github/workflows/publish.yml@678d7be0daa96c97776842eeed93a13899b681d3
+    with:
+      slug: ferrybox
+      path: docs/site
+      version: ${{ inputs.version }}
+      docs-branch: ${{ inputs.docs-branch }}
+    secrets:
+      deploy-key: ${{ secrets.DOCS_DEPLOY_KEY }}

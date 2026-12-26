@@ -25,7 +25,10 @@ You stay signed in for 7 days after your last visit, and 30 days at most.
 | SSH | [Hosts](dashboard:/ssh/hosts) |
 | Tunnels | [Tunnels](dashboard:/tunnels) |
 | Sync | [Apps](dashboard:/sync/apps), [Connections](dashboard:/sync/connections), [Runs](dashboard:/sync/runs), [Snapshots](dashboard:/sync/snapshots), [Tasks](dashboard:/sync/tasks), [Integrity](dashboard:/sync/integrity), [Test restores](dashboard:/sync/tests), [Storage](dashboard:/sync/storage) |
+| Docker | [Overview](dashboard:/docker/overview), [Containers](dashboard:/docker/containers), [Cleanup](dashboard:/docker/cleanup), [Colima](dashboard:/docker/colima) |
 | AWS | [SSO](dashboard:/aws/sso), [Sessions](dashboard:/aws/sessions), [Databases](dashboard:/aws/databases), [Clusters](dashboard:/aws/clusters) |
+
+Click a part's name to put its pages away, and again to bring them back. The page you are on stays in view, and this browser remembers which parts are closed.
 
 What the words of Sync mean is in [Sync](sync/overview.md#words).
 
@@ -33,13 +36,20 @@ What the words of Sync mean is in [Sync](sync/overview.md#words).
 
 **Guide** at the top opens the guide of the page you are on, beside it. Links to other guides stay in that panel. **Open in the browser** shows the public page, and Esc closes the panel.
 
-## Find things fast
+## Keyboard shortcuts
+
+Press `?` for all of them. The list is also in the menu at the bottom of the side panel, and in [Settings, Shortcuts](dashboard:/settings/shortcuts).
 
 | Keys | What they do |
 | --- | --- |
 | `⌘K` (`Ctrl K` on Linux) | Find a page, a host, a key or an app, or start an action |
+| `/` | Search the list on this page. A page without a search opens the same box as `⌘K` |
+| `G`, then a letter | Go to a page: `O` Home, `H` Hosts, `T` Tunnels, `K` Keys, `C` Containers, `B` Backups, `D` Databases, `A` Activity, `S` Settings |
+| `R` | Read this page again |
 | `⌘B` (`Ctrl B` on Linux) | Show or hide the side panel |
 | `D` | Change between light and dark |
+
+Shortcuts of one plain key do nothing while you type, in a terminal, or while a dialog or menu is open. If they get in your way, switch **Single-key shortcuts** off in Settings, Shortcuts.
 
 ## Timeline
 
@@ -76,6 +86,7 @@ Two kinds of questions are only answered in a terminal, with `ferrybox prompts`:
 - [General](dashboard:/settings/general): light or dark, if tips are shown, the terminal app that opens, keep-alive, how long a question from ssh waits, and your password. Here you can also sign out other browsers.
 - [Notifications](dashboard:/settings/notifications): see above.
 - [Updates](dashboard:/settings/updates): which version this is, and **Check now** for a newer one.
+- [Shortcuts](dashboard:/settings/shortcuts): see above.
 
 The version, the folders and the logs for a problem report are in [Settings, About](dashboard:/settings/about).
 

@@ -116,6 +116,9 @@ bun run --cwd web test
 bun run --cwd web build
 ```
 
+On a pull request CI tests Linux only: the macOS tests run after the merge, on `main`. So run `go test -race ./...` on
+a Mac before a merge, and say in the pull request that you did, or that you have none.
+
 Some tests need extra setup and are skipped by default:
 
 - `FERRYBOX_KEYCHAIN_TESTS=1` runs the macOS Keychain tests against your **real login Keychain** (they clean up

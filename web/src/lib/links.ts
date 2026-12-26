@@ -89,6 +89,9 @@ const kindPages: Record<string, string> = {
   "sync.test.failed": "/sync/apps",
   "setup.failed": "/ssh/hosts",
   "setup.done": "/ssh/hosts",
+  "docker.alert": "/docker/alerts",
+  "docker.recovered": "/docker/alerts",
+  "docker.rule": "/docker/rules",
   "ferrybox.update": "/settings/updates",
   // prompt.waiting: Home lists waiting prompts.
 }

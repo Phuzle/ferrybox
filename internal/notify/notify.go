@@ -36,12 +36,16 @@ const (
 
 	SetupFailed Kind = "setup.failed" // a server's setup failed, was interrupted, or ended in an unknown state
 	SetupDone   Kind = "setup.done"
+
+	DockerAlert     Kind = "docker.alert"     // something is wrong with Docker or a container
+	DockerRecovered Kind = "docker.recovered" // and it is over
+	DockerRule      Kind = "docker.rule"      // a rule did something, or tells what it was made to tell
 )
 
 // Kinds lists every kind, in the order settings show them.
 var Kinds = []Kind{PromptWaiting, HostDown, HostUp, ForwardDropped, ForwardBack, AWSSessionExpiring,
 	AWSSessionExpired, KeyInstalled, KeyInstallFailed, SyncBackupFailed, SyncBackupLate, SyncBackupRecovered, SyncTestFailed,
-	SetupFailed, SetupDone, Update}
+	SetupFailed, SetupDone, DockerAlert, DockerRecovered, DockerRule, Update}
 
 // Severity is how much an event matters.
 type Severity string
@@ -69,6 +73,7 @@ var DefaultModes = map[Kind]Mode{
 	AWSSessionExpiring: Alert, AWSSessionExpired: Alert, KeyInstalled: InApp, KeyInstallFailed: Alert,
 	Update: Alert, SyncBackupFailed: Alert, SyncBackupLate: Alert, SyncBackupRecovered: InApp,
 	SyncTestFailed: Alert, SetupFailed: Alert, SetupDone: InApp,
+	DockerAlert: Alert, DockerRecovered: InApp, DockerRule: Alert,
 }
 
 // Event is what a caller posts.

@@ -28,11 +28,13 @@ type Preparer interface {
 // pages are the dashboard's pages (web/src/lib/nav.ts).
 var pages = map[string]bool{
 	"/": true, "/keys": true, "/ssh/hosts": true, "/aws/sso": true, "/aws/sessions": true, "/aws/databases": true,
-	"/settings": true, "/settings/general": true, "/settings/notifications": true, "/settings/updates": true,
+	"/settings": true, "/settings/general": true, "/settings/notifications": true, "/settings/updates": true, "/settings/shortcuts": true,
 	"/activity": true, "/settings/about": true, "/aws/history": true, "/tunnels": true,
 	"/aws/clusters": true, "/aws/contexts": true,
 	"/sync/apps": true, "/sync/connections": true, "/sync/runs": true, "/sync/snapshots": true, "/sync/tasks": true, "/sync/integrity": true,
 	"/sync/storage": true, "/sync/tests": true, "/sync/new": true, "/timeline": true,
+	"/docker/overview": true, "/docker/containers": true, "/docker/colima": true,
+	"/docker/alerts": true, "/docker/rules": true, "/docker/cleanup": true,
 }
 
 // details are the dashboard's detail pages (detailRoutes in
@@ -42,11 +44,13 @@ var pages = map[string]bool{
 // "/aws/sessions/<profile>" a profile's, "/sync/apps/<app>" an app's,
 // "/sync/connections/<name>" a connection's, "/sync/runs/<id>" a run's,
 // "/sync/snapshots/<tag>?app=<app>&job=<job>" a snapshot's,
-// "/sync/tasks/<id>" a restore's or backup check's and "/sync/tests/<id>" a
-// test restore's. "/ssh/hosts/<name>/setup?run=<id>" is a host's setup.
+// "/sync/tasks/<id>" a restore's or backup check's, "/sync/tests/<id>" a
+// test restore's and "/docker/containers/<name>" a container's, "/docker/alerts/<id>" an
+// alert's and "/docker/rules/<id>" a rule's. "/ssh/hosts/<name>/setup?run=<id>" is a host's setup.
 var details = []string{
 	"/keys/", "/ssh/hosts/", "/tunnels/", "/aws/sso/", "/aws/sessions/", "/aws/databases/", "/aws/clusters/",
 	"/sync/apps/", "/sync/connections/", "/sync/runs/", "/sync/snapshots/", "/sync/tasks/", "/sync/tests/",
+	"/docker/containers/", "/docker/alerts/", "/docker/rules/",
 }
 
 // detailSegment matches one escaped path segment (url.PathEscape's output).
@@ -94,6 +98,10 @@ func Page(e Event) string {
 		return "/keys"
 	case SyncBackupFailed, SyncBackupLate, SyncBackupRecovered, SyncTestFailed:
 		return "/sync/apps"
+	case DockerAlert, DockerRecovered:
+		return "/docker/alerts"
+	case DockerRule:
+		return "/docker/rules"
 	case Update:
 		return "/settings/updates"
 	}

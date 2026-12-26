@@ -53,18 +53,18 @@ export function steps(from: number, to: number, whole?: boolean): number[] {
 }
 
 const HOUR = 3_600_000
+const two = (n: number) => String(n).padStart(2, "0")
 export function timeTicks(from: number, to: number, n: number): { at: number; label: string }[] {
   const long = to - from
-  const step = ([2, 3, 4, 6, 12, 24, 48, 168, 336, 672, 1344].find((h) => long / (h * HOUR) <= n) ?? 2688) * HOUR
+  const step = ([0.25, 0.5, 1, 2, 3, 4, 6, 12, 24, 48, 168, 336, 672, 1344].find((h) => long / (h * HOUR) <= n) ?? 2688) * HOUR
   const out: { at: number; label: string }[] = []
   const d = new Date(from)
   d.setHours(0, 0, 0, 0)
   for (let t = d.getTime(); t < to; t += step)
-    if (t > from) out.push({ at: t, label: step >= 24 * HOUR ? new Date(t).toLocaleDateString("en-GB", long > 8 * 24 * HOUR ? { day: "numeric", month: "short" } : { weekday: "short" }) : `${String(new Date(t).getHours()).padStart(2, "0")}:00` })
+    if (t > from) out.push({ at: t, label: step >= 24 * HOUR ? new Date(t).toLocaleDateString("en-GB", long > 8 * 24 * HOUR ? { day: "numeric", month: "short" } : { weekday: "short" }) : `${two(new Date(t).getHours())}:${two(new Date(t).getMinutes())}` })
   return out
 }
 
-const two = (n: number) => String(n).padStart(2, "0")
 // clock is a moment as a timetable has it: "03:00", with the day when it is not today.
 export function clock(at: number, now: number): string {
   const d = new Date(at)

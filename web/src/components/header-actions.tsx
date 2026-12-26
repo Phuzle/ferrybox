@@ -5,9 +5,8 @@ import { Button } from "@/components/ui/button"
 import { Kbd, KbdGroup } from "@/components/ui/kbd"
 import { Spinner } from "@/components/ui/spinner"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { keyCaps } from "@/lib/shortcuts"
 import { useInFlight } from "@/lib/use-query"
-
-export const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
 
 // InFlight is the header's spinner (convention 3): shown while a fetch or
 // an action runs, after a short delay so quick polls do not blink.
@@ -43,8 +42,9 @@ export function CommandHint({ onOpen }: { onOpen: () => void }) {
         <SearchIcon data-icon="inline-start" />
         <span className="flex-1 text-left">Search…</span>
         <KbdGroup>
-          <Kbd>{isMac ? "⌘" : "Ctrl"}</Kbd>
-          <Kbd>K</Kbd>
+          {keyCaps("command").map((k) => (
+            <Kbd key={k}>{k}</Kbd>
+          ))}
         </KbdGroup>
       </Button>
       <Tooltip>

@@ -34,6 +34,7 @@ type world struct {
 	seen   []string // what each call was
 	lie    func(op string) error
 	opens  int
+	wait   int // the guards' own wait, in seconds
 }
 
 // spot is the nth time that something happens.
@@ -82,7 +83,7 @@ type fakeGuard struct {
 }
 
 func newWorld() *world {
-	w := &world{epoch: time.Now(), units: map[string]*fakeUnit{}, guards: map[string]*fakeGuard{}, did: map[string]int{}, login: true, already: map[string]bool{},
+	w := &world{epoch: time.Now(), units: map[string]*fakeUnit{}, guards: map[string]*fakeGuard{}, did: map[string]int{}, login: true, already: map[string]bool{}, wait: guardSeconds,
 		state: serverState{Format: 1, Applied: []Applied{}}, down: func() bool { return false }}
 	w.install = func(step string, _ int) (time.Duration, string, int) {
 		return 3 * time.Second, "doing " + step + "\n", 0
@@ -198,7 +199,7 @@ func (f *fakeServer) start(ctx context.Context, u unitOf, p Plugin, in map[strin
 		w.did[u.step]++
 		un.ends, un.log, un.end = w.now().Add(took), log, fmt.Sprintf("end install %d", status)
 		if p.Guarded {
-			w.guards[u.guard()] = &fakeGuard{made: un.ends, until: w.now().Add(guardSeconds * time.Second), fails: status != 0}
+			w.guards[u.guard()] = &fakeGuard{made: un.ends, until: w.now().Add(time.Duration(w.wait) * time.Second), fails: status != 0}
 		}
 	})
 	return started{word: "started"}, err

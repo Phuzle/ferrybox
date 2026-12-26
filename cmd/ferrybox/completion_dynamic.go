@@ -20,7 +20,7 @@ import (
 )
 
 // completeCommand is the hidden command the completion scripts run for
-// names: `ferrybox __complete hosts|groups|keys|forwards|tenants|profiles|sessions`.
+// names: `ferrybox __complete hosts|groups|keys|forwards|tenants|profiles|sessions|containers`.
 // It prints one name per line, optionally followed by a tab and a short
 // description. It only reads: ~/.ssh/config, ~/.aws/config, and the
 // workspace's database opened read-only (never created, never migrated),
@@ -30,14 +30,15 @@ const completeCommand = "__complete"
 
 // completeKinds are the kinds __complete knows.
 var completeKinds = map[string]func(ctx context.Context) []string{
-	"hosts":    completeHosts,
-	"groups":   completeGroups,
-	"keys":     completeKeys,
-	"forwards": completeForwards,
-	"tenants":  completeTenants,
-	"profiles": completeProfiles,
-	"sessions": completeSessions,
-	"plugins":  completePlugins,
+	"hosts":      completeHosts,
+	"groups":     completeGroups,
+	"keys":       completeKeys,
+	"forwards":   completeForwards,
+	"tenants":    completeTenants,
+	"profiles":   completeProfiles,
+	"sessions":   completeSessions,
+	"plugins":    completePlugins,
+	"containers": completeContainers,
 }
 
 // completeTimeout bounds one __complete run.
@@ -45,7 +46,7 @@ const completeTimeout = 2 * time.Second
 
 func runComplete(args []string, stdout, stderr io.Writer) int {
 	if len(args) != 1 || completeKinds[args[0]] == nil {
-		fmt.Fprintln(stderr, "Usage: "+prog+" "+completeCommand+" hosts|groups|keys|forwards|tenants|profiles|sessions|plugins")
+		fmt.Fprintln(stderr, "Usage: "+prog+" "+completeCommand+" hosts|groups|keys|forwards|tenants|profiles|sessions|plugins|containers")
 		return exitUsage
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), completeTimeout)
@@ -138,6 +139,12 @@ func completeGroups(ctx context.Context) []string {
 func completeTenants(ctx context.Context) []string {
 	return completeQuery(ctx, `SELECT name, CASE disabled WHEN 0 THEN '' ELSE 'disabled' END FROM sync_tenants ORDER BY name`,
 		func(r []string) string { return completeLine(r[0], r[1]) })
+}
+
+// completeContainers are the containers with a history of the last 30 days.
+func completeContainers(ctx context.Context) []string {
+	return completeQuery(ctx, `SELECT name FROM docker_series WHERE name != '' AND seen >= unixepoch() / 3600 - 720 ORDER BY name`,
+		func(r []string) string { return completeLine(r[0], "") })
 }
 
 func completeForwards(ctx context.Context) []string {

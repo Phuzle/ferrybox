@@ -43,11 +43,14 @@ var sitePages = map[string][]string{
 	"sync/storage":     nil,
 	"sync/client":      nil,
 	"sync/databases":   nil,
-	"dashboard":        {"https", "timeline", "activity", "settings"},
-	"undo":             {"table"},
-	"security":         nil,
-	"troubleshooting":  nil,
-	"cli":              nil,
+	"docker":           nil,
+	"dashboard":        {"https", "timeline", "activity", "settings", "keyboard-shortcuts"},
+	"docker-dashboard": {"containers", "one-container", "colima"},
+	"docker-alerts":    {}, "docker-rules": {}, "docker-cleanup": {},
+	"undo":            {"table"},
+	"security":        nil,
+	"troubleshooting": nil,
+	"cli":             nil,
 }
 
 type sitePage struct {

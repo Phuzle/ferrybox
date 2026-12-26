@@ -25,8 +25,9 @@ completions into `completions/` with `go run ./cmd/ferrybox completion bash|zsh|
   tag that is not on `main` and stops early if the `TAP_DEPLOY_KEY` secret is missing. Then `go test ./...`, the
   dashboard build and `goreleaser release --clean`: GitHub release with the archives and checksums, then the formula
   pushed to `Phuzle/homebrew-tap` (`Formula/ferrybox.rb`). A pre-release tag (`v0.1.0-rc.1`) makes a
-  pre-release and leaves the tap alone. When that job has succeeded, two more start: one runs `npm.yml` for the same tag (see
-  [The npm package](#the-npm-package)), the other makes the [container image](#the-container-image). If one of them
+  pre-release and leaves the tap alone. When that job has succeeded, three more start: one runs `npm.yml` for the same tag (see
+  [The npm package](#the-npm-package)), one makes the [container image](#the-container-image), and one publishes the
+  [public docs](#the-public-docs). If one of them
   fails, the release and the formula stay as they are: fix the cause and re-run the failed job.
 - `.github/workflows/release-snapshot.yml`: the dry run, on every push to `main`, on pull requests that touch the
   release files, and by hand. `goreleaser release --snapshot --clean` publishes nothing; the job then checks the
@@ -45,7 +46,8 @@ completions into `completions/` with `go run ./cmd/ferrybox completion bash|zsh|
    `Phuzle/homebrew-tap` only (deploy keys were allowed in the Phuzle organization for it); its private half is the
    `TAP_DEPLOY_KEY` Actions secret in Phuzle/ferrybox and was never kept anywhere else. GoReleaser pushes the formula
    over SSH with it. To rotate: delete the deploy key and the secret, then make a new pair the same way.
-3. Check the latest Release dry run on `main` is green and its formula looks right.
+3. Check the latest CI run on `main` is green, its macOS job too (pull requests don't run it), and the latest Release dry
+   run, and that its formula looks right.
 4. `git tag v0.1.0 && git push origin v0.1.0` (as `shivamdevs`).
 
 ## The npm package
@@ -90,6 +92,27 @@ The package has to exist first: its first version (0.1.0) is published by hand. 
 - It cannot be edited. To change it, or if it expired, delete it and add it again.
 - After the first run that worked: **Settings** → **Publishing access** → **Require two-factor authentication and
   disallow tokens**, and revoke the token used for 0.1.0. Trusted publishing keeps working.
+
+## The public docs
+
+The guides in `docs/site` are the dashboard's Guide panel, and the public docs at docs.phuzle.com/ferrybox.
+`.github/workflows/docs.yml` publishes them: it calls the publish workflow of `Phuzle/docs`, pinned to a commit, which
+checks the folder, builds the site and commits it to `content/docs/ferrybox` there. `release.yml` calls it for each `v*`
+tag that is not a pre-release, so the public docs always describe the last release. CI runs the same checks on every
+pull request, without publishing.
+
+It needs a deploy key with write access on `Phuzle/docs` only; its private half is the `DOCS_DEPLOY_KEY` Actions secret
+in Phuzle/ferrybox. Only the workflow's last job gets it, and that job runs git and nothing else. Without it the docs job
+fails and the release stays as it is.
+
+By hand, for the guides of a tag:
+
+```bash
+gh workflow run docs.yml --ref v0.4.0 -f version=0.4.0
+```
+
+This changes the live site, about 5 minutes later. To try a publish without that, make a branch in `Phuzle/docs` and add
+`-f docs-branch=BRANCH`.
 
 ## The container image
 

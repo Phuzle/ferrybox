@@ -17,6 +17,7 @@ import (
 	"github.com/Phuzle/ferrybox/internal/cli"
 	"github.com/Phuzle/ferrybox/internal/cloud/aws"
 	"github.com/Phuzle/ferrybox/internal/daemon"
+	"github.com/Phuzle/ferrybox/internal/docker"
 	keysagent "github.com/Phuzle/ferrybox/internal/keys/agent"
 	"github.com/Phuzle/ferrybox/internal/keys/keysapi"
 	"github.com/Phuzle/ferrybox/internal/keys/rotate"
@@ -99,6 +100,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	keysSvc := &keysapi.Service{Askpass: askpass}
 	rotations := &rotate.Service{Askpass: askpass}
 	setups := &serversetup.Service{Askpass: askpass}
+	terminals := newTerminals()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -111,23 +113,30 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	})
 	// What runs in the background (GET /v1/activity), each part from its
 	// own state.
-	activitySources := []activity.Source{awsConfig, forwards, health, drops, awsSessions, updater, syncSvc, rotations, setups, pulls, tests}
+	dockerSvc := &docker.Service{}
+	dockerControl := &docker.Control{Engine: dockerSvc, Reconnect: dockerSvc.Reconnect, Unlocked: terminals.Unlocked, Hide: docker.HideText}
+	dockerAlerts := &docker.Alerts{Engine: dockerSvc, Control: dockerControl}
+	dockerRules := &docker.Rules{Engine: dockerSvc, Control: dockerControl, Alerted: dockerAlerts.ToldAway}
+	dockerCleanup := &docker.Cleanup{Engine: dockerSvc, Control: dockerControl, StartsAgain: dockerRules.StartsAgain}
+	activitySources := []activity.Source{awsConfig, forwards, health, drops, awsSessions, updater, syncSvc, rotations, setups, pulls, tests, dockerControl, dockerCleanup}
 	// What a restart into a new version waits for (selfupdate.Busy): the
 	// finite jobs in Activity (sign-ins, login and profile checks, backup
 	// pulls, restores, verifies and test restores; not forwards and tunnels, which the new daemon starts again), key jobs
-	// and backup uploads and downloads. Held prompts and a scrub only for so long.
-	updater.Busy = []selfupdate.Busy{selfupdate.ActivityBusy(activitySources...), keysSvc, syncSvc}
-	updater.Soft = []selfupdate.Busy{askpass, selfupdate.BusyFunc(syncSvc.Scrubbing)}
+	// and backup uploads and downloads, and what a Docker rule does now. Held prompts, terminals in the dashboard and a scrub only for so long.
+	updater.Busy = []selfupdate.Busy{selfupdate.ActivityBusy(activitySources...), keysSvc, syncSvc, dockerRules}
+	updater.Soft = []selfupdate.Busy{askpass, terminals, selfupdate.BusyFunc(syncSvc.Scrubbing)}
 
 	opts := daemon.Options{Workspace: ws, HTTPAddr: *httpAddr, Version: version, Commit: commit,
 		Services: []daemon.Service{&keysagent.Service{}, syncSvc, sshConfig, health,
 			askpass, kubeSvc, forwards, awsConfig, awsSessions, awsDatabases},
 		Dashboard: ui.App(), Update: updater.Status, ShortName: hasShortName}
-	opts.Services = append(opts.Services, keysSvc, rotations, setups)
-	opts.Services = append(opts.Services, &sshm.HostEditor{})
+	opts.Services = append(opts.Services, keysSvc, rotations, setups, terminals)
+	opts.Services = append(opts.Services, &sshm.HostEditor{}, &sshm.TerminalOpener{Executable: sshExecutable})
 	opts.Services = append(opts.Services, pulls) // after sync and askpass, which it uses
 	opts.Services = append(opts.Services, tests) // after sync and pulls, whose backups go first
 	opts.Services = append(opts.Services, drops)
+	// Alerts and rules listen to dockerSvc, so they start before it.
+	opts.Services = append(opts.Services, dockerAlerts, dockerRules, dockerSvc, dockerControl, dockerCleanup) // after terminals, whose unlock it asks for
 	opts.Services = append(opts.Services, updater)
 	opts.Services = append(opts.Services, &activity.Registry{Sources: activitySources})
 	opts.Services = withNotifications(withHistory(opts.Services))

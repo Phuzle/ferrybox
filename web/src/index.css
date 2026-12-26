@@ -136,6 +136,24 @@
     --ill-check: #0a7a6c;
     --ill-glass: rgb(232 249 246 / 0.88);
     --ill-beam: rgb(15 160 139 / 0.1);
+    /* The terminal's 16 colours, on --card. */
+    --term-selection: #0a6e6233;
+    --term-black: #1b2427;
+    --term-red: #b3243a;
+    --term-green: #1a7340;
+    --term-yellow: #855a08;
+    --term-blue: #1f5fbf;
+    --term-magenta: #8a3aa8;
+    --term-cyan: #0a6e74;
+    --term-white: #5d6a70;
+    --term-bright-black: #56646a;
+    --term-bright-red: #c62f49;
+    --term-bright-green: #1c7d46;
+    --term-bright-yellow: #8f6000;
+    --term-bright-blue: #2a69d4;
+    --term-bright-magenta: #9a45b9;
+    --term-bright-cyan: #0b767c;
+    --term-bright-white: #2c373c;
 }
 
 .dark {
@@ -191,6 +209,24 @@
     --ill-check: #45d6bf;
     --ill-glass: rgb(16 38 36 / 0.88);
     --ill-beam: rgb(69 214 191 / 0.09);
+    --term-selection: #45d6bf40;
+    /* Black is a ground too; as text it is lightened until it reads. */
+    --term-black: #2a3136;
+    --term-red: #f07583;
+    --term-green: #5ccf9a;
+    --term-yellow: #e0b25a;
+    --term-blue: #7aa7f5;
+    --term-magenta: #c795ea;
+    --term-cyan: #4fd0c0;
+    --term-white: #c9d1d4;
+    --term-bright-black: #7d888e;
+    --term-bright-red: #ff97a3;
+    --term-bright-green: #86e3b4;
+    --term-bright-yellow: #f2ca7c;
+    --term-bright-blue: #a3c3ff;
+    --term-bright-magenta: #dcb5f7;
+    --term-bright-cyan: #7fe6d8;
+    --term-bright-white: #f5f8f8;
 }
 
 @layer base {
@@ -286,6 +322,12 @@
 .ill .ill-pipe { vector-effect: none; fill: none; stroke-linecap: butt; }
 .ill[data-size="spot"] { stroke-width: 1.1; }
 .ill[data-size="spot"] .ill-fine { display: none; }
+
+/* The terminals below the page (--dock-h, set while they show): what gets the
+   focus scrolls to above them. */
+[data-page] :is(a, button, input, select, textarea, summary, [tabindex]) { scroll-margin-bottom: var(--dock-h, 0px); }
+.terminal-screen .xterm { height: 100%; padding: 0.5rem 0 0.25rem 0.875rem; }
+.terminal-screen .xterm .xterm-viewport { background: transparent; }
 
 /* A guide beside the page takes 440 px of it, and a table's columns go by the
    window's width: those for a wide screen wait until the guide is closed, or

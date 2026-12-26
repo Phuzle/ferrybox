@@ -5,11 +5,13 @@ import {
   BookOpenIcon,
   CheckCheckIcon,
   CircleArrowUpIcon,
+  KeyboardIcon,
   LockIcon,
   MoonIcon,
   PanelLeftIcon,
   RefreshCwIcon,
   SunIcon,
+  TerminalIcon,
   UnplugIcon,
 } from "lucide-react"
 
@@ -23,6 +25,8 @@ import { CommandHint, InFlight } from "@/components/header-actions"
 import { NotificationBell, notificationTitle } from "@/components/notification-bell"
 import { Breadcrumbs, crumbsFor } from "@/components/page-breadcrumbs"
 import { Cli } from "@/components/page"
+import { Shortcuts } from "@/components/shortcuts"
+import { TerminalButton, TerminalDock, useDockCovers, useToastPlace } from "@/components/terminal-dock"
 import { useTheme } from "@/components/theme-provider"
 import { UpgradeButton, UpgradeDialog, useReloadOnUpdate } from "@/components/upgrade-dialog"
 import { Button } from "@/components/ui/button"
@@ -67,7 +71,9 @@ import { changeInvalidations, invalidationsFor } from "@/lib/query-events"
 import { navigate, usePath, useSearch } from "@/lib/router"
 import { statusUpdate, v, type UpdateInfo } from "@/lib/update"
 import { pullKeys, type PullApp, type Schedule } from "@/lib/pulls"
+import { keysText, openShortcuts, useSingleKeys } from "@/lib/shortcuts"
 import { syncKeys, type SyncApps } from "@/lib/sync"
+import { terminals, useTerminals } from "@/lib/terminals"
 import { useQuery } from "@/lib/use-query"
 import { cn } from "@/lib/utils"
 import { HomePage } from "@/pages/home"
@@ -89,6 +95,15 @@ import { openUpdates } from "@/pages/settings-updates"
 import { AWSDatabasesPage } from "@/pages/aws-databases"
 import { AWSDatabasePage } from "@/pages/aws-database"
 import { ClustersPage } from "@/pages/aws-clusters"
+import { DockerAlertPage } from "@/pages/docker/alert"
+import { DockerAlertsPage } from "@/pages/docker/alerts"
+import { DockerCleanupPage } from "@/pages/docker/cleanup"
+import { ColimaPage } from "@/pages/docker/colima"
+import { ContainerPage } from "@/pages/docker/container"
+import { ContainersPage } from "@/pages/docker/containers"
+import { DockerOverviewPage } from "@/pages/docker/overview"
+import { DockerRulePage } from "@/pages/docker/rule"
+import { DockerRulesPage } from "@/pages/docker/rules"
 import { AWSClusterPage } from "@/pages/aws-cluster"
 import { AWSSSOPage } from "@/pages/aws-sso"
 import { AWSHistoryPage } from "@/pages/aws-history"
@@ -164,6 +179,7 @@ export function App() {
     })
   }, [])
 
+  const toastPlace = useToastPlace()
   // One Toaster for every screen, so a toast outlives the screen that
   // showed it (signing out, signing in). The bell's sheet opens on the
   // right with its buttons at the bottom: while it is open, toasts go
@@ -173,6 +189,7 @@ export function App() {
     <Toaster
       position={bellOpen ? "bottom-left" : "bottom-right"}
       mobileOffset={bellOpen ? { bottom: 80 } : undefined}
+      {...(bellOpen ? {} : toastPlace)}
     />
   )
 
@@ -182,6 +199,12 @@ export function App() {
     // when only its session changed (a new password).
     setSignedOutHandler(() => void load().catch(() => {}))
   }, [load])
+
+  // However this browser was signed out, this page's key goes with it.
+  const signedOut = session?.authenticated === false
+  React.useEffect(() => {
+    if (signedOut) terminals.signedOut()
+  }, [signedOut])
 
   if (!session) {
     return (
@@ -295,6 +318,7 @@ function Dashboard({
     if (!last) return
     queryCache.invalidate(invalidationsFor(last.kind))
   }, [last])
+  const covered = useDockCovers()
   const [commandOpen, setCommandOpen] = React.useState(false)
   const [activityOpen, setActivityOpen] = React.useState(false)
   // While a token shows, the box stays closed, and closes if it was open.
@@ -324,6 +348,7 @@ function Dashboard({
         update={update}
         onOpenUpgrade={() => setUpgradeOpen(true)}
       />
+      <Shortcuts onSearch={() => setCommandOpen(!commandHeld)} />
       <UpgradeDialog open={upgradeOpen} onOpenChange={setUpgradeOpen} />
       <AppSidebar
         current={navPath(route)}
@@ -332,7 +357,7 @@ function Dashboard({
         onSignOut={onSignOut}
       />
       <SidebarInset className="min-w-0">
-        <header className="top-bar sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b bg-background/90 px-3 backdrop-blur-md lg:px-4">
+        <header inert={covered === "all"} className="top-bar sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 border-b bg-background/90 px-3 backdrop-blur-md lg:px-4">
           <SidebarTrigger />
           <Separator orientation="vertical" className="mr-2 data-vertical:h-4 data-vertical:self-center" />
           <div className="min-w-0 flex-1">
@@ -342,6 +367,7 @@ function Dashboard({
             <UpgradeButton update={update} onOpen={() => setUpgradeOpen(true)} />
             <CommandHint onOpen={() => setCommandOpen(true)} />
             <InFlight />
+            <TerminalButton />
             <GuideButton path={path} />
             <ActivityButton open={activityOpen} onOpenChange={setActivityOpen} />
             <NotificationBell open={bellOpen} onOpenChange={setBellOpen} />
@@ -350,6 +376,8 @@ function Dashboard({
         {/* The Overview fills the width; every other page is a column with free
             space (convention 10). */}
         <div
+          data-page
+          inert={!!covered}
           className={cn(
             "flex w-full flex-1 flex-col",
             page?.path === "/" && !route?.detail ? "gap-4 p-4 lg:p-5" : "mx-auto max-w-[72rem] gap-6 px-4 py-6 lg:px-10 lg:py-9"
@@ -359,6 +387,12 @@ function Dashboard({
             <AWSDatabasePage key={route.params.id} id={route.params.id} />
           ) : route?.detail?.pattern === "/aws/clusters/:name" ? (
             <AWSClusterPage key={route.params.name} name={route.params.name} />
+          ) : route?.detail?.pattern === "/docker/containers/:name" ? (
+            <ContainerPage key={route.params.name} name={route.params.name} />
+          ) : route?.detail?.pattern === "/docker/alerts/:id" ? (
+            <DockerAlertPage key={route.params.id} id={route.params.id} />
+          ) : route?.detail?.pattern === "/docker/rules/:id" ? (
+            <DockerRulePage key={route.params.id} id={route.params.id} />
           ) : route?.detail?.pattern === "/ssh/hosts/:name" ? (
             <HostPage key={route.params.name} name={route.params.name} />
           ) : route?.detail?.pattern === "/ssh/hosts/:name/setup" ? (
@@ -424,6 +458,18 @@ function Dashboard({
             <AWSDatabasesPage />
           ) : page.path === "/aws/clusters" || page.parent === "/aws/clusters" ? (
             <ClustersPage path={page.path} />
+          ) : page.path === "/docker/overview" ? (
+            <DockerOverviewPage />
+          ) : page.path === "/docker/containers" ? (
+            <ContainersPage />
+          ) : page.path === "/docker/alerts" ? (
+            <DockerAlertsPage />
+          ) : page.path === "/docker/rules" ? (
+            <DockerRulesPage />
+          ) : page.path === "/docker/cleanup" ? (
+            <DockerCleanupPage />
+          ) : page.path === "/docker/colima" ? (
+            <ColimaPage />
           ) : page.path === "/sync/apps" ? (
             <SyncAppsPage />
           ) : page.path === "/sync/connections" ? (
@@ -450,6 +496,7 @@ function Dashboard({
             <PlaceholderPage page={page} />
           )}
         </div>
+        <TerminalDock />
       </SidebarInset>
       <GuidePanel />
     </SidebarProvider>
@@ -479,6 +526,8 @@ function ShellCommandBox({
   const { theme, setTheme } = useTheme()
   const { list, readAll } = useNotifications()
   const unread = list?.unread ?? 0
+  const terminalsShown = useTerminals().shown
+  const [singleKeys] = useSingleKeys()
   const dark =
     theme === "dark" ||
     (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches)
@@ -504,6 +553,15 @@ function ShellCommandBox({
         keywords: ["upgrade", "version", "release", "new"],
         run: openUpdates,
       },
+      {
+        id: "act:terminals",
+        group: "Actions",
+        label: terminalsShown ? "Hide the terminals" : "Show the terminals",
+        icon: TerminalIcon,
+        keywords: ["ssh", "shell", "console", "dock"],
+        takesFocus: true,
+        run: terminals.toggle,
+      },
       { id: "act:sidebar", group: "Actions", label: "Toggle the sidebar", icon: PanelLeftIcon, keywords: ["collapse", "expand"], run: toggleSidebar },
       {
         id: "act:theme",
@@ -512,6 +570,16 @@ function ShellCommandBox({
         icon: dark ? SunIcon : MoonIcon,
         keywords: ["theme", "appearance"],
         run: () => setTheme(dark ? "light" : "dark"),
+      },
+      {
+        id: "act:shortcuts",
+        group: "Actions",
+        label: "Keyboard shortcuts",
+        hint: singleKeys ? keysText("help") : undefined,
+        icon: KeyboardIcon,
+        keywords: ["keys", "hotkeys", "help"],
+        takesFocus: true,
+        run: openShortcuts,
       },
       { id: "act:lock", group: "Actions", label: "Lock dashboard", icon: LockIcon, keywords: ["sign out", "log out", "sign off"], run: onSignOut },
       // A development build has no update status and does not update itself.
@@ -537,7 +605,7 @@ function ShellCommandBox({
         run: () => openGuide(g.slug),
       })),
     ],
-    [dark, onOpenActivity, onOpenNotifications, onOpenUpgrade, onSignOut, readAll, setTheme, toggleSidebar, unread, update]
+    [dark, onOpenActivity, onOpenNotifications, onOpenUpgrade, onSignOut, readAll, setTheme, singleKeys, terminalsShown, toggleSidebar, unread, update]
   )
   return <CommandBox open={open} onOpenChange={onOpenChange} actions={actions} />
 }

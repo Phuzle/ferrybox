@@ -26,6 +26,7 @@ describe("settings tabs", () => {
       "/settings/general",
       "/settings/notifications",
       "/settings/updates",
+      "/settings/shortcuts",
       "/settings/about",
     ])
     expect(routeFor("/settings/help")).toBeUndefined()
@@ -43,9 +44,10 @@ describe("settings tabs", () => {
     expect(pageTitle(routeFor("/settings/about"))).toBe("About · Settings")
     expect(allPages.filter((p) => p.title === "About")).toHaveLength(1)
     const pages = allPages.map((p): CommandItem => ({ id: p.path, group: "Pages", label: p.parent ? `Settings: ${p.title}` : p.title, keywords: pageKeywords(p) }))
-    for (const words of ["about", "help", "shortcuts", "report a problem"]) {
+    for (const words of ["about", "help", "report a problem"]) {
       expect(rankCommands(pages, words)[0].items[0].id).toBe("/settings/about")
     }
+    expect(rankCommands(pages, "keyboard shortcuts")[0].items[0].id).toBe("/settings/shortcuts")
     expect(rankCommands(pages, "refresh")).toEqual([])
   })
 

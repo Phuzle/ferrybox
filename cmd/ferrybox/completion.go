@@ -112,12 +112,15 @@ var compSubs = map[string][]command{
 		{"ls", "list a profile's EKS clusters", nil},
 		{"add", "add a cluster to the kubeconfig", nil},
 	},
+	"docker rules":     dockerRulesCommands,
 	"sync connections": syncConnectionsCommands,
 	"sync apps":        syncAppsCommands,
 	"sync jobs":        syncJobsCommands,
 	"sync runs":        syncRunsCommands,
 	"sync schedule":    syncScheduleCommands,
 	"sync tests":       syncTestsCommands,
+	"docker alerts":    dockerAlertCommands,
+	"docker cleanup":   dockerCleanupCommands,
 	"aws db": {
 		{"ls", "list a profile's RDS and Aurora databases", nil},
 		{"tunnels", "list a database's tunnels", nil},
@@ -188,6 +191,16 @@ var compArgs = map[string][]string{
 	"aws db url":        {"profiles"},
 	"aws eks ls":        {"profiles"},
 	"aws eks add":       {"profiles"},
+	"docker history":    {"containers"},
+	"docker logs":       {"containers"},
+	"docker start":      {"containers"},
+	"docker stop":       {"containers"},
+	"docker restart":    {"containers"},
+	"docker rm":         {"containers"},
+	"docker limits":     {"containers"},
+	"docker protect":    {"containers..."},
+	"docker unprotect":  {"containers..."},
+	"docker rules add":  {"=schedule,threshold,idle"},
 
 	"sync tests schedule": {"tenants", "=off,each,week,month"},
 }
@@ -216,6 +229,17 @@ var (
 		"setup-server -key":   "keys",
 		"hosts edit -key":     "keys",
 		"knownhosts ls -host": "hosts",
+
+		"docker history -range": "=1h,24h,7d,30d,1y",
+
+		"docker rules add -container":     "containers",
+		"docker rules add -days":          "=daily,weekdays,weekends",
+		"docker rules add -of":            "=memory,cpu",
+		"docker rules add -do":            "=tell,restart,stop,limit",
+		"docker rules preview -container": "containers",
+		"docker rules preview -days":      "=daily,weekdays,weekends",
+		"docker rules preview -of":        "=memory,cpu",
+		"docker rules preview -do":        "=tell,restart,stop,limit",
 	}
 )
 
@@ -242,6 +266,7 @@ func compGroups() map[string][]command {
 		"sync":       syncCommands,
 		"aws":        awsCommands,
 		"kube":       kubeCommands,
+		"docker":     dockerCommands,
 	}
 }
 

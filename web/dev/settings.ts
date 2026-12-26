@@ -6,7 +6,7 @@ import type { HostsResponse } from "../src/lib/api"
 import { durationSeconds, maxPassword, minPassword, type KeepAlive, type Settings } from "../src/lib/settings"
 import type { Fixture } from "./fixtures/types"
 
-type SettingsState = Pick<Fixture, "status" | "configProblem"> & { hosts: HostsResponse; settings?: MockSettings }
+export type SettingsState = Pick<Fixture, "status" | "configProblem"> & { hosts: HostsResponse; settings?: MockSettings }
 
 // What of it changes while the mock runs.
 export type MockSettings = { on: Set<string>; own: Set<string>; password: string; wrong: number[]; others: number }
@@ -30,6 +30,17 @@ function of(s: SettingsState): MockSettings {
     wrong: [],
     others: 2,
   })
+}
+
+// checkPassword is undefined for the dashboard's password, and the refusal
+// for any other.
+export function checkPassword(s: SettingsState, password: string): Response | undefined {
+  const m = of(s)
+  m.wrong = m.wrong.filter((t) => t > Date.now() - 60_000)
+  if (m.wrong.length >= 5) return fail(429, "too many wrong passwords: wait a minute", "password_wait")
+  if (password === m.password) return undefined
+  m.wrong.push(Date.now())
+  return fail(403, "wrong password", "password_wrong")
 }
 
 const settings = (s: SettingsState): Settings => ({
@@ -93,12 +104,8 @@ export const settingsRoutes: SettingsRoute[] = [
       const n = [...req.new].length
       if (n < minPassword) return fail(400, `the password needs at least ${minPassword} characters`)
       if (n > maxPassword) return fail(400, `the password can have at most ${maxPassword} characters`)
-      m.wrong = m.wrong.filter((t) => t > Date.now() - 60_000)
-      if (m.wrong.length >= 5) return fail(429, "too many wrong passwords: wait a minute", "password_wait")
-      if (req.current !== m.password) {
-        m.wrong.push(Date.now())
-        return fail(403, "wrong password", "password_wrong")
-      }
+      const no = checkPassword(c.s, req.current)
+      if (no) return no
       const signed_out = m.others
       Object.assign(m, { password: req.new, others: 0 })
       return json(200, { signed_out })

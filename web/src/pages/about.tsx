@@ -1,19 +1,18 @@
 // Settings > About (/settings/about): which daemon this is and where it keeps things (from
-// /v1/status), the CLI's common commands, the keyboard shortcuts, and
-// where to read more or report a problem.
+// /v1/status), the CLI's common commands, and where
+// to read more or report a problem.
 
 import * as React from "react"
 import { ExternalLinkIcon } from "lucide-react"
 
-import { isMac } from "@/components/header-actions"
 import { Details, Facts, Field, Reading, Section } from "@/components/page"
-import { Kbd, KbdGroup } from "@/components/ui/kbd"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import type { Status } from "@/lib/api"
 import { formatUptime, versionLabel } from "@/lib/format"
 import { docsURL } from "@/lib/guides"
 import { releaseNamespace } from "@/lib/namespace"
 import { programLine } from "@/lib/program"
+import { Link } from "@/lib/router"
 import type { Query } from "@/lib/use-query"
 
 const repoURL = "https://github.com/Phuzle/ferrybox"
@@ -32,28 +31,6 @@ const commands: { command: string; does: string }[] = [
   { command: "aws login <session>", does: "Sign in to an SSO session in the browser" },
   { command: "aws status", does: "Who each AWS profile is, and when its sign-in ends" },
   { command: "password", does: "Change the dashboard password" },
-]
-
-function Keys({ keys }: { keys: string[] }) {
-  return (
-    <KbdGroup>
-      {keys.map((k) => (
-        <Kbd key={k}>{k}</Kbd>
-      ))}
-    </KbdGroup>
-  )
-}
-
-const mod = isMac ? "⌘" : "Ctrl"
-
-// The shortcuts the dashboard registers (command-box, the sidebar, the
-// theme, the tab groups).
-const shortcuts: { keys: string[]; does: string }[] = [
-  { keys: [mod, "K"], does: "Search pages and objects, and run actions" },
-  { keys: [mod, "B"], does: "Show or hide the side panel" },
-  { keys: ["D"], does: "Switch between light and dark (outside text fields)" },
-  { keys: ["↑", "↓"], does: "In the command box: move; Enter opens, Esc closes" },
-  { keys: ["←", "→"], does: "In a tab group (Settings): move between tabs" },
 ]
 
 const links: { label: string; href: string; note: string }[] = [
@@ -104,29 +81,14 @@ export function AboutSettings({ status }: { status: Query<Status> }) {
         </>
       )}
 
-      <Section title="Keyboard" plain>
-            <Table aria-label="Keyboard shortcuts">
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="w-32">Keys</TableHead>
-                  <TableHead>What they do</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {shortcuts.map((s) => (
-                  <TableRow key={s.does}>
-                    <TableCell>
-                      <Keys keys={s.keys} />
-                    </TableCell>
-                    <TableCell className="whitespace-normal text-muted-foreground">{s.does}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-      </Section>
-
       <Section title="Help" plain>
           <ul className="flex flex-col gap-3 text-sm">
+            <li className="flex flex-col">
+              <Link href="/settings/shortcuts" className="self-start font-medium underline-offset-4 hover:underline">
+                Keyboard shortcuts
+              </Link>
+              <span className="text-muted-foreground">All of them, and a switch for the single keys</span>
+            </li>
             {links.map((l) => {
               return (
                 <li key={l.href} className="flex items-start gap-3">

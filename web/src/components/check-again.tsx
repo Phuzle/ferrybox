@@ -8,6 +8,7 @@ import { dateTime, timeAgo } from "@/lib/format"
 // CheckAgain is for what ferrybox does not learn of by itself: AWS and the
 // clusters have to be asked. It says when that was last done, and does it again.
 // Everything else on the dashboard follows the daemon, and has no such button.
+// The R key presses it (components/shortcuts.tsx).
 export function CheckAgain({
   at,
   busy,
@@ -32,7 +33,7 @@ export function CheckAgain({
           Checked {timeAgo(iso, now)}
         </span>
       )}
-      <Button variant="outline" size={size} disabled={busy || disabled} onClick={onCheck}>
+      <Button data-check-again variant="outline" size={size} disabled={busy || disabled} onClick={onCheck}>
         {busy ? <Spinner data-icon="inline-start" /> : <RefreshCwIcon data-icon="inline-start" />}
         Check again
       </Button>

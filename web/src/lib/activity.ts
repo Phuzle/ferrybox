@@ -4,7 +4,7 @@
 // this file has the types, the API calls and the pure helpers (grouping,
 // labels, elapsed time) that bun test drives.
 
-import { ActivityIcon, ArchiveIcon, ArchiveRestoreIcon, CableIcon, CircleArrowUpIcon, CloudIcon, ContainerIcon, FlaskConicalIcon, FolderUpIcon, KeyRoundIcon, LogInIcon, type LucideIcon, PlugZapIcon, ServerCogIcon, ShieldCheckIcon } from "lucide-react"
+import { ActivityIcon, ArchiveIcon, ArchiveRestoreIcon, BrushCleaningIcon, CableIcon, CircleArrowUpIcon, CloudIcon, ContainerIcon, FlaskConicalIcon, FolderUpIcon, KeyRoundIcon, LogInIcon, type LucideIcon, PlugZapIcon, ServerCogIcon, ShieldCheckIcon } from "lucide-react"
 
 import { request } from "@/lib/api"
 import { buildPath } from "@/lib/paths"
@@ -20,7 +20,7 @@ export type ActivityState = "running" | "waiting" | "retrying" | "up" | "failed"
 
 export type ActivityAction = "cancel" | "stop" | "retry" | "dismiss"
 
-export type ActivityKind = "sso-login" | "forward" | "host-check" | "aws-check" | "drop" | "upgrade" | "sync-restore" | "sync-verify" | "sync-pull" | "sync-test" | "key-rotation" | "server-setup"
+export type ActivityKind = "sso-login" | "forward" | "host-check" | "aws-check" | "drop" | "upgrade" | "sync-restore" | "sync-verify" | "sync-pull" | "sync-test" | "key-rotation" | "server-setup" | "docker-run" | "docker-cleanup"
 
 // An activity.Item.
 export type ActivityItem = {
@@ -180,6 +180,10 @@ export function kindInfo(kind: string): { label: string; icon: LucideIcon } {
       return { label: "Backup", icon: ArchiveIcon }
     case "sync-test":
       return { label: "Test restore", icon: FlaskConicalIcon }
+    case "docker-run":
+      return { label: "New container", icon: ContainerIcon }
+    case "docker-cleanup":
+      return { label: "Docker cleanup", icon: BrushCleaningIcon }
   }
   const w = words(kind)
   if (/forward$/i.test(w)) return { label: w.charAt(0).toUpperCase() + w.slice(1), icon: CableIcon }
@@ -233,6 +237,12 @@ export function activityInvalidations(item: Pick<ActivityItem, "kind">): KeyMatc
       break
     case "server-setup":
       keys.push("/v1/setup-runs", "/v1/hosts")
+      break
+    case "docker-run":
+      keys.push("/v1/docker/containers")
+      break
+    case "docker-cleanup":
+      keys.push("/v1/docker/cleanup", "/v1/docker/containers")
       break
     case "sync-restore":
     case "sync-verify":

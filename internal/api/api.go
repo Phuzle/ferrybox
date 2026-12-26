@@ -257,10 +257,24 @@ func ForHTTP(next http.Handler, extraHosts []string) http.Handler {
 			return
 		}
 		if !proxied[host] {
-			r = withoutForwarded(r)
+			if r2 := withoutForwarded(r); r2 != r {
+				r = r2.WithContext(context.WithValue(r2.Context(), droppedKey{}, r.Header))
+			}
 		}
 		protected.ServeHTTP(w, r)
 	})
+}
+
+type droppedKey struct{}
+
+// ForwardedHeaders is where to look for what a proxy says about the original
+// request, also when ForHTTP dropped it. It can be the client's own words, so
+// only ever refuse by it.
+func ForwardedHeaders(r *http.Request) http.Header {
+	if h, ok := r.Context().Value(droppedKey{}).(http.Header); ok {
+		return h
+	}
+	return r.Header
 }
 
 // withoutForwarded is r without the headers a proxy describes the original

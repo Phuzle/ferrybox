@@ -20,11 +20,12 @@ const (
 	Host    Kind = "host"
 	SignIn  Kind = "sign-in"
 	Key     Kind = "key"
+	Docker  Kind = "docker" // containers
 	Change  Kind = "change" // config, retention, apps, ferrybox updates
 )
 
 // Kinds lists every kind.
-var Kinds = []Kind{Backup, Restore, Tunnel, Host, SignIn, Key, Change}
+var Kinds = []Kind{Backup, Restore, Tunnel, Host, SignIn, Key, Docker, Change}
 
 // Result is how what a line tells of ended.
 type Result string

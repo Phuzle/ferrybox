@@ -18,6 +18,7 @@ import { queryCache } from "@/lib/query"
 import { useQuery, type Query } from "@/lib/use-query"
 import { AboutSettings } from "@/pages/about"
 import { GeneralSettings } from "@/pages/settings-general"
+import { ShortcutsSettings } from "@/pages/settings-shortcuts"
 import { UpdatesSettings } from "@/pages/settings-updates"
 
 // What each kind is, in the order the daemon lists them.
@@ -85,6 +86,18 @@ const kindText: Record<
   "setup.done": {
     title: "Server set up",
     description: "The setup of a server is done.",
+  },
+  "docker.alert": {
+    title: "Docker needs a look",
+    description: "Docker does not answer or runs out of room, or a container has a problem. Docker > Alerts says which of these to tell.",
+  },
+  "docker.recovered": {
+    title: "Docker is fine again",
+    description: "Something you were told about is over.",
+  },
+  "docker.rule": {
+    title: "A Docker rule did something",
+    description: "One of your rules stopped, restarted or limited a container, or tells you what it was made to tell.",
   },
   "ferrybox.update": {
     title: "ferrybox updated",
@@ -244,6 +257,8 @@ export function SettingsPage({ status, path, onLock }: { status: Query<Status>; 
         <NotificationsCard />
       ) : tab === "/settings/updates" ? (
         <UpdatesSettings status={status} />
+      ) : tab === "/settings/shortcuts" ? (
+        <ShortcutsSettings />
       ) : tab === aboutPage.path ? (
         <AboutSettings status={status} />
       ) : (

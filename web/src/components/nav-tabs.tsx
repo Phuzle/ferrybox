@@ -3,6 +3,7 @@ import type { LucideIcon } from "lucide-react"
 
 import { isActivePath } from "@/lib/nav"
 import { Link } from "@/lib/router"
+import { pressed } from "@/lib/shortcuts"
 import { cn } from "@/lib/utils"
 
 export type NavTab = {
@@ -38,6 +39,7 @@ export function NavTabs({
   }, [path])
 
   const onKeyDown = (e: React.KeyboardEvent) => {
+    if (!pressed("tabs", e)) return
     const links = Array.from(listRef.current?.querySelectorAll<HTMLAnchorElement>("a") ?? [])
     const at = links.indexOf(document.activeElement as HTMLAnchorElement)
     if (at < 0 || links.length === 0) return
