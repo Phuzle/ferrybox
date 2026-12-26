@@ -322,7 +322,7 @@ func (x *Rules) keepSchedule(r *rule, s Snapshot, now time.Time) {
 		who, when := r.set.who("every container"), hourText(r.set.StopAt)
 		missed = func() {
 			x.save(r)
-			x.note(r, ruleSkipped, "Did not stop %s at %s: this computer slept, or Docker or ferrybox was off", who, when)
+			x.note(r, ruleSkipped, "Did not stop %s at %s: %s", who, when, x.whyMissed())
 		}
 	}
 	var due []stoppedBox
@@ -342,4 +342,12 @@ func (x *Rules) keepSchedule(r *rule, s Snapshot, now time.Time) {
 	case missed != nil:
 		x.wg.Go(missed)
 	}
+}
+
+// whyMissed is why a time to stop went by.
+func (x *Rules) whyMissed() string {
+	if host := x.Engine.host(); host != "" {
+		return "this computer slept, ferrybox was off, or " + host + " could not be reached"
+	}
+	return "this computer slept, or Docker or ferrybox was off"
 }

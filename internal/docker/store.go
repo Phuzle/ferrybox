@@ -241,6 +241,20 @@ func (s *store) add(name string, at time.Time, v sample) {
 	}
 }
 
+// addSpan is add for a reading that is the average since the one at from: it
+// holds for the time between them too. A server that nobody looks at is read
+// once a minute, and its chart would else be mostly holes. from can be zero,
+// and a longer time is one in which nobody measured.
+func (s *store) addSpan(name string, from, at time.Time, v sample) {
+	slot := func(t time.Time) int64 { return t.Unix() / int64(slotLength/time.Second) }
+	if gap := at.Sub(from); !from.IsZero() && gap > 0 && gap <= slowRound+2*slotLength {
+		for n := slot(from) + 1; n < slot(at); n++ {
+			s.add(name, time.Unix(n*int64(slotLength/time.Second), 0), v)
+		}
+	}
+	s.add(name, at, v)
+}
+
 // flush writes the minutes that are over (all of them with final), makes the
 // coarser history of one hour if one is over, and drops some of what is old.
 func (s *store) flush(ctx context.Context, final bool) error {

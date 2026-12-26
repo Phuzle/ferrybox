@@ -52,6 +52,8 @@ type Control struct {
 	Hide func(string) string
 	// History gets a line for each action.
 	History history.Recorder
+	// Host is the server that Docker runs on, "" for this computer.
+	Host string
 	// Home is the user's home folder (default: the user's).
 	Home string
 	// Now is the clock of the confirm tokens and of runs.
@@ -353,9 +355,12 @@ func asker(r *http.Request) string {
 
 // record writes what was done to the timeline and to ferrybox's log.
 func (c *Control) record(object, text, by, detail string, err error) {
+	if c.Host != "" {
+		text = strings.TrimSuffix(text, ",") + " on " + c.Host
+	}
 	e := history.Event{Kind: history.Docker, Object: object, Result: history.OK, Text: text + " " + by, Detail: detail}
 	if object != "" {
-		e.Link = containerLink(object)
+		e.Link = atLink(containerLink(object), c.Host)
 	}
 	level, args := slog.LevelInfo, []any{"container", object}
 	if err != nil {
@@ -476,7 +481,7 @@ func (c *Control) remove(ctx context.Context, ref string, ask bool, token, by st
 		if !ok {
 			token, expires := c.tokens.Issue(c.Now(), target)
 			return &ConfirmRemove{
-				Error: fmt.Sprintf("This removes the container %s, its log and what it wrote inside itself. Its volumes stay. Send the request again with ?confirm=<token>.", b.name()),
+				Error: fmt.Sprintf("This removes the container %s, its log and what it wrote inside itself. Its volumes stay. Send the request again with ?confirm=<token>.", b.name()+onHost(c.Host)),
 				Code:  "confirm_needed", Confirm: token, Expires: expires, Container: b.acted(),
 			}, nil
 		}

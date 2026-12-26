@@ -42,7 +42,7 @@ func withHistory(services []daemon.Service) []daemon.Service {
 			s.History = h
 		case *webterm.Service:
 			s.History = h
-		case *docker.Control:
+		case *docker.Places:
 			s.History = h
 		case *aws.Watcher:
 			s.History = h

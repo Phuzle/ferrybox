@@ -93,6 +93,19 @@ func scanAlert(row interface{ Scan(...any) error }) (*alert, error) {
 	return &a, json.Unmarshal([]byte(more), &a.more)
 }
 
+// lastOOM is the last end for memory of a container that an alert was about.
+func (x *Alerts) lastOOM(name string) time.Time {
+	var more string
+	if x.db.QueryRow(`SELECT more FROM docker_alerts WHERE kind = ? AND object = ? ORDER BY id DESC LIMIT 1`, AlertOOM, name).Scan(&more) != nil {
+		return time.Time{}
+	}
+	var k alertKept
+	if json.Unmarshal([]byte(more), &k) != nil {
+		return time.Time{}
+	}
+	return k.Last
+}
+
 // load reads what is open, and the settings.
 func (x *Alerts) load(ctx context.Context) error {
 	x.settings = defaultAlertSettings()

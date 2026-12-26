@@ -20,13 +20,17 @@ type Service struct {
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
 
-	sys   *system // nil: this computer
-	store *store
-	log   *slog.Logger
+	sys *system // nil: this computer
+	// server is the one that Docker runs on; nil: this computer.
+	server *server
+	store  *store
+	log    *slog.Logger
 
 	// turned and asked wake the collector: Docker's health changed, and the
 	// list may have.
 	turned, asked chan struct{}
+	// hurry has a round made now: somebody looks at a server again.
+	hurry chan struct{}
 	// looks has Docker's health asked at once.
 	looks chan struct{}
 
@@ -56,7 +60,9 @@ type Service struct {
 	// peaks are the most memory in 30 days, by name.
 	peaks map[string]int64
 	own   own
-	kept  map[string]bool // what the user said about protection (rules_protect.go)
+	// summed is the last minute whose sum is in the history (serverMachine).
+	summed int64
+	kept   map[string]bool // what the user said about protection (rules_protect.go)
 }
 
 var (
@@ -82,7 +88,11 @@ func (s *Service) init(st *store, log *slog.Logger) {
 	}
 	s.store, s.log = st, log
 	s.turned, s.asked, s.looks = make(chan struct{}, 1), make(chan struct{}, 1), make(chan struct{}, 1)
-	s.status = Status{Health: Checking, Since: s.now().UTC()}
+	s.status = Status{Health: Checking, Kind: KindLocal, Since: s.now().UTC()}
+	if s.server != nil {
+		s.status.Kind, s.status.Provider, s.status.Socket = KindServer, ProviderServer, s.server.tunnel.local
+	}
+	s.hurry = make(chan struct{}, 1)
 	s.boxes, s.peaks = map[string]*box{}, map[string]int64{}
 	s.stale, s.dirty = map[string]bool{}, map[string]bool{}
 }
@@ -120,14 +130,21 @@ func (s *Service) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 // watch looks at Docker's health for as long as ctx lasts.
 func (s *Service) watch(ctx context.Context) {
 	m := &monitor{sys: s.sys, now: s.now, health: Checking}
+	look, pause := m.look, func() time.Duration {
+		if m.health == Absent {
+			return absentEvery
+		}
+		return pingEvery
+	}
+	if s.server != nil {
+		m := &serverMonitor{sv: s.server, now: s.now, health: Checking}
+		look, pause = m.look, m.every
+	}
 	for {
-		if v, ok := m.look(ctx); ok {
+		if v, ok := look(ctx); ok {
 			s.apply(v)
 		}
-		every := pingEvery
-		if m.health == Absent {
-			every = absentEvery
-		}
+		every := pause()
 		select {
 		case <-ctx.Done():
 			return
@@ -230,6 +247,22 @@ func (s *Service) readPeaks(ctx context.Context) error {
 	defer s.mu.Unlock()
 	s.peaks = peaks
 	return nil
+}
+
+// host is the server that Docker runs on, "" for this computer.
+func (s *Service) host() string {
+	if s.server == nil {
+		return ""
+	}
+	return s.server.host
+}
+
+// Socket is where Docker is reached from here now, "" when that is not known.
+// For a server it is the near end of the ssh connection.
+func (s *Service) Socket() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.status.Socket
 }
 
 // usable is the client while Docker is healthy, and which time that is.

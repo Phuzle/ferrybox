@@ -16,6 +16,7 @@
     "docker-rules",
     "docker-cleanup",
     "docker",
+    "docker-servers",
     "undo",
     "security",
     "troubleshooting",

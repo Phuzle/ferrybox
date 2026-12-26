@@ -112,6 +112,11 @@ See [Docker](docker.md).
 | `ferrybox docker repair` | Brings the connection to Docker back, without a restart |
 | `ferrybox docker cleanup` | Lists what Docker keeps and nothing uses |
 | `ferrybox docker cleanup free` | Removes what you name of it, after a question |
+| `ferrybox docker servers` | Lists the servers whose Docker ferrybox looks after |
+| `ferrybox docker servers add HOST` | Adds one, over ssh |
+| `ferrybox docker servers remove HOST` | Forgets it. Nothing changes on the server |
+
+With `--on HOST`, each of these is about Docker on that server. See [Docker on servers](docker-servers.md).
 
 ## ferrybox itself
 

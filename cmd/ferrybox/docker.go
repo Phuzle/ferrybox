@@ -41,6 +41,7 @@ var dockerCommands = []command{
 	{"protect", "keep rules away from containers", dockerProtect("protect", true)},
 	{"unprotect", "let rules stop, restart and limit containers", dockerProtect("unprotect", false)},
 	{"cleanup", "show what Docker keeps and nothing uses, and free it", dockerCleanup},
+	{"servers", "list the servers whose Docker ferrybox looks after, add and remove them", dockerServers},
 }
 
 var dockerWorkspace string
@@ -49,16 +50,17 @@ func runDocker(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("docker", stderr)
 	fs.StringVar(&dockerWorkspace, "workspace", "", "workspace `dir` (default $"+daemon.WorkspaceEnv+", else "+daemon.DefaultWorkspace+")")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: "+prog+" docker [-workspace dir] <command> [flags]")
+		fmt.Fprintln(stderr, "Usage: "+prog+" docker [-workspace dir] [-on server] <command> [flags]")
 		fmt.Fprintln(stderr, "How Docker is, what its containers use and used, and what can be done to them.")
 		fmt.Fprintln(stderr, "If Docker does not answer, begin with "+prog+" docker diagnose.")
+		fmt.Fprintln(stderr, "With -on <server> a command is about Docker on that server: see "+prog+" docker servers.")
 		fmt.Fprintln(stderr)
 		writeCommands(stderr, dockerCommands)
 		fmt.Fprintln(stderr)
 		fmt.Fprintln(stderr, "status and diagnose exit with 0 if Docker is healthy, 3 if it is not, and 1 if")
 		fmt.Fprintln(stderr, "ferrybox could not say.")
 	}
-	dockerWorkspace = ""
+	dockerWorkspace, dockerOn = "", ""
 	if code, ok := parse(fs, args); !ok {
 		return code
 	}
@@ -89,7 +91,7 @@ func dockerGet(path string, out any) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	return api.NewSocketClient(ws.SocketPath()).Get(ctx, path, out)
+	return api.NewSocketClient(ws.SocketPath()).Get(ctx, dockerAt(path), out)
 }
 
 // dockerFlags are the flags of a command without arguments.
@@ -130,22 +132,27 @@ func dockerStatus(args []string, stdout, stderr io.Writer) int {
 	}
 	writeDockerStatus(stdout, st, time.Now())
 	if st.Health != docker.Healthy && st.Health != docker.Checking {
-		fmt.Fprintln(stdout, "\nWhat to do: "+prog+" docker diagnose")
+		fmt.Fprintln(stdout, "\nWhat to do: "+prog+" docker diagnose"+dockerOnArg())
 	}
 	return dockerCode(st)
 }
 
 // dockerHealth is a state in words.
-func dockerHealth(h docker.Health) string {
-	switch h {
+func dockerHealth(st docker.Status) string {
+	switch h := st.Health; h {
+	case docker.NoPermission:
+		return "no permission to use it"
 	case docker.Unreachable:
+		if st.Kind == docker.KindServer {
+			return "cannot be reached"
+		}
 		return "unreachable, but still running"
 	case docker.Fault:
 		return "not working"
 	case docker.Absent:
 		return "not found"
 	}
-	return string(h)
+	return string(st.Health)
 }
 
 func writeDockerStatus(w io.Writer, st docker.Status, now time.Time) {
@@ -155,7 +162,7 @@ func writeDockerStatus(w io.Writer, st docker.Status, now time.Time) {
 	if !st.Since.IsZero() {
 		since = ", for " + shortDuration(now.Sub(st.Since))
 	}
-	line("Docker", "%s%s", dockerHealth(st.Health), since)
+	line("Docker", "%s%s", dockerHealth(st), since)
 	if st.Why != "" {
 		line("Why", "%s", st.Why)
 	}
@@ -165,6 +172,8 @@ func writeDockerStatus(w io.Writer, st docker.Status, now time.Time) {
 	switch {
 	case st.Provider == docker.ProviderColima:
 		line("Runs in", "Colima, profile %s", st.Profile)
+	case st.Kind == docker.KindServer:
+		line("Reached over", "ssh")
 	case st.Socket != "":
 		line("Socket", "%s", st.Socket)
 	}
@@ -172,8 +181,12 @@ func writeDockerStatus(w io.Writer, st docker.Status, now time.Time) {
 		if st.Health != docker.Healthy {
 			line("Last seen", "%s ago:", shortDuration(now.Sub(st.At)))
 		}
-		line("CPU", "%.0f%% of %d", m.CPU, m.CPUs)
-		line("Memory", "%s of %s", history.Size(m.MemoryUsed), history.Size(m.Memory))
+		by := ""
+		if m.ContainersOnly {
+			by = " by the containers"
+		}
+		line("CPU", "%.0f%%%s of %d", m.CPU, by, m.CPUs)
+		line("Memory", "%s%s of %s", history.Size(m.MemoryUsed), by, history.Size(m.Memory))
 		if m.Disk > 0 {
 			line("Disk", "%s of %s", history.Size(m.DiskUsed), history.Size(m.Disk))
 		}
@@ -196,7 +209,7 @@ func dockerDiagnose(args []string, stdout, stderr io.Writer) int {
 	if err := dockerGet("/v1/docker", &st); err != nil {
 		return dockerFail(stderr, "diagnose", err)
 	}
-	d := diagnosis{st, docker.Advise(st)}
+	d := diagnosis{st, docker.AdviseFor(dockerOn, st)}
 	if asJSON {
 		if code := printJSON(stdout, stderr, d); code != exitOK {
 			return code
@@ -240,7 +253,7 @@ func dockerContainers(args []string, stdout, stderr io.Writer) int {
 
 func writeContainers(w io.Writer, list docker.Containers, all bool, now time.Time) {
 	if list.Health != docker.Healthy {
-		fmt.Fprintf(w, "Docker is %s.", dockerHealth(list.Health))
+		fmt.Fprintf(w, "Docker is %s.", dockerHealth(docker.Status{Health: list.Health}))
 		if len(list.Containers) > 0 {
 			fmt.Fprintf(w, " This is the list from %s ago.", shortDuration(now.Sub(list.At)))
 		}

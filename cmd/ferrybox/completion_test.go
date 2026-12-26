@@ -397,6 +397,7 @@ func TestCompleteHelper(t *testing.T) {
 		`INSERT INTO ssh_forwards (host, kind, bind_port, target_host, target_port, created_at) VALUES ('prod', 'L', 5432, 'localhost', 5432, '2026-01-01T00:00:00Z')`,
 		`INSERT INTO ssh_groups (name, created_at) VALUES ('web', '2026-01-01T00:00:00Z')`,
 		`INSERT INTO docker_series (name, seen) VALUES ('', unixepoch() / 3600), ('shop-db', unixepoch() / 3600), ('long-gone', 1)`,
+		`INSERT INTO docker_places (host, file, socket, added) VALUES ('prod', 'a.db', '/var/run/docker.sock', 1)`,
 	} {
 		if _, err := d.ExecContext(ctx, q); err != nil {
 			t.Fatal(err)
@@ -410,6 +411,7 @@ func TestCompleteHelper(t *testing.T) {
 		"forwards":   "1\tprod -L 5432:localhost:5432\n",
 		"groups":     "web\n",
 		"containers": "shop-db\n",
+		"servers":    "prod\n",
 		"profiles":   "default\tother\ndev\tsso\n",
 		"sessions":   "corp\thttps://corp.example/start\n",
 	}

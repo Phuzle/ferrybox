@@ -472,7 +472,7 @@ func TestExplainRun(t *testing.T) {
 		{400, `invalid mount config for type "bind": bind source path does not exist: /x`}:             "folder_unseen",
 		{500, "ports are not available"}:                                                               "port_taken",
 	} {
-		if e, ok := explainRun(said, q).(*ctlError); !ok || e.Code != code {
+		if e, ok := (&Control{}).explainRun(said, q).(*ctlError); !ok || e.Code != code {
 			t.Errorf("%s: %v", said.Message, e)
 		}
 	}

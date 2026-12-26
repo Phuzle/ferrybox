@@ -142,6 +142,9 @@ func (s *Service) statusLocked() Status {
 	if st.Health == "" {
 		st.Health = Checking // not started yet
 	}
+	if st.Kind == "" {
+		st.Kind = KindLocal
+	}
 	if st.Machine != nil {
 		m := *st.Machine
 		m.CPU = round2(m.CPU)

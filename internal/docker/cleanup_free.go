@@ -448,7 +448,7 @@ func freed(results []CleanupResult, items []cleanItem, before, after *cleanRead)
 func (x *Cleanup) record(j CleanupJob, items []cleanItem, by string) {
 	removed, failed := j.count(ItemRemoved), j.count(ItemFailed)
 	e := history.Event{Kind: history.Docker, Object: "Cleanup", Result: history.OK, Link: "/docker/cleanup",
-		Text: "Freed " + amountText(j.Freed, !j.Measured) + " of Docker's disk " + by}
+		Text: "Freed " + amountText(j.Freed, !j.Measured) + " of Docker's disk" + onHost(x.Control.Host) + " " + by}
 	parts := []string{}
 	names := map[string][]string{}
 	for n, r := range j.Items {
