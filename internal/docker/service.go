@@ -62,6 +62,7 @@ type Service struct {
 	own   own
 	// summed is the last minute whose sum is in the history (serverMachine).
 	summed int64
+	sumAt  time.Time       // when a server's sum last had all of them
 	kept   map[string]bool // what the user said about protection (rules_protect.go)
 }
 
