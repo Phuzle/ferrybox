@@ -1,21 +1,23 @@
+import { PlaceSwitcher } from "@/components/docker-place-switcher"
 import { HealthDot, healthLabel } from "@/components/health-dot"
 import { SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar"
 import type { HostsResponse } from "@/lib/api"
 import { currentPage, type Area } from "@/lib/areas"
+import { dockerLink, hasPage, linkPlace } from "@/lib/docker-place"
 import { hostPath, hostsKeys } from "@/lib/hosts"
 import type { Page } from "@/lib/nav"
 import { shownHealth, visible } from "@/lib/overview"
-import { Link } from "@/lib/router"
+import { Link, useSearch } from "@/lib/router"
 import { useQuery } from "@/lib/use-query"
 
 export type Badges = Record<string, number>
 
-function PageRow({ page, active, badge }: { page: Page; active: boolean; badge?: number }) {
+function PageRow({ page, href, active, badge }: { page: Page; href: string; active: boolean; badge?: number }) {
   const Icon = page.icon
   return (
     <SidebarMenuItem>
       <SidebarMenuButton asChild isActive={active}>
-        <Link href={page.path} aria-current={active ? "page" : undefined}>
+        <Link href={href} aria-current={active ? "page" : undefined}>
           <Icon />
           <span>{page.title}</span>
         </Link>
@@ -29,17 +31,20 @@ function PageRow({ page, active, badge }: { page: Page; active: boolean; badge?:
 // list that opens beside the rail.
 export function NavPages({ area, path, badges, brief }: { area: Area; path: string; badges: Badges; brief?: boolean }) {
   const hosts = !!area.hosts && !brief
+  // Docker's pages are those of the place one looks at.
+  const at = linkPlace(path, useSearch())
   // The hosts further down mark a host's own page themselves.
   const current = hosts && path.startsWith("/ssh/hosts/") ? undefined : currentPage(area, path)
   return (
     <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto py-1">
+      {area.places && !brief && <PlaceSwitcher className="mx-2 mt-1 mb-1 rounded-md border" />}
       {area.groups.map((g) => (
         <SidebarGroup key={g.label ?? ""} className="py-1">
           {g.label && <SidebarGroupLabel>{g.label}</SidebarGroupLabel>}
           <SidebarGroupContent>
             <SidebarMenu>
-              {g.pages.map((p) => (
-                <PageRow key={p.path} page={p} active={current === p.path} badge={badges[p.path]} />
+              {g.pages.filter((p) => hasPage(p.path, at)).map((p) => (
+                <PageRow key={p.path} page={p} href={dockerLink(p.path, at)} active={current === p.path} badge={badges[p.path]} />
               ))}
             </SidebarMenu>
           </SidebarGroupContent>

@@ -45,7 +45,7 @@ const none = () => new Response(null, { status: 204 })
 
 // ---- what there is
 
-const machine: Machine = { cpus: 2, cpu: 23, memory: 3.8 * GB, memory_used: 2.6 * GB, disk: 28 * GB, disk_used: 20.5 * GB, arch: "x86_64" }
+const machine: Machine = { cpus: 2, cpu: 23, memory: 3.8 * GB, memory_used: 2.6 * GB, disk: 28 * GB, disk_used: 20.5 * GB, arch: "x86_64", containers_only: true }
 const tag = "2026.12.4"
 
 function shop(now: number): MockContainer[] {

@@ -98,8 +98,8 @@ function Answer({ v, looks }: { v: DockerView; looks: number }) {
 function Room({ m, at }: { m: Machine; at?: string }) {
   const place = usePlace()
   const parts: [string, number, string][] = [
-    ["Memory", percent(m.memory_used, m.memory), `${size(m.memory_used)} of ${size(m.memory)}`],
-    ["Processor", m.cpu, `${cpuText(m.cpu)} of ${m.cpus} cores`],
+    [m.containers_only ? "Memory of the containers" : "Memory", percent(m.memory_used, m.memory), `${size(m.memory_used)} of ${size(m.memory)}`],
+    [m.containers_only ? "Processor time of the containers" : "Processor", m.cpu, `${cpuText(m.cpu)} of ${m.cpus} cores`],
   ]
   if (m.disk && m.disk_used !== undefined) parts.push(["Disk", percent(m.disk_used, m.disk), `${size(m.disk_used)} of ${size(m.disk)}`])
   return (
@@ -174,7 +174,7 @@ function MemoryChart({ machine }: { machine?: Machine }) {
   const history = useQuery<Series>(keys.history(range), { pollMs: historyPoll(range) })
   const d = history.data && drawn(history.data, "memory")
   return (
-    <Section title="Memory in use" plain actions={<Segments label="Time" value={range} options={ranges} onPick={setRange} />}>
+    <Section title={machine?.containers_only ? "Memory of the containers" : "Memory in use"} plain actions={<Segments label="Time" value={range} options={ranges} onPick={setRange} />}>
       {d ? (
         // In GB, so that the scale has round steps.
         <LineChart
@@ -186,7 +186,7 @@ function MemoryChart({ machine }: { machine?: Machine }) {
           points={400}
           format={(x) => size(x * GB)}
           tick={(x) => `${Number(x.toFixed(2))} GB`}
-          label={at ? `Memory in use on ${at}` : "Memory in use on the machine Docker runs on"}
+          label={at ? `Memory of the containers on ${at}` : "Memory in use on the machine Docker runs on"}
           level={machine && { value: machine.memory / GB, label: "All there is" }}
           gap="Not measured"
         />

@@ -295,9 +295,9 @@ function Dashboard({
   const hosts = useQuery<HostsResponse>(hostsKeys.list, { pollMs: 15_000 })
   const aws = useQuery<AWSStatus>("/v1/aws/status", { pollMs: 60_000 })
   const prompts = useQuery<{ prompts: Prompt[] }>("/v1/prompts", { pollMs: 10_000 })
-  // For Home, what needs you, and the command box's apps.
   // For the command box and the hosts' pages.
   useQuery<PlaceList>(placesKey, { pollMs: 60_000 })
+  // For Home, what needs you, and the command box's apps.
   const backups = useQuery<SyncApps>(syncKeys.apps, { pollMs: 60_000 })
   const schedules = useQuery<{ schedules: Schedule[] }>(pullKeys.schedules, { pollMs: 60_000 })
   const pulls = useQuery<{ apps: PullApp[] }>(pullKeys.pulls, { pollMs: 60_000 })

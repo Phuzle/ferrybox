@@ -178,7 +178,8 @@ function Unknown({ at }: { at: string }) {
 export function DockerPage({ v, header, what, children }: { v: Docker; header: React.ReactNode; what: string; children: React.ReactNode }) {
   return (
     <>
-      <PlaceSwitcher className="-mb-3 -ml-2.5" />
+      {/* The side panel has it, where it shows. */}
+      <PlaceSwitcher className="-mb-3 -ml-2.5 [[data-nav-panel]_&]:hidden" />
       {v.unknown ? <PageHeader title="Docker" /> : header}
       {v.unknown ? (
         <Unknown at={v.place} />

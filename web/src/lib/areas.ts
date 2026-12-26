@@ -13,6 +13,8 @@ export type Area = {
   groups: { label?: string; pages: Page[] }[]
   // hosts: the panel lists the hosts, too.
   hosts?: boolean
+  // places: the panel begins with whose Docker the pages show.
+  places?: boolean
   // low areas are at the foot of the rail.
   low?: boolean
 }
@@ -34,7 +36,7 @@ export const areas: Area[] = [
       { label: "Health", pages: pages("/sync/integrity", "/sync/tests", "/sync/storage") },
     ],
   },
-  { id: "docker", title: "Docker", icon: ContainerIcon, groups: [{ pages: section("Docker") }] },
+  { id: "docker", title: "Docker", icon: ContainerIcon, groups: [{ pages: section("Docker") }], places: true },
   { id: "aws", title: "AWS", icon: CloudIcon, groups: [{ pages: section("AWS") }] },
   { id: "timeline", title: timelinePage.title, icon: ScrollTextIcon, groups: [{ pages: [timelinePage] }], low: true },
   { id: "settings", title: settingsPage.title, icon: SlidersHorizontalIcon, groups: [{ pages: settingsTabs }], low: true },

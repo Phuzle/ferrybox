@@ -17,6 +17,9 @@ export type Machine = {
   disk?: number
   disk_used?: number
   arch: string
+  /** cpu and memory_used are what all containers use together: the rest of a
+   *  server is not measured. */
+  containers_only?: boolean
 }
 
 export type DockerStatus = {
