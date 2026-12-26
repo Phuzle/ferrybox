@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -858,27 +859,35 @@ func TestBusyInput(t *testing.T) {
 // What waits for a program that does not read is not typed after a lock.
 func TestLockDropsWaitingInput(t *testing.T) {
 	t.Parallel()
-	g := newRig(t, `stty raw -echo; echo ready.; sleep 2; echo reads.; exec cat`)
+	g := newRig(t, `stty raw -echo; echo ready.; sleep 4; echo reads.; exec cat`)
 	b := g.browser()
 	b.unlock()
 	id := b.open("web")
 	s := b.stream(id, 0)
 	s.until("ready.")
 	waiting := make(chan int)
-	taken := 0 // read after waiting has answered
+	var taken atomic.Int32
 	go func() {
 		// The first ones fill the terminal, the last one waits its turn.
 		for {
 			resp := b.request("POST", "/v1/terminals/"+id+"/input", strings.Repeat("x", 4096)+"LATE")
 			resp.Body.Close()
+			if resp.StatusCode == 503 {
+				continue // waited for as long as it may: once more
+			}
 			if resp.StatusCode != 204 {
 				waiting <- resp.StatusCode
 				return
 			}
-			taken++
+			taken.Add(1)
 		}
 	}()
-	time.Sleep(200 * time.Millisecond)
+	// Until nothing more is taken: on a busy computer that can last.
+	for n, since := int32(0), time.Now(); time.Since(since) < 300*time.Millisecond; time.Sleep(10 * time.Millisecond) {
+		if now := taken.Load(); now != n || now == 0 {
+			n, since = now, time.Now()
+		}
+	}
 	b.do("POST", "/v1/terminals/lock", "", 204)
 	if code := <-waiting; code != 423 {
 		t.Errorf("the waiting one: %d", code)
@@ -890,8 +899,8 @@ func TestLockDropsWaitingInput(t *testing.T) {
 	owner.do("POST", "/v1/terminals/"+id+"/input", "after.", 204)
 	s.until("after.")
 	// What the system had before the lock is typed; what waited here is not.
-	if n := strings.Count(s.out.String(), "LATE"); n >= taken {
-		t.Errorf("all %d of %d pieces were typed, also the one that waited", n, taken)
+	if n := strings.Count(s.out.String(), "LATE"); n >= int(taken.Load()) {
+		t.Errorf("all %d of %d pieces were typed, also the one that waited", n, taken.Load())
 	}
 }
 

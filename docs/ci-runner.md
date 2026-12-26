@@ -26,6 +26,7 @@ On that Mac, from your own admin account:
 1. Remove a runner that is there already. In its folder: `./svc.sh uninstall` if it runs as a service (or stop
    `./run.sh`), then `./config.sh remove`.
 2. Run `./ci-runner-macos.sh` (from `scripts/`). It says what it will do and asks.
-3. `./ci-runner-macos.sh --check` shows the limits at any time, `--remove` takes all of it away.
+3. `./ci-runner-macos.sh --check` shows the limits at any time. After a change to the script, `--update` writes them
+   again and restarts the runner. `--remove` takes all of it away.
 
 The Mac must be awake to take a job. A job waits for up to 24 hours.
