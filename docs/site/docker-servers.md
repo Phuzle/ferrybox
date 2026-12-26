@@ -3,7 +3,7 @@ title: Docker on servers
 description: Look after Docker on your servers, over ssh, with nothing installed there.
 ---
 
-ferrybox does for Docker on a server what it does for Docker on this computer: charts, logs, limits, start and stop, alerts, rules and cleanup. It goes in over ssh. Nothing is installed on the server, and no port is opened there.
+ferrybox does for Docker on a server what it does for Docker on this computer: charts, logs, limits, start and stop, projects from a compose file, alerts, rules and cleanup. It goes in over ssh. Nothing is installed on the server, and no port is opened there.
 
 ## What it needs
 
@@ -41,11 +41,12 @@ ferrybox docker status --on web1
 ferrybox docker containers --on web1
 ferrybox docker logs -f --on web1 api
 ferrybox docker restart --on web1 api
+ferrybox docker compose up --on web1 compose.yaml
 ```
 
 `--on` can also stand right after `docker`. For `docker alerts settings` that is its only place, since that command has an `-on` of its own: `ferrybox docker --on web1 alerts settings`.
 
-What you name is on the server: `-v /srv/site:/site` is the server's folder, so write its whole path. `-p 8080:80` is the server's port 8080, and only the server itself reaches it. To reach it from here, use a [tunnel](ssh/tunnels.md).
+What you name is on the server: `-v /srv/site:/site` is the server's folder, so write its whole path. `-p 8080:80` is the server's port 8080, and only the server itself reaches it. To reach it from here, use a [tunnel](ssh/tunnels.md). The same holds for [a compose file](docker-compose.md#on-a-server).
 
 ## Alerts and rules
 
@@ -73,6 +74,8 @@ ferrybox docker servers remove web1
 ```
 
 ferrybox forgets the server, with its charts, alerts and rules. Nothing changes on the server.
+
+The compose files of projects that you started there from here are deleted too, and ferrybox names those projects before it asks. They run on, but ferrybox can no longer change them. If you still need a file, copy it first.
 
 ## What is different on a server
 

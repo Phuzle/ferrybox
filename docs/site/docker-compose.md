@@ -56,7 +56,7 @@ The menu of the project in [Containers](dashboard:/docker/containers) has:
 > [!WARNING]
 > A volume that you tick is removed with all data in it. That cannot be brought back.
 
-A project that was started elsewhere shows where its file is. You can stop and start it, but not change its file from here.
+A project that was started elsewhere shows where its file is. You can stop and start its containers. ferrybox does not edit, update or remove it: its file may need values that only the script that started it knows, and without them it could get other versions.
 
 ## In a terminal
 
@@ -69,9 +69,26 @@ ferrybox docker compose down shop
 
 `up` reads the `.env` file beside it, and other files that it names. To change a project, change the file and run `up` again.
 
+## On a server
+
+It works the same for [Docker on a server](docker-servers.md). Switch to the server in the dashboard, or name it in a terminal:
+
+```sh
+ferrybox docker compose up --on web1 compose.yaml
+ferrybox docker compose ls --on web1
+```
+
+- `docker compose` is needed on this computer only.
+- The compose file and `.env` stay on this computer. The containers get their values.
+- A folder or file in `volumes:` is one of the server. Write its whole path, such as `/srv/notes/data:/data`. `./data` would be a folder of this computer, so ferrybox refuses it.
+- To give a container a small file, write its text in the compose file, under `configs:` with `content:`.
+- The ports are the server's. Only the server itself reaches them, unless you choose otherwise.
+
+If the connection breaks while a project starts, ferrybox tries again. If it does not come back, the project is **Not known**: it may run or not. Look at it when the server answers again.
+
 ## Where the files are kept
 
-In ferrybox's own folder, under `docker/compose`. Only your user can read them. Passwords in them are hidden in the dashboard until you ask for them.
+In ferrybox's own folder on this computer, under `docker/compose`. Only your user can read them. Passwords in them are hidden in the dashboard until you ask for them.
 
 ## What can go wrong
 
@@ -79,5 +96,6 @@ In ferrybox's own folder, under `docker/compose`. Only your user can read them. 
 | --- | --- | --- |
 | docker compose is not here | ferrybox uses that program to read the file | Install it with the command that is shown, then check again |
 | ferrybox does not do this | It would give a container power over this computer | Take the line out, or use `docker compose` in a terminal |
+| Write the whole path there | On a server, a path must be the server's | Write it from `/` on, or use a volume |
 | A name is taken | There is a project or container with it | Give the project another name |
 | It was not started, as it waits for another | The other one failed first | Look at that one's log |
