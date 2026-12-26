@@ -63,7 +63,7 @@ func (c *cannedDocker) Routes() []api.Route {
 		io.WriteString(w, body)
 	})
 	var out []api.Route
-	for _, m := range []string{"GET", "POST", "PATCH", "DELETE"} {
+	for _, m := range []string{"GET", "POST", "PUT", "PATCH", "DELETE"} {
 		out = append(out, api.Route{Pattern: m + " /v1/docker/", Handler: h})
 	}
 	return out
@@ -159,7 +159,7 @@ func TestDockerControlCLI(t *testing.T) {
 			t.Errorf("%s: %+v", name, cmd)
 		}
 		args := map[string][]string{"limits": {"-m", "1g", "web"}, "rm": {"-y", "web"}, "logs": {"-f", "web"},
-			"status": {}, "diagnose": {}, "containers": {}, "usage": {}, "repair": {}}[name]
+			"status": {}, "diagnose": {}, "containers": {}, "usage": {}, "repair": {}, "alerts": {}}[name]
 		if args == nil {
 			args = []string{"web"}
 		}
