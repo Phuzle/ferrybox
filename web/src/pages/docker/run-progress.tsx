@@ -120,7 +120,7 @@ export function FailedRun({ why, busy, onBack, onPort, onAgain, onOpen }: { why:
 
 // UnlockRun asks for the dashboard password, as the terminals do. It is here
 // while it is typed; sending it empties the field.
-export function UnlockRun({ why, onBack, onUnlocked }: { why: Failure; onBack: () => void; onUnlocked: () => void }) {
+export function UnlockRun({ why, action = "Unlock and run", onBack, onUnlocked }: { why: Pick<Failure, "title" | "body">; action?: string; onBack: () => void; onUnlocked: () => void }) {
   const id = React.useId()
   const [password, setPassword] = React.useState("")
   const [busy, setBusy] = React.useState(false)
@@ -166,7 +166,7 @@ export function UnlockRun({ why, onBack, onUnlocked }: { why: Failure; onBack: (
         </Button>
         <Button type="submit" disabled={busy || !password}>
           {busy && <Spinner data-icon="inline-start" />}
-          Unlock and run
+          {action}
         </Button>
       </DialogFooter>
     </form>

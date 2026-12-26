@@ -120,7 +120,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		}
 		_, ok := c.Host(host, sshm.LocalUser())
 		return ok
-	}}
+	}, With: docker.WithCompose}
 	activitySources := []activity.Source{awsConfig, forwards, health, drops, awsSessions, updater, syncSvc, rotations, setups, pulls, tests, dockerPlaces}
 	// What a restart into a new version waits for (selfupdate.Busy): the
 	// finite jobs in Activity (sign-ins, login and profile checks, backup

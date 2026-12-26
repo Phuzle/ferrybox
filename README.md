@@ -105,6 +105,8 @@ soon, a menu bar app. Nothing it writes locks you in: plain `ssh <host>` keeps w
 - Runs as a background service (launchd or systemd), and **upgrades itself** after `brew upgrade`
 - A **Docker** section (`ferrybox docker`): if Docker answers, what each container uses and used, logs, limits, start, stop
   and run; and a repair of a broken connection to Colima that restarts no container
+- Whole **projects from a compose file** (`ferrybox docker compose`): paste or upload it, see what it makes, start, edit,
+  update and remove it
 - Docker **alerts** (`ferrybox docker alerts`), **rules** that stop, start and repair (`docker rules`, off until you turn them
   on), and a **cleanup** that lists what nothing uses before it frees anything (`docker cleanup`)
 - The same for Docker **on your servers**, over ssh with nothing installed there (`docker servers add <host>`, then
@@ -292,6 +294,7 @@ ferrybox kube contexts             # kubeconfig contexts, their health and the A
 ferrybox forwards add -kube <context> -n <ns> svc/web 8080:80   # a supervised kubectl port-forward
 
 ferrybox docker containers         # what runs, and what it uses; also logs, start, stop, limits, run
+ferrybox docker compose up <file>  # a whole project from a compose file; also ls, update and down
 ferrybox docker diagnose           # why Docker does not answer; `ferrybox docker repair` mends the connection to Colima
 ferrybox docker servers add web1   # Docker on a server, over ssh; then `ferrybox docker containers --on web1`
 ferrybox docker alerts             # what needs you in Docker; also `docker rules` and `docker cleanup`
@@ -352,7 +355,7 @@ What v0.4.0 has. `main` may be ahead of it: see the [releases](https://github.co
 | Hosts | `~/.ssh/config` read and watched; add, edit and remove ferrybox's hosts behind one `Include` line; Hosts screen and a page per host, with its history and file drops. In the CLI: groups, health, quick connect, prompts, `known_hosts`, drop. Server setup for a new Ubuntu or Debian server; terminals on this computer or in the dashboard | Dokploy and Coolify addons |
 | Tunnels | One Tunnels page for ssh forwards (`-L`, `-R`, `-D`), SSM tunnels to AWS databases and kubectl port-forwards: on/off, history, live log. The dashboard creates `-L` and `-D` forwards bound to loopback; `-R` and public listeners are CLI only | |
 | AWS | SSO sessions (sign-in, delete with undo), accounts and roles to profiles, whoami, expiry alerts, default profile; RDS list, SSM tunnels, IAM tokens, a Connect section; EKS clusters, kubeconfig contexts and kubectl port-forwards; plaintext keys into the Keychain; History with revert; Sessions, Databases and Clusters screens | |
-| Docker | Colima, any other local Docker, and Docker on servers over ssh: health, usage with a year of history, containers (start, stop, restart, remove, limits, logs, run), a repair of Colima's connection, alerts, rules and cleanup | Restarting the virtual machine, Colima's settings |
+| Docker | Colima, any other local Docker, and Docker on servers over ssh: health, usage with a year of history, containers (start, stop, restart, remove, limits, logs, run, projects from a compose file), a repair of Colima's connection, alerts, rules and cleanup | Restarting the virtual machine, Colima's settings |
 | Activity and upgrades | Background jobs with cancel, stop and retry; `brew upgrade` is enough: ferrybox restarts itself on the new version; Upgrade available in the header | |
 | Notifications | In the dashboard and as system alerts, set per event in Settings | Menu bar app |
 | Sync | Store, push API, signed receipts, retention, scrub, restore, TypeScript client, pull over SSH on demand and on schedules, alerts for failed and late backups, test restores; Sync screens. The dashboard only fills in a new backup: `ferrybox approve` sets it up | |
