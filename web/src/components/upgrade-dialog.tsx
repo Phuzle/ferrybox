@@ -1,7 +1,11 @@
 import * as React from "react"
 import {
   ArrowUpCircleIcon,
+  CheckIcon,
+  ChevronRightIcon,
+  CircleIcon,
   ExternalLinkIcon,
+  RotateCwIcon,
   TriangleAlertIcon,
 } from "lucide-react"
 
@@ -11,6 +15,11 @@ import { Cli } from "@/components/page"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible"
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -18,6 +27,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { Progress } from "@/components/ui/progress"
 import { Spinner } from "@/components/ui/spinner"
 import {
   Tooltip,
@@ -26,11 +36,15 @@ import {
 } from "@/components/ui/tooltip"
 import { runAction } from "@/lib/actions"
 import type { Status } from "@/lib/api"
-import { dateTime } from "@/lib/format"
+import { dateTime, formatUptime } from "@/lib/format"
 import { queryCache } from "@/lib/query"
 import {
   badgeShown,
   brewSteps,
+  connection,
+  downloadPercent,
+  downloadText,
+  leftText,
   loadedVersion,
   pageIdle,
   releasesURL,
@@ -41,6 +55,7 @@ import {
   v,
   versionChanged,
   type UpdateInfo,
+  type UpdateProgress,
   type UpdateResponse,
 } from "@/lib/update"
 import { useQuery } from "@/lib/use-query"
@@ -48,7 +63,7 @@ import { useQuery } from "@/lib/use-query"
 // The upgrade dialog (convention 4): from the header's "Upgrade available"
 // button, the command box and Settings. It says what the upgrade does and
 // what it interrupts, runs brew through the daemon (POST
-// /v1/update/upgrade) with its output live, then waits for the daemon to
+// /v1/update/upgrade) and shows how far it is, then waits for the daemon to
 // come back as the new version and reloads the page. An install Homebrew
 // did not make gets the download steps instead.
 export function UpgradeDialog({
@@ -88,14 +103,37 @@ function UpgradeBody({ onClose }: { onClose: () => void }) {
 
   const upgrade = () => {
     setStarted(true)
-    void runAction(updateApi.upgrade, {
+    return runAction(updateApi.upgrade, {
       success: "Upgrade started",
       error: "Could not start the upgrade",
       invalidate: [updateKeys.update, updateKeys.status],
     }).then((r) => {
       if (r.ok) queryCache.set(updateKeys.update, r.value)
       else setStarted(false)
+      return r.ok
     })
+  }
+
+  const [stopping, setStopping] = React.useState<"" | "cancel" | "again">("")
+  // cancel stops the download; with again, a new one starts once it has
+  // ended (brew gets a few seconds to stop).
+  const cancel = async (again: boolean) => {
+    setStopping(again ? "again" : "cancel")
+    setStarted(true)
+    const r = await runAction(updateApi.cancel, {
+      success: again ? undefined : "Upgrade cancelled",
+      error: "Could not cancel the upgrade",
+      invalidate: [updateKeys.update, updateKeys.status],
+    })
+    if (r.ok && again) {
+      for (let i = 0; i < 20; i++) {
+        const now = await updateApi.get().catch(() => undefined)
+        if (now && !now.job?.running) break
+        await new Promise((done) => setTimeout(done, 500))
+      }
+      await upgrade()
+    }
+    setStopping("")
   }
 
   const target = update?.latest ?? update?.available_version
@@ -132,9 +170,7 @@ function UpgradeBody({ onClose }: { onClose: () => void }) {
       {update && phase === "ready" && !update.available && (
         <p className="text-sm text-muted-foreground">
           ferrybox is up to date
-          {update.checked_at
-            ? ` (checked ${dateTime(update.checked_at)})`
-            : ""}
+          {update.checked_at ? ` (checked ${dateTime(update.checked_at)})` : ""}
           .{update.error ? ` The last check failed: ${update.error}.` : ""}
         </p>
       )}
@@ -143,11 +179,39 @@ function UpgradeBody({ onClose }: { onClose: () => void }) {
         <Warnings update={update} />
       )}
 
-      {(phase === "running" || phase === "failed" || (started && log)) && (
-        <pre className="max-h-64 overflow-auto rounded-md bg-muted p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap">
-          {log || "Starting brew…"}
-        </pre>
+      {(phase === "running" || phase === "restarting") && (
+        <Steps
+          progress={update?.progress}
+          restarting={phase === "restarting"}
+          version={v(
+            update?.available_version ?? job.data?.job?.installed ?? target
+          )}
+          waitingFor={update?.blocked_by ?? []}
+        />
       )}
+
+      {phase === "running" && (
+        <Slow
+          progress={update?.progress}
+          busy={stopping !== ""}
+          onAgain={() => void cancel(true)}
+        />
+      )}
+
+      {phase === "cancelled" && !stopping && (
+        <p className="text-sm text-muted-foreground">
+          The upgrade was cancelled. Nothing was changed: ferrybox keeps running{" "}
+          {v(update?.current)}.
+        </p>
+      )}
+
+      {log &&
+        (phase === "running" ||
+          phase === "restarting" ||
+          phase === "failed" ||
+          phase === "current") && (
+          <Output log={log} open={phase === "failed"} />
+        )}
 
       {phase === "failed" && (
         <Alert variant="destructive">
@@ -157,20 +221,6 @@ function UpgradeBody({ onClose }: { onClose: () => void }) {
             {job.data?.job?.error} ferrybox keeps running {v(update?.current)}.
           </AlertDescription>
         </Alert>
-      )}
-
-      {phase === "restarting" && (
-        <div className="flex items-center gap-2 text-sm">
-          <Spinner />
-          <span>
-            {v(update?.available_version ?? job.data?.job?.installed)} is
-            installed. Restarting
-            {update?.blocked_by?.length
-              ? ` when idle (waiting for: ${update.blocked_by.join(", ")})`
-              : "…"}{" "}
-            The page reloads when it answers.
-          </span>
-        </div>
       )}
 
       {phase === "manual-restart" && (
@@ -217,7 +267,7 @@ function UpgradeBody({ onClose }: { onClose: () => void }) {
             <Button variant="outline" onClick={onClose}>
               Cancel
             </Button>
-            <Button onClick={upgrade} disabled={started}>
+            <Button onClick={() => void upgrade()} disabled={started}>
               {started ? (
                 <Spinner data-icon="inline-start" />
               ) : (
@@ -226,13 +276,204 @@ function UpgradeBody({ onClose }: { onClose: () => void }) {
               Upgrade
             </Button>
           </>
+        ) : phase === "cancelled" || phase === "failed" ? (
+          <>
+            <Button variant="outline" onClick={onClose}>
+              Close
+            </Button>
+            <Button onClick={() => void upgrade()} disabled={stopping !== ""}>
+              <RotateCwIcon data-icon="inline-start" />
+              Try again
+            </Button>
+          </>
         ) : (
-          <Button variant="outline" onClick={onClose}>
-            {phase === "running" || phase === "restarting" ? "Hide" : "Close"}
-          </Button>
+          <>
+            {phase === "running" && (
+              <Button
+                variant="ghost"
+                onClick={() => void cancel(false)}
+                disabled={!update?.progress?.cancellable || stopping !== ""}
+              >
+                {stopping === "cancel" && <Spinner data-icon="inline-start" />}
+                Cancel upgrade
+              </Button>
+            )}
+            <Button variant="outline" onClick={onClose}>
+              {phase === "running" || phase === "restarting" ? "Hide" : "Close"}
+            </Button>
+          </>
         )}
       </DialogFooter>
     </>
+  )
+}
+
+// Steps is the upgrade as a list: what is done, what runs now with how far
+// it is, and what comes next.
+function Steps({
+  progress: p,
+  restarting,
+  version,
+  waitingFor,
+}: {
+  progress: UpdateProgress | undefined
+  restarting: boolean
+  version: string
+  waitingFor: string[]
+}) {
+  const now = restarting
+    ? 3
+    : { formula: 0, download: 1, install: 2 }[p?.step ?? "formula"]
+  const percent = downloadPercent(p)
+  const names = [
+    "Find the new version",
+    `Download ${version}`,
+    "Install",
+    "Restart ferrybox",
+  ]
+  return (
+    <ol className="grid gap-3 text-sm" aria-label="Upgrade progress">
+      {names.map((name, i) => {
+        const state = i < now ? "done" : i === now ? "now" : "next"
+        return (
+          <li
+            key={i}
+            aria-current={state === "now" ? "step" : undefined}
+            className="grid grid-cols-[1rem_1fr] gap-x-3"
+          >
+            <span className="flex h-5 items-center">
+              {state === "done" ? (
+                <CheckIcon className="size-4 text-ok-text" />
+              ) : state === "now" ? (
+                <Spinner />
+              ) : (
+                <CircleIcon className="size-4 text-muted-foreground/50" />
+              )}
+            </span>
+            <span className="flex justify-between gap-3">
+              <span
+                className={
+                  state === "now" ? "font-medium" : "text-muted-foreground"
+                }
+              >
+                {name}
+                {state === "done" && <span className="sr-only"> (done)</span>}
+              </span>
+              {state === "now" && !restarting && p && (
+                <Elapsed key={p.step} since={p.since} percent={percent} />
+              )}
+            </span>
+            {state === "now" && i === 1 && percent !== undefined && p && (
+              <span className="col-start-2 mt-2 grid gap-1.5">
+                <Progress
+                  value={percent}
+                  aria-label={`Download, ${percent}%`}
+                />
+                <span className="flex justify-between gap-3 text-xs text-muted-foreground tabular-nums">
+                  <span>{downloadText(p)}</span>
+                  <span>
+                    {connection(p) === "stalled"
+                      ? `nothing for ${formatUptime(p.idle_seconds ?? 0)}`
+                      : leftText(p)}
+                  </span>
+                </span>
+              </span>
+            )}
+            {state === "now" && i === 3 && (
+              <span className="col-start-2 mt-1 text-xs text-muted-foreground">
+                {waitingFor.length > 0
+                  ? `As soon as these finish: ${waitingFor.join(", ")}. `
+                  : ""}
+                This page reloads when the new version answers.
+              </span>
+            )}
+          </li>
+        )
+      })}
+    </ol>
+  )
+}
+
+// Elapsed is the step's percent, or how long it has run: something that
+// moves even when there is nothing to count.
+function Elapsed({
+  since,
+  percent,
+}: {
+  since: string
+  percent: number | undefined
+}) {
+  const [now, setNow] = React.useState(() => Date.now())
+  React.useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 1_000)
+    return () => window.clearInterval(id)
+  }, [])
+  return (
+    <span className="text-muted-foreground tabular-nums">
+      {percent !== undefined
+        ? `${percent}%`
+        : formatUptime((now - Date.parse(since)) / 1000)}
+    </span>
+  )
+}
+
+// Slow says why the download takes long, and offers a new start when
+// nothing arrives any more.
+function Slow({
+  progress,
+  busy,
+  onAgain,
+}: {
+  progress: UpdateProgress | undefined
+  busy: boolean
+  onAgain: () => void
+}) {
+  const state = connection(progress)
+  if (state === "stalled")
+    return (
+      <Alert>
+        <TriangleAlertIcon />
+        <AlertTitle>The download has stopped moving</AlertTitle>
+        <AlertDescription>
+          <p>
+            This happens when the network or a VPN changes on the way. A new
+            start uses the connection you have now.
+          </p>
+          <Button size="sm" className="mt-1" onClick={onAgain} disabled={busy}>
+            {busy ? (
+              <Spinner data-icon="inline-start" />
+            ) : (
+              <RotateCwIcon data-icon="inline-start" />
+            )}
+            Start again
+          </Button>
+        </AlertDescription>
+      </Alert>
+    )
+  return (
+    <p className="text-sm text-muted-foreground">
+      {state === "slow"
+        ? "GitHub answers slowly on this connection; a VPN or a company proxy can be the reason. "
+        : ""}
+      You can close this: the upgrade goes on, and the header shows how far it
+      is.
+    </p>
+  )
+}
+
+function Output({ log, open }: { log: string; open: boolean }) {
+  return (
+    <Collapsible defaultOpen={open} key={String(open)}>
+      <CollapsibleTrigger className="group flex items-center gap-1 rounded-sm text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+        <ChevronRightIcon className="size-4 transition-transform group-data-[state=open]:rotate-90" />
+        Homebrew&apos;s output
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <pre className="mt-2 max-h-48 overflow-auto rounded-md bg-muted p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap">
+          {log}
+        </pre>
+      </CollapsibleContent>
+    </Collapsible>
   )
 }
 
@@ -249,7 +490,8 @@ function Warnings({ update }: { update: UpdateInfo }) {
           <li>
             ferrybox does not run as its background service, so restart it
             yourself afterwards (
-            <Cli args="setup" />).
+            <Cli args="setup" />
+            ).
           </li>
         ) : busy.length > 0 ? (
           <li>
@@ -297,8 +539,7 @@ function ManualSteps({ notes }: { notes: string }) {
         </li>
         <li>Replace the ferrybox binary with the new one.</li>
         <li>
-          Run <Cli args="setup" /> to restart the
-          background service on it.
+          Run <Cli args="setup" /> to restart the background service on it.
         </li>
       </ol>
     </div>
@@ -315,8 +556,11 @@ export function UpgradeButton({
   onOpen: () => void
 }) {
   if (!badgeShown(update)) return null
+  const percent = downloadPercent(update?.progress)
   const label = update?.upgrading
-    ? "Upgrading…"
+    ? connection(update.progress) === "stalled"
+      ? "Upgrade needs a look"
+      : `Upgrading…${percent === undefined ? "" : ` ${percent}%`}`
     : `Upgrade available · ${v(update?.latest)}`
   return (
     <Tooltip>
@@ -327,7 +571,7 @@ export function UpgradeButton({
           ) : (
             <ArrowUpCircleIcon data-icon="inline-start" />
           )}
-          <span className="hidden sm:inline">{label}</span>
+          <span className="hidden tabular-nums sm:inline">{label}</span>
         </Button>
       </TooltipTrigger>
       <TooltipContent>{label}</TooltipContent>

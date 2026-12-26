@@ -46,7 +46,8 @@ Until v1.0, fixes go to the `main` branch and the latest release only (v0.4.0 at
   nothing is shown and nothing can be typed. It only runs `ferrybox ssh` for a host in your ssh config, works only at a
   localhost address on the computer ferrybox runs on, and ends when you sign out or change the password. The timeline
   says when one was opened and closed. What you type and see is never logged or stored on disk.
-- **Upgrades** only run Homebrew's own `brew update` and `brew upgrade`; the release check is an anonymous request
+- **Upgrades** only update ferrybox's own Homebrew tap (`git pull`; `brew update` when that fails) and run `brew
+  upgrade`, which checks the download; the release check is an anonymous request
   that sends nothing about you.
 
 ## Out of scope

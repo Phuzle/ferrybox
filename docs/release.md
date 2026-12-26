@@ -276,9 +276,14 @@ ferrybox fbx` line. Each script registers both names itself, and the fish one lo
   `GET https://api.github.com/repos/Phuzle/ferrybox/releases/latest` with `User-Agent: ferrybox/<version>` and the
   last ETag. Failures are kept quietly in `update.error`. Development builds never check.
 - **Upgrade action.** `POST /v1/update/upgrade` (dashboard, `ferrybox upgrade` through the socket) runs
-  `brew update --quiet` and `brew upgrade phuzle/tap/ferrybox` with the Homebrew prefix's own brew, without
-  `HOMEBREW_NO_INSTALL_CLEANUP`; `GET /v1/update` shows its output. Installs Homebrew did not make get the release
-  link. Without a daemon, `ferrybox upgrade` runs brew itself.
+  `git pull --ff-only` in ferrybox's own tap and `brew upgrade phuzle/tap/ferrybox` with the Homebrew prefix's own brew,
+  without `HOMEBREW_NO_INSTALL_CLEANUP`; `GET /v1/update` shows its output. `brew update` runs only when the tap cannot
+  be pulled: it also fetches Homebrew itself, which took 9 minutes on a slow connection. Installs Homebrew did not make
+  get the release link. Without a daemon, `ferrybox upgrade` runs both itself.
+- **Progress.** `update.progress` has the step (`formula`, `download`, `install`), the bytes and the speed. brew prints
+  none of it without a terminal, so the daemon reads the size of the file brew downloads into (Homebrew's cache, named
+  after the SHA-256 of the address) and knows the whole size from the release check. `POST /v1/update/cancel` stops the
+  upgrade and what it started, but not once Homebrew installs.
 
 `/v1/status` carries all of it as `update` (absent for a dev build); `ferrybox status` prints one line about it.
 

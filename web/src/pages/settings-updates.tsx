@@ -88,7 +88,7 @@ export function UpdatesSettings({ status, onUpgrade }: { status: Query<Status>; 
           {u && (u.available || u.upgrading || u.available_version) && (
             <Button onClick={upgrade}>
               <CircleArrowUpIcon data-icon="inline-start" />
-              {u.available ? "Upgrade…" : "Show the upgrade"}
+              {u.available && !u.upgrading ? "Upgrade…" : "Show the upgrade"}
             </Button>
           )}
         </>

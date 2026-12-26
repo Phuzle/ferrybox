@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 )
@@ -22,6 +23,26 @@ const ReleasesURL = "https://github.com/Phuzle/ferrybox/releases"
 type Release struct {
 	Tag string `json:"tag_name"`
 	URL string `json:"html_url"`
+	// Assets are the files of the release.
+	Assets []Asset `json:"assets"`
+}
+
+// Asset is one file of a release.
+type Asset struct {
+	Name string `json:"name"`
+	URL  string `json:"browser_download_url"`
+	Size int64  `json:"size"`
+}
+
+// archive is the release's archive for this computer, the one the formula
+// downloads; a zero Asset when there is none.
+func (r Release) archive(goos, goarch string) Asset {
+	for _, a := range r.Assets {
+		if strings.HasSuffix(a.Name, "_"+goos+"_"+goarch+".tar.gz") {
+			return a
+		}
+	}
+	return Asset{}
 }
 
 // Checker asks GitHub for the latest release. It sends nothing about the

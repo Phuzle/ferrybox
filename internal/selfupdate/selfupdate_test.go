@@ -197,7 +197,7 @@ func TestServiceManaged(t *testing.T) {
 
 func TestBrewEnvAndFind(t *testing.T) {
 	env := BrewEnv([]string{"HOME=/h", "HOMEBREW_NO_INSTALL_CLEANUP=1", "PATH=/usr/bin:/bin", "NONINTERACTIVE=0"}, "/opt/homebrew/bin/brew")
-	want := []string{"HOME=/h", "PATH=/opt/homebrew/bin:/opt/homebrew/sbin:/usr/bin:/bin", "HOMEBREW_NO_AUTO_UPDATE=1", "HOMEBREW_NO_ENV_HINTS=1", "NONINTERACTIVE=1"}
+	want := []string{"HOME=/h", "PATH=/opt/homebrew/bin:/opt/homebrew/sbin:/usr/bin:/bin", "HOMEBREW_NO_AUTO_UPDATE=1", "HOMEBREW_NO_ENV_HINTS=1", "NONINTERACTIVE=1", "GIT_TERMINAL_PROMPT=0"}
 	if !slices.Equal(env, want) {
 		t.Errorf("BrewEnv = %q", env)
 	}
@@ -517,6 +517,9 @@ func TestUpgradeJob(t *testing.T) {
 	r = newRig(t, func(u *Updater) {
 		u.FindBrew = func(stable string) string { return "/fake/bin/brew" }
 		u.RunBrew = func(_ context.Context, name string, args, env []string, out io.Writer) error {
+			if strings.HasPrefix(args[0], "--") {
+				return errors.New("no such folder") // --repository, --cache
+			}
 			ran = append(ran, append([]string{name}, args...))
 			if !slices.Contains(env, "NONINTERACTIVE=1") {
 				t.Error("brew env without NONINTERACTIVE")
@@ -554,6 +557,7 @@ func TestUpgradeJob(t *testing.T) {
 	if !strings.Contains(res.Job.Log, "$ brew update --quiet") || !strings.Contains(res.Job.Log, "$ brew upgrade phuzle/tap/ferrybox") {
 		t.Errorf("log: %q", res.Job.Log)
 	}
+	// The fake brew knows no tap folder, so all of Homebrew is updated.
 	if !slices.EqualFunc(ran, [][]string{{"/fake/bin/brew", "update", "--quiet"}, {"/fake/bin/brew", "upgrade", Formula}}, slices.Equal) {
 		t.Errorf("ran %q", ran)
 	}

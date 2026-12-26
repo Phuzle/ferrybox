@@ -6,6 +6,10 @@ import { beforeEach, describe, expect, test } from "bun:test"
 import { invalidationsFor } from "@/lib/query-events"
 import {
   badgeShown,
+  connection,
+  downloadPercent,
+  downloadText,
+  leftText,
   loadedVersion,
   pageIdle,
   pendingText,
@@ -15,6 +19,7 @@ import {
   versionChanged,
   type UpdateInfo,
   type UpdateJob,
+  type UpdateProgress,
 } from "@/lib/update"
 
 const base: UpdateInfo = { current: "0.1.0", available: false, install_method: "brew", auto_restart: true }
@@ -104,5 +109,41 @@ describe("badge and footer", () => {
   })
   test("an update event refreshes the status", () => {
     expect(invalidationsFor("ferrybox.update")).toEqual(["/v1/status", "/v1/update"])
+  })
+})
+
+describe("how far the download is", () => {
+  const p = (more: Partial<UpdateProgress> = {}): UpdateProgress => ({
+    step: "download",
+    since: "2026-12-26T20:00:00Z",
+    done_bytes: 2.5 * 1024 ** 2,
+    total_bytes: 10 * 1024 ** 2,
+    bytes_per_second: 256 * 1024,
+    ...more,
+  })
+
+  test("in percent, bytes, speed and time", () => {
+    expect(downloadPercent(p())).toBe(25)
+    expect(downloadText(p())).toBe("2.5 of 10.0 MB · 256 KB/s")
+    expect(leftText(p())).toBe("less than a minute left")
+    expect(leftText(p({ bytes_per_second: 8 * 1024 }))).toBe("about 16 min left")
+  })
+  test("never a percent it does not know", () => {
+    expect(downloadPercent(undefined)).toBeUndefined()
+    expect(downloadPercent(p({ step: "install" }))).toBeUndefined()
+    expect(downloadPercent(p({ total_bytes: undefined }))).toBeUndefined()
+    expect(downloadText(p({ total_bytes: undefined }))).toBe("2.5 MB so far · 256 KB/s")
+    expect(leftText(p({ bytes_per_second: undefined }))).toBeUndefined()
+  })
+  test("slow and stalled", () => {
+    expect(connection(p())).toBe("ok")
+    expect(connection(p({ bytes_per_second: 8 * 1024 }))).toBe("slow")
+    expect(connection(p({ bytes_per_second: undefined, idle_seconds: 25 }))).toBe("stalled")
+    expect(connection(p({ step: "formula", idle_seconds: 90 }))).toBe("ok")
+  })
+  test("a cancelled upgrade is not a failed one", () => {
+    const job: UpdateJob = { running: false, cancelled: true, log: "", started: "2026-12-26T20:00:00Z" }
+    expect(upgradePhase({ ...base, available: true }, job, true)).toBe("cancelled")
+    expect(upgradePhase({ ...base, available: true }, job, false)).toBe("ready")
   })
 })

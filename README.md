@@ -166,8 +166,9 @@ minutes). Saved forwards and tunnels go down for a moment and reconnect by thems
 version is installed and when it runs.
 
 ferrybox also checks GitHub for a new release every 6 hours (an anonymous request that sends nothing about you) and
-shows **Upgrade available** in the dashboard's header. Its dialog, or `ferrybox upgrade`, runs `brew update` and
-`brew upgrade phuzle/tap/ferrybox` for you; `ferrybox upgrade --check` only checks. An open dashboard tab reloads
+shows **Upgrade available** in the dashboard's header. Its dialog, or `ferrybox upgrade`, updates ferrybox's own
+Homebrew tap and runs `brew upgrade phuzle/tap/ferrybox` for you, and shows how far the download is. **Cancel** (or
+`ferrybox upgrade --cancel`) stops it as long as nothing is installed yet; `ferrybox upgrade --check` only checks. An open dashboard tab reloads
 itself once the new version answers.
 
 Release binaries are signed ad hoc until there is an Apple Developer ID, so after an upgrade macOS may ask again to
