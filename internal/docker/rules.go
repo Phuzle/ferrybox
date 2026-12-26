@@ -169,6 +169,9 @@ func (x *Rules) load() error {
 		x.log.Warn("docker: a rule could not be read, so it does nothing", "rule", id)
 	}
 	for id, kind := range map[string]RuleKind{testsRule: RuleTests, repairRule: RuleRepair} {
+		if id == repairRule && x.Engine.host() != "" {
+			continue // the connection to a server is always made again
+		}
 		if rules[id] == nil {
 			rules[id] = &rule{id: id, kind: kind, set: builtInSettings[kind]}
 		}

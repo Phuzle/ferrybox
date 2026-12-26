@@ -221,9 +221,9 @@ func (x *Cleanup) ask(ctx context.Context, ids []string) (*ConfirmCleanup, error
 			out.Lost = append(out.Lost, "All data in the volume "+i.volume+".")
 		}
 	}
-	out.Error = fmt.Sprintf("This frees %s. Send the same list again with ?confirm=<token>.", amountText(out.Size, out.About))
+	out.Error = fmt.Sprintf("This frees %s%s. Send the same list again with ?confirm=<token>.", amountText(out.Size, out.About), onHost(x.Control.Host))
 	if len(out.Lost) > 0 {
-		out.Error = fmt.Sprintf("This frees %s, and some of it cannot be brought back. Send the same list again with ?confirm=<token>.", amountText(out.Size, out.About))
+		out.Error = fmt.Sprintf("This frees %s%s, and some of it cannot be brought back. Send the same list again with ?confirm=<token>.", amountText(out.Size, out.About), onHost(x.Control.Host))
 	}
 	out.Confirm, out.Expires = x.tokens.Issue(x.Control.Now(), cleanTarget(ids))
 	p.token = out.Confirm

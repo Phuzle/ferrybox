@@ -4,8 +4,8 @@ import (
 	"time"
 )
 
-// Snapshot is Docker at the end of a round, every 10 seconds, whether it
-// answers or not.
+// Snapshot is Docker at the end of a round, whether it answers or not: every
+// 10 seconds, or every minute for a server that nobody looks at.
 type Snapshot struct {
 	At     time.Time
 	Status Status
@@ -23,6 +23,9 @@ type Event struct {
 	Name   string
 	// Exit is the exit code of a die, nil when Docker did not say.
 	Exit *int
+	// Past: it is one that Docker still remembered when ferrybox connected.
+	// Only oom comes that way.
+	Past bool
 }
 
 // OnRound has do called with each Snapshot, from the goroutine that collects:

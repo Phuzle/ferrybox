@@ -129,10 +129,18 @@ func byMemory(list []Container) []Container {
 
 // connection fills in how Docker cannot be reached: only the way to it, or
 // Docker itself.
-func (a *alert) connection(st Status) {
+func (a *alert) connection(host string, st Status) {
 	colima := st.Provider == ProviderColima
-	a.more.Fault = st.Health == Fault
+	a.more.Fault, a.more.Host = st.Health == Fault || st.Health == NoPermission, host
 	switch {
+	case host != "" && !a.more.Fault:
+		a.title, a.body = "Docker on "+host+" can't be reached", sentenceOf(st.Why, "The ssh connection broke")
+		a.fact("What broke", "The connection from this computer to "+host+", or "+host+" itself.")
+		a.fact("What still runs", "Everything on "+host+", when only the connection broke.")
+	case host != "":
+		a.title, a.body = "Docker on "+host+" does not answer", sentenceOf(st.Why, "ssh gets in, but Docker does not answer")
+		a.fact("What broke", "Docker on "+host+", or the permission to use it. ssh gets in.")
+		a.fact("What still runs", "Nobody can tell until Docker answers.")
 	case !a.more.Fault:
 		a.title, a.body = "Docker can't be reached", "Only the connection broke. The containers still run."
 		a.fact("What broke", "Only the connection from this computer to Docker.")
@@ -161,6 +169,8 @@ func (a *alert) connection(st Status) {
 
 func (a *alert) connectionSeen(st Status) string {
 	switch {
+	case st.Provider == ProviderServer:
+		return "Still no answer"
 	case !a.more.Fault:
 		return "Still no answer, but Docker runs"
 	case st.Provider == ProviderColima:
@@ -250,7 +260,7 @@ func (a *alert) fix(st Status, list []Container) *AlertFix {
 	do := func(what string) *AlertFix { return &AlertFix{Do: what, Container: name} }
 	switch a.key.kind {
 	case AlertConnection:
-		if !a.more.Fault && st.Provider == ProviderColima {
+		if !a.more.Fault && (st.Provider == ProviderColima || st.Provider == ProviderServer) {
 			return do(FixRepair)
 		}
 	case AlertLowMemory:
@@ -300,6 +310,14 @@ func (a *alert) todo(st Status, list []Container) []AlertTodo {
 	case AlertConnection:
 		colima := st.Provider == ProviderColima
 		switch {
+		case st.Provider == ProviderServer && !a.open():
+		case st.Provider == ProviderServer && !a.more.Fault:
+			add(AlertTodo{Text: "Connect again now", Why: "ferrybox also tries by itself. Nothing is restarted on the server.", Fix: &AlertFix{Do: FixRepair}})
+			add(AlertTodo{Text: "See what ssh says", Command: "ssh " + a.more.Host})
+		case st.Provider == ProviderServer && st.Health == NoPermission:
+			add(AlertTodo{Text: "Let your user use Docker there", Why: "Run this on the server. ferrybox sees it within a few minutes.", Command: permissionFix("")})
+		case st.Provider == ProviderServer:
+			add(AlertTodo{Text: "See what Docker says on the server", Command: "ssh " + a.more.Host + " systemctl status docker"})
 		case !a.more.Fault && colima && a.open():
 			add(AlertTodo{Text: "Repair the connection", Why: "No container is restarted.", Fix: &AlertFix{Do: FixRepair}})
 		case !a.more.Fault && colima:

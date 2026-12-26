@@ -30,6 +30,9 @@ func (s *Service) Reconnect(ctx context.Context) (Reconnected, error) {
 		return Reconnected{}, errRepairing
 	}
 	defer s.repairing.Unlock()
+	if s.server != nil {
+		return s.reconnectServer(ctx)
+	}
 	s.mu.Lock()
 	health, p := s.status.Health, s.place
 	s.mu.Unlock()
@@ -66,6 +69,28 @@ func (s *Service) Reconnect(ctx context.Context) (Reconnected, error) {
 	return did, err
 }
 
+// reconnectServer makes the ssh connection to the server anew. Nothing there
+// notices.
+func (s *Service) reconnectServer(ctx context.Context) (Reconnected, error) {
+	did := Reconnected{Sockets: []string{}, Ports: []string{}, Lost: []string{}}
+	if c, _ := s.Client(); c != nil {
+		return did, errNotNeeded
+	}
+	ctx, cancel := context.WithTimeout(ctx, repairLimit)
+	defer cancel()
+	defer wake(s.looks)
+	if err := s.server.tunnel.restart(ctx); err != nil {
+		_, why := sshProblem(s.server.host, err)
+		return did, errors.New(why)
+	}
+	did.NewConnection = true
+	did.Sockets = append(did.Sockets, s.server.tunnel.local)
+	if err := answers(ctx, s.server.tunnel.local); err != nil {
+		return did, errors.New("the connection is new, but Docker on " + s.server.host + " still does not answer")
+	}
+	return did, nil
+}
+
 func answers(ctx context.Context, socket string) error {
 	ctx, cancel := context.WithTimeout(ctx, pingLimit)
 	defer cancel()
@@ -84,12 +109,16 @@ func (c *Control) repair(ctx context.Context, by string) (Reconnected, error) {
 	if errors.As(err, &no) {
 		return did, no
 	}
-	e := history.Event{Kind: history.Docker, Object: "Docker", Result: history.OK, Text: "Repaired the connection " + by,
-		Detail: "no container was restarted", Link: "/docker/colima"}
+	to, link := "", "/docker/colima"
+	if c.Host != "" {
+		to, link = "to "+c.Host+" ", "/docker"
+	}
+	e := history.Event{Kind: history.Docker, Object: "Docker", Result: history.OK, Text: "Repaired the connection " + to + by,
+		Detail: "no container was restarted", Link: atLink(link, c.Host)}
 	if err != nil {
 		why := c.words(err.Error())
 		c.log.Warn("docker: the connection could not be repaired", "err", why)
-		e.Result, e.Text, e.Detail = history.Failed, "Could not repair the connection "+by, ""
+		e.Result, e.Text, e.Detail = history.Failed, "Could not repair the connection "+to+by, ""
 		err = ctlRefuse(http.StatusBadGateway, "failed", "The connection could not be repaired: %s", why)
 	} else {
 		c.log.Info("docker: the connection is repaired", "new", did.NewConnection, "sockets", did.Sockets, "ports", did.Ports, "lost", did.Lost)

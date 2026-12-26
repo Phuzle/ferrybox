@@ -64,6 +64,12 @@ func newOOMWatch() oomWatch { return oomWatch{asked: map[string]time.Time{}} }
 func (x *Alerts) event(e Event) (read bool) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	if e.Past {
+		if list := x.past[e.ID]; len(list) < mostKeep && len(x.past) < mostKeep {
+			x.past[e.ID] = append(list, e.At)
+		}
+		return false
+	}
 	o := &x.oom
 	switch e.Action {
 	case "health_status: healthy":
@@ -118,7 +124,8 @@ func (x *Alerts) suspect(d death) bool {
 		// It hits the same limit again. How is known already.
 		if d.at.Sub(a.more.Last) > oomGather {
 			a.step(d.at, "It hits its limit again")
-			a.more.Last, a.clear = d.at, time.Time{}
+			a.again(d.at)
+			a.body = a.more.Said + a.often()
 			x.keep(a)
 		}
 		return false
@@ -153,9 +160,13 @@ func (x *Alerts) kernel(ctx context.Context, now time.Time) {
 	x.Engine.mu.Lock()
 	p := x.Engine.place
 	x.Engine.mu.Unlock()
-	rctx, cancel := context.WithTimeout(ctx, oomReadLimit)
-	text, err := x.Engine.sys.kernelLog(rctx, p)
-	cancel()
+	var text string
+	err := errNoLoad // a server's is not read
+	if x.Engine.server == nil {
+		rctx, cancel := context.WithTimeout(ctx, oomReadLimit)
+		text, err = x.Engine.sys.kernelLog(rctx, p)
+		cancel()
+	}
 	if ctx.Err() != nil {
 		return
 	}
@@ -167,7 +178,7 @@ func (x *Alerts) kernel(ctx context.Context, now time.Time) {
 			err = errors.New("it is not as expected")
 		}
 	}
-	if err != nil {
+	if err != nil && x.Engine.server == nil {
 		x.log.Info("docker alerts: the kernel's log cannot be read", "err", err)
 	}
 	x.mu.Lock()
@@ -283,8 +294,14 @@ func (x *Alerts) ended(suspects []death, kills []kill, read bool) (opened []*ale
 			body = "Its own limit of " + bytesText(limit) + ". " + body
 		}
 		a := &alert{key: alertKey{AlertOOM, name}, tone: toneWarn, at: list[0].at, title: name + " hit its memory limit", body: body}
-		a.more.Limit = limit
-		a = open(a)
+		a.more.Limit, a.more.Said, a.more.Times = limit, body, 1
+		if was := open(a); was != a {
+			a = was
+			a.again(list[len(list)-1].at)
+			if a.more.Said != "" {
+				a.body = a.more.Said + a.often()
+			}
+		}
 		put(a, list)
 		a.step(list[0].at, "It reaches "+its+". The kernel ends "+list[0].process)
 		if limit > 0 {
@@ -297,16 +314,24 @@ func (x *Alerts) ended(suspects []death, kills []kill, read bool) (opened []*ale
 		if byKernel[d.id] || read && !d.oom {
 			continue // it was for another reason, or possibly for this one
 		}
-		if x.open[alertKey{AlertOOM, d.name}] != nil {
-			x.open[alertKey{AlertOOM, d.name}].more.Last = d.at
+		if a := x.open[alertKey{AlertOOM, d.name}]; a != nil {
+			if d.at.Sub(a.more.Last) <= oomGather {
+				continue // Docker tells of one end twice: oom, then die
+			}
+			a.again(d.at)
+			if d.oom {
+				a.step(d.at, "It is ended for memory again")
+				a.outOfMemory(machineLow(x.snap))
+			}
+			x.keep(a)
 			continue
 		}
 		a := &alert{key: alertKey{AlertOOM, d.name}, tone: toneWarn, at: d.at}
 		a.more.Kernel, a.more.Last, a.more.Limit = kernelUnread, d.at, limits[d.id]
 		switch {
 		case d.oom:
-			a.title = d.name + " ran out of memory"
-			a.body = "Docker says so. Whether it was its own limit or all of Docker's memory is not known."
+			a.more.Times = 1
+			a.outOfMemory(machineLow(x.snap))
 			a.step(d.at, "Docker says that something in it was ended for memory")
 		case machineLow(x.snap):
 			a.title = d.name + " was killed"
@@ -318,6 +343,103 @@ func (x *Alerts) ended(suspects []death, kills []kill, read bool) (opened []*ale
 		open(a)
 	}
 	return opened
+}
+
+// again counts one more end for memory.
+func (a *alert) again(at time.Time) {
+	a.more.Times = max(1, a.more.Times) + 1
+	a.more.Last, a.clear = at.UTC(), time.Time{}
+}
+
+// often says how often it happened and when, if there is something to say.
+func (a *alert) often() string {
+	last := clockText(a.more.Last)
+	switch {
+	case a.more.Times > 1:
+		return fmt.Sprintf(" It happened %d times since %s, last at %s.", a.more.Times, clockText(a.at), last)
+	case !a.more.Seen.IsZero():
+		return " It happened at " + last + "."
+	}
+	return ""
+}
+
+// clockText is a time by this computer's clock, with the day if it is another.
+func clockText(t time.Time) string {
+	if t = t.Local(); time.Since(t) > 12*time.Hour {
+		return t.Format("15:04 on January 2")
+	}
+	return t.Format("15:04")
+}
+
+// outOfMemory says what Docker's word means when the kernel's own is not
+// known. low: all of Docker had little memory left.
+func (a *alert) outOfMemory(low bool) {
+	name := a.key.object
+	a.title = name + " ran out of memory"
+	if a.more.Limit == 0 {
+		a.body = "Docker says so. Whether it was its own limit or all of Docker's memory is not known."
+	} else {
+		a.body = "Its limit is " + bytesText(a.more.Limit) + "."
+		a.fact("Limit", bytesText(a.more.Limit))
+		switch {
+		case low:
+			a.body += " Docker as a whole had little memory left, too."
+		case a.more.Seen.IsZero():
+			a.title = name + " hit its memory limit"
+			a.body += " Docker as a whole had memory left."
+		default:
+			a.title = name + " hit its memory limit"
+		}
+	}
+	a.body += a.often()
+}
+
+// pastOOM opens an alert for a container that ended for memory before
+// ferrybox was there to see it, as far as Docker can still tell.
+func (x *Alerts) pastOOM(at time.Time, c Container) *alert {
+	times := x.past[c.ID]
+	delete(x.past, c.ID)
+	if !x.known[c.ID] && c.OOMKilled {
+		times = append(times, c.Since)
+	}
+	if len(x.known) > 5000 {
+		clear(x.known) // what was told is known from the database
+	}
+	x.known[c.ID] = true
+	k := alertKey{AlertOOM, c.Name}
+	if len(times) == 0 || x.open[k] != nil || slices.ContainsFunc(x.oom.suspects, func(d death) bool { return d.id == c.ID }) {
+		return nil
+	}
+	after := at.Add(-pastFor)
+	if last := x.lastOOM(c.Name).Add(oomGather); last.After(after) {
+		after = last // that was told
+	}
+	slices.SortFunc(times, time.Time.Compare)
+	var new []time.Time
+	for _, t := range times {
+		if t.After(after) && !t.After(x.live) && (len(new) == 0 || t.Sub(new[len(new)-1]) > oomGather) {
+			new = append(new, t.UTC())
+		}
+	}
+	if len(new) == 0 {
+		return nil
+	}
+	a := &alert{key: k, tone: toneWarn, at: new[0]}
+	a.more.Kernel, a.more.Limit, a.more.Times, a.more.Seen, a.more.Last = kernelUnread, c.MemLimit, len(new), at, new[len(new)-1]
+	a.outOfMemory(false)
+	for i, t := range new {
+		if i < 3 || i >= len(new)-3 {
+			a.step(t, "Docker says that something in it was ended for memory")
+		}
+	}
+	if c.Restarts > 0 {
+		a.fact("Restarts", strconv.Itoa(c.Restarts)+" since it was made, by Docker")
+	}
+	if isUp(c) {
+		a.step(c.Since, "It runs again")
+	}
+	a.step(at, "ferrybox hears of it: it was not connected then")
+	return x.begin(a)
 }
 
 func machineLow(s Snapshot) bool { return s.Status.Machine.memoryLow() }
@@ -360,6 +482,9 @@ func (x *Alerts) oomContainerOver(at time.Time, c Container) *alert {
 	}
 	a.clear = time.Time{} // it is there
 	quiet := at.Sub(a.more.Last)
+	if !a.more.Seen.IsZero() {
+		quiet = min(quiet, at.Sub(a.more.Seen)) // time to read it
+	}
 	switch {
 	case isUp(c) && quiet >= oomQuiet:
 		when := a.more.Last

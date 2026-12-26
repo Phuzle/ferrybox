@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -75,23 +76,43 @@ func hasStatus(err error, status int) bool {
 // Ping asks Docker whether it is there. Give ctx a deadline: over a dead
 // tunnel the connection can open and stay silent.
 func (c *Client) Ping(ctx context.Context) error {
+	_, err := c.ping(ctx)
+	return err
+}
+
+// ping is Ping, with the newest API that this Docker speaks, such as "1.57".
+func (c *Client) ping(ctx context.Context) (api string, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker/_ping", nil)
 	if err != nil {
-		return err
+		return "", err
 	}
 	res, err := c.http.Do(req)
 	if err != nil {
-		return plain(err)
+		return "", plain(err)
 	}
 	defer res.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(res.Body, 64))
 	if err != nil {
-		return plain(err)
+		return "", plain(err)
 	}
 	if res.StatusCode != http.StatusOK || strings.TrimSpace(string(b)) != "OK" {
-		return &APIError{Status: res.StatusCode, Message: "docker did not answer the ping with OK"}
+		return "", &APIError{Status: res.StatusCode, Message: "docker did not answer the ping with OK"}
 	}
-	return nil
+	return res.Header.Get("Api-Version"), nil
+}
+
+// tooOld says whether a Docker with this newest API does not speak ours. One
+// that does not say is taken as new enough.
+func tooOld(api string) bool {
+	number := func(s string) (major, minor int, ok bool) {
+		a, b, _ := strings.Cut(strings.TrimPrefix(s, "/v"), ".")
+		major, err1 := strconv.Atoi(a)
+		minor, err2 := strconv.Atoi(b)
+		return major, minor, err1 == nil && err2 == nil
+	}
+	major, minor, ok := number(api)
+	wantMajor, wantMinor, _ := number(apiVersion)
+	return ok && (major < wantMajor || major == wantMajor && minor < wantMinor)
 }
 
 // Get reads path (such as "/containers/json") with query q into out.

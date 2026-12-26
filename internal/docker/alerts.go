@@ -31,7 +31,7 @@ type AlertKind struct{ ID, Title, Text string }
 
 // AlertKinds are all of them.
 var AlertKinds = []AlertKind{
-	{AlertConnection, "Docker can't be reached", "This computer lost its connection to Docker"},
+	{AlertConnection, "Docker can't be reached", "ferrybox lost its connection to Docker"},
 	{AlertLowMemory, "Memory is running low", "Docker has little memory left for all containers together"},
 	{AlertOOM, "Something was ended for memory", "Docker ran out of memory, or a container hit its own limit"},
 	{AlertCrashLoop, "A container keeps restarting", "More than 5 times in 10 minutes"},
@@ -261,9 +261,16 @@ type alertKept struct {
 	alertMore
 	Chart *AlertChart `json:"chart,omitempty"`
 	// Last is when the kernel last ended something.
-	Last  time.Time `json:"last,omitzero"`
+	Last time.Time `json:"last,omitzero"`
+	// Times is how often it did, and Seen when ferrybox heard of it, if that
+	// was only later.
+	Times int `json:"times,omitempty"`
+	// Said is the body without how often.
+	Said  string    `json:"said,omitempty"`
+	Seen  time.Time `json:"seen,omitzero"`
 	Limit int64     `json:"limit,omitempty"`
 	Fault bool      `json:"fault,omitempty"`
+	Host  string    `json:"host,omitempty"` // of a connection
 	CPU   bool      `json:"cpu,omitempty"`
 	Exit  *int      `json:"exit,omitempty"`
 }
