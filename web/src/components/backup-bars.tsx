@@ -1,5 +1,6 @@
 import * as React from "react"
 
+import { pressed } from "@/lib/shortcuts"
 import type { Tone } from "@/lib/tone"
 import { cn } from "@/lib/utils"
 
@@ -28,7 +29,7 @@ export function BackupBars({ bars, picked, onPick, label }: { bars: BackupBar[];
       className="flex h-20 items-stretch gap-px"
       onKeyDown={(e) => {
         const to = { ArrowLeft: at - 1, ArrowDown: at - 1, ArrowRight: at + 1, ArrowUp: at + 1, Home: 0, End: bars.length - 1 }[e.key]
-        if (to === undefined) return
+        if (to === undefined || !pressed("backups", e)) return
         e.preventDefault()
         move(to)
       }}

@@ -35,12 +35,13 @@ import {
   type PasswordProblem,
   type Settings,
 } from "@/lib/settings"
+import { keysText, useSingleKeys } from "@/lib/shortcuts"
 import { showHiddenTips, useHiddenTips, useTips } from "@/lib/tips"
 import { useQuery } from "@/lib/use-query"
 import { CopyButton } from "@/pages/aws-databases"
 
 // Setting is one row: what it is, one line about it, and its control.
-function Setting({ title, note, children }: { title: string; note: React.ReactNode; children?: React.ReactNode }) {
+export function Setting({ title, note, children }: { title: string; note: React.ReactNode; children?: React.ReactNode }) {
   return (
     <div className="flex flex-wrap items-center gap-x-8 gap-y-2.5 border-t py-3.5">
       <div className="min-w-0 flex-1 basis-64">
@@ -63,11 +64,12 @@ const segment = "px-3 text-muted-foreground data-[state=on]:bg-secondary data-[s
 function Appearance() {
   const { theme, setTheme } = useTheme()
   const [tips, setTips] = useTips()
+  const [singleKeys] = useSingleKeys()
   const hidden = useHiddenTips()
   return (
     <Section title="Appearance" plain>
       <div>
-        <Setting title="Theme" note="System follows your computer. The D key switches too.">
+        <Setting title="Theme" note={`System follows your computer.${singleKeys ? ` The ${keysText("theme")} key switches too.` : ""}`}>
           <ToggleGroup
             type="single"
             variant="outline"

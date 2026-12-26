@@ -28,7 +28,7 @@ type Preparer interface {
 // pages are the dashboard's pages (web/src/lib/nav.ts).
 var pages = map[string]bool{
 	"/": true, "/keys": true, "/ssh/hosts": true, "/aws/sso": true, "/aws/sessions": true, "/aws/databases": true,
-	"/settings": true, "/settings/general": true, "/settings/notifications": true, "/settings/updates": true,
+	"/settings": true, "/settings/general": true, "/settings/notifications": true, "/settings/updates": true, "/settings/shortcuts": true,
 	"/activity": true, "/settings/about": true, "/aws/history": true, "/tunnels": true,
 	"/aws/clusters": true, "/aws/contexts": true,
 	"/sync/apps": true, "/sync/connections": true, "/sync/runs": true, "/sync/snapshots": true, "/sync/tasks": true, "/sync/integrity": true,

@@ -856,11 +856,29 @@ func TestRepairRule(t *testing.T) {
 	if got, _, _ := strings.Cut(x.logOf("repair"), "\n"); got != "did: Repaired the connection. No container was restarted" {
 		t.Errorf("got %q", got)
 	}
+	if e := x.told[len(x.told)-1]; e.Title != "Docker works again" || e.NoAlert {
+		t.Errorf("told %+v", e)
+	}
 	lines := x.g.history.Take()
 	if got := lines[len(lines)-1]; got != `docker ok Docker: Repaired the connection by the rule "Repair the connection to Docker when it breaks" (no container was restarted)` {
 		t.Errorf("timeline: %s", got)
 	}
 	x.wrote() // no container is ever touched
+}
+
+// Whoever an alert told that Docker is away hears from it that it is back: the
+// repair is only in the list then, unless something did not come back.
+func TestRepairRuleAfterAlert(t *testing.T) {
+	x, _, err := repairRules(t)
+	*err = nil
+	x.Alerted = func() bool { return true }
+	x.edit("repair", RuleChange{On: on(true)})
+	x.turn(Unreachable)
+	x.run(time.Minute, 10*time.Second)
+	if len(x.told) != 1 || !x.told[0].NoAlert {
+		t.Errorf("told %+v", x.told)
+	}
+	x.wrote()
 }
 
 // One that keeps breaking right after each repair does not go on for ever.

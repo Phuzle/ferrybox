@@ -23,12 +23,13 @@ import { hostsKeys } from "@/lib/hosts"
 import { visible } from "@/lib/overview"
 import { usePath } from "@/lib/router"
 import { passwordProblem } from "@/lib/server-setup"
-import { dockHeight, isDockKey, tabNames, type Terminal, terminals, useTerminals } from "@/lib/terminals"
+import { keysText, pressed } from "@/lib/shortcuts"
+import { dockHeight, isBoxKey, isDockKey, tabNames, type Terminal, terminals, useTerminals } from "@/lib/terminals"
 import { useQuery } from "@/lib/use-query"
 import { cn } from "@/lib/utils"
 
 const buttonId = "terminal-button"
-const shortcut = "Ctrl+`"
+const shortcut = keysText("terminals")
 
 // The header stays above a dock that fills the page.
 const headerHeight = 56
@@ -175,7 +176,7 @@ export function TerminalDock() {
       style={phone ? undefined : { height: s.full ? `calc(100svh - ${headerHeight}px)` : `min(${s.height}px, max(${dockHeight.least}px, calc(100svh - ${headerHeight + 96}px)))` }}
       // The app's own keys (D, Cmd+B) do nothing in here.
       onKeyDown={(e) => {
-        if (!((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k")) e.stopPropagation()
+        if (!pressed("command", e) && !isBoxKey(e)) e.stopPropagation()
       }}
     >
       {!phone && !s.full && <Edge height={s.height} />}
@@ -216,7 +217,7 @@ function Edge({ height }: { height: number }) {
       onDoubleClick={() => terminals.setHeight(dockHeight.usual)}
       onKeyDown={(e) => {
         const by = { ArrowUp: 24, ArrowDown: -24, PageUp: 120, PageDown: -120 }[e.key]
-        if (by === undefined) return
+        if (by === undefined || !pressed("terminal.height", e)) return
         e.preventDefault()
         terminals.setHeight(fit(now + by))
       }}
@@ -250,11 +251,11 @@ function Bar() {
   const onTabKey = (e: React.KeyboardEvent, i: number) => {
     const n = s.terminals.length
     const to = { ArrowRight: (i + 1) % n, ArrowLeft: (i - 1 + n) % n, Home: 0, End: n - 1 }[e.key]
-    if (to !== undefined) {
+    if (to !== undefined && pressed("terminal.tab", e)) {
       e.preventDefault()
       terminals.select(s.terminals[to].id, false)
       tabs.current?.querySelectorAll<HTMLElement>("[role=tab]")[to]?.focus()
-    } else if (e.key === "Delete" || e.key === "Backspace") {
+    } else if (pressed("terminal.close", e)) {
       e.preventDefault()
       close(s.terminals[i])
     }

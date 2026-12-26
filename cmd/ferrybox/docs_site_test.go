@@ -44,7 +44,7 @@ var sitePages = map[string][]string{
 	"sync/client":      nil,
 	"sync/databases":   nil,
 	"docker":           nil,
-	"dashboard":        {"https", "timeline", "activity", "settings"},
+	"dashboard":        {"https", "timeline", "activity", "settings", "keyboard-shortcuts"},
 	"docker-dashboard": {"containers", "one-container", "colima"},
 	"docker-alerts":    {}, "docker-rules": {}, "docker-cleanup": {},
 	"undo":            {"table"},

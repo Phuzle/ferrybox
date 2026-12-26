@@ -5,6 +5,7 @@ import {
   BookOpenIcon,
   CheckCheckIcon,
   CircleArrowUpIcon,
+  KeyboardIcon,
   LockIcon,
   MoonIcon,
   PanelLeftIcon,
@@ -24,6 +25,7 @@ import { CommandHint, InFlight } from "@/components/header-actions"
 import { NotificationBell, notificationTitle } from "@/components/notification-bell"
 import { Breadcrumbs, crumbsFor } from "@/components/page-breadcrumbs"
 import { Cli } from "@/components/page"
+import { Shortcuts } from "@/components/shortcuts"
 import { TerminalButton, TerminalDock, useDockCovers, useToastPlace } from "@/components/terminal-dock"
 import { useTheme } from "@/components/theme-provider"
 import { UpgradeButton, UpgradeDialog, useReloadOnUpdate } from "@/components/upgrade-dialog"
@@ -69,6 +71,7 @@ import { changeInvalidations, invalidationsFor } from "@/lib/query-events"
 import { navigate, usePath, useSearch } from "@/lib/router"
 import { statusUpdate, v, type UpdateInfo } from "@/lib/update"
 import { pullKeys, type PullApp, type Schedule } from "@/lib/pulls"
+import { keysText, openShortcuts, useSingleKeys } from "@/lib/shortcuts"
 import { syncKeys, type SyncApps } from "@/lib/sync"
 import { terminals, useTerminals } from "@/lib/terminals"
 import { useQuery } from "@/lib/use-query"
@@ -345,6 +348,7 @@ function Dashboard({
         update={update}
         onOpenUpgrade={() => setUpgradeOpen(true)}
       />
+      <Shortcuts onSearch={() => setCommandOpen(!commandHeld)} />
       <UpgradeDialog open={upgradeOpen} onOpenChange={setUpgradeOpen} />
       <AppSidebar
         current={navPath(route)}
@@ -523,6 +527,7 @@ function ShellCommandBox({
   const { list, readAll } = useNotifications()
   const unread = list?.unread ?? 0
   const terminalsShown = useTerminals().shown
+  const [singleKeys] = useSingleKeys()
   const dark =
     theme === "dark" ||
     (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches)
@@ -566,6 +571,16 @@ function ShellCommandBox({
         keywords: ["theme", "appearance"],
         run: () => setTheme(dark ? "light" : "dark"),
       },
+      {
+        id: "act:shortcuts",
+        group: "Actions",
+        label: "Keyboard shortcuts",
+        hint: singleKeys ? keysText("help") : undefined,
+        icon: KeyboardIcon,
+        keywords: ["keys", "hotkeys", "help"],
+        takesFocus: true,
+        run: openShortcuts,
+      },
       { id: "act:lock", group: "Actions", label: "Lock dashboard", icon: LockIcon, keywords: ["sign out", "log out", "sign off"], run: onSignOut },
       // A development build has no update status and does not update itself.
       ...(update
@@ -590,7 +605,7 @@ function ShellCommandBox({
         run: () => openGuide(g.slug),
       })),
     ],
-    [dark, onOpenActivity, onOpenNotifications, onOpenUpgrade, onSignOut, readAll, setTheme, terminalsShown, toggleSidebar, unread, update]
+    [dark, onOpenActivity, onOpenNotifications, onOpenUpgrade, onSignOut, readAll, setTheme, singleKeys, terminalsShown, toggleSidebar, unread, update]
   )
   return <CommandBox open={open} onOpenChange={onOpenChange} actions={actions} />
 }

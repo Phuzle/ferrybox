@@ -14,12 +14,13 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarRail,
+  useSidebar,
 } from "@/components/ui/sidebar"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type { Status } from "@/lib/api"
 import { namespaceSuffix } from "@/lib/namespace"
 import { settingsPage } from "@/lib/nav"
-import { Link } from "@/lib/router"
+import { Link, usePath } from "@/lib/router"
 import type { Poll } from "@/lib/use-poll"
 
 export function AppSidebar({
@@ -34,6 +35,10 @@ export function AppSidebar({
   status: Poll<Status>
   onSignOut: () => void
 }) {
+  // On a phone the panel lies over the page: it goes once a page is picked.
+  const { setOpenMobile } = useSidebar()
+  const path = usePath()
+  React.useEffect(() => setOpenMobile(false), [path, setOpenMobile])
   const suffix = namespaceSuffix(status.data?.namespace)
   return (
     // Collapses to icons on a wide screen (convention 5), never away; on a

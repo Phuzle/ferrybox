@@ -27,7 +27,8 @@ export type CommandItem = {
   icon?: LucideIcon
   // href navigates; run does anything else. One of them.
   href?: string
-  run?: () => void
+  // from is what had the focus before the box.
+  run?: (from: Element | null) => void
   // takesFocus: what run opens has the focus next (a guide), so the box does
   // not give it back to where it was.
   takesFocus?: boolean
