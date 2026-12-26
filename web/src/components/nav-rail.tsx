@@ -8,8 +8,9 @@ import { useSidebar } from "@/components/ui/sidebar"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type { Status } from "@/lib/api"
 import { areaBadge, areaPath, areas, hasPanel, type Area } from "@/lib/areas"
+import { dockerLink, linkPlace } from "@/lib/docker-place"
 import { namespaceSuffix } from "@/lib/namespace"
-import { Link } from "@/lib/router"
+import { Link, useSearch } from "@/lib/router"
 import type { Poll } from "@/lib/use-poll"
 import { cn } from "@/lib/utils"
 
@@ -49,6 +50,7 @@ export function NavRail({ area, path, badges, status, onSignOut }: { area?: Area
 function RailItem({ area, current, path, badge, badges }: { area: Area; current: boolean; path: string; badge?: number; badges: Badges }) {
   const { open, toggleSidebar } = useSidebar()
   const panel = hasPanel(area)
+  const at = linkPlace(path, useSearch())
   const [shown, setShown] = React.useState(false)
   const timer = React.useRef<ReturnType<typeof setTimeout>>(undefined)
   React.useEffect(() => () => clearTimeout(timer.current), [])
@@ -64,7 +66,7 @@ function RailItem({ area, current, path, badge, badges }: { area: Area; current:
   const Icon = area.icon
   const link = (
     <Link
-      href={areaPath(area)}
+      href={dockerLink(areaPath(area), at)}
       aria-label={badge === undefined ? area.title : `${area.title}, ${badge} to look at`}
       aria-current={current ? "true" : undefined}
       aria-expanded={current && panel ? open : undefined}

@@ -49,6 +49,7 @@ type fakeEngine struct {
 	asked   map[string]int
 	writes  []string
 	events  chan string
+	past    []string
 	perStat int // the most stats at once
 	inStat  int
 }
@@ -82,6 +83,13 @@ func (f *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case path == "/info":
 		io.WriteString(w, `{"NCPU":4,"MemTotal":8000000000,"DockerRootDir":"/var/lib/docker"}`)
 	case path == "/events":
+		if r.URL.Query().Get("until") != "" { // what it remembers
+			f.asked["past"]++
+			for _, e := range f.past {
+				io.WriteString(w, e+"\n")
+			}
+			return
+		}
 		f.asked["events"]++
 		w.WriteHeader(http.StatusOK)
 		w.(http.Flusher).Flush()

@@ -20,7 +20,7 @@ import (
 )
 
 // completeCommand is the hidden command the completion scripts run for
-// names: `ferrybox __complete hosts|groups|keys|forwards|tenants|profiles|sessions|containers`.
+// names: `ferrybox __complete hosts|groups|keys|forwards|tenants|profiles|sessions|containers|servers`.
 // It prints one name per line, optionally followed by a tab and a short
 // description. It only reads: ~/.ssh/config, ~/.aws/config, and the
 // workspace's database opened read-only (never created, never migrated),
@@ -39,6 +39,7 @@ var completeKinds = map[string]func(ctx context.Context) []string{
 	"sessions":   completeSessions,
 	"plugins":    completePlugins,
 	"containers": completeContainers,
+	"servers":    completeServers,
 }
 
 // completeTimeout bounds one __complete run.
@@ -46,7 +47,7 @@ const completeTimeout = 2 * time.Second
 
 func runComplete(args []string, stdout, stderr io.Writer) int {
 	if len(args) != 1 || completeKinds[args[0]] == nil {
-		fmt.Fprintln(stderr, "Usage: "+prog+" "+completeCommand+" hosts|groups|keys|forwards|tenants|profiles|sessions|plugins|containers")
+		fmt.Fprintln(stderr, "Usage: "+prog+" "+completeCommand+" hosts|groups|keys|forwards|tenants|profiles|sessions|plugins|containers|servers")
 		return exitUsage
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), completeTimeout)
@@ -145,6 +146,11 @@ func completeTenants(ctx context.Context) []string {
 func completeContainers(ctx context.Context) []string {
 	return completeQuery(ctx, `SELECT name FROM docker_series WHERE name != '' AND seen >= unixepoch() / 3600 - 720 ORDER BY name`,
 		func(r []string) string { return completeLine(r[0], "") })
+}
+
+// completeServers are those whose Docker ferrybox looks after.
+func completeServers(ctx context.Context) []string {
+	return completeQuery(ctx, `SELECT host FROM docker_places ORDER BY host`, func(r []string) string { return completeLine(r[0], "") })
 }
 
 func completeForwards(ctx context.Context) []string {

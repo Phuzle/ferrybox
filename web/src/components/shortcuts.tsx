@@ -13,6 +13,7 @@ import { Kbd, KbdGroup } from "@/components/ui/kbd"
 import { runAction } from "@/lib/actions"
 import { commandBoxHeld } from "@/lib/commands"
 import { queryCache } from "@/lib/query"
+import { dockerLink } from "@/lib/docker-place"
 import { Link, navigate, plainClick } from "@/lib/router"
 import {
   caps,
@@ -186,7 +187,7 @@ export function Shortcuts({ onSearch }: { onSearch: () => void }) {
       // What is shown once would be lost with the page.
       if (commandBoxHeld()) return setSaid(undefined)
       setSaid({ is: "went", does: step.does })
-      return navigate(step.to)
+      return navigate(dockerLink(step.to))
     }
     if (step.is === "wait" || !may) return
     if (pressed("help", e)) openShortcuts(document.activeElement)

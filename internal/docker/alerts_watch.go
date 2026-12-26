@@ -17,10 +17,14 @@ import (
 // beginning, or takes its time, so that nothing goes on and off.
 const (
 	// roundPause is a time without rounds after which nothing that was
-	// counted holds: this computer slept.
-	roundPause = 45 * time.Second
+	// counted holds: this computer slept. The rounds of a server that nobody
+	// looks at are a minute apart.
+	roundPause  = 45 * time.Second
+	serverPause = slowRound + roundPause
 
-	connectionAfter  = 30 * time.Second
+	connectionAfter = 30 * time.Second
+	// serverAfter leaves time for a new network, or for the server to restart.
+	serverAfter      = 2 * time.Minute
 	connectionSettle = 30 * time.Second
 
 	lowMemoryAfter = 3 * time.Minute // three readings
@@ -46,8 +50,9 @@ const (
 	calmShare  = 0.70
 	busyAfter  = 15 * time.Minute
 	calmSettle = 5 * time.Minute
-	// busySmooth evens the CPU out: one idle moment does not start it again.
-	busySmooth = 10.0 / 120
+	// busySmooth is the time over which the CPU is evened out: one idle moment
+	// does not start it again.
+	busySmooth = 2 * time.Minute
 
 	oomQuiet = 10 * time.Minute // without another one
 	oomStale = 24 * time.Hour   // when it does not run again
@@ -62,6 +67,8 @@ type watching struct {
 	lastRound, lastLive time.Time
 	// away is since when Docker does not answer; zero when it does.
 	away time.Time
+	// live is when Docker began to answer, or was looked at again.
+	live time.Time
 	snap Snapshot // the last one that was live
 	// since is from when on something looks wrong that is no alert yet.
 	since map[alertKey]time.Time
@@ -70,10 +77,15 @@ type watching struct {
 	well  map[string]time.Time // when Docker said that it is healthy
 	good  []goodNews           // to be told
 	oom   oomWatch
+	// past is what Docker remembered, by ID, and known the containers that
+	// were looked at for it.
+	past  map[string][]time.Time
+	known map[string]bool
 }
 
 func newWatching() watching {
-	return watching{since: map[alertKey]time.Time{}, loops: map[string]*loop{}, busy: map[string]float64{}, well: map[string]time.Time{}, oom: newOOMWatch()}
+	return watching{since: map[alertKey]time.Time{}, loops: map[string]*loop{}, busy: map[string]float64{}, well: map[string]time.Time{}, oom: newOOMWatch(),
+		past: map[string][]time.Time{}, known: map[string]bool{}}
 }
 
 // loop counts how often Docker started a container again by itself.
@@ -112,14 +124,15 @@ func (x *Alerts) judge(at time.Time, snap Snapshot) (opened, over []*alert) {
 	if st.Health == Checking {
 		return nil, nil
 	}
-	if at.Sub(x.lastRound) > roundPause {
+	pause := x.pause()
+	if at.Sub(x.lastRound) > pause {
 		x.forget(alertKey{AlertConnection, ""})
 	}
 	x.lastRound = at
 	if st.Health != Healthy {
 		if x.away.IsZero() {
 			x.away = at
-			if !st.Since.IsZero() && at.Sub(st.Since) < roundPause {
+			if !st.Since.IsZero() && at.Sub(st.Since) < pause {
 				x.away = st.Since.UTC()
 			}
 		}
@@ -128,7 +141,7 @@ func (x *Alerts) judge(at time.Time, snap Snapshot) (opened, over []*alert) {
 	}
 	opened, over = x.connection(at, snap)
 	defer func() { x.lastLive, x.snap = at, snap }()
-	if !x.away.IsZero() || at.Sub(x.lastLive) > roundPause {
+	if !x.away.IsZero() || at.Sub(x.lastLive) > pause {
 		// The first look after a pause is only something to compare with.
 		for _, a := range x.open {
 			if a.key.kind == AlertConnection {
@@ -143,13 +156,14 @@ func (x *Alerts) judge(at time.Time, snap Snapshot) (opened, over []*alert) {
 		clear(x.since)
 		clear(x.busy)
 		clear(x.loops)
-		x.away = time.Time{}
+		x.away, x.live = time.Time{}, at
 		for _, c := range snap.Containers {
 			x.count(at, c)
 		}
 		return opened, over
 	}
 
+	since := at.Sub(x.lastLive)
 	here := make(map[string]bool, len(snap.Containers))
 	add := func(o, e *alert) {
 		if o != nil {
@@ -170,7 +184,8 @@ func (x *Alerts) judge(at time.Time, snap Snapshot) (opened, over []*alert) {
 		add(x.crashLoop(at, c))
 		add(x.unhealthy(at, c))
 		add(x.largeLog(at, c))
-		add(x.isBusy(at, c, m))
+		add(x.isBusy(at, since, c, m))
+		add(x.pastOOM(at, c), nil)
 		add(nil, x.oomContainerOver(at, c))
 	}
 	for k, a := range x.open {
@@ -191,6 +206,14 @@ func (x *Alerts) judge(at time.Time, snap Snapshot) (opened, over []*alert) {
 	maps.DeleteFunc(x.well, func(n string, _ time.Time) bool { return gone(n) })
 	maps.DeleteFunc(x.since, func(k alertKey, _ time.Time) bool { return k.object != "" && gone(k.object) })
 	return opened, over
+}
+
+// pause is the time without rounds after which nothing holds.
+func (x *Alerts) pause() time.Duration {
+	if x.Engine.server != nil {
+		return serverPause
+	}
+	return roundPause
 }
 
 // forget starts the waiting for k anew: for its beginning, or its end.
@@ -290,25 +313,32 @@ func (x *Alerts) end(a *alert, when time.Time, text, good string) *alert {
 func (x *Alerts) connection(at time.Time, snap Snapshot) (opened, over []*alert) {
 	st := snap.Status
 	k := alertKey{AlertConnection, ""}
-	fault := st.Health == Fault
+	fault := st.Health == Fault || st.Health == NoPermission
 	wrong := fault || st.Health == Unreachable
+	after, tries := connectionAfter, "ferrybox asks again every 5 seconds"
+	if sv := x.Engine.server; sv != nil {
+		after, tries = serverAfter, "ferrybox goes on trying"
+		if wrong && x.open[k] == nil && sv.network() == "" {
+			wrong = false // this computer is offline, and its user knows
+		}
+	}
 	a := x.open[k]
 	if a == nil {
-		since, ok := x.wrongFor(k, at, wrong, connectionAfter)
+		since, ok := x.wrongFor(k, at, wrong, after)
 		if !ok {
 			return nil, nil
 		}
-		if s := st.Since; !s.IsZero() && s.Before(since) && since.Sub(s) < roundPause {
+		if s := st.Since; !s.IsZero() && s.Before(since) && since.Sub(s) < x.pause() {
 			since = s
 		}
 		a = &alert{key: k, tone: toneBad, urgent: true, at: since}
-		a.step(since, "Docker stops answering. ferrybox asks again every 5 seconds")
-		a.connection(st)
+		a.step(since, "Docker stops answering. "+tries)
+		a.connection(x.Engine.host(), st)
 		a.step(at, a.connectionSeen(st))
 		return []*alert{x.begin(a)}, nil
 	}
 	if wrong && fault != a.more.Fault {
-		a.connection(st)
+		a.connection(x.Engine.host(), st)
 		a.step(at, a.connectionSeen(st))
 		x.keep(a)
 	}
@@ -509,7 +539,7 @@ func (x *Alerts) largeLog(at time.Time, c Container) (opened, over *alert) {
 	return nil, nil
 }
 
-func (x *Alerts) isBusy(at time.Time, c Container, m *Machine) (opened, over *alert) {
+func (x *Alerts) isBusy(at time.Time, since time.Duration, c Container, m *Machine) (opened, over *alert) {
 	k := alertKey{AlertBusy, c.Name}
 	a := x.open[k]
 	var cpu, memory float64
@@ -525,7 +555,7 @@ func (x *Alerts) isBusy(at time.Time, c Container, m *Machine) (opened, over *al
 			memory = float64(u.Memory) / float64(c.MemLimit)
 		}
 		if was, ok := x.busy[c.Name]; ok {
-			cpu = was + (cpu-was)*busySmooth
+			cpu = was + (cpu-was)*min(1, float64(since)/float64(busySmooth))
 		}
 		x.busy[c.Name] = cpu
 	} else if isUp(c) {

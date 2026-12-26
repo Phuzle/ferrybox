@@ -18,11 +18,13 @@
 import type { ActivityItem } from "../src/lib/activity"
 import type { Acted, ContainerDetail, ContainerList, DockerHealth, DockerStatus, HistoryRange, LogLine, Run, RunRequest, Series } from "../src/lib/docker-api"
 import { alertRoutesFor } from "./docker-alerts"
+import { atServer, countsOf, placeRoutes } from "./docker-servers"
 import { cleanupActivity, cleanupRoutes } from "./docker-cleanup"
 import { guarded, ruleRoutes } from "./docker-rules"
 import { containers, images, machine, made, type MockContainer } from "./fixtures/docker"
 import { iso } from "./fixtures/types"
 import { uneven } from "./history"
+import type { PlaceInfo } from "../src/lib/docker-places"
 import type { MockTerminals } from "./terminals"
 
 const MB = 1024 ** 2
@@ -80,11 +82,12 @@ function status(): DockerStatus {
   const colima = state !== "other"
   const answers = h === "healthy"
   const none = { socket: "", provider: "" as const, evidence: [], machine: null }
-  const base = { health: h, since: iso(since), at: iso(now) }
+  const base = { kind: "local" as const, health: h, since: iso(since), at: iso(now) }
   if (h === "checking") return { ...base, ...none }
   if (h === "absent") return { ...base, ...none, why: "no Docker was found on this computer" }
   const why = {
     healthy: undefined,
+    no_permission: undefined,
     unreachable: "Docker runs in the virtual machine, but the connection from this computer to it is broken",
     fault: "the virtual machine runs, but Docker in it does not answer",
     stopped: "Colima is not running",
@@ -431,10 +434,17 @@ const own: DockerRoute[] = [
   },
 ]
 
-export const dockerRoutes: DockerRoute[] = [...own, ...alertRoutesFor(status), ...ruleRoutes, ...cleanupRoutes].map((r) => ({
+// place is this computer among the places.
+function place(): PlaceInfo {
+  const list = health() === "absent" ? [] : all.map(seen)
+  return { at: "", name: "This Mac", kind: "local", status: status(), containers: countsOf(list) }
+}
+
+export const dockerRoutes: DockerRoute[] = [...own, ...alertRoutesFor(status), ...ruleRoutes, ...cleanupRoutes, ...placeRoutes(place)].map((r) => ({
   ...r,
   handle: (c) => {
     look(c)
-    return r.handle(c)
+    // With ?at=<host> it is about a server.
+    return atServer(r.method, r.pattern, c) ?? r.handle(c)
   },
 }))

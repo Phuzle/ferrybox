@@ -2,10 +2,11 @@
 // their cache keys, and the calls that change something.
 
 import { confirmFirst, request, send, type Confirm } from "@/lib/api"
+import { atPlace, colimaPath, pageAt, placeOf } from "@/lib/docker-place"
 import { buildPath } from "@/lib/paths"
 import { unlockHeaders } from "@/lib/terminals"
 
-export type DockerHealth = "healthy" | "unreachable" | "fault" | "stopped" | "absent" | "checking"
+export type DockerHealth = "healthy" | "unreachable" | "fault" | "stopped" | "absent" | "checking" | "no_permission"
 
 export type Machine = {
   cpus: number
@@ -16,6 +17,9 @@ export type Machine = {
   disk?: number
   disk_used?: number
   arch: string
+  /** cpu and memory_used are what all containers use together: the rest of a
+   *  server is not measured. */
+  containers_only?: boolean
 }
 
 export type DockerStatus = {
@@ -25,7 +29,9 @@ export type DockerStatus = {
   why?: string
   evidence: { name: string; ok: boolean; detail: string }[]
   socket: string
-  provider: "colima" | "other" | ""
+  /** A server is reached over ssh. Absent from older daemons. */
+  kind?: "local" | "server"
+  provider: "colima" | "other" | "server" | ""
   profile?: string
   version?: string
   /** What Docker runs on, as read at `at`; null before the first reading. */
@@ -82,6 +88,10 @@ export type Container = {
   temporary?: boolean
   /** No rule stops it. */
   protected?: boolean
+  /** It is to run once: others wait for its end (Compose's service_completed_successfully). */
+  one_shot?: boolean
+  /** How often it was killed at its own memory limit in the last 7 days. */
+  mem_kills?: number
 }
 
 export type ContainerList = { health: DockerHealth; at: string; containers: Container[] }
@@ -163,38 +173,85 @@ export type Reconnected = { new_connection: boolean; sockets: string[]; ports: s
 export type DockerRefusal = { error: string; code?: string; health?: DockerHealth; memory_used?: number; port?: number; free_port?: number }
 
 const base = "/v1/docker"
-const at = (name: string) => `${base}/containers/${encodeURIComponent(name)}`
 
-export const dockerKeys = {
-  status: base,
-  containers: `${base}/containers`,
-  container: at,
-  history: (range: HistoryRange, name?: string) => `${name === undefined ? base : at(name)}/history?range=${range}`,
-  images: `${base}/images`,
-  run: (id: string) => `${base}/runs/${encodeURIComponent(id)}`,
+function keysAt(at: string) {
+  const own = (name: string) => `${base}/containers/${encodeURIComponent(name)}`
+  const key = (path: string) => atPlace(at, path)
+  return {
+    status: key(base),
+    containers: key(`${base}/containers`),
+    container: (name: string) => key(own(name)),
+    history: (range: HistoryRange, name?: string) => key(`${name === undefined ? base : own(name)}/history?range=${range}`),
+    images: key(`${base}/images`),
+    run: (id: string) => key(`${base}/runs/${encodeURIComponent(id)}`),
+  }
 }
 
-export const dockerApi = {
-  act: (name: string, verb: "start" | "stop" | "restart") => request<Acted>("POST", `${at(name)}/${verb}`),
-  // askRemove changes nothing: the daemon wants a removal confirmed, and
-  // answers with the token for remove.
-  askRemove: async (name: string): Promise<Confirm> => {
-    const r = await confirmFirst<unknown>("DELETE", at(name))
-    if ("confirm" in r) return r.confirm
-    throw new Error("the daemon answered without asking to confirm")
-  },
-  remove: (name: string, token: string) => request<void>("DELETE", `${at(name)}?confirm=${encodeURIComponent(token)}`),
-  limits: (name: string, body: { memory?: number; cpus?: number; force?: boolean }) => request<Acted & { notes: string[] }>("PATCH", `${at(name)}/limits`, body),
-  logStream: (name: string, tail: number, after: string | undefined, signal: AbortSignal) =>
-    send("GET", `${at(name)}/logs/stream?tail=${tail}`, undefined, { headers: after ? { "Last-Event-ID": after } : {}, signal }),
-  run: (body: RunRequest) => request<Run>("POST", `${base}/run`, body, { headers: unlockHeaders() }),
-  reconnect: () => request<Reconnected>("POST", `${base}/reconnect`),
-  cancelRun: (id: string) => request<Run>("POST", `${dockerKeys.run(id)}/cancel`),
+function apiAt(at: string) {
+  const to = (path: string) => atPlace(at, base + path)
+  const own = (name: string, path = "") => to(`/containers/${encodeURIComponent(name)}${path}`)
+  return {
+    act: (name: string, verb: "start" | "stop" | "restart") => request<Acted>("POST", own(name, `/${verb}`)),
+    // askRemove changes nothing: the daemon wants a removal confirmed, and
+    // answers with the token for remove.
+    askRemove: async (name: string): Promise<Confirm> => {
+      const r = await confirmFirst<unknown>("DELETE", own(name))
+      if ("confirm" in r) return r.confirm
+      throw new Error("the daemon answered without asking to confirm")
+    },
+    remove: (name: string, token: string) => request<void>("DELETE", own(name, `?confirm=${encodeURIComponent(token)}`)),
+    limits: (name: string, body: { memory?: number; cpus?: number; force?: boolean }) => request<Acted & { notes: string[] }>("PATCH", own(name, "/limits"), body),
+    logStream: (name: string, tail: number, after: string | undefined, signal: AbortSignal) =>
+      send("GET", own(name, `/logs/stream?tail=${tail}`), undefined, { headers: after ? { "Last-Event-ID": after } : {}, signal }),
+    run: (body: RunRequest) => request<Run>("POST", to("/run"), body, { headers: unlockHeaders() }),
+    reconnect: () => request<Reconnected>("POST", to("/reconnect")),
+    cancelRun: (id: string) => request<Run>("POST", to(`/runs/${encodeURIComponent(id)}/cancel`)),
+  }
 }
 
+// Place is one Docker with its keys and calls. What a page starts there stays
+// there, whatever the page shows by the time an answer comes.
+export type Place = {
+  at: string
+  server: boolean
+  keys: ReturnType<typeof keysAt>
+  api: ReturnType<typeof apiAt>
+  // to is a Docker page of this place.
+  to: (href: string) => string
+  // changed are the keys to ask again after something was done there: not the
+  // histories.
+  changed: (key: string) => boolean
+}
+
+const places = new Map<string, Place>()
+
+export function placeAt(at: string): Place {
+  let p = places.get(at)
+  if (!p) {
+    const keys = keysAt(at)
+    p = {
+      at,
+      server: !!at,
+      keys,
+      api: apiAt(at),
+      to: (href) => atPlace(at, href),
+      changed: (key) => key === keys.status || (key.startsWith(`${base}/containers`) && placeOf(key) === at && !key.includes("/history")),
+    }
+    places.set(at, p)
+  }
+  return p
+}
+
+// dockerKeys and dockerApi are those of the page's place, for a dialog that
+// is gone once the place changes. Everything else goes by usePlace.
+const ofPage = <T extends object>(pick: (p: Place) => T): T => new Proxy({} as T, { get: (_, name) => pick(placeAt(pageAt()))[name as keyof T] })
+export const dockerKeys = ofPage((p) => p.keys)
+export const dockerApi = ofPage((p) => p.api)
+
+export { colimaPath }
 export const containersPath = "/docker/containers"
-export const colimaPath = "/docker/colima"
 export const cleanupPath = "/docker/cleanup"
-export const containerPath = (name: string) => buildPath("/docker/containers/:name", { name })
+export const overviewPath = "/docker/overview"
+export const containerPath = (name: string, at: string = pageAt(), tab?: "logs") => atPlace(at, buildPath("/docker/containers/:name", { name }) + (tab ? `?tab=${tab}` : ""))
 export const runPath = `${containersPath}?new=run`
 export const likePath = (name: string) => `${runPath}&like=${encodeURIComponent(name)}`

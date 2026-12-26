@@ -1,7 +1,7 @@
 // Which folders of this computer a container may not be given from a web page.
 // The daemon checks again, after it followed every link in the path.
 
-import { thisComputer } from "@/lib/platform"
+import { placeName } from "@/lib/docker-place"
 
 // tidy is a path without what changes nothing, in small letters, as a Mac's
 // disk takes both. The home folder is ~.
@@ -26,7 +26,7 @@ const docker = /(^|\/)(docker|containerd|podman)([\w.-]*)\.sock$|^\/(var(\/run)?
 export function unsafeFolder(path: string): string | undefined {
   const p = tidy(path)
   if (docker.test(p)) return "This is where Docker's own socket is. Who has it controls Docker, and every other container."
-  if (everything.has(p)) return `This would give the container everything on ${thisComputer}. Pick a folder inside it.`
+  if (everything.has(p)) return `This would give the container everything on ${placeName()}. Pick a folder inside it.`
   if (p === "~") return "This would give the container your whole home folder, with its keys and passwords. Pick a folder inside it."
   return undefined
 }

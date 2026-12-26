@@ -76,6 +76,8 @@ describe("while Docker does not answer", () => {
     expect(troubleOf(view())).toBeUndefined()
     expect(viewOf(undefined, undefined)).toMatchObject({ loading: true, containers: [] })
     expect(viewOf(status({ health: "checking" }), list([]))).toMatchObject({ loading: true })
+    // Docker answers, and its first list is still being read.
+    expect(viewOf(status({ health: "healthy" }), { ...list([]), health: "checking" })).toMatchObject({ loading: true })
     expect(viewOf(status(), list([], "0001-01-01T00:00:00Z")).at).toBeUndefined()
   })
 })

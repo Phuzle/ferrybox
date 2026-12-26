@@ -13,7 +13,7 @@ import { containerPath, dockerApi, dockerKeys, type Container, type ContainerDet
 import { failureOf, isOver, refusal, runFailure, type Failure } from "@/lib/docker-run"
 import { hereOf, requestOf, type Filled, type Here } from "@/lib/docker-run-draft"
 import { sentence } from "@/lib/format"
-import { thisComputer } from "@/lib/platform"
+import { placeName } from "@/lib/docker-place"
 import { queryCache } from "@/lib/query"
 import { navigate, setSearchParams, useSearchParam } from "@/lib/router"
 import { useSetups } from "@/lib/use-docker"
@@ -111,7 +111,7 @@ function RunSteps({ here, model, onHold, onClose }: { here: Here; model?: Contai
   const finish = React.useEffectEvent(() => {
     const r = run!
     const ports = published({ ports: r.ports } as Container)
-    toast.success(`Started ${r.name}`, { id: r.id, description: [ports.length ? `On port ${nameList(ports)} of ${thisComputer}` : "", ...r.notes.map(sentence)].filter(Boolean).join(". ") || undefined })
+    toast.success(`Started ${r.name}`, { id: r.id, description: [ports.length ? `On port ${nameList(ports)} of ${placeName()}` : "", ...r.notes.map(sentence)].filter(Boolean).join(". ") || undefined })
     onHold(undefined)
     navigate(containerPath(r.name), { replace: true })
   })

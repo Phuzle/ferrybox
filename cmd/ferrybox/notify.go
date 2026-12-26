@@ -42,9 +42,7 @@ func withNotifications(services []daemon.Service) []daemon.Service {
 			s.Notify, s.Changes = n, n
 		case *selfupdate.Updater:
 			s.Notify = n
-		case *docker.Alerts:
-			s.Notify = n
-		case *docker.Rules:
+		case *docker.Places:
 			s.Notify = n
 		case *history.Service:
 			s.Changes = n

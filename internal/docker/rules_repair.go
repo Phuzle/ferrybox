@@ -40,6 +40,9 @@ type awayWatch struct {
 // lookAway watches the connection. Call it with mu held.
 func (x *Rules) lookAway(s Snapshot, now time.Time) {
 	r, a := x.rules[repairRule], &x.away
+	if r == nil {
+		return // a server
+	}
 	if s.Status.Health != Unreachable || s.Status.Provider != ProviderColima {
 		if a.kept {
 			began := a.since

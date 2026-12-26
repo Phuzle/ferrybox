@@ -146,7 +146,8 @@ var (
 )
 
 // shape checks what can be checked without looking at anything.
-func (q *runPlan) shape() error {
+func (q *runPlan) shape(host string) error {
+	where := here(host)
 	switch {
 	case q.Image == "":
 		return ctlBad("Which image? Such as postgres:17.")
@@ -160,7 +161,7 @@ func (q *runPlan) shape() error {
 		return ctlBad("Memory is in bytes; 0 is no limit.")
 	}
 	q.Ports = slices.Clone(q.Ports)
-	host := map[portUse]bool{}
+	seen := map[portUse]bool{}
 	for i := range q.Ports {
 		p := &q.Ports[i]
 		switch p.Protocol {
@@ -173,10 +174,10 @@ func (q *runPlan) shape() error {
 		if p.Container < 1 || p.Container > 65535 || p.Host < 0 || p.Host > 65535 {
 			return ctlBad("Ports are from 1 to 65535.")
 		}
-		if use := (portUse{p.Host, p.Protocol}); p.Host != 0 && host[use] {
-			return ctlBad("Port %d of this computer is there twice.", p.Host)
+		if use := (portUse{p.Host, p.Protocol}); p.Host != 0 && seen[use] {
+			return ctlBad("Port %d of %s is there twice.", p.Host, where)
 		} else {
-			host[use] = true
+			seen[use] = true
 		}
 	}
 	for name, value := range q.Env {
@@ -200,7 +201,7 @@ func (q *runPlan) shape() error {
 		case targets[t]:
 			return ctlBad("Two mounts are at %s.", t)
 		case m.Volume != "" && !newName.MatchString(m.Volume):
-			return ctlBad("A volume's name has letters, digits, _ . and -. For a folder of this computer, give its whole path as folder.")
+			return ctlBad("A volume's name has letters, digits, _ . and -. For a folder of %s, give its whole path as folder.", where)
 		}
 		targets[t] = true
 	}
@@ -237,8 +238,8 @@ func (q *runPlan) needsUnlock() bool {
 		slices.ContainsFunc(q.Ports, func(p Port) bool { return p.Open })
 }
 
-func errRunLocked() *ctlError {
-	return ctlRefuse(http.StatusLocked, "locked", "To use a folder of this computer, or to open a port to other computers, type your dashboard password.")
+func errRunLocked(host string) *ctlError {
+	return ctlRefuse(http.StatusLocked, "locked", "To use a folder of %s, or to open a port to other computers, type your dashboard password.", here(host))
 }
 
 // check looks at everything the run needs, before it starts and once more
@@ -248,7 +249,7 @@ func (c *Control) check(ctx context.Context, cl *Client, q *runPlan, open bool, 
 	for i, m := range q.Mounts {
 		var err error
 		if m.Folder != "" {
-			q.real[i], err = c.folder(cl, m.Folder)
+			q.real[i], err = c.folderOf(cl, m.Folder)
 		} else {
 			err = c.volume(ctx, cl, m.Volume, open)
 		}
@@ -291,9 +292,9 @@ func (c *Control) volume(ctx context.Context, cl *Client, name string, open bool
 		return nil
 	}
 	if !open {
-		return errRunLocked()
+		return errRunLocked(c.Host)
 	}
-	_, err = c.folder(cl, dev)
+	_, err = c.folderOf(cl, dev)
 	return err
 }
 
@@ -335,7 +336,7 @@ func (c *Control) choosePorts(ctx context.Context, cl *Client, q *runPlan, own s
 	c.mu.Unlock()
 	for _, p := range q.Ports {
 		if use := (portUse{p.Host, p.Protocol}); p.Host != 0 && used[use] == "" {
-			if portBusy(ctx, use) {
+			if c.Host == "" && portBusy(ctx, use) {
 				used[use] = "another program"
 			}
 		}
@@ -345,15 +346,15 @@ func (c *Control) choosePorts(ctx context.Context, cl *Client, q *runPlan, own s
 	}
 	for i, p := range q.Ports {
 		if by := used[portUse{p.Host, p.Protocol}]; p.Host != 0 && by != "" {
-			free := freePort(ctx, p.Host+1, p.Protocol, taken)
-			e := ctlRefuse(http.StatusConflict, "port_taken", "Port %d of this computer is used by %s.", p.Host, by)
+			free := c.freePort(ctx, p.Host+1, p.Protocol, taken)
+			e := ctlRefuse(http.StatusConflict, "port_taken", "Port %d of %s is used by %s.", p.Host, here(c.Host), by)
 			if e.Port, e.FreePort = p.Host, free; free != 0 {
 				e.Refusal.Error += fmt.Sprintf(" %d is free.", free)
 			}
 			return e
 		}
 		if p.Host == 0 {
-			if q.Ports[i].Host = freePort(ctx, p.Container, p.Protocol, taken); q.Ports[i].Host == 0 {
+			if q.Ports[i].Host = c.freePort(ctx, p.Container, p.Protocol, taken); q.Ports[i].Host == 0 {
 				return ctlRefuse(http.StatusConflict, "port_taken", "ferrybox found no free port near %d. Choose one.", p.Container)
 			}
 		}
@@ -365,13 +366,13 @@ func (c *Control) choosePorts(ctx context.Context, cl *Client, q *runPlan, own s
 // are allowed.
 func (c *Control) run(ctx context.Context, req RunRequest, open bool, by string) (Run, error) {
 	q := &runPlan{RunRequest: req}
-	if err := q.shape(); err != nil {
+	if err := q.shape(c.Host); err != nil {
 		return Run{}, err
 	}
 	// Before anything is looked up: what is on this computer is not for a
 	// locked page either.
 	if !open && q.needsUnlock() {
-		return Run{}, errRunLocked()
+		return Run{}, errRunLocked(c.Host)
 	}
 	cl, err := c.client()
 	if err != nil {
@@ -495,7 +496,7 @@ func (c *Control) work(pull context.Context, cl *Client, j *runJob, q *runPlan) 
 	defer cancel()
 	id, notes, err := c.create(ctx, cl, q)
 	if err != nil {
-		fail(explainRun(err, q))
+		fail(c.explainRun(err, q))
 		return
 	}
 	c.set(j, func(r *Run) { r.State, r.Container, r.Notes = RunStarting, id, notes })
@@ -510,7 +511,7 @@ func (c *Control) work(pull context.Context, cl *Client, j *runJob, q *runPlan) 
 		if c.dropUnstarted(base, cl, id) {
 			c.set(j, func(r *Run) { r.Container = "" })
 		}
-		fail(explainRun(err, q))
+		fail(c.explainRun(err, q))
 		return
 	}
 	c.set(j, func(r *Run) { r.State = RunWatching })
@@ -598,7 +599,7 @@ func (c *Control) create(ctx context.Context, cl *Client, q *runPlan) (id string
 }
 
 // explainRun has better words for what often goes wrong.
-func explainRun(err error, q *runPlan) error {
+func (c *Control) explainRun(err error, q *runPlan) error {
 	var said *APIError
 	if !errors.As(err, &said) {
 		return err
@@ -606,6 +607,8 @@ func explainRun(err error, q *runPlan) error {
 	switch text := strings.ToLower(said.Message); {
 	case said.Status == http.StatusConflict && strings.Contains(text, "name"):
 		return errNameTaken(q.Name)
+	case strings.Contains(text, "bind source path does not exist") && c.Host != "":
+		return ctlRefuse(http.StatusBadRequest, "no_folder", "There is no such folder on %s. Make it there first.", c.Host)
 	case strings.Contains(text, "bind source path does not exist"):
 		return ctlRefuse(http.StatusBadRequest, "folder_unseen", "Docker does not see this folder. It runs in a virtual machine that sees only the folders shared with it, usually those in your home folder.")
 	case strings.Contains(text, "exec:") && (strings.Contains(text, "no such file") || strings.Contains(text, "not found")) && len(q.Command) > 0:
@@ -887,7 +890,7 @@ func (c *Control) explainPull(err error, image string) error {
 	case has("denied", "unauthorized", "authentication required", "authorization failed", "docker login", "no basic auth"):
 		return ctlRefuse(http.StatusForbidden, "image_login", "Docker did not get %s: it does not exist, or its registry wants a sign-in, and ferrybox has none. Download it with docker pull in a terminal, then try again.", image)
 	case has("no matching manifest", "no match for platform"):
-		return ctlRefuse(http.StatusBadRequest, "image_arch", "There is no %s for this computer's kind of processor.", image)
+		return ctlRefuse(http.StatusBadRequest, "image_arch", "There is no %s for the kind of processor that %s has.", image, here(c.Host))
 	case has("manifest unknown", "not found", "does not exist"):
 		return ctlRefuse(http.StatusNotFound, "image_unknown", "There is no image %s.", image)
 	case has("no such host", "i/o timeout", "connection refused", "network is unreachable", "tls handshake timeout"):

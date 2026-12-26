@@ -19,6 +19,8 @@ import (
 const (
 	// atOnce is how many questions Docker gets at the same time.
 	atOnce     = 4
+	atOnceFar  = 10 // of a server: there it is the way that takes long
+	farLonger  = 6  // times as long as this computer's Docker may take
 	statsLimit = 5 * time.Second
 	listLimit  = 10 * time.Second
 	// What costs Docker something: the sizes of containers and logs.
@@ -29,6 +31,7 @@ const (
 	// and the list is read at most this often for them.
 	gather      = 200 * time.Millisecond
 	listAtMost  = 2 * time.Second
+	listSeldom  = 10 * time.Second // of a server that nobody looks at
 	eventsAgain = 2 * time.Second
 	// leastApart is the least time between two readings that make a rate.
 	leastApart = time.Second
@@ -146,6 +149,7 @@ type inspected struct {
 		StartedAt  time.Time
 		FinishedAt time.Time
 		ExitCode   int
+		OOMKilled  bool
 	}
 	Config struct {
 		Image      string
@@ -327,6 +331,7 @@ func newBox(l listed, in inspected) *box {
 		DependsOn: []string{}, MemLimit: in.HostConfig.Memory, LogCap: in.logCap(),
 	}}
 	b.update(l)
+	b.c.OOMKilled = in.State.OOMKilled && !b.running()
 	if strings.HasPrefix(l.Image, "sha256:") && in.Config.Image != "" {
 		b.c.Image = in.Config.Image // its tag went to a newer one
 	}
@@ -393,7 +398,7 @@ func (s *Service) readChanged(ctx context.Context, c *Client) error {
 
 // readList reads the containers with these IDs, or all of them for nil.
 func (s *Service) readList(ctx context.Context, c *Client, ids []string) error {
-	ctx, cancel := context.WithTimeout(ctx, listLimit)
+	ctx, cancel := context.WithTimeout(ctx, s.allow(listLimit))
 	defer cancel()
 	s.mu.Lock()
 	stale, dirty, all := s.stale, s.dirty, s.dirtyAll
@@ -426,7 +431,7 @@ func (s *Service) readList(ctx context.Context, c *Client, ids []string) error {
 		return err
 	}
 	fresh, failed := make([]*box, len(list)), make([]bool, len(list))
-	each(len(list), func(i int) {
+	s.each(len(list), func(i int) {
 		l := list[i]
 		if word, ok := was[l.ID]; ok && !all && !dirty[l.ID] && word == l.State {
 			return
@@ -479,11 +484,31 @@ func (s *Service) readList(ctx context.Context, c *Client, ids []string) error {
 	return nil
 }
 
+// allow is how long something may take that takes d at most here. Each answer
+// of a server on the other side of the world can take a second or two.
+func (s *Service) allow(d time.Duration) time.Duration {
+	if s.server != nil {
+		return farLonger * d
+	}
+	return d
+}
+
+// each is the function each, with more at a time for a server.
+func (s *Service) each(n int, do func(int)) {
+	if s.server != nil {
+		eachOf(atOnceFar, n, do)
+		return
+	}
+	each(n, do)
+}
+
 // each runs do for 0 to n-1, atOnce at a time.
-func each(n int, do func(int)) {
+func each(n int, do func(int)) { eachOf(atOnce, n, do) }
+
+func eachOf(most, n int, do func(int)) {
 	var wg sync.WaitGroup
 	next := make(chan int)
-	for range min(atOnce, n) {
+	for range min(most, n) {
 		wg.Go(func() {
 			for i := range next {
 				do(i)
@@ -511,8 +536,8 @@ func (s *Service) readStats(ctx context.Context, c *Client, first bool) {
 	s.mu.Unlock()
 	// one-shot: without it Docker waits a second to make a rate of its own.
 	q := url.Values{"stream": {"false"}, "one-shot": {"true"}}
-	each(len(ids), func(i int) {
-		ctx, cancel := context.WithTimeout(ctx, statsLimit)
+	s.each(len(ids), func(i int) {
+		ctx, cancel := context.WithTimeout(ctx, s.allow(statsLimit))
 		defer cancel()
 		var st stats
 		if err := c.Get(ctx, "/containers/"+ids[i]+"/stats", q, &st); IsNotFound(err) || err == nil && st.Read.Year() <= 1 {
@@ -531,8 +556,12 @@ func (s *Service) readStats(ctx context.Context, c *Client, first bool) {
 			s.stale[ids[i]], s.dirty[ids[i]] = true, true // it started again, unseen
 			s.ask()
 		}
+		var from time.Time
+		if s.server != nil && b.usage != nil {
+			from = b.usage.At
+		}
 		if b.take(r, at) {
-			s.store.add(b.c.Name, at, sample{cpu: b.usage.CPU, memory: b.usage.Memory, in: b.usage.NetIn, out: b.usage.NetOut})
+			s.store.addSpan(b.c.Name, from, at, sample{cpu: b.usage.CPU, memory: b.usage.Memory, in: b.usage.NetIn, out: b.usage.NetOut})
 			s.peaks[b.c.Name] = max(s.peaks[b.c.Name], b.usage.Memory)
 		}
 	})
@@ -540,7 +569,7 @@ func (s *Service) readStats(ctx context.Context, c *Client, first bool) {
 
 // connected reads once what does not change while Docker runs.
 func (s *Service) connected(ctx context.Context, c *Client) {
-	ctx, cancel := context.WithTimeout(ctx, listLimit)
+	ctx, cancel := context.WithTimeout(ctx, s.allow(listLimit))
 	defer cancel()
 	var v struct{ Version, Arch string }
 	var info struct {
@@ -611,7 +640,10 @@ func (s *Service) readSizes(ctx context.Context, c *Client) {
 		s.log.Debug("docker: the containers' sizes were not read", "err", err)
 		return
 	}
-	logs := s.sys.logSizes(ctx, p, root)
+	var logs map[string]int64
+	if s.server == nil { // on a server they are root's
+		logs = s.sys.logSizes(ctx, p, root)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, l := range list {
@@ -697,6 +729,48 @@ func (s *Service) follow(ctx context.Context, c *Client, open chan<- struct{}) {
 	}
 }
 
+// pastFor is how far back Docker is asked for containers that ended for
+// memory. It remembers its last 256 events of all kinds.
+const pastFor = 24 * time.Hour
+
+// recall tells of the containers that ended for memory before ferrybox was
+// connected, as far as Docker remembers.
+func (s *Service) recall(ctx context.Context, c *Client) {
+	if len(s.heard) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, s.allow(statsLimit))
+	defer cancel()
+	now := s.now()
+	filter, _ := json.Marshal(map[string][]string{"type": {"container"}, "event": {"oom"}})
+	body, err := c.Stream(ctx, "GET", "/events", url.Values{"filters": {string(filter)},
+		"since": {strconv.FormatInt(now.Add(-pastFor).Unix(), 10)}, "until": {strconv.FormatInt(now.Unix(), 10)}}, nil)
+	if err != nil {
+		return
+	}
+	defer body.Close()
+	dec := json.NewDecoder(io.LimitReader(body, maxAnswer))
+	for {
+		var e struct {
+			Action string
+			Actor  struct {
+				ID         string
+				Attributes struct{ Name string }
+			}
+			TimeNano int64 `json:"timeNano"`
+		}
+		if dec.Decode(&e) != nil {
+			return
+		}
+		if e.Action != "oom" || e.TimeNano <= 0 {
+			continue
+		}
+		for _, do := range s.heard {
+			do(Event{At: time.Unix(0, e.TimeNano).UTC(), Action: e.Action, ID: e.Actor.ID, Name: e.Actor.Attributes.Name, Past: true})
+		}
+	}
+}
+
 // events reads the stream to its end, and gives back where to go on.
 func (s *Service) events(body io.Reader, since string) string {
 	dec := json.NewDecoder(body)
@@ -768,7 +842,7 @@ func (s *Service) collect(ctx context.Context) {
 		}
 		s.readStats(ctx, client, true)
 	}
-	tick := time.NewTimer(untilRound(s.now()))
+	tick := time.NewTimer(s.untilNext(s.now()))
 	defer tick.Stop()
 	for {
 		round := false
@@ -778,7 +852,11 @@ func (s *Service) collect(ctx context.Context) {
 		case <-s.turned:
 		case <-s.asked:
 			if waiting == nil {
-				waiting = time.After(max(gather, listAtMost-time.Since(listAt)))
+				most := listAtMost
+				if s.slow(s.now()) {
+					most = listSeldom
+				}
+				waiting = time.After(max(gather, most-time.Since(listAt)))
 			}
 			continue
 		case <-waiting:
@@ -788,6 +866,8 @@ func (s *Service) collect(ctx context.Context) {
 			}
 			continue
 		case <-tick.C:
+			round = true
+		case <-s.hurry:
 			round = true
 		}
 		c, now := s.usable()
@@ -809,6 +889,7 @@ func (s *Service) collect(ctx context.Context) {
 				case <-ctx.Done():
 				}
 				list(true)
+				s.recall(ctx, client)
 				sizesDue, minute = time.Now().Add(sizesFirst), 0
 			}
 		}
@@ -821,15 +902,31 @@ func (s *Service) collect(ctx context.Context) {
 				}
 				s.readStats(ctx, client, false)
 			}
-			if m := at.Unix() / 60; m != minute && aside(func() { s.readMachine(ctx, at) }) {
+			if s.server != nil {
+				minute = 1 // no round out of turn for the machine
+				s.mu.Lock()
+				root := s.root
+				s.mu.Unlock()
+				if s.server.diskDue(at) {
+					aside(func() {
+						if err := s.server.readDisk(ctx, root, at); err != nil && ctx.Err() == nil {
+							s.log.Debug("docker: the server's disk was not measured", "err", err)
+						}
+					})
+				}
+				s.serverMachine(at)
+			} else if m := at.Unix() / 60; m != minute && aside(func() { s.readMachine(ctx, at) }) {
 				minute = m
-			} else if time.Now().After(sizesDue) && aside(func() { s.readSizes(ctx, c) }) {
+			}
+			// What containers wrote costs Docker much to find: on a server only
+			// while somebody looks.
+			if time.Now().After(sizesDue) && (s.server == nil || s.server.watched(at)) && aside(func() { s.readSizes(ctx, c) }) {
 				sizesDue = time.Now().Add(sizesEvery)
 			}
 		}
 		if round {
 			s.tellRound(s.now())
-			tick.Reset(untilRound(s.now()))
+			tick.Reset(s.untilNext(s.now()))
 		}
 	}
 }
@@ -839,10 +936,35 @@ func (s *Service) collect(ctx context.Context) {
 func (s *Service) current(at time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.following > 0 && s.client != nil {
+	// Events alone make no list: the first one may still be to be read.
+	if s.following > 0 && s.client != nil && !s.listAt.IsZero() {
 		s.listAt = at
 	}
 	return s.following > 0
+}
+
+// slow says whether this is a server that nobody looks at now.
+func (s *Service) slow(now time.Time) bool { return s.server != nil && !s.server.watched(now) }
+
+// Asked notes that somebody looks at this place, on a page or in a terminal.
+// A server is measured often only then, and at once when nobody did before.
+func (s *Service) Asked() {
+	if s.server != nil && s.server.look(s.now()) && s.hurry != nil {
+		wake(s.hurry)
+	}
+}
+
+// untilNext is the time to the next round. The slow ones come at the end of
+// each minute, just before it is written.
+func (s *Service) untilNext(now time.Time) time.Duration {
+	if !s.slow(now) {
+		return untilRound(now)
+	}
+	d := slowRound - time.Duration((now.UnixNano()+int64(slotLength/2))%int64(slowRound))
+	if d < slotLength {
+		d += slowRound
+	}
+	return d
 }
 
 // untilRound is the time to the next round. Rounds are in the middle of the

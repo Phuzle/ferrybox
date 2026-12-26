@@ -213,7 +213,13 @@ type Advice struct {
 }
 
 // Advise says what st means for the containers, and what to do next.
-func Advise(st Status) Advice {
+func Advise(st Status) Advice { return AdviseFor("", st) }
+
+// AdviseFor is Advise for the Docker of a place.
+func AdviseFor(host string, st Status) Advice {
+	if host != "" {
+		return adviseServer(host, st)
+	}
 	colima := st.Provider == ProviderColima
 	switch st.Health {
 	case Healthy:

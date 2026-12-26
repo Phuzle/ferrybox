@@ -4,7 +4,8 @@
 import { request } from "@/lib/api"
 import { clock } from "@/lib/chart"
 import { GB, MB, size, type Look } from "@/lib/docker"
-import { colimaPath, containerPath, type DockerHealth } from "@/lib/docker-api"
+import { cleanupPath, colimaPath, containerPath, type Container, type DockerHealth } from "@/lib/docker-api"
+import { atPlace, pageAt } from "@/lib/docker-place"
 import { formatUptime, plural, sentence, timeAgo } from "@/lib/format"
 import { buildPath } from "@/lib/paths"
 import { queryCache } from "@/lib/query"
@@ -60,29 +61,31 @@ export type AlertSettings = {
 }
 
 const base = "/v1/docker/alerts"
-const own = (id: string | number) => `${base}/${encodeURIComponent(id)}`
+const own = (id: string | number, what = "") => `${base}/${encodeURIComponent(id)}${what}`
 
-export const alertKeys = {
-  list: base,
-  more: (ended: number) => `${base}?ended=${ended}`,
-  one: own,
-  settings: `${base}/settings`,
-}
+// alertKeys and alertApi are those of one place (lib/docker-place).
+export const alertKeys = (at: string) => ({
+  list: atPlace(at, base),
+  more: (ended: number) => atPlace(at, `${base}?ended=${ended}`),
+  one: (id: string | number) => atPlace(at, own(id)),
+  settings: atPlace(at, `${base}/settings`),
+})
 
-// alertsChanged are the keys to ask again after something was done.
+// alertsChanged are the keys to ask again after something was done, of every
+// place: only what is on screen is asked now.
 export const alertsChanged = [base]
 
-export const alertApi = {
-  snooze: (id: number, how: "1h" | "tomorrow" | "always") => request<DockerAlert>("POST", `${own(id)}/snooze`, { for: how }),
-  wake: (id: number) => request<DockerAlert>("POST", `${own(id)}/wake`),
-  save: (s: AlertSettings) => request<AlertSettings>("PUT", alertKeys.settings, s),
-}
+export const alertApi = (at: string) => ({
+  snooze: (id: number, how: "1h" | "tomorrow" | "always") => request<DockerAlert>("POST", atPlace(at, own(id, "/snooze")), { for: how }),
+  wake: (id: number) => request<DockerAlert>("POST", atPlace(at, own(id, "/wake"))),
+  save: (s: AlertSettings) => request<AlertSettings>("PUT", alertKeys(at).settings, s),
+})
 
 export const alertsPath = "/docker/alerts"
-export const alertPath = (id: number) => buildPath("/docker/alerts/:id", { id: String(id) })
+export const alertPath = (id: number, at = "") => atPlace(at, buildPath("/docker/alerts/:id", { id: String(id) }))
 
 // dockerAlertTitle is what the breadcrumb and the tab say.
-export const dockerAlertTitle = (id: string): string => queryCache.state<AlertDetail>(own(id)).data?.title ?? "What happened"
+export const dockerAlertTitle = (id: string): string => queryCache.state<AlertDetail>(alertKeys(pageAt()).one(id)).data?.title ?? "What happened"
 
 export const alertKinds: { id: AlertKind; title: string; text: string }[] = [
   { id: "connection", title: "Docker can't be reached", text: "This computer lost its connection to Docker." },
@@ -94,7 +97,21 @@ export const alertKinds: { id: AlertKind; title: string; text: string }[] = [
   { id: "logs", title: "A log is large", text: "More than 1 GB." },
   { id: "busy", title: "A container is busy for long", text: "Over 80% of its CPU or memory for 15 minutes." },
 ]
+// kindsAt are the same in the words of a server.
+export const kindsAt = (at: string) => (at ? alertKinds.map((k) => (k.id === "connection" ? { ...k, title: `${at} can't be reached`, text: "ferrybox lost its connection to it, or its Docker does not answer." } : k)) : alertKinds)
 export const kindTitle = (id: AlertKind) => alertKinds.find((k) => k.id === id)?.title ?? id
+
+const week = 7 * 86_400_000
+// withKills counts how often a container hit its memory limit, where the
+// daemon does not say: each alert about it is one time at least.
+export function withKills(all: Container[], list: AlertList | undefined, now = Date.now()): Container[] {
+  const hits = [...(list?.open ?? []), ...(list?.ended ?? [])].filter((a) => a.kind === "oom" && a.container && now - Date.parse(a.at) < week)
+  if (!hits.length) return all
+  return all.map((c) => {
+    const n = hits.filter((a) => a.container === c.name).length
+    return c.mem_kills === undefined && n ? { ...c, mem_kills: n } : c
+  })
+}
 
 // stateOf is an alert's state: what is broken without being urgent has its
 // own word.
@@ -124,6 +141,7 @@ const sameAs: Record<string, AlertKind[]> = {
   restarting: ["crash-loop"],
   unhealthy: ["health"],
   memory: ["busy", "oom"],
+  kills: ["oom"],
   log: ["logs"],
   disk: ["disk"],
 }
@@ -131,7 +149,7 @@ const sameAs: Record<string, AlertKind[]> = {
 // withAlerts puts the open alerts in place of what the overview sees by
 // itself, so that nothing is said twice. What is snoozed is left out in both.
 // That Docker can't be reached stands above the page already.
-export function withAlerts(looks: Look[], open: DockerAlert[] | undefined): Look[] {
+export function withAlerts(looks: Look[], open: DockerAlert[] | undefined, at = ""): Look[] {
   const alerts = (open ?? []).filter((a) => a.kind !== "connection" && !a.waiting)
   const said = (l: Look) => {
     const at = l.id.indexOf(":")
@@ -140,22 +158,23 @@ export function withAlerts(looks: Look[], open: DockerAlert[] | undefined): Look
     return alerts.some((a) => a.container === name && sameAs[what]?.includes(a.kind))
   }
   return [
-    ...alerts.filter((a) => !a.snoozed).map((a): Look => ({ id: `alert:${a.id}`, tone: a.tone, title: a.title, body: a.body, href: alertPath(a.id) })),
+    ...alerts.filter((a) => !a.snoozed).map((a): Look => ({ id: `alert:${a.id}`, tone: a.tone, title: a.title, body: a.body, href: alertPath(a.id, at) })),
     ...looks.filter((l) => !said(l)),
   ].sort((a, b) => byTone(a.tone, b.tone))
 }
 
 // fixLink is where a fix is, for those that are on another page.
-export function fixLink(f: AlertFix): { label: string; href: string } | undefined {
+export function fixLink(f: AlertFix, at = ""): { label: string; href: string } | undefined {
   switch (f.do) {
     case "logs":
-      return f.container ? { label: "See the log", href: `${containerPath(f.container)}?tab=logs` } : undefined
+      return f.container ? { label: "See the log", href: containerPath(f.container, at, "logs") } : undefined
     case "cleanup":
-      return { label: "See what can go", href: "/docker/cleanup" }
+      return { label: "See what can go", href: atPlace(at, cleanupPath) }
     case "rules":
-      return { label: "See the rules", href: "/docker/rules" }
+      return { label: "See the rules", href: atPlace(at, "/docker/rules") }
     case "repair":
-      return { label: "See Colima", href: colimaPath }
+      // The line at the top of every page connects to a server again.
+      return at ? undefined : { label: "See Colima", href: colimaPath }
     default:
       return undefined
   }

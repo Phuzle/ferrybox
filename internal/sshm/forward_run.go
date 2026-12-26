@@ -445,22 +445,15 @@ func (s *Forwards) reapOrphans(ctx context.Context) {
 		s.log.Warn("could not read the ssh processes of the last run", "err", err)
 		return
 	}
-	var left []int
+	var list []LeftOver
 	for _, p := range procs {
-		if sameCommand(commandOf(ctx, p.pid), p.command) {
-			s.log.Warn("stopping an ssh left running by a daemon that did not stop cleanly", "pid", p.pid)
-			signalGroup(p.pid, sigTerm)
-			left = append(left, p.pid)
-		}
+		list = append(list, LeftOver{PID: p.pid, Command: p.command})
+	}
+	for _, pid := range StopLeftOvers(ctx, list) {
+		s.log.Warn("stopped an ssh left running by a daemon that did not stop cleanly", "pid", pid)
+	}
+	for _, p := range procs {
 		s.store.forgetProc(ctx, p.pid)
-	}
-	deadline := time.Now().Add(3 * time.Second)
-	for len(left) > 0 && time.Now().Before(deadline) {
-		left = slices.DeleteFunc(left, func(pid int) bool { return !groupAlive(pid) })
-		time.Sleep(50 * time.Millisecond)
-	}
-	for _, pid := range left {
-		signalGroup(pid, sigKill)
 	}
 }
 

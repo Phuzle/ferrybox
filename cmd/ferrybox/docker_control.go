@@ -43,7 +43,7 @@ func dockerDo(ctx context.Context, method, path string, in, out any) error {
 	if err != nil {
 		return err
 	}
-	return dockerPlain(api.NewSocketClient(sock).Do(ctx, method, path, in, out))
+	return dockerPlain(api.NewSocketClient(sock).Do(ctx, method, dockerAt(path), in, out))
 }
 
 // dockerPlain leaves out "daemon:": the daemon's sentences here are for
@@ -115,7 +115,7 @@ func dockerAct(verb, done string) func([]string, io.Writer, io.Writer) int {
 func dockerRepair(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("docker repair", stderr)
 	asJSON := fs.Bool("json", false, "print what was done as JSON")
-	if _, code, ok := syncArgs(fs, args, "[-json]\n\nMakes a new connection to Colima's virtual machine, when Docker runs in there and\ncannot be reached from here. No container is restarted.\n", 0, 0, stderr); !ok {
+	if _, code, ok := syncArgs(fs, args, "[-json]\n\nMakes a new connection to Colima's virtual machine, when Docker runs in there and\ncannot be reached from here. With -on it makes a new ssh connection to the server.\nNo container is restarted.\n", 0, 0, stderr); !ok {
 		return code
 	}
 	if !*asJSON {
@@ -152,7 +152,7 @@ func dockerRemove(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "%s: this cannot be undone, so it needs -y without a terminal\n", fs.Name())
 			return exitError
 		}
-		if !confirm(stderr, fmt.Sprintf("Remove %s for good? Volumes stay.", strings.Join(names, ", "))) {
+		if !confirm(stderr, fmt.Sprintf("Remove %s%s for good? Volumes stay.", strings.Join(names, ", "), dockerThere())) {
 			return exitError
 		}
 	}
@@ -339,7 +339,7 @@ func dockerFollow(ctx context.Context, path string, show func([]docker.LogLine),
 		return d.DialContext(ctx, "unix", sock)
 	}}}
 	defer hc.CloseIdleConnections()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://ferrybox"+path, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://ferrybox"+dockerAt(path), nil)
 	if err != nil {
 		return err
 	}
@@ -402,10 +402,10 @@ func dockerRun(args []string, stdout, stderr io.Writer) int {
 	var ports, mounts, env listFlag
 	var memory, cpus string
 	for _, n := range []string{"p", "publish"} {
-		fs.Var(&ports, n, "a `port` of this computer that leads into it: 8080:80, 53:53/udp, or 80 for a free one.\nOnly this computer reaches it; 0.0.0.0:8080:80 opens it to others")
+		fs.Var(&ports, n, "a `port` of this computer, or of the server with -on, that leads into it: 8080:80,\n53:53/udp, or 80 for a free one. Only that computer reaches it; 0.0.0.0:8080:80 opens it to others")
 	}
 	for _, n := range []string{"v", "volume"} {
-		fs.Var(&mounts, n, "a volume or folder and where it sees it: `data:/data`, ./site:/site:ro")
+		fs.Var(&mounts, n, "a volume or folder and where it sees it: `data:/data`, ./site:/site:ro.\nWith -on the folder is the server's: /srv/site:/site")
 	}
 	for _, n := range []string{"e", "env"} {
 		fs.Var(&env, n, "a variable: `NAME=value`, or NAME to pass on this shell's")
@@ -490,8 +490,12 @@ func dockerRun(args []string, stdout, stderr io.Writer) int {
 	case run.State == docker.RunEnded:
 		fmt.Fprintf(stdout, "%s ran and ended.\n", run.Name)
 	default:
-		fmt.Fprintf(stdout, "%s runs.\n", run.Name)
+		fmt.Fprintf(stdout, "%s runs%s.\n", run.Name, dockerThere())
 		for _, p := range run.Ports {
+			if dockerOn != "" {
+				fmt.Fprintf(stdout, "  Port %d of %s leads to its port %d/%s%s\n", p.Host, dockerOn, p.Container, p.Protocol, map[bool]string{true: ", from other computers too"}[p.Open])
+				continue
+			}
 			fmt.Fprintf(stdout, "  localhost:%d leads to its port %d/%s%s\n", p.Host, p.Container, p.Protocol, map[bool]string{true: ", from other computers too"}[p.Open])
 		}
 	}
@@ -605,7 +609,7 @@ func parsePort(s string) (docker.Port, error) {
 		case "0.0.0.0", "::", "*":
 			p.Open = true
 		default:
-			return p, fmt.Errorf("-p %s: the address is 127.0.0.1 for this computer only, or 0.0.0.0 for all", s)
+			return p, fmt.Errorf("-p %s: the address is 127.0.0.1 for that computer only, or 0.0.0.0 for all", s)
 		}
 	}
 	if host != "" { // 127.0.0.1::80 is any free port
@@ -632,6 +636,9 @@ func parseMount(s string) (docker.RunMount, error) {
 		m.ReadOnly = parts[2] == "ro"
 	}
 	src := parts[0]
+	if dockerOn != "" && (strings.HasPrefix(src, "~") || strings.HasPrefix(src, ".") || strings.ContainsRune(src, '/') && !strings.HasPrefix(src, "/")) {
+		return m, fmt.Errorf("-v %s: the folder is one on %s, so write its whole path: /srv/site:/site", s, dockerOn)
+	}
 	if src == "~" || strings.HasPrefix(src, "~/") {
 		home, err := os.UserHomeDir()
 		if err != nil {
@@ -643,7 +650,7 @@ func parseMount(s string) (docker.RunMount, error) {
 		m.Volume = src
 		return m, nil
 	}
-	if filepath.IsAbs(src) {
+	if filepath.IsAbs(src) || dockerOn != "" {
 		m.Folder = src // not cleaned: the daemon follows links before ..
 		return m, nil
 	}

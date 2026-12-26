@@ -6,6 +6,7 @@ import { Kbd } from "@/components/ui/kbd"
 import { providedCommands, rankCommands, type CommandItem } from "@/lib/commands"
 import { allPages, pageFor, pageKeywords } from "@/lib/nav"
 import { queryCache } from "@/lib/query"
+import { dockerLink } from "@/lib/docker-place"
 import { navigate, plainClick } from "@/lib/router"
 import { pressed } from "@/lib/shortcuts"
 import { isBoxKey } from "@/lib/terminals"
@@ -24,7 +25,7 @@ const pageItems = (): CommandItem[] => allPages.map((p) => {
     hint: p.section && p.section !== p.title ? p.section : undefined,
     keywords: keywords.length ? keywords : undefined,
     icon: p.icon,
-    href: p.path,
+    href: dockerLink(p.path),
   }
 })
 

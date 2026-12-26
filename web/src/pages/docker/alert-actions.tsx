@@ -8,8 +8,10 @@ import { runAction } from "@/lib/actions"
 import { alertApi, alertsChanged, fixLink, type AlertFix, type DockerAlert } from "@/lib/docker-alerts"
 import { blocked } from "@/lib/docker"
 import { clock } from "@/lib/chart"
+import { onPlace } from "@/lib/docker-place"
 import { Link } from "@/lib/router"
 import type { Docker } from "@/lib/use-docker"
+import { usePlace } from "@/lib/use-place"
 import type { ContainerActions } from "@/pages/docker/container-actions"
 
 // Fix is the button of what helps: a dialog here, an action, or a link.
@@ -17,7 +19,7 @@ export function Fix({ v, act, fix, main }: { v: Docker; act: ContainerActions; f
   // The line at the top of the page has the repair already.
   if (!fix || (fix.do === "repair" && v.health === "unreachable")) return null
   const look = main ? ({} as const) : ({ variant: "outline", size: "sm" } as const)
-  const link = fixLink(fix)
+  const link = fixLink(fix, v.place)
   if (link)
     return (
       <Button {...look} asChild>
@@ -36,15 +38,15 @@ export function Fix({ v, act, fix, main }: { v: Docker; act: ContainerActions; f
   )
 }
 
-export const wake = (a: DockerAlert) =>
-  void runAction(() => alertApi.wake(a.id), { success: { title: "No longer snoozed", description: a.title }, error: "Could not end the snooze", invalidate: alertsChanged })
+export const wake = (at: string, a: DockerAlert) =>
+  void runAction(() => alertApi(at).wake(a.id), { success: { title: "No longer snoozed", description: a.title }, error: "Could not end the snooze", invalidate: alertsChanged })
 
-function snooze(a: DockerAlert, how: "1h" | "tomorrow" | "always") {
-  void runAction(() => alertApi.snooze(a.id, how), {
+function snooze(at: string, a: DockerAlert, how: "1h" | "tomorrow" | "always") {
+  void runAction(() => alertApi(at).snooze(a.id, how), {
     success: (s) => ({
-      title: how === "always" ? `Never told again for ${a.container}` : how === "1h" ? "Snoozed for 1 hour" : `Snoozed until ${clock(Date.parse(s.snoozed?.until ?? ""), Date.now())}`,
+      title: how === "always" ? `Never told again for ${a.container}${onPlace(at)}` : how === "1h" ? "Snoozed for 1 hour" : `Snoozed until ${clock(Date.parse(s.snoozed?.until ?? ""), Date.now())}`,
       description: a.title,
-      undo: { undo: () => wake(a) },
+      undo: { undo: () => wake(at, a) },
     }),
     error: "Could not snooze the alert",
     invalidate: alertsChanged,
@@ -52,6 +54,7 @@ function snooze(a: DockerAlert, how: "1h" | "tomorrow" | "always") {
 }
 
 export function SnoozeMenu({ a, small }: { a: DockerAlert; small?: boolean }) {
+  const { at } = usePlace()
   // Without Docker nothing else matters.
   if (a.ended || a.snoozed || a.kind === "connection") return null
   return (
@@ -63,10 +66,10 @@ export function SnoozeMenu({ a, small }: { a: DockerAlert; small?: boolean }) {
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-auto max-w-72 min-w-48">
-        <DropdownMenuItem onSelect={() => snooze(a, "1h")}>For 1 hour</DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => snooze(a, "tomorrow")}>Until tomorrow</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => snooze(at, a, "1h")}>For 1 hour</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => snooze(at, a, "tomorrow")}>Until tomorrow</DropdownMenuItem>
         {a.container && (
-          <DropdownMenuItem onSelect={() => snooze(a, "always")}>
+          <DropdownMenuItem onSelect={() => snooze(at, a, "always")}>
             <span className="wrap-anywhere">Always for {a.container}</span>
           </DropdownMenuItem>
         )}

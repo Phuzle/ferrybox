@@ -75,6 +75,12 @@ func portBusy(ctx context.Context, p portUse) bool {
 	return false
 }
 
+// freePort is a free port of the computer that Docker runs on. What listens on
+// a server is not known, but for containers: there Docker has the last word.
+func (c *Control) freePort(ctx context.Context, want int, proto string, taken func(portUse) bool) int {
+	return freePort(ctx, want, proto, func(p portUse) bool { return taken(p) || c.Host == "" && portBusy(ctx, p) })
+}
+
 // freePort is a port from about want on that taken does not know, 0 if there
 // is none near.
 func freePort(ctx context.Context, want int, proto string, taken func(portUse) bool) int {
@@ -89,7 +95,7 @@ func freePort(ctx context.Context, want int, proto string, taken func(portUse) b
 		if ctx.Err() != nil {
 			return 0
 		}
-		if !taken(p) && !portBusy(ctx, p) {
+		if !taken(p) {
 			return p.port
 		}
 	}

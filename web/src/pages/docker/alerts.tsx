@@ -64,6 +64,7 @@ export function DockerAlertsPage() {
 }
 
 function Lists({ v, act, list, all, onAll }: { v: Docker; act: ContainerActions; list: AlertList; all: boolean; onAll: () => void }) {
+  const at = v.place
   const now = useNow()
   const loud = list.open.filter((a) => !a.snoozed)
   const quiet = list.open.filter((a) => a.snoozed)
@@ -95,7 +96,7 @@ function Lists({ v, act, list, all, onAll }: { v: Docker; act: ContainerActions;
         )}
         {!live(v) && (v.health !== "stopped" || list.waiting > 0) && (
           <p className="text-muted-foreground">
-            Alerts about containers are paused until Docker {v.health === "stopped" ? "runs" : "answers"} again.{list.waiting > 0 && ` ${list.waiting} from before ${list.waiting === 1 ? "is" : "are"} waiting.`}
+            Alerts about {v.place ? `the containers of ${v.place}` : "containers"} are paused until Docker {v.health === "stopped" ? "runs" : "answers"} again.{list.waiting > 0 && ` ${list.waiting} from before ${list.waiting === 1 ? "is" : "are"} waiting.`}
           </p>
         )}
       </Section>
@@ -105,13 +106,13 @@ function Lists({ v, act, list, all, onAll }: { v: Docker; act: ContainerActions;
           <Table aria-label="Snoozed alerts" className="border-t">
             <TableBody>
               {quiet.map((a) => (
-                <TableRow key={a.id} {...rowLink(alertPath(a.id))}>
+                <TableRow key={a.id} {...rowLink(alertPath(a.id, at))}>
                   <TableCell className="whitespace-normal">
-                    <AlertLink a={a} />
+                    <AlertLink at={at} a={a} />
                     <span className="block text-xs text-muted-foreground">{snoozeText(a, now)}</span>
                   </TableCell>
                   <TableCell className="w-0">
-                    <Button variant="outline" size="sm" aria-label={`${wakeWord(a)}: ${a.title}`} onClick={() => wake(a)}>
+                    <Button variant="outline" size="sm" aria-label={`${wakeWord(a)}: ${a.title}`} onClick={() => wake(at, a)}>
                       {wakeWord(a)}
                     </Button>
                   </TableCell>
@@ -134,9 +135,9 @@ function Lists({ v, act, list, all, onAll }: { v: Docker; act: ContainerActions;
             </TableHeader>
             <TableBody>
               {ended.map((a) => (
-                <TableRow key={a.id} {...rowLink(alertPath(a.id))}>
+                <TableRow key={a.id} {...rowLink(alertPath(a.id, at))}>
                   <TableCell className="align-top whitespace-normal">
-                    <AlertLink a={a} />
+                    <AlertLink at={at} a={a} />
                     <Why text={a.body} />
                     <span className="mt-0.5 block text-xs text-muted-foreground sm:hidden">{sentence(clock(Date.parse(a.at), now))}</span>
                   </TableCell>
@@ -155,13 +156,14 @@ function Lists({ v, act, list, all, onAll }: { v: Docker; act: ContainerActions;
   )
 }
 
-const AlertLink = ({ a }: { a: DockerAlert }) => (
-  <Link href={alertPath(a.id)} className="font-medium underline-offset-4 wrap-anywhere hover:underline">
+const AlertLink = ({ at, a }: { at: string; a: DockerAlert }) => (
+  <Link href={alertPath(a.id, at)} className="font-medium underline-offset-4 wrap-anywhere hover:underline">
     {a.title}
   </Link>
 )
 
 function OpenRow({ v, act, a, now }: { v: Docker; act: ContainerActions; a: DockerAlert; now: number }) {
+  const at = v.place
   const s = stateOf(a)
   const state = <State tone={s.tone}>{s.word}</State>
   const since = timeAgo(a.at, now)
@@ -172,11 +174,11 @@ function OpenRow({ v, act, a, now }: { v: Docker; act: ContainerActions; a: Dock
     </>
   )
   return (
-    <TableRow {...rowLink(alertPath(a.id))}>
+    <TableRow {...rowLink(alertPath(a.id, at))}>
       <TableCell className="hidden align-top sm:table-cell">{state}</TableCell>
       <TableCell className="align-top whitespace-normal">
         <span className="mb-0.5 block sm:hidden">{state}</span>
-        <AlertLink a={a} />
+        <AlertLink at={at} a={a} />
         <Why text={a.body} />
         <span className="mt-0.5 block text-xs text-muted-foreground md:hidden">{since}</span>
         <div className="mt-2 flex flex-wrap items-center gap-2 empty:hidden sm:hidden">{actions}</div>

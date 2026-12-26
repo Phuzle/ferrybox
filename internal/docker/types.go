@@ -18,13 +18,24 @@ const (
 	Stopped Health = "stopped"
 	// Absent: there is no Docker on this machine that ferrybox knows of.
 	Absent Health = "absent"
+	// NoPermission: Docker runs on a server, and the user that ferrybox logs
+	// in as may not use it.
+	NoPermission Health = "no_permission"
 	// Checking: not asked yet.
 	Checking Health = "checking"
+)
+
+// Kinds of places.
+const (
+	KindLocal  = "local"
+	KindServer = "server"
 )
 
 // Status is the body of GET /v1/docker.
 type Status struct {
 	Health Health `json:"health"`
+	// Kind is "local" for this computer's Docker, "server" for one on a server.
+	Kind string `json:"kind"`
 	// Since is when it became so.
 	Since time.Time `json:"since"`
 	// Why says what was seen, in plain words; "" when healthy.
@@ -32,7 +43,7 @@ type Status struct {
 	// Evidence are the checks behind it, for `ferrybox docker diagnose`.
 	Evidence []Check `json:"evidence"`
 	Socket   string  `json:"socket"`
-	// Provider is "colima", or "other" for a Docker that is just there.
+	// Provider is "colima", "server", or "other" for a Docker that is just there.
 	Provider string `json:"provider"`
 	// Profile is Colima's.
 	Profile string `json:"profile,omitempty"`
@@ -59,6 +70,9 @@ type Machine struct {
 	Disk       int64   `json:"disk,omitempty"`
 	DiskUsed   int64   `json:"disk_used,omitempty"`
 	Arch       string  `json:"arch"`
+	// ContainersOnly: CPU and MemoryUsed are what all containers use
+	// together. The rest of a server is not measured.
+	ContainersOnly bool `json:"containers_only,omitempty"`
 }
 
 // Container states, as the dashboard shows them.
@@ -80,11 +94,14 @@ type Container struct {
 	Service string `json:"service,omitempty"`
 	State   string `json:"state"`
 	// Since is when it started, or stopped.
-	Since    time.Time `json:"since"`
-	Exit     *int      `json:"exit,omitempty"` // of a stopped one
-	Restarts int       `json:"restarts"`
-	Restart  string    `json:"restart"` // the restart rule: no, on-failure, unless-stopped, always
-	Ports    []Port    `json:"ports"`
+	Since time.Time `json:"since"`
+	Exit  *int      `json:"exit,omitempty"` // of a stopped one
+	// OOMKilled: Docker says that it last ended for memory. It forgets when
+	// the container starts again.
+	OOMKilled bool   `json:"oom_killed,omitempty"`
+	Restarts  int    `json:"restarts"`
+	Restart   string `json:"restart"` // the restart rule: no, on-failure, unless-stopped, always
+	Ports     []Port `json:"ports"`
 	// DependsOn are the names of the containers it needs (Compose).
 	DependsOn []string `json:"depends_on"`
 	// Usage is nil for one that does not run, and before the first reading.
@@ -103,12 +120,12 @@ type Container struct {
 	Protected bool `json:"protected,omitempty"`
 }
 
-// Port is a port of this computer that leads into a container.
+// Port is a port of Docker's computer that leads into a container.
 type Port struct {
 	Host      int    `json:"host,omitempty"` // 0: not published
 	Container int    `json:"container"`
 	Protocol  string `json:"protocol"`
-	// Open: other computers can reach it, not only this one.
+	// Open: other computers can reach it, not only that one.
 	Open bool `json:"open,omitempty"`
 }
 

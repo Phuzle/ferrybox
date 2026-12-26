@@ -172,7 +172,7 @@ func readControl(w http.ResponseWriter, r *http.Request, v any) error {
 	if name, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
 		name = strings.Trim(name, `"`)
 		if refusedFields[strings.ToLower(name)] {
-			return ctlRefuse(http.StatusForbidden, "refused", "ferrybox never runs a container with %s: it could take over this computer.", name)
+			return ctlRefuse(http.StatusForbidden, "refused", "ferrybox never runs a container with %s: it could take over the computer that Docker runs on.", name)
 		}
 		return ctlBad("ferrybox does not know %q, so nothing was done.", short60(name))
 	}

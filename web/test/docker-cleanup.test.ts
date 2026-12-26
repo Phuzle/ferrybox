@@ -93,8 +93,8 @@ describe("a job", () => {
 })
 
 test("after it, the list, the containers and the disk are asked again, not the histories", () => {
-  expect(["/v1/docker/cleanup", "/v1/docker", "/v1/docker/containers", "/v1/activity"].every(cleanupChanged)).toBe(true)
-  expect(["/v1/docker/cleanup/jobs/j", "/v1/docker/containers/web/history?range=1h", "/v1/docker/history?range=1h"].some(cleanupChanged)).toBe(false)
+  expect(["/v1/docker/cleanup", "/v1/docker", "/v1/docker/containers", "/v1/activity"].every(cleanupChanged(""))).toBe(true)
+  expect(["/v1/docker/cleanup/jobs/j", "/v1/docker/containers/web/history?range=1h", "/v1/docker/history?range=1h"].some(cleanupChanged(""))).toBe(false)
 })
 
 test("a full disk leads to the cleanup", () => {

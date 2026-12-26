@@ -142,6 +142,9 @@ func (s *Service) statusLocked() Status {
 	if st.Health == "" {
 		st.Health = Checking // not started yet
 	}
+	if st.Kind == "" {
+		st.Kind = KindLocal
+	}
 	if st.Machine != nil {
 		m := *st.Machine
 		m.CPU = round2(m.CPU)
@@ -185,11 +188,22 @@ func (s *Service) view(b *box) Container {
 	return c
 }
 
+// listHealth is the health for who shows containers. Docker can answer some
+// seconds before its first list is read, longer on a server far away: until
+// then nobody knows what runs there, and "healthy" with none would be wrong.
+func (s *Service) listHealth() Health {
+	h := s.statusLocked().Health
+	if h == Healthy && s.listAt.IsZero() {
+		return Checking
+	}
+	return h
+}
+
 // Containers is the list as it is now, by name.
 func (s *Service) Containers() Containers {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := Containers{Health: s.statusLocked().Health, At: s.listAt.UTC(), Containers: make([]Container, 0, len(s.boxes))}
+	out := Containers{Health: s.listHealth(), At: s.listAt.UTC(), Containers: make([]Container, 0, len(s.boxes))}
 	for _, b := range s.boxes {
 		out.Containers = append(out.Containers, s.view(b))
 	}
