@@ -56,7 +56,8 @@ export function viewOf(status: DockerStatus | undefined, list: ContainerList | u
     containers: withOneShots(list?.containers ?? []),
     at: list?.at && Date.parse(list.at) > 0 ? list.at : undefined,
     machine: status?.machine ?? undefined,
-    loading: !status || !list || health === "checking",
+    // Docker can answer before its first list is read.
+    loading: !status || !list || health === "checking" || list.health === "checking",
   }
 }
 

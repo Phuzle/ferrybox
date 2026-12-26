@@ -471,6 +471,36 @@ func TestPlaceLostAndBack(t *testing.T) {
 }
 
 // TestPlacesLeftOver is a ferrybox that was killed: its ssh does not stay.
+// Until the first list of a server is read, nobody says that none runs there.
+func TestPlacesFirstList(t *testing.T) {
+	g := newPlacesRig(t)
+	f, held := engineWith("web", "db"), make(chan struct{})
+	g.server("far", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/containers/json") {
+			select {
+			case <-held:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		f.ServeHTTP(w, r)
+	}))
+	if p := g.add("far"); p.Status.Health != Checking || p.Containers.Running != 0 {
+		t.Errorf("added: %+v", p)
+	}
+	var l Containers
+	if g.ask("GET", "/v1/docker/containers?at=far", "", 200, &l); l.Health != Checking {
+		t.Errorf("list: %+v", l)
+	}
+	close(held)
+	for end := time.Now().Add(20 * time.Second); l.Health != Healthy && time.Now().Before(end); time.Sleep(30 * time.Millisecond) {
+		g.ask("GET", "/v1/docker/containers?at=far", "", 200, &l)
+	}
+	if l.Health != Healthy || len(l.Containers) != 2 {
+		t.Errorf("list: %+v", l)
+	}
+}
+
 func TestPlacesLeftOver(t *testing.T) {
 	if _, err := exec.LookPath("ps"); err != nil {
 		t.Skip("no ps")
