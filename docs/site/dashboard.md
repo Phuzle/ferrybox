@@ -21,10 +21,11 @@ You stay signed in for 7 days after your last visit, and 30 days at most.
 
 | Part | Pages |
 | --- | --- |
+| Alerts | [Now](dashboard:/alerts/now), [Earlier](dashboard:/alerts/earlier), [Rules](dashboard:/alerts/rules), [Channels](dashboard:/alerts/channels) |
 | Keys | [Keys](dashboard:/keys) |
 | SSH | [Hosts](dashboard:/ssh/hosts), [Tunnels](dashboard:/tunnels), and your hosts by name |
 | Sync | [Apps](dashboard:/sync/apps), [Snapshots](dashboard:/sync/snapshots), [Connections](dashboard:/sync/connections), [Runs](dashboard:/sync/runs), [Tasks](dashboard:/sync/tasks), [Integrity](dashboard:/sync/integrity), [Test restores](dashboard:/sync/tests), [Storage](dashboard:/sync/storage) |
-| Docker | [Overview](dashboard:/docker/overview), [Containers](dashboard:/docker/containers), [Alerts](dashboard:/docker/alerts), [Rules](dashboard:/docker/rules), [Cleanup](dashboard:/docker/cleanup), [Colima](dashboard:/docker/colima) |
+| Docker | [Overview](dashboard:/docker/overview), [Containers](dashboard:/docker/containers), [Automation](dashboard:/docker/rules), [Cleanup](dashboard:/docker/cleanup), [Colima](dashboard:/docker/colima) |
 | AWS | [SSO](dashboard:/aws/sso), [Sessions](dashboard:/aws/sessions), [Databases](dashboard:/aws/databases), [Clusters](dashboard:/aws/clusters) |
 
 Each part is an icon at the left edge, with Home above them, and [Timeline](dashboard:/timeline) and [Settings](dashboard:/settings) below. Point at an icon to see its name. A part with more than one page lists them in a panel beside the icons, and its icon takes you back to the page you were on last.
@@ -74,7 +75,7 @@ Activity is **now**, Timeline is **before**.
 
 ## Notifications
 
-The bell collects what you should know. In [Settings, Notifications](dashboard:/settings/notifications) you choose for each event: **Off**, **In-app** (only in the bell) or **Alert** (also on your desktop). **Reset** puts one back to normal.
+The bell collects what you should know. In [Settings, Notifications](dashboard:/settings/notifications) you choose for each event: **Off**, **In-app** (only in the bell) or **Alert** (also on your desktop). **Reset** puts one back to normal. To be told on your phone, in Slack or by email, see [Alerts](alerts.md).
 
 ## Questions from ssh
 

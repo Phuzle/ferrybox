@@ -42,10 +42,16 @@ const (
 	DockerRule      Kind = "docker.rule"      // a rule did something, or tells what it was made to tell
 )
 
+// The kinds of what a monitored server's probe found (internal/alerts).
+const (
+	ServerAlert     Kind = "server.alert"     // a server needs a look, or a channel does not work
+	ServerRecovered Kind = "server.recovered" // and it is over
+)
+
 // Kinds lists every kind, in the order settings show them.
 var Kinds = []Kind{PromptWaiting, HostDown, HostUp, ForwardDropped, ForwardBack, AWSSessionExpiring,
 	AWSSessionExpired, KeyInstalled, KeyInstallFailed, SyncBackupFailed, SyncBackupLate, SyncBackupRecovered, SyncTestFailed,
-	SetupFailed, SetupDone, DockerAlert, DockerRecovered, DockerRule, Update}
+	SetupFailed, SetupDone, DockerAlert, DockerRecovered, DockerRule, ServerAlert, ServerRecovered, Update}
 
 // Severity is how much an event matters.
 type Severity string
@@ -74,6 +80,7 @@ var DefaultModes = map[Kind]Mode{
 	Update: Alert, SyncBackupFailed: Alert, SyncBackupLate: Alert, SyncBackupRecovered: InApp,
 	SyncTestFailed: Alert, SetupFailed: Alert, SetupDone: InApp,
 	DockerAlert: Alert, DockerRecovered: InApp, DockerRule: Alert,
+	ServerAlert: Alert, ServerRecovered: InApp,
 }
 
 // Event is what a caller posts.

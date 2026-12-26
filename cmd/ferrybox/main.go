@@ -64,6 +64,7 @@ var commands = []command{
 	{"aws", "AWS profiles and tools: ~/.aws/config, aws, session-manager-plugin, kubectl", runAWS},
 	{"kube", "kubeconfig contexts: list them with health, switch the current one", runKube},
 	{"docker", "how Docker is, and its containers: usage, logs, start, stop, run", runDocker},
+	{"alerts", "what is wrong with servers, hosts, Docker and backups, and who is told", runAlerts},
 	{"drop", "copy files to a host's drop folder", runDrop},
 	{"prompts", "answer the password and host key questions held by the daemon", runPrompts},
 	{"activity", "list and manage what the daemon is doing in the background", runActivity},

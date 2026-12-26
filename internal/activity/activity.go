@@ -71,6 +71,8 @@ const (
 	KindDockerRun = "docker-run"
 	// What Docker keeps and nothing uses, being freed (internal/docker).
 	KindDockerCleanup = "docker-cleanup"
+	// Monitoring being switched on or off on a server (internal/monitor).
+	KindMonitor = "monitor"
 	// A project from a compose file (internal/docker).
 	KindDockerCompose = "docker-compose"
 )

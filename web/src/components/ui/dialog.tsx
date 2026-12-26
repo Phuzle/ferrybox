@@ -5,6 +5,7 @@ import { cn } from "cn"
 import { Dialog as DialogPrimitive } from "radix-ui"
 
 import { Button } from "@/components/ui/button"
+import { useOpener } from "@/components/ui/opener"
 import { XIcon } from "lucide-react"
 
 // Dashboard convention 4 (dialogs, not sheets): create, edit and confirm
@@ -61,6 +62,7 @@ function DialogContent({
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
 }) {
+  const { remember, onCloseAutoFocus } = useOpener(props.onCloseAutoFocus)
   return (
     <DialogPortal>
       <DialogOverlay />
@@ -71,7 +73,9 @@ function DialogContent({
           className
         )}
         {...props}
+        onCloseAutoFocus={onCloseAutoFocus}
       >
+        {remember}
         {children}
         {showCloseButton && (
           <DialogPrimitive.Close data-slot="dialog-close" asChild>

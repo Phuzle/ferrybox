@@ -64,7 +64,9 @@ func (c *cannedDocker) Routes() []api.Route {
 	})
 	var out []api.Route
 	for _, m := range []string{"GET", "POST", "PUT", "PATCH", "DELETE"} {
-		out = append(out, api.Route{Pattern: m + " /v1/docker/", Handler: h})
+		for _, p := range []string{"docker", "monitor", "prompts"} {
+			out = append(out, api.Route{Pattern: m + " /v1/" + p + "/", Handler: h})
+		}
 	}
 	return out
 }

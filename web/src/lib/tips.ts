@@ -84,6 +84,11 @@ const tips = {
     { text: "A tunnel brings something only this host can reach, such as its database, to a port here.", label: "Open Tunnels", href: "/tunnels" },
     k.connections?.length === 0 && { text: "ferrybox can fetch this host's backups over the same ssh.", label: "Add a connection", href: `${connectionsPath}?new=connection` },
   ],
+  usage: () => [
+    { text: "A server sends its own alerts, so they come while this computer sleeps too.", label: "Choose where to", href: "/alerts/channels" },
+    { text: "The probe measures with this page closed. ferrybox collects it later, up to 7 days back.", label: "How it works", guide: "ssh/monitoring" },
+    { text: "Rules say when a disk, the memory or the CPU is worth an alert.", label: "Open Rules", href: "/alerts/rules" },
+  ],
   tunnels: (k) => [
     { text: "Use a tunnel like a local server: point your database client or browser at the port on this computer.", label: "How tunnels work", guide: "ssh/tunnels" },
     { text: "Switch one off and it stays here for next time. While it is on, ferrybox reconnects it by itself." },

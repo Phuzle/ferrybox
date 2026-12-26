@@ -60,6 +60,9 @@ import { hostsKeys } from "@/lib/hosts"
 import type { Prompt } from "@/lib/keys-api"
 import { notificationPage } from "@/lib/links"
 import { appTitle, releaseNamespace } from "@/lib/namespace"
+import { alertCount } from "@/lib/alerts"
+import { monitorKeys, type MonitorList } from "@/lib/monitor"
+import { useAlertList } from "@/lib/use-alerts"
 import { pageTitle as titleFor, redirectFor, routeFor } from "@/lib/nav"
 import { needsFrom } from "@/lib/needs"
 import { NotificationsProvider, useNotifications } from "@/lib/notifications"
@@ -94,8 +97,8 @@ import { openUpdates } from "@/pages/settings-updates"
 import { AWSDatabasesPage } from "@/pages/aws-databases"
 import { AWSDatabasePage } from "@/pages/aws-database"
 import { ClustersPage } from "@/pages/aws-clusters"
-import { DockerAlertPage } from "@/pages/docker/alert"
-import { DockerAlertsPage } from "@/pages/docker/alerts"
+import { AlertPage } from "@/pages/alerts/alert"
+import { AlertsPage } from "@/pages/alerts/page"
 import { DockerArea } from "@/pages/docker/area"
 import { DockerCleanupPage } from "@/pages/docker/cleanup"
 import { ColimaPage } from "@/pages/docker/colima"
@@ -276,11 +279,11 @@ function Dashboard({
   const search = useSearch()
   // A redirect (/settings to its first tab) shows its target at once and
   // replaces the address, so Back skips it.
-  const redirect = redirectFor(here)
-  const path = redirect ?? here
+  const redirect = redirectFor(here, search)
+  const path = redirect?.split("?")[0] ?? here
   React.useEffect(() => {
-    if (redirect) navigate(redirect + search, { replace: true })
-  }, [redirect, search])
+    if (redirect) navigate(redirect, { replace: true })
+  }, [redirect])
   const route = routeFor(path)
   const page = route?.page
   // The status is polled faster while an upgrade runs or waits to restart,
@@ -302,6 +305,8 @@ function Dashboard({
   const schedules = useQuery<{ schedules: Schedule[] }>(pullKeys.schedules, { pollMs: 60_000 })
   const pulls = useQuery<{ apps: PullApp[] }>(pullKeys.pulls, { pollMs: 60_000 })
   const forwards = useQuery<{ forwards: Forward[] }>(forwardsKeys.list, { pollMs: 15_000 })
+  const monitor = useQuery<MonitorList>(monitorKeys.list, { pollMs: 30_000 })
+  const alerts = useAlertList()
   // A sign-in's countdown moves on between polls.
   const [now, setNow] = React.useState(() => Date.now())
   React.useEffect(() => {
@@ -309,8 +314,8 @@ function Dashboard({
     return () => window.clearInterval(id)
   }, [])
   const needs = React.useMemo(
-    () => needsFrom({ hosts: hosts.data, aws: aws.data, prompts: prompts.data?.prompts, apps: backups.data?.tenants, schedules: schedules.data?.schedules, pulls: pulls.data?.apps, forwards: forwards.data?.forwards, now }),
-    [hosts.data, aws.data, prompts.data, backups.data, schedules.data, pulls.data, forwards.data, now]
+    () => needsFrom({ hosts: hosts.data, aws: aws.data, prompts: prompts.data?.prompts, apps: backups.data?.tenants, schedules: schedules.data?.schedules, pulls: pulls.data?.apps, forwards: forwards.data?.forwards, monitor: monitor.data?.hosts ?? undefined, now }),
+    [hosts.data, aws.data, prompts.data, backups.data, schedules.data, pulls.data, forwards.data, monitor.data, now]
   )
   // A host went down or came back, a sign-in runs out, ssh asks for a
   // password: show it now, not at the next poll. The event's kind says
@@ -330,6 +335,7 @@ function Dashboard({
 
   const badges: Record<string, number> = {}
   if (needs.length > 0) badges["/"] = needs.length
+  if (alertCount(alerts.data) > 0) badges["/alerts/now"] = alertCount(alerts.data)
   if (hosts.data) badges["/ssh/hosts"] = visible(hosts.data).length
 
   const title = appTitle(status.data?.namespace)
@@ -394,10 +400,8 @@ function Dashboard({
             <DockerArea at={place}>
               <ContainerPage key={route.params.name} name={route.params.name} />
             </DockerArea>
-          ) : route?.detail?.pattern === "/docker/alerts/:id" ? (
-            <DockerArea at={place}>
-              <DockerAlertPage key={route.params.id} id={route.params.id} />
-            </DockerArea>
+          ) : route?.detail?.pattern === "/alerts/:id" ? (
+            <AlertPage key={route.params.id} id={route.params.id} />
           ) : route?.detail?.pattern === "/docker/rules/:id" ? (
             <DockerArea at={place}>
               <DockerRulePage key={route.params.id} id={route.params.id} />
@@ -475,10 +479,8 @@ function Dashboard({
             <DockerArea at={place}>
               <ContainersPage />
             </DockerArea>
-          ) : page.path === "/docker/alerts" ? (
-            <DockerArea at={place}>
-              <DockerAlertsPage />
-            </DockerArea>
+          ) : page.parent === "/alerts" ? (
+            <AlertsPage path={page.path} />
           ) : page.path === "/docker/rules" ? (
             <DockerArea at={place}>
               <DockerRulesPage />

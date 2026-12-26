@@ -1,7 +1,7 @@
-import { ActivityIcon, ArchiveIcon, BellIcon, BellRingIcon, BoxesIcon, BrushCleaningIcon, CableIcon, CircleArrowUpIcon, CloudIcon, ContainerIcon, CpuIcon, DatabaseIcon, FlaskConicalIcon, GaugeIcon, HardDriveIcon, HeartPulseIcon, HistoryIcon, KeyboardIcon, KeyRoundIcon, LayoutDashboardIcon, LifeBuoyIcon, ListChecksIcon, ListTodoIcon, type LucideIcon, PlusIcon, ScrollTextIcon, ServerIcon, Settings2Icon, ShieldCheckIcon, ShipWheelIcon, SlidersHorizontalIcon, TerminalIcon } from "lucide-react"
+import { ActivityIcon, ArchiveIcon, BellIcon, BellRingIcon, BoxesIcon, BrushCleaningIcon, CableIcon, CircleArrowUpIcon, CloudIcon, ContainerIcon, CpuIcon, DatabaseIcon, FlaskConicalIcon, GaugeIcon, HardDriveIcon, HeartPulseIcon, HistoryIcon, KeyboardIcon, KeyRoundIcon, LayoutDashboardIcon, LifeBuoyIcon, ListChecksIcon, ListTodoIcon, type LucideIcon, PlusIcon, ScrollTextIcon, SendIcon, ServerIcon, Settings2Icon, ShieldCheckIcon, ShipWheelIcon, SlidersHorizontalIcon, TerminalIcon } from "lucide-react"
 
+import { alertTitle, dockerId } from "@/lib/alerts"
 import type { Forward } from "@/lib/aws-databases"
-import { dockerAlertTitle } from "@/lib/docker-alerts"
 import { dockerRuleTitle } from "@/lib/docker-rules"
 import { findForward, forwardsKeys, forwardTitle } from "@/lib/forwards"
 import { baseName, findAnyKey, keysKeys } from "@/lib/keys"
@@ -78,6 +78,16 @@ export const timelinePage: Page = {
   cli: "timeline",
   keywords: ["history", "events", "what happened", "audit"],
 }
+
+// alertsPage is what needs a look, of hosts and of Docker. Its path leads to
+// the first of its own pages (redirects below).
+export const alertsPage: Page = { title: "Alerts", path: "/alerts", icon: BellRingIcon, keywords: ["alarm", "monitoring", "problems"] }
+export const alertTabs: Page[] = [
+  { title: "Now", path: "/alerts/now", icon: BellRingIcon, parent: alertsPage.path, cli: "alerts", keywords: ["alarm", "problems", "docker", "disk", "memory", "crash", "restarting"] },
+  { title: "Earlier", path: "/alerts/earlier", icon: HistoryIcon, parent: alertsPage.path, keywords: ["history", "over", "incident"] },
+  { title: "Rules", path: "/alerts/rules", icon: SlidersHorizontalIcon, parent: alertsPage.path, cli: "alerts rules", keywords: ["what to tell me", "threshold", "limit", "docker", "quiet"] },
+  { title: "Channels", path: "/alerts/channels", icon: SendIcon, parent: alertsPage.path, cli: "alerts channels", keywords: ["relay", "phone", "slack", "discord", "ntfy", "email", "webhook", "push"] },
+]
 
 // The dashboard's areas (plan 12a).
 export const sections: { label: string; pages: Page[] }[] = [
@@ -201,20 +211,12 @@ export const sections: { label: string; pages: Page[] }[] = [
         keywords: ["docker", "compose", "logs", "limits", "run"],
       },
       {
-        title: "Alerts",
-        path: "/docker/alerts",
-        icon: BellRingIcon,
-        section: "Docker",
-        cli: "docker alerts",
-        keywords: ["docker", "crash", "memory", "restarting", "incident"],
-      },
-      {
-        title: "Rules",
+        title: "Automation",
         path: "/docker/rules",
         icon: ListTodoIcon,
         section: "Docker",
         cli: "docker rules",
-        keywords: ["docker", "schedule", "stop at night", "idle", "automatic repair"],
+        keywords: ["docker", "rules", "schedule", "stop at night", "idle", "automatic repair"],
       },
       {
         title: "Cleanup",
@@ -365,6 +367,7 @@ export const awsHistoryPage: Page = {
 export const allPages: Page[] = [
   homePage,
   timelinePage,
+  alertsPage,
   ...sections.flatMap((s) => s.pages),
   settingsPage,
   activityPage,
@@ -373,6 +376,7 @@ export const allPages: Page[] = [
   newBackupPage,
   // Last: the command box shows the first few pages with an empty query.
   ...settingsTabs,
+  ...alertTabs,
 ]
 
 const trimSlash = (path: string) => (path.length > 1 ? path.replace(/\/+$/, "") : path)
@@ -387,12 +391,19 @@ export function pageFor(path: string): Page | undefined {
 export const redirects: Record<string, string> = {
   [settingsPage.path]: settingsTabs[0].path,
   "/about": aboutPage.path, // its address before it was a tab
+  [alertsPage.path]: alertTabs[0].path,
+  "/docker/alerts": alertTabs[0].path, // Docker's had a page of their own
 }
 
-// redirectFor is where path goes instead, or undefined. A trailing slash
-// is ignored.
-export function redirectFor(path: string): string | undefined {
-  return redirects[trimSlash(path)]
+// redirectFor is where an address goes instead, or undefined. A trailing
+// slash is ignored.
+export function redirectFor(path: string, search = ""): string | undefined {
+  const p = trimSlash(path)
+  // One of Docker's alerts, as notifications from before link to it.
+  const old = matchPath("/docker/alerts/:id", p)
+  if (old) return buildPath("/alerts/:id", { id: dockerId(old.id, new URLSearchParams(search).get("at") ?? "") })
+  const to = redirects[p]
+  return to && to + (p.startsWith("/docker/") ? "" : search)
 }
 
 // isActivePath says whether a link to href marks the page at path as
@@ -410,7 +421,7 @@ export function isActivePath(href: string, path: string): boolean {
 export function pageTitle(route: Route | undefined): string {
   if (!route) return ""
   const { page, detail, params } = route
-  if (detail) return `${detail.title(params)} · ${detail.under?.(params).label ?? page.title}`
+  if (detail) return `${detail.title(params)} · ${detail.under?.(params).label ?? pageFor(page.parent ?? "")?.title ?? page.title}`
   if (page.path === "/") return ""
   const parent = page.parent ? pageFor(page.parent) : undefined
   return parent ? `${page.title} · ${parent.title}` : page.title
@@ -436,6 +447,7 @@ export type DetailRoute = {
 export const detailRoutes: DetailRoute[] = [
   { pattern: "/aws/databases/:id", parent: "/aws/databases", title: (p) => p.id },
   { pattern: "/aws/clusters/:name", parent: "/aws/clusters", title: (p) => p.name },
+  { pattern: "/alerts/:id", parent: "/alerts/now", title: (p) => alertTitle(p.id), listParams: [] },
   { pattern: "/keys/:id", parent: "/keys", title: (p) => keyTitle(p.id) },
   { pattern: "/ssh/hosts/:name", parent: "/ssh/hosts", title: (p) => p.name },
   { pattern: "/ssh/hosts/:name/setup", parent: "/ssh/hosts", title: () => "Server setup", listParams: [], under: (p) => ({ label: p.name, href: buildPath("/ssh/hosts/:name", p) }) },
@@ -448,7 +460,6 @@ export const detailRoutes: DetailRoute[] = [
   { pattern: "/sync/tasks/:id", parent: "/sync/tasks", title: (p) => syncTaskTitle(p.id) },
   { pattern: "/sync/tests/:id", parent: "/sync/tests", title: (p) => restoreTestTitle(p.id) },
   { pattern: "/docker/containers/:name", parent: "/docker/containers", title: (p) => p.name, listParams: ["at"] },
-  { pattern: "/docker/alerts/:id", parent: "/docker/alerts", title: (p) => dockerAlertTitle(p.id), listParams: ["at"] },
   { pattern: "/docker/rules/:id", parent: "/docker/rules", title: (p) => dockerRuleTitle(p.id), listParams: ["at"] },
   { pattern: "/aws/sso/:name", parent: "/aws/sso", title: (p) => p.name },
   { pattern: "/aws/sessions/:profile", parent: "/aws/sessions", title: (p) => p.profile },

@@ -1,4 +1,4 @@
-// "What to tell me": which alerts are told, and when to be quiet.
+// "What to tell me": which of Docker's alerts are told.
 
 import * as React from "react"
 
@@ -6,7 +6,6 @@ import { Failed, Reading } from "@/components/page"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
@@ -14,6 +13,7 @@ import { errorMessage, runAction } from "@/lib/actions"
 import { alertApi, alertKeys, alertsChanged, kindsAt, kindTitle, type AlertSettings } from "@/lib/docker-alerts"
 import { queryCache } from "@/lib/query"
 import { Link } from "@/lib/router"
+import { useAlerting } from "@/lib/use-alerts"
 import { usePlace } from "@/lib/use-place"
 import type { Query } from "@/lib/use-query"
 
@@ -26,7 +26,7 @@ export function TellingDialog({ settings, open, onOpenChange }: { settings: Quer
         <DialogHeader>
           <DialogTitle className="pr-8 leading-snug wrap-anywhere">What to tell me{at && ` about ${at}`}</DialogTitle>
           <DialogDescription>
-            Alerts that are off still show up here in the dashboard. How they reach you is in{" "}
+            What is off still shows up under Alerts. How the rest reaches you is in{" "}
             <Link href="/settings/notifications" onClick={done}>
               Settings
             </Link>
@@ -51,6 +51,7 @@ const saveAt = async (at: string, s: AlertSettings) => queryCache.set<AlertSetti
 function TellingForm({ saved, onDone }: { saved: AlertSettings; onDone: () => void }) {
   const { at } = usePlace()
   const save = (s: AlertSettings) => saveAt(at, s)
+  const all = useAlerting().data
   const [d, setD] = React.useState(saved)
   const [before] = React.useState(saved)
   const [busy, setBusy] = React.useState(false)
@@ -60,11 +61,9 @@ function TellingForm({ saved, onDone }: { saved: AlertSettings; onDone: () => vo
     setD({ ...d, ...x })
     setFailed(undefined)
   }
-  const quiet = (x: Partial<AlertSettings["quiet"]>) => change({ quiet: { ...d.quiet, ...x } })
-  const same = d.quiet.on && d.quiet.from === d.quiet.to
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (busy || same) return
+    if (busy) return
     setBusy(true)
     const r = await runAction(() => save(d), {
       success: {
@@ -112,43 +111,17 @@ function TellingForm({ saved, onDone }: { saved: AlertSettings; onDone: () => vo
           </ul>
         </section>
       )}
-      <fieldset className="flex flex-col gap-3">
-        <legend className="sr-only">Quiet hours</legend>
-        <div className="flex items-center justify-between gap-4">
-          <div className="min-w-0">
-            <Label htmlFor={`${id}q`}>Quiet hours</Label>
-            <p id={`${id}qd`} className="mt-0.5 text-xs text-muted-foreground">
-              What still goes on when they end is told then.
-            </p>
-          </div>
-          <Switch id={`${id}q`} aria-describedby={`${id}qd`} checked={d.quiet.on} onCheckedChange={(on) => quiet({ on })} />
+      <div className="flex items-start gap-2">
+        <Checkbox id={`${id}u`} aria-describedby={`${id}ud`} className="mt-0.5" checked={d.quiet.urgent} onCheckedChange={(v) => change({ quiet: { ...d.quiet, urgent: v === true } })} />
+        <div className="min-w-0">
+          <Label htmlFor={`${id}u`} className="font-normal">
+            Urgent ones in quiet hours too
+          </Label>
+          <p id={`${id}ud`} className="mt-0.5 text-xs text-muted-foreground">
+            {!all ? "" : all.quiet.on ? `From ${all.quiet.from} to ${all.quiet.to}. ` : "They are off now. "}They are the same for all alerts: Quiet hours is on the page behind this.
+          </p>
         </div>
-        {d.quiet.on && (
-          <>
-            <div className="grid grid-cols-2 gap-3 sm:max-w-72">
-              {(["from", "to"] as const).map((end) => (
-                <div key={end} className="flex min-w-0 flex-col gap-1.5">
-                  <Label htmlFor={`${id}${end}`} className="font-normal">
-                    {end === "from" ? "From" : "To"}
-                  </Label>
-                  <Input id={`${id}${end}`} type="time" required className="dark:scheme-dark" value={d.quiet[end]} aria-invalid={same} onChange={(e) => quiet({ [end]: e.target.value })} />
-                </div>
-              ))}
-            </div>
-            {same && (
-              <p role="alert" className="text-bad-text">
-                They cannot begin and end at the same time
-              </p>
-            )}
-            <div className="flex items-center gap-2">
-              <Checkbox id={`${id}u`} checked={d.quiet.urgent} onCheckedChange={(v) => quiet({ urgent: v === true })} />
-              <Label htmlFor={`${id}u`} className="font-normal">
-                Tell me about urgent ones anyway
-              </Label>
-            </div>
-          </>
-        )}
-      </fieldset>
+      </div>
       {failed && (
         <p role="alert" className="wrap-anywhere text-bad-text">
           {failed}
@@ -158,7 +131,7 @@ function TellingForm({ saved, onDone }: { saved: AlertSettings; onDone: () => vo
         <Button type="button" variant="outline" disabled={busy} onClick={onDone}>
           Cancel
         </Button>
-        <Button type="submit" disabled={busy || same}>
+        <Button type="submit" disabled={busy}>
           {busy && <Spinner data-icon="inline-start" />}
           Save
         </Button>

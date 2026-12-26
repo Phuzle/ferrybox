@@ -12,9 +12,9 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { ApiError } from "@/lib/api"
 import { clock } from "@/lib/chart"
 import { size } from "@/lib/docker"
-import { alertsPath, chartOf, growthText, possiblyText, snoozeText, stateOf, wakeWord, whenText, type AlertChart, type AlertDetail, type AlertStep, type AlertTodo } from "@/lib/docker-alerts"
+import { nowPath } from "@/lib/alerts"
+import { chartOf, growthText, possiblyText, snoozeText, stateOf, wakeWord, whenText, type AlertChart, type AlertDetail, type AlertStep, type AlertTodo } from "@/lib/docker-alerts"
 import { containerPath } from "@/lib/docker-api"
-import { atPlace } from "@/lib/docker-place"
 import { sentence } from "@/lib/format"
 import { Link } from "@/lib/router"
 import { visibleText } from "@/lib/untrusted"
@@ -38,7 +38,7 @@ export function DockerAlertPage({ id }: { id: string }) {
         {none ? (
           <Nothing>
             This alert is not here any more.{" "}
-            <Link href={atPlace(v.place, alertsPath)} className={quietLink}>
+            <Link href={nowPath} className={quietLink}>
               See all alerts
             </Link>
           </Nothing>

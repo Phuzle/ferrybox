@@ -3,6 +3,7 @@
 import * as React from "react"
 import { PlugZapIcon, WrenchIcon, XIcon } from "lucide-react"
 
+import { Band } from "@/components/band"
 import { useNow } from "@/components/aws-bits"
 import { EmptyPage } from "@/components/learn"
 import { Failed, Nothing, PageHeader, Reading } from "@/components/page"
@@ -41,19 +42,6 @@ export function Meter({ value, label, tone = "ok" }: { value: number; label: str
   return (
     <div role="meter" aria-label={label} aria-valuenow={Math.round(value)} aria-valuemin={0} aria-valuemax={100} className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
       <div className={cn("h-full rounded-full", fill[tone])} style={{ width: `${Math.min(100, Math.max(1, value))}%` }} />
-    </div>
-  )
-}
-
-function Band({ tone, title, children, action }: { tone: Tone; title: string; children: React.ReactNode; action?: React.ReactNode }) {
-  const look: Record<Tone, string> = { bad: "border-bad bg-bad-soft", warn: "border-warn bg-warn-soft", ok: "border-ok bg-ok-soft", idle: "border-idle bg-secondary" }
-  return (
-    <div role="alert" className={cn("flex flex-wrap items-center gap-x-4 gap-y-3 border-l-3 px-4 py-3", look[tone])}>
-      <div className="min-w-0 flex-1 basis-64">
-        <div className="font-medium">{title}</div>
-        <div className="wrap-anywhere text-muted-foreground">{children}</div>
-      </div>
-      {action}
     </div>
   )
 }

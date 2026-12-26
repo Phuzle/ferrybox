@@ -42,6 +42,9 @@ type HostEditor struct {
 	AgentSocket string
 	// Now is the clock for tokens and backup names (default time.Now).
 	Now func() time.Time
+	// Monitored says whether ferrybox has its monitoring program on a host
+	// (nil: on none), so that removing the host can say so.
+	Monitored func(host string) bool
 
 	log      *slog.Logger
 	meta     *MetaStore
@@ -339,6 +342,9 @@ type RemoveConfirm struct {
 	Confirm string    `json:"confirm"`
 	Expires time.Time `json:"expires"`
 	Host    Host      `json:"host"`
+	// Monitored: ferrybox put a program there that measures it, which stays
+	// if it is not taken away first.
+	Monitored bool `json:"monitored,omitempty"`
 }
 
 // serveRemove removes one of ferrybox's hosts. The first request changes
@@ -364,7 +370,7 @@ func (e *HostEditor) serveRemove(w http.ResponseWriter, r *http.Request) {
 			api.WriteJSON(w, http.StatusConflict, RemoveConfirm{
 				Error: fmt.Sprintf("this removes %s from %s (its group and saved login go too). Send the request again with ?confirm=<token>.",
 					name, e.Paths.FerryboxConfig()),
-				Confirm: token, Expires: expires, Host: h})
+				Confirm: token, Expires: expires, Host: h, Monitored: e.Monitored != nil && e.Monitored(name)})
 		}
 		return
 	}

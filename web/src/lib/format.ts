@@ -31,6 +31,9 @@ export function sentence(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1)
 }
 
+// fullStop ends a text that others wrote, so that more can follow it.
+export const fullStop = (s: string) => (/[.!?:…]\s*$/.test(s) || !s.trim() ? s : `${s.trimEnd()}.`)
+
 // versionLabel is "v1.2.0" for releases and "dev" for local builds.
 export function versionLabel(v: string): string {
   return /^\d/.test(v) ? `v${v}` : v

@@ -12,6 +12,7 @@ import error from "./error"
 import expired from "./expired"
 import expiring from "./expiring"
 import forwards from "./forwards"
+import monitoring from "./monitoring"
 import nokubectl from "./nokubectl"
 import nopassword from "./nopassword"
 import noplugin from "./noplugin"
@@ -53,6 +54,7 @@ export const fixtures: Record<string, FixtureFn> = {
   rotation,
   setup,
   servers,
+  monitoring,
   busy,
   many,
   nohistory,

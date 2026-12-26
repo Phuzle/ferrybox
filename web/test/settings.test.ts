@@ -41,6 +41,12 @@ describe("settings tabs", () => {
 
   test("About moved into Settings: its old address goes there, and it is found by its words", () => {
     expect(redirectFor("/about")).toBe("/settings/about")
+    expect(redirectFor("/alerts")).toBe("/alerts/now")
+    expect(redirectFor("/settings", "?x=1")).toBe("/settings/general?x=1")
+    // Docker's alerts had pages of their own.
+    expect(redirectFor("/docker/alerts", "?at=web")).toBe("/alerts/now")
+    expect(redirectFor("/docker/alerts/12")).toBe("/alerts/docker%3A%3A12")
+    expect(redirectFor("/docker/alerts/12", "?at=web")).toBe("/alerts/docker%3Aweb%3A12")
     expect(redirectFor("/about/")).toBe("/settings/about")
     expect(pageTitle(routeFor("/settings/about"))).toBe("About · Settings")
     expect(allPages.filter((p) => p.title === "About")).toHaveLength(1)

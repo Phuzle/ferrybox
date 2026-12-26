@@ -1,9 +1,9 @@
 // The side panel's areas: an icon each on the rail, and for an area with
 // more than one page a panel that lists them.
 
-import { CloudIcon, ContainerIcon, DatabaseBackupIcon, KeyRoundIcon, LayoutDashboardIcon, ScrollTextIcon, SlidersHorizontalIcon, TerminalIcon, type LucideIcon } from "lucide-react"
+import { BellRingIcon, CloudIcon, ContainerIcon, DatabaseBackupIcon, KeyRoundIcon, LayoutDashboardIcon, ScrollTextIcon, SlidersHorizontalIcon, TerminalIcon, type LucideIcon } from "lucide-react"
 
-import { allPages, homePage, isActivePath, routeFor, sections, settingsPage, settingsTabs, timelinePage, type Page } from "@/lib/nav"
+import { alertsPage, allPages, homePage, isActivePath, routeFor, sections, settingsPage, settingsTabs, timelinePage, type Page } from "@/lib/nav"
 
 export type Area = {
   id: string
@@ -24,6 +24,7 @@ const section = (label: string) => sections.find((s) => s.label === label)!.page
 
 export const areas: Area[] = [
   { id: "home", title: homePage.title, icon: LayoutDashboardIcon, groups: [{ pages: [homePage] }] },
+  { id: "alerts", title: alertsPage.title, icon: BellRingIcon, groups: [{ pages: pages("/alerts/now", "/alerts/earlier") }, { label: "Set up", pages: pages("/alerts/rules", "/alerts/channels") }] },
   { id: "keys", title: "Keys", icon: KeyRoundIcon, groups: [{ pages: section("Keys") }] },
   { id: "ssh", title: "SSH", icon: TerminalIcon, groups: [{ pages: [...section("SSH"), ...section("Tunnels")] }], hosts: true },
   {

@@ -10,7 +10,10 @@ until @shivam says so.
   --frozen-lockfile`, `bun run --cwd web build`, `bun run --cwd clients/js build:pull`) in their own step, so their
   JavaScript tooling never sees the release tokens; GoReleaser's before hooks run `go test ./web` with
   `FERRYBOX_EXPECT_DASHBOARD=1` and `go test ./clients/js` with `FERRYBOX_EXPECT_CLIENT=1`, so a release without either
-  fails (locally, build both before `goreleaser release --snapshot --clean`). Another before hook writes the shell
+  fails (locally, build both before `goreleaser release --snapshot --clean`). `scripts/build-probe.sh` is a before hook
+  too: it builds `ferrybox-probe` (Linux, amd64 and arm64) with the release's version into `internal/probe/dist/bin`,
+  from where every ferrybox embeds it, and `go test ./internal/probe/dist` with `FERRYBOX_EXPECT_PROBE=1` checks that.
+  Another before hook writes the shell
 completions into `completions/` with `go run ./cmd/ferrybox completion bash|zsh|fish` (see
 [Shell completions](#shell-completions)). Builds darwin
   arm64/amd64 with cgo and linux amd64/arm64 without, `-trimpath`, version, commit and date set by `-ldflags -X`, and

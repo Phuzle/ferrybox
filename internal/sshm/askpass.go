@@ -1012,3 +1012,74 @@ func (a *Askpass) Busy() []string {
 	}
 	return out
 }
+
+// Errors of Hold.
+var (
+	ErrDismissed = errors.New("the question was dismissed")
+	ErrExpired   = errors.New("the question was not answered in time")
+)
+
+// Hold asks the user for a password that ferrybox itself needs for a job it
+// was told to do, such as sudo's on a server. It is a prompt like ssh's: it
+// is shown, answered and dismissed in the same places. It never uses a saved
+// password, and the answer cannot be saved: it goes to the caller, who wipes
+// it. shown, if not nil, gets the prompt as soon as it is there. For wait
+// nobody has to answer; after that it expires.
+func (a *Askpass) Hold(ctx context.Context, host, job, text string, wait time.Duration, shown func(PromptView)) ([]byte, error) {
+	if a == nil {
+		return nil, errNotStarted
+	}
+	oneLine := func(s string) string { return cleanPrompt(strings.ReplaceAll(s, "\n", " ")) }
+	a.mu.Lock()
+	if a.ctx == nil {
+		a.mu.Unlock()
+		return nil, errNotStarted
+	}
+	sctx, now := a.ctx, a.now()
+	p := &prompt{
+		PromptView: PromptView{ID: newID(8), Host: oneLine(host), Job: oneLine(job), Kind: KindPassword, Text: oneLine(text),
+			State: StatePending, Created: now, Expires: now.Add(wait), Note: "asked by ferrybox, used once and not kept"},
+		askers: map[*AskpassRun]bool{},
+		done:   make(chan struct{}),
+		target: "\x00ferrybox", // a dismissal of it holds back none of ssh's
+	}
+	a.prompts[p.ID] = p
+	a.log.Info("askpass: holding a question of ferrybox", "id", p.ID, "host", p.Host, "job", p.Job)
+	a.mu.Unlock()
+	go a.notify(p.Host, "prompt:"+p.ID, fmt.Sprintf("%s is waiting for you: a password. Answer with: %s", orHost(p.Host), cli.Command("prompts", "answer", p.ID)), p.done)
+	if shown != nil {
+		shown(p.PromptView)
+	}
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	end := ""
+	select {
+	case <-p.done:
+	case <-t.C:
+		end = StateExpired
+	case <-ctx.Done():
+		end = StateStopped
+	case <-sctx.Done():
+		end = StateStopped
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if end != "" {
+		a.finish(p, end, nil) // nothing, if it was answered just now
+	}
+	switch p.State {
+	case StateAnswered:
+		answer := append([]byte(nil), p.answer...)
+		store.Wipe(p.answer)
+		p.answer = nil
+		return answer, nil
+	case StateDismissed:
+		return nil, ErrDismissed
+	case StateExpired:
+		return nil, ErrExpired
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return nil, errNotStarted
+}
