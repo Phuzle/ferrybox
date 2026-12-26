@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/api"
@@ -39,12 +38,11 @@ var cancelGrace = 5 * time.Second
 func RunExecGroup(ctx context.Context, name string, args, env []string, out io.Writer) error {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Env, cmd.Stdout, cmd.Stderr = env, out, out
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGINT) }
+	ownGroup(cmd)
 	cmd.WaitDelay = cancelGrace
 	err := cmd.Run()
 	if ctx.Err() != nil && cmd.Process != nil {
-		syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) // whatever ignored the interrupt
+		killGroup(cmd) // whatever ignored the interrupt
 	}
 	return err
 }
