@@ -499,6 +499,51 @@ func TestFarAway(t *testing.T) {
 	}
 }
 
+// A server's total is only told with every container in it.
+func TestServerSum(t *testing.T) {
+	at := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	reg := db.NewRegistry()
+	RegisterMigrations(reg)
+	d, err := db.OpenFile(t.Context(), filepath.Join(t.TempDir(), "a.db"), reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	made := func(mem int64) *box {
+		b := &box{}
+		b.c.State = StateRunning
+		if mem > 0 {
+			b.usage = &Usage{Memory: mem}
+		}
+		return b
+	}
+	a, b := made(100), made(0)
+	s := &Service{server: &server{}, client: &Client{}, about: Machine{CPUs: 2}, boxes: map[string]*box{"a": a, "b": b}, store: newStore(d.DB, func() time.Time { return at })}
+	look := func(after time.Duration, want int64) {
+		t.Helper()
+		s.status.Machine = nil
+		s.serverMachine(at.Add(after))
+		got := int64(-1)
+		if m := s.status.Machine; m != nil {
+			got = m.MemoryUsed
+		}
+		if got != want {
+			t.Errorf("after %s: %d, want %d", after, got, want)
+		}
+	}
+	look(0, -1) // no list yet
+	s.listAt = at
+	look(0, -1)
+	look(time.Minute, -1)
+	b.usage = &Usage{Memory: 50}
+	look(2*time.Minute, 150)
+	b.usage = nil
+	look(3*time.Minute, -1)
+	look(8*time.Minute, 100) // it cannot be measured
+	b.c.State = StateRestarting
+	look(9*time.Minute, 100)
+}
+
 // Until the first list of a server is read, nobody says that none runs there.
 func TestPlacesFirstList(t *testing.T) {
 	g := newPlacesRig(t)

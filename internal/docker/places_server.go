@@ -30,6 +30,7 @@ const (
 	diskEvery  = time.Minute
 	diskSeldom = 5 * time.Minute
 	diskLimit  = 30 * time.Second
+	sumWithout = 5 * time.Minute  // a sum waits this long for a container
 	diskStale  = 15 * time.Minute // what was read before says nothing
 )
 
@@ -328,25 +329,30 @@ func (s *Service) serverMachine(at time.Time) {
 	size, used := s.server.room(at)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.client == nil || s.about.CPUs == 0 {
+	if s.client == nil || s.about.CPUs == 0 || s.listAt.IsZero() {
 		return
 	}
 	m := s.about
 	m.ContainersOnly, m.Disk, m.DiskUsed = true, size, used
-	run, measured := 0, 0
+	missing := false
 	for _, b := range s.boxes {
 		if !b.running() {
 			continue
 		}
-		run++
 		if b.usage != nil {
-			measured++
 			m.CPU += b.usage.CPU
 			m.MemoryUsed += b.usage.Memory
+		} else if b.c.State != StateRestarting {
+			missing = true
 		}
 	}
-	if run > 0 && measured == 0 {
-		return // the first round
+	// Without all of them the sum would look like a sudden drop. A container
+	// that can never be measured does not hold it up for good.
+	if s.sumAt.IsZero() || !missing {
+		s.sumAt = at
+	}
+	if missing && at.Sub(s.sumAt).Abs() < sumWithout {
+		return
 	}
 	m.CPU = min(100, m.CPU/float64(m.CPUs))
 	s.status.Machine, s.status.At = &m, at.UTC()
