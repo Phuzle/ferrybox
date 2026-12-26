@@ -98,6 +98,9 @@ type Container struct {
 	// Temporary marks a test container (label ferrybox.temporary, or one of
 	// testcontainers').
 	Temporary bool `json:"temporary,omitempty"`
+	// Protected: no rule stops it. It holds data others need, such as a
+	// database, or the user said so.
+	Protected bool `json:"protected,omitempty"`
 }
 
 // Port is a port of this computer that leads into a container.

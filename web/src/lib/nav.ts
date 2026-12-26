@@ -1,6 +1,8 @@
-import { ActivityIcon, ArchiveIcon, BellIcon, BoxesIcon, CableIcon, CircleArrowUpIcon, CloudIcon, ContainerIcon, CpuIcon, DatabaseIcon, FlaskConicalIcon, GaugeIcon, HardDriveIcon, HeartPulseIcon, HistoryIcon, KeyboardIcon, KeyRoundIcon, LayoutDashboardIcon, LifeBuoyIcon, ListChecksIcon, type LucideIcon, PlusIcon, ScrollTextIcon, ServerIcon, Settings2Icon, ShieldCheckIcon, ShipWheelIcon, SlidersHorizontalIcon, TerminalIcon } from "lucide-react"
+import { ActivityIcon, ArchiveIcon, BellIcon, BellRingIcon, BoxesIcon, BrushCleaningIcon, CableIcon, CircleArrowUpIcon, CloudIcon, ContainerIcon, CpuIcon, DatabaseIcon, FlaskConicalIcon, GaugeIcon, HardDriveIcon, HeartPulseIcon, HistoryIcon, KeyboardIcon, KeyRoundIcon, LayoutDashboardIcon, LifeBuoyIcon, ListChecksIcon, ListTodoIcon, type LucideIcon, PlusIcon, ScrollTextIcon, ServerIcon, Settings2Icon, ShieldCheckIcon, ShipWheelIcon, SlidersHorizontalIcon, TerminalIcon } from "lucide-react"
 
 import type { Forward } from "@/lib/aws-databases"
+import { dockerAlertTitle } from "@/lib/docker-alerts"
+import { dockerRuleTitle } from "@/lib/docker-rules"
 import { findForward, forwardsKeys, forwardTitle } from "@/lib/forwards"
 import { baseName, findAnyKey, keysKeys } from "@/lib/keys"
 import type { KeyList } from "@/lib/keys-api"
@@ -197,6 +199,30 @@ export const sections: { label: string; pages: Page[] }[] = [
         icon: ContainerIcon,
         section: "Docker",
         keywords: ["docker", "compose", "logs", "limits", "run"],
+      },
+      {
+        title: "Alerts",
+        path: "/docker/alerts",
+        icon: BellRingIcon,
+        section: "Docker",
+        cli: "docker alerts",
+        keywords: ["docker", "crash", "memory", "restarting", "incident"],
+      },
+      {
+        title: "Rules",
+        path: "/docker/rules",
+        icon: ListTodoIcon,
+        section: "Docker",
+        cli: "docker rules",
+        keywords: ["docker", "schedule", "stop at night", "idle", "automatic repair"],
+      },
+      {
+        title: "Cleanup",
+        path: "/docker/cleanup",
+        icon: BrushCleaningIcon,
+        section: "Docker",
+        cli: "docker cleanup",
+        keywords: ["docker", "disk", "prune", "images", "volumes", "space"],
       },
       {
         title: "Colima",
@@ -429,6 +455,8 @@ export const detailRoutes: DetailRoute[] = [
   { pattern: "/sync/tasks/:id", parent: "/sync/tasks", title: (p) => syncTaskTitle(p.id) },
   { pattern: "/sync/tests/:id", parent: "/sync/tests", title: (p) => restoreTestTitle(p.id) },
   { pattern: "/docker/containers/:name", parent: "/docker/containers", title: (p) => p.name, listParams: [] },
+  { pattern: "/docker/alerts/:id", parent: "/docker/alerts", title: (p) => dockerAlertTitle(p.id) },
+  { pattern: "/docker/rules/:id", parent: "/docker/rules", title: (p) => dockerRuleTitle(p.id) },
   { pattern: "/aws/sso/:name", parent: "/aws/sso", title: (p) => p.name },
   { pattern: "/aws/sessions/:profile", parent: "/aws/sessions", title: (p) => p.profile },
 ]

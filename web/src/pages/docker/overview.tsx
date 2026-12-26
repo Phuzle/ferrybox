@@ -10,16 +10,19 @@ import { State, Why } from "@/components/state"
 import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { asOf, countUp, cpuNow, cpuText, drawn, fullTone, GB, live, looksOf, memNow, percent, size, whyOf, type DockerView, type Look } from "@/lib/docker"
-import { containerPath, containersPath, dockerKeys, runPath, type HistoryRange, type Machine, type Series } from "@/lib/docker-api"
+import { cleanupPath, containerPath, containersPath, dockerKeys, runPath, type HistoryRange, type Machine, type Series } from "@/lib/docker-api"
+import { alertsPath, withAlerts } from "@/lib/docker-alerts"
 import { Link, rowLink } from "@/lib/router"
 import { useDocker } from "@/lib/use-docker"
+import { useAlerts } from "@/lib/use-docker-alerts"
 import { useQuery } from "@/lib/use-query"
 import { DockerPage, Meter, quietLink } from "@/pages/docker/bits"
 import { historyPoll, ranges } from "@/pages/docker/ranges"
 
 export function DockerOverviewPage() {
   const v = useDocker()
-  const looks = looksOf(v)
+  const alerts = useAlerts().data
+  const looks = live(v) ? withAlerts(looksOf(v), alerts?.open) : []
   const n = v.containers.length
   const summary = live(v) && n > 0 ? `${countUp(v.containers)} of ${n} containers running${v.status?.provider === "colima" ? ", through Colima" : ""}` : undefined
   // With Docker off there is nothing in use.
@@ -74,17 +77,37 @@ function Room({ m, at }: { m: Machine; at?: string }) {
           <dd>
             <Meter value={p} label={label} tone={at ? "idle" : fullTone(p)} />
           </dd>
+          {label === "Disk" && !at && fullTone(p) !== "ok" && (
+            <dd className="mt-2">
+              <Link href={cleanupPath} className={quietLink}>
+                See what can be freed
+              </Link>
+            </dd>
+          )}
         </div>
       ))}
     </dl>
   )
 }
 
+// How many show at first, the worst of them.
+const fewLooks = 6
+
 function Looks({ looks }: { looks: Look[] }) {
+  const [all, setAll] = React.useState(false)
+  const shown = all || looks.length <= fewLooks + 2 ? looks : looks.slice(0, fewLooks)
   return (
-    <Section title="Needs a look" plain>
+    <Section
+      title="Needs a look"
+      plain
+      actions={
+        <Button asChild variant="ghost" className="text-muted-foreground">
+          <Link href={alertsPath}>All alerts</Link>
+        </Button>
+      }
+    >
       <ul className="flex flex-col border-t">
-        {looks.map((l) => (
+        {shown.map((l) => (
           <li key={l.id} className="border-b">
             <Link href={l.href} className="group flex min-h-12 items-center gap-4 py-2 outline-none focus-visible:ring-2 focus-visible:ring-ring">
               <span className="min-w-0 flex-1">
@@ -98,6 +121,11 @@ function Looks({ looks }: { looks: Look[] }) {
           </li>
         ))}
       </ul>
+      {looks.length > shown.length && (
+        <Button variant="ghost" className="self-start text-muted-foreground" onClick={() => setAll(true)}>
+          Show {looks.length - shown.length} more
+        </Button>
+      )}
     </Section>
   )
 }

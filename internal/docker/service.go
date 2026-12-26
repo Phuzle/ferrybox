@@ -30,6 +30,9 @@ type Service struct {
 	// looks has Docker's health asked at once.
 	looks chan struct{}
 
+	rounds []func(Snapshot)
+	heard  []func(Event)
+
 	repairing sync.Mutex // held while the connection is repaired
 	// reconnect repairs the connection to the virtual machine in a folder;
 	// nil: for real.
@@ -53,6 +56,7 @@ type Service struct {
 	// peaks are the most memory in 30 days, by name.
 	peaks map[string]int64
 	own   own
+	kept  map[string]bool // what the user said about protection (rules_protect.go)
 }
 
 var (

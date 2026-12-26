@@ -69,6 +69,8 @@ const (
 	KindServerSetup = "server-setup"
 	// A new container (internal/docker).
 	KindDockerRun = "docker-run"
+	// What Docker keeps and nothing uses, being freed (internal/docker).
+	KindDockerCleanup = "docker-cleanup"
 )
 
 // Item is one background job.

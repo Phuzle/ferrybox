@@ -87,6 +87,18 @@ const kindText: Record<
     title: "Server set up",
     description: "The setup of a server is done.",
   },
+  "docker.alert": {
+    title: "Docker needs a look",
+    description: "Docker does not answer or runs out of room, or a container has a problem. Docker > Alerts says which of these to tell.",
+  },
+  "docker.recovered": {
+    title: "Docker is fine again",
+    description: "Something you were told about is over.",
+  },
+  "docker.rule": {
+    title: "A Docker rule did something",
+    description: "One of your rules stopped, restarted or limited a container, or tells you what it was made to tell.",
+  },
   "ferrybox.update": {
     title: "ferrybox updated",
     description: "A new version is installed, ferrybox restarts into it, or the upgrade failed.",

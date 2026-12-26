@@ -137,6 +137,9 @@ export type NotificationKind =
   | "sync.test.failed"
   | "setup.failed"
   | "setup.done"
+  | "docker.alert"
+  | "docker.recovered"
+  | "docker.rule"
   | "ferrybox.update"
 
 export type Severity = "info" | "success" | "warning" | "error"

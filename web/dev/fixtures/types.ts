@@ -163,6 +163,9 @@ const kinds: NotificationKind[] = [
   "sync.test.failed",
   "setup.failed",
   "setup.done",
+  "docker.alert",
+  "docker.recovered",
+  "docker.rule",
   "ferrybox.update",
 ]
 
@@ -182,6 +185,9 @@ const defaultMode: Record<NotificationKind, NotifyMode> = {
   "sync.test.failed": "alert",
   "setup.failed": "alert",
   "setup.done": "in-app",
+  "docker.alert": "alert",
+  "docker.recovered": "in-app",
+  "docker.rule": "alert",
   "ferrybox.update": "alert",
 }
 

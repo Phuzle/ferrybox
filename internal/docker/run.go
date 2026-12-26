@@ -122,6 +122,7 @@ type Pull struct {
 type runJob struct {
 	Run
 	by        string
+	mounts    []RunMount // what it will use (Cleanup asks)
 	cancel    context.CancelFunc
 	cancelled bool
 }
@@ -396,7 +397,7 @@ func (c *Control) run(ctx context.Context, req RunRequest, open bool, by string)
 
 	id := make([]byte, 8)
 	rand.Read(id)
-	j := &runJob{by: by, Run: Run{ID: hex.EncodeToString(id), State: RunCreating, Image: q.Image, Name: q.Name,
+	j := &runJob{by: by, mounts: q.Mounts, Run: Run{ID: hex.EncodeToString(id), State: RunCreating, Image: q.Image, Name: q.Name,
 		Ports: slices.Clone(q.Ports), Started: c.Now().UTC(), Log: []LogLine{}, Notes: []string{}}}
 	if j.Ports == nil {
 		j.Ports = []Port{}

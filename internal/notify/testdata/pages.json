@@ -1,7 +1,7 @@
 {
   "comment": "Where a notification opens: notify.Page (internal/notify/link.go) and notificationPage (web/src/lib/links.ts) both run these cases, so the desktop alerts and the dashboard's bell agree. pages are the dashboard's pages (web/src/lib/nav.ts) and details the paths its detail pages sit under (detailRoutes); both sides check they match.",
-  "pages": ["/", "/activity", "/aws/clusters", "/aws/contexts", "/aws/databases", "/aws/history", "/aws/sessions", "/aws/sso", "/docker/colima", "/docker/containers", "/docker/overview", "/keys", "/settings", "/settings/about", "/settings/general", "/settings/notifications", "/settings/shortcuts", "/settings/updates", "/ssh/hosts", "/sync/apps", "/sync/connections", "/sync/integrity", "/sync/new", "/sync/runs", "/sync/snapshots", "/sync/storage", "/sync/tasks", "/sync/tests", "/timeline", "/tunnels"],
-  "details": ["/aws/clusters/", "/aws/databases/", "/aws/sessions/", "/aws/sso/", "/docker/containers/", "/keys/", "/ssh/hosts/", "/sync/apps/", "/sync/connections/", "/sync/runs/", "/sync/snapshots/", "/sync/tasks/", "/sync/tests/", "/tunnels/"],
+  "pages": ["/", "/activity", "/aws/clusters", "/aws/contexts", "/aws/databases", "/aws/history", "/aws/sessions", "/aws/sso", "/docker/alerts", "/docker/cleanup", "/docker/colima", "/docker/containers", "/docker/overview", "/docker/rules", "/keys", "/settings", "/settings/about", "/settings/general", "/settings/notifications", "/settings/shortcuts", "/settings/updates", "/ssh/hosts", "/sync/apps", "/sync/connections", "/sync/integrity", "/sync/new", "/sync/runs", "/sync/snapshots", "/sync/storage", "/sync/tasks", "/sync/tests", "/timeline", "/tunnels"],
+  "details": ["/aws/clusters/", "/aws/databases/", "/aws/sessions/", "/aws/sso/", "/docker/alerts/", "/docker/containers/", "/docker/rules/", "/keys/", "/ssh/hosts/", "/sync/apps/", "/sync/connections/", "/sync/runs/", "/sync/snapshots/", "/sync/tasks/", "/sync/tests/", "/tunnels/"],
   "cases": [
     { "kind": "host.down", "link": "/ssh/hosts", "want": "/ssh/hosts" },
     { "kind": "host.up", "link": "", "want": "/ssh/hosts" },
@@ -68,6 +68,11 @@
     { "kind": "something.new", "link": "/sync/integrity", "want": "/sync/integrity" },
     { "kind": "something.new", "link": "/docker/containers/shop-web", "want": "/docker/containers/shop-web" },
     { "kind": "something.new", "link": "/docker/colima", "want": "/docker/colima" },
+    { "kind": "docker.alert", "link": "/docker/alerts/12", "want": "/docker/alerts/12" },
+    { "kind": "docker.alert", "link": "", "want": "/docker/alerts" },
+    { "kind": "docker.recovered", "link": "", "want": "/docker/alerts" },
+    { "kind": "docker.rule", "link": "/docker/rules/3", "want": "/docker/rules/3" },
+    { "kind": "docker.rule", "link": "", "want": "/docker/rules" },
     { "kind": "something.new", "link": "/sync/apps/acme/nightly", "want": "/" }
   ]
 }
