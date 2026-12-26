@@ -92,10 +92,15 @@ import { openUpdates } from "@/pages/settings-updates"
 import { AWSDatabasesPage } from "@/pages/aws-databases"
 import { AWSDatabasePage } from "@/pages/aws-database"
 import { ClustersPage } from "@/pages/aws-clusters"
+import { DockerAlertPage } from "@/pages/docker/alert"
+import { DockerAlertsPage } from "@/pages/docker/alerts"
+import { DockerCleanupPage } from "@/pages/docker/cleanup"
 import { ColimaPage } from "@/pages/docker/colima"
 import { ContainerPage } from "@/pages/docker/container"
 import { ContainersPage } from "@/pages/docker/containers"
 import { DockerOverviewPage } from "@/pages/docker/overview"
+import { DockerRulePage } from "@/pages/docker/rule"
+import { DockerRulesPage } from "@/pages/docker/rules"
 import { AWSClusterPage } from "@/pages/aws-cluster"
 import { AWSSSOPage } from "@/pages/aws-sso"
 import { AWSHistoryPage } from "@/pages/aws-history"
@@ -380,6 +385,10 @@ function Dashboard({
             <AWSClusterPage key={route.params.name} name={route.params.name} />
           ) : route?.detail?.pattern === "/docker/containers/:name" ? (
             <ContainerPage key={route.params.name} name={route.params.name} />
+          ) : route?.detail?.pattern === "/docker/alerts/:id" ? (
+            <DockerAlertPage key={route.params.id} id={route.params.id} />
+          ) : route?.detail?.pattern === "/docker/rules/:id" ? (
+            <DockerRulePage key={route.params.id} id={route.params.id} />
           ) : route?.detail?.pattern === "/ssh/hosts/:name" ? (
             <HostPage key={route.params.name} name={route.params.name} />
           ) : route?.detail?.pattern === "/ssh/hosts/:name/setup" ? (
@@ -449,6 +458,12 @@ function Dashboard({
             <DockerOverviewPage />
           ) : page.path === "/docker/containers" ? (
             <ContainersPage />
+          ) : page.path === "/docker/alerts" ? (
+            <DockerAlertsPage />
+          ) : page.path === "/docker/rules" ? (
+            <DockerRulesPage />
+          ) : page.path === "/docker/cleanup" ? (
+            <DockerCleanupPage />
           ) : page.path === "/docker/colima" ? (
             <ColimaPage />
           ) : page.path === "/sync/apps" ? (

@@ -36,6 +36,9 @@ var dockerCommands = []command{
 	{"limits", "change how much memory and CPU a container may use", dockerLimits},
 	{"run", "make and start a new container from an image", dockerRun},
 	{"repair", "bring the connection to Docker back, without a restart", dockerRepair},
+	{"alerts", "list what is wrong with Docker and its containers, and what was", dockerAlerts},
+	{"rules", "list the rules, turn them on or off, and see what they did", dockerRules},
+	{"cleanup", "show what Docker keeps and nothing uses, and free it", dockerCleanup},
 }
 
 var dockerWorkspace string

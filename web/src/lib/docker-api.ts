@@ -80,6 +80,8 @@ export type Container = {
   log_cap?: number
   /** A test container. */
   temporary?: boolean
+  /** No rule stops it. */
+  protected?: boolean
 }
 
 export type ContainerList = { health: DockerHealth; at: string; containers: Container[] }

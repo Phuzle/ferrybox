@@ -17,6 +17,9 @@
 
 import type { ActivityItem } from "../src/lib/activity"
 import type { Acted, ContainerDetail, ContainerList, DockerHealth, DockerStatus, HistoryRange, LogLine, Run, RunRequest, Series } from "../src/lib/docker-api"
+import { alertRoutes } from "./docker-alerts"
+import { cleanupRoutes } from "./docker-cleanup"
+import { ruleRoutes } from "./docker-rules"
 import { containers, images, machine, made, type MockContainer } from "./fixtures/docker"
 import { iso } from "./fixtures/types"
 import { uneven } from "./history"
@@ -27,8 +30,8 @@ const states = ["normal", "empty", "unreachable", "stopped", "fault", "absent", 
 type State = (typeof states)[number]
 const isState = (x: string | null | undefined): x is State => states.includes(x as State)
 
-type DockerCtx = { req: Request; url: URL; s: { terminals?: MockTerminals }; p: Record<string, string>; body: <T>() => Promise<T> }
-type DockerRoute = { method: string; pattern: string; handle: (c: DockerCtx) => Response | Promise<Response> }
+export type DockerCtx = { req: Request; url: URL; s: { terminals?: MockTerminals }; p: Record<string, string>; body: <T>() => Promise<T> }
+export type DockerRoute = { method: string; pattern: string; handle: (c: DockerCtx) => Response | Promise<Response> }
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } })
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -417,7 +420,7 @@ const own: DockerRoute[] = [
   },
 ]
 
-export const dockerRoutes: DockerRoute[] = own.map((r) => ({
+export const dockerRoutes: DockerRoute[] = [...own, ...alertRoutes, ...ruleRoutes, ...cleanupRoutes].map((r) => ({
   ...r,
   handle: (c) => {
     look(c)

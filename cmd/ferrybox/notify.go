@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/Phuzle/ferrybox/internal/cloud/aws"
 	"github.com/Phuzle/ferrybox/internal/daemon"
+	"github.com/Phuzle/ferrybox/internal/docker"
 	"github.com/Phuzle/ferrybox/internal/history"
 	"github.com/Phuzle/ferrybox/internal/keys/keysapi"
 	"github.com/Phuzle/ferrybox/internal/notify"
@@ -40,6 +41,10 @@ func withNotifications(services []daemon.Service) []daemon.Service {
 		case *drill.Tester:
 			s.Notify, s.Changes = n, n
 		case *selfupdate.Updater:
+			s.Notify = n
+		case *docker.Alerts:
+			s.Notify = n
+		case *docker.Rules:
 			s.Notify = n
 		case *history.Service:
 			s.Changes = n

@@ -115,6 +115,9 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	// own state.
 	dockerSvc := &docker.Service{}
 	dockerControl := &docker.Control{Engine: dockerSvc, Reconnect: dockerSvc.Reconnect, Unlocked: terminals.Unlocked, Hide: docker.HideText}
+	dockerAlerts := &docker.Alerts{Engine: dockerSvc, Control: dockerControl}
+	dockerRules := &docker.Rules{Engine: dockerSvc, Control: dockerControl}
+	dockerCleanup := &docker.Cleanup{Engine: dockerSvc, Control: dockerControl}
 	activitySources := []activity.Source{awsConfig, forwards, health, drops, awsSessions, updater, syncSvc, rotations, setups, pulls, tests, dockerControl}
 	// What a restart into a new version waits for (selfupdate.Busy): the
 	// finite jobs in Activity (sign-ins, login and profile checks, backup
@@ -132,7 +135,8 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	opts.Services = append(opts.Services, pulls) // after sync and askpass, which it uses
 	opts.Services = append(opts.Services, tests) // after sync and pulls, whose backups go first
 	opts.Services = append(opts.Services, drops)
-	opts.Services = append(opts.Services, dockerSvc, dockerControl) // after terminals, whose unlock it asks for
+	// Alerts and rules listen to dockerSvc, so they start before it.
+	opts.Services = append(opts.Services, dockerAlerts, dockerRules, dockerSvc, dockerControl, dockerCleanup) // after terminals, whose unlock it asks for
 	opts.Services = append(opts.Services, updater)
 	opts.Services = append(opts.Services, &activity.Registry{Sources: activitySources})
 	opts.Services = withNotifications(withHistory(opts.Services))

@@ -30,6 +30,9 @@ type Service struct {
 	// looks has Docker's health asked at once.
 	looks chan struct{}
 
+	rounds []func(Snapshot)
+	heard  []func(Event)
+
 	repairing sync.Mutex // held while the connection is repaired
 	// reconnect repairs the connection to the virtual machine in a folder;
 	// nil: for real.

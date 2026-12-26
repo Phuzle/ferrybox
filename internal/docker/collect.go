@@ -666,7 +666,7 @@ func (s *Service) follow(ctx context.Context, c *Client, open chan<- struct{}) {
 	}
 	filter, _ := json.Marshal(map[string][]string{"type": {"container"},
 		// Not the exec ones: every health check makes three.
-		"event": {"create", "start", "die", "pause", "unpause", "destroy", "rename", "update", "health_status"}})
+		"event": {"create", "start", "die", "pause", "unpause", "destroy", "rename", "update", "health_status", "oom"}})
 	since := ""
 	for ctx.Err() == nil {
 		q := url.Values{"filters": {string(filter)}}
@@ -696,8 +696,11 @@ func (s *Service) events(body io.Reader, since string) string {
 	dec := json.NewDecoder(body)
 	for {
 		var e struct {
-			Action   string
-			Actor    struct{ ID string }
+			Action string
+			Actor  struct {
+				ID         string
+				Attributes struct{ Name, ExitCode string }
+			}
 			TimeNano int64 `json:"timeNano"`
 		}
 		if dec.Decode(&e) != nil {
@@ -708,6 +711,16 @@ func (s *Service) events(body io.Reader, since string) string {
 			since = fmt.Sprintf("%d.%09d", next/1e9, next%1e9)
 		}
 		s.changed(e.Actor.ID, !strings.HasPrefix(e.Action, "health_status"))
+		if len(s.heard) == 0 {
+			continue
+		}
+		ev := Event{At: time.Unix(0, e.TimeNano).UTC(), Action: e.Action, ID: e.Actor.ID, Name: e.Actor.Attributes.Name}
+		if n, err := strconv.Atoi(e.Actor.Attributes.ExitCode); err == nil {
+			ev.Exit = &n
+		}
+		for _, do := range s.heard {
+			do(ev)
+		}
 	}
 }
 
@@ -809,6 +822,7 @@ func (s *Service) collect(ctx context.Context) {
 			}
 		}
 		if round {
+			s.tellRound(s.now())
 			tick.Reset(untilRound(s.now()))
 		}
 	}
