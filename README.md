@@ -19,10 +19,10 @@
 ---
 
 > [!IMPORTANT]
-> **ferrybox is at v0.3.** It covers Keys, Hosts, Tunnels, AWS (SSO sign-in, databases, EKS clusters and kubectl,
-> AWS keys in the Keychain), an Activity view, self-upgrade, the dashboard and notifications, and Sync from the CLI.
-> The next release adds Sync to the dashboard; server setup and the menu bar app come later. Every change is
-> security-reviewed before it lands. Expect breaking changes until v1.0. See [Status](#status) for what works today.
+> **ferrybox is at v0.4.** It covers Keys, Hosts, server setup, terminals, Tunnels, Docker, AWS (SSO sign-in, databases,
+> EKS clusters and kubectl, AWS keys in the Keychain), Sync in the dashboard and the CLI, a timeline, self-upgrade and
+> notifications. The menu bar app comes later. Every change is security-reviewed before it lands. Expect breaking
+> changes until v1.0. See [Status](#status) for what works today.
 
 ## Why
 
@@ -105,6 +105,8 @@ soon, a menu bar app. Nothing it writes locks you in: plain `ssh <host>` keeps w
 - Runs as a background service (launchd or systemd), and **upgrades itself** after `brew upgrade`
 - A **Docker** section (`ferrybox docker`): if Docker answers, what each container uses and used, logs, limits, start, stop
   and run; and a repair of a broken connection to Colima that restarts no container
+- Docker **alerts** (`ferrybox docker alerts`), **rules** that stop, start and repair (`docker rules`, off until you turn them
+  on), and a **cleanup** that lists what nothing uses before it frees anything (`docker cleanup`)
 - A **timeline** (`ferrybox timeline`) of what ended in the last 90 days: backups, restores, tunnels, hosts down and up, sign-ins, keys and changes
 - The last 30 days of each host and tunnel, and how fast your backups grow
 - An **Activity** view (and `ferrybox activity`) of sign-ins, tunnels, login checks and upgrades, with cancel, stop and retry
@@ -192,9 +194,6 @@ A downloaded binary does not upgrade itself: the dashboard and `ferrybox upgrade
 binary, then run `ferrybox setup` to restart the service on it.
 
 ### Container image
-
-> [!NOTE]
-> The image comes with the next release (v0.4.0).
 
 `ghcr.io/phuzle/ferrybox` (amd64 and arm64) runs `ferrybox serve` on a Linux server that receives or pulls backups. On a
 Mac, use Homebrew: a container has no Keychain.
@@ -291,6 +290,7 @@ ferrybox forwards add -kube <context> -n <ns> svc/web 8080:80   # a supervised k
 
 ferrybox docker containers         # what runs, and what it uses; also logs, start, stop, limits, run
 ferrybox docker diagnose           # why Docker does not answer; `ferrybox docker repair` mends the connection to Colima
+ferrybox docker alerts             # what needs you in Docker; also `docker rules` and `docker cleanup`
 ferrybox timeline                  # what happened: backups, tunnels, hosts, sign-ins, keys; `-problems`, `-kind host`
 ferrybox activity                  # what runs in the background; `activity cancel|stop|retry|dismiss <id>`
 ferrybox upgrade --check           # is there a newer release?
@@ -340,21 +340,20 @@ flowchart LR
 
 ## Status
 
-This is `main`. Key rotation, Sync and file drops in the dashboard, backups over SSH, test restores, the timeline and
-`https://ferrybox.localhost` are newer than v0.3.0 and come with the next release.
+What v0.4.0 has. `main` may be ahead of it: see the [releases](https://github.com/Phuzle/ferrybox/releases).
 
 | Area | Today | Next |
 | --- | --- | --- |
 | Keys | Generate, import, hide, Keychain store, agent, install and uninstall, rotation; Keys screen and a page per key | Secure Enclave and Touch ID (menu bar app) |
-| Hosts | `~/.ssh/config` read and watched; add, edit and remove ferrybox's hosts behind one `Include` line; Hosts screen and a page per host, with its history and file drops. In the CLI: groups, health, quick connect, prompts, `known_hosts`, drop | Server setup |
+| Hosts | `~/.ssh/config` read and watched; add, edit and remove ferrybox's hosts behind one `Include` line; Hosts screen and a page per host, with its history and file drops. In the CLI: groups, health, quick connect, prompts, `known_hosts`, drop. Server setup for a new Ubuntu or Debian server; terminals on this computer or in the dashboard | Dokploy and Coolify addons |
 | Tunnels | One Tunnels page for ssh forwards (`-L`, `-R`, `-D`), SSM tunnels to AWS databases and kubectl port-forwards: on/off, history, live log. The dashboard creates `-L` and `-D` forwards bound to loopback; `-R` and public listeners are CLI only | |
 | AWS | SSO sessions (sign-in, delete with undo), accounts and roles to profiles, whoami, expiry alerts, default profile; RDS list, SSM tunnels, IAM tokens, a Connect section; EKS clusters, kubeconfig contexts and kubectl port-forwards; plaintext keys into the Keychain; History with revert; Sessions, Databases and Clusters screens | |
-| Docker | Colima and any other local Docker: health, usage with a year of history, containers (start, stop, restart, remove, limits, logs, run), and a repair of Colima's connection | Alerts and rules, clean-up, Colima's settings |
+| Docker | Colima and any other local Docker: health, usage with a year of history, containers (start, stop, restart, remove, limits, logs, run), a repair of Colima's connection, alerts, rules and cleanup | Restarting the virtual machine, Colima's settings |
 | Activity and upgrades | Background jobs with cancel, stop and retry; `brew upgrade` is enough: ferrybox restarts itself on the new version; Upgrade available in the header | |
 | Notifications | In the dashboard and as system alerts, set per event in Settings | Menu bar app |
 | Sync | Store, push API, signed receipts, retention, scrub, restore, TypeScript client, pull over SSH on demand and on schedules, alerts for failed and late backups, test restores; Sync screens. The dashboard only fills in a new backup: `ferrybox approve` sets it up | |
-| Dashboard | Sign-in, Home, Timeline, Keys, Hosts, Tunnels, Sync (Apps, Connections, Runs, Snapshots, Tasks, Integrity, Test restores, Storage), Docker (Overview, Containers, Colima), AWS (SSO, Sessions, Databases, Clusters, History), Activity, Settings (General, Notifications, Updates), About; `https://ferrybox.localhost` through alm proxy | HTTPS without alm |
-| Releases | v0.3.0: Homebrew tap, macOS and Linux binaries (signed ad hoc), shell completions | Container image (next release), Developer ID signing and notarization |
+| Dashboard | Sign-in, Home, Timeline, Keys, Hosts, Tunnels, Sync (Apps, Connections, Runs, Snapshots, Tasks, Integrity, Test restores, Storage), Docker (Overview, Containers, Alerts, Rules, Cleanup, Colima), AWS (SSO, Sessions, Databases, Clusters, History), Activity, Settings, a terminal, guides, keyboard shortcuts; `https://ferrybox.localhost` through alm proxy | HTTPS without alm |
+| Releases | v0.4.0: Homebrew tap, macOS and Linux binaries (signed ad hoc), shell completions, npm client, container image | Developer ID signing and notarization |
 
 ## Documentation
 

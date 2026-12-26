@@ -13,7 +13,7 @@ report within a few days, keep you updated, and credit you in the advisory unles
 
 ## Supported versions
 
-Until v1.0, fixes go to the `main` branch and the latest release only (v0.3.0 at the time of writing).
+Until v1.0, fixes go to the `main` branch and the latest release only (v0.4.0 at the time of writing).
 
 ## What ferrybox protects
 
