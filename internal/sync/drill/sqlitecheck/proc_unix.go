@@ -3,6 +3,7 @@
 package sqlitecheck
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"syscall"
@@ -38,6 +39,10 @@ func limitSelf(req request) error {
 			return err
 		}
 	}
-	// Whatever else the machine does goes first.
-	return syscall.Setpriority(syscall.PRIO_PROCESS, 0, 10)
+	// Whatever else the machine does goes first. It is no limit: a process that
+	// has a lower priority already may not raise it to this one, and need not.
+	if err := syscall.Setpriority(syscall.PRIO_PROCESS, 0, 10); err != nil && !errors.Is(err, syscall.EACCES) && !errors.Is(err, syscall.EPERM) {
+		return err
+	}
+	return nil
 }
