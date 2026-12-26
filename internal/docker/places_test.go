@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -471,6 +472,63 @@ func TestPlaceLostAndBack(t *testing.T) {
 }
 
 // TestPlacesLeftOver is a ferrybox that was killed: its ssh does not stay.
+// A server far away gets more time and more questions at once, and events
+// alone do not make a list that was never read.
+func TestFarAway(t *testing.T) {
+	here, far := &Service{}, &Service{server: &server{}}
+	if here.allow(time.Second) != time.Second || far.allow(time.Second) <= time.Second {
+		t.Errorf("allowed: %s here, %s far away", here.allow(time.Second), far.allow(time.Second))
+	}
+	for s, want := range map[*Service]int32{here: atOnce, far: atOnceFar} {
+		var now, most atomic.Int32
+		s.each(30, func(int) {
+			n := now.Add(1)
+			for old := most.Load(); n > old && !most.CompareAndSwap(old, n); old = most.Load() {
+			}
+			time.Sleep(5 * time.Millisecond)
+			now.Add(-1)
+		})
+		if most.Load() > want || most.Load() < want/2 {
+			t.Errorf("%d at once, want %d", most.Load(), want)
+		}
+	}
+	far.following, far.client = 1, &Client{}
+	far.status.Health = Healthy
+	if far.current(time.Now()); !far.listAt.IsZero() || far.Containers().Health != Checking {
+		t.Error("a list that was never read counts as read")
+	}
+}
+
+// Until the first list of a server is read, nobody says that none runs there.
+func TestPlacesFirstList(t *testing.T) {
+	g := newPlacesRig(t)
+	f, held := engineWith("web", "db"), make(chan struct{})
+	g.server("far", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/containers/json") {
+			select {
+			case <-held:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		f.ServeHTTP(w, r)
+	}))
+	if p := g.add("far"); p.Status.Health != Checking || p.Containers.Running != 0 {
+		t.Errorf("added: %+v", p)
+	}
+	var l Containers
+	if g.ask("GET", "/v1/docker/containers?at=far", "", 200, &l); l.Health != Checking {
+		t.Errorf("list: %+v", l)
+	}
+	close(held)
+	for end := time.Now().Add(20 * time.Second); l.Health != Healthy && time.Now().Before(end); time.Sleep(30 * time.Millisecond) {
+		g.ask("GET", "/v1/docker/containers?at=far", "", 200, &l)
+	}
+	if l.Health != Healthy || len(l.Containers) != 2 {
+		t.Errorf("list: %+v", l)
+	}
+}
+
 func TestPlacesLeftOver(t *testing.T) {
 	if _, err := exec.LookPath("ps"); err != nil {
 		t.Skip("no ps")

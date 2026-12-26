@@ -167,7 +167,11 @@ func (x *Parts) place() Place {
 		out.Name, out.Kind = localName(), KindLocal
 	}
 	alerted := x.Alerts.about()
-	for _, c := range x.Service.Containers().Containers {
+	list := x.Service.Containers()
+	if st.Health == Healthy && list.Health == Checking {
+		out.Status.Health = Checking // its containers are not counted yet
+	}
+	for _, c := range list.Containers {
 		if c.State == StateStopped {
 			out.Containers.Stopped++
 		} else {

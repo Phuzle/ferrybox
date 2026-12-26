@@ -230,6 +230,9 @@ func dockerDiagnose(args []string, stdout, stderr io.Writer) int {
 	return dockerCode(st)
 }
 
+// dockerListWait is how long to wait for the first list.
+var dockerListWait = 15 * time.Second
+
 func dockerContainers(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("docker containers", stderr)
 	asJSON := fs.Bool("json", false, "print JSON, with all of them")
@@ -242,8 +245,14 @@ func dockerContainers(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	var list docker.Containers
-	if err := dockerGet("/v1/docker/containers", &list); err != nil {
-		return dockerFail(stderr, "containers", err)
+	// Just after a start or a new connection the list takes a moment.
+	for end := time.Now().Add(dockerListWait); ; time.Sleep(300 * time.Millisecond) {
+		if err := dockerGet("/v1/docker/containers", &list); err != nil {
+			return dockerFail(stderr, "containers", err)
+		}
+		if list.Health != docker.Checking || time.Now().After(end) {
+			break
+		}
 	}
 	if *asJSON {
 		return printJSON(stdout, stderr, list)

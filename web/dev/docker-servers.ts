@@ -45,24 +45,24 @@ const none = () => new Response(null, { status: 204 })
 
 // ---- what there is
 
-const machine: Machine = { cpus: 2, cpu: 23, memory: 3.8 * GB, memory_used: 2.6 * GB, disk: 28 * GB, disk_used: 20.5 * GB, arch: "x86_64", containers_only: true }
+const machine: Machine = { cpus: 4, cpu: 23, memory: 7.8 * GB, memory_used: 3.4 * GB, disk: 60 * GB, disk_used: 51 * GB, arch: "x86_64", containers_only: true }
 const tag = "2026.12.4"
 
 function shop(now: number): MockContainer[] {
   const c = (service: string, image: string, x: Parameters<typeof make>[4]) =>
     make(now, `shop-${service}-1`, "shop", image, { since: iso(now - 26 * hour), setup: { mounts: x.setup?.mounts ?? [], networks: [{ name: "shop_default", address: "172.18.0.4" }], env: [{ name: "TZ", value: "UTC" }, { name: "DATABASE_URL", value: "", hidden: true }] }, ...x, service })
-  const db = ["shop-postgres-1", "shop-redis-1", "shop-migrate-1"]
+  const db = ["shop-postgres-1", "shop-cache-1", "shop-migrate-1"]
   return [
-    c("caddy", "caddy:2.10-alpine", { cpu: 1, mem: 31 * MB, mem_peak: 44 * MB, mem_limit: 128 * MB, ports: [[80, 80], [443, 443]], depends_on: ["shop-api-1", "shop-home-1"] }),
-    c("postgres", "postgres:17-alpine", { cpu: 4, mem: 312 * MB, mem_peak: 380 * MB, mem_limit: 768 * MB, setup: { mounts: [{ type: "volume", source: "shop_postgres", target: "/var/lib/postgresql/data" }] } }),
-    c("redis", "redis:8-alpine", { mem: 19 * MB, mem_peak: 24 * MB, mem_limit: 128 * MB }),
-    c("gatekeeper", `ghcr.io/shop/gatekeeper:${tag}`, { cpu: 2, mem: 74 * MB, mem_peak: 90 * MB, mem_limit: 256 * MB, depends_on: ["shop-redis-1"] }),
+    c("proxy", "nginx:1.29-alpine", { cpu: 1, mem: 31 * MB, mem_peak: 44 * MB, mem_limit: 128 * MB, ports: [[80, 80], [443, 443]], depends_on: ["shop-api-1", "shop-web-1"] }),
+    c("postgres", "postgres:17-alpine", { cpu: 4, mem: 312 * MB, mem_peak: 610 * MB, mem_limit: 1024 * MB, setup: { mounts: [{ type: "volume", source: "shop_postgres", target: "/var/lib/postgresql/data" }] } }),
+    c("cache", "valkey/valkey:9-alpine", { mem: 19 * MB, mem_peak: 24 * MB, mem_limit: 128 * MB }),
+    c("search", `ghcr.io/shop/search:${tag}`, { cpu: 2, mem: 74 * MB, mem_peak: 90 * MB, mem_limit: 256 * MB, depends_on: ["shop-cache-1"] }),
     // It ended before the api began: that it runs once is worked out.
     c("migrate", `ghcr.io/shop/api:${tag}`, { state: "stopped", exit: 0, restart: "no", since: iso(now - 26 * hour - 20_000), mem_peak: 120 * MB, depends_on: ["shop-postgres-1"] }),
-    c("api", `ghcr.io/shop/api:${tag}`, { cpu: 9, mem: 402 * MB, mem_peak: 480 * MB, mem_limit: 768 * MB, depends_on: db }),
-    c("worker", `ghcr.io/shop/api:${tag}`, { cpu: 6, mem: 288 * MB, mem_peak: 330 * MB, depends_on: db }),
-    c("admin", `ghcr.io/shop/admin:${tag}`, { cpu: 1, mem: 141 * MB, mem_peak: 170 * MB, mem_limit: 256 * MB, depends_on: ["shop-api-1"] }),
-    c("home", `ghcr.io/shop/home:${tag}`, { cpu: 3, mem: 219 * MB, mem_peak: 256 * MB, mem_limit: 256 * MB, restarts: 3, since: iso(now - 3 * hour), mem_kills: 3, depends_on: ["shop-api-1"] }),
+    c("api", `ghcr.io/shop/api:${tag}`, { cpu: 9, mem: 402 * MB, mem_peak: 480 * MB, mem_limit: 640 * MB, depends_on: db }),
+    c("jobs", `ghcr.io/shop/api:${tag}`, { cpu: 6, mem: 288 * MB, mem_peak: 330 * MB, depends_on: db }),
+    c("office", `ghcr.io/shop/office:${tag}`, { cpu: 1, mem: 141 * MB, mem_peak: 170 * MB, mem_limit: 256 * MB, depends_on: ["shop-api-1"] }),
+    c("web", `ghcr.io/shop/web:${tag}`, { cpu: 3, mem: 262 * MB, mem_peak: 320 * MB, mem_limit: 320 * MB, restarts: 4, since: iso(now - 3 * hour), mem_kills: 4, depends_on: ["shop-api-1"] }),
   ]
 }
 
@@ -75,21 +75,21 @@ const alert = (now: number, id: number, x: Partial<AlertDetail> & Pick<AlertDeta
 })
 
 function shopAlerts(now: number): AlertDetail[] {
-  const box = "shop-home-1"
+  const box = "shop-web-1"
   return [
-    alert(now, 9, { kind: "disk", title: "The disk of shop-staging fills up", body: "7.5 GB of 28 GB left. Old images take 11.5 GB.", fix: { do: "cleanup" }, todo: [{ text: "Free what nothing uses", why: "Old images take 11.5 GB.", fix: { do: "cleanup" } }] }, 5 * hour, 0, [[5 * hour, "Less than 8 GB left"], [5 * hour, "ferrybox sends this alert"]]),
+    alert(now, 9, { kind: "disk", title: "The disk of shop-staging fills up", body: "9 GB of 60 GB left. Old images take 9.5 GB.", fix: { do: "cleanup" }, todo: [{ text: "Free what nothing uses", why: "Old images take 9.5 GB.", fix: { do: "cleanup" } }] }, 5 * hour, 0, [[5 * hour, "Less than 8 GB left"], [5 * hour, "ferrybox sends this alert"]]),
     alert(
       now, 8,
       {
-        kind: "oom", container: box, kernel: "unread", title: `${box} hit its memory limit`, body: "Its own limit of 256 MB, 3 times in 40 minutes. The server had memory left.",
-        facts: [{ label: "Limit", text: "256 MB" }],
+        kind: "oom", container: box, kernel: "unread", title: `${box} hit its memory limit`, body: "Its own limit of 320 MB, 4 times in 40 minutes. The server had memory left.",
+        facts: [{ label: "Limit", text: "320 MB" }],
         todo: [
-          { text: "Raise its limit to 384 MB", why: "Compose sets its own limit again the next time it makes the container: change it in the compose file too.", fix: { do: "limits", container: box } },
+          { text: "Raise its limit to 512 MB", why: "Compose sets its own limit again the next time it makes the container: change it in the compose file too.", fix: { do: "limits", container: box } },
           { text: "Read what it said before it ended", fix: { do: "logs", container: box } },
         ],
       },
       3 * hour + 40 * min, 45 * min,
-      [[3 * hour + 40 * min, "It reaches its limit of 256 MB, and is ended"], [3 * hour + 15 * min, "It hits its limit again"], [3 * hour, "It hits its limit again"], [3 * hour - 5 * min, "It runs normally from here on. Over"]]
+      [[3 * hour + 40 * min, "It reaches its limit of 320 MB, and is ended"], [3 * hour + 15 * min, "It hits its limit again"], [3 * hour, "It hits its limit again"], [3 * hour - 5 * min, "It runs normally from here on. Over"]]
     ),
   ]
 }
@@ -106,8 +106,8 @@ function server({ at, health = "healthy" }: MockServer): Server {
     make(now, "metrics-grafana-1", "metrics", "grafana/grafana:12.1", { cpu: 1, mem: 170 * MB, mem_peak: 190 * MB, since: iso(now - 9 * day) }),
   ]
   const releases = ["2026.11.28", "2026.11.21", "2026.11.14", "2026.11.3", "2026.10.27"]
-  const images = at !== "shop-staging" ? [] : releases.flatMap((v, i) => (["api", "admin", "home"] as const).map((s, k): CleanupItem => ({ id: `image:sha256:${`${i}${k}`.padStart(64, "0")}`, group: "images", name: `ghcr.io/shop/${s}:${v}`, size: [1.1, 0.7, 0.5][k] * GB, about: true, made: iso(now - (28 + i * 7) * day), final: false })))
-  const volumes = at !== "shop-staging" ? [] : Array.from({ length: 32 }, (_, i): CleanupItem => {
+  const images = at !== "shop-staging" ? [] : releases.flatMap((v, i) => (["api", "office", "web"] as const).map((s, k): CleanupItem => ({ id: `image:sha256:${`${i}${k}`.padStart(64, "0")}`, group: "images", name: `ghcr.io/shop/${s}:${v}`, size: [0.9, 0.6, 0.4][k] * GB, about: true, made: iso(now - (28 + i * 7) * day), final: false })))
+  const volumes = at !== "shop-staging" ? [] : Array.from({ length: 14 }, (_, i): CleanupItem => {
     let n = i + 1
     const name = Array.from({ length: 64 }, () => ((n = (n * 48271) % 2147483647) % 16).toString(16)).join("")
     return { id: `volume:${name}`, group: "volumes", name: name.slice(0, 12), note: "Without a name", size: Math.round((1 + uneven(i) * 40) * MB), made: iso(now - (20 + i) * day), final: true }

@@ -140,7 +140,11 @@ func dockerServersAdd(args []string, stdout, stderr io.Writer) int {
 	if p.Containers.Running == 1 {
 		running = "1 container runs"
 	}
-	fmt.Fprintf(stdout, "ferrybox looks after Docker on %s now. %s there.\nSee them: %s docker containers -on %s\n", p.At, running, prog, p.At)
+	running = " " + running + " there."
+	if p.Status.Health == docker.Checking {
+		running = "" // its first list is not here yet
+	}
+	fmt.Fprintf(stdout, "ferrybox looks after Docker on %s now.%s\nSee its containers: %s docker containers -on %s\n", p.At, running, prog, p.At)
 	return exitOK
 }
 
