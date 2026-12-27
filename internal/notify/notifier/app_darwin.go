@@ -10,6 +10,9 @@ package notifier
 #import <UserNotifications/UserNotifications.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <unistd.h>
+
+extern char *fbAsk(char *page, int stay); // ask_darwin.go
 
 enum { FBPost = 1, FBAuthorize = 2, FBLaunched = 3 };
 
@@ -74,11 +77,92 @@ static int fbIsDashboard(const char *s) {
 	@autoreleasepool { return fbDashboard(fbStr(s)) != nil; }
 }
 
-// fbOpen opens s in the default browser only if it is the local dashboard.
-// Anything else opens nothing.
-static void fbOpen(id s) {
+// fbScript brings the tab at %2$@ of the browser %1$@ to the front, and says
+// whether there is one. Browsers made from Chromium share their words for it.
+static NSString *fbScript(NSString *app) {
+	NSSet *chromium = [NSSet setWithObjects:@"com.google.chrome", @"com.google.chrome.beta", @"com.google.chrome.dev", @"com.google.chrome.canary",
+		@"org.chromium.chromium", @"com.brave.browser", @"com.microsoft.edgemac", @"com.vivaldi.vivaldi", nil];
+	if ([chromium containsObject:[app lowercaseString]]) {
+		return @"tell application id \"%1$@\"\n"
+			"repeat with w in windows\n"
+			"set i to 0\n"
+			"repeat with u in (get URL of tabs of w)\n"
+			"set i to i + 1\n"
+			"if (u as text) is \"%2$@\" then\n"
+			"set active tab index of w to i\n"
+			"if minimized of w then set minimized of w to false\n"
+			"set index of w to 1\n"
+			"activate\n"
+			"return 1\n"
+			"end if\n"
+			"end repeat\n"
+			"end repeat\n"
+			"return 0\n"
+			"end tell";
+	}
+	if ([[app lowercaseString] isEqualToString:@"com.apple.safari"]) {
+		return @"tell application id \"%1$@\"\n"
+			"repeat with w in windows\n"
+			"repeat with t in tabs of w\n"
+			"if URL of t is \"%2$@\" then\n"
+			"set current tab of w to t\n"
+			"if miniaturized of w then set miniaturized of w to false\n"
+			"set index of w to 1\n"
+			"activate\n"
+			"return 1\n"
+			"end if\n"
+			"end repeat\n"
+			"end repeat\n"
+			"return 0\n"
+			"end tell";
+	}
+	return nil;
+}
+
+// fbScriptFor is app's script for the tab at url, for the test; NULL when it
+// has none.
+static char *fbScriptFor(const char *app, const char *url) {
+	@autoreleasepool {
+		NSString *script = fbScript(fbStr(app));
+		return script ? strdup([[NSString stringWithFormat:script, fbStr(app), fbStr(url)] UTF8String]) : NULL;
+	}
+}
+
+// fbFront brings the tab at u to the front: 1 done, 0 there is none, -1 the
+// browser cannot be asked, or the user said no to that. macOS asks them the
+// first time, and this waits for the answer.
+static int fbFront(NSString *app, NSURL *u) {
+	NSString *address = [u absoluteString];
+	if ([address rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"\"\\\n\r"]].location != NSNotFound) return -1;
+	NSDictionary *failed = nil;
+	NSAppleEventDescriptor *r = [[[NSAppleScript alloc] initWithSource:[NSString stringWithFormat:fbScript(app), app, address]] executeAndReturnError:&failed];
+	return r ? ([r int32Value] == 1 ? 1 : 0) : -1;
+}
+
+// fbOpen shows s, only if it is the local dashboard: in the tab that shows it
+// already, in one that the user is not busy in, else in a new one. stay takes
+// any tab of the dashboard, as it is.
+static void fbOpen(id s, BOOL stay) {
 	NSURL *u = fbDashboard(s);
-	if (u) [[NSWorkspace sharedWorkspace] openURL:u];
+	if (!u) return;
+	NSURL *where = [[NSWorkspace sharedWorkspace] URLForApplicationToOpenURL:u];
+	NSString *app = where ? [[NSBundle bundleWithURL:where] bundleIdentifier] : nil;
+	if (app && fbScript(app) && [[NSRunningApplication runningApplicationsWithBundleIdentifier:app] count] > 0) {
+		int r = fbFront(app, u);
+		if (r == 1) return;
+		if (r == 0) {
+			char *at = fbAsk((char *)[[u absoluteString] UTF8String], stay);
+			NSURL *tab = at ? fbDashboard(fbStr(at)) : nil;
+			free(at);
+			// The tab has said yes, and is on its way to the page.
+			for (int i = 0; tab && i < 10; i++) {
+				if ((r = fbFront(app, tab)) == 1) return;
+				if (r < 0) break;
+				usleep(100000);
+			}
+		}
+	}
+	[[NSWorkspace sharedWorkspace] openURL:u];
 }
 
 static void fbAdd(void) {
@@ -139,7 +223,7 @@ static void fbAuthorize(void) {
 		fbAfter(1.5, ^{
 			if (fbClicked) return;
 			if (byHand) {
-				fbOpen([[NSBundle mainBundle] objectForInfoDictionaryKey:@"FerryboxDashboardURL"]);
+				fbOpen([[NSBundle mainBundle] objectForInfoDictionaryKey:@"FerryboxDashboardURL"], YES);
 				fbStop(0);
 			}
 		});
@@ -152,7 +236,7 @@ static void fbAuthorize(void) {
 		withCompletionHandler:(void (^)(void))done {
 	fbClicked = YES;
 	if ([r.actionIdentifier isEqualToString:UNNotificationDefaultActionIdentifier]) {
-		fbOpen(r.notification.request.content.userInfo[@"url"]);
+		fbOpen(r.notification.request.content.userInfo[@"url"], NO);
 	}
 	done();
 	if (fbMode == FBLaunched) fbAfter(0.5, ^{ fbStop(0); });
@@ -202,12 +286,25 @@ func init() {
 	}
 }
 
+// hasApp says whether this binary can be the app.
+const hasApp = true
+
 // opensOnClick is the click handler's own check of a URL (fbDashboard), for
 // the test that it agrees with DashboardURL.
 func opensOnClick(s string) bool {
 	c := C.CString(s)
 	defer C.free(unsafe.Pointer(c))
 	return C.fbIsDashboard(c) != 0
+}
+
+// scriptFor is the script that shows a tab of a browser, "" when there is none.
+func scriptFor(app, url string) string {
+	a, u := C.CString(app), C.CString(url)
+	defer C.free(unsafe.Pointer(a))
+	defer C.free(unsafe.Pointer(u))
+	s := C.fbScriptFor(a, u)
+	defer C.free(unsafe.Pointer(s))
+	return C.GoString(s)
 }
 
 func post(req Request, stderr io.Writer) int {

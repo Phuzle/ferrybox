@@ -18,5 +18,10 @@ func unsupported(stderr io.Writer) int {
 	return ExitError
 }
 
+// hasApp says whether this binary can be the app.
+const hasApp = false
+
+func scriptFor(string, string) string { return "" }
+
 // opensOnClick: there is no click handler here, so the shared check is all.
 func opensOnClick(s string) bool { return DashboardURL(s) }

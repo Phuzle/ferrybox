@@ -1,7 +1,8 @@
 // Package notifier is ferrybox's macOS notification app: a small app bundle
 // in the workspace whose executable is a copy of the ferrybox binary. Posting
 // through it (UserNotifications) shows ferrybox's name and icon, and a click
-// opens the alert's dashboard page in the default browser, also when macOS
+// opens the alert's dashboard page in the default browser (in a tab that is
+// open there already, if one is free: fbOpen in app_darwin.go), also when macOS
 // starts the app for the click after it quit. osascript's notifications,
 // the fallback, belong to Script Editor: clicking one opens Script Editor.
 //
@@ -11,8 +12,10 @@
 //	  Contents/Resources/ferrybox.icns            from docs/assets/logo.svg
 //	<workspace>/Notifier/.stamp                   what the bundle was made from
 //
-// The daemon (Alerter) writes the bundle when it starts, and again when the
-// binary, its version or the dashboard address changes, then signs it ad hoc
+// The daemon (Alerter) writes the bundle when it starts, and again when this
+// package or the dashboard address changes, but not with every new ferrybox:
+// macOS knows an app signed ad hoc by its exact content, and would ask again
+// whether it may show a tab of the browser. The daemon then signs it ad hoc
 // and registers it with Launch Services. It starts "__notifier authorize" as
 // its own app (open -g -a), so macOS asks once for permission, and runs the
 // bundle's executable as "ferrybox __notifier post" for each alert, with the
@@ -38,7 +41,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	_ "embed"
+	"embed"
 	"encoding/hex"
 	"encoding/xml"
 	"errors"
@@ -135,6 +138,8 @@ var plistTemplate = template.Must(template.New("plist").Parse(`<?xml version="1.
 	<string>11.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>ferrybox shows the dashboard in the tab you already have open, instead of opening one more.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>{{.URLKey}}</key>
@@ -187,25 +192,33 @@ func (b Bundle) Files() map[string][]byte {
 	}
 }
 
-// Stamp is a digest of everything the bundle is made from: the binary, the
-// files and the version. A bundle whose stamp matches is left alone.
-func (b Bundle) Stamp(binary string) (string, error) {
+// code is what the app does. ask.go talks to the daemon, so its route stays
+// as it is.
+//
+//go:embed app.go app_darwin.go ask.go ask_darwin.go
+var code embed.FS
+
+// Stamp is a digest of what the app does and shows: this package's code and
+// the files, but not ferrybox's version, nor the rest of its binary. A bundle
+// whose stamp matches is left alone.
+func (b Bundle) Stamp() string {
 	h := sha256.New()
-	f, err := os.Open(binary)
-	if err != nil {
-		return "", err
+	fmt.Fprintf(h, "cgo=%v\x00", hasApp)
+	for _, name := range []string{"app.go", "app_darwin.go", "ask.go", "ask_darwin.go"} {
+		data, err := code.ReadFile(name)
+		if err != nil {
+			panic(err) // built in
+		}
+		fmt.Fprintf(h, "%s\x00%d\x00", name, len(data))
+		h.Write(data)
 	}
-	defer f.Close()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
-	}
-	fmt.Fprintf(h, "\x00version=%s\x00", b.Version)
+	b.Version = ""
 	files := b.Files()
 	for _, name := range sortedKeys(files) {
 		fmt.Fprintf(h, "%s\x00%d\x00", name, len(files[name]))
 		h.Write(files[name])
 	}
-	return "v1:" + hex.EncodeToString(h.Sum(nil)), nil
+	return "v2:" + hex.EncodeToString(h.Sum(nil))
 }
 
 // Runner runs a tool (codesign, lsregister) and returns its combined output.
@@ -215,15 +228,12 @@ type Runner func(ctx context.Context, name string, args ...string) ([]byte, erro
 // of its notifications can start it after it quit.
 const lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
-// Install makes sure the bundle at b.Path() is made from binary: when the
-// stamp differs (or the executable is missing) it writes a new bundle next
+// Install makes sure the bundle at b.Path() does what this ferrybox's would:
+// when the stamp differs (or the executable is missing) it writes a new bundle next
 // to the old one, signs it ad hoc, swaps it in and registers it. It reports
 // whether it wrote one. run runs codesign and lsregister.
 func (b Bundle) Install(ctx context.Context, binary string, run Runner) (bool, error) {
-	stamp, err := b.Stamp(binary)
-	if err != nil {
-		return false, fmt.Errorf("notifier: reading %s: %w", binary, err)
-	}
+	stamp := b.Stamp()
 	if old, err := os.ReadFile(b.stampPath()); err == nil && strings.TrimSpace(string(old)) == stamp {
 		if fi, err := os.Stat(b.Executable()); err == nil && fi.Mode().IsRegular() {
 			return false, nil

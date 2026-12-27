@@ -809,6 +809,8 @@ function kubeContexts(s: State, refresh: boolean): KubeContexts {
   }
 }
 
+const shows = new Map<string, (url: string) => void>()
+
 function stream(c: Ctx): Response {
   let client: Client | undefined
   let ping: ReturnType<typeof setInterval> | undefined
@@ -1873,6 +1875,34 @@ const routes: Route[] = [
     },
   },
   { method: "GET", pattern: "/v1/notifications/stream", handle: stream },
+  {
+    // The daemon has this on its socket alone. To try it: POST {"path": "/keys"}.
+    method: "POST",
+    pattern: "/v1/tabs/show",
+    handle: async (c) => {
+      const id = crypto.randomUUID()
+      const ask = (await c.req.json()) as { path: string; stay?: boolean }
+      const url = new Promise<string>((done) => {
+        shows.set(id, done)
+        setTimeout(() => done(""), 900)
+      })
+      for (const cl of c.s.clients) cl.send(`event: show\ndata: ${JSON.stringify({ id, ...ask })}\n\n`)
+      const at = await url
+      shows.delete(id)
+      return json(200, { url: at })
+    },
+  },
+  {
+    method: "POST",
+    pattern: "/v1/tabs/show/{id}",
+    handle: async (c) => {
+      const done = shows.get(c.p.id)
+      if (!done) return json(409, { error: "another tab shows it" })
+      shows.delete(c.p.id)
+      done(((await c.req.json()) as { url: string }).url)
+      return new Response(null, { status: 204 })
+    },
+  },
   {
     method: "POST",
     pattern: "/v1/notifications/{id}/read",

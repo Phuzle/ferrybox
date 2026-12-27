@@ -77,6 +77,8 @@ Activity is **now**, Timeline is **before**.
 
 The bell collects what you should know. In [Settings, Notifications](dashboard:/settings/notifications) you choose for each event: **Off**, **In-app** (only in the bell) or **Alert** (also on your desktop). **Reset** puts one back to normal. To be told on your phone, in Slack or by email, see [Alerts](alerts.md).
 
+On a Mac, a click on a notification uses the dashboard tab that you have open. It opens a new tab only if there is none, or if you are busy in it: a dialog is open, or you typed something there. The first time, macOS asks if ferrybox may control your browser. ferrybox uses this only to find its own tab and bring it to the front. If you say no, each click opens a new tab; you can change it in System Settings, **Privacy & Security**, **Automation**. This works in Chrome, Edge, Brave, Vivaldi, Chromium and Safari, when it is your default browser.
+
 ## Questions from ssh
 
 Sometimes ssh asks for a password while ferrybox works. ferrybox holds the question, tells you, and lists it on Home under **Needs you**. You answer or skip it on the [Keys](dashboard:/keys) page. A password that you type there is sent once and not saved.

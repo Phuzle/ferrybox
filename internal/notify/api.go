@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/api"
+	"github.com/Phuzle/ferrybox/internal/notify/notifier"
 )
 
 // ListResponse is the body of GET /v1/notifications.
@@ -36,7 +37,9 @@ var streamPing = 25 * time.Second
 //	POST /v1/notifications/{id}/read      also /v1/notifications/read-all
 //	POST /v1/notifications/{id}/dismiss   also /v1/notifications/dismiss-all
 //	GET  /v1/notifications/stream         server-sent events, "notification" with a Notification, for toasts,
-//	                                      and "change" with a Change (what to ask again for)
+//	                                      "change" with a Change (what to ask again for) and "show" with a Show
+//	POST /v1/tabs/show           from the notification app: {"path": "/alerts/now"} -> {"url": "…"}, the tab that shows it
+//	POST /v1/tabs/show/{id}      from a tab: {"url": "…"}, it does; 409 when another one was faster
 //	GET  /v1/notifications/prefs
 //	PUT  /v1/notifications/prefs          {"host.up": "off", ...}
 func (s *Service) Routes() []api.Route {
@@ -47,6 +50,8 @@ func (s *Service) Routes() []api.Route {
 		{Pattern: "POST /v1/notifications/read-all", Handler: s.serveMark(s.MarkRead)},
 		{Pattern: "POST /v1/notifications/dismiss-all", Handler: s.serveMark(s.Dismiss)},
 		{Pattern: "GET /v1/notifications/stream", Handler: http.HandlerFunc(s.serveStream)},
+		{Pattern: "POST " + notifier.ShowRoute, Handler: http.HandlerFunc(s.serveShow), SocketOnly: true},
+		{Pattern: "POST " + notifier.ShowRoute + "/{id}", Handler: http.HandlerFunc(s.serveTake)},
 		{Pattern: "GET /v1/notifications/prefs", Handler: http.HandlerFunc(s.servePrefs)},
 		{Pattern: "PUT /v1/notifications/prefs", Handler: http.HandlerFunc(s.servePutPrefs)},
 	}
@@ -184,6 +189,13 @@ func (s *Service) serveStream(w http.ResponseWriter, r *http.Request) {
 				// catch up on after a reconnect.
 				b, err := json.Marshal(item.change)
 				if err != nil || !send("event: change\ndata: %s\n\n", b) {
+					return
+				}
+				continue
+			}
+			if item.show != nil {
+				b, err := json.Marshal(item.show)
+				if err != nil || !send("event: show\ndata: %s\n\n", b) {
 					return
 				}
 				continue
