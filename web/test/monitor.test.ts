@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test"
 
 import { needsFrom } from "@/lib/needs"
-import { diskText, diskTitle, diskTone, mainDisk, marksOf, momentsOf, otherDisks, seriesOf, spansOf, timeOf, usagePath, usesOf, type MonitorDisk, type MonitorEvent, type MonitorHost } from "@/lib/monitor"
+import { diskText, diskTitle, diskTone, mainDisk, marksOf, momentsOf, monitorWords, otherDisks, seriesOf, spansOf, timeOf, usagePath, usesOf, type MonitorDisk, type MonitorEvent, type MonitorHost } from "@/lib/monitor"
 
 const GB = 1024 ** 3
 const now = Date.parse("2026-12-26T12:00:00Z")
@@ -12,6 +12,10 @@ const ago = (min: number) => new Date(now - min * 60_000).toISOString()
 const disk = (used: number, x: Partial<MonitorDisk> = {}): MonitorDisk => ({ mount: "/", size: 200 * GB, used: used * 2 * GB, ...x })
 const host = (x: Partial<MonitorHost> = {}): MonitorHost => ({ host: "web", state: "ok", ...x })
 const event = (kind: string, x: Partial<MonitorEvent> = {}): MonitorEvent => ({ id: 1, kind, at: ago(60), ...x })
+
+test("a state in a word", () => {
+  expect([host(), host({ state: "quiet" }), host({ state: "stopped" }), host({ state: "stopped", code: "missing" }), host({ state: "later" as never })].map((h) => monitorWords(h).word)).toEqual(["On", "Does not answer", "The probe has stopped", "The probe is gone", "Not known"])
+})
 
 describe("a disk", () => {
   test("its tone is by how full it is, or how soon it will be", () => {

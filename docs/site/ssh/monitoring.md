@@ -15,7 +15,7 @@ So you see what a server used last night, even if your computer was off. It can 
 
 ## Switch it on
 
-In the dashboard, open the host and its tab **Usage**, or:
+In the dashboard, open the host and choose **Set up monitoring**. It opens the tab **Usage**, where you switch it on. Or:
 
 ```bash
 ferrybox hosts monitor web1 on

@@ -137,6 +137,20 @@ export const monitored = (h: MonitorHost | undefined): h is MonitorHost => !!h &
 // fresh: the figures are from now.
 export const fresh = (h: MonitorHost) => h.state === "ok" || h.state === "outdated"
 
+const stateWords: Record<MonitorState, { tone: Tone; word: string }> = {
+  off: { tone: "idle", word: "Off" },
+  starting: { tone: "ok", word: "Just switched on" },
+  ok: { tone: "ok", word: "On" },
+  quiet: { tone: "warn", word: "Does not answer" },
+  password: { tone: "warn", word: "Waits for your key" },
+  stopped: { tone: "bad", word: "The probe has stopped" },
+  outdated: { tone: "warn", word: "The probe is too old" },
+}
+
+// monitorWords is its state in a word or two.
+export const monitorWords = (m: MonitorHost): { tone: Tone; word: string } =>
+  m.state === "stopped" && m.code === "missing" ? { tone: "bad", word: "The probe is gone" } : (stateWords[m.state] ?? { tone: "idle", word: "Not known" })
+
 // ---- how full
 
 export const share = (part: number | undefined, whole: number | undefined): number | undefined => (part === undefined || !whole ? undefined : Math.round((part / whole) * 100))
