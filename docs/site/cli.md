@@ -109,6 +109,10 @@ See [Docker](docker.md).
 | `ferrybox docker rm NAME` | Removes stopped ones. Volumes stay |
 | `ferrybox docker limits NAME` | Changes how much memory and CPU one may use |
 | `ferrybox docker run IMAGE` | Makes and starts a new container |
+| `ferrybox docker compose up FILE` | Starts a project from a compose file, or changes it |
+| `ferrybox docker compose ls` | Lists the projects that were started from here |
+| `ferrybox docker compose update NAME` | Uses newer images |
+| `ferrybox docker compose down NAME` | Removes a project. Volumes stay |
 | `ferrybox docker repair` | Brings the connection to Docker back, without a restart |
 | `ferrybox docker cleanup` | Lists what Docker keeps and nothing uses |
 | `ferrybox docker cleanup free` | Removes what you name of it, after a question |

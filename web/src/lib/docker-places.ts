@@ -29,13 +29,18 @@ export type PlaceList = { places: PlaceInfo[] }
 
 export const placesKey = "/v1/docker/places"
 
+// RemovePlace is what a removal takes. projects were started from here with a
+// compose file, which goes: they run on there, and nobody changes them from
+// here any more.
+export type RemovePlace = Confirm & { projects?: string[] }
+
 export const placesApi = {
   // add looks at the server first, and adds it only when its Docker answers.
   add: (host: string) => request<PlaceInfo>("POST", placesKey, { host }),
   // askRemove changes nothing: it answers with the token for remove.
-  askRemove: async (at: string): Promise<Confirm> => {
+  askRemove: async (at: string): Promise<RemovePlace> => {
     const r = await confirmFirst<unknown>("DELETE", `${placesKey}/${encodeURIComponent(at)}`)
-    if ("confirm" in r) return r.confirm
+    if ("confirm" in r) return r.confirm as RemovePlace
     throw new Error("the daemon answered without asking to confirm")
   },
   remove: (at: string, token: string) => request<void>("DELETE", `${placesKey}/${encodeURIComponent(at)}?confirm=${encodeURIComponent(token)}`),

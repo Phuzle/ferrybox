@@ -5,6 +5,7 @@ import { EllipsisIcon, ServerIcon, Trash2Icon } from "lucide-react"
 import { useConfirm } from "@/components/sync-bits"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { nameList } from "@/lib/docker"
 import { overviewPath } from "@/lib/docker-api"
 import { pageAt } from "@/lib/docker-place"
 import { forgetPlace, placesApi, placesKey, type PlaceList } from "@/lib/docker-places"
@@ -17,10 +18,11 @@ export function ServerMenu({ at }: { at: string }) {
     ask: () => placesApi.askRemove(at),
     run: (token) => placesApi.remove(at, token),
     title: `Remove ${at} from Docker here?`,
-    body: () => (
+    body: (q) => (
       <>
         <p>Nothing changes on {at}: its containers keep running, and it stays among your ssh hosts.</p>
         <p>What ferrybox keeps about it here is deleted: its charts, alerts and rules. This cannot be undone.</p>
+        {!!q.projects?.length && <p className="wrap-anywhere">The compose {q.projects.length === 1 ? "file" : "files"} of {nameList(q.projects)} {q.projects.length === 1 ? "goes" : "go"} too. ferrybox cannot change {q.projects.length === 1 ? "this project" : "these projects"} after that.</p>}
       </>
     ),
     action: "Remove this server",

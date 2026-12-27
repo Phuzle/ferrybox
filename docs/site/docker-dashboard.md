@@ -59,6 +59,8 @@ To use a folder of this computer, or to open a port to other computers, type you
 
 To make another one like one you have, open its menu and choose **Run another like this**. It gets a name, ports and volumes of its own. Hidden values have to be filled in again.
 
+To start several containers that belong together, choose **Compose file**. See [Docker projects from a compose file](docker-compose.md).
+
 ## When Docker does not answer
 
 The pages keep the last list they had, and say from when it is. Nothing can be started or stopped until Docker answers again.

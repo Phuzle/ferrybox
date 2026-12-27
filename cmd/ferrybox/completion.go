@@ -122,6 +122,7 @@ var compSubs = map[string][]command{
 	"docker alerts":    dockerAlertCommands,
 	"docker cleanup":   dockerCleanupCommands,
 	"docker servers":   dockerServersCommands,
+	"docker compose":   dockerComposeCommands,
 	"aws db": {
 		{"ls", "list a profile's RDS and Aurora databases", nil},
 		{"tunnels", "list a database's tunnels", nil},
@@ -202,6 +203,7 @@ var compArgs = map[string][]string{
 	"docker protect":    {"containers..."},
 	"docker unprotect":  {"containers..."},
 	"docker rules add":  {"=schedule,threshold,idle"},
+	"docker compose up": {"file"},
 
 	"docker servers add":    {"hosts"},
 	"docker servers remove": {"servers"},
@@ -234,7 +236,8 @@ var (
 		"hosts edit -key":     "keys",
 		"knownhosts ls -host": "hosts",
 
-		"docker history -range": "=1h,24h,7d,30d,1y",
+		"docker history -range":       "=1h,24h,7d,30d,1y",
+		"docker compose up -env-file": kindFile,
 
 		"docker rules add -container":     "containers",
 		"docker rules add -days":          "=daily,weekdays,weekends",

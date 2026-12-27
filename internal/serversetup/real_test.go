@@ -128,8 +128,25 @@ func newBox(t *testing.T, system, authorized string, more ...string) *box {
 
 func (b *box) up() {
 	b.t.Helper()
+	again := time.Now().Add(5 * time.Minute)
 	for end := time.Now().Add(90 * time.Second); ; time.Sleep(300 * time.Millisecond) {
-		out, _ := docker(nil, "exec", b.name, "systemctl", "is-system-running")
+		out, err := docker(nil, "exec", b.name, "systemctl", "is-system-running")
+		if err != nil {
+			// systemd ends at once, and says nothing, if the kernel has no
+			// inotify instance left for it: other tests' servers have them all.
+			// It starts when some of those are gone.
+			if state, _ := docker(nil, "inspect", "-f", "{{.State.Status}}", b.name); strings.HasPrefix(state, "exited") {
+				if time.Now().After(again) {
+					b.t.Fatal("the server ends as soon as it is started: is fs.inotify.max_user_instances used up?")
+				}
+				time.Sleep(5 * time.Second)
+				if out, err := docker(nil, "start", b.name); err != nil {
+					b.t.Fatalf("docker start: %v\n%s", err, out)
+				}
+				end = time.Now().Add(90 * time.Second)
+				continue
+			}
+		}
 		if (strings.HasPrefix(out, "running") || strings.HasPrefix(out, "degraded")) && b.answers() {
 			return
 		}

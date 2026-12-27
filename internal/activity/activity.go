@@ -71,6 +71,8 @@ const (
 	KindDockerRun = "docker-run"
 	// What Docker keeps and nothing uses, being freed (internal/docker).
 	KindDockerCleanup = "docker-cleanup"
+	// A project from a compose file (internal/docker).
+	KindDockerCompose = "docker-compose"
 )
 
 // Item is one background job.

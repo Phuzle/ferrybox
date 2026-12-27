@@ -211,10 +211,31 @@ func newServer(t *testing.T, system string, more ...string) *server {
 // up waits until systemd has started everything and sshd answers.
 func (s *server) up() {
 	s.t.Helper()
-	s.wait(90*time.Second, "the server to start", func() bool {
-		out, _ := docker("exec", s.name, "systemctl", "is-system-running")
-		return strings.HasPrefix(out, "running") || strings.HasPrefix(out, "degraded")
-	})
+	again := time.Now().Add(5 * time.Minute)
+	for {
+		ended := false
+		s.wait(90*time.Second, "the server to start", func() bool {
+			out, err := docker("exec", s.name, "systemctl", "is-system-running")
+			if err != nil {
+				state, _ := docker("inspect", "-f", "{{.State.Status}}", s.name)
+				ended = strings.HasPrefix(state, "exited")
+			}
+			return ended || strings.HasPrefix(out, "running") || strings.HasPrefix(out, "degraded")
+		})
+		if !ended {
+			break
+		}
+		// systemd ends at once, and says nothing, if the kernel has no inotify
+		// instance left for it: other tests' servers have them all. It starts
+		// when some of those are gone.
+		if time.Now().After(again) {
+			s.t.Fatal("the server ends as soon as it is started: is fs.inotify.max_user_instances used up?")
+		}
+		time.Sleep(5 * time.Second)
+		if out, err := docker("start", s.name); err != nil {
+			s.t.Fatalf("docker start: %v\n%s", err, out)
+		}
+	}
 	out, err := docker("port", s.name, "22/tcp")
 	_, port, ok := strings.Cut(strings.TrimSpace(strings.SplitN(out, "\n", 2)[0]), ":")
 	if err != nil || !ok {

@@ -34,7 +34,7 @@
 // This file and dev/fixtures are never imported by src/, so they are not in
 // the production build or the Go embed.
 
-import { cancelCleanup, cancelDockerRun, dockerActivity, dockerRoutes } from "./docker"
+import { cancelCleanup, cancelCompose, cancelDockerRun, dockerActivity, dockerRoutes } from "./docker"
 import { hostsHistory, isRange, storageHistory, timeline, tunnelsHistory } from "./history"
 import type {
   AWSEdit,
@@ -471,6 +471,8 @@ function activityAct(s: State, id: string, action: ActivityAction): Response {
     cancelSetup(s, it.ref)
   } else if (it.kind === "docker-run") {
     cancelDockerRun(it.ref)
+  } else if (it.kind === "docker-compose") {
+    cancelCompose(it.ref)
   } else if (it.kind === "docker-cleanup") {
     cancelCleanup(it.ref)
   } else if (it.kind.startsWith("sync-")) {
