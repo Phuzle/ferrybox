@@ -214,6 +214,19 @@ func TestSeatAfterAnUpdate(t *testing.T) {
 		if len(g.alerts) != 1 || g.alerts[0].ID != first.ID || !g.alerts[0].Changed.After(first.Changed) || len(g.head.Others) != 0 {
 			t.Errorf("%+v", g.alerts)
 		}
+		// Another one that comes now has not been told of anything, and neither
+		// has one with a channel of the same name.
+		for id, who := range map[string]string{seatB: "b", "cccccccccccccccc": "a"} {
+			s.join(id)
+			s.putAt(id, s.of(who, func(c *probe.Config) { c.Host = "host-at-" + id }))
+			s.sleep(3 * time.Minute)
+			if !strings.Contains(strings.Join(s.sent, "\n"), "host-at-"+id) {
+				t.Errorf("%s was not told: %q", who, s.sent)
+			}
+			s.leave(id)
+			s.sleep(16 * time.Second)
+		}
+		s.sent = s.sent[:1]
 		// An older ferrybox leaves its settings where it always did.
 		s.put(s.of("old", nil))
 		s.sleep(3 * time.Minute)

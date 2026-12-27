@@ -181,10 +181,16 @@ func (j *Judge) Release() []*Alert {
 }
 
 // Adopt goes on with those of the open alerts that there is a rule for, and
-// that nothing is known of yet.
-func (j *Judge) Adopt(list []*Alert, now time.Time) {
+// that nothing is known of yet. An alert that went to channels goes on only
+// where one of them is: else it is somebody else's. It gives the rest.
+func (j *Judge) Adopt(list []*Alert, now time.Time) (rest []*Alert) {
 	for _, a := range list {
-		if a.Ended != nil || j.rule(a) == nil || j.open(a.Key) != nil {
+		ours := len(a.To) == 0
+		for id := range a.To {
+			ours = ours || slices.ContainsFunc(j.Config.Channels, func(c send.Channel) bool { return c.ID == id })
+		}
+		if !ours || a.Ended != nil || j.rule(a) == nil || j.open(a.Key) != nil {
+			rest = append(rest, a)
 			continue
 		}
 		n := *a
@@ -204,6 +210,7 @@ func (j *Judge) Adopt(list []*Alert, now time.Time) {
 		}
 		j.touch(&n, now)
 	}
+	return rest
 }
 
 func (j *Judge) rule(a *Alert) *probe.Rule {

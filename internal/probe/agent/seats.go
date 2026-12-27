@@ -222,7 +222,7 @@ func (a *Agent) useConfig(s *seat, c probe.Config, now time.Time) {
 	first := s.judge.Config == nil
 	s.judge.SetConfig(&c, now)
 	if first && now.Sub(a.looseAt).Abs() < looseFor {
-		s.judge.Adopt(a.loose, now)
+		a.loose = s.judge.Adopt(a.loose, now)
 	}
 	s.test = nil
 	if t := c.Test; t != nil && !t.At.Equal(s.Tested) && now.Sub(t.At) <= testKept {
