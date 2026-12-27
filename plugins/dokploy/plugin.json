@@ -1,0 +1,26 @@
+{
+  "id": "dokploy",
+  "name": "Dokploy",
+  "version": "1",
+  "summary": "Runs your apps and databases from a web page of its own",
+  "os": ["ubuntu", "debian"],
+  "needs": ["docker"],
+  "conflicts": ["caddy", "coolify"],
+  "ports": [
+    {"port": 80, "proto": "tcp", "why": "your apps and certificates"},
+    {"port": 443, "proto": "tcp", "why": "your apps over HTTPS"},
+    {"port": 443, "proto": "udp", "why": "your apps over HTTP/3"}
+  ],
+  "inputs": [
+    {"id": "public", "label": "Open the admin page to the internet", "kind": "bool", "required": false, "default": "false", "options": [], "help": "Port 3000. Off: only a ferrybox tunnel reaches it. The first visitor becomes the admin"}
+  ],
+  "trusts": "Dokploy 0.32.0 and Traefik 3.8.3, exactly the versions that ferrybox knows (checksums). PostgreSQL 16: the newest one on Docker Hub",
+  "notes": [
+    "Whoever opens the admin page first becomes its admin: make the first account as soon as the setup ends",
+    "The admin page (port 3000) is closed from outside unless you choose otherwise. A ferrybox tunnel gets you there",
+    "Needs 2 GB of memory, 15 GB of free disk, free ports 80, 443 and 3000, and a Docker that nothing else uses"
+  ],
+  "base": false,
+  "optional": true,
+  "guarded": false
+}

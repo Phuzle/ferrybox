@@ -193,6 +193,10 @@ func parseFacts(step, out string) map[string]string {
 			if v != "yes" {
 				continue
 			}
+		case factAdminPage, factAdminPorts:
+			if !adminFact(step, k, v) {
+				continue
+			}
 		default:
 			continue
 		}

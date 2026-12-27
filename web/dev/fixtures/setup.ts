@@ -46,6 +46,7 @@ const fixture: FixtureFn = (now) => {
     host("late-yes", "203.0.113.53"),
     host("new-key", "203.0.113.54"),
     host("untouched", "203.0.113.51"),
+    host("small", "203.0.113.55"),
   ]
   const looked = (name: string, ago: number) =>
     lookFor(
@@ -115,6 +116,7 @@ const fixture: FixtureFn = (now) => {
       changing: { look: looked("changing", 5 * min), runs: [] },
       "late-yes": { look: looked("late-yes", 5 * min), runs: [] },
       mine: { look: looked("mine", 5 * min), runs: [] },
+      small: { look: looked("small", 5 * min), runs: [] },
     },
   }
 }

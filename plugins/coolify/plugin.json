@@ -1,0 +1,28 @@
+{
+  "id": "coolify",
+  "name": "Coolify",
+  "version": "1",
+  "summary": "Runs your apps, databases and ready-made services from a web page of its own",
+  "os": ["ubuntu", "debian"],
+  "needs": ["docker"],
+  "conflicts": ["caddy", "dokploy"],
+  "ports": [
+    {"port": 80, "proto": "tcp", "why": "your apps and certificates"},
+    {"port": 443, "proto": "tcp", "why": "your apps over HTTPS"},
+    {"port": 443, "proto": "udp", "why": "your apps over HTTP/3"}
+  ],
+  "inputs": [
+    {"id": "auto_update", "label": "Let Coolify update itself", "kind": "bool", "required": false, "default": "true", "options": [], "help": "New versions come from Coolify's own server, and ferrybox does not check them"},
+    {"id": "public", "label": "Open the admin page to the internet", "kind": "bool", "required": false, "default": "false", "options": [], "help": "Ports 8000, 6001 and 6002. Off: only a ferrybox tunnel reaches it. The first visitor becomes the admin"}
+  ],
+  "trusts": "Coolify 4.7.13 with PostgreSQL 15 and Redis 7, exactly the versions that ferrybox knows (checksums). Later updates and its web server: from Coolify and Docker Hub, not checked",
+  "notes": [
+    "Whoever opens the admin page first becomes its admin: make the first account as soon as the setup ends",
+    "The admin page (port 8000) is closed from outside unless you choose otherwise. A ferrybox tunnel gets you there",
+    "Needs 2 GB of memory, 10 GB of free disk, free ports 80, 443, 8000, 6001 and 6002, and a Docker that nothing else uses",
+    "Coolify gets an ssh key to this server, with all rights: as root, or as your user if root's login is off"
+  ],
+  "base": false,
+  "optional": true,
+  "guarded": false
+}

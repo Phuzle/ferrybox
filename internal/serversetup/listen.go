@@ -140,6 +140,7 @@ func (l *Look) closes(picked []Plugin) (closed, docker []Listener) {
 		case slices.ContainsFunc(picked, func(p Plugin) bool {
 			return slices.ContainsFunc(p.Ports, func(q Port) bool { return q.Port == o.Port && q.Proto == o.Proto })
 		}):
+		case o.Process == dockerProxy && l.shut(o):
 		case o.Process == dockerProxy:
 			docker = append(docker, o)
 		default:

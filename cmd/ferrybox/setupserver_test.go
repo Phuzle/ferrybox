@@ -85,6 +85,12 @@ func (f *fakeSetups) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if s.ID == "tailscale" {
 				st.Facts = map[string]string{"login_url": "https://login.tailscale.com/a/1"}
 			}
+			switch s.ID {
+			case "dokploy":
+				st.Facts = map[string]string{"admin_page": "public", "admin_ports": "3000"}
+			case "coolify":
+				st.Facts = map[string]string{"admin_page": "tunnel", "admin_ports": "8000,6001,6002"}
+			}
 			if s.ID == "sshd" && state == serversetup.RunFailed {
 				st.State = serversetup.StepPutBack
 			}
@@ -196,6 +202,18 @@ func TestSetupServerCommand(t *testing.T) {
 	}
 	if code, _, errOut := runCLI("setup-server", "-addons", "nope", "vps"); code != exitUsage || !strings.Contains(errOut, `no step "nope"`) {
 		t.Errorf("%d %s", code, errOut)
+	}
+
+	// An admin page: how to get there, tunnel or not.
+	reset("done", "changed", "h1")
+	out = run(exitOK, "-yes", "-addons", "docker,coolify", "vps")
+	want(out, "Open Step coolify's admin page now", "becomes its admin", "forwards add vps -L 8000:localhost:8000\n", "-L 6001:localhost:6001\n", "-L 6002:localhost:6002\n",
+		"  http://localhost:8000\n", "docker restart coolify")
+	reset("done", "changed", "h1")
+	out = run(exitOK, "-yes", "-addons", "docker,dokploy", "-input", "dokploy.public=true", "vps")
+	want(out, "Open Step dokploy's admin page now", "open to the whole internet: http://<address of vps>:3000")
+	if strings.Contains(out, "forwards add") || strings.Contains(out, "docker restart") {
+		t.Errorf("an open page needs no tunnel:\n%s", out)
 	}
 
 	// The plan changes between the screen and the yes: asked again.

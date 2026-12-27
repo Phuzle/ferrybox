@@ -277,14 +277,14 @@ func (w *work) mayRoot() error {
 // said yes to a plan for the server as it was when ferrybox looked.
 func (w *work) sameServer(fresh bool) error {
 	ctx := w.lookCtx()
-	l, err := w.srv.probe(ctx, nil, w.s.Now())
+	b := w.run.basis
+	l, err := w.srv.probe(ctx, w.s.catalog.paas(b.Steps), w.s.Now())
 	if err != nil {
 		if ctx.Err() != nil && w.hard.Err() == nil {
 			return errCancelled
 		}
 		return err
 	}
-	b := w.run.basis
 	var other []string
 	diff := func(what string, same bool) {
 		if !same {
@@ -297,6 +297,13 @@ func (w *work) sameServer(fresh bool) error {
 		diff("who logs in", l.Root == b.Root)
 		diff("its SSH ports", slices.Equal(l.SSH.Ports, b.Ports))
 		diff("its firewall", l.Firewall == b.Firewall)
+		for _, st := range b.Steps {
+			if p, ok := w.s.catalog.get(st.ID); ok {
+				for _, why := range l.paasProblems(p) {
+					diff(p.Name+" "+why, false)
+				}
+			}
+		}
 		added := func(now, then []string) string {
 			return strings.Join(slices.DeleteFunc(now, func(id string) bool { return slices.Contains(then, id) }), ", ")
 		}

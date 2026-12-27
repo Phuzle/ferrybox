@@ -5,6 +5,7 @@ import * as React from "react"
 import {
   ArrowDownToLineIcon,
   ArrowRightIcon,
+  CableIcon,
   CopyIcon,
   ExternalLinkIcon,
   PlayIcon,
@@ -28,12 +29,17 @@ import { Spinner } from "@/components/ui/spinner"
 import { UntrustedText } from "@/components/untrusted-text"
 import { copyText, runAction } from "@/lib/actions"
 import { activityPath, elapsed } from "@/lib/activity"
-import { ApiError } from "@/lib/api"
+import { ApiError, type HostsResponse } from "@/lib/api"
+import { awsDB, type Forward } from "@/lib/aws-databases"
 import { plural, timeAgo } from "@/lib/format"
-import { hostPath } from "@/lib/hosts"
+import { emptyDraft, forwardsApi, forwardsKeys } from "@/lib/forwards"
+import { hostPath, hostsKeys } from "@/lib/hosts"
+import { programLine, shellLine } from "@/lib/program"
 import { queryCache } from "@/lib/query"
 import { Link, navigate } from "@/lib/router"
 import {
+  adminPage,
+  adminTunnels,
   canResume,
   focusStep,
   askedHostKey,
@@ -48,6 +54,8 @@ import {
   setupKeys,
   setupPath,
   setupTouches,
+  tunnelTo,
+  type AdminPage,
   type RunStep,
   type SetupRun,
   type StepLog,
@@ -56,7 +64,7 @@ import { visibleText } from "@/lib/untrusted"
 import { useQuery } from "@/lib/use-query"
 import { cn } from "@/lib/utils"
 import { useNow } from "@/pages/keys"
-import { AfterText } from "@/pages/server-setup-review"
+import { AfterText, Code } from "@/pages/server-setup-review"
 
 export function RunStage({
   id,
@@ -300,6 +308,13 @@ function RunView({
         (s) => loginURL(s) && <SignIn key={s.id} step={s} url={loginURL(s)!} />
       )}
 
+      {r.steps.map((s) => {
+        const page = adminPage(s)
+        return (
+          page && <FirstAccount key={s.id} step={s} host={r.host} page={page} />
+        )
+      })}
+
       {/* A thing left to do comes before what is done. */}
       {r.state === "done" && r.after?.host_entry === "shown" && entry}
 
@@ -363,6 +378,121 @@ function SignIn({ step, url }: { step: RunStep; url: string }) {
           <ExternalLinkIcon data-icon="inline-end" />
         </a>
       </Button>
+    </div>
+  )
+}
+
+// FirstAccount is the way to an addon's admin page. Its first visitor becomes
+// the admin, so this waits for the user on the run's page.
+function FirstAccount({
+  step,
+  host,
+  page,
+}: {
+  step: RunStep
+  host: string
+  page: AdminPage
+}) {
+  const [busy, setBusy] = React.useState(false)
+  const list = useQuery<{ forwards: Forward[] }>(
+    page.open ? null : forwardsKeys.list
+  )
+  const hosts = useQuery<HostsResponse>(page.open ? hostsKeys.list : null)
+  const at = page.open
+    ? hosts.data?.hosts.find((h) => h.name === host && !h.shadowed)?.hostname
+    : "localhost"
+  const url =
+    at && `http://${at.includes(":") ? `[${at}]` : at}:${page.ports[0]}`
+  const missing = page.ports.filter(
+    (p) => !tunnelTo(list.data?.forwards, host, p)?.enabled
+  )
+  const ready = page.open || missing.length === 0
+  const open = async () => {
+    setBusy(true)
+    await runAction(
+      async () => {
+        for (const port of missing) {
+          const off = tunnelTo(list.data?.forwards, host, port)
+          if (off) await awsDB.switchForward(off.id, true)
+          else
+            await forwardsApi.add({
+              ...emptyDraft(host),
+              bindPort: String(port),
+              targetPort: String(port),
+            })
+        }
+      },
+      {
+        success: `The tunnel to ${step.name} is open`,
+        error: "The tunnel did not open",
+        invalidate: [forwardsKeys.list],
+      }
+    )
+    setBusy(false)
+  }
+  return (
+    <div className="flex flex-col gap-3 rounded-xl border border-warn/40 bg-warn-soft px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+        <div className="min-w-0 flex-1 basis-64">
+          <div className="font-medium">
+            Make {step.name}'s first account now
+          </div>
+          <p>
+            Whoever opens its admin page first becomes the admin.{" "}
+            {page.open
+              ? "The page is open to the whole internet."
+              : "Only a tunnel reaches the page."}
+          </p>
+        </div>
+        {!ready ? (
+          <Button
+            variant="outline"
+            disabled={busy || !list.data}
+            onClick={() => void open()}
+          >
+            {busy ? (
+              <Spinner data-icon="inline-start" />
+            ) : (
+              <CableIcon data-icon="inline-start" />
+            )}
+            Open the tunnel
+          </Button>
+        ) : (
+          url && (
+            <Button asChild variant="outline">
+              <a href={url} target="_blank" rel="noopener noreferrer">
+                Open the admin page
+                <ExternalLinkIcon data-icon="inline-end" />
+              </a>
+            </Button>
+          )
+        )}
+      </div>
+      {!page.open && (
+        <details className="text-xs">
+          <summary className="w-fit cursor-pointer rounded-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            Or in a terminal
+          </summary>
+          <div className="mt-2 flex flex-col gap-2">
+            <Code text={adminTunnels(host, page)} what="the commands" />
+            <p>Then open http://localhost:{page.ports[0]}.</p>
+          </div>
+        </details>
+      )}
+      {step.id === "coolify" && (
+        <div className="flex flex-col gap-2 text-xs">
+          <p>
+            Coolify takes the first account only in the 10 minutes after it
+            starts. Later, restart it first:
+          </p>
+          <Code
+            text={programLine(
+              shellLine(["ssh", host, "sudo", "docker", "restart", "coolify"])
+            )}
+            what="the restart command"
+          />
+        </div>
+      )}
     </div>
   )
 }
