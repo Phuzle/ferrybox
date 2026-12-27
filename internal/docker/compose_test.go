@@ -321,6 +321,39 @@ func TestComposeErrors(t *testing.T) {
 	}
 }
 
+// Each version of docker compose words these in its own way.
+func TestComposeSaysLine(t *testing.T) {
+	const text = "services:\n  web:\n    image: a\n   x: y\n"
+	for _, said := range []string{
+		"yaml: line 4: did not find expected key",
+		"yaml: line 1: did not find expected key",
+		"yaml: while parsing a block mapping at line 1, column 3: line 3, column 4: did not find expected key",
+	} {
+		p := composeSays("failed to parse /x/compose.yaml: "+said, "/x", "", text)
+		if p.Line != 4 || !strings.HasSuffix(p.Text, "(did not find expected key).") {
+			t.Errorf("%s: %+v", said, p)
+		}
+	}
+	p := composeSays("yaml: line 2, column 1: found character that cannot start any token", "/x", "", "a:\n\tb: c\n")
+	if p.Line != 2 || strings.Contains(p.Text, "column") {
+		t.Errorf("%+v", p)
+	}
+	for text, want := range map[string]int{
+		text:                                                  4,
+		"a:\n  - b: 1\n    c: 2\n   d: 3\n":                   4,
+		"a:\n    - b\n   - c\n":                               3,
+		"a:\n- b: 1\n  c: 2\n- d\nb: 1\n":                     0,
+		"a:\n  b: |\n      x\n    y\n  c: 1\n":                0,
+		"a:\n  - >-\n      x\n    y\n  - c\n":                 0,
+		"a:\n  b:\n\n # note\n      c: 1\nd: 1":               0,
+		"a:\n  - - b\n    - c\n  - d: |2\n     x\n    e: 1\n": 0,
+	} {
+		if got := misfit(text); got != want {
+			t.Errorf("%q: %d, want %d", text, got, want)
+		}
+	}
+}
+
 func TestComposeRefuses(t *testing.T) {
 	g := newComposeRig(t, "")
 	g.needProgram()

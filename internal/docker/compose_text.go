@@ -143,8 +143,47 @@ func lineWith(text, word string, start int) int {
 	return start
 }
 
+// misfit is the first line that is moved in to where nothing above it starts,
+// 0 when every line fits.
+func misfit(text string) int {
+	open := []int{}
+	block := -1 // how far the line is moved in whose text goes on below it
+	for i, line := range strings.Split(text, "\n") {
+		rest := strings.TrimLeft(line, " ")
+		if strings.TrimSpace(rest) == "" || rest[0] == '#' {
+			continue
+		}
+		indent := len(line) - len(rest)
+		if block >= 0 && indent > block {
+			continue
+		}
+		block = -1
+		for len(open) > 0 && open[len(open)-1] > indent {
+			open = open[:len(open)-1]
+			if len(open) == 0 || open[len(open)-1] < indent {
+				return i + 1
+			}
+		}
+		if len(open) == 0 || open[len(open)-1] < indent {
+			open = append(open, indent)
+		}
+		if blockText.MatchString(rest) {
+			block = indent
+		}
+		// "- a: 1" starts a list and, further in, what its item holds.
+		for strings.HasPrefix(rest, "- ") {
+			item := strings.TrimLeft(rest[1:], " ")
+			indent += len(rest) - len(item)
+			rest = item
+			open = append(open, indent)
+		}
+	}
+	return 0
+}
+
 var (
-	saysLine   = regexp.MustCompile(`\bline (\d+)`)
+	blockText  = regexp.MustCompile(`(?:^|[:\-] +)[|>][-+0-9]*\s*(?:#.*)?$`)
+	saysLine   = regexp.MustCompile(`\bline (\d+)(?:, column \d+)?`)
 	schemaPath = regexp.MustCompile(`\b((?:services|volumes|networks|configs|secrets)(?:\.[\w-]+)+)`)
 	saysOf     = regexp.MustCompile(`(?:service|interpolating) "?([\w.-]+)"?`)
 	noSchema   = regexp.MustCompile(`^([\w.-]+) false schema$`)
@@ -186,6 +225,13 @@ func composeSays(said, dir, file, text string) ComposeProblem {
 		}
 	} else if m := saysOf.FindStringSubmatch(said); m != nil {
 		p.Service, p.Line = m[1], lineOf(text, "services", m[1])
+	}
+	// Versions of docker compose differ in the line they give for this one: the
+	// line, the one before it, or where the block starts.
+	if strings.Contains(said, "did not find expected") {
+		if n := misfit(text); n > 0 {
+			p.Line = n
+		}
 	}
 	said = strings.TrimSuffix(said, ": invalid compose project")
 	said = strings.TrimPrefix(said, "yaml: ")
