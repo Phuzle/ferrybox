@@ -502,6 +502,7 @@ func realServer(t *testing.T, system, host string, long bool) {
 		t.Errorf("told %d times\n%s", n, strings.Join(v.calls(), "\n"))
 	}
 	r2.job(theirs, "DELETE", "?history=keep", "")
+	x = monitor.Host{} // no others are left out of the answer
 	r.ask("POST", "monitor/"+host+"/collect", "", &x)
 	if x.State != monitor.StateOK || len(x.Others) != 0 {
 		t.Errorf("after the second one left: %+v", x)
