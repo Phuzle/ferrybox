@@ -1,0 +1,429 @@
+What a virtual machine with Ubuntu 24.04 and Docker said on 2026-12-26 (container IDs and names replaced).
+-- /proc/stat --
+cpu  22478249 45391 17197523 247781729 1232965 0 1096675 0 0 0
+cpu0 2582985 5084 2043057 30869968 178315 0 738237 0 0 0
+cpu1 2851204 5560 2158373 30960345 161404 0 95398 0 0 0
+cpu2 2843273 5671 2162931 30980905 155416 0 62852 0 0 0
+cpu3 2835735 5735 2162739 30996670 149904 0 49323 0 0 0
+cpu4 2841182 5586 2162926 30995111 147848 0 42623 0 0 0
+cpu5 2842997 6207 2170188 30989484 146068 0 38438 0 0 0
+cpu6 2843317 5761 2163622 30998309 145146 0 35831 0 0 0
+cpu7 2837553 5784 2173683 30990932 148861 0 33971 0 0 0
+intr 3340920941 0 96782094 1430296861 0 0 0 292005 0 0 0
+ctxt 5423182997
+btime 1797936607
+processes 34523791
+procs_running 1
+procs_blocked 1
+softirq 1058747169 4 55027448 38858 247056866 157994938 0 1941882 137158179 0 459528994
+-- /proc/meminfo --
+MemTotal:       16341600 kB
+MemFree:         2634820 kB
+MemAvailable:    7728964 kB
+Buffers:          775252 kB
+Cached:          3915240 kB
+SwapCached:            0 kB
+Active:          7419788 kB
+Inactive:        5056000 kB
+Active(anon):    6007492 kB
+Inactive(anon):  1877796 kB
+Active(file):    1412296 kB
+Inactive(file):  3178204 kB
+Unevictable:           8 kB
+Mlocked:               0 kB
+SwapTotal:             0 kB
+SwapFree:              0 kB
+Zswap:                 0 kB
+Zswapped:              0 kB
+Dirty:              1668 kB
+Writeback:             0 kB
+AnonPages:       7785428 kB
+Mapped:           618164 kB
+Shmem:             99988 kB
+KReclaimable:     763272 kB
+Slab:            1050056 kB
+SReclaimable:     763272 kB
+SUnreclaim:       286784 kB
+KernelStack:       18532 kB
+ShadowCallStack:    4652 kB
+PageTables:        36340 kB
+SecPageTables:         0 kB
+NFS_Unstable:          0 kB
+Bounce:                0 kB
+WritebackTmp:          0 kB
+CommitLimit:     8170800 kB
+Committed_AS:   14971324 kB
+VmallocTotal:   133141626880 kB
+VmallocUsed:       36128 kB
+VmallocChunk:          0 kB
+Percpu:            24096 kB
+HardwareCorrupted:     0 kB
+AnonHugePages:         0 kB
+ShmemHugePages:        0 kB
+ShmemPmdMapped:        0 kB
+FileHugePages:         0 kB
+FilePmdMapped:         0 kB
+CmaTotal:          32768 kB
+CmaFree:              16 kB
+HugePages_Total:       0
+HugePages_Free:        0
+HugePages_Rsvd:        0
+HugePages_Surp:        0
+Hugepagesize:       2048 kB
+Hugetlb:               0 kB
+-- /proc/loadavg --
+4.31 2.47 2.13 2/1144 985492
+-- /proc/vmstat --
+nr_free_pages 658705
+nr_zone_inactive_anon 469449
+nr_zone_active_anon 1501873
+nr_zone_inactive_file 794551
+nr_zone_active_file 353074
+nr_zone_unevictable 2
+nr_zone_write_pending 411
+nr_mlock 0
+nr_bounce 0
+nr_zspages 0
+nr_free_cma 4
+numa_hit 15184963019
+numa_miss 0
+numa_foreign 0
+numa_interleave 2218
+numa_local 15184249227
+numa_other 0
+nr_inactive_anon 469449
+nr_active_anon 1501873
+nr_inactive_file 794551
+nr_active_file 353074
+nr_unevictable 2
+nr_slab_reclaimable 190818
+nr_slab_unreclaimable 71696
+nr_isolated_anon 0
+nr_isolated_file 0
+workingset_nodes 85678
+workingset_refault_anon 0
+workingset_refault_file 1640219549
+workingset_activate_anon 0
+workingset_activate_file 122396702
+workingset_restore_anon 0
+workingset_restore_file 117385755
+workingset_nodereclaim 2348556
+nr_anon_pages 1946357
+nr_mapped 154541
+nr_file_pages 1172623
+nr_dirty 417
+nr_writeback 0
+nr_writeback_temp 0
+nr_shmem 24997
+nr_shmem_hugepages 0
+nr_shmem_pmdmapped 0
+nr_file_hugepages 0
+nr_file_pmdmapped 0
+nr_anon_transparent_hugepages 0
+nr_vmscan_write 0
+nr_vmscan_immediate_reclaim 16379
+nr_dirtied 133617660
+nr_written 111303678
+nr_throttled_written 0
+nr_kernel_misc_reclaimable 0
+nr_foll_pin_acquired 26468479
+nr_foll_pin_released 26468479
+nr_kernel_stack 18532
+nr_shadow_call_stack 4652
+nr_page_table_pages 9085
+nr_sec_page_table_pages 0
+nr_swapcached 0
+pgpromote_success 0
+pgpromote_candidate 0
+pgdemote_kswapd 0
+pgdemote_direct 0
+pgdemote_khugepaged 0
+nr_dirty_threshold 354553
+nr_dirty_background_threshold 177060
+pgpgin 9269689857
+pgpgout 679145834
+pswpin 0
+pswpout 0
+pgalloc_dma 1557840441
+pgalloc_dma32 0
+pgalloc_normal 13789258034
+pgalloc_movable 0
+pgalloc_device 0
+allocstall_dma 0
+allocstall_dma32 0
+allocstall_normal 557576
+allocstall_movable 28944699
+allocstall_device 0
+pgskip_dma 11718
+pgskip_dma32 0
+pgskip_normal 51551
+pgskip_movable 0
+pgskip_device 0
+pgfree 15578505862
+pgactivate 567771836
+pgdeactivate 0
+pglazyfree 50011
+pgfault 16135908304
+pgmajfault 99687807
+pglazyfreed 0
+pgrefill 5578813927
+pgreuse 323351134
+pgsteal_kswapd 1632926103
+pgsteal_direct 1157485996
+pgsteal_khugepaged 128
+pgscan_kswapd 2253136581
+pgscan_direct 1983165412
+pgscan_khugepaged 128
+pgscan_direct_throttle 0
+pgscan_anon 0
+pgscan_file 4245249951
+pgsteal_anon 0
+pgsteal_file 2798066067
+zone_reclaim_failed 0
+pginodesteal 43119
+slabs_scanned 549835265
+kswapd_inodesteal 2817279
+kswapd_low_wmark_hit_quickly 136462
+kswapd_high_wmark_hit_quickly 4112189
+pageoutrun 4264418
+pgrotated 5403580
+drop_pagecache 0
+drop_slab 0
+oom_kill 1401
+numa_pte_updates 0
+numa_huge_pte_updates 0
+numa_hint_faults 0
+numa_hint_faults_local 0
+numa_pages_migrated 0
+pgmigrate_success 232551430
+pgmigrate_fail 734171
+thp_migration_success 0
+thp_migration_fail 0
+thp_migration_split 0
+compact_migrate_scanned 3722685209
+compact_free_scanned 9030589939
+compact_isolated 467593561
+compact_stall 21333
+compact_fail 20594
+compact_success 739
+compact_daemon_wake 15507
+compact_daemon_migrate_scanned 3718220225
+compact_daemon_free_scanned 9020915988
+htlb_buddy_alloc_success 0
+htlb_buddy_alloc_fail 0
+cma_alloc_success 3
+cma_alloc_fail 0
+unevictable_pgs_culled 781
+unevictable_pgs_scanned 0
+unevictable_pgs_rescued 750
+unevictable_pgs_mlocked 750
+unevictable_pgs_munlocked 748
+unevictable_pgs_cleared 0
+unevictable_pgs_stranded 2
+thp_fault_alloc 13776
+thp_fault_fallback 763
+thp_fault_fallback_charge 0
+thp_collapse_alloc 98
+thp_collapse_alloc_failed 3
+thp_file_alloc 0
+thp_file_fallback 0
+thp_file_fallback_charge 0
+thp_file_mapped 0
+thp_split_page 2
+thp_split_page_failed 0
+thp_deferred_split_page 488
+thp_split_pmd 1151
+thp_scan_exceed_none_pte 199
+thp_scan_exceed_swap_pte 0
+thp_scan_exceed_share_pte 0
+thp_zero_page_alloc 2
+thp_zero_page_alloc_failed 0
+thp_swpout 0
+thp_swpout_fallback 0
+balloon_inflate 0
+balloon_deflate 0
+balloon_migrate 0
+swap_ra 0
+swap_ra_hit 0
+ksm_swpin_copy 0
+cow_ksm 0
+zswpin 0
+zswpout 0
+zswpwb 0
+nr_unstable 0
+-- /proc/diskstats --
+   7       0 loop0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+   7       1 loop1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+   7       2 loop2 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+   7       3 loop3 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+   7       4 loop4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+   7       5 loop5 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+   7       6 loop6 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+   7       7 loop7 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+ 253       0 vda 61128606 2281106 5582841365 17060945 1299812 130029 20982397 996624 0 2866027 18092820 8160 0 60644297 8657 29889 26591
+ 253       1 vda1 61128242 2279544 5582818159 17060923 1299314 129949 20982088 996345 0 3985871 18065921 8138 0 58712776 8652 0 0
+ 253      15 vda15 136 1547 9919 6 1 0 1 0 0 8 9 1 0 186617 2 0 0
+ 259       0 vda16 181 15 11575 11 497 80 308 279 0 281 292 21 0 1744904 2 0 0
+ 253      16 vdb 135733606 14968564 12956492998 63434577 32170191 58845306 1337309272 28817671 0 14569174 96230148 30512 0 49524536 5805 15795938 3972093
+ 253      17 vdb1 135733490 14968564 12956488542 63434570 32170191 58845306 1337309272 28817671 0 19703100 92258047 30512 0 49524536 5805 0 0
+ 253      32 vdc 353 3 45352 11 0 0 0 0 0 12 11 0 0 0 0 0 0
+-- /proc/net/dev --
+Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+    lo: 92811214616 66232881    0    0    0     0          0         0 92811214616 66232881    0    0    0     0       0          0
+  eth0: 34042450293 82223364    0    0    0     0          0         0 100783662848 95139595    0    0    0     0       0          0
+docker0: 71391725291 34815199    0    0    0     0          0         0 22592316273 36086595    0    0    0     0       0          0
+br-5f280b21aa10: 16440563   32575    0    0    0     0          0         0  8291718   29267    0    0    0     0       0          0
+br-c43254e9424a:     252       9    0    0    0     0          0         0      746       7    0    0    0     0       0          0
+br-da998503c365:     392      14    0    0    0     0          0         0      746       7    0    0    0     0       0          0
+br-2c6876a80790:     756      27    0    0    0     0          0         0      746       7    0    0    0     0       0          0
+br-55d5b311b654: 65296972  150634    0    0    0     0          0         0 1418228012  163410    0    0    0     0       0          0
+veth7f24a55:    1114       9    0    0    0     0          0         0    37846     743    0    0    0     0       0          0
+vethf35eeb3: 597266801 2229952    0    0    0     0          0         0 496264487 3532630    0    0    0     0       0          0
+veth147e950: 29553894  249192    0    0    0     0          0         0 47388737  211474    0    0    0     0       0          0
+veth2b4c777: 360724967 2432224    0    0    0     0          0         0 142008965 1504191    0    0    0     0       0          0
+veth8fdfa32:  152033    1220    0    0    0     0          0         0   289078    1432    0    0    0     0       0          0
+veth8a30e74:     126       3    0    0    0     0          0         0   196098    4481    0    0    0     0       0          0
+vethf163c3d: 31694327    8756    0    0    0     0          0         0  1082399   10080    0    0    0     0       0          0
+veth47c6c9c: 4868005   21313    0    0    0     0          0         0  3599860   21822    0    0    0     0       0          0
+veth9da2946: 1416795   19300    0    0    0     0          0         0 66559653   47441    0    0    0     0       0          0
+vethe291693: 563337400 1540253    0    0    0     0          0         0 333924530 1934320    0    0    0     0       0          0
+veth025db0f: 4052463   14965    0    0    0     0          0         0  3871200   42380    0    0    0     0       0          0
+veth064cc3b:     126       3    0    0    0     0          0         0     7866     111    0    0    0     0       0          0
+veth3b3233f:     126       3    0    0    0     0          0         0     7544     170    0    0    0     0       0          0
+veth955e3cf:     126       3    0    0    0     0          0         0     7418     167    0    0    0     0       0          0
+veth0fcfde8: 69536690  496403    0    0    0     0          0         0 202792580  333577    0    0    0     0       0          0
+veth0327618: 58695030  310481    0    0    0     0          0         0 73766996  240991    0    0    0     0       0          0
+veth5322696:   23035     166    0    0    0     0          0         0    30098     274    0    0    0     0       0          0
+veth18f74ce:     416       7    0    0    0     0          0         0     1106      17    0    0    0     0       0          0
+vethf18099a:     481       8    0    0    0     0          0         0     1064      16    0    0    0     0       0          0
+vethd9de682:      42       1    0    0    0     0          0         0      266       3    0    0    0     0       0          0
+-- /proc/sys/kernel/osrelease --
+6.8.0-117-generic
+-- /proc/self/mountinfo --
+26 1 253:1 / / rw,relatime shared:1 - ext4 /dev/root rw,discard,errors=remount-ro,commit=30
+27 26 0:5 / /dev rw,nosuid,noexec,relatime shared:2 - devtmpfs devtmpfs rw,size=8148272k,nr_inodes=2037068,mode=755,inode64
+28 26 0:24 / /proc rw,nosuid,nodev,noexec,relatime shared:5 - proc proc rw
+29 26 0:25 / /sys rw,nosuid,nodev,noexec,relatime shared:6 - sysfs sysfs rw
+30 29 0:6 / /sys/kernel/security rw,nosuid,nodev,noexec,relatime shared:7 - securityfs securityfs rw
+31 27 0:26 / /dev/shm rw,nosuid,nodev shared:3 - tmpfs tmpfs rw,inode64
+32 27 0:27 / /dev/pts rw,nosuid,noexec,relatime shared:4 - devpts devpts rw,gid=5,mode=620,ptmxmode=000
+33 26 0:28 / /run rw,nosuid,nodev shared:12 - tmpfs tmpfs rw,size=3268320k,nr_inodes=819200,mode=755,inode64
+34 33 0:29 / /run/lock rw,nosuid,nodev,noexec,relatime shared:13 - tmpfs tmpfs rw,size=5120k,inode64
+35 29 0:30 / /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime shared:8 - cgroup2 cgroup2 rw
+36 29 0:31 / /sys/fs/pstore rw,nosuid,nodev,noexec,relatime shared:9 - pstore pstore rw
+37 29 0:32 / /sys/firmware/efi/efivars rw,nosuid,nodev,noexec,relatime shared:10 - efivarfs efivarfs rw
+38 29 0:33 / /sys/fs/bpf rw,nosuid,nodev,noexec,relatime shared:11 - bpf bpf rw,mode=700
+39 28 0:34 / /proc/sys/fs/binfmt_misc rw,relatime shared:14 - autofs systemd-1 rw,fd=33,pgrp=1,timeout=0,minproto=5,maxproto=5,direct,pipe_ino=3334
+40 27 0:22 / /dev/mqueue rw,nosuid,nodev,noexec,relatime shared:15 - mqueue mqueue rw
+41 29 0:7 / /sys/kernel/debug rw,nosuid,nodev,noexec,relatime shared:16 - debugfs debugfs rw
+42 27 0:35 / /dev/hugepages rw,nosuid,nodev,relatime shared:17 - hugetlbfs hugetlbfs rw,pagesize=2M
+43 29 0:12 / /sys/kernel/tracing rw,nosuid,nodev,noexec,relatime shared:18 - tracefs tracefs rw
+44 29 0:36 / /sys/fs/fuse/connections rw,nosuid,nodev,noexec,relatime shared:19 - fusectl fusectl rw
+45 29 0:23 / /sys/kernel/config rw,nosuid,nodev,noexec,relatime shared:20 - configfs configfs rw
+46 26 0:37 / /Users/you rw,relatime shared:21 - virtiofs mount0 rw
+47 26 0:38 / /mnt/lima-rosetta rw,relatime shared:22 - virtiofs vz-rosetta rw
+49 26 259:0 / /boot rw,relatime shared:46 - ext4 /dev/vda16 rw
+52 49 253:15 / /boot/efi rw,relatime shared:71 - vfat /dev/vda15 rw,fmask=0077,dmask=0077,codepage=437,iocharset=iso8859-1,shortname=mixed,errors=remount-ro
+55 39 0:40 / /proc/sys/fs/binfmt_misc rw,nosuid,nodev,noexec,relatime shared:84 - binfmt_misc binfmt_misc rw
+61 33 0:45 / /run/user/501 rw,nosuid,nodev,relatime shared:186 - tmpfs tmpfs rw,size=1634160k,nr_inodes=408540,mode=700,uid=501,gid=1000,inode64
+59 26 253:32 / /mnt/lima-cidata ro,relatime shared:102 - iso9660 /dev/vdc ro,nojoliet,overriderockperm,check=s,map=n,blocksize=2048,uid=0,dmode=700,fmode=700,iocharset=utf8
+70 26 253:17 / /mnt/lima-colima rw,relatime shared:138 - ext4 /dev/vdb1 rw
+133 26 253:17 /docker /var/lib/docker rw,relatime shared:138 - ext4 /dev/vdb1 rw
+138 26 253:17 /containerd /var/lib/containerd rw,relatime shared:138 - ext4 /dev/vdb1 rw
+190 26 253:17 /rancher /var/lib/rancher rw,relatime shared:138 - ext4 /dev/vdb1 rw
+195 26 253:17 /cni /var/lib/cni rw,relatime shared:138 - ext4 /dev/vdb1 rw
+200 26 253:17 /ramalama /var/lib/ramalama rw,relatime shared:138 - ext4 /dev/vdb1 rw
+343 133 0:51 / /var/lib/docker/rootfs/overlayfs/12e48bc3b031d8710fcfca84cbc9dce9b78e967d2f88940fb16bf3692b423ee7 rw,relatime shared:275 - overlay overlay rw,lowerdir=/x,upperdir=/x,workdir=/x,nouserxattr
+-- /etc/os-release --
+PRETTY_NAME="Ubuntu 24.04.4 LTS"
+NAME="Ubuntu"
+VERSION_ID="24.04"
+VERSION="24.04.4 LTS (Noble Numbat)"
+VERSION_CODENAME=noble
+ID=ubuntu
+ID_LIKE=debian
+HOME_URL="https://www.ubuntu.com/"
+SUPPORT_URL="https://help.ubuntu.com/"
+BUG_REPORT_URL="https://bugs.launchpad.net/ubuntu/"
+PRIVACY_POLICY_URL="https://www.ubuntu.com/legal/terms-and-policies/privacy-policy"
+UBUNTU_CODENAME=noble
+LOGO=ubuntu-logo
+-- CONTAINER/cpu.stat --
+usage_usec 1446641450
+user_usec 1085427392
+system_usec 361214058
+core_sched.force_idle_usec 0
+nr_periods 0
+nr_throttled 0
+throttled_usec 0
+nr_bursts 0
+burst_usec 0
+-- CONTAINER/memory.current --
+61333504
+-- CONTAINER/memory.max --
+max
+-- CONTAINER/memory.stat --
+anon 51195904
+file 8863744
+kernel 1273856
+kernel_stack 229376
+pagetables 540672
+sec_pagetables 0
+percpu 3040
+sock 0
+vmalloc 8192
+shmem 0
+zswap 0
+zswapped 0
+file_mapped 319488
+file_dirty 0
+file_writeback 0
+swapcached 0
+anon_thp 0
+file_thp 0
+shmem_thp 0
+inactive_anon 4096
+active_anon 51191808
+inactive_file 4096
+active_file 8859648
+unevictable 0
+slab_reclaimable 154568
+slab_unreclaimable 325152
+slab 479720
+workingset_refault_anon 0
+workingset_refault_file 0
+workingset_activate_anon 0
+workingset_activate_file 0
+workingset_restore_anon 0
+workingset_restore_file 0
+workingset_nodereclaim 0
+pgscan 0
+pgsteal 0
+pgscan_kswapd 0
+pgscan_direct 0
+pgscan_khugepaged 0
+pgsteal_kswapd 0
+pgsteal_direct 0
+pgsteal_khugepaged 0
+pgfault 200669277
+pgmajfault 102
+pgrefill 0
+pgactivate 0
+pgdeactivate 0
+pglazyfree 0
+pglazyfreed 0
+zswpin 0
+zswpout 0
+zswpwb 0
+thp_fault_alloc 0
+thp_collapse_alloc 0
+thp_swpout 0
+thp_swpout_fallback 0
+-- CONTAINER/memory.events --
+low 0
+high 0
+max 0
+oom 0
+oom_kill 0
+oom_group_kill 0

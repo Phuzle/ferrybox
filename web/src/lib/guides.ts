@@ -13,6 +13,12 @@ export type GuideRef = { slug: string; anchor?: string }
 // line stands before the pattern that also fits it.
 export const pageGuides: [pattern: string, slug: string, anchor?: string][] = [
   ["/", "dashboard"],
+  ["/alerts", "alerts"],
+  ["/alerts/now", "alerts"],
+  ["/alerts/earlier", "alerts"],
+  ["/alerts/rules", "alerts"],
+  ["/alerts/channels", "alerts"],
+  ["/alerts/:id", "alerts"],
   ["/timeline", "dashboard", "timeline"],
   ["/activity", "dashboard", "activity"],
   ["/about", "index"],
@@ -47,8 +53,6 @@ export const pageGuides: [pattern: string, slug: string, anchor?: string][] = [
   ["/docker/containers", "docker-dashboard", "containers"],
   ["/docker/containers/:name", "docker-dashboard", "one-container"],
   ["/docker/colima", "docker-dashboard", "colima"],
-  ["/docker/alerts", "docker-alerts"],
-  ["/docker/alerts/:id", "docker-alerts"],
   ["/docker/rules", "docker-rules"],
   ["/docker/rules/:id", "docker-rules"],
   ["/docker/cleanup", "docker-cleanup"],

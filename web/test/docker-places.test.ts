@@ -38,7 +38,10 @@ describe("the place in an address", () => {
   })
 
   test("only Docker's pages have one, and Colima is only here", () => {
-    expect(placeIn("/docker/alerts/4", "?at=shop")).toBe("shop")
+    expect(placeIn("/docker/rules/4", "?at=shop")).toBe("shop")
+    expect(placeIn(alertPath(4, "shop"), "")).toBe("shop")
+    expect(placeIn(alertPath(4), "")).toBe("")
+    expect(placeIn("/alerts/probe%3Ashop%3Adisk", "")).toBeUndefined()
     expect(placeIn("/docker", "")).toBe("")
     expect(placeIn("/docker/colima", "?at=shop")).toBe("")
     expect(placeIn("/ssh/hosts", "?at=shop")).toBeUndefined()
@@ -48,7 +51,7 @@ describe("the place in an address", () => {
   test("going elsewhere keeps the list and its filter, not one place's container", () => {
     expect(switched("/docker/containers", "?at=shop&state=running&q=web", "far")).toBe("/docker/containers?state=running&at=far")
     expect(switched("/docker/containers/web", "?at=shop&tab=logs", "far")).toBe("/docker/containers?at=far")
-    expect(switched("/docker/alerts/4", "?at=shop", "")).toBe("/docker/alerts")
+    expect(switched("/docker/rules/4", "?at=shop", "")).toBe("/docker/rules")
     expect(switched("/docker/colima", "", "shop")).toBe("/docker/overview?at=shop")
     expect(switched("/keys", "?state=x", "shop")).toBe("/docker/overview?at=shop")
     expect(switched("/docker/overview", "?new=server&host=x", "shop")).toBe("/docker/overview?at=shop")
@@ -119,7 +122,7 @@ describe("no place sees another's", () => {
   })
 
   test("links stay in their place", () => {
-    for (const p of [containerPath("web", "shop"), containerPath("web", "shop", "logs"), alertPath(4, "shop"), rulePath("4", "shop"), fixLink({ do: "logs", container: "web" }, "shop")!.href, fixLink({ do: "cleanup" }, "shop")!.href]) expect(placeOf(p)).toBe("shop")
+    for (const p of [containerPath("web", "shop"), containerPath("web", "shop", "logs"), rulePath("4", "shop"), fixLink({ do: "logs", container: "web" }, "shop")!.href, fixLink({ do: "cleanup" }, "shop")!.href]) expect(placeOf(p)).toBe("shop")
   })
 
   test("what is dropped is gone, and a late answer does not bring it back", async () => {
@@ -210,7 +213,7 @@ describe("words on a server", () => {
 
   test("the kinds of alerts and its looks do too", () => {
     for (const k of kindsAt("shop")) expect(`${k.title} ${k.text}`).not.toMatch(local)
-    for (const l of withAlerts([], [{ id: 4, kind: "disk", title: "Full", text: "", tone: "warn", at: "2026-12-26T09:00:00Z" } as unknown as DockerAlert], "shop")) expect(placeOf(l.href)).toBe("shop")
+    for (const l of withAlerts([], [{ id: 4, kind: "disk", title: "Full", text: "", tone: "warn", at: "2026-12-26T09:00:00Z" } as unknown as DockerAlert], "shop")) expect(placeIn(l.href.split("?")[0], "")).toBe("shop")
   })
 })
 

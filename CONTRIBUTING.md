@@ -20,6 +20,7 @@ git clone https://github.com/Phuzle/ferrybox
 cd ferrybox
 bun install --frozen-lockfile
 bun run --cwd web build
+scripts/build-probe.sh   # only for server monitoring: the probe, embedded like the dashboard
 go build ./...
 ```
 
@@ -96,6 +97,7 @@ with a temporary `HOME`.
 | `internal/sync` | the Sync protocol, chunker, store, push API and restore |
 | `internal/daemon`, `internal/api`, `internal/web` | the daemon, its socket and HTTP APIs, the dashboard login |
 | `web/` | the dashboard (React, shadcn/ui, Tailwind), embedded into the binary |
+| `cmd/ferrybox-probe`, `internal/probe` | the program that measures a monitored server, how it gets there and what it says |
 | `clients/js` | the `@phuzle/ferrybox` client |
 | `docs/protocol.md`, `testdata/vectors` | the Sync spec and its test vectors |
 

@@ -78,6 +78,17 @@ Host direct
 			t.Errorf("%s: %+v, want %+v", name, got[name], w)
 		}
 	}
+	w := &Watcher{}
+	hc := &HealthChecker{Watcher: w}
+	if a := hc.Address("direct"); a != "" {
+		t.Errorf("before the settings are read: %q", a)
+	}
+	w.cfg = c
+	for host, want := range map[string]string{"direct": "10.0.0.1:2222", "nojump": "10.0.0.2:22", "inner": "", "piped": "", "none": ""} {
+		if a := hc.Address(host); a != want {
+			t.Errorf("Address(%s) = %q", host, a)
+		}
+	}
 	if got["piped"].addr != "" || got["piped"].reason == "" {
 		t.Errorf("piped: %+v", got["piped"])
 	}

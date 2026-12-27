@@ -134,6 +134,8 @@ type HealthChecker struct {
 	// is offline a host that does not answer is "not known" there, not
 	// down.
 	History history.HostRecorder
+	// Heard, when set, gets the same as History, for the alerts.
+	Heard func(at time.Time, checks []history.HostCheck)
 	// Network returns "" while the machine has no network; nil means its
 	// interfaces (networkState).
 	Network func() string
@@ -306,7 +308,20 @@ func (hc *HealthChecker) offline() bool {
 	if network == nil {
 		network = networkState
 	}
-	return hc.History != nil && network() == ""
+	return (hc.History != nil || hc.Heard != nil) && network() == ""
+}
+
+// Address is where a host's ssh is, for one that is reached without another
+// host or a ProxyCommand; else "".
+func (hc *HealthChecker) Address(host string) string {
+	c, _ := hc.Watcher.Config()
+	if c == nil {
+		return ""
+	}
+	if t := planChecks(c, LocalUser())[host]; t.via == "" {
+		return t.addr
+	}
+	return ""
 }
 
 // record hands the round that began then to History. No answer says nothing
@@ -315,7 +330,7 @@ func (hc *HealthChecker) offline() bool {
 // network: History decides (HostCheck.Silent), as it knows which hosts
 // answered before, also before a restart.
 func (hc *HealthChecker) record(plan map[string]target, began time.Time, offline bool) {
-	if hc.History == nil {
+	if hc.History == nil && hc.Heard == nil {
 		return
 	}
 	now := time.Now()
@@ -342,7 +357,12 @@ func (hc *HealthChecker) record(plan map[string]target, began time.Time, offline
 	}
 	hc.mu.Unlock()
 	sort.Slice(checks, func(i, j int) bool { return checks[i].Host < checks[j].Host })
-	hc.History.HostChecks(began, checks)
+	if hc.Heard != nil {
+		hc.Heard(began, append([]history.HostCheck(nil), checks...))
+	}
+	if hc.History != nil {
+		hc.History.HostChecks(began, checks)
+	}
 }
 
 // directHosts are the names of the hosts checked at addr itself, not

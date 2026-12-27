@@ -53,10 +53,10 @@ export const tips: Tip[] = [
   },
   {
     id: "alerts",
-    text: "ferrybox alerts you on the desktop when a host goes down or a backup is late. You choose which alerts you get.",
+    text: "ferrybox tells you when a host goes down or a backup is late, here or on your phone. You choose where alerts go.",
     picture: "welcome",
-    label: "Choose alerts",
-    href: "/settings/notifications",
+    label: "Open channels",
+    href: "/alerts/channels",
     fits: () => true,
   },
   {

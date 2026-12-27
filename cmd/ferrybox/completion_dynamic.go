@@ -20,7 +20,7 @@ import (
 )
 
 // completeCommand is the hidden command the completion scripts run for
-// names: `ferrybox __complete hosts|groups|keys|forwards|tenants|profiles|sessions|containers|servers`.
+// names: `ferrybox __complete hosts|groups|keys|forwards|tenants|profiles|sessions|containers|servers|alerts|rules|channels`.
 // It prints one name per line, optionally followed by a tab and a short
 // description. It only reads: ~/.ssh/config, ~/.aws/config, and the
 // workspace's database opened read-only (never created, never migrated),
@@ -40,6 +40,9 @@ var completeKinds = map[string]func(ctx context.Context) []string{
 	"plugins":    completePlugins,
 	"containers": completeContainers,
 	"servers":    completeServers,
+	"alerts":     completeAlerts,
+	"rules":      completeRules,
+	"channels":   completeChannels,
 }
 
 // completeTimeout bounds one __complete run.
@@ -47,7 +50,7 @@ const completeTimeout = 2 * time.Second
 
 func runComplete(args []string, stdout, stderr io.Writer) int {
 	if len(args) != 1 || completeKinds[args[0]] == nil {
-		fmt.Fprintln(stderr, "Usage: "+prog+" "+completeCommand+" hosts|groups|keys|forwards|tenants|profiles|sessions|plugins|containers|servers")
+		fmt.Fprintln(stderr, "Usage: "+prog+" "+completeCommand+" hosts|groups|keys|forwards|tenants|profiles|sessions|plugins|containers|servers|alerts|rules|channels")
 		return exitUsage
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), completeTimeout)
@@ -151,6 +154,24 @@ func completeContainers(ctx context.Context) []string {
 // completeServers are those whose Docker ferrybox looks after.
 func completeServers(ctx context.Context) []string {
 	return completeQuery(ctx, `SELECT host FROM docker_places ORDER BY host`, func(r []string) string { return completeLine(r[0], "") })
+}
+
+// completeAlerts are those that go on; Docker's have ids like docker::7.
+func completeAlerts(ctx context.Context) []string {
+	return append(completeQuery(ctx, `SELECT id, host, title FROM alerts WHERE ended IS NULL ORDER BY at DESC`,
+		func(r []string) string { return completeLine(r[0], strings.TrimSpace(r[1]+" "+r[2])) }),
+		completeQuery(ctx, `SELECT 'docker::' || id, title FROM docker_alerts WHERE ended IS NULL ORDER BY id DESC`,
+			func(r []string) string { return completeLine(r[0], r[1]) })...)
+}
+
+func completeRules(ctx context.Context) []string {
+	return completeQuery(ctx, `SELECT id, value ->> 'kind' FROM alert_rules ORDER BY place`, func(r []string) string { return completeLine(r[0], r[1]) })
+}
+
+func completeChannels(ctx context.Context) []string {
+	return completeQuery(ctx, `SELECT id, value ->> 'name', place FROM alert_channels
+		UNION SELECT 'desktop', 'this computer''s notifications', -1 WHERE EXISTS (SELECT 1 FROM alert_rules) ORDER BY 3`,
+		func(r []string) string { return completeLine(r[0], r[1]) })
 }
 
 func completeForwards(ctx context.Context) []string {

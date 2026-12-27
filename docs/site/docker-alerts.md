@@ -5,7 +5,7 @@ description: What ferrybox tells you about Docker and its containers, and how to
 
 ferrybox watches Docker and tells you when something is wrong. It works from the start: there is nothing to set up.
 
-[Alerts](dashboard:/docker/alerts) lists what is wrong now, the worst first, and below it what is over. Each one has a page that says what happened and what you can do. The [Overview](dashboard:/docker/overview) shows the same alerts.
+[Alerts](dashboard:/alerts/now) lists what is wrong now, of Docker and of your hosts, the worst first. What is over is in [Earlier](dashboard:/alerts/earlier). Each one has a page that says what happened and what you can do. The [Overview](dashboard:/docker/overview) shows the same alerts.
 
 ## What ferrybox tells you
 
@@ -26,11 +26,11 @@ You are told once when an alert starts, and once when it is over. How that reach
 
 ## Choose what to be told
 
-Open **What to tell me** on the page. An alert that is off still shows up in the list. The one for a busy container is off at first.
+Open [Rules](dashboard:/alerts/rules), then your computer or a server under **About Docker**. An alert that is off still shows up in the list. The one for a busy container is off at first.
 
 With **Quiet hours** nothing is told in that time. What still goes on when they end is told then. Urgent ones can come through anyway: Docker can't be reached, and all of its memory is running low or used up.
 
-**Snooze** keeps one alert quiet for an hour or until tomorrow morning. If it still goes on then, you are told again. **Always** means that this kind of alert is never told for this container. To take that back, use **Tell again** in **What to tell me**.
+**Snooze** keeps one alert quiet for an hour or until tomorrow morning. If it still goes on then, you are told again. **Always** means that this kind of alert is never told for this container. To take that back, use **Tell again** there.
 
 ## When memory ran out
 
@@ -66,7 +66,7 @@ The number is the one in the list. A snooze takes a time like `1h` or `2d`, `tom
 
 | You see | Why | What to do |
 | --- | --- | --- |
-| An alert came in the night | Quiet hours are off, or it was urgent | Turn them on in **What to tell me** |
-| No notification for an alert in the list | Its kind is off, it is snoozed, or it is quiet time | Look in **What to tell me** |
+| An alert came in the night | Quiet hours are off, or it was urgent | Turn them on with **Quiet hours** on the [Alerts](dashboard:/alerts/now) page |
+| No notification for an alert in the list | Its kind is off, it is snoozed, or it is quiet time | Look in [Rules](dashboard:/alerts/rules), **About Docker** |
 | The kernel's own log could not be read | ferrybox may not read it here | Nothing. The alert has what Docker said |
 | An alert from long ago is gone | ferrybox keeps them for a year, and at most 1000 | Nothing |

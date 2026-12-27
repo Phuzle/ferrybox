@@ -36,7 +36,7 @@ export function DockerRulesPage() {
       what="the rules"
       header={
         <PageHeader
-          title="Rules"
+          title="Automation"
           summary={v.place ? `What ferrybox does with the containers of ${v.place} by itself.` : "What ferrybox does with your containers by itself."}
           actions={
             <Button disabled={!rules.data || v.loading || v.health === "absent"} onClick={() => setAdding(true)}>

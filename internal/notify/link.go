@@ -35,6 +35,7 @@ var pages = map[string]bool{
 	"/sync/storage": true, "/sync/tests": true, "/sync/new": true, "/timeline": true,
 	"/docker/overview": true, "/docker/containers": true, "/docker/colima": true,
 	"/docker/alerts": true, "/docker/rules": true, "/docker/cleanup": true,
+	"/alerts/now": true, "/alerts/earlier": true, "/alerts/rules": true, "/alerts/channels": true,
 }
 
 // details are the dashboard's detail pages (detailRoutes in
@@ -46,11 +47,11 @@ var pages = map[string]bool{
 // "/sync/snapshots/<tag>?app=<app>&job=<job>" a snapshot's,
 // "/sync/tasks/<id>" a restore's or backup check's, "/sync/tests/<id>" a
 // test restore's and "/docker/containers/<name>" a container's, "/docker/alerts/<id>" an
-// alert's and "/docker/rules/<id>" a rule's. "/ssh/hosts/<name>/setup?run=<id>" is a host's setup.
+// alert's, "/docker/rules/<id>" a rule's and "/alerts/<id>" one alert of any kind. "/ssh/hosts/<name>/setup?run=<id>" is a host's setup.
 var details = []string{
 	"/keys/", "/ssh/hosts/", "/tunnels/", "/aws/sso/", "/aws/sessions/", "/aws/databases/", "/aws/clusters/",
 	"/sync/apps/", "/sync/connections/", "/sync/runs/", "/sync/snapshots/", "/sync/tasks/", "/sync/tests/",
-	"/docker/containers/", "/docker/alerts/", "/docker/rules/",
+	"/docker/containers/", "/docker/alerts/", "/docker/rules/", "/alerts/",
 }
 
 // detailSegment matches one escaped path segment (url.PathEscape's output).
@@ -102,6 +103,8 @@ func Page(e Event) string {
 		return "/docker/alerts"
 	case DockerRule:
 		return "/docker/rules"
+	case ServerAlert, ServerRecovered:
+		return "/alerts/now"
 	case Update:
 		return "/settings/updates"
 	}

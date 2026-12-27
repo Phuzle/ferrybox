@@ -154,6 +154,8 @@ export type NotificationKind =
   | "docker.alert"
   | "docker.recovered"
   | "docker.rule"
+  | "server.alert"
+  | "server.recovered"
   | "ferrybox.update"
 
 export type Severity = "info" | "success" | "warning" | "error"

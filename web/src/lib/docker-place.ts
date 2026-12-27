@@ -3,6 +3,7 @@
 // key too: no answer of one place can be shown for another. No React in here
 // (bun test drives this).
 
+import { matchPath } from "@/lib/paths"
 import { thisComputer } from "@/lib/platform"
 
 const here = ""
@@ -24,9 +25,16 @@ export const isDockerPath = (path: string) => path === "/docker" || path.startsW
 
 export const colimaPath = "/docker/colima"
 
-// placeIn is the place of the page at an address; nothing when that is no
-// Docker page. Colima is only on this computer.
-export const placeIn = (path: string, search: string): string | undefined => (path === colimaPath ? here : isDockerPath(path) ? placeOf(search) : undefined)
+// placeIn is the place of the page at an address; nothing when it is not
+// about Docker. Colima is only on this computer.
+export const placeIn = (path: string, search: string): string | undefined => (path === colimaPath ? here : isDockerPath(path) ? placeOf(search) : placeOfAlert(path))
+
+// The page of one of Docker's alerts is with all others, and has its place
+// in its ID (dockerId in lib/alerts).
+function placeOfAlert(path: string): string | undefined {
+  const id = matchPath("/alerts/:id", path)?.id
+  return id === undefined ? undefined : /^docker:(.*):[^:]+$/.exec(id)?.[1]
+}
 
 // pageAt is the place of the page in the address now. It is for what is
 // asked once and has no place of its own; whatever goes on after an answer
