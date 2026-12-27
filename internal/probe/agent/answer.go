@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"time"
@@ -19,6 +20,8 @@ const maxAnswer = 4 << 20
 // Ask is what `ferrybox-probe read` was asked.
 type Ask struct {
 	Data, Run string
+	Seats     string // the folder with the seats; "" for none
+	Seat      string // who asks, "" for one without
 	Version   string
 	Since     int64
 	Fine      int64 // below 0: none
@@ -62,7 +65,12 @@ func answerPlain(w io.Writer, q Ask) error {
 	out.e = json.NewEncoder(out)
 	path := func(name string) string { return filepath.Join(q.Data, name) }
 
+	seated := probe.ValidSeat(q.Seat) && q.Seats != "" && isDir(filepath.Join(q.Seats, q.Seat))
+	if !seated {
+		q.Seat = ""
+	}
 	var now current
+	var mine *seatHead
 	if b, err := store.ReadPlain(filepath.Join(q.Run, nowFile), 4<<20); err != nil || json.Unmarshal(b, &now) != nil || now.Head.Alive.IsZero() {
 		// It does not run. What it knew last is in the state.
 		now = current{}
@@ -70,8 +78,24 @@ func answerPlain(w io.Writer, q Ask) error {
 		if b, err := store.ReadSlots(path(stateFile)); err == nil && b != nil && json.Unmarshal(b, &s) == nil {
 			now.Head = s.Head
 		}
+		if seated {
+			var s seatSaved
+			if b, err := store.ReadSlots(seatFile(q.Data, q.Seat)); err == nil && b != nil && json.Unmarshal(b, &s) == nil {
+				mine = &seatHead{Config: s.Config, ConfigError: s.ConfigError, Channels: s.Channels}
+			}
+		}
+	} else if x, ok := now.Seats[q.Seat]; ok {
+		mine = &x
 	}
 	head := now.Head
+	old := head.Config != ""
+	if head.Seat = seated; seated {
+		head.Config, head.ConfigError, head.Channels = "", "", nil
+		if mine != nil {
+			head.Config, head.ConfigError, head.Channels = mine.Config, mine.ConfigError, mine.Channels
+		}
+	}
+	head.Others = others(q.Seats, q.Seat, seated && old)
 	head.Protocol, head.Now = probe.Protocol, q.Now.UTC()
 	if head.Version == "" {
 		head.Version = q.Version
@@ -125,7 +149,7 @@ func answerPlain(w io.Writer, q Ask) error {
 	last := map[string]int{}
 	var alerts []probe.Alert
 	if err := readLog(path(alertFile), q.Since, func(l logged) {
-		if l.Alert == nil || set && l.At > limit || end.More && l.At > end.Next {
+		if l.Alert == nil || l.Seat != q.Seat || set && l.At > limit || end.More && l.At > end.Next {
 			return
 		}
 		if i, ok := last[l.Alert.ID]; ok {
@@ -178,6 +202,31 @@ func answerPlain(w io.Writer, q Ask) error {
 		return out.err
 	}
 	return out.w.Flush()
+}
+
+func isDir(path string) bool {
+	st, err := os.Lstat(path)
+	return err == nil && st.IsDir()
+}
+
+// others are the seats that are not the asker's. ferrybox touches its folder
+// when it comes. old: there are settings of one without a seat.
+func others(folder, mine string, old bool) []probe.Other {
+	var out []probe.Other
+	list, _ := os.ReadDir(folder)
+	for _, f := range list {
+		if !f.IsDir() || !probe.ValidSeat(f.Name()) || f.Name() == mine {
+			continue
+		}
+		if st, err := f.Info(); err == nil {
+			seen := st.ModTime().UTC().Truncate(time.Second)
+			out = append(out, probe.Other{User: ownerOf(st), Seen: &seen})
+		}
+	}
+	if old {
+		out = append(out, probe.Other{Old: true})
+	}
+	return out
 }
 
 // weight is about how long a sample's line is.

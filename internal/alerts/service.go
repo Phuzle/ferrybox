@@ -66,6 +66,8 @@ type Server struct {
 	Stopped bool
 	// Old: its probe is too old to be told anything.
 	Old bool
+	// Left: it is not Old, but does not take our rules all the same.
+	Left bool
 }
 
 // ChangeAlerts is the notify.Change sent when a list, a rule or a channel

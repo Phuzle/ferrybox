@@ -6,12 +6,9 @@ package agent
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
 	"net"
 	"os"
@@ -66,7 +63,8 @@ type Source interface {
 type Options struct {
 	Data    string // its files
 	Run     string // a folder in memory, for the last minute; "" for none
-	Inbox   string // the file in which ferrybox leaves a Config
+	Inbox   string // the file in which a ferrybox without a seat leaves a Config
+	Seats   string // the folder with the others'; "" for none
 	Health  string // what the health part writes
 	Key     string // private
 	Sealed  bool   // the key is encrypted on the disk
@@ -87,21 +85,23 @@ type Options struct {
 	Elapsed func() time.Duration
 }
 
-// saved is what is in the state file.
+// saved is what is in the state file. Judge, Sum, Made, Tested and the
+// Head's Config are the first seat's; the others have files of their own.
 type saved struct {
 	Head    probe.Head        `json:"head"`
 	Stopped bool              `json:"stopped,omitempty"` // it was told to stop, not cut off
 	Judge   judge.State       `json:"judge"`
-	Sum     string            `json:"sum,omitempty"` // of the last sealed Config that was looked at
+	Sum     string            `json:"sum,omitempty"`
 	Made    time.Time         `json:"made,omitzero"`
 	Fill    map[string][]fill `json:"fill,omitempty"`
-	Tested  time.Time         `json:"tested,omitzero"` // At of the last Test that was sent
+	Tested  time.Time         `json:"tested,omitzero"`
 }
 
 // current is the now file: what is not in the others yet.
 type current struct {
-	Head probe.Head     `json:"head"`
-	Fine []probe.Sample `json:"fine,omitempty"`
+	Head  probe.Head          `json:"head"`
+	Fine  []probe.Sample      `json:"fine,omitempty"`
+	Seats map[string]seatHead `json:"seats,omitempty"`
 }
 
 // logged is a record of the events' and alerts' rings. At is when it was
@@ -110,12 +110,24 @@ type logged struct {
 	At    int64        `json:"w"`
 	Event *probe.Event `json:"e,omitempty"`
 	Alert *probe.Alert `json:"a,omitempty"`
+	Seat  string       `json:"s,omitempty"` // whose alert it is
 }
 
 type sentMessage struct {
+	seat *seat
 	m    judge.Message
 	err  error
 	test bool
+}
+
+type peersAnswer struct {
+	seat *seat
+	ok   map[string]bool
+}
+
+type aliveAnswer struct {
+	seat *seat
+	err  error
 }
 
 // Agent is a probe. Everything but the network happens in one goroutine.
@@ -123,7 +135,10 @@ type Agent struct {
 	o     Options
 	facts system.Facts
 	saved saved
-	judge *judge.Judge
+	seats []*seat // the first is always there
+
+	loose   []*judge.Alert // see looseFor
+	looseAt time.Time
 
 	fine, minutes  *store.Series
 	events, alerts *store.Ring
@@ -136,21 +151,16 @@ type Agent struct {
 	part     []probe.Sample // of this minute
 	rebooted bool
 	health   map[string]judge.Health
-	peers    map[string]bool
-	asked    map[string]time.Time // peers: when next
 	fills    fills
 	used     []spent
-	inbox    os.FileInfo
 	troubled map[string]string // by what: the last error that was logged
 
-	busy     map[string]bool // channels that a message is on its way to
-	test     *send.Channel   // that a test message waits for
-	trying   string          // the channel that one is on its way to
+	busy     map[string]bool // seats and channels that a message is on its way to
+	turn     int             // which seat is the first to send
 	working  int
 	sent     chan sentMessage
-	answered chan map[string]bool
-	alive    chan error
-	calling  bool
+	answered chan peersAnswer
+	alive    chan aliveAnswer
 }
 
 type spent struct {
@@ -165,8 +175,8 @@ func New(o Options) (*Agent, error) {
 		return nil, err
 	}
 	a := &Agent{
-		o: o, facts: o.Source.Facts(), peers: map[string]bool{}, asked: map[string]time.Time{}, busy: map[string]bool{}, troubled: map[string]string{},
-		sent: make(chan sentMessage), answered: make(chan map[string]bool), alive: make(chan error),
+		o: o, facts: o.Source.Facts(), busy: map[string]bool{}, troubled: map[string]string{},
+		sent: make(chan sentMessage), answered: make(chan peersAnswer), alive: make(chan aliveAnswer),
 	}
 	path := func(name string) string { return filepath.Join(o.Data, name) }
 	var errs [5]error
@@ -186,19 +196,30 @@ func New(o Options) (*Agent, error) {
 	a.saved.Head = probe.Head{
 		Protocol: probe.Protocol, Version: o.Version, Started: now.UTC().Truncate(time.Second),
 		Boot: a.facts.Boot.UTC(), BootID: a.facts.BootID, OS: a.facts.OS, Kernel: a.facts.Kernel, Arch: runtime.GOARCH,
-		Key: public, Encrypted: o.Sealed, Tests: true,
+		Key: public, Encrypted: o.Sealed, Tests: true, Seats: true,
 	}
-	a.judge = judge.New(a.saved.Judge, nil)
 	a.fills = newFills(a.saved.Fill)
-	a.loadConfig(now)
+	first := newSeat("", o.Inbox, path(configFile))
+	first.seatState = seatState{Sum: a.saved.Sum, Made: a.saved.Made, Tested: a.saved.Tested}
+	first.judge = judge.New(a.saved.Judge, nil)
+	a.seats = []*seat{first}
+	a.loadConfig(first, now)
+	if first.judge.Config == nil {
+		// An update has put its settings away: whoever they were of has a
+		// seat now, and takes up the alerts there.
+		a.loose, a.looseAt = first.judge.Release(), now
+	}
+	a.openSeats(now)
 	switch {
 	case was.Alive.IsZero():
-		a.judge.Event(now, probe.Event{Kind: probe.EventStart})
+		first.judge.Event(now, probe.Event{Kind: probe.EventStart})
 	case was.BootID != a.facts.BootID:
 		a.rebooted = true
-		a.judge.Booted(now, a.facts.Boot, was.Alive, a.saved.Stopped)
+		for _, s := range a.seats {
+			s.judge.Booted(now, a.facts.Boot, was.Alive, a.saved.Stopped)
+		}
 	default:
-		a.judge.Event(now, probe.Event{Kind: probe.EventStart, From: &was.Alive, Clean: a.saved.Stopped})
+		first.judge.Event(now, probe.Event{Kind: probe.EventStart, From: &was.Alive, Clean: a.saved.Stopped})
 	}
 	a.saved.Stopped = false
 
@@ -233,6 +254,7 @@ func (a *Agent) trouble(what string, err error) {
 // Run goes on until ctx is over.
 func (a *Agent) Run(ctx context.Context) error {
 	a.o.Ready("READY=1")
+	a.findSeats(ctx, a.now())
 	a.dispatch(ctx)
 	next := func() time.Duration {
 		now := a.now()
@@ -251,14 +273,12 @@ func (a *Agent) Run(ctx context.Context) error {
 		case s := <-a.sent:
 			a.delivered(ctx, s)
 		case p := <-a.answered:
-			for peer, ok := range p {
-				a.peers[peer] = ok
-			}
+			maps.Copy(p.seat.peers, p.ok)
 			a.done()
-		case err := <-a.alive:
-			a.calling = false
-			if c := a.judge.Config; c != nil && c.Alive != nil {
-				a.judge.Reached(a.now(), c.Alive.Channel, err)
+		case x := <-a.alive:
+			x.seat.calling = false
+			if c := x.seat.judge.Config; c != nil && c.Alive != nil {
+				x.seat.judge.Reached(a.now(), c.Alive.Channel, x.err)
 			}
 			a.done()
 		}
@@ -279,14 +299,21 @@ func (a *Agent) stop() error {
 	a.saved.Stopped = true
 	a.describe(now)
 	a.write(now, true)
-	return errors.Join(a.fine.Close(), a.minutes.Close(), a.events.Close(), a.alerts.Close(), a.state.Close())
+	errs := []error{a.fine.Close(), a.minutes.Close(), a.events.Close(), a.alerts.Close(), a.state.Close()}
+	for _, s := range a.seats[1:] {
+		errs = append(errs, s.state.Close())
+	}
+	return errors.Join(errs...)
 }
 
 // tick is one look at the server.
 func (a *Agent) tick(ctx context.Context) {
 	now := a.now()
 	a.clock(now)
-	a.takeConfig(ctx, now)
+	a.findSeats(ctx, now)
+	for _, s := range a.seats {
+		a.takeConfig(ctx, s, now)
+	}
 
 	started := a.o.Source.Started()
 	ran := a.o.Elapsed()
@@ -304,17 +331,20 @@ func (a *Agent) tick(ctx context.Context) {
 	a.part = append(a.part, s)
 
 	for _, f := range a.fills.add(at, r.Disks) {
-		a.judge.Event(now, probe.Event{Kind: probe.EventFreed, Mount: f.mount, Bytes: f.bytes})
+		a.seats[0].judge.Event(now, probe.Event{Kind: probe.EventFreed, Mount: f.mount, Bytes: f.bytes})
 	}
 	a.readHealth(now)
 	in := judge.Input{
 		Now: now, Sample: s, Disks: r.Disks, Memory: r.Memory, Pace: a.fills.pace(), Containers: make(map[string]judge.Seen, len(r.Containers)),
-		Started: started, Killed: killed, Rebooted: a.rebooted, Peers: a.peers, Health: a.health,
+		Started: started, Killed: killed, Rebooted: a.rebooted, Health: a.health,
 	}
 	for id, c := range r.Containers {
 		in.Containers[id] = judge.Seen{Use: s.Containers[id], Inode: c.Inode, Kills: c.Kills}
 	}
-	a.judge.Tick(in)
+	for _, s := range a.seats {
+		in.Peers = s.peers
+		s.judge.Tick(in)
+	}
 	a.rebooted = false
 
 	whole := at%minute == 0
@@ -325,8 +355,10 @@ func (a *Agent) tick(ctx context.Context) {
 	a.describe(now)
 	a.write(now, whole)
 	if whole {
-		a.askPeers(ctx, now)
-		a.sayAlive(ctx)
+		for _, s := range a.seats {
+			a.askPeers(ctx, s, now)
+			a.sayAlive(ctx, s)
+		}
 	}
 	a.dispatch(ctx)
 }
@@ -342,12 +374,14 @@ func (a *Agent) clock(now time.Time) {
 		return
 	}
 	from := seen.UTC().Truncate(time.Second)
-	a.judge.Shift(d)
+	for _, s := range a.seats {
+		s.judge.Shift(d)
+	}
 	a.fills.shift(d)
 	for i := range a.used {
 		a.used[i].at = a.used[i].at.Add(d)
 	}
-	a.judge.Event(now, probe.Event{Kind: probe.EventClock, From: &from})
+	a.seats[0].judge.Event(now, probe.Event{Kind: probe.EventClock, From: &from})
 	a.lastAt = 0
 	a.part = nil
 }
@@ -400,7 +434,8 @@ func (a *Agent) describe(now time.Time) {
 	if !a.last.Boot.IsZero() {
 		h.Boot = a.last.Boot.UTC()
 	}
-	h.Channels = a.channels()
+	first := a.seats[0]
+	h.Config, h.ConfigError, h.Channels = first.Config, first.ConfigError, first.channels()
 	h.Health = a.health != nil
 
 	cpu, memory := a.o.Source.Own()
@@ -446,15 +481,23 @@ func (a *Agent) write(now time.Time, all bool) {
 			a.trouble("events", err)
 		}
 	}
-	events, alerts := a.judge.Events(), a.judge.Changed()
+	events, told := a.seats[0].judge.Events(), false
 	for i := range events {
 		put(a.events, logged{At: w, Event: &events[i]})
 	}
-	for i := range alerts {
-		put(a.alerts, logged{At: w, Alert: &alerts[i]})
-	}
 	var errs []error
-	if len(events) > 0 || len(alerts) > 0 || all {
+	for _, s := range a.seats {
+		alerts := s.judge.Changed()
+		for i := range alerts {
+			put(a.alerts, logged{At: w, Alert: &alerts[i], Seat: s.id})
+		}
+		s.judge.Events() // the first one's are enough
+		told = told || len(alerts) > 0
+		if s.id != "" && (len(alerts) > 0 || all) {
+			errs = append(errs, s.save())
+		}
+	}
+	if len(events) > 0 || told || all {
 		// Before the figures: who reads the figures of a minute has all that
 		// happened in it.
 		errs = append(errs, a.events.Flush(), a.alerts.Flush())
@@ -462,7 +505,7 @@ func (a *Agent) write(now time.Time, all bool) {
 	if all {
 		errs = append(errs, a.fine.Flush(), a.minutes.Flush())
 	}
-	if len(alerts) > 0 || all {
+	if told || all {
 		errs = append(errs, a.save())
 	}
 	err := errors.Join(errs...)
@@ -477,7 +520,7 @@ func (a *Agent) write(now time.Time, all bool) {
 	if n := 8; len(a.recent) > n {
 		a.recent = slices.Delete(a.recent, 0, len(a.recent)-n)
 	}
-	b, err := json.Marshal(current{Head: a.saved.Head, Fine: a.recent})
+	b, err := json.Marshal(current{Head: a.saved.Head, Fine: a.recent, Seats: a.heads()})
 	if err == nil {
 		err = store.WriteWhole(filepath.Join(a.o.Run, nowFile), b, 0o644, false)
 	}
@@ -485,109 +528,16 @@ func (a *Agent) write(now time.Time, all bool) {
 }
 
 func (a *Agent) save() error {
-	a.saved.Judge = a.judge.State
+	first := a.seats[0]
+	a.saved.Judge, a.saved.Sum, a.saved.Made, a.saved.Tested = first.judge.State, first.Sum, first.Made, first.Tested
 	a.saved.Fill = a.fills.kept
-	b, err := json.Marshal(a.saved)
-	if err != nil {
-		return err
-	}
-	err = a.state.Write(b)
-	if errors.Is(err, store.ErrTooLarge) {
-		// What is open and told matters more than which containers there were.
-		s := a.saved
-		s.Judge.Lines, s.Judge.Looked = nil, false
-		if b, err = json.Marshal(s); err == nil {
-			err = a.state.Write(b)
+	return writeState(a.state, func(less bool) any {
+		x := a.saved
+		if less {
+			x.Judge.Lines, x.Judge.Looked = nil, false
 		}
-	}
-	return err
-}
-
-// loadConfig takes up the Config of the last run.
-func (a *Agent) loadConfig(now time.Time) {
-	b, err := store.ReadPlain(filepath.Join(a.o.Data, configFile), probe.MaxSealed)
-	if err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
-			a.trouble("settings", err)
-		}
-		a.saved.Sum = "" // the inbox may still have it
-		return
-	}
-	c, err := probe.Open(a.o.Key, b)
-	if err != nil {
-		a.saved.Sum = ""
-		a.saved.Made = time.Time{}
-		a.saved.Head.ConfigError = "The settings on the server are for another key: " + err.Error() + "."
-		return
-	}
-	a.useConfig(tidyConfig(c), now)
-}
-
-func (a *Agent) useConfig(c probe.Config, now time.Time) {
-	a.saved.Made = c.Made
-	a.saved.Head.Config, a.saved.Head.ConfigError = c.ID, ""
-	a.judge.SetConfig(&c, now)
-	a.test = nil
-	if t := c.Test; t != nil && !t.At.Equal(a.saved.Tested) && now.Sub(t.At) <= testKept {
-		if i := slices.IndexFunc(c.Channels, func(x send.Channel) bool { return x.ID == t.Channel }); i >= 0 {
-			a.test = &c.Channels[i]
-		}
-	}
-	for peer := range a.peers {
-		if !slices.ContainsFunc(c.Peers, func(p probe.Peer) bool { return p.Host == peer }) {
-			delete(a.peers, peer)
-			delete(a.asked, peer)
-		}
-	}
-}
-
-// takeConfig looks into the inbox. The folder belongs to another user, so
-// nothing in it is trusted before it opens with our key, and even then it is
-// only settings.
-func (a *Agent) takeConfig(ctx context.Context, now time.Time) {
-	st, err := os.Lstat(a.o.Inbox)
-	if err != nil {
-		return
-	}
-	if a.inbox != nil && a.saved.Sum != "" && os.SameFile(st, a.inbox) && st.ModTime().Equal(a.inbox.ModTime()) && st.Size() == a.inbox.Size() {
-		return
-	}
-	b, err := store.ReadPlain(a.o.Inbox, probe.MaxSealed)
-	if err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
-			a.refuse("The file in the inbox cannot be read.")
-		}
-		return
-	}
-	a.inbox = st
-	h := sha256.Sum256(b)
-	if sum := hex.EncodeToString(h[:]); sum == a.saved.Sum {
-		return
-	} else {
-		a.saved.Sum = sum
-	}
-	c, err := probe.Open(a.o.Key, b)
-	if err != nil {
-		a.refuse(strings.ToUpper(err.Error()[:1]) + err.Error()[1:] + ".")
-		return
-	}
-	// An older one is a copy that somebody kept. But a clock that was wrong
-	// once must not lock everything out for ever.
-	if c.Made.Before(a.saved.Made) && a.saved.Made.Before(now.Add(time.Hour)) {
-		a.refuse("These settings are older than those in use.")
-		return
-	}
-	old := a.judge.Config
-	c = tidyConfig(c)
-	a.trouble("settings", store.WriteWhole(filepath.Join(a.o.Data, configFile), b, 0o600, true))
-	a.useConfig(c, now)
-	a.o.Log("new settings: %d rules, %d channels", len(c.Rules), len(c.Channels))
-	a.forget(ctx, old, &c)
-}
-
-func (a *Agent) refuse(why string) {
-	a.saved.Head.ConfigError = why
-	a.trouble("settings", errors.New(why))
+		return x
+	})
 }
 
 const (
@@ -669,21 +619,30 @@ const (
 	atOnce    = 4
 )
 
-// dispatch sends what is due, one message at a time to each channel.
+// dispatch sends what is due, one message at a time to each channel. The
+// seats take turns: one whose channels do not answer does not hold up the
+// others for long.
 func (a *Agent) dispatch(ctx context.Context) {
 	now := a.now()
-	if a.test != nil && !a.busy[a.test.ID] && a.trying == "" {
-		a.sendTest(ctx, now)
-	}
-	for _, m := range a.judge.Due(now) {
-		if !a.busy[m.Channel.ID] && len(a.busy) < atOnce {
-			a.send(ctx, sentMessage{m: m}, sendLimit)
+	a.turn++
+	for i := range a.seats {
+		s := a.seats[(i+a.turn)%len(a.seats)]
+		if s.test != nil && !a.busy[s.busy(s.test.ID)] && s.trying == "" {
+			a.sendTest(ctx, s, now)
+		}
+		for _, m := range s.judge.Due(now) {
+			if !a.busy[s.busy(m.Channel.ID)] && len(a.busy) < atOnce {
+				a.send(ctx, sentMessage{seat: s, m: m}, sendLimit)
+			}
 		}
 	}
 }
 
+// busy is a channel's name in Agent.busy.
+func (s *seat) busy(channel string) string { return s.id + "|" + channel }
+
 func (a *Agent) send(ctx context.Context, s sentMessage, limit time.Duration) {
-	a.busy[s.m.Channel.ID] = true
+	a.busy[s.seat.busy(s.m.Channel.ID)] = true
 	a.working++
 	go func() {
 		call, cancel := context.WithTimeout(ctx, limit)
@@ -699,54 +658,41 @@ func (a *Agent) send(ctx context.Context, s sentMessage, limit time.Duration) {
 
 // sendTest sends the Config's Test. That it was sent is written down before:
 // rather none than two, as the user can ask again.
-func (a *Agent) sendTest(ctx context.Context, now time.Time) {
-	c, to := a.judge.Config, *a.test
-	a.test = nil
+func (a *Agent) sendTest(ctx context.Context, s *seat, now time.Time) {
+	c, to := s.judge.Config, *s.test
+	s.test = nil
 	if now.Sub(c.Test.At) > testKept {
 		return
 	}
-	a.saved.Tested = c.Test.At
-	a.trouble("disk", a.save())
-	a.trying = to.ID
-	a.saved.Head.Channels = a.channels()
-	a.send(ctx, sentMessage{test: true, m: judge.Message{Channel: to, Message: send.Message{
+	s.Tested = c.Test.At
+	if s.id == "" {
+		a.trouble("disk", a.save())
+	} else {
+		a.trouble("disk", s.save())
+	}
+	s.trying = to.ID
+	a.describe(now)
+	a.send(ctx, sentMessage{seat: s, test: true, m: judge.Message{Channel: to, Message: send.Message{
 		ID: "test " + c.Host + " " + c.Test.At.UTC().Format(time.RFC3339Nano), Tone: send.OK, Host: c.Host,
 		Title: "This is a test", Body: "Alerts from this server arrive here.", At: now,
 	}}}, testLimit)
 }
 
-// channels is how each channel did. While a test is on its way to one, there
-// is no error there: ferrybox would take an older one for the test's.
-func (a *Agent) channels() map[string]probe.ChannelState {
-	out := maps.Clone(a.judge.Channels)
-	hide := func(id string) {
-		if state, ok := out[id]; ok {
-			state.Error = ""
-			out[id] = state
-		}
-	}
-	hide(a.trying)
-	if a.test != nil {
-		hide(a.test.ID)
-	}
-	return out
-}
-
 func (a *Agent) delivered(ctx context.Context, s sentMessage) {
 	now := a.now()
-	delete(a.busy, s.m.Channel.ID)
+	delete(a.busy, s.seat.busy(s.m.Channel.ID))
 	if s.test {
-		a.trying = ""
-		a.judge.Tried(now, s.m.Channel.ID, s.err)
+		s.seat.trying = ""
+		s.seat.judge.Tried(now, s.m.Channel.ID, s.err)
 	} else {
 		wait := time.Duration(0)
 		if a.o.RetryAfter != nil && s.err != nil {
 			wait = a.o.RetryAfter(s.err)
 		}
-		a.judge.Done(now, s.m, s.err, wait)
+		s.seat.judge.Done(now, s.m, s.err, wait)
 	}
 	a.trouble("channel "+s.m.Channel.Kind, s.err)
-	a.saved.Head.Channels = a.channels()
+	a.describe(now)
 	a.write(now, false)
 	a.done()
 	a.dispatch(ctx)
@@ -755,17 +701,17 @@ func (a *Agent) delivered(ctx context.Context, s sentMessage) {
 // askPeers looks whether the other servers' ssh ports answer: every two
 // minutes while they do, as each look is a line in their logs, and every
 // minute when one does not.
-func (a *Agent) askPeers(ctx context.Context, now time.Time) {
-	c := a.judge.Config
+func (a *Agent) askPeers(ctx context.Context, s *seat, now time.Time) {
+	c := s.judge.Config
 	if c == nil || !slices.ContainsFunc(c.Rules, func(r probe.Rule) bool { return r.Kind == probe.RulePeer }) {
 		return
 	}
 	var ask []probe.Peer
 	for _, p := range c.Peers {
-		if ok, known := a.peers[p.Host]; known && ok && now.Before(a.asked[p.Host]) {
+		if ok, known := s.peers[p.Host]; known && ok && now.Before(s.asked[p.Host]) {
 			continue
 		}
-		a.asked[p.Host] = now.Add(2*time.Minute - every)
+		s.asked[p.Host] = now.Add(2*time.Minute - every)
 		ask = append(ask, p)
 	}
 	if len(ask) == 0 {
@@ -794,7 +740,7 @@ func (a *Agent) askPeers(ctx context.Context, now time.Time) {
 			out[x.host] = x.ok
 		}
 		select {
-		case a.answered <- out:
+		case a.answered <- peersAnswer{s, out}:
 		case <-ctx.Done():
 		}
 	}()
@@ -820,10 +766,10 @@ func aliveChannel(c *probe.Config) (send.Channel, bool) {
 	return c.Channels[i], true
 }
 
-func (a *Agent) sayAlive(ctx context.Context) {
-	c := a.judge.Config
+func (a *Agent) sayAlive(ctx context.Context, s *seat) {
+	c := s.judge.Config
 	to, ok := aliveChannel(c)
-	if !ok || a.calling {
+	if !ok || s.calling {
 		return
 	}
 	name, after := c.Alive.Name, time.Duration(max(c.Alive.After, 2*minute))*time.Second
@@ -831,17 +777,17 @@ func (a *Agent) sayAlive(ctx context.Context) {
 		ID: "silent|" + name, Key: "silent|" + name, Tone: send.Bad, Urgent: true, Host: c.Host, Title: "The server is silent",
 		Body: fmt.Sprintf("No sign of life for %d min: it is off, has no network, or its probe does not run.", int(after.Minutes())),
 	}
-	a.calling = true
+	s.calling = true
 	a.working++
 	go func() {
 		ctx, cancel := context.WithTimeout(ctx, sendLimit)
 		defer cancel()
 		err := a.o.Alive(ctx, to, name, after, m)
 		select {
-		case a.alive <- err:
+		case a.alive <- aliveAnswer{s, err}:
 		case <-ctx.Done():
 			if context.Cause(ctx) == context.DeadlineExceeded {
-				a.alive <- err
+				a.alive <- aliveAnswer{s, err}
 			}
 		}
 	}()

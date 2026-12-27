@@ -94,7 +94,7 @@ GET /v1/monitor/web1`, "- Copy the program and check it", "web1 is monitored now
 	}
 	tty = false
 	check(mon, "web1 off", exitError, "", "needs -y")
-	check(mon, "web1 off -y", exitOK, "DELETE /v1/monitor/web1?history=keep", "not monitored any more")
+	check(mon, "web1 off -y", exitOK, "GET /v1/monitor/web1\nDELETE /v1/monitor/web1?history=keep", "not monitored any more")
 	check(mon, "-y web1 off -forget -delete-history", exitOK, "DELETE /v1/monitor/web1?forget=1&history=remove")
 
 	check(use, "web1 -range 7d", exitOK, "GET /v1/monitor/web1\nGET /v1/monitor/web1/events?range=7d\nGET /v1/monitor/web1/history?range=7d",

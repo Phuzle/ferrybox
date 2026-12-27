@@ -23,9 +23,9 @@ const (
 	StatePassword State = "password" // ssh wants a passphrase or a password
 	StateStopped  State = "stopped"  // the server answers, but the probe does not run
 	StateOutdated State = "outdated" // the probe is too old to talk to
-	// StateLeft: the figures come, but the probe does not take this
-	// ferrybox's alert rules, as it has no seat there. Switching on gives it
-	// one.
+	// StateLeft: the figures come, but this ferrybox has no seat at the
+	// probe: its alert rules do not get there (CodeNoSeat), or another one can
+	// overwrite them (CodeShared). Switching on gives it one.
 	StateLeft State = "left"
 )
 
@@ -53,6 +53,7 @@ const (
 	CodeGarbage   = "garbage"      // the answer makes no sense
 	CodeHere      = "here"         // its figures cannot be saved on this computer
 	CodeNoSeat    = "no_seat"      // the probe does not take this ferrybox's alert rules
+	CodeShared    = "shared"       // it takes them, but they are not kept apart from others'
 )
 
 // Host is one server: how it goes, and its last figures.

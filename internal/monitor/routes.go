@@ -136,7 +136,10 @@ func (s *Service) serveOff(w http.ResponseWriter, r *http.Request, b *box) error
 	default:
 		return refuse(http.StatusBadRequest, "bad_request", "history is keep or remove.")
 	}
-	forget := q.Get("forget") == "1"
+	forget, everyone := q.Get("forget") == "1", q.Get("everyone") == "1"
+	if forget && everyone {
+		return refuse(http.StatusBadRequest, "bad_request", "A server that is gone for good has nothing to remove for everyone.")
+	}
 	if b.off() {
 		if keep && q.Get("history") != "" {
 			return refuse(http.StatusConflict, "off", "%s is not monitored any more, and its history is kept.", host)
@@ -145,7 +148,7 @@ func (s *Service) serveOff(w http.ResponseWriter, r *http.Request, b *box) error
 	}
 	// The command line asks by itself.
 	if api.ViaHTTP(r.Context()) {
-		target := fmt.Sprintf("monitor off %q keep=%t forget=%t", host, keep, forget)
+		target := fmt.Sprintf("monitor off %q keep=%t forget=%t everyone=%t", host, keep, forget, everyone)
 		ok, err := s.tokens.Take(s.now(), q.Get("confirm"), target)
 		if err != nil {
 			return err
@@ -156,7 +159,7 @@ func (s *Service) serveOff(w http.ResponseWriter, r *http.Request, b *box) error
 			return nil
 		}
 	}
-	j, err := s.SwitchOff(r.Context(), host, keep, forget)
+	j, err := s.SwitchOff(r.Context(), host, keep, forget, everyone)
 	if err != nil {
 		return err
 	}

@@ -125,7 +125,7 @@ func TestSudoPassword(t *testing.T) {
 	}
 	// Nobody answers for a server whose sudo says no.
 	v.tool("sudo", `[ "$1" = -n ] && exit 1; read -r x; echo 'ana is not in the sudoers file.' >&2; exit 1`)
-	if _, err := g.SwitchOff(context.Background(), "tea", true, false); err != nil {
+	if _, err := g.SwitchOff(context.Background(), "tea", true, false, false); err != nil {
 		t.Fatal(err)
 	}
 	answer("sesame")
@@ -705,7 +705,7 @@ func TestRenamedAndRemovedHost(t *testing.T) {
 		t.Fatalf("%+v", h)
 	}
 	// Gone for good: nothing is asked.
-	if j, err := g.SwitchOff(context.Background(), "kettle", false, true); err != nil || j.Kind != JobOff {
+	if j, err := g.SwitchOff(context.Background(), "kettle", false, true, false); err != nil || j.Kind != JobOff {
 		t.Fatal(err)
 	}
 	if j := g.jobDone("kettle"); j.State != StepDone || len(g.Hosts()) != 0 || g.files() != 0 {

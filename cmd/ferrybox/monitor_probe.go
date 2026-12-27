@@ -27,13 +27,20 @@ func (probeScripts) ParseCheck(out string) (monitor.Found, error) {
 	return monitor.Found{OS: f.OS, Kernel: f.Kernel, Arch: f.Arch, Systemd: f.Systemd, Root: f.Root, Docker: f.Docker, Reason: f.Reason}, err
 }
 
-func (probeScripts) Install(dir, sha256, sshUser string, health bool) string {
-	return unit.InstallScript(unit.Install{Dir: dir, SHA256: sha256, SSHUser: sshUser, Health: health})
+func (probeScripts) Install(in monitor.Install) string {
+	return unit.InstallScript(unit.Install{Dir: in.Dir, SHA256: in.SHA256, SSHUser: in.User, Health: in.Health, Seat: in.Seat, Keep: in.Keep, Shared: in.Shared})
 }
 
-func (probeScripts) Remove() string                  { return unit.RemoveScript() }
-func (probeScripts) PutConfig() string               { return unit.PutConfig() }
-func (probeScripts) Step(line string) (string, bool) { return unit.StepOf(line) }
+func (probeScripts) PutConfig(seat string) string {
+	if seat == "" {
+		return unit.PutConfig()
+	}
+	return unit.PutConfigAt(seat)
+}
+
+func (probeScripts) Remove() string                        { return unit.RemoveScript() }
+func (probeScripts) Leave(seat string, shared bool) string { return unit.LeaveScript(seat, shared) }
+func (probeScripts) Step(line string) (string, bool)       { return unit.StepOf(line) }
 
 func (probeScripts) Files(health bool) []monitor.File {
 	out := []monitor.File{}
@@ -66,9 +73,10 @@ func alertServer(h monitor.Host) alerts.Server {
 	return alerts.Server{
 		Host:      h.Host,
 		On:        h.State != monitor.StateOff,
-		Answers:   h.State == monitor.StateOK || h.State == monitor.StateStopped || h.State == monitor.StateOutdated,
+		Answers:   h.State == monitor.StateOK || h.State == monitor.StateStopped || h.State == monitor.StateOutdated || h.State == monitor.StateLeft,
 		Unreached: h.State == monitor.StateQuiet && h.Code == monitor.CodeSSH,
 		Stopped:   h.State == monitor.StateStopped,
 		Old:       h.State == monitor.StateOutdated,
+		Left:      h.State == monitor.StateLeft && h.Code == monitor.CodeNoSeat,
 	}
 }

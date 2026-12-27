@@ -693,7 +693,7 @@ func matching(probes []*item, at string, a docker.Alert) *item {
 func (s *Service) probeTells(host, kind string) bool {
 	rule := probeKind[kind]
 	list, _ := s.servers()
-	if rule == "" || !slices.ContainsFunc(list, func(h Server) bool { return h.Host == host && h.On && !h.Stopped && !h.Old }) {
+	if rule == "" || !slices.ContainsFunc(list, func(h Server) bool { return h.Host == host && h.On && !h.Stopped && !h.Old && !h.Left }) {
 		return false
 	}
 	s.mu.Lock()

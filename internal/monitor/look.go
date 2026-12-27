@@ -15,6 +15,7 @@ import (
 	keystore "github.com/Phuzle/ferrybox/internal/keys/store"
 	"github.com/Phuzle/ferrybox/internal/probe"
 	"github.com/Phuzle/ferrybox/internal/remotesh"
+	"github.com/Phuzle/ferrybox/internal/selfupdate"
 	"github.com/Phuzle/ferrybox/internal/sshm"
 )
 
@@ -25,20 +26,41 @@ type Scripts interface {
 	// answer, which can have other things before.
 	Check() string
 	ParseCheck(out string) (Found, error)
-	// Install is run by root: it takes the program from the folder dir, where
-	// it is called Upload and has that SHA-256, and starts it. Afterwards
-	// sshUser may leave a Config for it. It also updates one that is there,
-	// and switches the part for health checks on or off.
-	Install(dir, sha256, sshUser string, health bool) string
+	// Install is run by root: it takes the program from the folder in.Dir,
+	// where it is called Upload and has that SHA-256, and starts it.
+	// Afterwards in.User may leave a Config for it in the seat. It also
+	// updates one that is there, and switches the part for health checks on
+	// or off.
+	Install(in Install) string
 	// Remove is run by root, and takes everything away again.
 	Remove() string
+	// Leave is run by root, and takes a seat away, or everything if there are
+	// no others. shared: it had none, and its Config is in the folder for
+	// those.
+	Leave(seat string, shared bool) string
 	// PutConfig is run by the ssh user: it takes a sealed Config from its
-	// input.
-	PutConfig() string
+	// input, for a seat, or without one for a probe that has none. It exits
+	// with NoPlace if that user cannot leave one there.
+	PutConfig(seat string) string
 	// Step says which step a line of the first two begins.
 	Step(line string) (string, bool)
 	// Files is what Install puts on a server.
 	Files(health bool) []File
+}
+
+// NoPlace is an exit code of Scripts.PutConfig.
+const NoPlace = 3
+
+// Install is what Scripts.Install is told.
+type Install struct {
+	Dir, SHA256 string
+	User        string // that ferrybox logs in as
+	Health      bool
+	Seat        string
+	// Keep leaves the program there as it is: Dir and SHA256 are empty.
+	Keep bool
+	// Shared: the Config in the folder for those without a seat is our own.
+	Shared bool
 }
 
 // Found is what Check saw.
@@ -65,13 +87,18 @@ const (
 	stepLast   = "last"
 	stepStop   = "stop"
 	stepRemove = "remove"
+	stepStays  = "stays" // others use it
 )
 
 const lookFor = 45 * time.Second
 
 // lookScript goes before Scripts.Check: what only ferrybox wants to know. It
 // changes nothing.
-var lookScript = `n=no
+func lookScript(seat string) string {
+	return probe.SeatEnv + "=" + seat + "; export " + probe.SeatEnv + "\n" + lookText
+}
+
+var lookText = `n=no
 if command -v docker >/dev/null 2>&1; then
 	t=; command -v timeout >/dev/null 2>&1 && t='timeout 10'
 	$t docker ps -q >/dev/null 2>&1 </dev/null && n=yes
@@ -112,6 +139,7 @@ func parseLook(out string, parse func(string) (Found, error)) (seen, error) {
 			var x probe.Line
 			if json.Unmarshal([]byte(v), &x) == nil && x.Head != nil && checkHead(x.Head) == nil {
 				l.head, l.Installed, l.Check.Health = x.Head, x.Head.Version, x.Head.Health
+				l.Others = othersOf(x.Head.Others, 0)
 			}
 		}
 	}
@@ -155,6 +183,20 @@ func (l *seen) judge(host string, build bool) {
 	}
 }
 
+// keeps says whether the program that is there stays as it is, because others
+// may use it: it is newer than ours, or the same and it runs. An older one in
+// its place would take away what theirs can do.
+func (s *Service) keeps(l seen) bool {
+	h := l.head
+	switch {
+	case h == nil || !h.Seats || h.Protocol < probe.Protocol:
+		return false
+	case selfupdate.Newer(h.Version, s.Version):
+		return true
+	}
+	return selfupdate.Same(h.Version, s.Version) && h.Now.Sub(h.Alive) <= deadAfter
+}
+
 // programSize is how large a program is that is packed with gzip: its last
 // four bytes say so.
 func programSize(packed []byte) int64 {
@@ -171,7 +213,7 @@ func (s *Service) lookAt(ctx context.Context, host string) (seen, error) {
 	if s.Scripts == nil {
 		return seen{}, refuse(http.StatusConflict, CodeNoProbe, "This build of ferrybox has no probe in it. Releases have it.")
 	}
-	out, err := s.ssh().text(ctx, host, lookScript+s.Scripts.Check(), nil)
+	out, err := s.ssh().text(ctx, host, lookScript(s.seat)+s.Scripts.Check(), nil)
 	if err != nil {
 		return seen{}, err
 	}
@@ -182,6 +224,7 @@ func (s *Service) lookAt(ctx context.Context, host string) (seen, error) {
 	data, _, ok := s.binary(l.Arch)
 	l.Size, l.Files = programSize(data), s.Scripts.Files(l.Docker)
 	l.judge(host, ok)
+	l.Joins = l.Can && s.keeps(l)
 	return l, nil
 }
 

@@ -28,6 +28,7 @@ const (
 	mostContainers = 250
 	mostNames      = 2000
 	mostChannels   = 100
+	mostOthers     = 20
 
 	mostMemory = int64(1) << 50
 	mostDisk   = int64(1) << 60
@@ -36,17 +37,19 @@ const (
 )
 
 // readScript runs the probe there, and asks Docker for the names of its
-// containers when names is set and the user may. It changes nothing. A login
+// containers when names is set and the user may. It changes nothing but the
+// time of this ferrybox's seat, by which others see that it still comes. A login
 // shell can say something of its own first, so there is a mark.
 //
 // The names go first: then the probe's answer, which can be long and is
 // packed, is the rest.
-func readScript(since, fine int64, names bool) string {
+func readScript(seat string, since, fine int64, names bool) string {
 	ask := "no"
 	if names {
 		ask = "yes"
 	}
 	return fmt.Sprintf(`LC_ALL=C; export LC_ALL
+%s=%s; export %s
 p=%s
 [ -x "$p" ] || { printf '\nferrybox-visit missing\n'; exit 0; }
 d=skipped; n=
@@ -60,8 +63,9 @@ fi
 printf '\nferrybox-visit names=%%s\n' "$d"
 [ $d = yes ] && printf '%%s\n' "$n" | head -n %d
 printf 'ferrybox-read\n'
+touch -c %s/%s 2>/dev/null
 exec "$p" read -since %d -fine %d -gzip </dev/null
-`, probe.Program, ask, mostNames, max(1, since), max(1, fine))
+`, probe.SeatEnv, seat, probe.SeatEnv, probe.Program, ask, mostNames, probe.SeatsDir, seat, max(1, since), max(1, fine))
 }
 
 var (
@@ -237,6 +241,15 @@ func checkHead(h *probe.Head) error {
 		channels[id] = c
 	}
 	h.Channels = channels
+	if len(h.Others) > mostOthers {
+		h.Others = h.Others[:mostOthers]
+	}
+	for i := range h.Others {
+		o := &h.Others[i]
+		if o.User = clean(o.User, 64); o.Seen != nil && !sane(*o.Seen) {
+			o.Seen = nil
+		}
+	}
 	return nil
 }
 

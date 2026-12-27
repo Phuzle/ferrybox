@@ -17,7 +17,7 @@ func TestPrint(t *testing.T) {
 	}
 	for name, text := range map[string]string{
 		"install.sh": InstallScript(Install{Dir: "/tmp/up", SHA256: os.Getenv("SUM"), SSHUser: "root", Health: os.Getenv("HEALTH") != ""}),
-		"remove.sh":  RemoveScript(), "check.sh": CheckScript(), "put.sh": PutConfig(),
+		"remove.sh":  RemoveScript(), "leave.sh": LeaveScript("00000000000000aa", false), "check.sh": CheckScript(), "put.sh": PutConfig(),
 	} {
 		if err := os.WriteFile(dir+"/"+name, []byte(text), 0o644); err != nil {
 			t.Fatal(err)
@@ -38,14 +38,19 @@ func shell(t *testing.T) string {
 func TestScripts(t *testing.T) {
 	sh := shell(t)
 	nasty := Install{Dir: "/tmp/it's $(touch x) `y`", SHA256: strings.Repeat("a", 64), SSHUser: `a"b'c; exit`, Health: true}
-	for name, text := range map[string]string{"install": InstallScript(nasty), "remove": RemoveScript(), "check": CheckScript(), "put": PutConfig()} {
+	join := nasty
+	join.Seat, join.Keep, join.Shared = "$(touch x)", true, true
+	for name, text := range map[string]string{"install": InstallScript(nasty), "join": InstallScript(join), "remove": RemoveScript(), "leave": LeaveScript("00000000000000aa", true),
+		"check": CheckScript(), "put": PutConfig(), "put at": PutConfigAt("00000000000000aa")} {
 		cmd := exec.Command(sh, "-n")
 		cmd.Stdin = strings.NewReader(text)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Errorf("%s: %v %s", name, err, out)
 		}
 		// What a removal takes is written out, never put together: a
-		// variable that is empty by mistake would take something else.
+		// variable that is empty by mistake would take something else. But a
+		// seat's name is looked at first, and cannot be empty there.
+		text = strings.ReplaceAll(text, `"/var/lib/ferrybox-probe/seats/${seat:?}"`, "/var/lib/ferrybox-probe/seats/one")
 		for _, line := range strings.Split(text, "\n") {
 			if m := regexp.MustCompile(`\brm -r?f+ (.*)`).FindStringSubmatch(line); m != nil && strings.ContainsAny(strings.Split(m[1], ";")[0], "$*`") {
 				t.Errorf("%s removes what is not written out: %s", name, line)

@@ -478,7 +478,7 @@ func (s *Service) upkeep(ctx context.Context, now time.Time) error {
 	}
 	on := map[string]bool{}
 	for _, h := range list {
-		on[h.Host] = h.On && !h.Old
+		on[h.Host] = h.On && !h.Old && !h.Left
 	}
 	errs := []error{s.makeKeys(ctx, c, on, now)}
 	if c = s.relay(); c != nil { // it may be shared now

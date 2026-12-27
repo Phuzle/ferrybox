@@ -9,6 +9,7 @@
 package unit
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/Phuzle/ferrybox/internal/probe"
@@ -34,33 +35,59 @@ type Install struct {
 	SHA256  string // of Upload, hex
 	SSHUser string // who ferrybox logs in as: the inbox becomes theirs
 	Health  bool   // with the part that asks Docker for health checks, as root
+	// Seat is the ferrybox's own (probe.ValidSeat). "": it leaves its Config
+	// in the Inbox, as before there were seats.
+	Seat string
+	// Keep leaves the program that is there as it is, and goes on running:
+	// others use it, and it is not older. Dir and SHA256 are not needed then.
+	Keep bool
+	// Shared: the Config in the Inbox is this ferrybox's own, from when it had
+	// no seat, and goes.
+	Shared bool
 }
 
 // InstallScript installs or updates the probe, or switches Health, and starts
 // it. It runs as root and answers when the probe runs and `ferrybox-probe
 // read` works. If anything fails, the server is as before: the older probe
 // runs again, or there is none. The key, the Config and the figures survive
-// an update.
+// an update. So do the other ferryboxes' seats.
 //
 // Standard output has a line for each step that begins (StepOf). A failure
 // ends with 1, and the last line of standard error says why, for people.
 func InstallScript(in Install) string {
 	return script(installText,
-		"dir", in.Dir, "sum", in.SHA256, "ssh_user", in.SSHUser, "health", onOff(in.Health))
+		"dir", in.Dir, "sum", in.SHA256, "ssh_user", in.SSHUser, "health", onOff(in.Health), "seat", in.Seat, "keep", onOff(in.Keep), "shared", onOff(in.Shared),
+		"most_seats", strconv.Itoa(probe.MostSeats))
 }
 
 // RemoveScript stops the probe and removes its program, units, user, key,
 // settings and figures. It runs as root, and is also right when only a part
 // is there or nothing. StepOf works for it too.
-func RemoveScript() string { return script(removeText) }
+func RemoveScript() string { return script(removeText, "seat", "", "shared", "") }
+
+// LeaveScript takes a ferrybox's seat away, as root. When nobody else uses the
+// probe, it is RemoveScript; else StepStays is its last step. shared: this one
+// had no seat, and the Config in the Inbox is its own.
+func LeaveScript(seat string, shared bool) string {
+	return script(removeText, "seat", seat, "shared", onOff(shared))
+}
 
 // CheckScript only looks, as the ssh user. ParseCheck reads its answer.
 func CheckScript() string { return script(checkText) }
 
+// NoPlace is the exit code of PutConfig when this user cannot leave one there.
+const NoPlace = 3
+
+// PutConfigAt is PutConfig for a ferrybox with a seat.
+func PutConfigAt(seat string) string {
+	folder := probe.SeatsDir + "/" + seat
+	return putText(folder, folder+"/"+probe.SeatFile)
+}
+
 // PutConfig is a command for the ssh user: it takes what probe.Seal made from
 // standard input and leaves it in the inbox. The probe looks there every 15
 // seconds; Head.Config or Head.ConfigError says what became of it.
-func PutConfig() string { return putText }
+func PutConfig() string { return putText(probe.Inbox, probe.InboxFile) }
 
 // The steps of InstallScript and RemoveScript.
 const (
@@ -69,6 +96,7 @@ const (
 	StepStart  = "start"  // the units, and the start with its limits
 	StepStop   = "stop"   // remove: it stops
 	StepRemove = "remove" // remove: everything goes
+	StepStays  = "stays"  // leave: others use it, so it stays
 )
 
 const stepMark = "ferrybox-step "

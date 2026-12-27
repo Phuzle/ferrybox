@@ -187,13 +187,23 @@ var noon = time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
 // fakeScripts put the fake probe in the server's folder.
 type fakeScripts struct{}
 
-func (fakeScripts) Install(dir, sum, user string, health bool) string {
+func (fakeScripts) Install(in Install) string {
+	retire := ""
+	if in.Shared || !in.Keep {
+		retire = "rm -f inbox/config"
+	}
+	if in.Keep {
+		return fmt.Sprintf(`set -e
+echo 'step user'; mkdir -p "$FAKE/seats/%s"; %s
+echo 'step start'
+`, in.Seat, retire)
+	}
 	return fmt.Sprintf(`set -e
 echo 'step copy'; [ "$(shasum -a 256 < '%s/%s' | cut -d' ' -f1)" = %s ] || { echo 'the program arrived damaged' >&2; exit 1; }
-echo 'step user'; echo '%s %t' > "$FAKE/installed"; mkdir -p "$FAKE/inbox"
+echo 'step user'; echo '%s %t' > "$FAKE/installed"; mkdir -p "$FAKE/seats/%s"; %s
 echo 'step start'; [ ! -e "$FAKE/nostart" ] || { echo 'it does not start' >&2; exit 1; }
 cp "$FAKE/program" probe
-`, dir, Upload, sum, user, health)
+`, in.Dir, Upload, in.SHA256, in.User, in.Health, in.Seat, retire)
 }
 
 func (fakeScripts) Check() string {
@@ -228,10 +238,24 @@ func (fakeScripts) ParseCheck(out string) (Found, error) {
 }
 
 func (fakeScripts) Remove() string {
-	return "echo 'step stop'; echo 'step remove'; rm -rf probe installed inbox\n"
+	return "echo 'step stop'; echo 'step remove'; rm -rf probe installed inbox seats\n"
 }
 
-func (fakeScripts) PutConfig() string { return "cat > inbox/new && mv -f inbox/new inbox/config\n" }
+func (f fakeScripts) Leave(seat string, shared bool) string {
+	out := "echo 'step stop'; rm -rf 'seats/" + seat + "'\n"
+	if shared {
+		out += "rm -f inbox/config\n"
+	}
+	return out + "if [ -e inbox/config ] || [ -n \"$(ls seats)\" ]; then echo 'step stays'; exit 0; fi\n" + f.Remove()
+}
+
+func (fakeScripts) PutConfig(seat string) string {
+	folder := "inbox"
+	if seat != "" {
+		folder = "seats/" + seat
+	}
+	return fmt.Sprintf("[ -w %[1]s ] || exit %[2]d; cat > %[1]s/new && mv -f %[1]s/new %[1]s/config\n", folder, NoPlace)
+}
 
 func (fakeScripts) Step(line string) (string, bool) { return strings.CutPrefix(line, "step ") }
 

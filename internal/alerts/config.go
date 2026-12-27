@@ -247,6 +247,8 @@ func (s *Service) settingsNow() Settings {
 		k := s.heads[h.Host]
 		switch {
 		case !h.On:
+		case h.Left:
+			out.Sending[h.Host] = "left"
 		case h.Old, k != nil && k.head.Protocol != 0 && k.head.Protocol < probe.Protocol:
 			out.Sending[h.Host] = "old"
 		case k != nil && k.built != "" && k.head.Config == k.built:

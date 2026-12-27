@@ -22,7 +22,9 @@ var removeText string
 var checkText string
 
 // putText writes for the folder's group (it is set-group-ID), then renames.
-const putText = "umask 027 && cat > " + probe.Inbox + "/.new && mv -f " + probe.Inbox + "/.new " + probe.InboxFile
+func putText(folder, file string) string {
+	return "[ -w " + folder + " ] || exit " + strconv.Itoa(NoPlace) + "; umask 027 && cat > " + folder + "/.new && mv -f " + folder + "/.new " + file
+}
 
 // script puts values before a text. Everything is in a function that the last
 // line calls: sh reads a script as it runs it, and one that was cut must not
@@ -188,7 +190,7 @@ func files(health bool) []File {
 	list := []File{
 		{probe.Program, "the program, checked against a sum built into ferrybox"},
 		{probe.UnitFile, "starts it, and holds it to its limits"},
-		{probe.DataDir, "its figures for 7 days, at most 11 MB, and the settings that ferrybox leaves there"},
+		{probe.DataDir, "its figures for 7 days, at most 11 MB, and the settings that each ferrybox leaves there, sealed"},
 		{probe.KeyDir, "its key, which only root and the probe can read"},
 		{probe.User, "the user it runs as, without rights and without a login"},
 		{"/var/lib/systemd/credential.secret", "systemd's own key for this server, if there is none yet: it encrypts the probe's key. It stays, as other services may use it by then"},
