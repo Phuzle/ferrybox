@@ -46,6 +46,32 @@ The first time, the page asks for all topics, because Relay lets only such a key
 
 Relay asks how long the key is to last. Choose no end. When a key ends, no alert arrives, and Relay stops watching your servers without a word. If your key has an end, ferrybox shows it, and reminds you 14 days before. Connect again then, and each server gets a new key.
 
+### A Relay server of your own
+
+ferrybox connects to `https://relay.phuzle.com`. If you run a Relay server yourself, give ferrybox its address before you connect, in the variable `FERRYBOX_RELAY_URL`. The background service has to have it, not only your terminal.
+
+On a Mac:
+
+```sh
+launchctl setenv FERRYBOX_RELAY_URL https://relay.example.com
+launchctl kickstart -k gui/$(id -u)/dev.phuzle.ferrybox
+```
+
+On Linux, run `systemctl --user edit ferrybox`, add these lines, and save:
+
+```ini
+[Service]
+Environment=FERRYBOX_RELAY_URL=https://relay.example.com
+```
+
+Then run `systemctl --user restart ferrybox`.
+
+Now connect Relay as above. The page that opens must be one of your own server. If Relay was connected before, remove that channel first.
+
+- **The address** starts with `https://` and has nothing after the name, except a port if you need one. Your servers send to it themselves, so they must reach it too, and must trust its certificate. `localhost` does not work for them.
+- **How long it stays:** ferrybox reads the variable only while you connect. After that it keeps the address with the channel, and each monitored server gets it together with its key. A restart or an upgrade does not change that.
+- **When you connect again**, the variable must be there again. On a Mac it is gone once you log out or restart the computer, so set it again first. On Linux it stays, also after an upgrade.
+
 ### What a server gets
 
 A server that sends its own alerts needs to know where to. ferrybox puts that on it encrypted, and only for channels that a rule for that server uses.
