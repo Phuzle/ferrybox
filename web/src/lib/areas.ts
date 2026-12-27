@@ -3,7 +3,7 @@
 
 import { BellRingIcon, CloudIcon, ContainerIcon, DatabaseBackupIcon, KeyRoundIcon, LayoutDashboardIcon, ScrollTextIcon, SlidersHorizontalIcon, TerminalIcon, type LucideIcon } from "lucide-react"
 
-import { alertsPage, allPages, homePage, isActivePath, routeFor, sections, settingsPage, settingsTabs, timelinePage, type Page } from "@/lib/nav"
+import { alertsPage, allPages, homePage, isActivePath, redirectFor, routeFor, sections, settingsPage, settingsTabs, timelinePage, type Page } from "@/lib/nav"
 
 export type Area = {
   id: string
@@ -93,9 +93,10 @@ export function rememberPage(path: string, store: Pick<Storage, "getItem" | "set
 }
 
 // areaPath is where the area's icon goes. Only a page the area has now
-// counts, whatever is stored.
+// counts, whatever is stored; a page that moved counts as its new address.
 export function areaPath(a: Area, store: Pick<Storage, "getItem"> = localStorage): string {
-  const last = lastPages(store)[a.id]
+  const stored = lastPages(store)[a.id]
+  const last = typeof stored === "string" ? (redirectFor(stored) ?? stored) : undefined
   return (pagesOf(a).find((p) => p.path === last) ?? pagesOf(a)[0]).path
 }
 

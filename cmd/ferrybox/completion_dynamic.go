@@ -20,7 +20,7 @@ import (
 )
 
 // completeCommand is the hidden command the completion scripts run for
-// names: `ferrybox __complete hosts|groups|keys|forwards|tenants|profiles|sessions|containers|servers|alerts|rules|channels`.
+// names: `ferrybox __complete hosts|groups|keys|forwards|apps|profiles|sessions|containers|servers|alerts|rules|channels`.
 // It prints one name per line, optionally followed by a tab and a short
 // description. It only reads: ~/.ssh/config, ~/.aws/config, and the
 // workspace's database opened read-only (never created, never migrated),
@@ -34,7 +34,8 @@ var completeKinds = map[string]func(ctx context.Context) []string{
 	"groups":     completeGroups,
 	"keys":       completeKeys,
 	"forwards":   completeForwards,
-	"tenants":    completeTenants,
+	"apps":       completeApps,
+	"tenants":    completeApps, // completion scripts from before ask for this
 	"profiles":   completeProfiles,
 	"sessions":   completeSessions,
 	"plugins":    completePlugins,
@@ -50,7 +51,7 @@ const completeTimeout = 2 * time.Second
 
 func runComplete(args []string, stdout, stderr io.Writer) int {
 	if len(args) != 1 || completeKinds[args[0]] == nil {
-		fmt.Fprintln(stderr, "Usage: "+prog+" "+completeCommand+" hosts|groups|keys|forwards|tenants|profiles|sessions|plugins|containers|servers|alerts|rules|channels")
+		fmt.Fprintln(stderr, "Usage: "+prog+" "+completeCommand+" hosts|groups|keys|forwards|apps|profiles|sessions|plugins|containers|servers|alerts|rules|channels")
 		return exitUsage
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), completeTimeout)
@@ -140,7 +141,7 @@ func completeGroups(ctx context.Context) []string {
 	return completeQuery(ctx, `SELECT name FROM ssh_groups ORDER BY name`, func(r []string) string { return completeLine(r[0], "") })
 }
 
-func completeTenants(ctx context.Context) []string {
+func completeApps(ctx context.Context) []string {
 	return completeQuery(ctx, `SELECT name, CASE disabled WHEN 0 THEN '' ELSE 'disabled' END FROM sync_tenants ORDER BY name`,
 		func(r []string) string { return completeLine(r[0], r[1]) })
 }

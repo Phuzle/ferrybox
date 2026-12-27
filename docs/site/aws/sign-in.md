@@ -21,7 +21,7 @@ You need the AWS CLI. `ferrybox aws tools` says what is missing, and `ferrybox a
 ## What you see
 
 - [SSO](dashboard:/aws/sso) lists your sessions, and under **Left** how long each sign-in still works.
-- [Sessions](dashboard:/aws/sessions) lists your **profiles**, and whether each one works now.
+- [Profiles](dashboard:/aws/profiles) lists your profiles, and whether each one works now.
 
 ferrybox reads `~/.aws/config`, so what you had before is there too.
 
@@ -47,7 +47,7 @@ Choose **Sign in** or **Renew** on the line of the session, or run `ferrybox aws
 
 ## Choose a default profile
 
-Open the menu of a profile and choose **Make default**. New shells use it if this line is in your `~/.zshrc` or `~/.bashrc`:
+On the Profiles page, open the menu of a profile and choose **Make default**. New shells use it if this line is in your `~/.zshrc` or `~/.bashrc`:
 
 ```bash
 eval "$(ferrybox aws env)"

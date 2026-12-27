@@ -16,10 +16,10 @@ import { keysLabel, keysState, type KeysAction } from "@/lib/aws-keys"
 import { sentence } from "@/lib/format"
 import { Link } from "@/lib/router"
 import { useQuery } from "@/lib/use-query"
-import { checkProfile, setDefaultProfile } from "@/pages/aws-sessions"
+import { checkProfile, setDefaultProfile } from "@/pages/aws-profiles"
 import type { SSOList } from "@/pages/aws-sso"
 
-// AWSProfilePage is one AWS profile's own page (/aws/sessions/:profile,
+// AWSProfilePage is one AWS profile's own page (/aws/profiles/:profile,
 // convention 2): who aws says you are with it, its credentials, what
 // ~/.aws/config says, and links to its SSO session and its databases.
 export function AWSProfilePage({ profile }: { profile: string }) {

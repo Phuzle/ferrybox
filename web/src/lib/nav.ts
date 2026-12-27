@@ -27,12 +27,12 @@ function forwardPageTitle(id: string) {
 }
 
 // syncTaskTitle names a restore's or check's page from the cached tasks
-// ("Restore acme/nightly"; "Task" until loaded).
+// ("Restore acme/nightly"; "Restore or check" until loaded).
 function syncTaskTitle(id: string) {
   const t =
     queryCache.state<{ tasks: SyncTask[] }>(syncKeys.tasks).data?.tasks.find((x) => x.id === id) ??
     queryCache.state<{ task: SyncTask }>(syncKeys.task(id)).data?.task
-  return t ? taskTitle(t) : "Task"
+  return t ? taskTitle(t) : "Restore or check"
 }
 
 function restoreTestTitle(id: string) {
@@ -136,7 +136,7 @@ export const sections: { label: string; pages: Page[] }[] = [
         path: "/sync/apps",
         icon: BoxesIcon,
         section: "Sync",
-        cli: "tenants ls",
+        cli: "apps ls",
         keywords: ["backups", "tenants", "token", "retention"],
       },
       {
@@ -163,11 +163,11 @@ export const sections: { label: string; pages: Page[] }[] = [
         keywords: ["backups", "jobs", "restore", "browse", "diff", "download"],
       },
       {
-        title: "Tasks",
+        title: "Restores and checks",
         path: "/sync/tasks",
         icon: ListChecksIcon,
         section: "Sync",
-        keywords: ["restores", "verify", "checks", "progress"],
+        keywords: ["tasks", "verify", "progress", "backups"],
       },
       {
         title: "Integrity",
@@ -246,11 +246,12 @@ export const sections: { label: string; pages: Page[] }[] = [
         cli: "aws sso",
       },
       {
-        title: "Sessions",
-        path: "/aws/sessions",
+        title: "Profiles",
+        path: "/aws/profiles",
         icon: CloudIcon,
         section: "AWS",
         cli: "aws status",
+        keywords: ["sessions", "accounts", "roles", "credentials", "default profile"],
       },
       {
         title: "Databases",
@@ -393,6 +394,7 @@ export const redirects: Record<string, string> = {
   "/about": aboutPage.path, // its address before it was a tab
   [alertsPage.path]: alertTabs[0].path,
   "/docker/alerts": alertTabs[0].path, // Docker's had a page of their own
+  "/aws/sessions": "/aws/profiles", // its name before
 }
 
 // redirectFor is where an address goes instead, or undefined. A trailing
@@ -402,6 +404,9 @@ export function redirectFor(path: string, search = ""): string | undefined {
   // One of Docker's alerts, as notifications from before link to it.
   const old = matchPath("/docker/alerts/:id", p)
   if (old) return buildPath("/alerts/:id", { id: dockerId(old.id, new URLSearchParams(search).get("at") ?? "") })
+  // An AWS profile's page, as notifications and the timeline from before link to it.
+  const profile = matchPath("/aws/sessions/:profile", p)
+  if (profile) return buildPath("/aws/profiles/:profile", profile) + search
   const to = redirects[p]
   return to && to + (p.startsWith("/docker/") ? "" : search)
 }
@@ -462,7 +467,7 @@ export const detailRoutes: DetailRoute[] = [
   { pattern: "/docker/containers/:name", parent: "/docker/containers", title: (p) => p.name, listParams: ["at"] },
   { pattern: "/docker/rules/:id", parent: "/docker/rules", title: (p) => dockerRuleTitle(p.id), listParams: ["at"] },
   { pattern: "/aws/sso/:name", parent: "/aws/sso", title: (p) => p.name },
-  { pattern: "/aws/sessions/:profile", parent: "/aws/sessions", title: (p) => p.profile },
+  { pattern: "/aws/profiles/:profile", parent: "/aws/profiles", title: (p) => p.profile },
 ]
 
 export type Route = {

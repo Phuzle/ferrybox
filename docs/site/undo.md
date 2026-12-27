@@ -55,7 +55,7 @@ Words in capitals are for you to fill in. `ferrybox forwards ls` shows the ID of
 | Added a job | The job, **More**, **Remove**, shows the command | `ferrybox sync jobs rm APP/JOB` |
 | Set a schedule | The job, **Schedule**, or **Pause** | `ferrybox sync schedule rm APP/JOB` |
 | Started a run | The run, **Cancel** | `ferrybox sync runs cancel ID` |
-| Disabled an app | The app, **More**, **Enable** | `ferrybox tenants enable APP` |
+| Disabled an app | The app, **More**, **Enable** | `ferrybox apps enable APP` |
 | Restored a backup | Delete the new folder | `rm -r FOLDER` |
 | Set how long snapshots are kept | The job, **Retention**. What is gone stays gone | `ferrybox snapshots keep APP/JOB -days 30 -last 7` |
 | Turned test restores on | [Test restores](dashboard:/sync/tests), **Never** | `ferrybox sync tests schedule APP off` |
@@ -66,7 +66,7 @@ Words in capitals are for you to fill in. `ferrybox forwards ls` shows the ID of
 | --- | --- | --- |
 | Added, changed or deleted a session or a profile | [Config history](dashboard:/aws/history), **Revert…** | `ferrybox aws revert ID` |
 | Moved keys to the Keychain | The profile, **Put back in the file** | `ferrybox aws keys restore PROFILE` |
-| Set a default profile | [Sessions](dashboard:/aws/sessions), **Clear default** | `ferrybox aws default -clear` |
+| Set a default profile | [Profiles](dashboard:/aws/profiles), **Clear default** | `ferrybox aws default -clear` |
 | Signed in | The session, **Sign out** | `aws sso logout` ends all sign-ins |
 | Added a cluster to the kubeconfig | [Contexts](dashboard:/aws/contexts), the menu of the row, **Remove from kubeconfig…** | `kubectl config delete-context NAME` |
 | Changed the current context | [Contexts](dashboard:/aws/contexts), **Use** on the one before | `ferrybox kube use CONTEXT` |
@@ -94,7 +94,7 @@ To remove ferrybox completely, see [Install](install.md#remove).
 - **A new token for an app.** The old one stops working at once.
 - **Removing a tunnel** deletes its history and log. The tunnel itself you can add again.
 - **The steps of a [server setup](ssh/server-setup.md#take-it-back).** Updates, packages and the new user stay on the server. You can undo each one there by hand. A firewall or SSH change that locks you out takes itself back within 90 seconds.
-- **Deleting a retired receipt key** (`ferrybox tenants keys rm`). Its signature is gone from every receipt.
+- **Deleting a retired receipt key** (`ferrybox apps keys rm`). Its signature is gone from every receipt.
 - **A backup is not a way back for the app.** Loading old data into a live app is your step. ferrybox does not touch the app.
 
 ## Where the backups of your files are

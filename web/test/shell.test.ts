@@ -202,7 +202,7 @@ describe("links", () => {
 
   test("objects link to their own pages", () => {
     expect(hostHref("web prod")).toBe("/ssh/hosts/web%20prod")
-    expect(profileHref("dev")).toBe("/aws/sessions/dev")
+    expect(profileHref("dev")).toBe("/aws/profiles/dev")
     expect(ssoHref("corp")).toBe("/aws/sso/corp")
     // The links the daemon's alerts carry open the same pages.
     for (const link of [hostHref("web prod"), profileHref("dev"), ssoHref("corp")]) {

@@ -404,7 +404,7 @@ export function databasesPath(profile?: string) {
 }
 
 // sessionPath is an AWS profile's own page (its sign-in, identity and
-// links), /aws/sessions/:profile.
+// links), /aws/profiles/:profile.
 export function sessionPath(profile: string) {
   return profilePath(profile)
 }

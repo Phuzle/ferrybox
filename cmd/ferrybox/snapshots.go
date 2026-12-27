@@ -38,7 +38,7 @@ func runSnapshots(args []string, stdout, stderr io.Writer) int {
 	help := func(w io.Writer) {
 		fmt.Fprintln(w, "Usage: "+prog+" snapshots [-workspace dir] <command> [flags]")
 		fmt.Fprintln(w)
-		fmt.Fprintln(w, "A snapshot is <tenant>/<job>@<tag>; <tenant>/<job> alone means its latest.")
+		fmt.Fprintln(w, "A snapshot is <app>/<job>@<tag>; <app>/<job> alone means its latest.")
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "Commands:")
 		writeCommands(w, snapshotsCommands)
@@ -81,7 +81,7 @@ func snapshotsList(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("snapshots ls", stderr)
 	asJSON := fs.Bool("json", false, "print JSON")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: "+prog+" snapshots ls [-json] [<tenant> | <tenant>/<job>]")
+		fmt.Fprintln(stderr, "Usage: "+prog+" snapshots ls [-json] [<app> | <app>/<job>]")
 		fs.PrintDefaults()
 	}
 	pos, code, ok := parseMixed(fs, args)
@@ -97,7 +97,7 @@ func snapshotsList(args []string, stdout, stderr io.Writer) int {
 		var hasJob bool
 		tenant, job, hasJob = strings.Cut(pos[0], "/")
 		if !protocol.ValidName(tenant) || (hasJob && !protocol.ValidName(job)) {
-			fmt.Fprintf(stderr, prog+" snapshots ls: %q is not <tenant> or <tenant>/<job>\n", pos[0])
+			fmt.Fprintf(stderr, prog+" snapshots ls: %q is not <app> or <app>/<job>\n", pos[0])
 			return exitUsage
 		}
 	}
@@ -175,7 +175,7 @@ func snapshotsShow(args []string, stdout, stderr io.Writer) int {
 	var keys keyList
 	fs.Var(&keys, "key", "trust this receipt `key` (repeat; default the daemon's keys)")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: "+prog+" snapshots show [-files] [-json] <tenant>/<job>[@tag]")
+		fmt.Fprintln(stderr, "Usage: "+prog+" snapshots show [-files] [-json] <app>/<job>[@tag]")
 		fs.PrintDefaults()
 	}
 	pos, code, ok := parseMixed(fs, args)
@@ -268,7 +268,7 @@ func snapshotsDiff(args []string, stdout, stderr io.Writer) int {
 	var keys keyList
 	fs.Var(&keys, "key", "trust this receipt `key` (repeat; default the daemon's keys)")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: "+prog+" snapshots diff [-json] <tenant>/<job>@<tag> <tenant>/<job>@<tag> | @<tag>")
+		fmt.Fprintln(stderr, "Usage: "+prog+" snapshots diff [-json] <app>/<job>@<tag> <app>/<job>@<tag> | @<tag>")
 		fmt.Fprintln(stderr, "  The second may be just @<tag>, for another snapshot of the same job.")
 		fs.PrintDefaults()
 	}
@@ -329,7 +329,7 @@ func snapshotsVerify(args []string, stdout, stderr io.Writer) int {
 	var keys keyList
 	fs.Var(&keys, "key", "trust this receipt `key` (repeat; default the daemon's keys)")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: "+prog+" snapshots verify [-json] <tenant>/<job>[@tag]")
+		fmt.Fprintln(stderr, "Usage: "+prog+" snapshots verify [-json] <app>/<job>[@tag]")
 		fmt.Fprintln(stderr, "  Checks the receipt and the manifest, then reads every blob and checks its id.")
 		fs.PrintDefaults()
 	}
@@ -377,7 +377,7 @@ func snapshotsKeep(args []string, stdout, stderr io.Writer) int {
 	days := fs.Int("days", -1, "keep every snapshot from the last `n` days")
 	last := fs.Int("last", -1, "and at least the `n` newest (1 or more)")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: "+prog+" snapshots keep <tenant>/<job> [-days n] [-last n]")
+		fmt.Fprintln(stderr, "Usage: "+prog+" snapshots keep <app>/<job> [-days n] [-last n]")
 		fmt.Fprintln(stderr, "  Without flags, shows the job's retention. The newest snapshot is always kept.")
 		fs.PrintDefaults()
 	}
@@ -391,7 +391,7 @@ func snapshotsKeep(args []string, stdout, stderr io.Writer) int {
 	}
 	tenant, job, ok := strings.Cut(pos[0], "/")
 	if !ok || !protocol.ValidName(tenant) || !protocol.ValidName(job) {
-		fmt.Fprintf(stderr, prog+" snapshots keep: %q is not <tenant>/<job>\n", pos[0])
+		fmt.Fprintf(stderr, prog+" snapshots keep: %q is not <app>/<job>\n", pos[0])
 		return exitUsage
 	}
 	return withSync(stderr, "snapshots keep", snapshotsWorkspace, false, func(ctx context.Context, e *syncEnv) error {
@@ -406,7 +406,7 @@ func snapshotsKeep(args []string, stdout, stderr io.Writer) int {
 			}
 		}
 		if cur == nil {
-			return fmt.Errorf("tenant %s has no job %s", tenant, job)
+			return fmt.Errorf("app %s has no job %s", tenant, job)
 		}
 		if *days < 0 && *last < 0 {
 			fmt.Fprintf(stdout, "%s/%s keeps %s.\n", tenant, job, keepText(cur.KeepDays, cur.KeepLast))

@@ -22,9 +22,9 @@ const TokenMaxBytes = 256
 
 var (
 	// ErrTenantExists: AddTenant found a tenant with that name.
-	ErrTenantExists = errors.New("tenant already exists")
+	ErrTenantExists = errors.New("app already exists")
 	// ErrTenantUnknown: there is no tenant with that name.
-	ErrTenantUnknown = errors.New("no such tenant")
+	ErrTenantUnknown = errors.New("no such app")
 	// ErrUnauthorized: the token is malformed or belongs to no tenant.
 	ErrUnauthorized = errors.New("unknown token")
 )
@@ -74,7 +74,7 @@ func (s *Store) AddTenant(ctx context.Context, name string) (token string, err e
 // out of the way first. A nil tokenHash means that it has no token.
 func (s *Store) addTenant(ctx context.Context, name string, tokenHash []byte) error {
 	if !protocol.ValidName(name) {
-		return fmt.Errorf("%q is not a valid tenant name: 1 to 63 of a-z, 0-9 and -, starting with a letter or digit", name)
+		return fmt.Errorf("%q is not a valid app name: 1 to 63 of a-z, 0-9 and -, starting with a letter or digit", name)
 	}
 	gone, err := s.clearTenantDir(ctx, name)
 	if gone != "" {

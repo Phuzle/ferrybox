@@ -16,7 +16,7 @@ const files = (dir: string, end: RegExp): string[] => (existsSync(dir) ? readdir
 
 const guides = new Map(files(site, /\.md$/).map((f) => [f.replace(/\.md$/, ""), parseGuide(readFileSync(join(site, f), "utf8"))]))
 
-// missing is what is asked for and not there: "sync/restore#tasks".
+// missing is what is asked for and not there: "sync/restore#restores-and-checks".
 const missing = (refs: { slug: string; anchor?: string }[]) =>
   [...new Set(refs.filter(({ slug, anchor }) => !guides.has(slug) || (anchor && !guides.get(slug)!.headings.some((h) => h.id === anchor))).map(({ slug, anchor }) => (anchor ? `${slug}#${anchor}` : slug)))].sort()
 
@@ -27,7 +27,7 @@ describe("the table", () => {
   })
 
   test("a page's own line wins, and the end of the address does not matter", () => {
-    expect(guideFor("/sync/tasks/12")).toEqual({ slug: "sync/restore", anchor: "tasks" })
+    expect(guideFor("/sync/tasks/12")).toEqual({ slug: "sync/restore", anchor: "restores-and-checks" })
     expect(guideFor("/ssh/hosts/web-prod/setup")).toEqual({ slug: "ssh/server-setup", anchor: undefined })
     expect(guideFor("/keys/")).toEqual(guideFor("/keys"))
     expect(guideFor("/nowhere")).toBeUndefined()

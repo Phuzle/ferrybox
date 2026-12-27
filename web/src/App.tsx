@@ -90,7 +90,6 @@ import { SSHForwardsPage } from "@/pages/ssh-forwards"
 import { KeysPage } from "@/pages/keys"
 import { KeyPage } from "@/pages/key"
 import { LoginPage } from "@/pages/login"
-import { AWSSessionsPage } from "@/pages/aws-sessions"
 import { PlaceholderPage } from "@/pages/placeholder"
 import { SettingsPage } from "@/pages/settings"
 import { openUpdates } from "@/pages/settings-updates"
@@ -112,6 +111,7 @@ import { AWSSSOPage } from "@/pages/aws-sso"
 import { AWSHistoryPage } from "@/pages/aws-history"
 import { AWSSSOSessionPage } from "@/pages/aws-sso-session"
 import { AWSProfilePage } from "@/pages/aws-profile"
+import { AWSProfilesPage } from "@/pages/aws-profiles"
 import { SyncStoragePage } from "@/pages/sync-storage"
 import { SyncTestPage, SyncTestsPage } from "@/pages/sync-tests"
 import { SyncNewPage } from "@/pages/sync-new"
@@ -414,7 +414,7 @@ function Dashboard({
             <SSHForwardPage key={route.params.id} id={route.params.id} />
           ) : route?.detail?.pattern === "/aws/sso/:name" ? (
             <AWSSSOSessionPage key={route.params.name} name={route.params.name} />
-          ) : route?.detail?.pattern === "/aws/sessions/:profile" ? (
+          ) : route?.detail?.pattern === "/aws/profiles/:profile" ? (
             <AWSProfilePage key={route.params.profile} profile={route.params.profile} />
           ) : route?.detail?.pattern === "/keys/:id" ? (
             <KeyPage key={route.params.id} id={route.params.id} hosts={hosts} prompts={prompts} />
@@ -463,8 +463,8 @@ function Dashboard({
             <AWSHistoryPage />
           ) : page.path === "/aws/sso" ? (
             <AWSSSOPage />
-          ) : page.path === "/aws/sessions" ? (
-            <AWSSessionsPage />
+          ) : page.path === "/aws/profiles" ? (
+            <AWSProfilesPage />
           ) : page.parent === "/settings" ? (
             <SettingsPage status={status} path={page.path} onLock={onSignOut} />
           ) : page.path === "/aws/databases" ? (

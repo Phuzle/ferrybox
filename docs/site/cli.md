@@ -68,9 +68,10 @@ See [Sync](sync/overview.md).
 | Command | What it does |
 | --- | --- |
 | `ferrybox approve CODE` | Sets up a backup from the dashboard |
-| `ferrybox tenants ls` | Lists your apps |
+| `ferrybox apps ls` | Lists all your apps, and what their backups use |
+| `ferrybox apps add APP` | Adds an app that sends its own backups, and shows its token |
 | `ferrybox sync connections ls` | Lists the servers that backups come from |
-| `ferrybox sync apps ls` | Lists the apps that ferrybox fetches, with their jobs |
+| `ferrybox sync apps ls` | Lists only the apps that ferrybox fetches over ssh, with their jobs |
 | `ferrybox sync run APP/JOB` | Runs a backup now |
 | `ferrybox sync runs ls` | Lists runs |
 | `ferrybox sync schedule ls` | Shows when jobs run, and which are late |

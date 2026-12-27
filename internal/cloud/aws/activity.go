@@ -86,7 +86,7 @@ func (s *Sessions) Activity() []activity.Item {
 			ID: awsCheckPrefix + profile, Kind: activity.KindAWSCheck, Ref: profile,
 			Title: "Check AWS profile " + profile, Detail: "Asking AWS who this profile is",
 			State: activity.Running, Started: f.started, Updated: f.started,
-			Link: "/aws/sessions/" + url.PathEscape(profile),
+			Link: "/aws/profiles/" + url.PathEscape(profile),
 		})
 	}
 	return out

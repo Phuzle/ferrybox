@@ -65,6 +65,10 @@ describe("where an icon goes", () => {
     expect(areaPath(area("aws"), store)).toBe("/aws/sso")
   })
 
+  test("a page that has a new address since then is still the last one", () => {
+    expect(areaPath(area("aws"), memory('{"aws":"/aws/sessions"}'))).toBe("/aws/profiles")
+  })
+
   test("only to a page the area has, whatever is stored", () => {
     for (const bad of ["{", "null", "3", '{"sync":"https://example.com"}', '{"sync":"/keys"}', '{"sync":4}']) expect(areaPath(area("sync"), memory(bad))).toBe("/sync/apps")
   })

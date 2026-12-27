@@ -66,12 +66,12 @@ export function checkProfile(profile: string) {
   })
 }
 
-// AWSSessionsPage lists the AWS profiles (/aws/sessions): what aws last
+// AWSProfilesPage lists the AWS profiles (/aws/profiles): what aws last
 // answered for each, its SSO session and how long its sign-in and role
 // session last. ?sso=<name> shows one SSO session's profiles (the SSO
 // pages link here). A row opens the profile's own page. SSO sessions
 // themselves are on their own page (/aws/sso).
-export function AWSSessionsPage() {
+export function AWSProfilesPage() {
   const status = useQuery<AWSStatus>(awsKeys.status, { pollMs: 15_000 })
   const config = useQuery<AWSProfiles>(awsKeys.profiles, { pollMs: 60_000 })
   const sso = useSearchParam("sso")
@@ -92,8 +92,8 @@ export function AWSSessionsPage() {
   return (
     <>
       <PageHeader
-        title="Sessions"
-        summary={<>The AWS profiles on this Mac, one for each account and role, and whether they work now. <LearnMore slug="aws/sign-in" what="AWS profiles" /></>}
+        title="Profiles"
+        summary={<>Each one is an AWS account with a role. Here you see which work now. <LearnMore slug="aws/sign-in" what="AWS profiles" /></>}
         actions={
           <>
             {status.data?.settings.default_profile && (

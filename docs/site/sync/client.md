@@ -19,7 +19,7 @@ If ferrybox can log in, let it [fetch the backups](overview.md#make-a-backup) in
 3. Copy the **token** now. It is the password of the app, and ferrybox shows it only once.
 
 ```bash
-ferrybox tenants add shop
+ferrybox apps add shop
 ```
 
 This also shows the settings for the client: the address, the token and the **receipt key**. A receipt is a signed note that a backup arrived whole. With the key, the client can check that note.
@@ -103,8 +103,8 @@ All of these are in the **More** menu of the app too.
 
 | To do | Command | Undo |
 | --- | --- | --- |
-| Refuse backups for some time (**Disable**) | `ferrybox tenants disable shop` | `ferrybox tenants enable shop` |
-| Make a new token (**Rotate token**) | `ferrybox tenants token shop` | None. The old token stops working at once |
+| Refuse backups for some time (**Disable**) | `ferrybox apps disable shop` | `ferrybox apps enable shop` |
+| Make a new token (**Rotate token**) | `ferrybox apps token shop` | None. The old token stops working at once |
 | Delete the app and its backups (**Remove**) | Only in the dashboard | None |
 
 ## What can go wrong

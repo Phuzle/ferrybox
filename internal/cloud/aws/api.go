@@ -96,7 +96,7 @@ func (w capWriter) Write(p []byte) (int, error) {
 var loginTimeout = 10 * time.Minute
 
 // Routes implements daemon.Router. Every route is on HTTP too, behind the
-// dashboard session, for the AWS Sessions screen: edits still preview
+// dashboard session, for the AWS Profiles screen: edits still preview
 // first and apply only with the diff that was shown (and back up
 // ~/.aws/config), and no answer carries a token.
 func (w *Watcher) Routes() []api.Route {

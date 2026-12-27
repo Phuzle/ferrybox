@@ -30,18 +30,18 @@ export function SyncTasksPage() {
   const nothingSaved = apps?.every((a) => a.snapshots === 0)
   return (
     <>
-      <PageHeader title="Tasks" summary={<>Restores and checks that you started: those that run now, and those of the last hour. <LearnMore slug="sync/restore" anchor="tasks" what="tasks" /></>} />
-      {q.error && <Failed title="Could not read the tasks" error={q.error} />}
+      <PageHeader title="Restores and checks" summary={<>What you started from a snapshot: now, and in the last hour. <LearnMore slug="sync/restore" anchor="restores-and-checks" what="restores and checks" /></>} />
+      {q.error && <Failed title="Could not read the restores and checks" error={q.error} />}
       {!q.data ? (
         q.error ? null : <Reading what="the list" />
       ) : tasks.length === 0 ? (
         <EmptyPage
           illustration="tasks"
           title="Nothing is being restored or checked"
-          text="A task is one restore, or one check, of a snapshot. It can take a while, so you follow it here."
+          text="A restore gets files back from a snapshot. A check reads one and looks for damage. Both can take a while, so you follow them here."
           steps={[
             nothingSaved ? "Make a first backup. Each one becomes a snapshot." : "Open a snapshot, and choose Restore to get its files back or Verify to check it.",
-            nothingSaved ? "Open its snapshot, and choose Restore or Verify. That starts a task." : "It shows here with its progress. You can leave: it goes on without you.",
+            nothingSaved ? "Open its snapshot, and choose Restore or Verify." : "It shows here with its progress. You can leave: it goes on without you.",
             <>
               When it is done, its page says where the files are. After an hour you find it in the{" "}
               <Link href="/timeline" className="underline decoration-muted-foreground/40 underline-offset-4 hover:decoration-current">
@@ -55,7 +55,7 @@ export function SyncTasksPage() {
               <Link href={nothingSaved ? appsPath : snapshotsPath}>{nothingSaved ? "Open Apps" : "Open Snapshots"}</Link>
             </Button>
           }
-          guide={{ slug: "sync/restore", anchor: "tasks" }}
+          guide={{ slug: "sync/restore", anchor: "restores-and-checks" }}
         />
       ) : (
         <TaskTable tasks={tasks} />
@@ -75,13 +75,13 @@ export function SyncTaskPage({ id }: { id: string }) {
 
   if (errorCode(q.error) === "task_unknown" && q.data?.task.state !== "done")
     return (
-      <NotHere title="This task is gone" back="All tasks" href={tasksPath}>
+      <NotHere title="This restore or check is gone" back="All restores and checks" href={tasksPath}>
         Restores and checks are remembered for an hour after they end, and not across a restart of ferrybox. What a restore wrote is still in its folder.
       </NotHere>
     )
   if (!q.data)
     return q.error ? (
-      <Failed title="Could not read the task" error={q.error} />
+      <Failed title="Could not read this restore or check" error={q.error} />
     ) : <Reading what="it" />
 
   const t = q.data.task
