@@ -29,7 +29,7 @@ ferrybox first looks at the server, and changes nothing. It shows what it will p
 | --- | --- |
 | `/usr/local/bin/ferrybox-probe` | The program. Before it is used, the server compares it with a sum that is built into ferrybox |
 | `/etc/systemd/system/ferrybox-probe.service` | Starts it, and holds it to its limits |
-| `/var/lib/ferrybox-probe` | Its figures of the last 7 days, at most 11 MB |
+| `/var/lib/ferrybox-probe` | Its figures of the last 7 days, at most 11 MB, and the settings of each ferrybox, sealed: up to 1 MB more for each |
 | `/etc/ferrybox-probe` | Its key. Settings from ferrybox are encrypted for this key |
 | The user `ferrybox-probe` | The program runs as this user. Nobody can log in as it |
 | `/var/lib/systemd/credential.secret` | systemd's own key for the server. systemd makes it if there is none yet, and encrypts the probe's key with it |
