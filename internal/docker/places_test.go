@@ -349,11 +349,17 @@ func TestPlaces(t *testing.T) {
 	if g.ask("GET", "/v1/docker/containers?at=gamma", "", 404, &no); no.Code != "no_place" {
 		t.Errorf("%+v", no)
 	}
-	// Every route is there for a server.
+	// Every route is there for a server, but for Colima's.
 	for _, r := range routesOf(g.Local()) {
+		if strings.Contains(r.Pattern, " /v1/docker/colima") {
+			continue
+		}
 		if g.servers["alpha"].routes[r.Pattern] == nil {
 			t.Errorf("no %s for a server", r.Pattern)
 		}
+	}
+	if g.ask("GET", "/v1/docker/colima?at=alpha", "", 409, &no); no.Code != "not_supported" {
+		t.Errorf("%+v", no)
 	}
 	g.ask("PUT", "/v1/docker/alerts/settings?at=alpha", `{"kinds":{"oom":false}}`, 200, nil)
 	type settings struct{ Kinds map[string]bool }

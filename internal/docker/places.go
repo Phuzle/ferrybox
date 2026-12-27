@@ -74,6 +74,8 @@ type Parts struct {
 	Alerts  *Alerts
 	Rules   *Rules
 	Cleanup *Cleanup
+	// Colima is nil for a server.
+	Colima *Colima
 	// More are those of Places.With.
 	More []daemon.Service
 }
@@ -81,7 +83,12 @@ type Parts struct {
 // services are the parts in the order they start: alerts and rules listen to
 // the Service.
 func (p *Parts) services() []daemon.Service {
-	return append([]daemon.Service{p.Alerts, p.Rules, p.Service, p.Control, p.Cleanup}, p.More...)
+	out := []daemon.Service{p.Alerts, p.Rules, p.Service, p.Control, p.Cleanup}
+	if p.Colima != nil {
+		// What is left of a job is known before alerts and rules begin.
+		out = append(append([]daemon.Service{colimaFirst{p.Colima}}, out...), p.Colima)
+	}
+	return append(out, p.More...)
 }
 
 // Places is the daemon service for Docker: on this computer, and on the
@@ -178,6 +185,9 @@ func (p *Places) parts(at string, sv *server) *Parts {
 	a := &Alerts{Engine: s, Control: c, Now: p.Now}
 	r := &Rules{Engine: s, Control: c, Alerted: a.ToldAway, Now: p.Now}
 	out := &Parts{At: at, Service: s, Control: c, Alerts: a, Rules: r, Cleanup: &Cleanup{Engine: s, Control: c, StartsAgain: r.StartsAgain}}
+	if sv == nil {
+		out.Colima = &Colima{Engine: s, Control: c, Now: p.Now}
+	}
 	if p.With != nil {
 		out.More = p.With(out)
 	}
@@ -188,6 +198,9 @@ func (p *Places) parts(at string, sv *server) *Parts {
 func (p *Places) hear(x *Parts) {
 	x.Control.History, x.Alerts.Notify, x.Rules.Notify = p.History, p.Notify, p.Notify
 	x.Alerts.OnQuiet = p.OnQuiet
+	if x.Colima != nil {
+		x.Colima.Notify = p.Notify
+	}
 	if x.At == "" {
 		return
 	}

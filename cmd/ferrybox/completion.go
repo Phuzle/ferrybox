@@ -121,6 +121,7 @@ var compSubs = map[string][]command{
 	"sync tests":       syncTestsCommands,
 	"docker alerts":    dockerAlertCommands,
 	"docker cleanup":   dockerCleanupCommands,
+	"docker colima":    dockerColimaCommands,
 	"docker servers":   dockerServersCommands,
 	"alerts rules":     alertsRulesCommands,
 	"alerts channels":  alertsChannelsCommands,

@@ -69,7 +69,9 @@ If only the connection to Colima broke, your containers still run. Choose **Repa
 
 ## Colima
 
-[Colima](dashboard:/docker/colima) is about the small virtual machine that Docker runs in: its size, and what ferrybox looked at to know how it is.
+[Colima](dashboard:/docker/colima) is about the small virtual machine that Docker runs in: its size, and what ferrybox looked at to know how it is. On a Mac you can also start, stop and restart it here, and change its processors, memory and disk under **Settings**.
+
+A stop or a restart stops every container. ferrybox shows you which ones, and which start again, before anything happens. More about it is in [Docker in a terminal](docker.md#start-and-stop-colima).
 
 ## What can go wrong
 

@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -46,12 +47,23 @@ type system struct {
 	contained func() bool
 	alive     func(pid int) bool
 	run       func(ctx context.Context, name string, args ...string) ([]byte, error)
+
+	// What Colima is started and stopped with (colima_starter.go).
+	goos string
+	uid  int
+	// programs are where programs are that the PATH does not have.
+	programs []string
+	// agents is where the launchd jobs of all users are.
+	agents string
+	// detach runs a program that goes on when ferrybox ends.
+	detach func(ctx context.Context, p detached) error
 }
 
 func thisSystem() *system {
 	home, _ := os.UserHomeDir()
 	return &system{getenv: os.Getenv, home: home, socket: "/var/run/docker.sock", proc: "/proc",
-		contained: contained, alive: alive, run: runProgram}
+		contained: contained, alive: alive, run: runProgram,
+		goos: runtime.GOOS, uid: os.Getuid(), programs: composeDirs, agents: "/Library/LaunchAgents", detach: runDetached}
 }
 
 // contained says whether ferrybox itself runs in a container. From there it
@@ -307,6 +319,22 @@ func (r vmRow) exit() *int {
 		return nil
 	}
 	return &n
+}
+
+// onMac says whether ferrybox can start and stop Colima here.
+var onMac = runtime.GOOS == "darwin"
+
+// machineCommand starts or restarts p's virtual machine. ferrybox's own
+// command is better than Colima's where there is one: Colima then does not
+// depend on the terminal it was started from.
+func (p Status) machineCommand(verb string) string {
+	switch {
+	case !onMac:
+		return p.colimaCommand(verb)
+	case p.Profile == "" || p.Profile == defaultProfile:
+		return "ferrybox docker colima " + verb
+	}
+	return "ferrybox docker colima " + verb + " -profile " + p.Profile
 }
 
 // colimaCommand is a colima command for p, to show to people.

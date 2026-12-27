@@ -66,6 +66,7 @@ type Control struct {
 	stop    context.CancelFunc
 	wg      sync.WaitGroup // one for each run that goes on
 	tokens  confirm.Tokens
+	turns   turns
 
 	mu      sync.Mutex
 	stopped bool
@@ -391,6 +392,11 @@ var (
 // act does v to the container ref. It goes on when whoever asked goes away:
 // Docker does too, and the timeline must have it.
 func (c *Control) act(ctx context.Context, ref string, v ctlVerb, by string) (Acted, error) {
+	leave, err := c.turns.join("a container is being started or stopped")
+	if err != nil {
+		return Acted{}, err
+	}
+	defer leave()
 	cl, err := c.client()
 	if err != nil {
 		return Acted{}, err
@@ -459,6 +465,11 @@ type ConfirmRemove struct {
 // remove deletes a stopped container; its volumes stay. ask, when set, is the
 // dashboard's: it needs a token for this container as it is now.
 func (c *Control) remove(ctx context.Context, ref string, ask bool, token, by string) (*ConfirmRemove, error) {
+	leave, err := c.turns.join("a container is being removed")
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
 	cl, err := c.client()
 	if err != nil {
 		return nil, err

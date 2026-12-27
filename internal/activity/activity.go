@@ -75,6 +75,9 @@ const (
 	KindMonitor = "monitor"
 	// A project from a compose file (internal/docker).
 	KindDockerCompose = "docker-compose"
+	// Colima's virtual machine being started, stopped or restarted
+	// (internal/docker).
+	KindDockerColima = "docker-colima"
 )
 
 // Item is one background job.

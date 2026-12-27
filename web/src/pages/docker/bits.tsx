@@ -13,8 +13,9 @@ import { PlaceSwitcher } from "@/components/docker-place-switcher"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import type { HostsResponse } from "@/lib/api"
-import { isFinished, stateTone, statesKnown, troubleOf, wordOf, type DockerView } from "@/lib/docker"
+import { isFinished, stateTone, statesKnown, troubleOf, wordOf, type DockerView, type Trouble as DockerTrouble } from "@/lib/docker"
 import { overviewPath, type Container } from "@/lib/docker-api"
+import { going, nameOf, troubleAfter, type ColimaProfile } from "@/lib/docker-colima"
 import { lastPlace, placeName, rememberPlace } from "@/lib/docker-place"
 import { addPath } from "@/lib/docker-places"
 import { putAway, repairConnection, useRepair } from "@/lib/docker-repair"
@@ -22,11 +23,13 @@ import { hostsKeys } from "@/lib/hosts"
 import { Link } from "@/lib/router"
 import { setupPath } from "@/lib/server-setup"
 import type { Tone } from "@/lib/tone"
+import { useColima } from "@/lib/use-colima"
 import type { Docker } from "@/lib/use-docker"
 import { usePlaces } from "@/lib/use-places"
 import { useQuery } from "@/lib/use-query"
 import { cn } from "@/lib/utils"
 import { AddServer } from "@/pages/docker/add-server"
+import { AfterBand, GoingBand, StartButton, StopButton } from "@/pages/docker/colima-machine"
 
 export const quietLink = "rounded-xs text-foreground underline decoration-muted-foreground/40 underline-offset-4 outline-none hover:decoration-current focus-visible:ring-2 focus-visible:ring-ring"
 
@@ -49,12 +52,24 @@ export function Meter({ value, label, tone = "ok" }: { value: number; label: str
 // Trouble is the one line at the top of every Docker page while Docker does
 // not answer, with the repair when that can help. Everything about a single
 // container waits until it does.
-function Trouble({ v }: { v: DockerView }) {
+// steps: the page itself shows what ferrybox does with Colima now.
+function Trouble({ v, steps }: { v: DockerView; steps?: boolean }) {
   const now = useNow()
   const { place } = v
   const repair = useRepair(place)
+  const { profile: colima } = useColima(v)
   const hosts = useQuery<HostsResponse>(place ? hostsKeys.list : null)
   const t = troubleOf(v, now, hosts.data?.hosts.find((h) => h.name === place)?.user)
+  const job = going(colima)
+  if (job) return steps ? null : <GoingBand job={job} />
+  const after = colima && troubleAfter(colima)
+  if (after)
+    return (
+      <>
+        <AfterBand p={colima} after={after} />
+        {t && v.health !== "stopped" && <Broken v={v} t={t} colima={colima} />}
+      </>
+    )
   if (!t)
     return repair.lost && v.health === "healthy" ? (
       <Band tone="warn" title={repair.lost.length === 1 ? "One port did not come back" : `${repair.lost.length} ports did not come back`} action={<Button variant="ghost" size="icon-sm" aria-label="Put this away" onClick={() => putAway(place)}><XIcon /></Button>}>
@@ -69,21 +84,36 @@ function Trouble({ v }: { v: DockerView }) {
         </ul>
       </Band>
     ) : null
+  return <Broken v={v} t={t} colima={colima} />
+}
+
+// Broken: Docker does not answer, and what helps. The gentle repair is first;
+// a restart of Colima, which stops the containers, is there once that failed
+// or can't help.
+function Broken({ v, t, colima }: { v: DockerView; t: DockerTrouble; colima?: ColimaProfile }) {
+  const { place } = v
+  const repair = useRepair(place)
   // On a server a new connection is also how one says that it is fixed.
   const can = place ? true : v.health === "unreachable" && v.status?.provider === "colima"
   // Not why an earlier repair failed.
   const failed = repair.failed && v.status && repair.failed.at >= Date.parse(v.status.since) ? repair.failed.why : undefined
+  const off = v.health === "stopped" && colima && !colima.running
+  const restart = !repair.busy && colima?.running && (v.health === "fault" || (v.health === "unreachable" && !!failed))
   return (
     <Band
       tone={t.tone}
       title={t.title}
       action={
-        can && (
-          <Button disabled={repair.busy} onClick={() => void repairConnection(place)}>
-            {repair.busy ? <Spinner data-icon="inline-start" /> : place ? <PlugZapIcon data-icon="inline-start" /> : <WrenchIcon data-icon="inline-start" />}
-            {repair.busy ? "Connecting again" : place ? "Connect again" : "Repair the connection"}
-          </Button>
-        )
+        <>
+          {off && <StartButton profile={colima.name}>Start {nameOf(colima.name)}</StartButton>}
+          {can && (
+            <Button disabled={repair.busy} onClick={() => void repairConnection(place)}>
+              {repair.busy ? <Spinner data-icon="inline-start" /> : place ? <PlugZapIcon data-icon="inline-start" /> : <WrenchIcon data-icon="inline-start" />}
+              {repair.busy ? "Connecting again" : place ? "Connect again" : "Repair the connection"}
+            </Button>
+          )}
+          {restart && <StopButton profile={colima.name} action="restart" variant={can ? "outline" : "default"} />}
+        </>
       }
     >
       <p>{t.body}</p>
@@ -94,6 +124,7 @@ function Trouble({ v }: { v: DockerView }) {
       )}
       {can && repair.busy && <p className="mt-1 text-foreground">ferrybox makes a new connection to Docker{place && ` on ${place}`}. Nothing stops.</p>}
       {can && failed && <p className="mt-1 text-bad-text">{failed}</p>}
+      {restart && <p className="mt-1">A restart of Colima can help. It stops every container for a moment, and shows you which ones first.</p>}
     </Band>
   )
 }
@@ -163,7 +194,7 @@ function Unknown({ at }: { at: string }) {
 
 // DockerPage: which Docker, then the trouble line, then the page, or what it
 // shows while it is still being read or there is no Docker.
-export function DockerPage({ v, header, what, children }: { v: Docker; header: React.ReactNode; what: string; children: React.ReactNode }) {
+export function DockerPage({ v, header, what, steps, children }: { v: Docker; header: React.ReactNode; what: string; steps?: boolean; children: React.ReactNode }) {
   return (
     <>
       {/* The side panel has it, where it shows. */}
@@ -179,7 +210,7 @@ export function DockerPage({ v, header, what, children }: { v: Docker; header: R
         <NoDocker v={v} />
       ) : (
         <>
-          <Trouble v={v} />
+          <Trouble v={v} steps={steps} />
           {children}
         </>
       )}

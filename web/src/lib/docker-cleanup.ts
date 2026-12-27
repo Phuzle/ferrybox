@@ -170,11 +170,11 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 // followed waits for the end of a job. The daemon goes on with it whether
 // anybody looks or not, so a look that fails is tried again for a while.
-export async function followed(id: string, get: () => Promise<CleanupJob>, pause = () => wait(pollMs)): Promise<CleanupJob> {
+export async function followed<J extends { ended: string | null }>(id: string, get: () => Promise<J>, pause = () => wait(pollMs)): Promise<J> {
   for (let failed = 0; ; ) {
     try {
       const j = await get()
-      if (over(j)) return j
+      if (j.ended) return j
       failed = 0
     } catch (e) {
       if ((e instanceof ApiError && e.status === 404) || ++failed >= 10) throw new Error(`It is not known how it ended. Look at the timeline, and at this page again. (${id})`, { cause: e })

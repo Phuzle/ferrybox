@@ -177,6 +177,10 @@ func (x *Compose) begin(j *composeJob, do func(ctx context.Context)) (ComposeJob
 	if o := x.going(); o != nil {
 		return ComposeJob{}, ctlRefuse(http.StatusConflict, "busy", "ferrybox is busy with the project %s. Wait until that is done.", o.Project)
 	}
+	leave, err := x.Control.turns.join("the project " + j.Project + " is being started, changed or removed")
+	if err != nil {
+		return ComposeJob{}, err
+	}
 	x.jobs = append(x.jobs, j)
 	if n := len(x.jobs) - composeKept; n > 0 {
 		x.jobs = slices.Delete(x.jobs, 0, n)
@@ -186,6 +190,7 @@ func (x *Compose) begin(j *composeJob, do func(ctx context.Context)) (ComposeJob
 	x.wg.Add(1)
 	go func() {
 		defer x.wg.Done()
+		defer leave()
 		defer cancel()
 		do(ctx)
 	}()

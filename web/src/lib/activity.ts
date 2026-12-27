@@ -4,7 +4,7 @@
 // this file has the types, the API calls and the pure helpers (grouping,
 // labels, elapsed time) that bun test drives.
 
-import { ActivityIcon, ArchiveIcon, ArchiveRestoreIcon, BrushCleaningIcon, CableIcon, ChartLineIcon, CircleArrowUpIcon, CloudIcon, ContainerIcon, FlaskConicalIcon, FolderUpIcon, KeyRoundIcon, LayersIcon, LogInIcon, type LucideIcon, PlugZapIcon, ServerCogIcon, ShieldCheckIcon } from "lucide-react"
+import { ActivityIcon, ArchiveIcon, ArchiveRestoreIcon, BoxIcon, BrushCleaningIcon, CableIcon, ChartLineIcon, CircleArrowUpIcon, CloudIcon, ContainerIcon, FlaskConicalIcon, FolderUpIcon, KeyRoundIcon, LayersIcon, LogInIcon, type LucideIcon, PlugZapIcon, ServerCogIcon, ShieldCheckIcon } from "lucide-react"
 
 import { request } from "@/lib/api"
 import { atPlace, placeOf } from "@/lib/docker-place"
@@ -21,7 +21,7 @@ export type ActivityState = "running" | "waiting" | "retrying" | "up" | "failed"
 
 export type ActivityAction = "cancel" | "stop" | "retry" | "dismiss"
 
-export type ActivityKind = "sso-login" | "forward" | "host-check" | "aws-check" | "drop" | "upgrade" | "sync-restore" | "sync-verify" | "sync-pull" | "sync-test" | "key-rotation" | "server-setup" | "docker-run" | "docker-compose" | "docker-cleanup" | "monitor"
+export type ActivityKind = "sso-login" | "forward" | "host-check" | "aws-check" | "drop" | "upgrade" | "sync-restore" | "sync-verify" | "sync-pull" | "sync-test" | "key-rotation" | "server-setup" | "docker-run" | "docker-compose" | "docker-cleanup" | "docker-colima" | "monitor"
 
 // An activity.Item.
 export type ActivityItem = {
@@ -189,6 +189,8 @@ export function kindInfo(kind: string): { label: string; icon: LucideIcon } {
       return { label: "Compose project", icon: LayersIcon }
     case "docker-cleanup":
       return { label: "Docker cleanup", icon: BrushCleaningIcon }
+    case "docker-colima":
+      return { label: "Colima", icon: BoxIcon }
   }
   const w = words(kind)
   if (/forward$/i.test(w)) return { label: w.charAt(0).toUpperCase() + w.slice(1), icon: CableIcon }
@@ -256,6 +258,9 @@ export function activityInvalidations(item: Pick<ActivityItem, "kind"> & Partial
       break
     case "docker-cleanup":
       docker("cleanup", "containers")
+      break
+    case "docker-colima":
+      keys.push("/v1/docker", "/v1/docker/colima", "/v1/docker/containers")
       break
     case "sync-restore":
     case "sync-verify":

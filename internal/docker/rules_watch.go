@@ -186,6 +186,10 @@ func (x *Rules) look(s Snapshot) {
 	now := s.At.Round(0)
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	if x.Control.turns.quiet(s.At) {
+		x.watch.forget() // ferrybox restarts all of Docker: none of it is the containers' doing
+		return
+	}
 	x.lookAway(s, now)
 	if s.Status.Health != Healthy {
 		x.watch.forget()

@@ -114,7 +114,9 @@ func (x *Alerts) round(ctx context.Context, snap Snapshot) {
 	for _, a := range over {
 		x.lastChart(ctx, a)
 	}
-	x.tell(ctx, at)
+	if !x.quiet(at) {
+		x.tell(ctx, at)
+	}
 }
 
 // judge finds what began and what is over. The caller holds x.mu.
@@ -129,6 +131,14 @@ func (x *Alerts) judge(at time.Time, snap Snapshot) (opened, over []*alert) {
 		x.forget(alertKey{AlertConnection, ""})
 	}
 	x.lastRound = at
+	if x.quiet(at) {
+		// ferrybox stops and starts all of Docker now, as it was told to.
+		if x.away.IsZero() {
+			x.away = at
+		}
+		x.forget(alertKey{AlertConnection, ""})
+		return nil, nil
+	}
 	if st.Health != Healthy {
 		if x.away.IsZero() {
 			x.away = at
@@ -208,6 +218,9 @@ func (x *Alerts) judge(at time.Time, snap Snapshot) (opened, over []*alert) {
 	maps.DeleteFunc(x.since, func(k alertKey, _ time.Time) bool { return k.object != "" && gone(k.object) })
 	return opened, over
 }
+
+// quiet says whether at is in a job of Colima's virtual machine.
+func (x *Alerts) quiet(at time.Time) bool { return x.Control != nil && x.Control.turns.quiet(at) }
 
 // pause is the time without rounds after which nothing holds.
 func (x *Alerts) pause() time.Duration {

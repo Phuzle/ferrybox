@@ -49,8 +49,53 @@ ferrybox docker repair
 
 It makes a new connection to the virtual machine of Colima, and brings back Docker's socket and the ports of your containers. No container is restarted. It takes up to half a minute. The Colima page of the dashboard has the same as a button.
 
+If that fails, or Docker in the virtual machine does not answer, restart Colima. This stops every container, so ferrybox shows them and asks first:
+
+```bash
+ferrybox docker colima restart
+```
+
 > [!WARNING]
-> `colima restart` repairs a broken connection too, but it stops every container. Those without a restart rule stay stopped.
+> `colima restart` restarts the virtual machine too, but containers without a restart rule stay stopped after it. ferrybox starts those that ran before.
+
+## Start and stop Colima
+
+This is for Colima on a Mac.
+
+```bash
+ferrybox docker colima            # does it run, and with which settings
+ferrybox docker colima stop       # shows what stops, and asks
+ferrybox docker colima start
+ferrybox docker colima restart
+```
+
+Before a stop or a restart, ferrybox lists each container that runs, and says how it comes back:
+
+| Container | After a restart |
+| --- | --- |
+| Has the restart rule `always` or `unless-stopped` | Docker starts it again |
+| Has no restart rule, or `on-failure` | ferrybox starts it again. In a Compose project, what others need comes first |
+| Was started with `--rm` | Docker removes it when it stops |
+
+After a stop, ferrybox starts its part of the list when you start Colima with ferrybox. If it cannot see what runs, it stops nothing.
+
+It goes on when you close the terminal or the browser, and [Activity](dashboard:/activity) shows each step. If ferrybox itself ends in the middle, it says at its next start what is missing. `ferrybox docker colima start` then starts only that.
+
+ferrybox starts Colima through a job of macOS, so Colima runs on when ferrybox ends. This job does not start Colima when you sign in. If you have a job for that, such as the one of `brew services`, ferrybox leaves it as it is. The `colima` command works as before.
+
+Add `-profile NAME` for another profile of Colima.
+
+## Give Colima more memory
+
+```bash
+ferrybox docker colima set -memory 12 -restart
+```
+
+`-cpus` sets the processors, `-memory` and `-disk` are in GB. Without `-restart` the settings are saved, and in use after the next restart.
+
+- The disk can only become larger. Making it smaller would lose what is on it
+- A quarter of this computer's memory, and at least 4 GB, stays free for macOS
+- ferrybox changes only these lines of Colima's settings file, and keeps a copy of the old file in `docker/colima/backups` in its own folder
 
 ## What the containers use
 
@@ -124,4 +169,6 @@ Passwords and tokens in the settings of a container do not leave ferrybox. It gu
 | Docker is not found | It is another kind, or it has its socket elsewhere | Make `/var/run/docker.sock` a link to its socket |
 | This user may not use Docker's socket | On Linux only some users may | Add your user to the `docker` group, and sign in again |
 | A port is not back after a repair | Another program has it now | Stop that program, then restart the container |
+| Colima cannot be stopped here | A job of yours starts it again whenever it ends | Do what the message says, for example `brew services stop colima` |
+| Colima does not start with new settings | This computer has too little free memory or disk | Set the old ones: `ferrybox docker colima set`, then `start` |
 | No CPU and memory of the machine | On macOS ferrybox can only look into Colima's | The containers are still measured |
