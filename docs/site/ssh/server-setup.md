@@ -101,7 +101,7 @@ Coolify takes the first account only in the 10 minutes after it starts. If you a
 sudo systemctl disable --now ferrybox-closed-dokploy.service
 ```
 
-**Coolify logs in to your server.** It gets an SSH key of its own, named `coolify` in `authorized_keys`, with all rights. If the login for root is off, it uses your user, which Coolify calls experimental. ferrybox does not change the SSH settings for it. If SSH is not on port 22, set the port of the server `localhost` in Coolify.
+**Coolify logs in to your server.** It gets an SSH key of its own, named `coolify` in `authorized_keys`, with all rights. If the login for root is off, it uses your user, which Coolify calls experimental. ferrybox does not change the SSH settings for it. If ufw is on, it gets a rule so that Coolify's own containers reach its page. If SSH is not on port 22, set the port of the server `localhost` in Coolify.
 
 **Keep a copy of Coolify's secrets.** They are in `/data/coolify/source/.env` on the server. Without this file its database can't be read.
 

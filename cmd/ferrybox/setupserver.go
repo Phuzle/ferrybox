@@ -252,12 +252,20 @@ func (w setupWanted) request(all []serversetup.Plugin, l serversetup.Look) (serv
 	if w.user != "" {
 		w.set("user", "name", w.user)
 	}
+	// An addon brings the addons that it needs (dokploy: docker). The plan
+	// shows them like the others.
+	var needed []string
+	for _, p := range all {
+		if slices.Contains(w.addons, p.ID) {
+			needed = append(needed, p.Needs...)
+		}
+	}
 	for _, p := range all {
 		on := p.Base && !p.Optional && l.Steps[p.ID] != "done"
 		if p.ID == "user" && !l.Root && l.Sudo == "free" {
 			on = false // the user that logs in is one already
 		}
-		on = on || w.explicit[p.ID] || slices.Contains(w.addons, p.ID)
+		on = on || w.explicit[p.ID] || slices.Contains(w.addons, p.ID) || p.Optional && slices.Contains(needed, p.ID) && l.Steps[p.ID] != "done"
 		if on && !slices.Contains(w.without, p.ID) {
 			req.Steps = append(req.Steps, serversetup.StepRequest{ID: p.ID, Inputs: w.inputs[p.ID]})
 		}

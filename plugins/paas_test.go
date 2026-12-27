@@ -44,6 +44,7 @@ info) [ ! -e $f/down ] ;;
 "inspect -f {{.State.Running}} dokploy-traefik") echo true ;;
 "network inspect bridge"*) # another one after Docker's restart, as the real one may have
 	if grep -q default-address-pools /etc/docker/daemon.json 2>/dev/null; then echo 127.0.0.2; else cat $f/bridge 2>/dev/null || echo 127.0.0.1; fi ;;
+"network inspect coolify -f"*) echo 10.0.1.0/24 ;;
 "volume inspect"*) [ -e $f/volume ] ;;
 compose*" up "*) [ ! -e $f/broken ] && touch $f/coolify ;;
 esac
@@ -174,7 +175,7 @@ func TestCoolifySteps(t *testing.T) {
 		s.sh("printf 'PermitRootLogin no\nPasswordAuthentication no\n' > /etc/ssh/sshd_config.d/00-test.conf; systemctl restart ssh")
 		sshd := s.sh("sshd -T | sort; cat /root/.ssh/authorized_keys")
 		env := []string{"FB_LOGIN_USER=deploy", "FB_AUTO_UPDATE=false"}
-		s.sh("touch /run/fake/broken")
+		s.sh("ufw allow 22/tcp; ufw --force enable; touch /run/fake/broken")
 		out := s.install("coolify", 1, env...)
 		if !strings.Contains(out, "could not be started") {
 			t.Errorf("a compose that fails:\n%s", out)
@@ -203,6 +204,10 @@ func TestCoolifySteps(t *testing.T) {
 		}
 		s.sh(`cd /data/coolify && [ "$(stat -c '%a %u' source/.env ssh/keys/id.deploy@host.docker.internal . | sort -u | tr '\n' ' ')" = '600 9999 700 9999 ' ] &&
 			grep -qx AUTOUPDATE=false source/.env && [ "$(grep -c '^APP_ID=' source/.env)" = 1 ] && grep -q json-file /etc/docker/daemon.json`)
+		// Its own network reaches its page past ufw, and nobody else.
+		if rules := s.sh("ufw status | grep 8000"); strings.Contains(rules, "Anywhere") || !strings.Contains(rules, "10.0.1.0/24") || strings.Count(rules, "\n") != 0 {
+			t.Errorf("ufw: %s", rules)
+		}
 		s.again("coolify", env...)
 	})
 }

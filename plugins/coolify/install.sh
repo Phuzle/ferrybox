@@ -164,6 +164,13 @@ image redis:7-alpine sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb
 
 docker network inspect coolify >/dev/null 2>&1 || docker network create --attachable --ipv6 coolify >/dev/null 2>&1 ||
 	docker network create --attachable coolify >/dev/null || fail "Docker could not make Coolify's network."
+# Its containers ask for its page at this server's address, and that ufw does stop.
+if command -v ufw >/dev/null 2>&1 && ufw status | grep -q '^Status: active'; then
+	for net in $(docker network inspect coolify -f '{{range .IPAM.Config}}{{println .Subnet}}{{end}}'); do
+		ufw allow proto tcp from "$net" to any port "$admin_ports" comment "Coolify containers" >/dev/null || fail "ufw did not take a rule for Coolify's own network."
+		say "ufw lets Coolify's own containers ($net) reach it."
+	done
+fi
 say "Starting Coolify"
 docker compose --progress quiet --env-file "$settings" -f $data/source/docker-compose.yml -f $data/source/docker-compose.prod.yml \
 	up -d --pull never --remove-orphans </dev/null || fail "Coolify could not be started (see above)."

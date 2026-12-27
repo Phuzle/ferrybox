@@ -210,8 +210,11 @@ func TestSetupServerCommand(t *testing.T) {
 	want(out, "Open Step coolify's admin page now", "becomes its admin", "forwards add vps -L 8000:localhost:8000\n", "-L 6001:localhost:6001\n", "-L 6002:localhost:6002\n",
 		"  http://localhost:8000\n", "docker restart coolify")
 	reset("done", "changed", "h1")
-	out = run(exitOK, "-yes", "-addons", "docker,dokploy", "-input", "dokploy.public=true", "vps")
+	out = run(exitOK, "-yes", "-addons", "dokploy", "-input", "dokploy.public=true", "vps")
 	want(out, "Open Step dokploy's admin page now", "open to the whole internet: http://<address of vps>:3000")
+	if ids := fmt.Sprint(f.req.Steps); !strings.Contains(ids, "{docker ") || strings.Index(ids, "{docker ") > strings.Index(ids, "{dokploy ") {
+		t.Errorf("Dokploy without Docker: %s", ids)
+	}
 	if strings.Contains(out, "forwards add") || strings.Contains(out, "docker restart") {
 		t.Errorf("an open page needs no tunnel:\n%s", out)
 	}

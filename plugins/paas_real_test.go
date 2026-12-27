@@ -162,7 +162,10 @@ func TestRealCoolify(t *testing.T) {
 	s.wait(4*time.Minute, "port 80", func() bool { return s.outside("80") != "000" })
 	s.closed("deploy", key, "8000", "6001", "6002")
 	// Coolify's own containers ask for its page at the server's address.
-	s.sh("docker run --rm --pull never --network coolify --add-host host.docker.internal:host-gateway --entrypoint curl coollabsio/coolify:4.7.13 -fsS --max-time 10 http://host.docker.internal:8000/api/health")
+	own := func() {
+		s.sh("docker run --rm --pull never --network coolify --add-host host.docker.internal:host-gateway --entrypoint curl coollabsio/coolify:4.7.13 -fsS --max-time 10 http://host.docker.internal:8000/api/health")
+	}
+	own()
 	s.sh("systemctl restart docker")
 	s.wait(4*time.Minute, "Coolify after Docker's restart", func() bool { _, code := s.try("curl -fsS http://127.0.0.1:8000/api/health"); return code == 0 })
 	s.closed("deploy", key, "8000", "6001", "6002")
@@ -170,4 +173,5 @@ func TestRealCoolify(t *testing.T) {
 	s.wait(4*time.Minute, "Coolify after a restart", func() bool { _, code := s.try("curl -fsS http://127.0.0.1:8000/api/health"); return code == 0 })
 	s.check("coolify", 0, env...)
 	s.closed("deploy", key, "8000", "6001", "6002")
+	own()
 }
