@@ -26,7 +26,7 @@ var files embed.FS
 // base setup first.
 var order = []string{
 	"updates", "user", "firewall", "sshd", "auto-updates", "swap", "hostname", "timezone",
-	"docker", "caddy", "tailscale", "node-pm2",
+	"docker", "caddy", "tailscale", "node-pm2", "dokploy", "coolify",
 }
 
 // Plugin is a plugin.json.

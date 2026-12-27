@@ -5,10 +5,12 @@ import {
   ArrowRightIcon,
   BanIcon,
   BoxIcon,
+  CloudIcon,
   ContainerIcon,
   GlobeIcon,
   HexagonIcon,
   KeyRoundIcon,
+  RocketIcon,
   WaypointsIcon,
   type LucideIcon,
 } from "lucide-react"
@@ -331,6 +333,8 @@ const icons: Record<string, LucideIcon> = {
   caddy: GlobeIcon,
   tailscale: WaypointsIcon,
   "node-pm2": HexagonIcon,
+  dokploy: RocketIcon,
+  coolify: CloudIcon,
 }
 
 function Addon({ f, p }: { f: Form; p: Plugin }) {
@@ -510,15 +514,17 @@ function Question({
   const help = i.help ? sentence(i.help) : undefined
   if (i.kind === "bool")
     return (
-      <Field orientation="horizontal" className="sm:col-span-2">
+      <Field orientation="horizontal" className="items-start sm:col-span-2">
         <Checkbox
           id={id}
           checked={value === "true"}
           onCheckedChange={(v) => onChange(v === true ? "true" : "false")}
         />
         <FieldLabel htmlFor={id} className="font-normal">
-          {i.label}
-          {help && <span className="text-muted-foreground">{help}</span>}
+          <span className="flex flex-col gap-0.5">
+            {i.label}
+            {help && <span className="text-muted-foreground">{help}</span>}
+          </span>
         </FieldLabel>
       </Field>
     )

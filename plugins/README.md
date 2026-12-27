@@ -18,7 +18,8 @@ saw them and said yes. Supported: Ubuntu 22.04 and 24.04, Debian 12 and 13.
    No terminal and no stdin are needed. Run `install.sh` in a systemd unit of its own, so a lost connection does not
    end it halfway.
 3. Progress and reasons are plain lines on stdout and stderr. A line `FERRYBOX_FACT key=value` on stdout is a fact.
-   The keys: `login_url` (tailscale: open it to sign in) and `reboot_needed` (`yes`; updates).
+   The keys: `login_url` (tailscale: open it to sign in), `reboot_needed` (`yes`; updates), and from dokploy and
+   coolify `admin_page` (`tunnel` or `public`: who reaches it) and `admin_ports` (`8000,6001,6002`: the page's first).
 
 | Variable | Value | Who needs it |
 | --- | --- | --- |
@@ -83,6 +84,18 @@ Rules:
   on. A change that someone else makes to these same files in the 90 seconds is undone with it.
 - A package that had to be installed for the change (ufw) stays installed, switched off.
 
+## Dokploy and Coolify
+
+Each brings a web server and an admin page whose first visitor becomes the admin. `lib/paas.sh` has what they share:
+
+- `fit` stops before any change when the server is too small, a port is taken, or Docker is in use or in a swarm.
+  `internal/serversetup/paas.go` has the same limits for the plan: change both together.
+- `fetch` and `image` take only a file with the known SHA-256 and an image with the known digest. For a new version,
+  change the version and all of these in `install.sh`, and read what changed upstream.
+- `close_ports` keeps the admin page closed from outside: Docker publishes ports past ufw, so the unit
+  `ferrybox-closed-<id>.service` drops them in the `raw` table. It refuses a port of sshd's.
+- `/var/lib/ferrybox/<id>.begun` is there while an installation is not finished, so that a second try may go on.
+
 ## Tests
 
 `go test ./plugins` runs the plugins on local containers with systemd and sshd (Ubuntu 22.04 and 24.04, Debian 12 and 13),
@@ -95,3 +108,4 @@ What hardly differs between the systems runs on two of them.
 | `FERRYBOX_NO_DOCKER=1` | only the tests of the files themselves |
 | `FERRYBOX_SETUP_ALL_TESTS=1` | everything on all four systems |
 | `FERRYBOX_SETUP_ONLINE_TESTS=1` | also installs updates, packages and addons from the internet: `go test -count=1 -timeout 40m -run Online ./plugins` |
+| `FERRYBOX_SETUP_PAAS_TESTS=1` | installs Dokploy and Coolify for real, in a container with 3 GB of memory. One at a time: `go test -count=1 -timeout 40m -v -run RealDokploy ./plugins`, then `RealCoolify` |

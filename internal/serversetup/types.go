@@ -36,11 +36,15 @@ type Look struct {
 	Listening    []Listener        `json:"listening"`
 	Docker       bool              `json:"docker"`
 	SwapMB       int               `json:"swap_mb"`
+	MemoryMB     int               `json:"memory_mb"`    // 0: not known
+	DiskFreeMB   int               `json:"disk_free_mb"` // for the system and /var/lib, the smaller one
 	Hostname     string            `json:"hostname"`
 	Timezone     string            `json:"timezone"`
 	RebootNeeded bool              `json:"reboot_needed"`
 	Applied      []Applied         `json:"applied"`
 	Steps        map[string]string `json:"steps"` // done, todo or unknown, by plugin
+	// Blocked says why an addon does not fit on this server, by plugin.
+	Blocked map[string]string `json:"blocked"`
 
 	kept lookKept
 }
@@ -57,6 +61,8 @@ type lookKept struct {
 	UFW      bool     `json:"ufw"`      // it is installed
 	Closing  bool     `json:"closing"`  // it is on, and lets in only what a rule allows
 	Allowed  []string `json:"allowed"`  // of Listening, by ufw's rules
+
+	Room room `json:"room"`
 }
 
 // OS is the server's system.

@@ -446,10 +446,13 @@ function Step({
   const id = `plan-${s.id}`
   const answers = Object.entries(
     request.steps.find((x) => x.id === s.id)?.inputs ?? {}
-  ).map(([k, v]): [string, string] => [
-    plugin?.inputs?.find((i) => i.id === k)?.label ?? k,
-    v,
-  ])
+  ).map(([k, v]): [string, string] => {
+    const input = plugin?.inputs?.find((i) => i.id === k)
+    return [
+      input?.label ?? k,
+      input?.kind === "bool" ? (v === "true" ? "Yes" : "No") : v,
+    ]
+  })
   if (s.id === "user" && request.key) answers.push(["Key", request.key])
   const done = s.state === "done"
   return (
@@ -551,8 +554,8 @@ const Fact = ({
   children: React.ReactNode
 }) => (
   <div className="flex gap-2">
-    <dt className="shrink-0 text-muted-foreground">{label}</dt>
-    <dd className="min-w-0 wrap-anywhere">{children}</dd>
+    <dt className="text-muted-foreground">{label}</dt>
+    <dd className="min-w-8 wrap-anywhere">{children}</dd>
   </div>
 )
 

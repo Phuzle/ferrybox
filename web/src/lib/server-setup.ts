@@ -11,11 +11,14 @@ import {
   type HostStatus,
   type HostsResponse,
 } from "@/lib/api"
+import type { Forward } from "@/lib/aws-databases"
 import { registerCommandProvider, type CommandItem } from "@/lib/commands"
 import { sentence } from "@/lib/format"
+import { isLoopback } from "@/lib/forwards"
 import { hostsKeys } from "@/lib/hosts"
 import type { KeyDetail } from "@/lib/keys-api"
 import { buildPath, withSearch } from "@/lib/paths"
+import { programLine, shellLine } from "@/lib/program"
 import type { QueryCache } from "@/lib/query"
 import { errorCode } from "@/lib/sync"
 import type { Tone } from "@/lib/tone"
@@ -78,11 +81,16 @@ export type Look = {
     "none" | "ufw" | "firewalld" | "nftables" | "unknown" | (string & {})
   docker: boolean
   swap_mb: number
+  // 0 or absent: not known (a look by an older ferrybox).
+  memory_mb?: number
+  disk_free_mb?: number
   hostname: string
   timezone: string
   reboot_needed: boolean
   applied?: { id: string; version: string; at: string }[] | null
   steps?: Record<string, "done" | "todo" | "unknown"> | null
+  // blocked is why an addon does not fit on this server, by its id.
+  blocked?: Record<string, string> | null
 }
 
 export type PlanRequest = {
@@ -395,6 +403,14 @@ export function findings(l: Look): Finding[] {
     value: l.ssh.ports.join(", ") || "22",
     tone: "idle",
   })
+  if (l.memory_mb)
+    out.push({ label: "Memory", value: sizeOf(l.memory_mb), tone: "idle" })
+  if (l.disk_free_mb)
+    out.push({
+      label: "Free disk",
+      value: sizeOf(l.disk_free_mb),
+      tone: "idle",
+    })
   out.push({ label: "Swap", value: sizeOf(l.swap_mb), tone: "idle" })
   out.push({
     label: "Docker",
@@ -486,6 +502,8 @@ export function blockedBy(
     return isDone(l, other)
       ? `Does not work with ${other.name}, which is on this server`
       : `Does not work with ${other.name}, which you picked`
+  const unfit = l.blocked?.[p.id]
+  if (unfit) return said(unfit)
   for (const id of needsOf(l, p)) {
     const n = all.find((x) => x.id === id)
     if (!n) return `Needs ${id}, which this ferrybox does not have`
@@ -941,6 +959,50 @@ export function loginURL(s: Pick<RunStep, "facts">): string | undefined {
     return undefined
   }
 }
+
+export type AdminPage = {
+  // ports are the server's; the page itself is on the first.
+  ports: number[]
+  // open: the page is open to the internet. Else only a tunnel reaches it.
+  open: boolean
+}
+
+// adminPage is where an addon's own admin page is, once it runs. The server
+// says it, so only plain ports count.
+export function adminPage(
+  s: Pick<RunStep, "facts" | "state">
+): AdminPage | undefined {
+  const { admin_ports: ports = "", admin_page: page } = s.facts ?? {}
+  if (!/^\d{1,5}(,\d{1,5}){0,4}$/.test(ports)) return undefined
+  if (s.state !== "done" && s.state !== "skipped") return undefined
+  return { ports: ports.split(",").map(Number), open: page === "public" }
+}
+
+// adminTunnels are the commands that open a tunnel to every port of the page.
+export const adminTunnels = (host: string, p: AdminPage): string =>
+  p.ports
+    .map((n) =>
+      programLine(
+        shellLine(["forwards", "add", host, "-L", `${n}:localhost:${n}`])
+      )
+    )
+    .join("\n")
+
+// tunnelTo is the saved tunnel from this computer's port to the server's own.
+export const tunnelTo = (
+  list: Forward[] | undefined,
+  host: string,
+  port: number
+) =>
+  list?.find(
+    (f) =>
+      !f.via &&
+      f.kind === "L" &&
+      f.host === host &&
+      f.bindPort === port &&
+      f.targetPort === port &&
+      isLoopback(f.targetHost)
+  )
 
 // ---- the log
 
