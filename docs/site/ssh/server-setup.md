@@ -101,7 +101,7 @@ Coolify takes the first account only in the 10 minutes after it starts. If you a
 sudo systemctl disable --now ferrybox-closed-dokploy.service   # for Coolify: ferrybox-closed-coolify.service
 ```
 
-`sudo systemctl enable --now` with the same name closes it again. To remove what closes it for good, disable it first, then:
+`sudo systemctl enable --now` with the same name closes it again. After a restart of the server, the page is closed before Docker starts. If that ever fails, Docker starts all the same, and the page is open: `systemctl status` with the same name shows it. To remove what closes it for good, disable it first, then:
 
 ```bash
 sudo rm /etc/systemd/system/ferrybox-closed-dokploy.service /usr/local/lib/ferrybox/closed-dokploy.sh
