@@ -117,8 +117,9 @@ type Service struct {
 	closing   <-chan struct{}
 	wg        sync.WaitGroup
 	subs      map[chan streamItem]struct{}
-	lastAlert map[string]time.Time // by dedupe key
-	alerts    []time.Time          // alerts of the last minute
+	shows     map[string]chan string // who waits for a tab, by Show.ID
+	lastAlert map[string]time.Time   // by dedupe key
+	alerts    []time.Time            // alerts of the last minute
 }
 
 var (
@@ -162,6 +163,7 @@ func (s *Service) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 	s.db, s.log, s.closing = d.DB, log, closing
 	s.ctx, s.cancel = context.WithCancel(context.WithoutCancel(ctx))
 	s.subs = map[chan streamItem]struct{}{}
+	s.shows = map[string]chan string{}
 	s.lastAlert = map[string]time.Time{}
 	if p, ok := s.Alerter.(Preparer); ok {
 		pctx := s.ctx
@@ -287,10 +289,11 @@ func (s *Service) Changed(c Change) {
 	}
 }
 
-// streamItem is what a stream sends: a notification or a change.
+// streamItem is what a stream sends: one of these.
 type streamItem struct {
 	n      *Notification
 	change *Change
+	show   *Show
 }
 
 // alert shows e as a desktop alert in the background if the limits allow,

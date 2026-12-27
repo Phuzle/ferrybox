@@ -491,6 +491,9 @@ export const api = {
     request<void>("POST", "/v1/notifications/read-all"),
   dismissAllNotifications: () =>
     request<void>("POST", "/v1/notifications/dismiss-all"),
+  // This tab shows the page that a desktop notification is about.
+  takeShow: (id: string, url: string) =>
+    request<void>("POST", `/v1/tabs/show/${encodeURIComponent(id)}`, { url }),
   notifyPrefs: () =>
     request<{ prefs: NotifyPref[] }>("GET", "/v1/notifications/prefs"),
   setNotifyPrefs: (modes: Partial<Record<NotificationKind, NotifyMode>>) =>

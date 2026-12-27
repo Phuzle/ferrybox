@@ -377,6 +377,9 @@ func TestAPI(t *testing.T) {
 		{"PUT", "/v1/notifications/prefs", `not json`, 400},
 		{"PUT", "/v1/notifications/prefs", `{"host.up": "alert"}`, 200},
 		{"GET", "/v1/notifications/prefs", "", 200},
+		{"POST", "/v1/tabs/show", `{"path": "/alerts/now"}`, 404}, // on the socket alone
+		{"POST", "/v1/tabs/show/x", `{"url": "https://example.com/"}`, 400},
+		{"POST", "/v1/tabs/show/x", `{"url": "http://localhost:7319/keys"}`, 409},
 		{"POST", "/v1/notifications/dismiss-all", "", 204},
 	} {
 		if resp, body := req(t, c.method, srv.URL+c.path, c.body); resp.StatusCode != c.code {

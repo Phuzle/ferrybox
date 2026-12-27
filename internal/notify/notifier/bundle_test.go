@@ -111,6 +111,7 @@ func TestInfoPlist(t *testing.T) {
 		"LSMinimumSystemVersion":        "11.0",
 		"LSUIElement":                   "true",
 		"NSHighResolutionCapable":       "true",
+		"NSAppleEventsUsageDescription": "ferrybox shows the dashboard in the tab you already have open, instead of opening one more.",
 		"FerryboxDashboardURL":          "http://127.0.0.1:7419/?a=1&b=<2>",
 	}
 	for k, v := range want {
@@ -249,12 +250,16 @@ func TestInstall(t *testing.T) {
 		t.Errorf("unchanged: wrote %v, err %v, tools %q", wrote, err, tools.names())
 	}
 
+	// Nor does a new ferrybox write another app: macOS would ask again
+	// whether it may show the browser's tab.
+	newer := b
+	newer.Version = "0.1.2"
+	if wrote, err := newer.Install(ctx, writeBinary(t, t.TempDir(), "binary two"), tools.run); err != nil || wrote || len(tools.names()) != 0 {
+		t.Errorf("a new version: wrote %v, err %v, tools %q", wrote, err, tools.names())
+	}
+
 	// Each input rewrites it.
 	changes := map[string]func() (Bundle, string){
-		"binary": func() (Bundle, string) {
-			return b, writeBinary(t, t.TempDir(), "binary two")
-		},
-		"version":   func() (Bundle, string) { c := b; c.Version = "0.1.2"; return c, bin },
 		"dashboard": func() (Bundle, string) { c := b; c.HomeURL = "http://127.0.0.1:7500"; return c, bin },
 		"missing executable": func() (Bundle, string) {
 			if err := os.Remove(b.Executable()); err != nil {
@@ -263,7 +268,7 @@ func TestInstall(t *testing.T) {
 			return b, bin
 		},
 	}
-	for _, name := range []string{"binary", "version", "dashboard", "missing executable"} {
+	for _, name := range []string{"dashboard", "missing executable"} {
 		nb, nbin := changes[name]()
 		tools.reset()
 		wrote, err := nb.Install(ctx, nbin, tools.run)
@@ -293,6 +298,7 @@ func TestInstallSignFailureKeepsOldBundle(t *testing.T) {
 		t.Fatal(err)
 	}
 	tools.failSign = true
+	b.HomeURL = "http://127.0.0.1:7500"
 	_, err := b.Install(ctx, writeBinary(t, t.TempDir(), "new"), tools.run)
 	if err == nil || !strings.Contains(err.Error(), "codesign broke") {
 		t.Fatalf("err = %v", err)
@@ -304,7 +310,7 @@ func TestInstallSignFailureKeepsOldBundle(t *testing.T) {
 	if len(entries) != 2 {
 		t.Errorf("leftovers in %s: %v", b.Dir, entries)
 	}
-	// The stamp still names the old binary, so the next start tries again.
+	// The stamp is still the old bundle's, so the next start tries again.
 	tools.failSign = false
 	if wrote, err := b.Install(ctx, writeBinary(t, t.TempDir(), "new"), tools.run); err != nil || !wrote {
 		t.Errorf("retry: wrote %v, err %v", wrote, err)

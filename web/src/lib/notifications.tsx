@@ -2,6 +2,7 @@ import * as React from "react"
 
 import { runAction } from "@/lib/actions"
 import { queryCache } from "@/lib/query"
+import { answer, type Show } from "@/lib/show"
 import { useQuery } from "@/lib/use-query"
 import {
   api,
@@ -80,6 +81,13 @@ export function NotificationsProvider({
           )
         } catch {
           // not a change we can read
+        }
+      })
+      es.addEventListener("show", (ev) => {
+        try {
+          void answer(JSON.parse((ev as MessageEvent<string>).data) as Show)
+        } catch {
+          // not one we can read
         }
       })
       es.onopen = () => load() // catch up on what came while away
