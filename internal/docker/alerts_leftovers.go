@@ -101,3 +101,14 @@ func (x *Alerts) leftovers(at time.Time, list []Container) (opened, over *alert)
 	}
 	return nil, x.end(a, since, fmt.Sprintf("Only %d of them still run. Over", n), "Most test containers are gone")
 }
+
+// shortIDs names containers in a command.
+func shortIDs(list []Container) string {
+	var ids []string
+	for _, c := range list {
+		if hexName.MatchString(c.ID) { // it goes into a shell
+			ids = append(ids, c.ID[:12])
+		}
+	}
+	return strings.Join(ids, " ")
+}

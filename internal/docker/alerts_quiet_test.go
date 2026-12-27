@@ -1,6 +1,7 @@
 package docker
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"slices"
 	"strings"
@@ -171,10 +172,10 @@ func TestAlertsHeld(t *testing.T) {
 	g = setup()
 	snooze(g, g.openOf(AlertLowMemory, ""))
 	g.start()
-	g.run(30 * time.Minute)
+	g.run(50 * time.Minute)
 	g.said()
 	g.run(time.Hour)
-	g.said("alert: Memory is running low")
+	g.said("alert: web fails its health check", "alert: Memory is running low")
 
 	g = setup()
 	g.ask("PUT", "/settings", `{"quiet":{"on":true,"from":"12:00","to":"14:00"}}`, 200, nil)
@@ -333,10 +334,174 @@ func TestAlertsWhileRestarting(t *testing.T) {
 	}
 }
 
+// What comes back and stays is told after a quarter of an hour, and then its
+// end is too.
+func TestAlertBackAndStays(t *testing.T) {
+	unhealthy := func(g *alertRig) {
+		g.box("web").State = StateUnhealthy
+		g.run(time.Minute)
+		g.box("web").State = StateRunning
+		g.run(20 * time.Minute)
+		g.said("alert: web fails its health check", "recovered: web is healthy again")
+		g.box("web").State = StateUnhealthy
+	}
+	well := func(g *alertRig) {
+		g.box("web").State = StateRunning
+		g.run(6 * time.Minute)
+	}
+	g := newAlertRig(t)
+	unhealthy(g)
+	g.run(10 * time.Minute)
+	g.start()
+	g.run(4 * time.Minute)
+	g.said()
+	g.run(2 * time.Minute)
+	g.said("alert: web fails its health check")
+	has(t, "steps", steps(g.one()), "It is back, and has not gone away")
+	g.run(time.Hour)
+	g.said()
+	well(g)
+	g.said("recovered: web is healthy again")
+
+	// In quiet hours it waits, and is not told when it went away in them.
+	for _, over := range []bool{false, true} {
+		g = newAlertRig(t)
+		unhealthy(g)
+		g.ask("PUT", "/settings", `{"quiet":{"on":true,"from":"12:00","to":"14:00"}}`, 200, nil)
+		g.run(time.Hour)
+		g.start()
+		if over {
+			well(g)
+			g.run(time.Hour)
+			g.said()
+			continue
+		}
+		g.said()
+		g.run(time.Hour)
+		g.said("alert: web fails its health check")
+	}
+
+	// Whoever ended its snooze has seen it.
+	g = newAlertRig(t)
+	unhealthy(g)
+	g.run(time.Minute)
+	g.ask("POST", fmt.Sprintf("/%d/wake", g.one().ID), "", 200, nil)
+	g.run(time.Hour)
+	g.said()
+
+	// Ended for memory: only when it is down.
+	for _, down := range []bool{false, true} {
+		g = newAlertRig(t)
+		g.box("db")
+		g.run(20 * time.Second)
+		hit := func() {
+			g.event(Event{At: g.at, Action: "oom", ID: g.box("db").ID, Name: "db"})
+			g.at = g.at.Add(3 * time.Second)
+			g.readKernel()
+		}
+		hit()
+		g.run(20 * time.Minute)
+		g.said("alert: db ran out of memory", "recovered: db runs normally again")
+		hit()
+		if down {
+			g.box("db").State, g.box("db").Usage = StateStopped, nil
+		}
+		g.run(8 * time.Minute)
+		if !down {
+			hit() // so that it stays open
+		}
+		g.run(6 * time.Minute)
+		g.said()
+		g.run(2 * time.Minute)
+		if !down {
+			g.one()
+			g.said()
+			continue
+		}
+		g.said("alert: db ran out of memory")
+	}
+
+	// Still restarting, also after a start of ferrybox.
+	g = newAlertRig(t)
+	restart := func(n int) {
+		for range n {
+			g.box("worker").Restarts++
+			g.run(time.Minute)
+		}
+	}
+	restart(7)
+	g.run(10 * time.Minute)
+	g.said("alert: worker keeps restarting", "recovered: worker runs again")
+	restart(7)
+	d := g.one()
+	began := d.At
+	for _, s := range d.Steps {
+		if s.Text == "It is back" {
+			began = s.At
+		}
+	}
+	restart(3)
+	g.start()
+	for g.at.Sub(began) < 14*time.Minute {
+		restart(1)
+	}
+	g.said()
+	restart(2)
+	g.said("alert: worker keeps restarting")
+}
+
+// The alert about Docker's memory speaks for a container for an hour.
+func TestAlertsMemoryStaysLow(t *testing.T) {
+	setup := func(quiet bool) *alertRig {
+		g := newAlertRig(t)
+		for _, n := range []string{"web", "db", "queue"} {
+			g.box(n)
+		}
+		g.machine.MemoryUsed = 15 * gb
+		g.run(4 * time.Minute)
+		g.said("alert: Memory is running low")
+		if quiet {
+			g.ask("PUT", "/settings", `{"quiet":{"on":true,"from":"12:00","to":"14:00","urgent":true}}`, 200, nil)
+		}
+		g.box("web").State = StateUnhealthy
+		for _, n := range []string{"db", "queue"} {
+			g.event(Event{At: g.at, Action: "oom", ID: g.box(n).ID, Name: n})
+			g.die(n, 137)
+		}
+		g.box("queue").State = StateRunning // Docker started it again
+		g.at = g.at.Add(3 * time.Second)
+		g.readKernel()
+		g.run(30 * time.Minute)
+		g.start()
+		g.run(29 * time.Minute)
+		g.said()
+		return g
+	}
+	g := setup(false)
+	g.run(2 * time.Minute)
+	g.said("alert: db ran out of memory", "alert: web fails its health check")
+	if l := g.all(); !slices.ContainsFunc(l.Open, func(a Alert) bool { return a.Kind == AlertLowMemory }) {
+		t.Errorf("%+v", l.Open)
+	}
+	g.run(2 * time.Hour)
+	g.said()
+	// Its end is told, as its beginning was.
+	g.box("web").State = StateRunning
+	g.run(6 * time.Minute)
+	g.said("recovered: web is healthy again")
+
+	g = setup(true)
+	g.run(20 * time.Minute)
+	g.said()
+	g.run(time.Hour)
+	g.said("alert: db ran out of memory", "alert: web fails its health check")
+}
+
 func (g *alertRig) tests(session string, n int, age time.Duration) {
 	for i := range n {
 		c := g.box(fmt.Sprintf("test-%s-%d", session, i))
 		c.Temporary, c.tests, c.Since, c.Restart = true, &testMark{session: session}, g.at.Add(-age), "no"
+		c.ID = fmt.Sprintf("%x", sha256.Sum256([]byte(c.Name))) // told apart by their beginning
 	}
 }
 
@@ -345,6 +510,7 @@ func TestAlertLeftovers(t *testing.T) {
 	g.tests("live", 20, time.Hour)
 	reaper := g.box("reaper_live")
 	reaper.Temporary, reaper.tests = true, &testMark{session: "live", reaper: true}
+	reaper.ID = strings.Repeat("ab", 32)
 	g.tests("new", 20, 0) // without one, and just begun
 	g.tests("old", 9, time.Hour)
 	g.run(10 * time.Minute)
@@ -359,6 +525,17 @@ func TestAlertLeftovers(t *testing.T) {
 		t.Errorf("%q, want %q", e.Body, want)
 	}
 	d := g.openOf(AlertLeftovers, "")
+	remove := d.Todo[1].Command
+	if ids := strings.Fields(strings.TrimPrefix(remove, "docker rm -f -v ")); !strings.HasPrefix(remove, "docker rm -f -v ") || len(ids) != 12 || !strings.HasSuffix(d.Todo[0].Command, strings.Join(ids, " ")) {
+		t.Errorf("%q, %q", remove, d.Todo[0].Command)
+	}
+	// Those of the test that runs now, and its reaper, are in no command.
+	for _, c := range g.boxes {
+		old := strings.HasPrefix(c.Name, "test-old") || strings.HasPrefix(c.Name, "test-other")
+		if old != strings.Contains(remove, c.ID[:12]) {
+			t.Errorf("%s: in the command is %v", c.Name, !old)
+		}
+	}
 	if d.Tone != toneWarn || d.Urgent || d.Fix == nil || d.Fix.Do != FixRules || len(d.Todo) != 3 {
 		t.Errorf("%+v", d)
 	}

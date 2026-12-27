@@ -291,7 +291,7 @@ func (a *alert) fix(st Status, list []Container) *AlertFix {
 }
 
 // todo is what one can do about a, as things are now.
-func (a *alert) todo(st Status, list []Container) []AlertTodo {
+func (a *alert) todo(st Status, list []Container, at time.Time) []AlertTodo {
 	out := []AlertTodo{}
 	add := func(t AlertTodo) { out = append(out, t) }
 	name := a.key.object
@@ -367,12 +367,15 @@ func (a *alert) todo(st Status, list []Container) []AlertTodo {
 		add(AlertTodo{Text: "Look at its log", Why: "It may be stuck in a loop, or simply have much to do.", Fix: &AlertFix{Do: FixLogs, Container: name}})
 		add(AlertTodo{Text: "Change its limits", Why: "A lower CPU limit leaves more for the others, a higher one lets it finish sooner.", Fix: &AlertFix{Do: FixLimits, Container: name}})
 	case AlertLeftovers:
-		where := ""
-		if st.Provider == ProviderServer {
-			where = "Run this on the server."
+		if ids := shortIDs(leftBehind(at, list)); ids != "" {
+			where := ""
+			if st.Provider == ProviderServer {
+				where = " Run this on the server."
+			}
+			add(AlertTodo{Text: "See which they are", Why: strings.TrimSpace("It shows the name and the image of each." + where), Command: "docker inspect --format '{{.Name}} {{.Config.Image}}' " + ids})
+			add(AlertTodo{Text: "Remove them", Why: "The command names those that are left now, and none of a test that runs with its helper. Load this page again if it was open for a while. If your tests run without the helper, make sure that none runs." + where,
+				Command: "docker rm -f -v " + ids})
 		}
-		add(AlertTodo{Text: "See which they are", Why: where, Command: "docker ps --filter label=" + labelTests + "=true"})
-		add(AlertTodo{Text: "Remove them", Why: strings.TrimSpace("Only when no tests run now: it removes the containers of those too. " + where), Command: "docker rm -f -v $(docker ps -q --filter label=" + labelTests + "=true)"})
 		add(AlertTodo{Text: "Stop such containers by a rule", Why: "It stops test containers after some hours without activity, or when memory is low.", Fix: &AlertFix{Do: FixRules}})
 	}
 	return out

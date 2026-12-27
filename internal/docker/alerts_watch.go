@@ -640,30 +640,37 @@ func (x *Alerts) tell(ctx context.Context, at time.Time) {
 			a.until = time.Time{}
 			x.keep(a)
 		}
+		c := here[a.key.object]
+		stays := x.stays(a, c, at)
+		never := func() {
+			if a.pending {
+				a.pending = false
+				x.keep(a)
+			}
+		}
 		switch {
-		case !a.pending:
+		case !a.pending && !stays:
 			continue
 		case !x.settings.Kinds[a.key.kind] || x.Notify == nil:
-			a.pending = false
-			x.keep(a)
+			never()
 			continue
-		case here[a.key.object].Temporary:
-			a.pending = false // a test may well do that; it is in the list
-			x.keep(a)
+		case c.Temporary:
+			never() // a test may well do that; it is in the list
 			continue
-		case x.speaker(a) != "" || x.waits(a, at):
+		case x.spokenFor(a, c, at) || x.waits(a, at):
 			continue
-		case a.past(here[a.key.object]):
-			a.pending = false
-			x.keep(a)
+		case a.past(c):
+			never()
 			continue
-		case a.key.object != "" && here[a.key.object].ID == "":
+		case a.key.object != "" && c.ID == "":
 			continue // not seen yet, or gone already: then nobody needs to know
 		case !a.until.IsZero(), x.muted[a.key], quiet && !(a.urgent && x.settings.Quiet.Urgent), a.key.kind != AlertConnection && x.health != Healthy:
 			continue
 		}
 		text := "ferrybox sends this alert"
-		if a.told {
+		if stays {
+			text = "It is back, and has not gone away. ferrybox sends this alert again"
+		} else if a.told {
 			text = "It goes on, and is no longer snoozed. ferrybox sends this alert again"
 		}
 		posts = append(posts, post{a.event(notify.DockerAlert, a.title), a, a.told})

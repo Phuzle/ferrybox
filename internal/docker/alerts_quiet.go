@@ -20,6 +20,12 @@ const (
 	sameAgain = 4 * time.Hour
 	sameFor   = 24 * time.Hour
 
+	// backStays is how long what came back may go on until it is told again,
+	// and spokenMost how long an alert about Docker's memory may speak for a
+	// container: what lasts is always told, however it began.
+	backStays  = 15 * time.Minute
+	spokenMost = time.Hour
+
 	// memoryWait is how long the alert about Docker's memory may take to come
 	// after what follows from it.
 	memoryWait = lowMemoryAfter + 2*time.Minute
@@ -100,6 +106,39 @@ func (x *Alerts) speaker(a *alert) string {
 		return AlertLowMemory
 	}
 	return ""
+}
+
+// spokenFor says whether nothing is to be said of a now, as another open
+// alert speaks for it. One about Docker's memory can go on for days, so it
+// does that only for a while.
+func (x *Alerts) spokenFor(a *alert, c Container, at time.Time) bool {
+	switch x.speaker(a) {
+	case "":
+		return false
+	case AlertCrashLoop:
+		return true // about the same container, and told
+	}
+	return at.Sub(a.began()) < spokenMost || !x.wrong(a, c, at)
+}
+
+// stays says whether a, whose end was told, came back and does not go away.
+func (x *Alerts) stays(a *alert, c Container, at time.Time) bool {
+	return a.told && a.more.Back && at.Sub(a.began()) >= backStays && x.wrong(a, c, at)
+}
+
+// wrong says whether c still has the problem of a at this moment, not only
+// had it a while ago.
+func (x *Alerts) wrong(a *alert, c Container, at time.Time) bool {
+	switch a.key.kind {
+	case AlertOOM: // Docker may be about to start it again
+		return !isUp(c) && at.Sub(a.more.Last) >= goneSettle
+	case AlertHealth:
+		return c.State == StateUnhealthy
+	case AlertCrashLoop:
+		l := x.loops[a.key.object]
+		return l != nil && len(l.times) > 0 && at.Sub(l.last) < loopQuiet && c.State != StateStopped
+	}
+	return a.clear.IsZero() && at.After(x.live) // it was looked at
 }
 
 // cover is for a when it began or happened again: another alert speaks for
