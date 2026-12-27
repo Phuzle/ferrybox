@@ -466,10 +466,10 @@ func realServer(t *testing.T, system, host string, long bool) {
 		t.Error("no history")
 	}
 
-	// Everything goes again.
+	// Everything goes again, but for what people were told stays.
 	r.job(host, "DELETE", "?history=keep", "")
 	for _, p := range append(unit.Files(true), unit.File{Path: "/run/ferrybox-probe"}) {
-		if strings.HasPrefix(p.Path, "/") {
+		if strings.HasPrefix(p.Path, "/") && !strings.Contains(p.What, "It stays") {
 			if out := v.sh("ls -d " + p.Path + " 2>/dev/null || true"); out != "" {
 				t.Errorf("%s is still there", p.Path)
 			}

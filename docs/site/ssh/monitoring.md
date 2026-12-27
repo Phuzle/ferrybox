@@ -32,6 +32,7 @@ ferrybox first looks at the server, and changes nothing. It shows what it will p
 | `/var/lib/ferrybox-probe` | Its figures of the last 7 days, at most 11 MB |
 | `/etc/ferrybox-probe` | Its key. Settings from ferrybox are encrypted for this key |
 | The user `ferrybox-probe` | The program runs as this user. Nobody can log in as it |
+| `/var/lib/systemd/credential.secret` | systemd's own key for the server. systemd makes it if there is none yet, and encrypts the probe's key with it |
 
 There is one more part that you can choose. It asks Docker once a minute if your containers pass their health checks. Docker answers only `root`, so this part runs as `root`, without network. It is off unless you want it:
 
@@ -107,6 +108,8 @@ ferrybox hosts monitor web1 off
 ```
 
 ferrybox collects the last figures, stops the program, and removes it with its user, its key and its files. The figures on your computer stay. To delete them too, add `-delete-history`. They cannot be brought back.
+
+One file stays: `/var/lib/systemd/credential.secret`. Other services on the server may use it by then, and what they encrypted with it cannot be read without it. If the probe was the only one, you can delete it.
 
 ## What cannot be seen
 

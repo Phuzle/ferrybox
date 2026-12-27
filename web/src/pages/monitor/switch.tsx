@@ -135,7 +135,7 @@ export function SwitchOn({ host, check, job, onClose }: { host: string; check: M
               <span className="min-w-0">
                 {check.os ? `${visibleText(check.os)} with systemd: it can run here. ` : "It can run here. "}
                 {check.root === "password" && `Installing needs root once, so ${host} will ask for your sudo password here. `}
-                Switching off removes all of it.
+                Switching off removes all of it, except what the list says stays.
               </span>
             </p>
             <NotSent text={failed} />
