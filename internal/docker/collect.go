@@ -355,7 +355,7 @@ func newBox(l listed, in inspected) *box {
 			b.needs = append(b.needs, need)
 		}
 	}
-	b.c.Temporary = isTemporary(l.Labels)
+	b.c.Temporary, b.c.tests = isTemporary(l.Labels), testMarkOf(l.Labels, b.c.Image)
 	b.setup = newSetup(in)
 	return b
 }
@@ -364,7 +364,7 @@ func newBox(l listed, in inspected) *box {
 func isTemporary(labels map[string]string) bool {
 	_, session := labels["org.testcontainers.session-id"]
 	mark := labels[TemporaryLabel]
-	return session || labels["org.testcontainers"] == "true" || mark != "" && mark != "false" && mark != "0"
+	return session || labels[labelTests] == "true" || mark != "" && mark != "false" && mark != "0"
 }
 
 // update takes what the list alone tells, for a container that is otherwise

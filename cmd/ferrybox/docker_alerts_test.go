@@ -76,6 +76,7 @@ health      no    A health check fails
 disk        no    Disk space is running low
 logs        no    A log is large
 busy        no    A container is busy for long
+leftovers   no    Test containers are left behind
 
 Quiet hours: 22:00 to 08:00, urgent ones are told anyway
 Never told: A log is large, for api

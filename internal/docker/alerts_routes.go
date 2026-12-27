@@ -112,7 +112,7 @@ func (x *Alerts) state() (Status, []Container) {
 
 // view is a as others see it. The caller holds x.mu.
 func (x *Alerts) view(a *alert, st Status, list []Container) Alert {
-	v := Alert{ID: a.id, Kind: a.key.kind, Tone: a.tone, Urgent: a.urgent, Container: a.key.object, Title: a.title, Body: a.body, At: a.at, Told: a.told, Fix: a.fix(st, list)}
+	v := Alert{ID: a.id, Kind: a.key.kind, Tone: a.tone, Urgent: a.urgent, Container: a.key.object, Title: a.title, Body: a.text(), At: a.at, Told: a.told, Fix: a.fix(st, list)}
 	if !a.open() {
 		end := a.ended
 		v.Ended = &end

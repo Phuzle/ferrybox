@@ -37,6 +37,7 @@ type alertRig struct {
 	machine *Machine
 	boxes   []Container
 	posts   []notify.Event
+	quiet   []string               // what only brought a row up to date
 	fail    error                  // of the next posts
 	kernel  func() ([]byte, error) // its log
 	reads   int
@@ -83,6 +84,10 @@ func (g *alertRig) start() {
 	g.Notify = notify.PostFunc(func(_ context.Context, e notify.Event) error {
 		if g.fail != nil {
 			return g.fail
+		}
+		if e.Quiet {
+			g.quiet = append(g.quiet, e.Title+": "+e.Body)
+			return nil
 		}
 		g.posts = append(g.posts, e)
 		return nil
@@ -391,7 +396,19 @@ func TestAlertCrashLoop(t *testing.T) {
 		g.box("worker").Restarts++
 		g.run(10 * time.Second)
 	}
-	g.said("alert: worker keeps restarting")
+	g.said() // the same alert as before
+	if again := g.one(); again.ID != d.ID || !strings.Contains(again.Body, "It happened 2 times since") {
+		t.Errorf("%+v", again)
+	}
+	g.at = g.at.Add(sameFor)
+	g.box("worker").State = StateRunning
+	g.run(6 * time.Minute)
+	g.none()
+	for range 7 {
+		g.box("worker").Restarts++
+		g.run(10 * time.Second)
+	}
+	g.said("alert: worker keeps restarting") // a day later it is told anew
 	g.drop("worker")
 	g.run(2 * time.Minute)
 	g.said("recovered: worker was removed")
@@ -462,7 +479,7 @@ func TestAlertHealthLogsDiskBusy(t *testing.T) {
 	g.ask("PUT", "/settings", `{"kinds":{"busy":true}}`, 200, nil)
 	g.box("vector").Usage = &Usage{CPU: 5, Memory: gb * 9 / 10}
 	g.run(16 * time.Minute)
-	if e := g.said("alert: vector is busy for long")[0]; e.Body != "It uses 90% of its memory limit of 1 GB." {
+	if e := g.said("alert: vector is busy for long")[0]; !strings.HasPrefix(e.Body, "It uses 90% of its memory limit of 1 GB. It happened 2 times since ") {
 		t.Errorf("%q", e.Body)
 	}
 }
@@ -627,6 +644,9 @@ func TestAlertSnooze(t *testing.T) {
 	if len(s.Muted) != 1 || s.Muted[0] != (AlertMute{AlertHealth, "minio"}) {
 		t.Errorf("%+v", s.Muted)
 	}
+	g.box("minio").State = StateRunning
+	g.run(6 * time.Minute)
+	g.said()
 	g.ask("POST", id+"/snooze", `{"for":"1h"}`, 409, nil) // over
 	g.ask("POST", id+"/wake", "", 200, &a)                // but it can be woken
 	if g.ask("GET", "/settings", "", 200, &s); len(s.Muted) != 0 || a.Snoozed != nil {

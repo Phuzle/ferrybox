@@ -59,7 +59,7 @@ func (x *Alerts) look(ctx context.Context, a *alert, at time.Time) {
 		x.mu.Lock()
 		list, to := x.snap.Containers, at
 		if a.key.kind == AlertOOM {
-			list, to = x.oom.before, a.at
+			list, to = x.oom.before, a.began()
 		}
 		x.mu.Unlock()
 		if name != "" {
@@ -233,7 +233,7 @@ func (x *Alerts) chart(ctx context.Context, a *alert, to time.Time) *AlertChart 
 	if name != "" {
 		before = time.Hour
 	}
-	long := min(to.Sub(a.at)+before, chartLongest)
+	long := min(to.Sub(a.began())+before, chartLongest)
 	step := (long/chartPoints + time.Minute - 1).Truncate(time.Minute)
 	p := span{step: step, n: int(long / step), from: fromMinutes}
 	if long <= time.Hour && name != "" {

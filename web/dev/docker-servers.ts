@@ -117,7 +117,7 @@ function server({ at, health = "healthy" }: MockServer): Server {
     at, health, boxes, images, volumes,
     since: now - (health === "healthy" ? 3 * day : 47 * min),
     alerts: at === "shop-staging" ? shopAlerts(now) : [],
-    settings: { kinds: { connection: true, "low-memory": true, oom: true, "crash-loop": true, health: true, disk: true, logs: true, busy: false }, quiet: { on: false, from: "22:00", to: "08:00", urgent: true }, muted: [] },
+    settings: { kinds: { connection: true, "low-memory": true, oom: true, "crash-loop": true, health: true, disk: true, logs: true, busy: false, leftovers: true }, quiet: { on: false, from: "22:00", to: "08:00", urgent: true }, muted: [] },
     // Rules are off on a server until somebody turns one on.
     rules: [rule("tests", "tests", false, { hours: 2, low_memory: true, cooldown: 30 })],
     guarded: new Map(),

@@ -776,6 +776,14 @@ func (s *Service) hearDocker(ctx context.Context, e notify.Event, at, id string)
 			return s.over(ctx, key, send.Message{Host: at, Title: hereTitle(e.Title, at), Body: e.Body})
 		}
 	}
+	if e.Quiet {
+		// It is back, and nobody is told: only that it is over is not to be
+		// sent any more.
+		return same[key] == "", func(ctx context.Context, _ notify.Event) error {
+			_, err := s.db.ExecContext(ctx, `DELETE FROM alert_out WHERE alert = ? AND what = 'end'`, key)
+			return err
+		}
+	}
 	if at != "" && s.probeTells(at, d.Kind) {
 		if same[key] != "" {
 			return false, nil
@@ -802,6 +810,10 @@ func (s *Service) hearDocker(ctx context.Context, e notify.Event, at, id string)
 		}
 		if n > 0 {
 			what = "again" + strconv.Itoa(n)
+			// It may have been over in between, and will be again.
+			if _, err := s.db.ExecContext(ctx, `DELETE FROM alert_told WHERE alert = ? AND what = 'end'`, key); err != nil {
+				return err
+			}
 		}
 		m := send.Message{ID: key + " " + what, Tone: d.Tone, Urgent: d.Urgent, Host: at, Title: hereTitle(e.Title, at), Body: e.Body, At: d.At, Key: key}
 		var errs []error

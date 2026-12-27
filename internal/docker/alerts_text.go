@@ -99,6 +99,8 @@ func pastTitle(a *alert) string {
 		return "The log of " + name + " was large"
 	case AlertBusy:
 		return name + " was busy for long"
+	case AlertLeftovers:
+		return "Test containers were left behind"
 	}
 	return a.title
 }
@@ -282,6 +284,8 @@ func (a *alert) fix(st Status, list []Container) *AlertFix {
 		return do(FixCleanup)
 	case AlertBusy:
 		return do(FixLimits)
+	case AlertLeftovers:
+		return do(FixRules)
 	}
 	return nil
 }
@@ -362,6 +366,14 @@ func (a *alert) todo(st Status, list []Container) []AlertTodo {
 	case AlertBusy:
 		add(AlertTodo{Text: "Look at its log", Why: "It may be stuck in a loop, or simply have much to do.", Fix: &AlertFix{Do: FixLogs, Container: name}})
 		add(AlertTodo{Text: "Change its limits", Why: "A lower CPU limit leaves more for the others, a higher one lets it finish sooner.", Fix: &AlertFix{Do: FixLimits, Container: name}})
+	case AlertLeftovers:
+		where := ""
+		if st.Provider == ProviderServer {
+			where = "Run this on the server."
+		}
+		add(AlertTodo{Text: "See which they are", Why: where, Command: "docker ps --filter label=" + labelTests + "=true"})
+		add(AlertTodo{Text: "Remove them", Why: strings.TrimSpace("Only when no tests run now: it removes the containers of those too. " + where), Command: "docker rm -f -v $(docker ps -q --filter label=" + labelTests + "=true)"})
+		add(AlertTodo{Text: "Stop such containers by a rule", Why: "It stops test containers after some hours without activity, or when memory is low.", Fix: &AlertFix{Do: FixRules}})
 	}
 	return out
 }

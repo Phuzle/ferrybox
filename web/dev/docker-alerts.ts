@@ -207,7 +207,7 @@ function broken(status: DockerStatus): AlertDetail {
 
 let all = make()
 let settings: AlertSettings = {
-  kinds: { connection: true, "low-memory": true, oom: true, "crash-loop": true, health: true, disk: true, logs: true, busy: false },
+  kinds: { connection: true, "low-memory": true, oom: true, "crash-loop": true, health: true, disk: true, logs: true, busy: false, leftovers: true },
   quiet: { on: false, from: "22:00", to: "08:00", urgent: true },
   muted: [],
 }

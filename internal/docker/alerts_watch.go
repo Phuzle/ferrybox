@@ -179,6 +179,7 @@ func (x *Alerts) judge(at time.Time, snap Snapshot) (opened, over []*alert) {
 		add(x.lowDisk(at, m))
 		add(nil, x.oomOver(at, m))
 	}
+	add(x.leftovers(at, snap.Containers))
 	for _, c := range snap.Containers {
 		here[c.Name] = true
 		add(x.crashLoop(at, c))
@@ -270,12 +271,23 @@ func (a *alert) fact(label, text string) {
 	a.more.Facts = append(a.more.Facts, AlertFact{label, text})
 }
 
-// begin opens a. It is written, and not told yet.
+// begin opens a, or again the one that the same container had a short while
+// ago: it gives the one that is open now. It is written, and not told yet.
 func (x *Alerts) begin(a *alert) *alert {
 	a.at = a.at.UTC()
-	a.pending = x.settings.Kinds[a.key.kind]
 	a.said = a.at
+	since := a.at
+	if was := x.earlier(a); was != nil {
+		was.reopen(a, x.settings.Kinds[a.key.kind])
+		a = was
+	} else {
+		a.pending = x.settings.Kinds[a.key.kind]
+	}
 	x.open[a.key] = a
+	x.cover(a, since)
+	if a.key == (alertKey{AlertOOM, ""}) || a.key == (alertKey{AlertLowMemory, ""}) {
+		x.coverAll(a)
+	}
 	x.keep(a)
 	x.log.Info("docker alert: "+a.title, "kind", a.key.kind, "container", a.key.object)
 	return a
@@ -502,7 +514,7 @@ func (x *Alerts) unhealthy(at time.Time, c Container) (opened, over *alert) {
 	switch {
 	case c.State == StateStopped:
 		settle = goneSettle
-	case x.well[c.Name].After(a.at):
+	case x.well[c.Name].After(a.began()):
 		settle = healthSettle
 	}
 	since, ok := a.wellFor(at, !wrong && c.State != StateRestarting, settle)
@@ -618,6 +630,12 @@ func (x *Alerts) tell(ctx context.Context, at time.Time) {
 	}
 	list := slices.SortedFunc(maps.Values(x.open), func(a, b *alert) int { return cmp.Compare(a.id, b.id) })
 	for _, a := range list {
+		if a.back {
+			a.back = false
+			e := a.event(notify.DockerAlert, a.title)
+			e.Quiet = true
+			posts = append(posts, post{e: e})
+		}
 		if !a.until.IsZero() && !at.Before(a.until) {
 			a.until = time.Time{}
 			x.keep(a)
@@ -633,6 +651,12 @@ func (x *Alerts) tell(ctx context.Context, at time.Time) {
 			a.pending = false // a test may well do that; it is in the list
 			x.keep(a)
 			continue
+		case x.speaker(a) != "" || x.waits(a, at):
+			continue
+		case a.past(here[a.key.object]):
+			a.pending = false
+			x.keep(a)
+			continue
 		case a.key.object != "" && here[a.key.object].ID == "":
 			continue // not seen yet, or gone already: then nobody needs to know
 		case !a.until.IsZero(), x.muted[a.key], quiet && !(a.urgent && x.settings.Quiet.Urgent), a.key.kind != AlertConnection && x.health != Healthy:
@@ -643,14 +667,17 @@ func (x *Alerts) tell(ctx context.Context, at time.Time) {
 			text = "It goes on, and is no longer snoozed. ferrybox sends this alert again"
 		}
 		posts = append(posts, post{a.event(notify.DockerAlert, a.title), a, a.told})
-		a.pending, a.told = false, true
+		a.pending, a.told, a.more.Back, a.more.Held = false, true, false, ""
 		a.step(at, text)
 		x.keep(a)
 	}
 	for _, g := range x.good {
 		e := g.a.event(notify.DockerRecovered, g.title)
 		e.Severity = notify.Success
-		e.Body = "It lasted " + longText(g.a.ended.Sub(g.a.at)) + "."
+		e.Body = "It lasted " + longText(g.a.ended.Sub(g.a.began())) + "." + g.a.hits()
+		if g.a.more.Back {
+			e.Body, e.Quiet = strings.TrimSpace(g.a.often()), true
+		}
 		e.NoAlert = quiet || x.muted[g.a.key] || at.Before(g.a.until) || !x.settings.Kinds[g.a.key.kind]
 		posts = append(posts, post{e: e})
 	}
@@ -676,7 +703,7 @@ func (x *Alerts) tell(ctx context.Context, at time.Time) {
 }
 
 func (a *alert) event(kind notify.Kind, title string) notify.Event {
-	e := notify.Event{Kind: kind, Severity: notify.Warning, Title: title, Body: a.body, Link: alertLink(a.id), Key: "docker-alert:" + strconv.FormatInt(a.id, 10)}
+	e := notify.Event{Kind: kind, Severity: notify.Warning, Title: title, Body: a.text(), Link: alertLink(a.id), Key: "docker-alert:" + strconv.FormatInt(a.id, 10)}
 	if a.tone == toneBad {
 		e.Severity = notify.Error
 	}
