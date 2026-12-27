@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -125,7 +126,12 @@ func dockerRepair(args []string, stdout, stderr io.Writer) int {
 	defer cancel()
 	var did docker.Reconnected
 	if err := dockerDo(ctx, http.MethodPost, "/v1/docker/reconnect", nil, &did); err != nil {
-		return syncFail(fs, stderr, err)
+		code := syncFail(fs, stderr, err)
+		// It was tried, and did not help: only then the next step is a restart.
+		if dockerOn == "" && runtime.GOOS == "darwin" && strings.HasPrefix(err.Error(), "The connection could not be repaired") {
+			fmt.Fprintln(stderr, "The next step is "+prog+" docker colima restart. It stops every container, and asks first.")
+		}
+		return code
 	}
 	if *asJSON {
 		return printJSON(stdout, stderr, did)

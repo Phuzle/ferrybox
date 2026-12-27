@@ -122,6 +122,11 @@ func (c *Control) setLimits(ctx context.Context, ref string, q LimitsRequest, by
 	if q.Memory == nil && q.CPUs == nil {
 		return Limited{}, ctlBad("Say what to change: memory in bytes, or cpus. 0 is no limit.")
 	}
+	leave, err := c.turns.join("the limits of a container are being changed")
+	if err != nil {
+		return Limited{}, err
+	}
+	defer leave()
 	cl, err := c.client()
 	if err != nil {
 		return Limited{}, err

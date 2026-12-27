@@ -108,6 +108,10 @@ func (x *Cleanup) begin(items []cleanItem, by string) (CleanupJob, error) {
 	if x.going() != nil {
 		return CleanupJob{}, ctlRefuse(http.StatusConflict, "busy", "ferrybox is freeing space already. Wait until it is done.")
 	}
+	leave, err := x.Control.turns.join("space on Docker's disk is being freed")
+	if err != nil {
+		return CleanupJob{}, err
+	}
 	id := make([]byte, 8)
 	rand.Read(id)
 	j := &cleanJob{by: by, CleanupJob: CleanupJob{ID: hex.EncodeToString(id), State: CleanChecking, Started: x.Control.Now().UTC(), Cancellable: true}}
@@ -119,7 +123,10 @@ func (x *Cleanup) begin(items []cleanItem, by string) (CleanupJob, error) {
 	if n := len(x.jobs) - cleanupJobs; n > 0 {
 		x.jobs = slices.Delete(x.jobs, 0, n)
 	}
-	x.wg.Go(func() { x.free(j, items) })
+	x.wg.Go(func() {
+		defer leave()
+		x.free(j, items)
+	})
 	return j.view(), nil
 }
 

@@ -423,11 +423,17 @@ func (c *Control) run(ctx context.Context, req RunRequest, open bool, by string)
 		}
 		return Run{}, ctlRefuse(http.StatusTooManyRequests, "too_many", "%d containers are being started already. Wait for one of them.", maxRuns)
 	}
+	leave, err := c.turns.join("a container is being made from " + j.Image)
+	if err != nil {
+		cancelPull()
+		return Run{}, err
+	}
 	c.runs = append(c.runs, j)
 	c.forget()
 	c.wg.Add(1)
 	go func() {
 		defer c.wg.Done()
+		defer leave()
 		defer cancelPull()
 		c.work(pull, cl, j, q)
 	}()

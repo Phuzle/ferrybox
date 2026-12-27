@@ -117,6 +117,10 @@ See [Docker](docker.md).
 | `ferrybox docker compose update NAME` | Uses newer images |
 | `ferrybox docker compose down NAME` | Removes a project. Volumes stay |
 | `ferrybox docker repair` | Brings the connection to Docker back, without a restart |
+| `ferrybox docker colima` | Says if Colima runs, and with which settings |
+| `ferrybox docker colima start` | Starts it, and the containers that ran before |
+| `ferrybox docker colima stop` | Stops it, after a question. `restart` starts it again |
+| `ferrybox docker colima set` | Changes its processors, memory and disk |
 | `ferrybox docker cleanup` | Lists what Docker keeps and nothing uses |
 | `ferrybox docker cleanup free` | Removes what you name of it, after a question |
 | `ferrybox docker servers` | Lists the servers whose Docker ferrybox looks after |

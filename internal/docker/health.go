@@ -232,13 +232,13 @@ func AdviseFor(host string, st Status) Advice {
 	case Stopped:
 		a := Advice{"Every container is stopped", "Start Docker"}
 		if colima {
-			a.Next = "Run `" + st.colimaCommand("start") + "`. If it is starting already, wait a minute"
+			a.Next = "Run `" + st.machineCommand("start") + "`. If it is starting already, wait a minute"
 		}
 		return a
 	case Fault:
 		if colima {
 			return Advice{"Every container: it is not known which still run",
-				"Look at Docker inside the virtual machine with `" + st.colimaCommand("ssh") + " -- systemctl status docker`. If that does not help, `" + st.colimaCommand("restart") + "` starts it anew and stops every container"}
+				"Look at Docker inside the virtual machine with `" + st.colimaCommand("ssh") + " -- systemctl status docker`. If that does not help, `" + st.machineCommand("restart") + "` starts it anew and stops every container"}
 		}
 		return Advice{"Every container: it is not known which still run",
 			"Check that this user may use Docker (`docker ps`) and that Docker runs (`systemctl status docker` on Linux)"}
