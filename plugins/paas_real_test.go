@@ -76,6 +76,7 @@ func (s *server) net6() {
 	if out, err := docker("network", "connect", name, s.name); err != nil {
 		s.t.Fatal(err, out)
 	}
+	s.up() // Docker gives ssh another port with it
 }
 
 // tunnel asks for a page of the server's own through ssh, as a ferrybox tunnel
