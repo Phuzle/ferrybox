@@ -106,7 +106,8 @@ func TestRemoveKnownHost(t *testing.T) {
 	all := khLine([]string{"web", "10.0.0.1"}, a) + "\n" + keep[:len("# keep me\n")] +
 		knownhosts.HashHostname("web") + " " + strings.TrimSpace(string(ssh.MarshalAuthorizedKey(b))) + "\n" +
 		keep[len("# keep me\n"):]
-	os.WriteFile(real, []byte(all), 0o644)
+	os.WriteFile(real, []byte(all), 0o600)
+	os.Chmod(real, 0o644) // whatever the umask is
 	link := filepath.Join(dir, "known_hosts")
 	os.Symlink(real, link)
 	backups := filepath.Join(dir, "backups")

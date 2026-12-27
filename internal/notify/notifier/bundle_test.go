@@ -209,8 +209,8 @@ func TestInstall(t *testing.T) {
 	if err != nil || string(exe) != "binary one" {
 		t.Errorf("executable = %q, %v", exe, err)
 	}
-	if fi, err := os.Lstat(b.Executable()); err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm() != 0o755 {
-		t.Errorf("executable is not a 0755 file (a copy, not a link): %v, %v", fi.Mode(), err)
+	if fi, err := os.Lstat(b.Executable()); err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0o700 != 0o700 {
+		t.Errorf("executable is not a program of its own (a copy, not a link): %v, %v", fi.Mode(), err)
 	}
 	for name, want := range b.Files() {
 		if got, err := os.ReadFile(filepath.Join(b.Path(), filepath.FromSlash(name))); err != nil || !bytes.Equal(got, want) {

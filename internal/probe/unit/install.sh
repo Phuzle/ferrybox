@@ -116,6 +116,8 @@ gets_it() {
 	quietly systemd-run --quiet --wait --collect -p User=ferrybox-probe -p "LoadCredentialEncrypted=key:$1" /usr/bin/test -s '${CREDENTIALS_DIRECTORY}/key'
 }
 rm -f /etc/ferrybox-probe/key.new
+# systemd makes /var/lib/systemd/credential.secret for this when there is none.
+# remove.sh leaves it: other services may have encrypted something with it since.
 if quietly systemd-creds encrypt --with-key=host --name=key "$plain" "$key.new" && gets_it "$key.new"; then
 	mv -f "$key.new" "$key.cred"
 	rm -f /etc/ferrybox-probe/key

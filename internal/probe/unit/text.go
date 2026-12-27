@@ -191,6 +191,7 @@ func files(health bool) []File {
 		{probe.DataDir, "its figures for 7 days, at most 11 MB, and the settings that ferrybox leaves there"},
 		{probe.KeyDir, "its key, which only root and the probe can read"},
 		{probe.User, "the user it runs as, without rights and without a login"},
+		{"/var/lib/systemd/credential.secret", "systemd's own key for this server, if there is none yet: it encrypts the probe's key. It stays, as other services may use it by then"},
 	}
 	if health {
 		list = append(list, File{"/etc/systemd/system/" + HealthUnit, "the part that asks Docker for health checks, as root and without network"},

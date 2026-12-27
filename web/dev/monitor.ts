@@ -306,6 +306,7 @@ const files = [
   { path: "/etc/systemd/system/ferrybox-probe.service", what: "Starts it, and holds it to its limits" },
   { path: "/var/lib/ferrybox-probe", what: "Its figures of the last 7 days, at most 10 MB" },
   { path: "ferrybox-probe", what: "Its user, which cannot log in" },
+  { path: "/var/lib/systemd/credential.secret", what: "systemd's own key for this server, if there is none yet. It stays, as other services may use it by then" },
 ]
 const reasons: Record<string, string> = {
   no_systemd: "it has no systemd (Alpine Linux 3.22)",
