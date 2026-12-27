@@ -7,13 +7,18 @@ import { ApiError, confirmFirst, request } from "@/lib/api"
 import type { Mark, Span, Values } from "@/lib/chart"
 import { MB, nameList, size } from "@/lib/docker"
 import type { HistoryRange } from "@/lib/docker-api"
-import { formatUptime, plural } from "@/lib/format"
+import { formatUptime, plural, timeAgo } from "@/lib/format"
 import { buildPath, withSearch } from "@/lib/paths"
 import { errorCode } from "@/lib/sync"
 import type { Tone } from "@/lib/tone"
 import { visibleText } from "@/lib/untrusted"
 
-export type MonitorState = "off" | "starting" | "ok" | "quiet" | "password" | "stopped" | "outdated"
+export type MonitorState = "off" | "starting" | "ok" | "quiet" | "password" | "stopped" | "outdated" | "left"
+
+// MonitorOther is another ferrybox that monitors the same server: who it logs
+// in as, and when it last came. old: a version that shares its rules with
+// others of its kind, so it may be several.
+export type MonitorOther = { user?: string; seen: string | null; old?: boolean }
 
 export type MonitorDisk = { mount: string; size: number; used: number; per_day?: number | null; full_in_days?: number | null }
 export type MonitorNow = {
@@ -51,6 +56,7 @@ export type MonitorHost = {
   reason?: string
   code?: string
   fix?: string
+  others?: MonitorOther[] | null
   job?: boolean
 }
 export type MonitorList = { hosts: MonitorHost[] }
@@ -64,6 +70,12 @@ export type MonitorCheck = {
   root?: "root" | "free" | "password" | "none"
   user?: string
   docker?: boolean
+  // What is there already: its version, and the part for health checks.
+  installed?: string
+  health?: boolean
+  others?: MonitorOther[] | null
+  // joins: the program there stays as it is, and only takes your rules too.
+  joins?: boolean
   size?: number
   files?: { path: string; what: string }[] | null
 }
@@ -111,10 +123,12 @@ export const monitorKeys = {
 export const monitorChanged = [base]
 
 export const monitorApi = {
-  on: (host: string, health: boolean) => request<MonitorJob>("POST", own(host), { health }),
+  // health left out: that part stays as it is there.
+  on: (host: string, health?: boolean) => request<MonitorJob>("POST", own(host), { health }),
   // off: the dialog that calls it is the question, so its yes is passed on.
-  off: async (host: string, keep: boolean, forget = false): Promise<MonitorJob> => {
-    const path = withSearch(own(host), { history: keep ? "keep" : "remove", forget: forget ? "1" : undefined })
+  // forget removes it only here, everyone also takes it from the others.
+  off: async (host: string, keep: boolean, how?: "forget" | "everyone"): Promise<MonitorJob> => {
+    const path = withSearch(own(host), { history: keep ? "keep" : "remove", ...(how && { [how]: "1" }) })
     const r = await confirmFirst<MonitorJob>("DELETE", path)
     return "done" in r ? r.done : request<MonitorJob>("DELETE", withSearch(path.split("?")[0], { confirm: r.confirm.confirm }, path.split("?")[1]))
   },
@@ -135,7 +149,7 @@ export function timeOf(iso: string | null | undefined): number | undefined {
 export const monitored = (h: MonitorHost | undefined): h is MonitorHost => !!h && h.state !== "off"
 
 // fresh: the figures are from now.
-export const fresh = (h: MonitorHost) => h.state === "ok" || h.state === "outdated"
+export const fresh = (h: MonitorHost) => h.state === "ok" || h.state === "outdated" || h.state === "left"
 
 const stateWords: Record<MonitorState, { tone: Tone; word: string }> = {
   off: { tone: "idle", word: "Off" },
@@ -145,11 +159,35 @@ const stateWords: Record<MonitorState, { tone: Tone; word: string }> = {
   password: { tone: "warn", word: "Waits for your key" },
   stopped: { tone: "bad", word: "The probe has stopped" },
   outdated: { tone: "warn", word: "The probe is too old" },
+  left: { tone: "warn", word: "Does not take your rules" },
 }
 
 // monitorWords is its state in a word or two.
 export const monitorWords = (m: MonitorHost): { tone: Tone; word: string } =>
   m.state === "stopped" && m.code === "missing" ? { tone: "bad", word: "The probe is gone" } : (stateWords[m.state] ?? { tone: "idle", word: "Not known" })
+
+// ---- who else
+
+const ferryboxes = (n: number) => plural(n, "other ferrybox", "other ferryboxes")
+
+// othersCount is "1 other ferrybox"; undefined when there is none.
+export const othersCount = (list: MonitorOther[] | null | undefined): string | undefined => (list?.length ? ferryboxes(list.length) : undefined)
+
+// otherText is one of them: who, when it last came (after came), and if it is
+// old. What is not known is left out.
+export function otherText(o: MonitorOther, now: number, came = ""): string {
+  const seen = timeOf(o.seen)
+  return [o.user && visibleText(o.user), seen !== undefined && `${came}${timeAgo(o.seen!, now)}`, o.old && "an older version"].filter(Boolean).join(", ")
+}
+
+// othersText is all of them in a line; undefined when there is none.
+export function othersText(list: MonitorOther[] | null | undefined, now: number): string | undefined {
+  const count = othersCount(list)
+  if (!list || !count) return undefined
+  const old = list.filter((o) => o.old).length
+  const more = list.length === 1 ? otherText(list[0], now) : old ? `${old} of them with an older version` : ""
+  return `Also monitored by ${count}${more && ` (${more})`}`
+}
 
 // ---- how full
 
