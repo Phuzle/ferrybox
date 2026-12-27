@@ -3,6 +3,8 @@ package monitor
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -125,7 +127,7 @@ func TestSudoPassword(t *testing.T) {
 	}
 	// Nobody answers for a server whose sudo says no.
 	v.tool("sudo", `[ "$1" = -n ] && exit 1; read -r x; echo 'ana is not in the sudoers file.' >&2; exit 1`)
-	if _, err := g.SwitchOff(context.Background(), "tea", true, false); err != nil {
+	if _, err := g.SwitchOff(context.Background(), "tea", true, false, false); err != nil {
 		t.Fatal(err)
 	}
 	answer("sesame")
@@ -633,7 +635,8 @@ func TestProbeOfAnotherVersion(t *testing.T) {
 
 func TestConfigIsLeftThere(t *testing.T) {
 	g := newRig(t)
-	v := g.monitored("tea")
+	v := g.monitored("tea") // by a probe without seats
+	os.Mkdir(filepath.Join(v.dir, "inbox"), 0o700)
 	g.setConfig(&probe.Config{ID: "c1", Host: "tea"})
 	g.collect("tea")
 	if got := v.read("inbox/config"); !strings.HasPrefix(got, "sealed for key-of-tea\n") || !strings.Contains(got, `"id":"c1"`) {
@@ -705,7 +708,7 @@ func TestRenamedAndRemovedHost(t *testing.T) {
 		t.Fatalf("%+v", h)
 	}
 	// Gone for good: nothing is asked.
-	if j, err := g.SwitchOff(context.Background(), "kettle", false, true); err != nil || j.Kind != JobOff {
+	if j, err := g.SwitchOff(context.Background(), "kettle", false, true, false); err != nil || j.Kind != JobOff {
 		t.Fatal(err)
 	}
 	if j := g.jobDone("kettle"); j.State != StepDone || len(g.Hosts()) != 0 || g.files() != 0 {

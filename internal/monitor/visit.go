@@ -35,6 +35,8 @@ var (
 	errOldProbe  = errors.New("the probe is too old")
 	errOther     = errors.New("this is another server than before")
 	errStopping  = errors.New("ferrybox is stopping")
+	errNoSeat    = errors.New("the probe does not take the alert rules")
+	errShared    = errors.New("the alert rules are not kept apart from others'")
 )
 
 // hereError is about what is kept on this computer, not about the server.
@@ -481,6 +483,12 @@ func (s *Service) troubleOf(host string, err error) trouble {
 	case errors.Is(err, errOther):
 		return trouble{StateQuiet, CodeOther, host + " leads to another server than before in your ssh settings. Its figures are not mixed with the old ones.",
 			"If the server moved or was set up anew, go on with it: " + on + ". To begin a new history, forget the old one first: `ferrybox hosts monitor " + host + " off -forget -delete-history`."}
+	case errors.Is(err, errNoSeat):
+		return trouble{StateLeft, CodeNoSeat, "The probe on " + host + " does not take the alert rules of this ferrybox: another ferrybox put it there, or you log in as another user now. The figures come as before.",
+			"Switch it on again, and it has a place for your rules: " + on + "."}
+	case errors.Is(err, errShared):
+		return trouble{StateLeft, CodeShared, "Another ferrybox updated the probe on " + host + ". Your alert rules still work there, but they have no place of their own yet: an older ferrybox can overwrite them.",
+			"Switch it on again, and they have one: " + on + "."}
 	case errors.As(err, &stopped):
 		return trouble{StateStopped, CodeStopped, stopped.why, "Start it again: " + on + "."}
 	case errors.As(err, &p):
@@ -608,15 +616,28 @@ func (s *Service) collect(ctx context.Context, b *box, host string) error {
 	if k.Head.Now.Sub(k.Head.Alive) > deadAfter {
 		return &stoppedError{s.whyStopped(ctx, host, *k.Head)}
 	}
-	b.mu.Lock()
-	b.trouble = nil
-	b.mu.Unlock()
+	// Without a seat the figures come all the same.
+	var apart error
+	if k.Head.Seats && !k.Head.Seat {
+		apart = errShared
+	}
 	if err := s.configure(ctx, b, host, *k.Head); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		s.log.Warn("monitor: the alert rules could not be left on a server", "host", host, "err", err)
+		var e *sshError
+		if errors.As(err, &e) && e.code == NoPlace {
+			apart = errNoSeat
+		}
 	}
+	b.mu.Lock()
+	b.trouble = nil
+	if apart != nil {
+		t := s.troubleOf(host, apart)
+		b.trouble = &t
+	}
+	b.mu.Unlock()
 	return nil
 }
 
@@ -685,7 +706,7 @@ func (s *Service) readOnce(ctx context.Context, host string, k known, names bool
 	cctx, cancel := context.WithTimeout(ctx, visitFor)
 	defer cancel()
 	out := &limited{most: mostRaw, mark: readMark}
-	err := s.ssh().run(cctx, host, readScript(k.Since, k.Fine, names), nil, out)
+	err := s.ssh().run(cctx, host, readScript(s.seat, k.Since, k.Fine, names), nil, out)
 	var e *sshError
 	if errors.As(err, &e) && e.code > 0 && e.code != 255 && bytes.Contains(out.bytes(), readMark) {
 		if said := strings.ToLower(e.said); e.code == 2 || strings.Contains(said, "not defined") || strings.Contains(said, "unknown command") {
@@ -855,13 +876,17 @@ func (s *Service) configure(ctx context.Context, b *box, host string, h probe.He
 	if mine.Made.IsZero() {
 		mine.Made = now.UTC()
 	}
+	seat := ""
+	if h.Seat {
+		seat = s.seat
+	}
 	sealed, err := s.Seal(h.Key, mine)
 	if err != nil {
 		return err
 	}
 	cctx, cancel := context.WithTimeout(ctx, lookFor)
 	defer cancel()
-	if _, err := s.ssh().text(cctx, host, s.Scripts.PutConfig(), bytes.NewReader(sealed)); err != nil {
+	if _, err := s.ssh().text(cctx, host, s.Scripts.PutConfig(seat), bytes.NewReader(sealed)); err != nil {
 		return err
 	}
 	b.mu.Lock()
@@ -869,6 +894,24 @@ func (s *Service) configure(ctx context.Context, b *box, host string, h probe.He
 	b.mu.Unlock()
 	s.log.Info("monitor: left new alert rules on a server", "host", host)
 	return nil
+}
+
+// shares says whether the Config that a probe has of those without a seat is
+// this ferrybox's own.
+func (s *Service) shares(host string, h *probe.Head) bool {
+	if h == nil || h.Seat || h.Config == "" || s.config == nil {
+		return false
+	}
+	if b := s.box(host); b != nil {
+		b.mu.Lock()
+		sent := b.sentID
+		b.mu.Unlock()
+		if sent == h.Config {
+			return true
+		}
+	}
+	c, err := s.config(host)
+	return err == nil && c != nil && c.ID == h.Config
 }
 
 // outdated says whether this ferrybox brings a newer probe than the one there.

@@ -32,7 +32,8 @@ var version = "dev"
 const usage = `ferrybox-probe measures this server for ferrybox.
 
   run      measure, as the service does
-  read     print what was measured: -since T, -fine T (unix seconds), -gzip
+  read     print what was measured: -since T, -fine T (unix seconds), -gzip.
+           FERRYBOX_SEAT says for whose alerts
   key      make a private key and print it
   health   ask Docker for health checks once, as the optional service does
   version  print the version
@@ -106,7 +107,7 @@ func run() error {
 		log("containers that end at once are not seen: %s", err)
 	}
 	a, err := agent.New(agent.Options{
-		Data: unit.Data, Run: unit.RunDir, Inbox: probe.InboxFile, Health: filepath.Join(unit.HealthDir, agent.HealthFile),
+		Data: unit.Data, Run: unit.RunDir, Inbox: probe.InboxFile, Seats: probe.SeatsDir, Health: filepath.Join(unit.HealthDir, agent.HealthFile),
 		Key: strings.TrimSpace(string(key)), Sealed: sealed, Version: version, Source: source,
 		Send: send.Send, Alive: send.Alive, Forget: send.Forget, RetryAfter: send.RetryAfter, Dial: agent.Dial, Log: log, Ready: notify, Now: time.Now,
 		Elapsed: func() time.Duration { return time.Since(began) },
@@ -141,6 +142,6 @@ func read(args []string) error {
 	f.Parse(args)
 	lower()
 	return agent.Answer(os.Stdout, agent.Ask{
-		Data: unit.Data, Run: unit.RunDir, Version: version, Since: *since, Fine: *fine, Gzip: *zip, Now: time.Now(),
+		Data: unit.Data, Run: unit.RunDir, Seats: probe.SeatsDir, Seat: os.Getenv(probe.SeatEnv), Version: version, Since: *since, Fine: *fine, Gzip: *zip, Now: time.Now(),
 	})
 }

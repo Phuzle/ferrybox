@@ -29,7 +29,7 @@ ferrybox first looks at the server, and changes nothing. It shows what it will p
 | --- | --- |
 | `/usr/local/bin/ferrybox-probe` | The program. Before it is used, the server compares it with a sum that is built into ferrybox |
 | `/etc/systemd/system/ferrybox-probe.service` | Starts it, and holds it to its limits |
-| `/var/lib/ferrybox-probe` | Its figures of the last 7 days, at most 11 MB |
+| `/var/lib/ferrybox-probe` | Its figures of the last 7 days, at most 11 MB, and the settings of each ferrybox, sealed: up to 1 MB more for each |
 | `/etc/ferrybox-probe` | Its key. Settings from ferrybox are encrypted for this key |
 | The user `ferrybox-probe` | The program runs as this user. Nobody can log in as it |
 | `/var/lib/systemd/credential.secret` | systemd's own key for the server. systemd makes it if there is none yet, and encrypts the probe's key with it |
@@ -87,9 +87,27 @@ A server with 10 containers takes about 7 MB on your computer after a year. If y
 | The server does not answer | ferrybox tries again by itself, less often after a while. The program on the server goes on measuring |
 | The program there does not run | `ferrybox hosts monitor web1 on` starts it again |
 | The program there is too old | `ferrybox hosts monitor web1 on` updates it. The figures stay |
+| The server does not take your alert rules | Somebody put the program there anew. `ferrybox hosts monitor web1 on` sends your rules there again. The figures stay |
 | The host leads to another server than before | If that is right, switch it on again |
 
 If the clock of a server is wrong, ferrybox notices, and puts the times right.
+
+## Several people, one server
+
+Several people can monitor the same server, each with ferrybox on their own computer. The program is on the server only once.
+
+- The figures are the same for everybody.
+- Each ferrybox has its own alert rules, channels, quiet hours and snoozes. Nobody else sees or changes them in their ferrybox.
+- The part that asks for health checks is shared: it is on for everybody, or for nobody.
+- Everybody switches it on for themselves. That needs `root` once for each person.
+- At most 8 ferryboxes can monitor one server.
+
+If two people send to the same Slack channel, an alert arrives there twice.
+
+The tab **Usage** says who else monitors a server.
+
+> [!NOTE]
+> Everybody should have version 0.6 of ferrybox or newer. Older ones share one set of rules, and overwrite each other's.
 
 ## Rename or remove a host
 
@@ -108,6 +126,14 @@ ferrybox hosts monitor web1 off
 ```
 
 ferrybox collects the last figures, stops the program, and removes it with its user, its key and its files. The figures on your computer stay. To delete them too, add `-delete-history`. They cannot be brought back.
+
+If other people monitor the server too, this removes only your part: your rules and your channels. The program stays for the others. When the last one switches it off, the program is removed too. To take it off for everybody at once, for example because nobody uses the other ferrybox any more:
+
+```bash
+ferrybox hosts monitor web1 off -everyone
+```
+
+The others then get no alerts from this server and no new figures.
 
 One file stays: `/var/lib/systemd/credential.secret`. Other services on the server may use it by then, and what they encrypted with it cannot be read without it. If the probe was the only one, you can delete it.
 

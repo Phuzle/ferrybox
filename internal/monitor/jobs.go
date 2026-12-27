@@ -19,6 +19,7 @@ import (
 	"github.com/Phuzle/ferrybox/internal/activity"
 	"github.com/Phuzle/ferrybox/internal/history"
 	keystore "github.com/Phuzle/ferrybox/internal/keys/store"
+	"github.com/Phuzle/ferrybox/internal/selfupdate"
 	"github.com/Phuzle/ferrybox/internal/sshm"
 )
 
@@ -50,6 +51,7 @@ var stepTexts = map[string]string{
 	stepLast:   "Collect the last figures",
 	stepStop:   "Stop the program",
 	stepRemove: "Remove it, its user and its files",
+	stepStays:  "Take your rules away: others use the program, so it stays",
 }
 
 // working says whether something is being switched on a host.
@@ -128,6 +130,16 @@ func (s *Service) start(host, kind string, steps []string, do func(ctx context.C
 		s.poke()
 	}()
 	return out, nil
+}
+
+// reckon changes the steps that are still to come.
+func (s *Service) reckon(j *job, steps ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	j.Steps = slices.DeleteFunc(j.Steps, func(x Step) bool { return x.State == StepWaiting })
+	for _, x := range steps {
+		j.Steps = append(j.Steps, Step{x, stepTexts[x], StepWaiting})
+	}
 }
 
 // step begins a step; those before it are done.
@@ -301,8 +313,9 @@ func (s *Service) switchOn(ctx context.Context, j *job, host, address string, wa
 	if health && !l.Docker {
 		return refuse(http.StatusConflict, "no_docker", "There is no Docker on %s, so there are no health checks to ask for.", host)
 	}
+	keep := s.keeps(l)
 	data, sum, ok := s.binary(l.Arch)
-	if !ok {
+	if !ok && !keep {
 		return refuse(http.StatusConflict, CodeNoProbe, "This build of ferrybox has no probe in it for %s.", l.Arch)
 	}
 	// The password first: then nothing is there if it does not come.
@@ -313,13 +326,32 @@ func (s *Service) switchOn(ctx context.Context, j *job, host, address string, wa
 		}
 		defer keystore.Wipe(password)
 	}
-	s.step(j, stepCopy)
-	dir, err := s.upload(ctx, host, data)
-	if err != nil {
-		return err
+	in := Install{User: l.User, Health: health, Seat: s.seat, Keep: keep, Shared: s.shares(host, l.head)}
+	if keep {
+		s.reckon(j, stepUser, stepRead)
+		s.mu.Lock()
+		j.Steps[1].Text = "Make a place for your rules: the program is there already"
+		s.mu.Unlock()
+		s.step(j, stepUser)
+		if !selfupdate.Same(l.head.Version, s.Version) {
+			sum = "" // another one than ours
+		}
+	} else {
+		if b := s.box(host); b != nil && !b.off() && l.head != nil {
+			// What it has told since the last visit was told by the rules that
+			// it is about to put away.
+			if err := s.collect(ctx, b, host); err != nil && ctx.Err() != nil {
+				return ctx.Err()
+			}
+		}
+		s.step(j, stepCopy)
+		in.SHA256 = sum
+		if in.Dir, err = s.upload(ctx, host, data); err != nil {
+			return err
+		}
+		defer s.dropUpload(ctx, host, in.Dir)
 	}
-	defer s.dropUpload(ctx, host, dir)
-	if err := s.root(ctx, j, host, l, password, s.Scripts.Install(dir, sum, l.User, health)); err != nil {
+	if err := s.root(ctx, j, host, l, password, s.Scripts.Install(in)); err != nil {
 		return err
 	}
 	keystore.Wipe(password)
@@ -502,9 +534,11 @@ func (s *Service) pace(d time.Duration) time.Duration {
 	return d
 }
 
-// SwitchOff takes the probe off a server; keep is to keep its history. forget
-// does not ask the server: it is gone for good. It answers when the job began.
-func (s *Service) SwitchOff(ctx context.Context, host string, keep, forget bool) (Job, error) {
+// SwitchOff ends the monitoring of a server; keep is to keep its history. The
+// probe goes too, unless other ferryboxes use it and it is not to go for
+// everyone. forget does not ask the server: it is gone for good. It answers
+// when the job began.
+func (s *Service) SwitchOff(ctx context.Context, host string, keep, forget, everyone bool) (Job, error) {
 	b := s.box(host)
 	if b == nil {
 		return Job{}, refuse(http.StatusNotFound, "not_monitored", "%s is not monitored.", host)
@@ -552,7 +586,14 @@ func (s *Service) SwitchOff(ctx context.Context, host string, keep, forget bool)
 			}
 			defer keystore.Wipe(password)
 		}
-		if err := s.root(ctx, j, host, l, password, s.Scripts.Remove()); err != nil {
+		script := s.Scripts.Remove()
+		if h := l.head; h != nil && h.Seats && !everyone {
+			script = s.Scripts.Leave(s.seat, s.shares(host, h))
+			if len(h.Others) > 0 {
+				s.reckon(j, stepStays)
+			}
+		}
+		if err := s.root(ctx, j, host, l, password, script); err != nil {
 			return err
 		}
 		return s.letGo(ctx, b, host, keep)

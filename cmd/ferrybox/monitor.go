@@ -78,7 +78,9 @@ const monitorUsage = `<host> on|off|status [flags]
 
 on      puts a small program on the server that measures it, or updates it.
         ferrybox shows what it will put there, and asks first.
-off     takes it away again. The figures from before stay here.
+off     takes it away again. The figures from before stay here. If other
+        ferryboxes monitor the server too, only your rules go; -everyone takes
+        the program off for all of them.
 status  says how it goes.
 `
 
@@ -88,6 +90,7 @@ func hostsMonitor(args []string, stdout, stderr io.Writer) int {
 	yes := fs.Bool("y", false, "do not ask")
 	health := fs.Bool("health", false, "on: also ask Docker there for health checks, as root (-health=false ends that)")
 	forget := fs.Bool("forget", false, "off: only here, for a server that is gone for good")
+	everyone := fs.Bool("everyone", false, "off: also for the other ferryboxes that monitor the server")
 	drop := fs.Bool("delete-history", false, "off: also delete the figures from before")
 	pos, code, ok := syncArgs(fs, args, monitorUsage, 1, 2, stderr)
 	if !ok {
@@ -99,7 +102,7 @@ func hostsMonitor(args []string, stdout, stderr io.Writer) int {
 	}
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
-	if set["health"] && do != "on" || (set["forget"] || set["delete-history"]) && do != "off" {
+	if set["health"] && do != "on" || (set["forget"] || set["delete-history"] || set["everyone"]) && do != "off" || *forget && *everyone {
 		fs.Usage()
 		return exitUsage
 	}
@@ -121,7 +124,7 @@ func hostsMonitor(args []string, stdout, stderr io.Writer) int {
 		}
 		err = monitorOn(ctx, host, part, *yes, *asJSON, stdout, stderr)
 	case "off":
-		err = monitorOff(ctx, host, *forget, *drop, *yes, *asJSON, stdout, stderr)
+		err = monitorOff(ctx, host, *forget, *everyone, *drop, *yes, *asJSON, stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "%s: it is on, off or status, not %q\n", fs.Name(), do)
 		return exitUsage
@@ -161,7 +164,14 @@ func monitorOn(ctx context.Context, host string, health *bool, yes, asJSON bool,
 	if !c.Can {
 		return errors.New(c.Reason)
 	}
-	fmt.Fprintf(stderr, "%s, %s, kernel %s. ferrybox puts this there:\n", c.OS, c.Arch, c.Kernel)
+	if len(c.Others) > 0 {
+		fmt.Fprintf(stderr, "Also monitored by %s.\nThe figures are the same for all. Your alert rules and channels are your own.\n", monitorOthers(c.Others))
+	}
+	if c.Joins {
+		fmt.Fprintf(stderr, "%s, %s, kernel %s. The program is there already (%s), and stays as it is:\n", c.OS, c.Arch, c.Kernel, c.Installed)
+	} else {
+		fmt.Fprintf(stderr, "%s, %s, kernel %s. ferrybox puts this there:\n", c.OS, c.Arch, c.Kernel)
+	}
 	tw := tabwriter.NewWriter(stderr, 0, 4, 2, ' ', 0)
 	for _, f := range c.Files {
 		if with := health != nil && *health || health == nil && c.Health; !with && strings.Contains(f.Path, "ferrybox-health") {
@@ -170,9 +180,11 @@ func monitorOn(ctx context.Context, host string, health *bool, yes, asJSON bool,
 		fmt.Fprintf(tw, "  %s\t%s\n", f.Path, f.What)
 	}
 	tw.Flush()
-	fmt.Fprintf(stderr, "The program is %s large.", sizeText(c.Size))
+	if !c.Joins {
+		fmt.Fprintf(stderr, "The program is %s large. ", sizeText(c.Size))
+	}
 	if c.Root == "password" {
-		fmt.Fprintf(stderr, " Installing needs the password of %s for sudo, once.", c.User)
+		fmt.Fprintf(stderr, "This needs the password of %s for sudo, once.", c.User)
 	}
 	fmt.Fprintln(stderr)
 	if err := monitorAsk(yes, stderr, "Switch monitoring on for "+host+"?"); err != nil {
@@ -195,16 +207,34 @@ func monitorOn(ctx context.Context, host string, health *bool, yes, asJSON bool,
 		return nil
 	}
 	word := "is monitored now"
-	if j.Kind == monitor.JobUpdate {
+	if j.Kind == monitor.JobUpdate && !c.Joins {
 		word = "has the newest program now"
 	}
 	fmt.Fprintf(stdout, "%s %s. See its figures: %s hosts usage %s\n", host, word, prog, host)
 	return nil
 }
 
-func monitorOff(ctx context.Context, host string, forget, drop, yes, asJSON bool, stdout, stderr io.Writer) error {
+func monitorOff(ctx context.Context, host string, forget, everyone, drop, yes, asJSON bool, stdout, stderr io.Writer) error {
 	question := "Take the program off " + host + "? Its figures stay here."
+	var others []monitor.Other
+	if !forget {
+		var h monitor.Host
+		if err := monitorDo(ctx, http.MethodGet, monitorPath(host, ""), nil, &h); err != nil {
+			return err
+		}
+		others = h.Others
+	}
 	switch {
+	case len(others) > 0 && everyone:
+		question = fmt.Sprintf("Take the program off %s for everybody? It is also monitored by %s: they get no alerts and no new figures from it any more.", host, monitorOthers(others))
+	case len(others) > 0:
+		question = fmt.Sprintf("Take your alert rules off %s? The program stays, as it is also monitored by %s.", host, monitorOthers(others))
+	}
+	switch {
+	case len(others) > 0 && drop:
+		question += " Its figures here are deleted, and cannot be brought back."
+	case len(others) > 0:
+		question += " Its figures stay here."
 	case forget && drop:
 		question = "Forget " + host + ", with its figures here? The server is not asked, so the program stays there."
 	case forget:
@@ -221,6 +251,9 @@ func monitorOff(ctx context.Context, host string, forget, drop, yes, asJSON bool
 	}
 	if forget {
 		q.Set("forget", "1")
+	}
+	if everyone {
+		q.Set("everyone", "1")
 	}
 	var j monitor.Job
 	if err := monitorDo(ctx, http.MethodDelete, monitorPath(host, "?"+q.Encode()), nil, &j); err != nil {
@@ -317,16 +350,40 @@ func monitorSince(t *time.Time) string {
 	return "on " + t.Local().Format("2 January 2006, 15:04")
 }
 
+// monitorOthers names the other ferryboxes that monitor a server.
+func monitorOthers(list []monitor.Other) string {
+	var who []string
+	for _, o := range list {
+		switch {
+		case o.Old:
+			who = append(who, "an older version")
+		case o.User == "":
+			who = append(who, "last there "+monitorSince(o.Seen))
+		default:
+			who = append(who, o.User+", last there "+monitorSince(o.Seen))
+		}
+	}
+	word := "ferryboxes"
+	if len(list) == 1 {
+		word = "ferrybox"
+	}
+	return fmt.Sprintf("%d other %s (%s)", len(list), word, strings.Join(who, "; "))
+}
+
 func monitorStatus(w io.Writer, h monitor.Host) {
 	word := map[monitor.State]string{
 		monitor.StateOff: "off (its history is kept)", monitor.StateStarting: "on, no figures yet", monitor.StateOK: "on",
 		monitor.StateQuiet: "on, but not heard from", monitor.StatePassword: "on, but ssh needs you", monitor.StateStopped: "on, but the program there does not run",
 		monitor.StateOutdated: "on, but the program there is too old",
+		monitor.StateLeft:     "on, but your alert rules have no place of their own there",
 	}[h.State]
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 	fmt.Fprintf(tw, "Monitoring\t%s\n", word)
 	if h.OS != "" {
 		fmt.Fprintf(tw, "Server\t%s, %d cores\n", h.OS, h.Cores)
+	}
+	if len(h.Others) > 0 {
+		fmt.Fprintf(tw, "Also by\t%s\n", monitorOthers(h.Others))
 	}
 	fmt.Fprintf(tw, "Last heard\t%s\n", monitorSince(h.Heard))
 	if h.Reason != "" {

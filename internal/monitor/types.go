@@ -23,6 +23,10 @@ const (
 	StatePassword State = "password" // ssh wants a passphrase or a password
 	StateStopped  State = "stopped"  // the server answers, but the probe does not run
 	StateOutdated State = "outdated" // the probe is too old to talk to
+	// StateLeft: the figures come, but this ferrybox has no seat at the
+	// probe: its alert rules do not get there (CodeNoSeat), or another one can
+	// overwrite them (CodeShared). Switching on gives it one.
+	StateLeft State = "left"
 )
 
 // Codes: why a server cannot be monitored (Check), or is not heard from
@@ -48,6 +52,8 @@ const (
 	CodeOther     = "other_server" // its name leads to another server than before
 	CodeGarbage   = "garbage"      // the answer makes no sense
 	CodeHere      = "here"         // its figures cannot be saved on this computer
+	CodeNoSeat    = "no_seat"      // the probe does not take this ferrybox's alert rules
+	CodeShared    = "shared"       // it takes them, but they are not kept apart from others'
 )
 
 // Host is one server: how it goes, and its last figures.
@@ -78,10 +84,24 @@ type Host struct {
 	Reason string `json:"reason"`
 	Code   string `json:"code,omitempty"`
 	Fix    string `json:"fix"`
+	// Others are the other ferryboxes that monitor this server with the same
+	// probe, each with its own rules and channels.
+	Others []Other `json:"others,omitempty"`
 	// Next is when it is asked again.
 	Next *time.Time `json:"next,omitempty"`
 	// Job: something is being done there now, see GET .../job.
 	Job bool `json:"job,omitempty"`
+}
+
+// Other is another ferrybox at the same probe: a colleague's, or one of the
+// same person.
+type Other struct {
+	// User is who it logs in as on the server, "" when that is not known.
+	User string `json:"user,omitempty"`
+	// Seen is when it last came, by this computer's clock; null: not known.
+	Seen *time.Time `json:"seen"`
+	// Old: a version that does not know seats, or several of them.
+	Old bool `json:"old,omitempty"`
 }
 
 // Now are figures of one moment. Rates are bytes a second, CPU is percent of
@@ -164,6 +184,11 @@ type Check struct {
 	// whether it has the part for health checks.
 	Installed string `json:"installed,omitempty"`
 	Health    bool   `json:"health,omitempty"`
+	// Others are the other ferryboxes that monitor it with that probe. Joins:
+	// switching on leaves the program there as it is, and only adds a seat
+	// for this ferrybox.
+	Others []Other `json:"others,omitempty"`
+	Joins  bool    `json:"joins,omitempty"`
 	// Size is the program's, in bytes.
 	Size  int64  `json:"size"`
 	Files []File `json:"files"`

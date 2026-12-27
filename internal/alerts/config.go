@@ -233,7 +233,7 @@ type Settings struct {
 	Peers  *bool  `json:"peers"`
 	// Sending says of each monitored server whether it works by the rules and
 	// channels as they are now: ok, waiting, or old for a probe that cannot
-	// be told. A PUT cannot change it.
+	// be told, left for one that does not take them. A PUT cannot change it.
 	Sending map[string]string `json:"sending,omitempty"`
 }
 
@@ -247,6 +247,8 @@ func (s *Service) settingsNow() Settings {
 		k := s.heads[h.Host]
 		switch {
 		case !h.On:
+		case h.Left:
+			out.Sending[h.Host] = "left"
 		case h.Old, k != nil && k.head.Protocol != 0 && k.head.Protocol < probe.Protocol:
 			out.Sending[h.Host] = "old"
 		case k != nil && k.built != "" && k.head.Config == k.built:

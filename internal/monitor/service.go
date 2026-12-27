@@ -77,6 +77,7 @@ type Service struct {
 
 	log    *slog.Logger
 	list   hostList
+	seat   string // this ferrybox's name at the probes
 	dir    string
 	ctx    context.Context
 	stop   context.CancelFunc
@@ -207,6 +208,9 @@ func (s *Service) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 	s.ctx, s.stop = context.WithCancel(context.WithoutCancel(ctx))
 	s.wake, s.room = make(chan struct{}, 1), make(chan struct{}, mostAtOnce)
 	rows, err := s.list.all(ctx)
+	if err == nil {
+		s.seat, err = s.list.seat(ctx)
+	}
 	if err != nil {
 		s.stop()
 		return nil, fmt.Errorf("monitor: %w", err)
@@ -413,6 +417,9 @@ func (s *Service) view(b *box) Host {
 		if s.outdated(h, b.known.Sum) && b.row.off == nil {
 			out.Outdated, out.Latest = true, s.Version
 		}
+		if b.row.off == nil {
+			out.Others = othersOf(h.Others, b.known.Offset)
+		}
 		if l := b.known.Last; l != nil && l.Sample != nil {
 			out.Now = b.figures(h, l)
 			out.Containers = b.containers(l.Sample)
@@ -438,6 +445,21 @@ func (s *Service) view(b *box) Host {
 	if next := b.next; next.After(now) {
 		next = next.UTC()
 		out.Next = &next
+	}
+	return out
+}
+
+// othersOf are the other ferryboxes at a probe, with the times by this
+// computer's clock.
+func othersOf(list []probe.Other, off float64) []Other {
+	var out []Other
+	for _, o := range list {
+		x := Other{User: o.User, Old: o.Old}
+		if o.Seen != nil && !o.Seen.IsZero() {
+			seen := o.Seen.Add(-time.Duration(off * float64(time.Second))).UTC().Truncate(time.Second)
+			x.Seen = &seen
+		}
+		out = append(out, x)
 	}
 	return out
 }

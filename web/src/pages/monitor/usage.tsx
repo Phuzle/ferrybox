@@ -24,7 +24,7 @@ import { cleanupPath, containerPath, overviewPath, type HistoryRange } from "@/l
 import { atPlace } from "@/lib/docker-place"
 import { addFailure } from "@/lib/docker-places"
 import { dayText, plural, fullStop, sentence, timeAgo } from "@/lib/format"
-import { cannotRun, diskText, diskTitle, diskTone, fresh, momentsOf, monitorApi, monitorChanged, monitorKeys, share, timeOf, type MonitorCheck, type MonitorContainer, type MonitorEvent, type MonitorHost, type MonitorJob, type MonitorList, type Moment } from "@/lib/monitor"
+import { cannotRun, diskText, diskTitle, diskTone, fresh, momentsOf, monitorApi, monitorChanged, monitorKeys, othersText, share, timeOf, type MonitorCheck, type MonitorContainer, type MonitorEvent, type MonitorHost, type MonitorJob, type MonitorList, type Moment } from "@/lib/monitor"
 import { Link, setSearchParams, useSearchParam } from "@/lib/router"
 import { errorCode } from "@/lib/sync"
 import { terminals } from "@/lib/terminals"
@@ -235,6 +235,7 @@ function Usage({ first, job, onAsk }: { first: MonitorHost; job?: MonitorJob; on
   const containers = m.containers ?? []
   const picked = name ? (containers.find((c) => c.name === name) ?? { name }) : undefined
   const heard = timeOf(m.heard)
+  const others = othersText(m.others, v.tick)
   return (
     <>
       <Trouble m={m} heard={heard} now={v.tick} busy={job?.state === "running"} onAsk={onAsk} />
@@ -263,6 +264,7 @@ function Usage({ first, job, onAsk }: { first: MonitorHost; job?: MonitorJob; on
       {!picked && <Happened v={v} />}
       {containers.length > 0 && <Containers m={m} old={v.old} picked={picked?.name} />}
       {!picked && containers.length === 0 && m.state !== "starting" && <Learn page="usage" count={1} />}
+      {!picked && others && <p className="text-xs text-pretty wrap-anywhere text-muted-foreground">{others}. Each has its own alert rules and channels.</p>}
     </>
   )
 }
@@ -334,12 +336,13 @@ const TryNow = ({ m, main }: { m: MonitorHost; main?: boolean }) => {
   )
 }
 
-// Install puts the program there again: newer, or running.
+// Install puts the program there again, newer or running, and your rules with
+// it. Others may use the part for health checks, so it is never taken away.
 function Install({ m, icon: Icon, label, off, onAsk }: { m: MonitorHost; icon: typeof PlayIcon; label: string; off: boolean; onAsk: (what: Asking) => void }) {
   const [busy, setBusy] = React.useState(false)
   const go = async () => {
     setBusy(true)
-    const r = await runAction(() => monitorApi.on(m.host, !!m.health), { error: `Could not start that on ${m.host}`, invalidate: monitorChanged })
+    const r = await runAction(() => monitorApi.on(m.host, m.health || undefined), { error: `Could not start that on ${m.host}`, invalidate: monitorChanged })
     setBusy(false)
     if (!r.ok) return
     startJob(m.host, r.value)
@@ -357,7 +360,8 @@ function Install({ m, icon: Icon, label, off, onAsk }: { m: MonitorHost; icon: t
 function Trouble({ m, heard, now, busy, onAsk }: { m: MonitorHost; heard?: number; now: number; busy: boolean; onAsk: (what: Asking) => void }) {
   const channels = useQuery<{ channels: Channel[] | null }>(m.state === "starting" ? alertsKeys.channels : null)
   const at = heard === undefined ? "it was switched on" : clock(heard, now)
-  const why = [m.reason, m.fix].filter(Boolean).map((x) => fullStop(sentence(visibleText(x!)))).join(" ")
+  const said = (...list: (string | undefined)[]) => list.filter(Boolean).map((x) => fullStop(sentence(visibleText(x!)))).join(" ")
+  const why = said(m.reason, m.fix)
   switch (m.state) {
     case "starting": {
       const since = timeOf(m.since)
@@ -387,6 +391,12 @@ function Trouble({ m, heard, now, busy, onAsk }: { m: MonitorHost; heard?: numbe
         <Band tone="warn" title="The probe is older than ferrybox" action={<Install m={m} icon={ArrowUpCircleIcon} label="Update it" off={busy} onAsk={onAsk} />}>
           {m.version && m.latest ? `It has version ${visibleText(m.version)}, ferrybox brings ${m.latest}. ` : ""}
           {why || "It is too old to give its figures."} Updating takes a few seconds and loses nothing.
+        </Band>
+      )
+    case "left":
+      return (
+        <Band tone="warn" title={m.code === "shared" ? "Your alert rules can be overwritten" : "The server does not take your alert rules"} action={<Install m={m} icon={SlidersHorizontalIcon} label="Make a place for them" off={busy} onAsk={onAsk} />}>
+          {said(m.reason || "Somebody may have put the probe there anew")} {m.code !== "shared" && "The figures still come, but the server sends you no alerts. "}This takes a few seconds and changes nothing for others.
         </Band>
       )
     case "stopped":

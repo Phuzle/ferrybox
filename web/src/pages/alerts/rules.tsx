@@ -18,13 +18,15 @@ import { DockerTelling } from "@/pages/alerts/docker"
 export function Rules({ rules, channels, settings, onEdit }: { rules: Rule[]; channels?: Channel[]; settings?: Alerting; onEdit: (r: Rule) => void }) {
   const waiting = behind(settings, "waiting")
   const old = behind(settings, "old")
+  const left = behind(settings, "left")
   return (
     <>
       <RuleList title="Sent by the server itself" note="also while this computer sleeps" list={rules.filter((r) => r.by === "server")} channels={channels} onEdit={onEdit} />
-      {(waiting.length > 0 || old.length > 0) && (
+      {(waiting.length > 0 || old.length > 0 || left.length > 0) && (
         <p role="status" className="-mt-2 max-w-3xl text-pretty wrap-anywhere text-muted-foreground">
           {waiting.length > 0 && `${nameList(waiting.map(visibleText))} ${waiting.length === 1 ? "does" : "do"} not have the newest rules yet, and ${waiting.length === 1 ? "gets" : "get"} them with the next answer. `}
-          {old.length > 0 && `The probe on ${nameList(old.map(visibleText))} is too old for some of them: update it there.`}
+          {old.length > 0 && `The probe on ${nameList(old.map(visibleText))} is too old for some of them: update it there. `}
+          {left.length > 0 && `The probe on ${nameList(left.map(visibleText))} does not take your rules: open the server's Usage tab to change that.`}
         </p>
       )}
       <RuleList title={`Sent by ${hereWord}`} note="only while it is awake" list={rules.filter((r) => r.by !== "server")} channels={channels} onEdit={onEdit} />

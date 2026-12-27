@@ -21,14 +21,45 @@ const (
 	UnitFile    = "/etc/systemd/system/ferrybox-probe.service"
 	DataDir     = "/var/lib/ferrybox-probe" // 0755: figures that any user could read in /proc
 	KeyDir      = "/etc/ferrybox-probe"     // root's: the probe's private key, encrypted by systemd where it can
-	Inbox       = DataDir + "/inbox"        // the ssh user's: where ferrybox leaves a sealed Config
+	SeatsDir    = DataDir + "/seats"        // root's: a folder for each ferrybox that monitors this server
+	Inbox       = DataDir + "/inbox"        // the same for a ferrybox that has no seat (before 0.6): all of those share it
 	HealthTimer = "ferrybox-health.timer"   // the optional part that asks Docker for health checks, as root
 )
+
+// A seat is what one ferrybox has at a probe: a folder that belongs to its
+// ssh user, for a sealed Config, and in the probe its own rules, channels and
+// alerts. So several people can monitor one server, and none of them sees or
+// changes what another one set. The figures and the events are the same for
+// all. A seat's name is random and says nothing about who has it.
+const (
+	// SeatFile is the sealed Config's name in a seat's folder.
+	SeatFile = "config"
+	// SeatEnv says which seat asks `ferrybox-probe read`. It is no flag, as
+	// an older probe refuses one that it does not know.
+	SeatEnv = "FERRYBOX_SEAT"
+	// MostSeats is how many a probe has.
+	MostSeats = 8
+)
+
+// ValidSeat says whether s can be a seat's name.
+func ValidSeat(s string) bool {
+	if len(s) != 16 {
+		return false
+	}
+	for _, c := range s {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
 
 // How `ferrybox-probe read` answers: one JSON object a line, a Line each. The
 // first has Head, the last has End, so that a cut answer is known as one.
 //
 //	ferrybox-probe read [-since <unix seconds>] [-fine <unix seconds>] [-gzip]
+//
+// With SeatEnv the alerts and what the Head says of the Config are the seat's.
 //
 // since: samples of a minute after that, events and alerts too. fine: also
 // samples of 15 seconds after that (at most a day is kept). It reads files
@@ -74,6 +105,21 @@ type Head struct {
 	Channels map[string]ChannelState `json:"channels,omitempty"`
 	// Own is what the probe itself uses.
 	Own Own `json:"own"`
+	// Seats: it has seats. Seat: who asks has one; if not, Config,
+	// ConfigError, Channels and the alerts are those of the Inbox.
+	Seats bool `json:"seats,omitempty"`
+	Seat  bool `json:"seat,omitempty"`
+	// Others are the other ferryboxes that monitor this server.
+	Others []Other `json:"others,omitempty"`
+}
+
+// Other is another ferrybox at the same probe.
+type Other struct {
+	User string     `json:"user,omitempty"` // that it logs in as
+	Seen *time.Time `json:"seen,omitempty"` // when it last came
+	// Old: one without a seat. Nobody knows more about it, and there may be
+	// several.
+	Old bool `json:"old,omitempty"`
 }
 
 type Own struct {

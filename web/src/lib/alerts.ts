@@ -76,7 +76,7 @@ export type Rule = {
   last?: { at: string; host?: string } | null
 }
 
-export type Alerting = { quiet: { on: boolean; from: string; to: string }; silent: boolean; peers: boolean; sending?: Record<string, "ok" | "waiting" | "old"> | null }
+export type Alerting = { quiet: { on: boolean; from: string; to: string }; silent: boolean; peers: boolean; sending?: Record<string, "ok" | "waiting" | "old" | "left"> | null }
 
 // ChannelInput is what adds or changes a channel. A secret that is left out
 // stays as it is.
@@ -292,7 +292,7 @@ export function keyEnds(c: Channel, now = Date.now()): { tone: Tone; text: strin
 export const quietText = (s: Alerting | undefined) => (s?.quiet.on ? `Quiet ${s.quiet.from} to ${s.quiet.to}` : "Quiet hours")
 
 // behind are the servers that do not have the newest rules yet.
-export const behind = (s: Alerting | undefined, how: "waiting" | "old") => Object.entries(s?.sending ?? {}).filter(([, v]) => v === how).map(([h]) => h).sort()
+export const behind = (s: Alerting | undefined, how: "waiting" | "old" | "left") => Object.entries(s?.sending ?? {}).filter(([, v]) => v === how).map(([h]) => h).sort()
 
 // ---- the command box
 

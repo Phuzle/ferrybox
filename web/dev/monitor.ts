@@ -2,19 +2,20 @@
 // figures are made up and worked out from the time, so the charts move on.
 //
 // ?monitor=<state> on the page's address (or MOCK_MONITOR) is how atlas is:
-// ok, off, starting, quiet, password, stopped, missing, outdated, newer, new
-// (never switched on). ?look=<code> is what a look at a server finds
-// (no_systemd, no_root, arch, os, old_kernel, no_probe, same, ssh,
-// needs_password, host_key), and ?job=failed makes a switching fail. Each
+// ok, off, starting, quiet, password, stopped, missing, outdated, newer, left
+// (the probe there takes no rules from this ferrybox), new (never switched
+// on). ?look=<code> is what a look at a server finds (no_systemd, no_root,
+// arch, os, old_kernel, no_probe, same, ssh, needs_password, host_key), or
+// joins: others monitor it already. ?job=failed makes a switching fail. Each
 // stays until another one is given.
 //
-// edge-1 has no systemd. On vault-2 sudo asks for a password; any will do,
-// but "wrong".
+// Another ferrybox monitors web-prod too. edge-1 has no systemd. On vault-2
+// sudo asks for a password; any will do, but "wrong".
 
 import type { HostStatus } from "../src/lib/api"
 import type { HistoryRange } from "../src/lib/docker-api"
 import type { Prompt } from "../src/lib/keys-api"
-import type { MonitorCheck, MonitorContainer, MonitorDisk, MonitorEvent, MonitorHistory, MonitorHost, MonitorJob } from "../src/lib/monitor"
+import type { MonitorCheck, MonitorContainer, MonitorDisk, MonitorEvent, MonitorHistory, MonitorHost, MonitorJob, MonitorOther } from "../src/lib/monitor"
 import { iso } from "./fixtures/types"
 
 const MB = 1024 ** 2
@@ -99,12 +100,13 @@ const first: Server[] = [
 
 // ---- the state
 
-const states = ["ok", "off", "starting", "quiet", "password", "stopped", "missing", "outdated", "newer", "new"] as const
+const states = ["ok", "off", "starting", "quiet", "password", "stopped", "missing", "outdated", "newer", "left", "new"] as const
 type Demo = (typeof states)[number]
 const isDemo = (x: string | undefined): x is Demo => states.includes(x as Demo)
 
 type On = { since: number; health: boolean; off?: number; fresh?: boolean }
-type State = { demo: Demo; look?: string; fails: boolean; on: Map<string, On>; jobs: Map<string, Job>; asks: Map<string, (answer?: string) => void> }
+type Another = { user?: string; ago: number; old?: boolean }
+type State = { demo: Demo; look?: string; fails: boolean; on: Map<string, On>; others: Map<string, Another[]>; jobs: Map<string, Job>; asks: Map<string, (answer?: string) => void> }
 type Job = MonitorJob & { timer?: ReturnType<typeof setTimeout> }
 const known = new WeakMap<object, State>()
 
@@ -112,7 +114,7 @@ export function stateOf(c: { req: Request; s: object }): State {
   let x = known.get(c.s)
   if (!x) {
     const demo = process.env.MOCK_MONITOR
-    x = { demo: isDemo(demo) ? demo : "ok", fails: false, on: new Map(first.map((s) => [s.host, { since: opened - (34 + s.seed * 9) * day, health: s.host === "web-prod" }])), jobs: new Map(), asks: new Map() }
+    x = { demo: isDemo(demo) ? demo : "ok", fails: false, on: new Map(first.map((s) => [s.host, { since: opened - (34 + s.seed * 9) * day, health: s.host === "web-prod" }])), others: new Map([["web-prod", [{ user: "deploy", ago: 5 * min }]]]), jobs: new Map(), asks: new Map() }
     known.set(c.s, x)
     turn(x, x.demo)
   }
@@ -130,6 +132,16 @@ function turn(x: State, demo: Demo) {
   x.jobs.delete("atlas")
   x.on.set("atlas", { since: demo === "starting" ? now - 3 * min : opened - 43 * day, health: false, ...(demo === "off" && { off: now - 6 * day }) })
   if (demo === "new") x.on.delete("atlas")
+  if (demo === "left") x.others.set("atlas", [{ user: "ops", ago: 12 * min }])
+  else x.others.delete("atlas")
+}
+
+const joined: Another[] = [{ user: "deploy", ago: 5 * min }, { user: "ops", ago: 3 * hour }, { ago: 26 * hour, old: true }]
+
+// othersOf are the other ferryboxes at a server's probe.
+function othersOf(x: State, host: string): MonitorOther[] | undefined {
+  const list = x.others.get(host) ?? (x.look === "joins" && (!x.on.has(host) || x.on.get(host)!.off) ? joined : undefined)
+  return list?.map(({ user, ago, old }) => ({ user, seen: iso(Date.now() - ago), old }))
 }
 
 // ---- what was measured
@@ -224,7 +236,7 @@ function view(x: State, s: Server): MonitorHost {
   const now = Date.now()
   const busy = x.jobs.get(s.host)?.state === "running"
   const starting = !on.off && now - on.since < (demo === "starting" ? hour : 8_000)
-  const state = on.off ? "off" : starting ? "starting" : s.silent ? "quiet" : demo === "quiet" || demo === "password" || demo === "stopped" || demo === "outdated" ? demo : demo === "missing" ? "stopped" : "ok"
+  const state = on.off ? "off" : starting ? "starting" : s.silent ? "quiet" : demo === "quiet" || demo === "password" || demo === "stopped" || demo === "outdated" || demo === "left" ? demo : demo === "missing" ? "stopped" : "ok"
   const said: Partial<MonitorHost> =
     state === "password"
       ? { code: "needs_password", reason: "ssh asks for the passphrase of your key, and nobody can type one in the background", fix: "Unlock the key for ssh-agent with ssh-add, then try again" }
@@ -232,9 +244,11 @@ function view(x: State, s: Server): MonitorHost {
         ? demo === "missing" ? { code: "missing", reason: "somebody removed the program", fix: "" } : { code: "stopped", reason: "its service was stopped", fix: "" }
         : state === "outdated"
           ? { code: "old_probe", reason: "It is too old to give its figures" }
-          : state === "quiet"
-            ? { code: "ssh", reason: s.silent ? "ssh: connect to host staging.example.com port 2222: Connection refused" : "ssh: connect to host 203.0.113.147 port 22: Operation timed out", fix: "" }
-            : {}
+          : state === "left"
+            ? { code: "no_seat", reason: "the probe there does not know this ferrybox: somebody put it there anew", fix: "Send your alert rules there again" }
+            : state === "quiet"
+              ? { code: "ssh", reason: s.silent ? "ssh: connect to host staging.example.com port 2222: Connection refused" : "ssh: connect to host 203.0.113.147 port 22: Operation timed out", fix: "" }
+              : {}
   const at = heard ?? now
   const r = measure(s, at, 15_000)
   const soon = (s.disk - s.diskUsed) / s.perDay
@@ -242,7 +256,7 @@ function view(x: State, s: Server): MonitorHost {
   const version = demo === "outdated" ? "0.31.0" : demo === "newer" ? "0.38.2" : "0.39.0"
   return {
     host: s.host, state, since: iso(on.since), heard: starting && none ? null : iso(heard ?? now - 6_000), os: s.os, cores: s.cores, version, encrypted: s.host !== "vault-2", health: on.health,
-    outdated: version !== "0.39.0", latest: version !== "0.39.0" ? "0.39.0" : undefined, reason: "", fix: "", job: busy || undefined,
+    outdated: version !== "0.39.0", latest: version !== "0.39.0" ? "0.39.0" : undefined, reason: "", fix: "", job: busy || undefined, others: on.off ? undefined : othersOf(x, s.host),
     own: { cpu: 0.04, memory: 7.3 * MB, disk: 3.8 * MB },
     ...said,
     ...(on.off && { off: iso(on.off) }),
@@ -324,7 +338,9 @@ const reasons: Record<string, string> = {
 function check(x: State, host: string): MonitorCheck {
   const code = x.look && reasons[x.look] ? x.look : host === "edge-1" ? "no_systemd" : undefined
   const about = { os: host === "edge-1" ? "Alpine Linux 3.22" : (first.find((s) => s.host === host)?.os ?? "Debian 12"), kernel: "6.12.41", arch: "x86_64", systemd: code === "no_systemd" ? 0 : 257, user: "deploy", root: host === "vault-2" || host === "tiny" ? "password" : "free", docker: !!first.find((s) => s.host === host)?.boxes.length, names: true, size: 4.6 * MB, files } as const
-  return code ? { ...about, can: false, code, reason: reasons[code] } : { ...about, can: true }
+  if (code) return { ...about, can: false, code, reason: reasons[code] }
+  const others = othersOf(x, host)
+  return { ...about, can: true, ...(others && { others, joins: true, installed: "0.39.0", health: x.on.get(host)?.health ?? true }) }
 }
 
 const plans: Record<MonitorJob["kind"], [id: string, text: string][]> = {
@@ -333,8 +349,15 @@ const plans: Record<MonitorJob["kind"], [id: string, text: string][]> = {
   off: [["root", "Get root with sudo"], ["stop", "Stop the program"], ["remove", "Remove the program, its user and its files"]],
 }
 
-function startJob(c: MonitorCtx, x: State, host: string, kind: MonitorJob["kind"], done: () => void): MonitorJob {
-  const job: Job = { id: `m_${crypto.randomUUID().slice(0, 8)}`, kind, state: "running", error: "", steps: plans[kind].map(([id, text]) => ({ id, text, state: "waiting" })) }
+// Where others stay, only this ferrybox's rules come and go.
+const joining: Record<MonitorJob["kind"], [id: string, text: string][]> = {
+  on: [["look", "Look at the server"], ["root", "Get root with sudo"], ["join", "Add your alert rules to the program there"], ["hear", "Hear from it"]],
+  update: [["root", "Get root with sudo"], ["join", "Add your alert rules to the program there"], ["hear", "Hear from it"]],
+  off: [["root", "Get root with sudo"], ["stop", "Take your alert rules and channels away"]],
+}
+
+function startJob(c: MonitorCtx, x: State, host: string, kind: MonitorJob["kind"], done: () => void, joins = false): MonitorJob {
+  const job: Job = { id: `m_${crypto.randomUUID().slice(0, 8)}`, kind, state: "running", error: "", steps: (joins ? joining : plans)[kind].map(([id, text]) => ({ id, text, state: "waiting" })) }
   x.jobs.set(host, job)
   const root = check(x, host).root
   const fails = x.fails
@@ -400,10 +423,13 @@ export const monitorRoutes: MonitorRoute[] = [
       if (x.jobs.get(host)?.state === "running") return fail(409, "busy", "ferrybox is working on that server already.")
       const { health } = await c.body<{ health?: boolean }>()
       const before = x.on.get(host)
+      const others = x.others.get(host) ?? (othersOf(x, host) && joined)
+      const there = check(x, host).health ?? (before && !before.off && before.health)
       const job = startJob(c, x, host, before && !before.off ? "update" : "on", () => {
-        x.on.set(host, { since: before && !before.off ? before.since : Date.now(), health: !!health })
+        x.on.set(host, { since: before && !before.off ? before.since : Date.now(), health: health ?? !!there })
+        if (others) x.others.set(host, others)
         if (host === "atlas") x.demo = "ok"
-      })
+      }, !!others && health === undefined)
       return json(202, job)
     },
   },
@@ -413,9 +439,12 @@ export const monitorRoutes: MonitorRoute[] = [
     handle: (c) =>
       withServer(c, (x, s) => {
         const q = c.url.searchParams
+        const everyone = q.get("everyone") === "1"
+        if (everyone && q.get("forget")) return fail(400, "bad_request", "everyone and forget do not go together.")
         const no = c.confirm(`monitor:${s.host}`, "This needs a yes.", { host: view(x, s) })
         if (no) return no
         const done = () => {
+          if (everyone) x.others.delete(s.host)
           if (q.get("history") === "keep") x.on.set(s.host, { ...x.on.get(s.host)!, off: Date.now() })
           else x.on.delete(s.host)
         }
@@ -429,7 +458,7 @@ export const monitorRoutes: MonitorRoute[] = [
           }, 1_200)
           return json(202, job)
         }
-        return json(202, startJob(c, x, s.host, "off", done))
+        return json(202, startJob(c, x, s.host, "off", done, !everyone && x.others.has(s.host)))
       }),
   },
   {

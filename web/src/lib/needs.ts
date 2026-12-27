@@ -270,6 +270,7 @@ function monitorNeeds(list: MonitorHost[]): Need[] {
       out.push({ ...about, key: `oom-${m.host}-${c.name}`, level: "warning", state: "Memory", line: `${name} was ended ${c.kills} times`, title: `${name} on ${m.host} is ended for lack of memory`, description: `${c.kills} times in 24 h${c.limit ? `, at its limit of ${size(c.limit)}` : ""}.` })
     }
     if (m.state === "stopped") out.push({ ...about, key: `probe-${m.host}`, level: "warning", state: "Not monitored", line: "Its probe has stopped", title: `The probe on ${m.host} has stopped`, description: "The server answers, but nobody measures there, and it sends no alerts." })
+    if (m.state === "left" && m.code === "no_seat") out.push({ ...about, key: `rules-${m.host}`, level: "warning", state: "No alerts", line: "It does not take your alert rules", title: `The probe on ${m.host} does not take your alert rules`, description: "The figures still come, but the server sends you no alerts." })
   }
   return out
 }

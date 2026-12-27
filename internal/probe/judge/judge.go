@@ -162,6 +162,57 @@ func (j *Judge) SetConfig(c *probe.Config, now time.Time) {
 	j.rename()
 }
 
+// Copy is what this Judge knows of the containers, for one with other rules.
+func (j *Judge) Copy() State {
+	s := State{Looked: j.Looked, Last: j.Last}
+	for _, l := range j.Lines {
+		n := *l
+		n.Starts, n.Asked = slices.Clone(l.Starts), nil
+		s.Lines = append(s.Lines, &n)
+	}
+	return s
+}
+
+// Release gives away the alerts, when there are no rules any more.
+func (j *Judge) Release() []*Alert {
+	out := j.Alerts
+	j.Alerts = nil
+	return out
+}
+
+// Adopt goes on with those of the open alerts that there is a rule for, and
+// that nothing is known of yet. An alert that went to channels goes on only
+// where one of them is: else it is somebody else's. It gives the rest.
+func (j *Judge) Adopt(list []*Alert, now time.Time) (rest []*Alert) {
+	for _, a := range list {
+		ours := len(a.To) == 0
+		for id := range a.To {
+			ours = ours || slices.ContainsFunc(j.Config.Channels, func(c send.Channel) bool { return c.ID == id })
+		}
+		if !ours || a.Ended != nil || j.rule(a) == nil || j.open(a.Key) != nil {
+			rest = append(rest, a)
+			continue
+		}
+		n := *a
+		n.Members = slices.Clone(a.Members)
+		n.To = make(map[string]*delivery, len(a.To))
+		for id, d := range a.To {
+			if slices.ContainsFunc(j.Config.Channels, func(c send.Channel) bool { return c.ID == id }) {
+				was := *d
+				n.To[id] = &was
+			}
+		}
+		j.Alerts = append(j.Alerts, &n)
+		for _, l := range j.Lines {
+			if slices.Contains(n.Members, l.Key) && !slices.Contains(l.Asked, n.Rule) {
+				l.Asked = append(l.Asked, n.Rule)
+			}
+		}
+		j.touch(&n, now)
+	}
+	return rest
+}
+
 func (j *Judge) rule(a *Alert) *probe.Rule {
 	if j.Config == nil {
 		return nil

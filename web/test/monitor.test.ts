@@ -4,7 +4,7 @@
 import { describe, expect, test } from "bun:test"
 
 import { needsFrom } from "@/lib/needs"
-import { diskText, diskTitle, diskTone, mainDisk, marksOf, momentsOf, monitorWords, otherDisks, seriesOf, spansOf, timeOf, usagePath, usesOf, type MonitorDisk, type MonitorEvent, type MonitorHost } from "@/lib/monitor"
+import { diskText, diskTitle, diskTone, fresh, mainDisk, marksOf, momentsOf, monitorApi, monitorWords, otherDisks, othersCount, othersText, otherText, seriesOf, spansOf, timeOf, usagePath, usesOf, type MonitorDisk, type MonitorEvent, type MonitorHost } from "@/lib/monitor"
 
 const GB = 1024 ** 3
 const now = Date.parse("2026-12-26T12:00:00Z")
@@ -12,6 +12,57 @@ const ago = (min: number) => new Date(now - min * 60_000).toISOString()
 const disk = (used: number, x: Partial<MonitorDisk> = {}): MonitorDisk => ({ mount: "/", size: 200 * GB, used: used * 2 * GB, ...x })
 const host = (x: Partial<MonitorHost> = {}): MonitorHost => ({ host: "web", state: "ok", ...x })
 const event = (kind: string, x: Partial<MonitorEvent> = {}): MonitorEvent => ({ id: 1, kind, at: ago(60), ...x })
+
+describe("others at the same server", () => {
+  const deploy = { user: "deploy", seen: ago(5) }
+  test("how many, and who if it is one", () => {
+    expect([undefined, null, []].map((l) => othersText(l, now))).toEqual([undefined, undefined, undefined])
+    expect(othersText([deploy], now)).toBe("Also monitored by 1 other ferrybox (deploy, 5 min ago)")
+    expect(othersText([deploy, { user: "ops", seen: null }, { seen: ago(9) }], now)).toBe("Also monitored by 3 other ferryboxes")
+    expect(othersCount([deploy, deploy])).toBe("2 other ferryboxes")
+  })
+  test("an old one is named as one", () => {
+    expect(othersText([{ seen: ago(5), old: true }], now)).toBe("Also monitored by 1 other ferrybox (5 min ago, an older version)")
+    expect(othersText([deploy, { seen: null, old: true }], now)).toBe("Also monitored by 2 other ferryboxes (1 of them with an older version)")
+  })
+  test("what is not known is left out", () => {
+    expect(othersText([{ seen: null }], now)).toBe("Also monitored by 1 other ferrybox")
+    expect(otherText(deploy, now, "last seen ")).toBe("deploy, last seen 5 min ago")
+    expect(otherText({ user: "ops", seen: "0001-01-01T00:00:00Z" }, now)).toBe("ops")
+  })
+  test("a user's name cannot hide text", () => {
+    expect(otherText({ user: "a\u202eb", seen: null }, now)).not.toContain("\u202e")
+  })
+})
+
+test("what is sent leaves the others alone unless somebody asked for more", async () => {
+  const real = globalThis.fetch
+  const sent: string[] = []
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    sent.push(`${init?.method} ${url} ${init?.body ?? ""}`.trim())
+    return new Response(JSON.stringify(url.includes("history=") && !url.includes("confirm=") ? { confirm: "c1" } : { id: "m1" }), { status: url.includes("history=") && !url.includes("confirm=") ? 409 : 202 })
+  }) as unknown as typeof fetch
+  try {
+    await monitorApi.on("web")
+    await monitorApi.on("web", false)
+    await monitorApi.off("web", true)
+    await monitorApi.off("web", false, "everyone")
+  } finally {
+    globalThis.fetch = real
+  }
+  expect(sent).toEqual([
+    "POST /v1/monitor/web {}",
+    'POST /v1/monitor/web {"health":false}',
+    "DELETE /v1/monitor/web?history=keep",
+    "DELETE /v1/monitor/web?history=keep&confirm=c1",
+    "DELETE /v1/monitor/web?history=remove&everyone=1",
+    "DELETE /v1/monitor/web?history=remove&everyone=1&confirm=c1",
+  ])
+})
+
+test("a server that does not take your rules still gives its figures", () => {
+  expect([fresh(host({ state: "left" })), monitorWords(host({ state: "left", code: "no_seat" })).tone]).toEqual([true, "warn"])
+})
 
 test("a state in a word", () => {
   expect([host(), host({ state: "quiet" }), host({ state: "stopped" }), host({ state: "stopped", code: "missing" }), host({ state: "later" as never })].map((h) => monitorWords(h).word)).toEqual(["On", "Does not answer", "The probe has stopped", "The probe is gone", "Not known"])
@@ -86,5 +137,7 @@ describe("Home", () => {
   test("a server that is not monitored any more needs nothing", () => {
     expect(needs(host({ state: "off", now: { disks: [disk(99)] } }))).toEqual([])
     expect(needs(host({ state: "stopped" })).map((n) => n.key)).toEqual(["probe-web"])
+    expect(needs(host({ state: "left", code: "no_seat" })).map((n) => n.key)).toEqual(["rules-web"])
+    expect(needs(host({ state: "left", code: "shared" }))).toEqual([])
   })
 })

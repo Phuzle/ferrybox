@@ -2,7 +2,9 @@ package monitor
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,6 +33,11 @@ var migrations = []db.Migration{
 			address TEXT NOT NULL,             -- user@name:port when it was last seen, to know it again
 			since   INTEGER NOT NULL,          -- switched on
 			off     INTEGER                    -- switched off: only the history is left
+		) STRICT`},
+	{Version: 2, Name: "give this ferrybox a seat", SQL: `
+		CREATE TABLE monitor_seat (
+			id   INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+			name TEXT NOT NULL -- of its own rules at every probe (probe.SeatsDir)
 		) STRICT`},
 }
 
@@ -194,6 +201,19 @@ const (
 // store keeps what is known of one server.
 type store struct {
 	conn *sql.DB
+}
+
+// seat is this ferrybox's name at the probes. It is made once, by chance, and
+// says nothing about whose it is.
+func (l hostList) seat(ctx context.Context) (string, error) {
+	b := make([]byte, 8)
+	rand.Read(b)
+	if _, err := l.conn.ExecContext(ctx, `INSERT INTO monitor_seat (id, name) VALUES (1, ?) ON CONFLICT (id) DO NOTHING`, hex.EncodeToString(b)); err != nil {
+		return "", err
+	}
+	var name string
+	err := l.conn.QueryRowContext(ctx, `SELECT name FROM monitor_seat`).Scan(&name)
+	return name, err
 }
 
 // known is the server as it was last heard from, kept through a restart.

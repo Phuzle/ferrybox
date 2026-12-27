@@ -466,6 +466,48 @@ func realServer(t *testing.T, system, host string, long bool) {
 		t.Error("no history")
 	}
 
+	// A second ferrybox, of somebody who logs in as another user.
+	theirs := map[string]string{"vps-ana": "vps-root", "vps-root": "vps-ana"}[host]
+	r2 := startMonitoring(t, t.TempDir(), v, asker, store.NewMemory(), &noScreen{})
+	defer func() { r2.stop() }()
+	c = monitor.Check{}
+	if r2.ask("GET", "monitor/"+theirs+"/check", "", &c); !c.Can || !c.Joins || len(c.Others) != 1 || c.Others[0].User != strings.TrimPrefix(host, "vps-") {
+		t.Errorf("the second one sees: %+v", c)
+	}
+	pid := v.sh("systemctl show -p MainPID ferrybox-probe")
+	r2.job(theirs, "POST", "", `{}`)
+	if v.sh("systemctl show -p MainPID ferrybox-probe") != pid {
+		t.Error("the program was started anew for the second one")
+	}
+	both := func() (a, b string) {
+		var s1, s2 alerts.Settings
+		r.ask("POST", "monitor/"+host+"/collect", "", nil)
+		r2.ask("POST", "monitor/"+theirs+"/collect", "", nil)
+		r.ask("GET", "alerts/settings", "", &s1)
+		r2.ask("GET", "alerts/settings", "", &s2)
+		return s1.Sending[host], s2.Sending[theirs]
+	}
+	v.until("each has its rules there", 2*time.Minute, func() bool { a, b := both(); return a == "ok" && b == "ok" })
+	for range 3 { // they used to take turns in overwriting each other's
+		time.Sleep(6 * time.Second)
+		if a, b := both(); a != "ok" || b != "ok" {
+			t.Errorf("one overwrites the other: %q, %q", a, b)
+		}
+	}
+	r.ask("GET", "monitor/"+host, "", &x)
+	if x.State != monitor.StateOK || len(x.Others) != 1 || x.Others[0].Seen == nil {
+		t.Errorf("%+v", x)
+	}
+	if n := about(v.calls()); n != 1 {
+		t.Errorf("told %d times\n%s", n, strings.Join(v.calls(), "\n"))
+	}
+	r2.job(theirs, "DELETE", "?history=keep", "")
+	x = monitor.Host{} // no others are left out of the answer
+	r.ask("POST", "monitor/"+host+"/collect", "", &x)
+	if x.State != monitor.StateOK || len(x.Others) != 0 {
+		t.Errorf("after the second one left: %+v", x)
+	}
+
 	// Everything goes again, but for what people were told stays.
 	r.job(host, "DELETE", "?history=keep", "")
 	for _, p := range append(unit.Files(true), unit.File{Path: "/run/ferrybox-probe"}) {
