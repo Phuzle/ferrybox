@@ -3,6 +3,8 @@ package monitor
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -633,7 +635,8 @@ func TestProbeOfAnotherVersion(t *testing.T) {
 
 func TestConfigIsLeftThere(t *testing.T) {
 	g := newRig(t)
-	v := g.monitored("tea")
+	v := g.monitored("tea") // by a probe without seats
+	os.Mkdir(filepath.Join(v.dir, "inbox"), 0o700)
 	g.setConfig(&probe.Config{ID: "c1", Host: "tea"})
 	g.collect("tea")
 	if got := v.read("inbox/config"); !strings.HasPrefix(got, "sealed for key-of-tea\n") || !strings.Contains(got, `"id":"c1"`) {

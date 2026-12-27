@@ -76,7 +76,7 @@ func fakeSSH(dir string, args []string) int {
 		fmt.Fprintln(os.Stderr, says)
 		return 255
 	}
-	script = strings.NewReplacer("/run/systemd/system", host+"/systemd", probe.Program, host+"/probe", "/var/run/docker.sock", host+"/docker.sock").Replace(script)
+	script = strings.NewReplacer("/run/systemd/system", host+"/systemd", probe.Program, host+"/probe", "/var/run/docker.sock", host+"/docker.sock", probe.SeatsDir, host+"/seats").Replace(script)
 	var out bytes.Buffer
 	cmd := exec.Command("/bin/sh", "-c", script)
 	cmd.Dir = host
@@ -139,6 +139,9 @@ func fakeProbe(dir string, args []string) int {
 		io.WriteString(w, st.Raw)
 		return 0
 	}
+	if st.Head.Seats {
+		fakeSeats(dir, os.Getenv(probe.SeatEnv), &st.Head)
+	}
 	e := json.NewEncoder(w)
 	e.Encode(probe.Line{Head: &st.Head})
 	end, n := probe.End{Next: *since}, 0
@@ -170,6 +173,30 @@ func fakeProbe(dir string, args []string) int {
 	}
 	e.Encode(probe.Line{End: &end})
 	return 0
+}
+
+// fakeSeats fills in what a probe with seats says to the one that asks. It
+// takes a Config at once.
+func fakeSeats(dir, seat string, h *probe.Head) {
+	taken := func(folder string) string {
+		b, _ := os.ReadFile(filepath.Join(dir, folder, "config"))
+		var c probe.Config
+		_, text, _ := strings.Cut(string(b), "\n")
+		json.Unmarshal([]byte(text), &c)
+		return c.ID
+	}
+	h.Config = taken("inbox")
+	list, _ := os.ReadDir(filepath.Join(dir, "seats"))
+	for _, f := range list {
+		if f.Name() == seat {
+			old := h.Config
+			if h.Seat, h.Config = true, taken("seats/"+seat); old != "" {
+				h.Others = append(h.Others, probe.Other{Old: true})
+			}
+		} else {
+			h.Others = append(h.Others, probe.Other{User: "ops", Seen: &h.Now})
+		}
+	}
 }
 
 // clock is a clock that goes when it is told.

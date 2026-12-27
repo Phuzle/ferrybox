@@ -137,5 +137,7 @@ describe("Home", () => {
   test("a server that is not monitored any more needs nothing", () => {
     expect(needs(host({ state: "off", now: { disks: [disk(99)] } }))).toEqual([])
     expect(needs(host({ state: "stopped" })).map((n) => n.key)).toEqual(["probe-web"])
+    expect(needs(host({ state: "left", code: "no_seat" })).map((n) => n.key)).toEqual(["rules-web"])
+    expect(needs(host({ state: "left", code: "shared" }))).toEqual([])
   })
 })

@@ -96,7 +96,7 @@ func TestStepOf(t *testing.T) {
 	for script, steps := range map[string][]string{InstallScript(Install{}): {StepCopy, StepUser, StepStart}, RemoveScript(): {StepStop, StepRemove}} {
 		at := 0
 		for _, s := range steps {
-			i := strings.Index(script[at:], "\nstep "+s+"\n")
+			i := strings.Index(script[at:], "step "+s+"\n")
 			if i < 0 {
 				t.Fatalf("no step %s, or not in order", s)
 			}

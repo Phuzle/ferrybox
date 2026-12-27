@@ -233,7 +233,7 @@ type Settings struct {
 	Peers  *bool  `json:"peers"`
 	// Sending says of each monitored server whether it works by the rules and
 	// channels as they are now: ok, waiting, or old for a probe that cannot
-	// be told. A PUT cannot change it.
+	// be told, left for one that does not take them. A PUT cannot change it.
 	Sending map[string]string `json:"sending,omitempty"`
 }
 

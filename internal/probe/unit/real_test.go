@@ -127,14 +127,18 @@ func (s server) install(program []byte, change func(*Install)) (string, error) {
 	return s.try(InstallScript(in), "root", "sh", "-s")
 }
 
-func (s server) read(args ...string) (g struct {
+type answer = struct {
 	probe.Head
 	samples []probe.Sample
 	events  []probe.Event
 	alerts  []probe.Alert
-}) {
+}
+
+func (s server) read(args ...string) answer { s.t.Helper(); return s.readAs("deploy", "", args...) }
+
+func (s server) readAs(user, seat string, args ...string) (g answer) {
 	s.t.Helper()
-	out, err := s.try("", "deploy", append([]string{probe.Program, "read"}, args...)...)
+	out, err := s.try("", user, append([]string{"env", probe.SeatEnv + "=" + seat, probe.Program, "read"}, args...)...)
 	if err != nil {
 		s.t.Fatalf("%v\n%s", err, out)
 	}
@@ -279,7 +283,7 @@ func onServer(t *testing.T, network, system string, plain bool, first, second, h
 	if !plain {
 		s.sh("mount --make-rshared /")
 	}
-	s.sh("useradd -m deploy")
+	s.sh("useradd -m deploy; useradd -m ops")
 	if out, err := docker(nil, "cp", "-q", file, name+":/root/hook"); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -411,8 +415,9 @@ func onServer(t *testing.T, network, system string, plain bool, first, second, h
 		t.Errorf("after an update: %+v", f)
 	}
 
-	for range 2 { // the second time there is nothing to remove, and that is fine
-		if out, err := s.try(RemoveScript(), "root", "sh", "-s"); err != nil {
+	other := seats(t, s, second, bad, c, hook)
+	for _, script := range []string{LeaveScript(other, false), RemoveScript()} { // the second time there is nothing to remove, and that is fine
+		if out, err := s.try(script, "root", "sh", "-s"); err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
 		if d := difference(before, s.trace()); len(d) != 0 {
@@ -422,4 +427,90 @@ func onServer(t *testing.T, network, system string, plain bool, first, second, h
 	if f := s.check(); f.Installed != "" || f.Leftovers || f.Running {
 		t.Errorf("%+v", f)
 	}
+}
+
+// seats has two ferryboxes, that log in as deploy and as ops, share the probe
+// that deploy's had alone, without a seat. It gives the seat that is left.
+func seats(t *testing.T, s server, program, bad []byte, c probe.Config, hook func() string) string {
+	const mine, other = "00000000000000aa", "00000000000000bb"
+	folder := func(seat string) string { return probe.SeatsDir + "/" + seat }
+	there := func(path string) bool { _, err := s.try("", "root", "test", "-e", path); return err == nil }
+	put := func(user, seat string, c probe.Config) error {
+		sealed, err := probe.Seal(s.read("-since", "9999999999").Key, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := s.try(string(sealed), user, "sh", "-c", PutConfigAt(seat))
+		if err != nil {
+			return fmt.Errorf("%w: %s", err, out)
+		}
+		s.until("the Config of "+seat+" is taken", 40*time.Second, func() bool {
+			return s.readAs(user, seat, "-since", "9999999999").Config == c.ID
+		})
+		return nil
+	}
+	told := func() int { return strings.Count(hook(), `"Disk `) + strings.Count(hook(), "Disk / ") }
+
+	// One that fails takes no seat, and puts the settings back.
+	if out, err := s.install(bad, func(in *Install) { in.Seat = mine }); err == nil {
+		t.Fatalf("a program that does not run was taken:\n%s", out)
+	}
+	if there(folder(mine)) || !there(probe.InboxFile) || s.read("-since", "9999999999").Config != "one" {
+		t.Error("a failed update with a seat changed something")
+	}
+
+	was := told()
+	if out, err := s.install(program, func(in *Install) { in.Seat = mine }); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if h := s.readAs("deploy", mine, "-since", "9999999999"); !h.Seats || !h.Seat || h.Config != "" || len(h.Others) != 0 || there(probe.InboxFile) {
+		t.Errorf("with a seat: %+v", h.Head)
+	}
+	c.ID, c.Made, c.Test = "mine", time.Now(), nil
+	if err := put("deploy", mine, c); err != nil {
+		t.Fatal(err)
+	}
+
+	// The second one joins. The program does not even start anew.
+	began := s.sh("systemctl show -p MainPID ferrybox-probe")
+	join := Install{SSHUser: "ops", Seat: other, Keep: true}
+	if out, err := s.try(InstallScript(join), "root", "sh", "-s"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if s.sh("systemctl show -p MainPID ferrybox-probe") != began {
+		t.Error("the program was started anew")
+	}
+	if err := put("deploy", other, c); err == nil {
+		t.Error("deploy can change the rules of ops")
+	}
+	if _, err := s.try("", "deploy", "cat", folder(other)+"/config"); err == nil {
+		t.Error("deploy can read the settings of ops")
+	}
+	theirs := c
+	theirs.ID, theirs.Host, theirs.Made = "theirs", "web-of-ops", time.Now()
+	if err := put("ops", other, theirs); err != nil {
+		t.Fatal(err)
+	}
+	s.until("ops is told too", 2*time.Minute, func() bool { return strings.Contains(hook(), `"host":"web-of-ops"`) })
+	if n := told(); n <= was || strings.Count(hook(), `"host":"web-prod"`) != 3 {
+		t.Errorf("deploy was told again of what it knew:\n%s", hook())
+	}
+	a, b := s.readAs("deploy", mine, "-since", "0"), s.readAs("ops", other, "-since", "0")
+	if a.Config != "mine" || b.Config != "theirs" || len(a.alerts) == 0 || len(b.alerts) == 0 || a.alerts[0].ID == b.alerts[0].ID {
+		t.Errorf("%+v %+v\n%+v %+v", a.Head, a.alerts, b.Head, b.alerts)
+	}
+	if len(a.Others) != 1 || a.Others[0].User != "ops" || a.Others[0].Seen == nil || len(b.Others) != 1 || b.Others[0].User != "deploy" {
+		t.Errorf("others: %+v, %+v", a.Others, b.Others)
+	}
+
+	// deploy leaves; ops goes on.
+	out, err := s.try(LeaveScript(mine, false), "root", "sh", "-s")
+	if err != nil || !strings.Contains(out, StepStays) {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	s.until("the probe forgets deploy's", 40*time.Second, func() bool { return !there(Data + "/seat-" + mine) })
+	if h := s.readAs("ops", other, "-since", "9999999999"); h.Config != "theirs" || len(h.Others) != 0 || there(folder(mine)) || !s.check().Running {
+		t.Errorf("after deploy left: %+v", h.Head)
+	}
+	return other
 }

@@ -159,7 +159,7 @@ const stateWords: Record<MonitorState, { tone: Tone; word: string }> = {
   password: { tone: "warn", word: "Waits for your key" },
   stopped: { tone: "bad", word: "The probe has stopped" },
   outdated: { tone: "warn", word: "The probe is too old" },
-  left: { tone: "warn", word: "Does not take your rules" },
+  left: { tone: "warn", word: "Your rules need a place" },
 }
 
 // monitorWords is its state in a word or two.

@@ -23,6 +23,9 @@ func TestHostsMonitorCLI(t *testing.T) {
 	const steps = `"steps":[{"id":"check","text":"Check the server","state":"done"},{"id":"copy","text":"Copy the program and check it","state":"running"}]`
 	c := &cannedDocker{answer: map[string][]string{
 		"GET /v1/monitor/web1":         {"200 " + now},
+		"GET /v1/monitor/web3":         {`200 {"host":"web3","state":"left","code":"no_seat","version":"v0.9.0","others":[{"user":"ops","seen":"2026-12-26T11:55:00Z"},{"seen":null,"old":true}],"reason":"It takes no rules.","fix":"Switch it on again."}`},
+		"GET /v1/monitor/web3/check":   {`200 {"can":true,"joins":true,"installed":"v0.9.1","os":"Debian 13","arch":"arm64","kernel":"7.0","root":"free","user":"ana","size":6291456,"others":[{"user":"ops","seen":"2026-12-26T11:55:00Z"}],"files":[]}`},
+		"DELETE /v1/monitor/web3":      {`202 {"id":"j3","kind":"off","state":"done","steps":[]}`},
 		"GET /v1/monitor/web2":         {`404 {"error":"web2 is not monitored.","code":"not_monitored"}`},
 		"GET /v1/monitor/web1/check":   {`200 {"can":true,"os":"Ubuntu 26.04 LTS","arch":"arm64","kernel":"7.0","root":"password","user":"ana","size":6291456,"files":[{"path":"/usr/local/bin/ferrybox-probe","what":"the program"},{"path":"/etc/systemd/system/ferrybox-health.timer","what":"health"}]}`},
 		"GET /v1/monitor/old/check":    {`200 {"can":false,"code":"os","reason":"old runs CentOS 7.","files":[]}`},
@@ -93,9 +96,25 @@ GET /v1/monitor/web1`, "- Copy the program and check it", "web1 is monitored now
 		t.Error("the password is shown")
 	}
 	tty = false
-	check(mon, "web1 off", exitError, "", "needs -y")
+	check(mon, "web1 off", exitError, "GET /v1/monitor/web1", "needs -y")
 	check(mon, "web1 off -y", exitOK, "GET /v1/monitor/web1\nDELETE /v1/monitor/web1?history=keep", "not monitored any more")
 	check(mon, "-y web1 off -forget -delete-history", exitOK, "DELETE /v1/monitor/web1?forget=1&history=remove")
+
+	// Others are there too.
+	check(mon, "web3", exitOK, "GET /v1/monitor/web3", "no place of their own", "2 other ferryboxes (ops, last there 5 minutes ago; an older version)", "It takes no rules.")
+	if all := check(mon, "web3 on", exitError, "GET /v1/monitor/web3/check", "Also monitored by 1 other ferrybox (ops, last there 5 minutes ago)", "there already (v0.9.1), and stays as it is"); strings.Contains(all, "large") {
+		t.Error("it tells the size of a program that it does not send")
+	}
+	check(mon, "web3 off -y", exitOK, "GET /v1/monitor/web3\nDELETE /v1/monitor/web3?history=keep")
+	check(mon, "web3 off -y -everyone", exitOK, "GET /v1/monitor/web3\nDELETE /v1/monitor/web3?everyone=1&history=keep")
+	check(mon, "web3 off -y -everyone -forget", exitUsage, "")
+	check(mon, "web3 on -everyone", exitUsage, "")
+	tty = true
+	keysStdin = strings.NewReader("no\nno\n")
+	check(mon, "web3 off", exitError, "GET /v1/monitor/web3", "Take your alert rules off web3? The program stays")
+	keysStdin = strings.NewReader("no\n")
+	check(mon, "web3 off -everyone", exitError, "GET /v1/monitor/web3", "for everybody?", "no alerts and no new figures")
+	tty = false
 
 	check(use, "web1 -range 7d", exitOK, "GET /v1/monitor/web1\nGET /v1/monitor/web1/events?range=7d\nGET /v1/monitor/web1/history?range=7d",
 		"CPU          12.5%", "2.0%", "30.0%", "THE LAST 7D", "/     90.0 GiB  100.0 GiB  2.0 GiB  5 days", "api        3.0%", "api was ended because memory ran out, 3 times (its limit is 200.0 MiB)", "The server was restarted, and was off for 3m")

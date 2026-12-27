@@ -395,8 +395,8 @@ function Trouble({ m, heard, now, busy, onAsk }: { m: MonitorHost; heard?: numbe
       )
     case "left":
       return (
-        <Band tone="warn" title="The server does not take your alert rules" action={<Install m={m} icon={SlidersHorizontalIcon} label="Send them again" off={busy} onAsk={onAsk} />}>
-          {said(m.reason || "Somebody may have put the probe there anew")} The figures still come, but the server sends you no alerts. {said(m.fix)}
+        <Band tone="warn" title={m.code === "shared" ? "Your alert rules can be overwritten" : "The server does not take your alert rules"} action={<Install m={m} icon={SlidersHorizontalIcon} label="Make a place for them" off={busy} onAsk={onAsk} />}>
+          {said(m.reason || "Somebody may have put the probe there anew")} {m.code !== "shared" && "The figures still come, but the server sends you no alerts. "}This takes a few seconds and changes nothing for others.
         </Band>
       )
     case "stopped":
