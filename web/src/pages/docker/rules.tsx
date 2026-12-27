@@ -99,7 +99,8 @@ function RuleTable({ label, list, headless, onTurnOn }: { label: string; list: R
               </TableCell>
               <TableCell className="hidden w-44 text-muted-foreground tabular-nums sm:table-cell">{last ? sentence(last) : r.on ? "Not yet" : ""}</TableCell>
               <TableCell className="w-12 text-right">
-                <Switch checked={r.on} aria-label={r.text} onCheckedChange={(on) => (on && onTurnOn ? onTurnOn() : void flipRule(at, r, on))} />
+                {/* Its touch area ends with the table, or the table scrolls sideways. */}
+                <Switch className="after:right-0" checked={r.on} aria-label={r.text} onCheckedChange={(on) => (on && onTurnOn ? onTurnOn() : void flipRule(at, r, on))} />
               </TableCell>
             </TableRow>
           )
