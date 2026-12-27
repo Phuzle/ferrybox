@@ -365,6 +365,7 @@ func (g *cleanRig) wait(id string) CleanupJob {
 		var j CleanupJob
 		g.ask(g.page, "GET", cleanPath+"/jobs/"+id, "", http.StatusOK, &j)
 		if j.Ended != nil {
+			g.x.wg.Wait() // the timeline is written right after that
 			return j
 		}
 		if time.Now().After(deadline) {
