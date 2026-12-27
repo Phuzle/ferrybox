@@ -60,6 +60,10 @@ soon, a menu bar app. Nothing it writes locks you in: plain `ssh <host>` keeps w
 - Groups, health checks, keep-alive, jump hosts
 - **Server setup**: a new Ubuntu or Debian server gets a user, a firewall, safer SSH and addons; a change that would lock you
   out undoes itself
+- **Monitoring** (`ferrybox hosts monitor <host> on`): a small program on the server measures it and its containers all the
+  time, and ferrybox shows the charts
+- **Alerts** (`ferrybox alerts`) from the servers themselves, also while your computer sleeps: to your phone through Relay,
+  to Slack, Discord, ntfy, email or a webhook
 - `ferrybox ssh <host>`: open in Terminal, iTerm2, Ghostty or Warp, straight into a container
 - The same in the dashboard: **Open in terminal**, or **Open here** for a terminal right on the page
 - **Saved port forwards** you switch on and off; they reconnect on their own
@@ -348,20 +352,20 @@ flowchart LR
 
 ## Status
 
-What v0.4.0 has. `main` may be ahead of it: see the [releases](https://github.com/Phuzle/ferrybox/releases).
+What v0.5.0 has. `main` may be ahead of it: see the [releases](https://github.com/Phuzle/ferrybox/releases).
 
 | Area | Today | Next |
 | --- | --- | --- |
 | Keys | Generate, import, hide, Keychain store, agent, install and uninstall, rotation; Keys screen and a page per key | Secure Enclave and Touch ID (menu bar app) |
-| Hosts | `~/.ssh/config` read and watched; add, edit and remove ferrybox's hosts behind one `Include` line; Hosts screen and a page per host, with its history and file drops. In the CLI: groups, health, quick connect, prompts, `known_hosts`, drop. Server setup for a new Ubuntu or Debian server; terminals on this computer or in the dashboard | Dokploy and Coolify addons |
+| Hosts | `~/.ssh/config` read and watched; add, edit and remove ferrybox's hosts behind one `Include` line; Hosts screen and a page per host, with its history and file drops. In the CLI: groups, health, quick connect, prompts, `known_hosts`, drop. Server setup for a new Ubuntu or Debian server; monitoring with charts; terminals on this computer or in the dashboard | Dokploy and Coolify addons |
 | Tunnels | One Tunnels page for ssh forwards (`-L`, `-R`, `-D`), SSM tunnels to AWS databases and kubectl port-forwards: on/off, history, live log. The dashboard creates `-L` and `-D` forwards bound to loopback; `-R` and public listeners are CLI only | |
 | AWS | SSO sessions (sign-in, delete with undo), accounts and roles to profiles, whoami, expiry alerts, default profile; RDS list, SSM tunnels, IAM tokens, a Connect section; EKS clusters, kubeconfig contexts and kubectl port-forwards; plaintext keys into the Keychain; History with revert; Sessions, Databases and Clusters screens | |
 | Docker | Colima, any other local Docker, and Docker on servers over ssh: health, usage with a year of history, containers (start, stop, restart, remove, limits, logs, run, projects from a compose file), a repair of Colima's connection, alerts, rules and cleanup | Restarting the virtual machine, Colima's settings |
 | Activity and upgrades | Background jobs with cancel, stop and retry; `brew upgrade` is enough: ferrybox restarts itself on the new version; Upgrade available in the header | |
-| Notifications | In the dashboard and as system alerts, set per event in Settings | Menu bar app |
+| Notifications | In the dashboard and as system alerts, set per event in Settings. Alerts of servers, hosts, Docker and backups in one list, with rules, and channels: Relay, Slack, Discord, ntfy, email, a webhook | Menu bar app |
 | Sync | Store, push API, signed receipts, retention, scrub, restore, TypeScript client, pull over SSH on demand and on schedules, alerts for failed and late backups, test restores; Sync screens. The dashboard only fills in a new backup: `ferrybox approve` sets it up | |
-| Dashboard | Sign-in, Home, Timeline, Keys, Hosts, Tunnels, Sync (Apps, Connections, Runs, Snapshots, Tasks, Integrity, Test restores, Storage), Docker (Overview, Containers, Alerts, Rules, Cleanup, Colima), AWS (SSO, Sessions, Databases, Clusters, History), Activity, Settings, a terminal, guides, keyboard shortcuts; `https://ferrybox.localhost` through alm proxy | HTTPS without alm |
-| Releases | v0.4.0: Homebrew tap, macOS and Linux binaries (signed ad hoc), shell completions, npm client, container image | Developer ID signing and notarization |
+| Dashboard | Sign-in, Home, Alerts, Timeline, Keys, Hosts, Tunnels, Sync (Apps, Connections, Runs, Snapshots, Tasks, Integrity, Test restores, Storage), Docker (Overview, Containers, Automation, Cleanup, Colima), AWS (SSO, Sessions, Databases, Clusters, History), Activity, Settings, a terminal, guides, keyboard shortcuts; `https://ferrybox.localhost` through alm proxy | HTTPS without alm |
+| Releases | v0.5.0: Homebrew tap, macOS and Linux binaries (signed ad hoc), shell completions, npm client, container image | Developer ID signing and notarization |
 
 ## Documentation
 
