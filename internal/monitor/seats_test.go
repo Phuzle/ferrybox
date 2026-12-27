@@ -205,7 +205,7 @@ func TestNoSeat(t *testing.T) {
 		t.Fatalf("%+v", h)
 	}
 	g.switchOn("tea")
-	if h := g.collect("tea"); h.State != StateOK || len(h.Others) != 0 || v.read("inbox/config") != "" {
+	if h := g.collect("tea"); h.State != StateOK || len(h.Others) != 0 || v.read("inbox/config") != "" || !strings.Contains(v.read("seats/"+g.seat+"/config"), "c2") {
 		t.Fatalf("%+v, inbox %q", h, v.read("inbox/config"))
 	}
 	// Those of an older ferrybox stay, when we come and when we go.
