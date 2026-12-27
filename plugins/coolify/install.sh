@@ -57,6 +57,9 @@ home=$(getent passwd "$login" | cut -d: -f6)
 [ -d "$home" ] || fail "$login has no home folder. Nothing was changed."
 
 need ca-certificates curl wget git jq openssl iproute2 iptables openssh-client
+daemon=/etc/docker/daemon.json
+[ ! -s "$daemon" ] || jq -e 'type == "object"' "$daemon" >/dev/null 2>&1 ||
+	fail "$daemon is not JSON that ferrybox can read, and Coolify needs a change in it. Coolify was not started, and the file is as it was."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 say "Getting Coolify's files from $files"
@@ -76,7 +79,6 @@ mkdir -p "${begun%/*}"
 # is room for many. What is set already stays. 10.x is Docker's only if nothing
 # here uses it: a network that took the address of the user's own way in would
 # lock them out.
-daemon=/etc/docker/daemon.json
 if [ -z "$(docker ps -aq)" ]; then
 	pools='{}'
 	if ! { ip -o -4 addr; ip -4 route show table all; ss -Htn; } | grep -Eq '(^|[^0-9.])10\.[0-9]'; then

@@ -25,7 +25,8 @@ var paasOf = map[string]paas{
 const (
 	pluginDocker  = "docker"
 	pluginCoolify = "coolify"
-	inputPublic   = "public" // opens the admin page to the internet
+	dockerUnused  = "inactive 0 0" // of room.DockerUse
+	inputPublic   = "public"       // opens the admin page to the internet
 
 	factAdminPage  = "admin_page"  // tunnel or public
 	factAdminPorts = "admin_ports" // "8000,6001,6002": the page's first
@@ -44,7 +45,7 @@ ss -Hltunp '( sport = :80 or sport = :443 or sport = :3000 or sport = :8000 or s
 if [ "$(id -u)" = 0 ]; then
 	p room yes
 	if command -v docker >/dev/null 2>&1; then
-		p docker_use "$(timeout 15 docker info --format '{{.Swarm.LocalNodeState}} {{.Containers}}' 2>/dev/null)"
+		p docker_use "$(timeout 15 docker info --format '{{.Swarm.LocalNodeState}} {{.Containers}}' 2>/dev/null && timeout 15 docker volume ls -q 2>/dev/null | wc -l)"
 	fi
 	for id in dokploy coolify; do
 		if [ -e "/var/lib/ferrybox/$id.begun" ]; then echo "begun=$id"; fi
@@ -57,7 +58,7 @@ fi
 type room struct {
 	Read      bool       `json:"read"`       // ferrybox could read all of it
 	Taken     []Listener `json:"taken"`      // of the ports they need, also those only for the server itself
-	DockerUse string     `json:"docker_use"` // swarm state and number of containers; "" if Docker does not say
+	DockerUse string     `json:"docker_use"` // swarm state and numbers of containers and volumes; "" if Docker does not say
 	Begun     []string   `json:"begun"`      // addons whose installation is not finished
 	Shut      []string   `json:"shut"`       // addons whose admin page ferrybox keeps closed from outside
 }
@@ -110,6 +111,11 @@ func (l *Look) paasProblems(p Plugin) []string {
 	if l.DiskFreeMB < n.diskGB<<10 {
 		problem("needs %d GB of free disk, and this server has %.1f GB", n.diskGB, float64(l.DiskFreeMB)/1024)
 	}
+	for _, port := range l.SSH.Ports {
+		if slices.Contains(strings.Split(n.admin, ","), strconv.Itoa(port)) {
+			problem("needs port %d, which SSH uses here", port)
+		}
+	}
 	var taken []Listener
 	for _, o := range l.kept.Room.Taken {
 		if slices.Contains(n.ports, o.id()) {
@@ -126,8 +132,8 @@ func (l *Look) paasProblems(p Plugin) []string {
 			problem("changes how Docker works, and there is a Docker here that ferrybox did not install. Use a server without Docker")
 		case l.kept.Room.DockerUse == "":
 			problem("needs Docker, which is installed here but does not answer")
-		case l.kept.Room.DockerUse != "inactive 0":
-			problem("wants a Docker of its own, and the one here has containers or is part of a swarm. Use another server")
+		case l.kept.Room.DockerUse != dockerUnused:
+			problem("wants a Docker of its own, and the one here has containers or volumes, or is part of a swarm. Use another server")
 		}
 	}
 	return out
@@ -169,9 +175,9 @@ func (l *Look) paasWarnings(p Plugin, inputs map[string]string, login string, ha
 		return
 	}
 	if (l.SSH.RootLogin == "no" || has(pluginSSHD)) && login != "root" {
-		warn("Coolify gets an SSH key of its own to this server, named \"coolify\" in %s's authorized_keys, with all rights. root's login is off, so it logs in as %s, which Coolify calls experimental", login, login)
+		warn("Coolify gets an SSH key of its own to this server, named \"coolify\" in %s's authorized_keys. Whoever controls Coolify controls the server. root's login is off, so it logs in as %s, which Coolify calls experimental", login, login)
 	} else {
-		warn("Coolify gets an SSH key of its own to this server, named \"coolify\" in root's authorized_keys, with all rights")
+		warn("Coolify gets an SSH key of its own to this server, named \"coolify\" in root's authorized_keys. Whoever controls Coolify controls the server")
 	}
 	if len(l.SSH.Ports) > 0 && !slices.Contains(l.SSH.Ports, 22) {
 		warn("Coolify looks for SSH on port 22, and it is on %d here: after the setup, change the port of the server \"localhost\" in Coolify", l.SSH.Ports[0])

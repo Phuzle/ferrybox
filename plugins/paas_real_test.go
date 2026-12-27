@@ -1,6 +1,7 @@
 package plugins
 
 import (
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -23,6 +24,7 @@ func realPaas(t *testing.T, system string) *server {
 	s := newServer(t, system, "--privileged", "--memory", "3g", "--cpus", "4", "-v", "/var/lib/docker", "-v", "/var/lib/containerd")
 	s.trustHost("download.docker.com", "github.com", "release-assets.githubusercontent.com", "raw.githubusercontent.com", "auth.docker.io", "registry-1.docker.io",
 		"production.cloudflare.docker.com")
+	s.net6()
 	s.sh("rm -f /.dockerenv") // Dokploy's installer does not run in a container
 	s.done("docker")
 	s.sh("ufw allow 22/tcp; ufw --force enable")
@@ -41,14 +43,39 @@ func (s *server) timed(id string, env ...string) string {
 // outside asks for a page of the server from another container, as anybody
 // could over the network, and returns the HTTP status, 000 for no answer.
 func (s *server) outside(port string) string {
+	return s.ask("bridge", "{{(index .NetworkSettings.Networks \"bridge\").IPAddress}}", "http://%s:"+port+"/")
+}
+
+// outside6 is outside over IPv6, after net6.
+func (s *server) outside6(port string) string {
+	return s.ask(s.name+"-v6", "{{(index .NetworkSettings.Networks \""+s.name+"-v6\").GlobalIPv6Address}}", "http://[%s]:"+port+"/")
+}
+
+func (s *server) ask(network, address, url string) string {
 	s.t.Helper()
-	ip, err := docker("inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", s.name)
-	if err != nil {
-		s.t.Fatal(err, ip)
+	ip, err := docker("inspect", "-f", address, s.name)
+	if ip = strings.TrimSpace(ip); err != nil || ip == "" {
+		s.t.Fatalf("no address in %s: %v %s", network, err, ip)
 	}
-	out, _ := docker("run", "--rm", "--pull", "never", "--entrypoint", "curl", needImage(s.t, s.system), "-s", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "5",
-		"http://"+strings.TrimSpace(ip)+":"+port+"/")
+	out, _ := docker("run", "--rm", "--pull", "never", "--network", network, "--entrypoint", "curl", needImage(s.t, s.system), "-g", "-s", "-o", "/dev/null", "-w", "%{http_code}",
+		"--max-time", "5", fmt.Sprintf(url, ip))
 	return strings.TrimSpace(out)
+}
+
+// net6 puts the server in a network of its own that has IPv6 too.
+func (s *server) net6() {
+	s.t.Helper()
+	name := s.name + "-v6"
+	if out, err := docker("network", "create", "--ipv6", name); err != nil {
+		s.t.Fatal(err, out)
+	}
+	s.t.Cleanup(func() {
+		docker("network", "disconnect", "-f", name, s.name)
+		docker("network", "rm", name)
+	})
+	if out, err := docker("network", "connect", name, s.name); err != nil {
+		s.t.Fatal(err, out)
+	}
 }
 
 // tunnel asks for a page of the server's own through ssh, as a ferrybox tunnel
@@ -85,10 +112,12 @@ func (s *server) tunnel(user, key, port string) (int, string) {
 func (s *server) closed(user, key string, ports ...string) {
 	s.t.Helper()
 	for _, port := range ports {
-		if code := s.outside(port); code != "000" {
-			s.t.Errorf("port %s answers the network: %s", port, code)
+		if v4, v6 := s.outside(port), s.outside6(port); v4 != "000" || v6 != "000" {
+			s.t.Errorf("port %s answers the network: %s, IPv6 %s", port, v4, v6)
 		}
 	}
+	// So that no answer means closed: the web server beside it does answer.
+	s.wait(2*time.Minute, "port 80 from outside", func() bool { return s.outside("80") != "000" && s.outside6("80") != "000" })
 	s.sh("curl -fsS -L -o /dev/null http://127.0.0.1:" + ports[0] + "/")
 	if code, to := s.tunnel(user, key, ports[0]); code < 200 || code >= 400 {
 		s.t.Errorf("through a tunnel: %d %s", code, to)
@@ -125,7 +154,7 @@ func TestRealDokploy(t *testing.T) {
 	s.check("dokploy", 0)
 	s.closed("root", s.key, "3000")
 	s.check("dokploy", 1, "FB_PUBLIC=true")
-	if out := s.install("dokploy", 0, "FB_PUBLIC=true"); !strings.Contains(out, "admin_page=public") || s.outside("3000") == "000" {
+	if out := s.install("dokploy", 0, "FB_PUBLIC=true"); !strings.Contains(out, "admin_page=public") || s.outside("3000") == "000" || s.outside6("3000") == "000" {
 		t.Errorf("not open:\n%s", out)
 	}
 	s.check("coolify", 1)

@@ -76,7 +76,7 @@ Both run your apps from an admin page of their own. Pick one: they do not work t
 ferrybox setup-server -key deploy -addons dokploy vps
 ```
 
-They need a server with 2 GB of memory, free disk (15 GB for Dokploy, 10 GB for Coolify), no other web server, and a Docker that nothing else uses. If something does not fit, the plan says what, and nothing changes.
+They need a server with 2 GB of memory, free disk (15 GB for Dokploy, 10 GB for Coolify), no other web server, and a Docker without containers, volumes or a swarm. If something does not fit, the plan says what, and nothing changes.
 
 > [!WARNING]
 > Whoever opens the admin page first becomes its admin, and an admin can do anything on the server. Make the first account as soon as the setup ends.
@@ -98,14 +98,22 @@ Coolify takes the first account only in the 10 minutes after it starts. If you a
 **Open it to everyone.** Pick **Open the admin page to the internet** in the setup (`-input dokploy.public=true`), or do it later on the server, best after you made the first account:
 
 ```bash
-sudo systemctl disable --now ferrybox-closed-dokploy.service
+sudo systemctl disable --now ferrybox-closed-dokploy.service   # for Coolify: ferrybox-closed-coolify.service
 ```
 
-**Coolify logs in to your server.** It gets an SSH key of its own, named `coolify` in `authorized_keys`, with all rights. If the login for root is off, it uses your user, which Coolify calls experimental. ferrybox does not change the SSH settings for it. If ufw is on, it gets a rule so that Coolify's own containers reach its page. If SSH is not on port 22, set the port of the server `localhost` in Coolify.
+`sudo systemctl enable --now` with the same name closes it again. To remove what closes it for good, disable it first, then:
+
+```bash
+sudo rm /etc/systemd/system/ferrybox-closed-dokploy.service /usr/local/lib/ferrybox/closed-dokploy.sh
+```
+
+**Coolify logs in to your server.** It gets an SSH key of its own, named `coolify` in `authorized_keys`. Whoever controls Coolify controls the server. If the login for root is off, it uses your user, which Coolify calls experimental. ferrybox does not change the SSH settings for it. If ufw is on, it gets a rule so that Coolify's own containers reach its page. If SSH is not on port 22, set the port of the server `localhost` in Coolify.
 
 **Keep a copy of Coolify's secrets.** They are in `/data/coolify/source/.env` on the server. Without this file its database can't be read.
 
-**What ferrybox checks.** It installs one fixed version of each, with checksums. It does not check what comes later: updates of Coolify (`-input coolify.auto_update=false` turns the automatic ones off), Coolify's web server, and Dokploy's PostgreSQL 16, which is the newest one on Docker Hub.
+**What ferrybox checks.** It installs one fixed version of each, with checksums. It does not check Dokploy's PostgreSQL 16 (`postgres:16`, the newest one on Docker Hub), Coolify's web server, and later versions of Coolify: it gets them from its own server and installs them as root by itself. `-input coolify.auto_update=false` turns that off.
+
+**What changes in Docker.** Coolify needs a change in `/etc/docker/daemon.json`, and Docker restarts for it. What is in the file stays, and the old file is kept beside it.
 
 A Dokploy or Coolify that is on the server already is left as it is.
 

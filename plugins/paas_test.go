@@ -3,6 +3,7 @@ package plugins
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 // These run Dokploy's and Coolify's scripts with stand-ins for docker, for what
@@ -38,6 +39,7 @@ echo "$*" >> $f/calls
 case "$*" in
 "info --format {{.Swarm.LocalNodeState}}") cat $f/swarm 2>/dev/null || echo inactive ;;
 info) [ ! -e $f/down ] ;;
+"volume ls -q") cat $f/volumes 2>/dev/null || : ;;
 "ps -aq") cat $f/containers 2>/dev/null || : ;;
 "ps -q --filter label=com.docker.swarm.service.name=dokploy"*) [ ! -e $f/dokploy ] || echo 1 ;;
 "inspect -f {{.State.Running}} coolify") [ -e $f/coolify ] && echo true ;;
@@ -63,6 +65,8 @@ cat > /usr/local/bin/jq <<'END'
 #!/usr/bin/python3
 import json, sys
 a = sys.argv[1:]
+if a[1].startswith("type"):
+    sys.exit(not isinstance(json.load(open(a[2])), dict))
 if a[0] == "-e":
     sys.exit(json.load(open(a[4])) != json.load(open(a[7])))
 d = json.load(open(a[4]))
@@ -109,6 +113,7 @@ func TestPaasRefuses(t *testing.T) {
 			refuses(id, listen("127.0.0.1", port), "Port "+port+" is taken by: python3", stop)
 			refuses(id, "touch /run/fake/down", "Docker does not run here", "rm /run/fake/down")
 			refuses(id, "echo 0123abc > /run/fake/containers", "Docker has containers here already", "rm /run/fake/containers")
+			refuses(id, "echo data > /run/fake/volumes", "Docker has volumes here already", "rm /run/fake/volumes")
 			refuses(id, "echo active > /run/fake/swarm", "part of a swarm", "rm /run/fake/swarm")
 			refuses(id, "touch /run/fake/volume", "ferrybox does not touch it", "rm /run/fake/volume")
 			fit := "sed -i -E 's/^(.fit [A-Z][a-z]+) [0-9]+ [0-9]+ /\\1 "
@@ -117,6 +122,7 @@ func TestPaasRefuses(t *testing.T) {
 		}
 		refuses("dokploy", "mkdir /etc/dokploy; touch /etc/dokploy/x", "There is a Dokploy here already", "rm -r /etc/dokploy")
 		refuses("coolify", "mkdir -p /data/coolify/source", "There is a Coolify here already", "rm -r /data")
+		refuses("coolify", "mkdir -p /etc/docker; echo '{nope' > /etc/docker/daemon.json", "is not JSON that ferrybox can read", "grep -qx '{nope' /etc/docker/daemon.json && rm /etc/docker/daemon.json")
 		s.check("dokploy", 2, "FB_PUBLIC=yes")
 		s.check("coolify", 2, "FB_AUTO_UPDATE=yes")
 		// Another file than the one that ferrybox knows never runs.
@@ -236,14 +242,18 @@ func TestCoolifyAsRoot(t *testing.T) {
 // lets in, and for nobody else, also after a restart.
 func TestClosedPorts(t *testing.T) {
 	onAll(t, func(t *testing.T, s *server) {
+		s.net6()
 		serve := func() {
 			s.sh(`cd /tmp && for p in 3000 3001; do setsid python3 -m http.server --bind :: $p >/dev/null 2>&1 </dev/null & done
 				for i in $(seq 100); do [ "$(ss -Hltn | grep -cE ':300[01] ')" = 2 ] && break; sleep 0.1; done`)
 		}
 		reach := func(want3000 string) {
 			t.Helper()
-			if a, b := s.outside("3000"), s.outside("3001"); a != want3000 || b != "200" {
-				t.Errorf("from outside: 3000 %s, want %s; 3001 %s, want 200", a, want3000, b)
+			for _, from := range []func(string) string{s.outside, s.outside6} {
+				s.wait(20*time.Second, "port 3001 from outside", func() bool { return from("3001") == "200" })
+				if got := from("3000"); got != want3000 {
+					t.Errorf("from outside: 3000 %s, want %s", got, want3000)
+				}
 			}
 			s.sh("for a in 127.0.0.1 '[::1]'; do curl -gfsS -o /dev/null --max-time 5 http://$a:3000/; done")
 		}
@@ -267,6 +277,13 @@ func TestClosedPorts(t *testing.T) {
 		if out, code := s.try(run + "close_ports 8000,6001"); code != 1 || !strings.Contains(out, "sshd uses port 6001") {
 			t.Errorf("sshd's port to be: %d %s", code, out)
 		}
+		reach("000")
+		// A rule that can't be set: nothing starts.
+		s.sh("mv /usr/sbin/ip6tables /usr/sbin/ip6tables.off; ln -s /bin/false /usr/sbin/ip6tables")
+		if out, code := s.try(run + "close_ports 3000"); code != 1 || !strings.Contains(out, "so dokploy was not started") {
+			t.Errorf("no rule: %d %s", code, out)
+		}
+		s.sh("mv -f /usr/sbin/ip6tables.off /usr/sbin/ip6tables; " + run + "close_ports 3000")
 		reach("000")
 		s.sh("systemctl disable --now ferrybox-closed-dokploy.service && ! iptables -t raw -S | grep -q FB-CLOSED")
 		reach("200")

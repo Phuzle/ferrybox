@@ -292,7 +292,7 @@ export const plugins: Plugin[] = [
       },
     ],
     trusts:
-      "Dokploy 0.32.0 and Traefik 3.8.3, exactly the versions that ferrybox knows (checksums). PostgreSQL 16: the newest one on Docker Hub",
+      "Dokploy 0.32.0 and Traefik 3.8.3, exactly the versions that ferrybox knows (checksums). Not checked: PostgreSQL 16, the newest one on Docker Hub (postgres:16)",
     notes: [
       "Whoever opens the admin page first becomes its admin: make the first account as soon as the setup ends",
       "The admin page (port 3000) is closed from outside unless you choose otherwise. A ferrybox tunnel gets you there",
@@ -334,12 +334,13 @@ export const plugins: Plugin[] = [
       },
     ],
     trusts:
-      "Coolify 4.7.13 with PostgreSQL 15 and Redis 7, exactly the versions that ferrybox knows (checksums). Later updates and its web server: from Coolify and Docker Hub, not checked",
+      "Coolify 4.7.13 with PostgreSQL 15 and Redis 7, exactly the versions that ferrybox knows (checksums). Not checked: its web server from Docker Hub, and later versions, which Coolify gets from its own server and installs as root by itself",
     notes: [
       "Whoever opens the admin page first becomes its admin: make the first account as soon as the setup ends",
       "The admin page (port 8000) is closed from outside unless you choose otherwise. A ferrybox tunnel gets you there",
       "Needs 2 GB of memory, 10 GB of free disk, free ports 80, 443, 8000, 6001 and 6002, and a Docker that nothing else uses",
-      "Coolify gets an ssh key to this server, with all rights: as root, or as your user if root's login is off",
+      "Coolify gets an SSH key to this server, with all rights: whoever controls Coolify controls the server",
+      "Changes Docker's settings (/etc/docker/daemon.json, what is there stays) and restarts Docker",
     ],
     check: `docker inspect -f '{{.State.Running}}' coolify | grep -q true\n`,
     install: `docker compose -f /data/coolify/source/docker-compose.yml up -d\n`,

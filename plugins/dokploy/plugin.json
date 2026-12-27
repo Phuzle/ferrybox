@@ -14,7 +14,7 @@
   "inputs": [
     {"id": "public", "label": "Open the admin page to the internet", "kind": "bool", "required": false, "default": "false", "options": [], "help": "Port 3000. Off: only a ferrybox tunnel reaches it. The first visitor becomes the admin"}
   ],
-  "trusts": "Dokploy 0.32.0 and Traefik 3.8.3, exactly the versions that ferrybox knows (checksums). PostgreSQL 16: the newest one on Docker Hub",
+  "trusts": "Dokploy 0.32.0 and Traefik 3.8.3, exactly the versions that ferrybox knows (checksums). Not checked: PostgreSQL 16, the newest one on Docker Hub (postgres:16)",
   "notes": [
     "Whoever opens the admin page first becomes its admin: make the first account as soon as the setup ends",
     "The admin page (port 3000) is closed from outside unless you choose otherwise. A ferrybox tunnel gets you there",

@@ -45,6 +45,8 @@ docker_unused() {
 	*) fail "Docker is part of a swarm here, which $1 could break. $so_far" ;;
 	esac
 	[ -z "$(docker ps -aq)" ] || fail "Docker has containers here already, and $1 wants a Docker of its own. $so_far"
+	# What an earlier try of ferrybox's made may stay. Services are only in a swarm.
+	[ -e "$begun" ] || [ -z "$(docker volume ls -q)" ] || fail "Docker has volumes here already, and $1 wants a Docker of its own. $so_far"
 }
 
 # fetch URL SHA256 FILE: exactly this file, or none.
@@ -77,9 +79,11 @@ closed_script=/usr/local/lib/ferrybox/closed-$id.sh
 close_ports() {
 	outside=$(ip -o route show default | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -n 1)
 	case $outside in docker* | br-*) fail "The network card is called $outside here, like Docker's own networks, so ferrybox can't keep the admin page closed. It was not started." ;; esac
-	# Never the way in: neither a port of sshd's nor one that it listens on.
+	# Never the way in: neither a port of sshd's nor one that it listens on or
+	# has a login on now.
 	for port in $(printf '%s' "$1" | tr ',' ' '); do
-		if /usr/sbin/sshd -T 2>/dev/null | grep -qx "port $port" || listeners tcp "$port" | grep -qw sshd; then
+		if /usr/sbin/sshd -T 2>/dev/null | grep -qx "port $port" || listeners tcp "$port" | grep -qw sshd ||
+			ss -Htnp state established "sport = :$port" | grep -q '"sshd'; then
 			fail "sshd uses port $port here, so ferrybox can't close it. $id was not started."
 		fi
 	done

@@ -138,8 +138,8 @@ func TestParseLook(t *testing.T) {
 	if l.New || len(l.Applied) != 1 || l.kept.User != "deploy" {
 		t.Errorf("%+v", l)
 	}
-	l = parseLook(good+"memory_kb=2015000\ndisk_kb=90000000\ndisk_kb=20000000\ndisk_kb=\nroom=yes\ndocker_use=inactive 0\ntaken=tcp 3000 node\ntaken=tcp 3000 node\nbegun=coolify\nbegun=x\nshut=dokploy\n", s, time.Now())
-	if r := l.kept.Room; l.MemoryMB != 1967 || l.DiskFreeMB != 0 || !r.Read || r.DockerUse != "inactive 0" || len(r.Taken) != 1 || r.Taken[0].String() != "3000 (node)" ||
+	l = parseLook(good+"memory_kb=2015000\ndisk_kb=90000000\ndisk_kb=20000000\ndisk_kb=\nroom=yes\ndocker_use=inactive 0 0\ntaken=tcp 3000 node\ntaken=tcp 3000 node\nbegun=coolify\nbegun=x\nshut=dokploy\n", s, time.Now())
+	if r := l.kept.Room; l.MemoryMB != 1967 || l.DiskFreeMB != 0 || !r.Read || r.DockerUse != "inactive 0 0" || len(r.Taken) != 1 || r.Taken[0].String() != "3000 (node)" ||
 		strings.Join(r.Begun, " ") != "coolify" || strings.Join(r.Shut, " ") != "dokploy" {
 		t.Errorf("%+v %+v", l, r)
 	}

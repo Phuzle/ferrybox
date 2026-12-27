@@ -62,11 +62,13 @@ func TestPaasProblems(t *testing.T) {
 		"admin port":        {taken(3000, "tcp"), "docker dokploy", "3000 (nginx)", false},
 		"a port of Coolify": {taken(6002, "tcp"), "docker coolify", "6002 (nginx)", false},
 		"not its port":      {taken(6002, "tcp"), "docker dokploy", "", false},
-		"our Docker":        {docker("inactive 0"), "dokploy", "", true},
-		"containers":        {docker("inactive 3"), "dokploy", "has containers", true},
-		"swarm":             {docker("active 0"), "dokploy", "part of a swarm", true},
+		"our Docker":        {docker("inactive 0 0"), "dokploy", "", true},
+		"containers":        {docker("inactive 3 0"), "dokploy", "has containers", true},
+		"volumes":           {docker("inactive 0 1"), "dokploy", "or volumes", true},
+		"SSH's port":        {func(l *Look) { l.SSH.Ports = []int{22, 3000} }, "docker dokploy", "needs port 3000, which SSH uses here", false},
+		"swarm":             {docker("active 0 0"), "dokploy", "part of a swarm", true},
 		"silent Docker":     {docker(""), "dokploy", "does not answer", true},
-		"their Docker":      {func(l *Look) { docker("inactive 0")(l); l.Applied = []Applied{} }, "dokploy", "ferrybox did not install", true},
+		"their Docker":      {func(l *Look) { docker("inactive 0 0")(l); l.Applied = []Applied{} }, "dokploy", "ferrybox did not install", true},
 		"there already": {func(l *Look) {
 			docker("active 3")(l)
 			taken(80, "tcp")(l)

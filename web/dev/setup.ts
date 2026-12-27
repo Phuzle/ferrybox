@@ -335,7 +335,7 @@ function planOf(s: SetupState, h: HostStatus, req: PlanRequest): Plan | string {
       const off = all.some((x) => x.id === "sshd") || l.ssh.root_login === "no"
       const as = off ? (user ?? h.user) : "root"
       warnings.push(
-        `Coolify gets an SSH key of its own to this server, named "coolify" in ${as}'s authorized_keys, with all rights${off ? `. root's login is off, so it logs in as ${as}, which Coolify calls experimental` : ""}`
+        `Coolify gets an SSH key of its own to this server, named "coolify" in ${as}'s authorized_keys. Whoever controls Coolify controls the server${off ? `. root's login is off, so it logs in as ${as}, which Coolify calls experimental` : ""}`
       )
     }
   }
