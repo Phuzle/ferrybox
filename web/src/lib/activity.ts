@@ -4,7 +4,7 @@
 // this file has the types, the API calls and the pure helpers (grouping,
 // labels, elapsed time) that bun test drives.
 
-import { ActivityIcon, ArchiveIcon, ArchiveRestoreIcon, BrushCleaningIcon, CableIcon, CircleArrowUpIcon, CloudIcon, ContainerIcon, FlaskConicalIcon, FolderUpIcon, KeyRoundIcon, LayersIcon, LogInIcon, type LucideIcon, PlugZapIcon, ServerCogIcon, ShieldCheckIcon } from "lucide-react"
+import { ActivityIcon, ArchiveIcon, ArchiveRestoreIcon, BrushCleaningIcon, CableIcon, ChartLineIcon, CircleArrowUpIcon, CloudIcon, ContainerIcon, FlaskConicalIcon, FolderUpIcon, KeyRoundIcon, LayersIcon, LogInIcon, type LucideIcon, PlugZapIcon, ServerCogIcon, ShieldCheckIcon } from "lucide-react"
 
 import { request } from "@/lib/api"
 import { atPlace, placeOf } from "@/lib/docker-place"
@@ -21,7 +21,7 @@ export type ActivityState = "running" | "waiting" | "retrying" | "up" | "failed"
 
 export type ActivityAction = "cancel" | "stop" | "retry" | "dismiss"
 
-export type ActivityKind = "sso-login" | "forward" | "host-check" | "aws-check" | "drop" | "upgrade" | "sync-restore" | "sync-verify" | "sync-pull" | "sync-test" | "key-rotation" | "server-setup" | "docker-run" | "docker-compose" | "docker-cleanup"
+export type ActivityKind = "sso-login" | "forward" | "host-check" | "aws-check" | "drop" | "upgrade" | "sync-restore" | "sync-verify" | "sync-pull" | "sync-test" | "key-rotation" | "server-setup" | "docker-run" | "docker-compose" | "docker-cleanup" | "monitor"
 
 // An activity.Item.
 export type ActivityItem = {
@@ -183,6 +183,8 @@ export function kindInfo(kind: string): { label: string; icon: LucideIcon } {
       return { label: "Test restore", icon: FlaskConicalIcon }
     case "docker-run":
       return { label: "New container", icon: ContainerIcon }
+    case "monitor":
+      return { label: "Monitoring", icon: ChartLineIcon }
     case "docker-compose":
       return { label: "Compose project", icon: LayersIcon }
     case "docker-cleanup":
@@ -242,6 +244,9 @@ export function activityInvalidations(item: Pick<ActivityItem, "kind"> & Partial
       break
     case "server-setup":
       keys.push("/v1/setup-runs", "/v1/hosts")
+      break
+    case "monitor":
+      keys.push("/v1/monitor", "/v1/alerts", "/v1/hosts")
       break
     case "docker-run":
       docker("containers")

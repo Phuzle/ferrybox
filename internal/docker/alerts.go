@@ -284,6 +284,8 @@ type Alerts struct {
 	Control *Control
 	// Notify tells the user. nil: nobody is told.
 	Notify notify.Poster
+	// OnQuiet hears of quiet hours that the user changed here.
+	OnQuiet func(QuietHours)
 	// Now is the clock of the routes; nil means time.Now. The rounds have
 	// their own.
 	Now func() time.Time

@@ -119,6 +119,9 @@ export type Fixture = {
   setups?: MockSetups
   // The servers whose Docker ferrybox looks after (dev/docker-servers.ts).
   dockerServers?: MockServer[]
+  // This daemon has monitoring and its alerts (dev/monitor.ts, dev/alerts.ts).
+  // Absent: an older one, which answers 404.
+  monitor?: boolean
   // Backups (T-82). Absent: no apps.
   sync?: MockSync
   // config.json does not load as it is now (GET /v1/settings problem).
@@ -169,6 +172,8 @@ const kinds: NotificationKind[] = [
   "docker.alert",
   "docker.recovered",
   "docker.rule",
+  "server.alert",
+  "server.recovered",
   "ferrybox.update",
 ]
 
@@ -191,6 +196,8 @@ const defaultMode: Record<NotificationKind, NotifyMode> = {
   "docker.alert": "alert",
   "docker.recovered": "in-app",
   "docker.rule": "alert",
+  "server.alert": "alert",
+  "server.recovered": "in-app",
   "ferrybox.update": "alert",
 }
 

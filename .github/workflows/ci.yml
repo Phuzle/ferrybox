@@ -32,6 +32,12 @@ jobs:
             exit 1
           fi
 
+      # Embedded into ferrybox, as in a release (scripts/build-probe.sh).
+      - name: ferrybox-probe
+        run: |
+          scripts/build-probe.sh
+          FERRYBOX_EXPECT_PROBE=1 go test -count=1 ./internal/probe/dist
+
       - name: go build
         run: go build ./...
 

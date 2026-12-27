@@ -7,18 +7,19 @@ import { testData } from "@/lib/restore-tests"
 import type { KeyMatch } from "@/lib/query"
 
 const byPrefix: [string, string[]][] = [
-  ["host.", ["/v1/hosts"]],
+  ["host.", ["/v1/hosts", "/v1/alerts", "/v1/monitor"]],
   ["forward.", ["/v1/forwards", "/v1/activity"]],
   // A sign-in ending or renewed changes the status, the SSO sessions, and
   // what the databases routes answer (409 aws_signed_out).
   ["aws.", ["/v1/aws", "/v1/forwards", "/v1/activity"]],
   ["key.", ["/v1/keys", "/v1/key-jobs", "/v1/prompts"]],
   ["prompt.", ["/v1/prompts"]],
-  ["sync.backup.", [...runData, "/v1/sync/tenants", "/v1/sync/jobs"]],
+  ["sync.backup.", [...runData, "/v1/sync/tenants", "/v1/sync/jobs", "/v1/alerts"]],
   ["sync.test.", testData],
   // A setup that ended may have changed the host's entry.
   ["setup.", ["/v1/hosts", "/v1/setup-runs", "/v1/activity"]],
-  ["docker.", ["/v1/docker/alerts", "/v1/docker/places"]],
+  ["docker.", ["/v1/docker/alerts", "/v1/docker/places", "/v1/alerts"]],
+  ["server.", ["/v1/alerts", "/v1/monitor"]],
   ["ferrybox.update", ["/v1/status", "/v1/update"]],
 ]
 
@@ -40,6 +41,10 @@ export function changeInvalidations(c: DaemonChange): KeyMatch {
       key === "/v1/forwards" || key === "/v1/activity" || key === history || key.startsWith(history + "?")
   }
   switch (c.kind) {
+    case "monitor":
+      return ["/v1/monitor", "/v1/activity"]
+    case "alerts":
+      return ["/v1/alerts"]
     case "timeline":
       return ["/v1/timeline"]
     case "history.hosts":

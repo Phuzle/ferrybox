@@ -1,5 +1,7 @@
 // What the charts are drawn from: no page and no colour in here.
 
+import type { Tone } from "@/lib/tone"
+
 export type Values = (number | null)[]
 export type Point = [x: number, y: number]
 // runs splits at the gaps: a line is not drawn where nothing was measured.
@@ -76,3 +78,9 @@ export function clock(at: number, now: number): string {
   if (Math.abs(days) < 7) return `${d.toLocaleDateString("en-GB", { weekday: "short" })} ${time}`
   return d.toLocaleDateString("en-GB", { day: "numeric", month: "short" })
 }
+
+// Mark is a moment on the chart: something happened then.
+export type Mark = { at: number; tone: Tone; text: string }
+// Span is a stretch of time: nobody measured (hole), or it was measured there
+// and only came here later.
+export type Span = { from: number; to: number; kind: "hole" | "later"; text: string }

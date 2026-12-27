@@ -42,7 +42,7 @@ See [Keys](keys/overview.md).
 
 ## Hosts and tunnels
 
-See [Hosts](ssh/hosts.md), [Tunnels](ssh/tunnels.md) and [Server setup](ssh/server-setup.md).
+See [Hosts](ssh/hosts.md), [Tunnels](ssh/tunnels.md), [Server setup](ssh/server-setup.md) and [Monitoring](ssh/monitoring.md).
 
 | Command | What it does |
 | --- | --- |
@@ -55,6 +55,9 @@ See [Hosts](ssh/hosts.md), [Tunnels](ssh/tunnels.md) and [Server setup](ssh/serv
 | `ferrybox forwards ls` | Lists tunnels |
 | `ferrybox forwards add HOST -L 5432:localhost:5432` | Adds one |
 | `ferrybox setup-server HOST` | Sets a new server up |
+| `ferrybox hosts monitor HOST on` | Measures a server, also while this computer is off. `off` ends that |
+| `ferrybox hosts monitor HOST status` | Says how that goes |
+| `ferrybox hosts usage HOST` | What a server uses, now and before. `-range 7d` goes further back |
 | `ferrybox prompts` | Lists questions of ssh that wait for you |
 | `ferrybox knownhosts check HOST` | Compares the key of a server |
 
@@ -121,6 +124,22 @@ See [Docker](docker.md).
 | `ferrybox docker servers remove HOST` | Forgets it. Nothing changes on the server |
 
 With `--on HOST`, each of these is about Docker on that server. See [Docker on servers](docker-servers.md).
+
+## Alerts
+
+See [Alerts](alerts.md).
+
+| Command | What it does |
+| --- | --- |
+| `ferrybox alerts` | Lists what is wrong, and what was |
+| `ferrybox alerts show ID` | Says what happened, who was told and what to do |
+| `ferrybox alerts snooze ID 2h` | Keeps one quiet for a time, or `always` |
+| `ferrybox alerts wake ID` | Tells of it again |
+| `ferrybox alerts rules` | Lists when you are told. `set`, `on`, `off`, `add` and `rm` change it |
+| `ferrybox alerts channels` | Lists where alerts go |
+| `ferrybox alerts channels add KIND` | Adds Relay, Slack, Discord, ntfy, email or a webhook |
+| `ferrybox alerts test CHANNEL` | Sends a test from here and from each server |
+| `ferrybox alerts settings` | Shows or changes quiet hours |
 
 ## ferrybox itself
 

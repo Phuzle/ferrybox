@@ -122,6 +122,8 @@ var compSubs = map[string][]command{
 	"docker alerts":    dockerAlertCommands,
 	"docker cleanup":   dockerCleanupCommands,
 	"docker servers":   dockerServersCommands,
+	"alerts rules":     alertsRulesCommands,
+	"alerts channels":  alertsChannelsCommands,
 	"docker compose":   dockerComposeCommands,
 	"aws db": {
 		{"ls", "list a profile's RDS and Aurora databases", nil},
@@ -157,6 +159,8 @@ var compArgs = map[string][]string{
 	"hosts move":        {"hosts"},
 	"hosts keepalive":   {"=on,off", "hosts..."},
 	"hosts password":    {"=set,rm,ls", "hosts"},
+	"hosts monitor":     {"hosts", "=on,off,status"},
+	"hosts usage":       {"hosts"},
 	"hosts groups":      {"=ls,add,rename,rm", "groups"},
 	"knownhosts ls":     {"hosts"},
 	"knownhosts rm":     {"hosts"},
@@ -209,6 +213,18 @@ var compArgs = map[string][]string{
 	"docker servers remove": {"servers"},
 
 	"sync tests schedule": {"tenants", "=off,each,week,month"},
+
+	"alerts show":         {"alerts"},
+	"alerts snooze":       {"alerts", "=1h,8h,1d,7d,always"},
+	"alerts wake":         {"alerts"},
+	"alerts test":         {"channels"},
+	"alerts rules add":    {"=disk,disk_soon,memory,cpu,oom,restart,container,health,down,backup,docker"},
+	"alerts rules set":    {"rules"},
+	"alerts rules on":     {"rules"},
+	"alerts rules off":    {"rules"},
+	"alerts rules rm":     {"rules"},
+	"alerts channels add": {"=relay,slack,discord,ntfy,email,webhook"},
+	"alerts channels rm":  {"channels"},
 }
 
 // compFlagKinds are the kinds of flag values, by flag name; compFlagPaths
@@ -237,6 +253,7 @@ var (
 		"knownhosts ls -host": "hosts",
 
 		"docker history -range":       "=1h,24h,7d,30d,1y",
+		"hosts usage -range":          "=1h,24h,7d,30d,1y",
 		"docker compose up -env-file": kindFile,
 
 		"docker rules add -container":     "containers",
@@ -247,6 +264,15 @@ var (
 		"docker rules preview -days":      "=daily,weekdays,weekends",
 		"docker rules preview -of":        "=memory,cpu",
 		"docker rules preview -do":        "=tell,restart,stop,limit",
+
+		"alerts rules add -hosts":    "hosts",
+		"alerts rules add -channels": "channels",
+		"alerts rules add -urgent":   "=yes,no",
+		"alerts rules set -hosts":    "hosts",
+		"alerts rules set -channels": "channels",
+		"alerts rules set -urgent":   "=yes,no",
+		"alerts settings -silent":    "=yes,no",
+		"alerts settings -peers":     "=yes,no",
 	}
 )
 
@@ -274,6 +300,7 @@ func compGroups() map[string][]command {
 		"aws":        awsCommands,
 		"kube":       kubeCommands,
 		"docker":     dockerCommands,
+		"alerts":     alertsCommands,
 	}
 }
 

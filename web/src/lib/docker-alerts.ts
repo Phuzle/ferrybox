@@ -5,10 +5,9 @@ import { request } from "@/lib/api"
 import { clock } from "@/lib/chart"
 import { GB, MB, size, type Look } from "@/lib/docker"
 import { cleanupPath, colimaPath, containerPath, type Container, type DockerHealth } from "@/lib/docker-api"
-import { atPlace, pageAt } from "@/lib/docker-place"
+import { atPlace } from "@/lib/docker-place"
 import { formatUptime, plural, sentence, timeAgo } from "@/lib/format"
 import { buildPath } from "@/lib/paths"
-import { queryCache } from "@/lib/query"
 import { byTone, type Tone } from "@/lib/tone"
 
 export type AlertKind = "connection" | "low-memory" | "oom" | "crash-loop" | "health" | "disk" | "logs" | "busy"
@@ -73,7 +72,7 @@ export const alertKeys = (at: string) => ({
 
 // alertsChanged are the keys to ask again after something was done, of every
 // place: only what is on screen is asked now.
-export const alertsChanged = [base]
+export const alertsChanged = [base, "/v1/alerts"]
 
 export const alertApi = (at: string) => ({
   snooze: (id: number, how: "1h" | "tomorrow" | "always") => request<DockerAlert>("POST", atPlace(at, own(id, "/snooze")), { for: how }),
@@ -81,11 +80,9 @@ export const alertApi = (at: string) => ({
   save: (s: AlertSettings) => request<AlertSettings>("PUT", alertKeys(at).settings, s),
 })
 
-export const alertsPath = "/docker/alerts"
-export const alertPath = (id: number, at = "") => atPlace(at, buildPath("/docker/alerts/:id", { id: String(id) }))
-
-// dockerAlertTitle is what the breadcrumb and the tab say.
-export const dockerAlertTitle = (id: string): string => queryCache.state<AlertDetail>(alertKeys(pageAt()).one(id)).data?.title ?? "What happened"
+// Their pages are with all other alerts (lib/alerts): its ID says whose they
+// are.
+export const alertPath = (id: number | string, at = "") => buildPath("/alerts/:id", { id: `docker:${at}:${id}` })
 
 export const alertKinds: { id: AlertKind; title: string; text: string }[] = [
   { id: "connection", title: "Docker can't be reached", text: "This computer lost its connection to Docker." },
@@ -171,7 +168,7 @@ export function fixLink(f: AlertFix, at = ""): { label: string; href: string } |
     case "cleanup":
       return { label: "See what can go", href: atPlace(at, cleanupPath) }
     case "rules":
-      return { label: "See the rules", href: atPlace(at, "/docker/rules") }
+      return { label: "See its automation", href: atPlace(at, "/docker/rules") }
     case "repair":
       // The line at the top of every page connects to a server again.
       return at ? undefined : { label: "See Colima", href: colimaPath }

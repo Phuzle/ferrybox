@@ -15,7 +15,7 @@ export function RulesAbout({ c }: { c: Container }) {
   const { at } = usePlace()
   const rules = useQuery<RuleList>(ruleKeys(at).list, { pollMs: 30_000 }).data?.rules.filter((r) => isAbout(r.kind, r.settings, c)) ?? []
   return (
-    <Section title="Rules">
+    <Section title="Automation">
       <Field label="Protected">
         <div className="flex items-start gap-3">
           <Switch checked={!!c.protected} aria-label={`Protect ${c.name} from rules`} onCheckedChange={(on) => void protect(at, c.name, on)} />

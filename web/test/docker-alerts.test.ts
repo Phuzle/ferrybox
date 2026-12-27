@@ -23,7 +23,7 @@ describe("the overview", () => {
   test("an alert stands in the place of the same thing, and links to its page", () => {
     const list = withAlerts(looksOf(view), [alert("health", { id: 7, container: "web" }), alert("disk", { id: 8, tone: "warn" }), alert("low-memory", { id: 9, tone: "bad" })])
     expect(list.map((l) => l.id)).toEqual(["alert:9", "restarting:worker", "alert:7", "alert:8", "unhealthy:a:b", "log:api"])
-    expect(list[0].href).toBe("/docker/alerts/9")
+    expect(list[0].href).toBe("/alerts/docker%3A%3A9")
   })
   test("another container, or another kind, is not the same", () => {
     expect(ids([alert("health", { container: "api" })])).toContain("unhealthy:web")
@@ -84,5 +84,5 @@ test("a chart has the unit that gives round steps", () => {
 })
 
 test("a notification asks the alerts again", () => {
-  expect(invalidationsFor("docker.alert")).toEqual(["/v1/docker/alerts", "/v1/docker/places"])
+  expect(invalidationsFor("docker.alert")).toEqual(["/v1/docker/alerts", "/v1/docker/places", "/v1/alerts"])
 })

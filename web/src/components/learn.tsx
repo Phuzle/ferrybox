@@ -111,6 +111,7 @@ const picture: Record<LearnPage, IllustrationName> = {
   key: "keys",
   hosts: "hosts",
   host: "hosts",
+  usage: "hosts",
   tunnels: "tunnels",
   apps: "apps",
   app: "apps",

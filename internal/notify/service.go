@@ -104,6 +104,11 @@ type Service struct {
 	AlertEvery      time.Duration
 	AlertsPerMinute int
 
+	// Hook hears of every event before it is kept or shown, also of kinds
+	// that are off. With false it is neither: something else tells of it.
+	// kept, when not nil, is called once Post did its part without an error.
+	Hook func(ctx context.Context, e Event) (post bool, kept func())
+
 	mu        sync.Mutex
 	db        *sql.DB
 	log       *slog.Logger
@@ -192,7 +197,7 @@ func (s *Service) stop(ctx context.Context) error {
 // Post keeps e (unless its kind is off), sends it to the dashboard's
 // streams and, if its kind is set to alert and the rate limits allow, shows
 // it as a desktop alert. The alert runs in the background.
-func (s *Service) Post(ctx context.Context, e Event) error {
+func (s *Service) Post(ctx context.Context, e Event) (err error) {
 	if err := e.check(); err != nil {
 		return err
 	}
@@ -204,6 +209,19 @@ func (s *Service) Post(ctx context.Context, e Event) error {
 	s.mu.Unlock()
 	if d == nil {
 		return ErrNotRunning
+	}
+	if s.Hook != nil {
+		post, kept := s.Hook(ctx, e)
+		if kept != nil {
+			defer func() {
+				if err == nil {
+					kept()
+				}
+			}()
+		}
+		if !post {
+			return nil
+		}
 	}
 	mode, err := s.mode(ctx, d, e.Kind)
 	if err != nil {

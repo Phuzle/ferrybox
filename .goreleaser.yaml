@@ -22,6 +22,11 @@ before:
     - sh -c 'FERRYBOX_EXPECT_DASHBOARD=1 go test ./web'
     # And without the pull client (bun run --cwd clients/js build:pull).
     - sh -c 'FERRYBOX_EXPECT_CLIENT=1 go test ./clients/js'
+    # ferrybox-probe for the servers (Linux, both architectures), of the same
+    # version, is embedded into every ferrybox. It is Go alone, so it is built
+    # here; the test fails the release if it is not there.
+    - scripts/build-probe.sh {{ .Version }}
+    - sh -c 'FERRYBOX_EXPECT_PROBE=1 go test -count=1 ./internal/probe/dist'
     # Shell completions for ferrybox and fbx, printed by the CLI itself from
     # its own commands and flags (cmd/ferrybox/completion.go). The scripts
     # do not depend on the namespace, so this development build's are the

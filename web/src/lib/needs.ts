@@ -1,11 +1,14 @@
 import type { AWSProfile, AWSStatus, HostsResponse } from "@/lib/api"
 import type { Forward } from "@/lib/aws-databases"
+import { size } from "@/lib/docker"
 import { countdown, plural, sentence, timeAgo } from "@/lib/format"
 import type { Prompt } from "@/lib/keys-api"
+import { diskFull, diskText, diskTone, monitored, usagePath, type MonitorHost } from "@/lib/monitor"
 import { hostHref, profileHref, ssoHref } from "@/lib/links"
 import { resting, spanText, trouble, type PullApp, type Schedule } from "@/lib/pulls"
 import { appPath, type SyncApp } from "@/lib/sync"
 import type { Tone } from "@/lib/tone"
+import { visibleText } from "@/lib/untrusted"
 
 export type Need = {
   key: string
@@ -38,6 +41,7 @@ export type NeedSources = {
   // down, and which backups ferrybox can start.
   pulls?: PullApp[]
   forwards?: Forward[]
+  monitor?: MonitorHost[]
   now?: number
 }
 
@@ -238,11 +242,44 @@ function scheduleNeeds(schedules: Schedule[], pulls: PullApp[], now: number): Ne
   return out
 }
 
+// monitorNeeds: disks that are nearly full, containers that are ended again
+// and again, and a probe that has stopped. What is only worth a look is on
+// the host's page.
+function monitorNeeds(list: MonitorHost[]): Need[] {
+  const out: Need[] = []
+  for (const m of list.filter(monitored)) {
+    const about = { kind: "host", name: m.host, href: usagePath(m.host) } as const
+    for (const d of m.now?.disks ?? []) {
+      const tone = diskTone(d)
+      if (tone === "ok") continue
+      const mount = d.mount === "/" ? "" : ` (${visibleText(d.mount)})`
+      out.push({
+        ...about,
+        key: `disk-${m.host}-${d.mount}`,
+        level: tone === "bad" ? "error" : "warning",
+        state: `Disk ${diskFull(d)}% full`,
+        line: diskText(d),
+        title: `The disk${mount} of ${m.host} is nearly full`,
+        description: diskText(d),
+        href: usagePath(m.host, { range: "30d" }),
+      })
+    }
+    for (const c of m.containers ?? []) {
+      if ((c.kills ?? 0) < 2) continue
+      const name = visibleText(c.name)
+      out.push({ ...about, key: `oom-${m.host}-${c.name}`, level: "warning", state: "Memory", line: `${name} was ended ${c.kills} times`, title: `${name} on ${m.host} is ended for lack of memory`, description: `${c.kills} times in 24 h${c.limit ? `, at its limit of ${size(c.limit)}` : ""}.` })
+    }
+    if (m.state === "stopped") out.push({ ...about, key: `probe-${m.host}`, level: "warning", state: "Not monitored", line: "Its probe has stopped", title: `The probe on ${m.host} has stopped`, description: "The server answers, but nobody measures there, and it sends no alerts." })
+  }
+  return out
+}
+
 // needsFrom lists what the user should look at, worst first.
-export function needsFrom({ hosts, aws, prompts, apps, schedules, pulls = [], forwards = [], now = Date.now() }: NeedSources): Need[] {
+export function needsFrom({ hosts, aws, prompts, apps, schedules, pulls = [], forwards = [], monitor, now = Date.now() }: NeedSources): Need[] {
   const all = [
     ...(prompts ? promptNeeds(prompts) : []),
     ...(hosts ? hostNeeds(hosts, pulls, forwards) : []),
+    ...(monitor ? monitorNeeds(monitor) : []),
     ...(aws ? awsNeeds(aws, forwards, now) : []),
     ...(apps ? backupNeeds(apps) : []),
     ...(schedules ? scheduleNeeds(schedules, pulls, now) : []),
