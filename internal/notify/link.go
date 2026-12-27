@@ -27,7 +27,7 @@ type Preparer interface {
 
 // pages are the dashboard's pages (web/src/lib/nav.ts).
 var pages = map[string]bool{
-	"/": true, "/keys": true, "/ssh/hosts": true, "/aws/sso": true, "/aws/sessions": true, "/aws/databases": true,
+	"/": true, "/keys": true, "/ssh/hosts": true, "/aws/sso": true, "/aws/profiles": true, "/aws/databases": true,
 	"/settings": true, "/settings/general": true, "/settings/notifications": true, "/settings/updates": true, "/settings/shortcuts": true,
 	"/activity": true, "/settings/about": true, "/aws/history": true, "/tunnels": true,
 	"/aws/clusters": true, "/aws/contexts": true,
@@ -36,20 +36,21 @@ var pages = map[string]bool{
 	"/docker/overview": true, "/docker/containers": true, "/docker/colima": true,
 	"/docker/alerts": true, "/docker/rules": true, "/docker/cleanup": true,
 	"/alerts/now": true, "/alerts/earlier": true, "/alerts/rules": true, "/alerts/channels": true,
+	"/aws/sessions": true, // the address of /aws/profiles before: the dashboard leads on
 }
 
 // details are the dashboard's detail pages (detailRoutes in
 // web/src/lib/nav.ts) by the path they sit under: "/keys/<id>" is a key's
 // own page, "/ssh/hosts/<name>" a host's, "/tunnels/<id>" a
 // forward's, "/aws/sso/<name>" an SSO session's,
-// "/aws/sessions/<profile>" a profile's, "/sync/apps/<app>" an app's,
+// "/aws/profiles/<profile>" a profile's ("/aws/sessions/<profile>" before), "/sync/apps/<app>" an app's,
 // "/sync/connections/<name>" a connection's, "/sync/runs/<id>" a run's,
 // "/sync/snapshots/<tag>?app=<app>&job=<job>" a snapshot's,
 // "/sync/tasks/<id>" a restore's or backup check's, "/sync/tests/<id>" a
 // test restore's and "/docker/containers/<name>" a container's, "/docker/alerts/<id>" an
 // alert's, "/docker/rules/<id>" a rule's and "/alerts/<id>" one alert of any kind. "/ssh/hosts/<name>/setup?run=<id>" is a host's setup.
 var details = []string{
-	"/keys/", "/ssh/hosts/", "/tunnels/", "/aws/sso/", "/aws/sessions/", "/aws/databases/", "/aws/clusters/",
+	"/keys/", "/ssh/hosts/", "/tunnels/", "/aws/sso/", "/aws/profiles/", "/aws/sessions/", "/aws/databases/", "/aws/clusters/",
 	"/sync/apps/", "/sync/connections/", "/sync/runs/", "/sync/snapshots/", "/sync/tasks/", "/sync/tests/",
 	"/docker/containers/", "/docker/alerts/", "/docker/rules/", "/alerts/",
 }
@@ -94,7 +95,7 @@ func Page(e Event) string {
 		// SSM tunnel's (the databases page lists them).
 		return "/aws/databases"
 	case AWSSessionExpiring, AWSSessionExpired:
-		return "/aws/sessions"
+		return "/aws/profiles"
 	case KeyInstalled, KeyInstallFailed:
 		return "/keys"
 	case SyncBackupFailed, SyncBackupLate, SyncBackupRecovered, SyncTestFailed:

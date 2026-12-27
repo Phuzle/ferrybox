@@ -51,8 +51,8 @@ var commands = []command{
 	{"keys", "generate, import, list and install SSH keys", runKeys},
 	{"agent", "print the lines that point ssh at the ferrybox agent", runAgent},
 	{"forwards", "save port forwards that run in the background", runForwards},
-	{"tenants", "add and list the apps that push backups, and their tokens", runTenants},
-	{"sync", "pull backups from servers over ssh: connections, apps, jobs and runs", runSync},
+	{"apps", "all apps that have backups here; add one that sends its own, and get its token", runApps},
+	{"sync", "fetch backups from your servers over ssh: connections, apps, jobs and runs", runSync},
 	{"approve", "set up a backup that was filled in in the dashboard", runApprove},
 	{"snapshots", "list, show, compare and verify backups, and set how long they are kept", runSnapshots},
 	{"restore", "restore a backup into a folder or a tar stream", runRestore},
@@ -75,6 +75,23 @@ var commands = []command{
 	// run is set in completion.go's init: the completion script is built
 	// from this table, and Go refuses an initializer that refers to itself.
 	{"completion", "print a shell completion script: bash, zsh or fish", nil},
+}
+
+// oldNames are the names commands had before. They go on working, but help
+// and completion do not list them.
+var oldNames = map[string]string{"tenants": "apps"}
+
+// findCommand is the command called name, by its name now or before.
+func findCommand(name string) (command, bool) {
+	if now, ok := oldNames[name]; ok {
+		name = now
+	}
+	for _, c := range commands {
+		if c.name == name {
+			return c, true
+		}
+	}
+	return command{}, false
 }
 
 // prog is the name usage, help and errors call the CLI by: the name it was
@@ -126,12 +143,8 @@ func askpassCall(args []string) bool {
 	if !askpassMode() || len(args) != 1 {
 		return false
 	}
-	for _, c := range commands {
-		if c.name == args[0] {
-			return false
-		}
-	}
-	return true
+	_, ok := findCommand(args[0])
+	return !ok
 }
 
 // run dispatches args (without the program name) to a subcommand and returns
@@ -152,10 +165,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		// Hidden: the completion scripts ask it for host, key and other names.
 		return runComplete(args[1:], stdout, stderr)
 	}
-	for _, c := range commands {
-		if c.name == name {
-			return c.run(args[1:], stdout, stderr)
-		}
+	if c, ok := findCommand(name); ok {
+		return c.run(args[1:], stdout, stderr)
 	}
 	fmt.Fprintf(stderr, prog+": unknown command %q\n\n", name)
 	usage(stderr)

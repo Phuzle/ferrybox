@@ -40,7 +40,7 @@ func ParseRef(s string) (Ref, error) {
 	}
 	switch {
 	case !ok || !protocol.ValidName(tenant) || !protocol.ValidName(job):
-		return Ref{}, fmt.Errorf("%q: a snapshot is <tenant>/<job>@<tag> or <tenant>/<job> for the latest", s)
+		return Ref{}, fmt.Errorf("%q: a snapshot is <app>/<job>@<tag> or <app>/<job> for the latest", s)
 	case tag != "latest" && !protocol.ValidTag(tag):
 		return Ref{}, fmt.Errorf("%q: %q is not a tag", s, tag)
 	}

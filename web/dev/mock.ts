@@ -1078,7 +1078,7 @@ function deletePreview(s: State, name: string): SSODeletePreview | undefined {
     blocked.push({
       code: "default_profile",
       message: "A default profile uses this session.",
-      items: [`${def} is ferrybox's default profile: pick another default on the AWS Sessions page (or ${cli(s, "aws default -clear")}) first`],
+      items: [`${def} is ferrybox's default profile: pick another default on the AWS Profiles page (or ${cli(s, "aws default -clear")}) first`],
     })
   const effects: AWSNotice[] = []
   if (signedIn)

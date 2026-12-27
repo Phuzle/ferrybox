@@ -79,8 +79,8 @@ const kindPages: Record<string, string> = {
   // Saved forwards and SSM tunnels are listed on the databases page.
   "forward.dropped": "/aws/databases",
   "forward.back": "/aws/databases",
-  "aws.session.expiring": "/aws/sessions",
-  "aws.session.expired": "/aws/sessions",
+  "aws.session.expiring": "/aws/profiles",
+  "aws.session.expired": "/aws/profiles",
   "key.installed": "/keys",
   "key.install_failed": "/keys",
   "sync.backup.failed": "/sync/apps",
@@ -102,10 +102,10 @@ const kindPages: Record<string, string> = {
 // detail pages sit under ("/ssh/hosts/" for /ssh/hosts/:name): the pages
 // and details of notify.Page. A page below an object's own (its Restore)
 // is not one: no alert links there, but for a host's setup (knownLink).
-// Docker's alerts had pages of their own: links from then lead on (redirectFor
-// in lib/nav). No alert links to /alerts itself.
-export const linkPages = [...allPages.filter((p) => p !== alertsPage).map((p) => p.path), "/docker/alerts"]
-export const detailPrefixes = [...detailRoutes.filter((d) => /^[^:]*\/:\w+$/.test(d.pattern)).map((d) => d.pattern.replace(/[^/]*$/, "")), "/docker/alerts/"]
+// Docker's alerts had pages of their own, and AWS's profiles were at
+// /aws/sessions: links from then lead on (redirectFor in lib/nav). No alert links to /alerts itself.
+export const linkPages = [...allPages.filter((p) => p !== alertsPage).map((p) => p.path), "/docker/alerts", "/aws/sessions"]
+export const detailPrefixes = [...detailRoutes.filter((d) => /^[^:]*\/:\w+$/.test(d.pattern)).map((d) => d.pattern.replace(/[^/]*$/, "")), "/docker/alerts/", "/aws/sessions/"]
 
 // detailSegment is one escaped path segment, as notify.Page's.
 const detailSegment = /^[A-Za-z0-9._~%@+-]+$/

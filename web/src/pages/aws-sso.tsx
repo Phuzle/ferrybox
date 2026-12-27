@@ -30,7 +30,7 @@ export type SSOList = { sessions: AWSSSOSession[] }
 
 // AWSSSOPage lists the SSO sessions (/aws/sso): each one's portal, region,
 // sign-in and profiles, with sign in and out. A row opens the session's
-// own page; its profiles count opens the Sessions list filtered to it.
+// own page; its profiles count opens the Profiles list filtered to it.
 export function AWSSSOPage() {
   const sso = useQuery<SSOList>(awsKeys.sso, { pollMs: 15_000 })
   const status = useQuery<AWSStatus>(awsKeys.status, { pollMs: 15_000 })

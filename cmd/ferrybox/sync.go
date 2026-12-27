@@ -21,7 +21,7 @@ import (
 
 var syncCommands = []command{
 	{"connections", "the servers backups are pulled from", syncGroup("connections", &syncConnectionsCommands)},
-	{"apps", "the apps that are pulled, and how each runs on its server", syncGroup("apps", &syncAppsCommands)},
+	{"apps", "the apps that ferrybox fetches over ssh, and how each runs on its server", syncGroup("apps", &syncAppsCommands)},
 	{"jobs", "what is backed up of an app: folders, files, databases", syncGroup("jobs", &syncJobsCommands)},
 	{"schedule", "when jobs run by themselves, and when a missing backup is late", syncGroup("schedule", &syncScheduleCommands)},
 	{"check", "log in and check that an app can be backed up; copies nothing", syncCheck},

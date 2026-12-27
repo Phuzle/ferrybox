@@ -39,7 +39,7 @@ var sitePages = map[string][]string{
 	"sync/overview":    {"words"},
 	"sync/connections": nil,
 	"sync/runs":        nil,
-	"sync/restore":     {"tasks"},
+	"sync/restore":     {"restores-and-checks"},
 	"sync/checks":      {"integrity", "test-restores"},
 	"sync/storage":     nil,
 	"sync/client":      nil,

@@ -35,7 +35,7 @@ func (s *Store) SetRetention(ctx context.Context, tenant, job string, keepDays, 
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		return errorf(http.StatusNotFound, "JOB_UNKNOWN", "tenant %s has no job %s", tenant, job)
+		return errorf(http.StatusNotFound, "JOB_UNKNOWN", "app %s has no job %s", tenant, job)
 	}
 	s.changed(ChangedSnapshots)
 	return nil
@@ -180,7 +180,7 @@ func (s *Store) RetentionDrops(ctx context.Context, tenant, job string, keepDays
 	err := s.db.QueryRowContext(ctx, `SELECT keep_days, keep_last FROM sync_jobs WHERE tenant = ? AND name = ?`,
 		tenant, job).Scan(&days, &last)
 	if errors.Is(err, sql.ErrNoRows) {
-		return d, errorf(http.StatusNotFound, "JOB_UNKNOWN", "tenant %s has no job %s", tenant, job)
+		return d, errorf(http.StatusNotFound, "JOB_UNKNOWN", "app %s has no job %s", tenant, job)
 	} else if err != nil {
 		return d, err
 	}

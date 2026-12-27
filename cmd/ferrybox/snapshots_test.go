@@ -256,21 +256,21 @@ func tarNames(t *testing.T, r io.Reader) []string {
 	}
 }
 
-func TestTenantsKeysAndSwitch(t *testing.T) {
+func TestAppsKeysAndSwitch(t *testing.T) {
 	ws := syncWorkspace(t)
-	ten := func(args ...string) (int, string, string) {
-		return runCLI(append([]string{"tenants", "-workspace", ws}, args...)...)
+	apps := func(args ...string) (int, string, string) {
+		return runCLI(append([]string{"apps", "-workspace", ws}, args...)...)
 	}
-	code, out, _ := ten("keys")
+	code, out, _ := apps("keys")
 	if code != exitOK || strings.Count(out, "ed25519:") != 1 || !strings.Contains(out, "active") {
 		t.Fatalf("keys: %q", out)
 	}
 	old := strings.Fields(strings.Split(out, "\n")[1])[0]
-	code, out, errOut := ten("keys", "rotate")
+	code, out, errOut := apps("keys", "rotate")
 	if code != exitOK || !strings.Contains(out, "New active receipt key: ed25519:") {
 		t.Fatalf("rotate: %d %q %q", code, out, errOut)
 	}
-	code, out, _ = ten("keys", "ls", "-json")
+	code, out, _ = apps("keys", "ls", "-json")
 	var keys []syncstore.ReceiptKey
 	if json.Unmarshal([]byte(out), &keys); code != exitOK || len(keys) != 2 || keys[1].Key != old || keys[1].Status != "retired" {
 		t.Errorf("keys after rotate: %q", out)
@@ -279,10 +279,10 @@ func TestTenantsKeysAndSwitch(t *testing.T) {
 	if code, _, errOut := runCLI("snapshots", "-workspace", ws, "verify", "acme/app", "-key", old); code != exitOK {
 		t.Errorf("verify with the retired key: %d %q", code, errOut)
 	}
-	if code, _, errOut := ten("keys", "rm", keys[0].Key); code != exitError || !strings.Contains(errOut, "active") {
+	if code, _, errOut := apps("keys", "rm", keys[0].Key); code != exitError || !strings.Contains(errOut, "active") {
 		t.Errorf("rm the active key: %d %q", code, errOut)
 	}
-	if code, out, _ := ten("keys", "rm", old); code != exitOK || !strings.Contains(out, "Deleted") {
+	if code, out, _ := apps("keys", "rm", old); code != exitOK || !strings.Contains(out, "Deleted") {
 		t.Errorf("rm: %d %q", code, out)
 	}
 	// ...and no longer once it is deleted.
@@ -290,21 +290,21 @@ func TestTenantsKeysAndSwitch(t *testing.T) {
 		t.Error("verified with a deleted key")
 	}
 	for _, args := range [][]string{{"keys", "rm"}, {"keys", "rotate", "x"}, {"keys", "frob"}} {
-		if code, _, _ := ten(args...); code != exitUsage {
+		if code, _, _ := apps(args...); code != exitUsage {
 			t.Errorf("%v: exit %d", args, code)
 		}
 	}
 
-	if code, out, _ := ten("disable", "acme"); code != exitOK || !strings.Contains(out, "Disabled acme") {
+	if code, out, _ := apps("disable", "acme"); code != exitOK || !strings.Contains(out, "Disabled acme") {
 		t.Errorf("disable: %q", out)
 	}
-	if _, out, _ := ten("ls"); !strings.Contains(out, "disabled") {
+	if _, out, _ := apps("ls"); !strings.Contains(out, "disabled") {
 		t.Errorf("ls after disable: %q", out)
 	}
-	if code, out, _ := ten("enable", "acme"); code != exitOK || !strings.Contains(out, "Enabled acme") {
+	if code, out, _ := apps("enable", "acme"); code != exitOK || !strings.Contains(out, "Enabled acme") {
 		t.Errorf("enable: %q", out)
 	}
-	if code, _, _ := ten("disable", "nobody"); code != exitError {
-		t.Error("disabled an unknown tenant")
+	if code, _, _ := apps("disable", "nobody"); code != exitError {
+		t.Error("disabled an unknown app")
 	}
 }

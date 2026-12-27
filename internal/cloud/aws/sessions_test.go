@@ -568,8 +568,8 @@ func TestSignInLink(t *testing.T) {
 	}{
 		{"corp", tokenProfiles{names: []string{"dev", "ops"}, session: true}, "/aws/sso/corp"},
 		{"my corp", tokenProfiles{names: []string{"dev"}, session: true}, "/aws/sso/my%20corp"},
-		{"https://x.awsapps.com/start", tokenProfiles{names: []string{"legacy"}}, "/aws/sessions/legacy"},
-		{"https://x.awsapps.com/start", tokenProfiles{names: []string{"a", "b"}}, "/aws/sessions"},
+		{"https://x.awsapps.com/start", tokenProfiles{names: []string{"legacy"}}, "/aws/profiles/legacy"},
+		{"https://x.awsapps.com/start", tokenProfiles{names: []string{"a", "b"}}, "/aws/profiles"},
 	} {
 		if got := signInLink(c.key, &c.g); got != c.want {
 			t.Errorf("signInLink(%q, %+v) = %q, want %q", c.key, c.g, got, c.want)

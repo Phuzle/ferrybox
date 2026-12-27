@@ -19,7 +19,7 @@ import (
 // fbx. The scripts are built from the CLI's own tables (commands,
 // keysCommands, ...) and flag sets, so they cannot drift from it: each
 // command is run with -h while flagSetHook watches the flag sets it makes.
-// Host, group, key, forward, tenant, profile and SSO session names come from the
+// Host, group, key, forward, app, profile and SSO session names come from the
 // hidden `ferrybox __complete <kind>` (completion_dynamic.go), run by the
 // script with the same binary it is completing, so a development build
 // completes from its own namespace.
@@ -171,15 +171,15 @@ var compArgs = map[string][]string{
 	"forwards off":      {"forwards"},
 	"forwards profile":  {"forwards", "profiles"},
 	"forwards log":      {"forwards"},
-	"tenants token":     {"tenants"},
-	"tenants disable":   {"tenants"},
-	"tenants enable":    {"tenants"},
-	"tenants keys":      {"=ls,rotate,rm"},
-	"snapshots ls":      {"tenants"},
-	"sync apps rm":      {"tenants"},
-	"sync check":        {"tenants"},
-	"sync test":         {"tenants"},
-	"sync tests ls":     {"tenants"},
+	"apps token":        {"apps"},
+	"apps disable":      {"apps"},
+	"apps enable":       {"apps"},
+	"apps keys":         {"=ls,rotate,rm"},
+	"snapshots ls":      {"apps"},
+	"sync apps rm":      {"apps"},
+	"sync check":        {"apps"},
+	"sync test":         {"apps"},
+	"sync tests ls":     {"apps"},
 	"aws profiles show": {"profiles"},
 	"aws login":         {"sessions"},
 	"aws accounts":      {"sessions"},
@@ -212,7 +212,7 @@ var compArgs = map[string][]string{
 	"docker servers add":    {"hosts"},
 	"docker servers remove": {"servers"},
 
-	"sync tests schedule": {"tenants", "=off,each,week,month"},
+	"sync tests schedule": {"apps", "=off,each,week,month"},
 
 	"alerts show":         {"alerts"},
 	"alerts snooze":       {"alerts", "=1h,8h,1d,7d,always"},
@@ -294,7 +294,7 @@ func compGroups() map[string][]command {
 		"prompts":    promptsCommands,
 		"plugins":    pluginsCommands,
 		"activity":   activityCommands,
-		"tenants":    tenantsCommands,
+		"apps":       appsCommands,
 		"snapshots":  snapshotsCommands,
 		"sync":       syncCommands,
 		"aws":        awsCommands,

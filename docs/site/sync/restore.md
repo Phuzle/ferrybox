@@ -1,6 +1,6 @@
 ---
 title: Restore
-description: Get files or a database back from a snapshot, and follow the restore as a task.
+description: Get files or a database back from a snapshot, and follow the restore until it is done.
 ---
 
 Restoring means that you take a snapshot and write its files to this computer. ferrybox always writes to a new folder. It never changes the app on the server.
@@ -32,7 +32,7 @@ The **tag** is the name of a snapshot. `latest` is the newest.
 3. Choose what to take out: everything, or one part.
 4. Choose **Restore**, and name a folder that does not exist yet.
 
-The page opens the [task](#tasks), where you see how far it is.
+The page of the restore opens, where you see how far it is. See [Restores and checks](#restores-and-checks).
 
 ```bash
 ferrybox restore shop/data -to ./restored
@@ -49,13 +49,13 @@ Open a snapshot, find the file or folder, and restore or download only that.
 ferrybox gives you files. Putting them back is your step, because only you know when the app can stop for a moment.
 
 - **Files**: copy them to the server, for example with `scp -r` or `ferrybox drop`.
-- **A database**: load it into a new, empty database first, and look at it. The finished task shows the commands. See [Load a dump back](databases.md#load-a-dump-back).
+- **A database**: load it into a new, empty database first, and look at it. The page of the finished restore shows the commands. See [Load a dump back](databases.md#load-a-dump-back).
 
-## Tasks
+## Restores and checks
 
-A task is a restore or a check of a snapshot that you started in the dashboard. The Tasks page is where you watch it, stop it and read how it ended.
+A restore gets files back from a snapshot. A check (**Verify**) reads a snapshot and looks for damage. When you start one in the dashboard, you can watch it, stop it and read how it ended on the page Restores and checks.
 
-Open [Tasks](dashboard:/sync/tasks). It is empty most of the time, and that is right: it shows only what runs now and what ended in the last hour. When ferrybox restarts, the list is empty too. Your restored files stay, of course.
+Open [Restores and checks](dashboard:/sync/tasks). It is empty most of the time, and that is right: it shows only what runs now and what ended in the last hour. When ferrybox restarts, the list is empty too. Your restored files stay, of course.
 
 | State | Meaning | What to do |
 | --- | --- | --- |
@@ -64,7 +64,7 @@ Open [Tasks](dashboard:/sync/tasks). It is empty most of the time, and that is r
 | **Failed** | It stopped, or a part is missing | Read what is listed under **Not restored** or **Damaged** |
 | **Cancelled** | You stopped it | Delete the folder, and start again if you want |
 
-How a task differs from its neighbors: a [run](runs.md) brings a backup **in**, a task takes one **out**. [Activity](dashboard:/activity) shows everything that ferrybox does in the background, not only backups.
+Do not mix it up with a [run](runs.md): a run brings a backup **in**, a restore takes one **out**. [Activity](dashboard:/activity) shows everything that ferrybox does in the background, not only backups.
 
 A restore in the terminal is not on this page. It shows its progress there.
 

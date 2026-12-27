@@ -18,7 +18,8 @@ import {
   ssoPath,
 } from "@/lib/aws"
 import { databasesPath, sessionPath } from "@/lib/aws-databases"
-import { routeFor } from "@/lib/nav"
+import { linkPage, notificationPage } from "@/lib/links"
+import { redirectFor, routeFor } from "@/lib/nav"
 import { QueryCache } from "@/lib/query"
 
 const session = (name: string, token: AWSSSOSession["token"]): AWSSSOSession => ({
@@ -34,11 +35,11 @@ describe("aws paths", () => {
   test("pages, filters and links", () => {
     expect(ssoPath("work")).toBe("/aws/sso/work")
     expect(ssoPath("a b", { signIn: true })).toBe("/aws/sso/a%20b?signin=1")
-    expect(profilePath("dev")).toBe("/aws/sessions/dev")
-    expect(profilesPath("work")).toBe("/aws/sessions?sso=work")
-    expect(profilesPath()).toBe("/aws/sessions")
+    expect(profilePath("dev")).toBe("/aws/profiles/dev")
+    expect(profilesPath("work")).toBe("/aws/profiles?sso=work")
+    expect(profilesPath()).toBe("/aws/profiles")
     expect(databasesPath("dev")).toBe("/aws/databases?profile=dev")
-    expect(sessionPath("dev")).toBe("/aws/sessions/dev")
+    expect(sessionPath("dev")).toBe("/aws/profiles/dev")
   })
 
   test("routes: the SSO list and both detail pages", () => {
@@ -47,10 +48,27 @@ describe("aws paths", () => {
     expect(sso?.detail?.pattern).toBe("/aws/sso/:name")
     expect(sso?.page.path).toBe("/aws/sso")
     expect(sso?.detail?.title(sso.params)).toBe("work")
-    const prof = routeFor("/aws/sessions/prod%2Dro")
-    expect(prof?.detail?.pattern).toBe("/aws/sessions/:profile")
-    expect(prof?.page.path).toBe("/aws/sessions")
+    const prof = routeFor("/aws/profiles/prod%2Dro")
+    expect(prof?.detail?.pattern).toBe("/aws/profiles/:profile")
+    expect(prof?.page.path).toBe("/aws/profiles")
     expect(prof?.params.profile).toBe("prod-ro")
+  })
+
+  // The profiles were at /aws/sessions: old notifications, the timeline and
+  // bookmarks link there.
+  test("the old addresses lead to the profiles", () => {
+    expect(redirectFor("/aws/sessions")).toBe("/aws/profiles")
+    expect(redirectFor("/aws/sessions/")).toBe("/aws/profiles")
+    expect(redirectFor("/aws/sessions", "?sso=work")).toBe("/aws/profiles?sso=work")
+    expect(redirectFor("/aws/sessions/dev")).toBe("/aws/profiles/dev")
+    expect(redirectFor("/aws/sessions/a%2Fb%20c", "?x=1")).toBe("/aws/profiles/a%2Fb%20c?x=1")
+    expect(redirectFor("/aws/sessions/dev/more")).toBeUndefined()
+    expect(redirectFor("/aws/profiles")).toBeUndefined()
+    for (const link of ["/aws/sessions", "/aws/sessions/dev"]) {
+      expect(linkPage(link)).toBe(link)
+      expect(notificationPage({ kind: "aws.session.expired", link })).toBe(link)
+      expect(routeFor(redirectFor(link)!)?.page.title).toBe("Profiles")
+    }
   })
 })
 
@@ -97,8 +115,8 @@ describe("aws command providers", () => {
     ])
     const prof = profileCommands(cache)
     expect(prof.map((i) => [i.label, i.href, i.hint])).toEqual([
-      ["dev", "/aws/sessions/dev", "111122223333 · work"],
-      ["ci", "/aws/sessions/ci", "keys"],
+      ["dev", "/aws/profiles/dev", "111122223333 · work"],
+      ["ci", "/aws/profiles/ci", "keys"],
     ])
     expect(profilesOf(status.profiles, "work").map((p) => p.profile)).toEqual(["dev"])
   })
