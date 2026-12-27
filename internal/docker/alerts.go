@@ -24,6 +24,7 @@ const (
 	AlertDisk       = "disk"
 	AlertLogs       = "logs"
 	AlertBusy       = "busy"
+	AlertLeftovers  = "leftovers"
 )
 
 // AlertKind is a kind for people.
@@ -39,6 +40,7 @@ var AlertKinds = []AlertKind{
 	{AlertDisk, "Disk space is running low", "Less than 10% left for Docker"},
 	{AlertLogs, "A log is large", "More than 1 GB"},
 	{AlertBusy, "A container is busy for long", "Over 80% of its CPU or memory for 15 minutes"},
+	{AlertLeftovers, "Test containers are left behind", "10 or more run for 15 minutes without what removes them"},
 }
 
 func alertKind(id string) bool {
@@ -253,16 +255,19 @@ type alert struct {
 	more    alertKept
 
 	clear time.Time // since when it looks well; not kept
-	said  time.Time // when the body was written last
+	// back: it was just opened again, which nobody hears of. Not kept.
+	back bool
+	said time.Time // when the body was written last
 }
 
 // alertKept is alertMore with what is not shown.
 type alertKept struct {
 	alertMore
 	Chart *AlertChart `json:"chart,omitempty"`
-	// Last is when the kernel last ended something.
+	// Last is when the kernel last ended something, or when it last began
+	// again.
 	Last time.Time `json:"last,omitzero"`
-	// Times is how often it did, and Seen when ferrybox heard of it, if that
+	// Times is how often that was, and Seen when ferrybox heard of it, if that
 	// was only later.
 	Times int `json:"times,omitempty"`
 	// Said is the body without how often.
@@ -273,9 +278,27 @@ type alertKept struct {
 	Host  string    `json:"host,omitempty"` // of a connection
 	CPU   bool      `json:"cpu,omitempty"`
 	Exit  *int      `json:"exit,omitempty"`
+	// Began is when it last began again; zero if it never was over.
+	Began time.Time `json:"began,omitzero"`
+	// Back: it was told, was over, and goes on again without another word.
+	Back bool `json:"back,omitempty"`
+	// Held is the kind of the other alert that spoke for it when it began.
+	Held string `json:"held,omitempty"`
+	// Alone: its container hit its own limit while Docker had memory left.
+	Alone bool `json:"alone,omitempty"`
+	// Hit are the containers that this alert about Docker's memory speaks for.
+	Hit []string `json:"hit,omitempty"`
 }
 
 func (a *alert) open() bool { return a.ended.IsZero() }
+
+// began is when it began, or last began again.
+func (a *alert) began() time.Time {
+	if a.more.Began.IsZero() {
+		return a.at
+	}
+	return a.more.Began
+}
 
 // Alerts is the daemon service that finds what is wrong with Docker and its containers, tells of it, and keeps what happened.
 type Alerts struct {

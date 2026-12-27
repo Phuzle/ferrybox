@@ -62,7 +62,7 @@ describe("words", () => {
     expect(possiblyText({ container: "x", at: ago(0), seconds: 1, exit: 1 })).toBe("ended 1 second later with exit code 1")
     expect(possiblyText({ container: "x", at: ago(0), seconds: 0, exit: 2 })).toBe("ended at the same moment with exit code 2")
   })
-  test("all eight kinds have words", () => expect(new Set(alertKinds.map((k) => k.id)).size).toBe(8))
+  test("all nine kinds have words", () => expect(new Set(alertKinds.map((k) => k.id)).size).toBe(9))
 })
 
 test("a fix leads to where it is", () => {

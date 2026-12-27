@@ -124,8 +124,8 @@ func (x *Alerts) suspect(d death) bool {
 		// It hits the same limit again. How is known already.
 		if d.at.Sub(a.more.Last) > oomGather {
 			a.step(d.at, "It hits its limit again")
-			a.again(d.at)
-			a.body = a.more.Said + a.often()
+			x.again(a, d.at)
+			a.recount()
 			x.keep(a)
 		}
 		return false
@@ -217,7 +217,8 @@ func (x *Alerts) ended(suspects []death, kills []kill, read bool) (opened []*ale
 			was.clear = time.Time{}
 			return was
 		}
-		opened = append(opened, x.begin(a))
+		a = x.begin(a)
+		opened = append(opened, a)
 		return a
 	}
 	byKernel := map[string]bool{}
@@ -251,6 +252,9 @@ func (x *Alerts) ended(suspects []death, kills []kill, read bool) (opened []*ale
 			name := ""
 			if k.container != "" {
 				name = cmp.Or(names[k.container], k.container[:12])
+				if !k.own {
+					x.hit(name)
+				}
 			}
 			a.more.Killed = append(a.more.Killed, AlertKilled{At: k.at, Process: k.process, PID: k.pid, Container: name, Memory: k.memory})
 			if k.at.After(a.more.Last) {
@@ -278,7 +282,7 @@ func (x *Alerts) ended(suspects []death, kills []kill, read bool) (opened []*ale
 		if n := len(a.more.Killed); n == 1 {
 			a.body = "The kernel ended " + a.more.Killed[0].Process + in(a.more.Killed[0].Container) + " to free memory."
 		} else {
-			a.body = fmt.Sprintf("The kernel ended %d processes to free memory.", n)
+			a.body = fmt.Sprintf("The kernel ended %d processes%s to free memory.", n, a.killedIn())
 		}
 		for _, d := range o.deaths {
 			if !byKernel[d.id] {
@@ -297,13 +301,11 @@ func (x *Alerts) ended(suspects []death, kills []kill, read bool) (opened []*ale
 			body = "Its own limit of " + bytesText(limit) + ". " + body
 		}
 		a := &alert{key: alertKey{AlertOOM, name}, tone: toneWarn, at: list[0].at, title: name + " hit its memory limit", body: body}
-		a.more.Limit, a.more.Said, a.more.Times = limit, body, 1
+		a.more.Kernel, a.more.Limit, a.more.Said, a.more.Times = kernelRead, limit, body, 1
 		if was := open(a); was != a {
 			a = was
-			a.again(list[len(list)-1].at)
-			if a.more.Said != "" {
-				a.body = a.more.Said + a.often()
-			}
+			x.again(a, list[len(list)-1].at)
+			a.recount()
 		}
 		put(a, list)
 		a.step(list[0].at, "It reaches "+its+". The kernel ends "+list[0].process)
@@ -321,11 +323,12 @@ func (x *Alerts) ended(suspects []death, kills []kill, read bool) (opened []*ale
 			if d.at.Sub(a.more.Last) <= oomGather {
 				continue // Docker tells of one end twice: oom, then die
 			}
-			a.again(d.at)
+			x.again(a, d.at)
 			if d.oom {
 				a.step(d.at, "It is ended for memory again")
 				a.outOfMemory(machineLow(x.snap))
 			}
+			a.recount()
 			x.keep(a)
 			continue
 		}
@@ -339,11 +342,16 @@ func (x *Alerts) ended(suspects []death, kills []kill, read bool) (opened []*ale
 		case machineLow(x.snap):
 			a.title = d.name + " was killed"
 			a.body = "Nobody asked for it, and memory was low. That is possibly the reason."
+			a.more.Said = a.body
 			a.more.Steps = append(a.more.Steps, AlertStep{At: d.at, Text: "It ends with exit code 137: it was killed"}, AlertStep{At: d.at, Text: "Memory was low, so that is possibly why", Guess: true})
 		default:
 			continue
 		}
-		open(a)
+		if was := open(a); was != a {
+			x.again(was, d.at)
+			was.recount()
+			x.keep(was)
+		}
 	}
 	return opened
 }
@@ -352,6 +360,13 @@ func (x *Alerts) ended(suspects []death, kills []kill, read bool) (opened []*ale
 func (a *alert) again(at time.Time) {
 	a.more.Times = max(1, a.more.Times) + 1
 	a.more.Last, a.clear = at.UTC(), time.Time{}
+}
+
+// recount writes the body again with how often it happened.
+func (a *alert) recount() {
+	if a.more.Said != "" {
+		a.body = a.more.Said + a.often()
+	}
 }
 
 // often says how often it happened and when, if there is something to say.
@@ -394,7 +409,8 @@ func (a *alert) outOfMemory(low bool) {
 			a.title = name + " hit its memory limit"
 		}
 	}
-	a.body += a.often()
+	a.more.Said = a.body
+	a.recount()
 }
 
 // pastOOM opens an alert for a container that ended for memory before
@@ -442,7 +458,13 @@ func (x *Alerts) pastOOM(at time.Time, c Container) *alert {
 		a.step(c.Since, "It runs again")
 	}
 	a.step(at, "ferrybox hears of it: it was not connected then")
-	return x.begin(a)
+	b := x.begin(a)
+	if b != a {
+		b.more.Times, b.more.Last = max(1, b.more.Times)+len(new), a.more.Last
+		b.outOfMemory(false)
+		x.keep(b)
+	}
+	return b
 }
 
 func machineLow(s Snapshot) bool { return s.Status.Machine.memoryLow() }

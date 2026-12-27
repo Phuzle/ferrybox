@@ -104,7 +104,7 @@ func TestAlertMachineOOM(t *testing.T) {
 	g.die("worker", 1)
 	g.readKernel()
 	e := g.said("alert: Docker ran out of memory")[0]
-	if e.Body != "The kernel ended 3 processes to free memory." || g.reads != 1 {
+	if e.Body != "The kernel ended 3 processes in 2 containers to free memory." || g.reads != 1 {
 		t.Errorf("%q, read %d times", e.Body, g.reads)
 	}
 	d := g.one()
@@ -218,7 +218,11 @@ func TestAlertOOMUnread(t *testing.T) {
 	g.run(20 * time.Second)
 	g.die("job", 137)
 	g.readKernel()
-	has(t, "body", g.said("alert: job was killed")[0].Body, "possibly")
+	g.said() // the alert about Docker's memory may still come
+	has(t, "body", g.openOf(AlertOOM, "job").Body, "possibly")
+	g.machine.MemoryUsed = 8 * gb
+	g.run(10 * time.Second)
+	g.said("alert: job was killed") // it did not
 
 	// Read, and nothing in it: it was for another reason.
 	g = newAlertRig(t)

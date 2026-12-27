@@ -553,3 +553,38 @@ func TestNoAlertNoRow(t *testing.T) {
 		t.Errorf("AlertOnly showed a NoAlert event: %v", err)
 	}
 }
+
+// A quiet event brings the row of its key up to date, and nobody hears of it.
+func TestQuiet(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	quiet := Event{Kind: DockerAlert, Severity: Error, Title: "db fails again", Key: "docker-alert:1", Quiet: true}
+	if err := e.s.Post(ctx, quiet); err != nil {
+		t.Fatal(err)
+	}
+	if l, _ := e.list(t, true); len(l) != 0 {
+		t.Errorf("a row was made: %+v", l)
+	}
+	if err := e.s.Post(ctx, Event{Kind: DockerRecovered, Severity: Success, Title: "db is healthy again", Key: "docker-alert:1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.s.MarkRead(ctx, 0); err != nil {
+		t.Fatal(err)
+	}
+	stream, stop, err := e.s.subscribe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	*e.now = e.now.Add(time.Hour)
+	if err := e.s.Post(ctx, quiet); err != nil {
+		t.Fatal(err)
+	}
+	l, unread := e.list(t, false)
+	if len(l) != 1 || l[0].Title != "db fails again" || l[0].Kind != DockerAlert || l[0].Severity != Error || !l[0].Read || l[0].Count != 1 || !l[0].UpdatedAt.Equal(*e.now) || unread != 0 {
+		t.Errorf("%+v, %d unread", l, unread)
+	}
+	if got := e.alerts(); len(got) != 0 || len(stream) != 0 {
+		t.Errorf("alerts %q, %d on the stream", got, len(stream))
+	}
+}

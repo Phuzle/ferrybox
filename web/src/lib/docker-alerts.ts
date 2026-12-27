@@ -10,7 +10,7 @@ import { formatUptime, plural, sentence, timeAgo } from "@/lib/format"
 import { buildPath } from "@/lib/paths"
 import { byTone, type Tone } from "@/lib/tone"
 
-export type AlertKind = "connection" | "low-memory" | "oom" | "crash-loop" | "health" | "disk" | "logs" | "busy"
+export type AlertKind = "connection" | "low-memory" | "oom" | "crash-loop" | "health" | "disk" | "logs" | "busy" | "leftovers"
 
 /** What ferrybox can do about it. */
 export type AlertFix = { do: "limits" | "restart" | "logs" | "cleanup" | "rules" | "repair"; container?: string }
@@ -93,6 +93,7 @@ export const alertKinds: { id: AlertKind; title: string; text: string }[] = [
   { id: "disk", title: "Disk space is running low", text: "Less than 10% left for Docker." },
   { id: "logs", title: "A log is large", text: "More than 1 GB." },
   { id: "busy", title: "A container is busy for long", text: "Over 80% of its CPU or memory for 15 minutes." },
+  { id: "leftovers", title: "Test containers are left behind", text: "10 or more run for 15 minutes without what removes them." },
 ]
 // kindsAt are the same in the words of a server.
 export const kindsAt = (at: string) => (at ? alertKinds.map((k) => (k.id === "connection" ? { ...k, title: `${at} can't be reached`, text: "ferrybox lost its connection to it, or its Docker does not answer." } : k)) : alertKinds)

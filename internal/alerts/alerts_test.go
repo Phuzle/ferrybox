@@ -713,6 +713,47 @@ func TestOneVoice(t *testing.T) {
 	})
 }
 
+// TestDockerAgain has an alert of Docker's that was over go on again, which
+// Docker says quietly.
+func TestDockerAgain(t *testing.T) {
+	e := newEnv(t, nil)
+	e.add(send.Slack)
+	e.dock.places[""] = &docker.PlaceAlerts{Open: []docker.Alert{{ID: 7, Kind: docker.AlertHealth, Tone: "warn", Container: "db", Title: "db fails its health check", At: *at(0)}}}
+	post := func(kind notify.Kind, title string, quiet bool) {
+		t.Helper()
+		if err := e.n.Post(e.ctx, notify.Event{Kind: kind, Title: title, Key: "docker-alert:7", Quiet: quiet}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	begin := func(quiet bool) { t.Helper(); post(notify.DockerAlert, "db fails its health check", quiet) }
+	over := func(quiet bool) { t.Helper(); post(notify.DockerRecovered, "db is healthy again", quiet) }
+	begin(false)
+	e.turn(time.Second)
+	e.wants("it begins", "slack db fails its health check")
+	// It is back before its end was sent: that is not said any more.
+	over(false)
+	begin(true)
+	e.turn(time.Second)
+	e.wants("it goes on")
+	over(true)
+	e.turn(time.Second)
+	e.wants("it is over", "slack db is healthy again")
+	// Back and over again: nobody is told.
+	begin(true)
+	e.turn(time.Second)
+	over(true)
+	e.turn(time.Second)
+	e.wants("again")
+	// Told once more after a snooze, and so is its end.
+	begin(true)
+	begin(false)
+	e.turn(time.Second)
+	e.wants("after a snooze", "slack db fails its health check")
+	over(false)
+	e.turn(time.Second)
+	e.wants("over", "slack db is healthy again")
+}
+
 func TestSnoozedBackup(t *testing.T) {
 	e := newEnv(t, nil)
 	e.add(send.Slack)

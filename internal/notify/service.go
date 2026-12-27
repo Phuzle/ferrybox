@@ -229,6 +229,9 @@ func (s *Service) Post(ctx context.Context, e Event) (err error) {
 	if err != nil {
 		return err
 	}
+	if e.Quiet && mode != Off {
+		return s.renew(ctx, d, e)
+	}
 	if mode == Off || (e.NoRow && (mode != Alert || e.NoAlert)) {
 		return nil
 	}
@@ -398,6 +401,16 @@ func (s *Service) keep(ctx context.Context, d *sql.DB, e Event) (Notification, e
 		return Notification{}, err
 	}
 	return n, tx.Commit()
+}
+
+// renew has the open row with e's key say what e does, and nothing else.
+func (s *Service) renew(ctx context.Context, d *sql.DB, e Event) error {
+	if e.Key == "" {
+		return nil
+	}
+	_, err := d.ExecContext(ctx, `UPDATE notifications SET kind = ?, severity = ?, title = ?, body = ?, link = ?, updated_at = ?
+		WHERE dedupe_key = ? AND dismissed_at IS NULL`, e.Kind, e.Severity, e.Title, e.Body, e.Link, s.Now().UnixMilli(), e.Key)
+	return err
 }
 
 type querier interface {

@@ -112,7 +112,7 @@ func (x *Alerts) state() (Status, []Container) {
 
 // view is a as others see it. The caller holds x.mu.
 func (x *Alerts) view(a *alert, st Status, list []Container) Alert {
-	v := Alert{ID: a.id, Kind: a.key.kind, Tone: a.tone, Urgent: a.urgent, Container: a.key.object, Title: a.title, Body: a.body, At: a.at, Told: a.told, Fix: a.fix(st, list)}
+	v := Alert{ID: a.id, Kind: a.key.kind, Tone: a.tone, Urgent: a.urgent, Container: a.key.object, Title: a.title, Body: a.text(), At: a.at, Told: a.told, Fix: a.fix(st, list)}
 	if !a.open() {
 		end := a.ended
 		v.Ended = &end
@@ -195,7 +195,7 @@ func (x *Alerts) detail(ctx context.Context, ref string) (AlertDetail, error) {
 		x.mu.Unlock()
 		return AlertDetail{}, err
 	}
-	d := AlertDetail{Alert: x.view(a, st, containers), Chart: a.more.Chart, alertMore: a.more.alertMore, Todo: a.todo(st, containers)}
+	d := AlertDetail{Alert: x.view(a, st, containers), Chart: a.more.Chart, alertMore: a.more.alertMore, Todo: a.todo(st, containers, x.now())}
 	// Its lists are still written to.
 	d.Steps = append([]AlertStep{}, d.Steps...)
 	d.Facts = append([]AlertFact{}, d.Facts...)
@@ -287,7 +287,7 @@ func (x *Alerts) wake(ctx context.Context, ref string) (Alert, error) {
 	}
 	if a.open() {
 		// Whoever wakes it has seen it.
-		a.until, a.pending = time.Time{}, false
+		a.until, a.pending, a.more.Back = time.Time{}, false, false
 		x.keep(a)
 	}
 	return x.view(a, st, containers), nil
