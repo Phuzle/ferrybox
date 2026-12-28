@@ -758,6 +758,9 @@ func TestColimaSettingsFile(t *testing.T) {
 	if err := os.WriteFile(real, []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chmod(real, 0o644); err != nil { // whatever the umask is
+		t.Fatal(err)
+	}
 	os.Remove(file)
 	if err := os.Symlink(real, file); err != nil {
 		t.Fatal(err)
