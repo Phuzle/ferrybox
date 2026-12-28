@@ -67,9 +67,21 @@ func (s *realServer) connect() {
 		s.t.Fatalf("docker port: %v", err)
 	}
 	_, port, _ := strings.Cut(strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0]), ":")
+	// keys.Remote asks about an unknown host key (it only ever tightens):
+	// the test knows the key before it logs in.
+	var known []byte
+	for i := 0; i < 30 && len(known) == 0; i++ {
+		known, _ = exec.Command("ssh-keyscan", "-p", port, "-t", "ed25519", "127.0.0.1").Output()
+		if len(known) == 0 {
+			time.Sleep(time.Second)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "known_hosts"), known, 0o600); err != nil {
+		s.t.Fatal(err)
+	}
 	s.runner = SSHRunner{Remote: keys.Remote{Args: []string{"-F", "/dev/null", "-p", port, "-i", key, "-o", "IdentitiesOnly=yes",
 		"-o", "IdentityAgent=none", "-o", "BatchMode=yes", "-o", "UserKnownHostsFile=" + filepath.Join(dir, "known_hosts"),
-		"-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=5"}}}
+		"-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=5"}}}
 	s.host = "root@127.0.0.1"
 }
 
@@ -393,10 +405,46 @@ func TestRealHelper(t *testing.T) {
 		}
 	})
 
-	var hs HostState
-	if err := json.Unmarshal([]byte(s.exec("cat /opt/ferrybox/apps/"+a.name+"/production/state.json")), &hs); err != nil || hs.Helper != HelperSum {
-		t.Fatalf("state.json: %v, helper %s (want %s)", err, hs.Helper, HelperSum)
-	}
+	t.Run("stop, start, delete", func(t *testing.T) {
+		op := EnvOp{App: a.name, Environment: "production", Owner: s.owner, Volumes: []string{"cachedata"}}
+		ctx := context.Background()
+		if err := op.Stop(ctx, s.runner, s.host); err != nil {
+			t.Fatal(err)
+		}
+		if got := a.serving(); got == "four" {
+			t.Fatal("still serving after Stop")
+		}
+		if err := op.Start(ctx, s.runner, s.host); err != nil {
+			t.Fatal(err)
+		}
+		// The old /tmp/ready is still in the container: wait for the answer.
+		got := ""
+		for i := 0; i < 30 && got != "four"; i++ {
+			time.Sleep(time.Second)
+			got = a.serving()
+		}
+		if got != "four" {
+			t.Fatalf("serving %q after Start", got)
+		}
+		other := EnvOp{App: a.name, Environment: "production", Owner: Owner{ID: "another-ferrybox-2"}}
+		if err := other.Delete(ctx, s.runner, s.host); err == nil {
+			t.Fatal("another ferrybox deleted")
+		}
+		var hs HostState
+		if err := json.Unmarshal([]byte(s.exec("cat /opt/ferrybox/apps/"+a.name+"/production/state.json")), &hs); err != nil || hs.Helper != HelperSum {
+			t.Fatalf("state.json: %v, helper %s (want %s)", err, hs.Helper, HelperSum)
+		}
+		if err := op.Delete(ctx, s.runner, s.host); err != nil {
+			t.Fatal(err)
+		}
+		out := s.exec(fmt.Sprintf("docker ps -aq --filter label=%s=%s; docker volume ls -q --filter label=%s=%s; ls /opt/ferrybox/apps", LabelApp, a.name, LabelApp, a.name))
+		if strings.Contains(out, "cachedata") || strings.Contains(out, a.name+"\n") {
+			t.Fatalf("left after delete: %s", out)
+		}
+		if !strings.Contains(out, a.name+"_production_files") {
+			t.Fatalf("a volume not named was removed: %s", out)
+		}
+	})
 }
 
 func waitUp(t *testing.T, s *realServer) {

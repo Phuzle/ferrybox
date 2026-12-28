@@ -78,8 +78,9 @@ type ComposeCopy struct {
 // compose and prints its JSON model. It changes nothing on the host; the
 // project folder is the environment's, so relative paths are seen as there.
 func ComposeConfigScript(app, env string) string {
-	return "set -e\ncd /\nexec docker compose -p " + fmt.Sprintf(DataProject, app, env) + "_check --project-directory " +
-		EnvDir(app, env) + " -f - config --no-interpolate --no-env-resolution --format json\n"
+	return "set -u\ncd /\nt=$(mktemp) || exit 1\nif ! j=$(docker compose -p " + fmt.Sprintf(DataProject, app, env) + "_check --project-directory " +
+		EnvDir(app, env) + " -f - config --no-interpolate --no-env-resolution --format json 2>\"$t\"); then\n" +
+		"\tsed 's|^|docker compose: |' \"$t\" | tail -n 3; rm -f \"$t\"; exit 1\nfi\nrm -f \"$t\"\nprintf '%s\\n' \"$j\"\n"
 }
 
 // EnvDir is an environment's folder on the host.

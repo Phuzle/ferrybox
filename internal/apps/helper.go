@@ -53,7 +53,9 @@ const maxAnswer = 1 << 20
 var ErrLost = errors.New("the connection to the host was lost")
 
 func (r SSHRunner) Run(ctx context.Context, host, script string, stdin []byte) (string, error) {
-	s, err := r.Remote.Open(ctx, host, script)
+	// The script runs in a subshell, then its exit code is printed: a login
+	// that ends without that line was lost, whatever ssh says.
+	s, err := r.Remote.Open(ctx, host, "(\n"+script+"\n)\nprintf '\\n"+endMark+"%s\\n' \"$?\"\n")
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrLost, err)
 	}
@@ -62,17 +64,50 @@ func (r SSHRunner) Run(ctx context.Context, host, script string, stdin []byte) (
 		_, _ = s.In.Write(stdin)
 		s.In.Close()
 	}()
-	out, err := io.ReadAll(io.LimitReader(s.Out, maxAnswer+1))
-	if err == nil && len(out) > maxAnswer {
+	b, err := io.ReadAll(io.LimitReader(s.Out, maxAnswer+1))
+	if err == nil && len(b) > maxAnswer {
 		err = errors.New("the host's answer is too long")
 	}
 	if err != nil {
 		return "", err
 	}
-	if f := s.Failure(); f != nil {
-		return string(out), fmt.Errorf("%w: %w", ErrLost, f)
+	out := string(b)
+	i := strings.LastIndex(out, "\n"+endMark)
+	if i < 0 {
+		return out, fmt.Errorf("%w: %w", ErrLost, s.Failure())
 	}
-	return string(out), nil
+	code := strings.TrimSpace(out[i+1+len(endMark):])
+	out = out[:i]
+	if code != "0" {
+		return out, &ScriptError{Code: code, Out: lastLine(out)}
+	}
+	return out, nil
+}
+
+const endMark = "ferrybox-script-end "
+
+// ScriptError is a script that ended with another code than 0.
+type ScriptError struct {
+	Code string
+	Out  string // its last line
+}
+
+func (e *ScriptError) Error() string {
+	if e.Out != "" {
+		return e.Out
+	}
+	return "the script on the host ended with code " + e.Code
+}
+
+func lastLine(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.LastIndex(s, "\n"); i >= 0 {
+		s = s[i+1:]
+	}
+	if len(s) > 300 {
+		s = s[:300]
+	}
+	return s
 }
 
 // Launch is one start of the helper for a deployment.
