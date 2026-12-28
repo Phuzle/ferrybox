@@ -53,7 +53,7 @@ export function AppBackups({ a, e }: { a: App; e: Environment }) {
                   <div className="flex flex-wrap justify-end gap-1">
                     {b.sync_app && (
                       <Button size="sm" variant="outline" asChild>
-                        <Link href={buildPath("/sync/apps/:app", { app: b.sync_app })}>In Sync</Link>
+                        <Link href={buildPath("/sync/apps/:app", { app: b.sync_app })}>Open in Sync</Link>
                       </Button>
                     )}
                     {b.snapshots.length > 0 && (

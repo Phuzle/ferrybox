@@ -25,7 +25,7 @@ import { PlanView } from "@/pages/apps/plan-view"
 import { kindWord, nameProblem, newName } from "@/pages/apps/words"
 
 const sources: { id: Exclude<SourceKind, "code">; name: string; what: string; icon: typeof BoxIcon }[] = [
-  { id: "template", name: "Template", what: "A ready app, such as n8n or Uptime Kuma, with its database.", icon: LayoutTemplateIcon },
+  { id: "template", name: "Template", what: "A ready app, such as a wiki or a status page, with its database.", icon: LayoutTemplateIcon },
   { id: "image", name: "Image", what: "One Docker image from a registry.", icon: BoxIcon },
   { id: "compose", name: "Compose file", what: "Your own compose.yaml with several services.", icon: FileCodeIcon },
 ]

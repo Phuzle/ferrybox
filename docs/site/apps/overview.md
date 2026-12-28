@@ -9,11 +9,11 @@ Apps is new. Every page says **Beta**. An update can have a short gap of a few s
 
 ## Words
 
-Example: you put n8n online on the host `app-1`, at `n8n.example.com`.
+Example: you put a wiki online on the host `app-1`, at `wiki.example.com`.
 
 | Word | What it is | In the example |
 | --- | --- | --- |
-| **App** | What you put online. Its name never changes | `n8n` |
+| **App** | What you put online. Its name never changes | `wiki` |
 | **Service** | One part of the app, one container | `web` and `db` |
 | **Environment** | One copy of the app on one host. The first is `production` | `production` on `app-1` |
 | **Version** | What runs, with every image pinned. It never changes | Version 3 |

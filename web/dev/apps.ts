@@ -3,9 +3,10 @@
 // wrapped: {"apps": [...]}, {"versions": [...]}, {"deployments": [...]});
 // the shapes no part fixes yet are the screens' own (see pages/apps/api.ts).
 //
-// ?apps=<world> on the page's address picks what there is:
+// ?apps=<world> on the page's address (or MOCK_APPS) picks what there is,
+// until another one is given:
 //
-//	(none given)  a few apps: one deploying now, one that went back, one stopped
+//	little        a few apps: one deploying now, one that went back, one stopped
 //	none          no apps yet; web-prod takes apps
 //	nohost        no apps and no host takes apps yet
 //	many          40 apps on two hosts, every state
@@ -394,7 +395,7 @@ setInterval(() => {
   }
 }, 1_000)
 
-const clock = (ms: number) => new Date(ms).toISOString().slice(11, 19)
+const clock = (ms: number) => new Date(ms).toTimeString().slice(0, 8)
 
 function logOf(w: World, d: Deployment): string {
   const out: string[] = []
@@ -420,9 +421,15 @@ function logOf(w: World, d: Deployment): string {
 function foundServices(src: SourceRef, w: World, port?: number): Service[] {
   if (src.kind === "image") return [svc("web", "web", { port: port ?? 3000 })]
   if (src.kind === "template") return templates.find((t) => t.name === src.template)?.kinds.map((k, i) => svc(k === "data" ? "db" : i === 0 ? "web" : k, k)) ?? []
-  const names = [...(src.compose ?? "").matchAll(/^ {2}([a-z0-9_-]+):\s*$/gm)].map((m) => m[1])
   void w
-  return names.map((n) => svc(n, /db|postgres|mysql|redis|mongo/.test(n) ? "data" : /worker|queue/.test(n) ? "worker" : /cron|job|migrate/.test(n) ? "job" : "web"))
+  return composeServices(src.compose ?? "").map(([n]) => svc(n, /db|postgres|mysql|redis|mongo/.test(n) ? "data" : /worker|queue/.test(n) ? "worker" : /cron|job|migrate/.test(n) ? "job" : "web"))
+}
+
+// composeServices is each service of a compose file's services block, with
+// its image (a rough reading: enough for the mock).
+function composeServices(text: string): [name: string, image: string][] {
+  const block = /^services:\s*\n((?:[ \t].*\n?|\s*\n)*)/m.exec(text)?.[1] ?? ""
+  return [...block.matchAll(/^ {2}([a-z0-9_-]+):\s*\n((?: {4,}.*\n?)*)/gm)].map((m) => [m[1], /image:\s*(\S+)/.exec(m[2])?.[1] ?? ""])
 }
 
 function planOf(w: World, host: string, app: string, env: string, from: number, services: Service[], images: string[], more: Partial<Plan> = {}): Plan {
@@ -507,7 +514,8 @@ function newAppPlan(w: World, n: NewApp): Plan | Response {
   if (no) return no
   if (n.source.kind === "compose" && foundServices(n.source, w).length === 0) return fail(400, "the compose file has no services", "bad_compose")
   const services = n.services?.length ? n.services.map((s) => svc(s.name, s.kind, s.port ? { port: s.port } : {})) : foundServices(n.source, w)
-  const images = services.map((s) => (s.kind === "data" ? "postgres:17" : image || `ghcr.io/example/${n.name}-${s.name}:latest`))
+  const fromCompose = n.source.kind === "compose" ? Object.fromEntries(composeServices(n.source.compose ?? "")) : {}
+  const images = services.map((s) => fromCompose[s.name] || (s.kind === "data" ? "postgres:17" : image || `ghcr.io/example/${n.name}-${s.name}:latest`))
   const taken = (d: string) => w.apps.some((a) => a.environments.some((e) => e.domains.some((x) => x.name === d)))
   const doms = (n.domains ?? []).map((d) => domain(d.name, n.host, d.service, d.name.endsWith(".example.net") ? "ok" : "missing", { http: d.http, certificate: undefined }))
   const clash = doms.find((d) => taken(d.name))
@@ -1082,11 +1090,16 @@ function logStream(g: Got, service: string, req: Request): Response {
 
 // appsRoutes are the routes, in the order to match them (fixed paths before
 // {app}). The world comes from ?apps= on the page's address.
+// The world stays until another one is given (?apps=little is the first).
+let picked = Bun.env.MOCK_APPS ?? ""
+
 export const appsRoutes: AppsRoute[] = routes.map((r) => ({
   method: r.method,
   pattern: r.pattern,
   handle: async (c) => {
-    const name = asked(c, "apps") ?? ""
+    const given = asked(c, "apps")
+    if (given !== undefined) picked = given === "little" ? "" : given
+    const name = picked
     if (name === "failed") return fail(500, "the apps database could not be read: disk I/O error")
     if (name === "slow") await sleep(4_000)
     const w = world(name === "slow" ? "" : name)

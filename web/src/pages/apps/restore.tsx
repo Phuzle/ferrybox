@@ -123,7 +123,7 @@ export function RestorePage({ app }: { app: string }) {
               {b.snapshots.map((s) => (
                 <TableRow key={s.tag} className="cursor-pointer" onClick={() => setPick(s.tag)} aria-selected={pick === s.tag}>
                   <TableCell>
-                    <input type="radio" name="snap" checked={pick === s.tag} onChange={() => setPick(s.tag)} aria-label={`Backup from ${dateTime(s.made)}`} className="accent-primary" />
+                    <input type="radio" name="snap" checked={pick === s.tag} onChange={() => setPick(s.tag)} aria-label={`Backup from ${dateTime(s.made)}`} className="size-4 accent-primary outline-none dark:scheme-dark" />
                   </TableCell>
                   <TableCell>
                     {dateTime(s.made)} <span className="text-muted-foreground">({timeAgo(s.made)})</span>
@@ -172,7 +172,7 @@ export function RestorePage({ app }: { app: string }) {
                 ))}
               </TableBody>
             </Table>
-            <p className="text-muted-foreground">Rows written since the backup are lost after the swap. The database of now is kept beside it, so the swap can be undone.</p>
+            <p className="text-muted-foreground">Rows written since the backup are lost after the swap. ferrybox keeps the database of now beside it, stopped, so nothing is deleted.</p>
           </Section>
           {job.state === "ready" ? (
             <div className="flex flex-wrap gap-2">

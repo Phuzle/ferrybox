@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 
 import { notificationPage } from "../src/lib/links"
 import { changeInvalidations, invalidationsFor } from "../src/lib/query-events"
-import { appPath, deploymentPath, domainHref, newAppPath, restorePath, type App, type Deployment, type Domain, type Environment } from "../src/pages/apps/api"
+import { appPath, confirmed, deploymentPath, domainHref, newAppPath, restorePath, type App, type Deployment, type Domain, type Environment } from "../src/pages/apps/api"
 import { appTone, appWhy, daysLeft, deploymentWhy, domainTone, domainWord, envState, hostWord, isRunning, nameProblem, newName, sortApps, worst } from "../src/pages/apps/words"
 
 const now = new Date(2026, 11, 29, 12, 0).getTime()
@@ -107,6 +107,11 @@ describe("paths", () => {
     expect(deploymentPath(12)).toBe("/apps/deployments/12")
     expect(newAppPath("app-1")).toBe("/apps/new?host=app-1")
     expect(restorePath("shop", "production", "db")).toBe("/apps/shop/backups/restore?db=db")
+  })
+  test("a token joins a query that is there already", () => {
+    expect(confirmed("/v1/apps/shop", "t1")).toBe("/v1/apps/shop?confirm=t1")
+    expect(confirmed("/v1/x/restore?snapshot=s1", "t1")).toBe("/v1/x/restore?snapshot=s1&confirm=t1")
+    expect(confirmed("/v1/apps/shop?volume=a&volume=b", "t1")).toBe("/v1/apps/shop?volume=a&volume=b&confirm=t1")
   })
 })
 

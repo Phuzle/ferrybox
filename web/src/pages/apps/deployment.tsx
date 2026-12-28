@@ -42,7 +42,11 @@ function useLog(id: string, running: boolean) {
     pollMs: running ? 3_000 : undefined,
     fetcher: async () => {
       for (let i = 0; i < 8; i++) {
-        const part = await appsApi.log(Number(id), got.current.offset)
+        const from = got.current.offset
+        const part = await appsApi.log(Number(id), from)
+        // Two reads at once (a poll and a change event) start at the same
+        // offset: only the first one adds its part.
+        if (got.current.offset !== from) break
         got.current = { text: got.current.text + part.text, offset: part.offset }
         if (!part.text || part.done) break
       }

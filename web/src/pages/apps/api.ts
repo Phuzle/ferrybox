@@ -262,7 +262,11 @@ async function ask<T>(method: string, path: string, body?: unknown): Promise<T> 
     throw e
   }
 }
-const confirmed = (path: string, token: string, more: Record<string, string | undefined> = {}) => withSearch(path, { ...more, confirm: token })
+// confirmed adds the token to a path that may have a query already.
+export const confirmed = (path: string, token: string, more: Record<string, string | undefined> = {}) => {
+  const [base, query = ""] = path.split("?")
+  return withSearch(base, { ...more, confirm: token }, query)
+}
 
 export type LogPart = { text: string; offset: number; done?: boolean }
 
