@@ -88,8 +88,13 @@ export function NewAppPage() {
     if (step > 0 && rows.length === 0) setSearchParams({ step: undefined }, { replace: true })
   }, [step, rows.length])
 
+  // A question left as it was sends its default; made-up ones the daemon makes.
+  const filled = () => Object.fromEntries((t?.questions ?? []).flatMap((q) => {
+    const v = answers[q.name]?.trim() || q.default
+    return v && !(q.made_up && !answers[q.name]?.trim()) ? [[q.name, v]] : []
+  }))
   const source = (): SourceRef =>
-    from === "template" ? { kind: "template", template, answers } : from === "image" ? { kind: "image", image: image.trim() } : { kind: "compose", compose }
+    from === "template" ? { kind: "template", template, answers: filled() } : from === "image" ? { kind: "image", image: image.trim() } : { kind: "compose", compose }
   const request = (withChoices: boolean): NewApp => ({
     name: appName,
     host: onHost,

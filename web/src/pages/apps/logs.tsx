@@ -19,7 +19,6 @@ function useAppLog(app: string, env: string, service: string, on: boolean): LogS
   const [log, setLog] = React.useState<LogState>(newLog)
   React.useEffect(() => {
     if (!on || !service) return
-    setLog(newLog)
     const s = new LogStream({ connect: (after, signal) => appsApi.logStream(app, env, service, after, signal), onChange: setLog })
     s.start()
     return () => s.stop()
@@ -31,11 +30,6 @@ export function AppLogs({ a, e }: { a: App; e: Environment }) {
   const services = a.services.filter((s) => s.containers?.some((c) => c.environment === e.name))
   const [service, setService] = React.useState(services.find((s) => s.kind === "web")?.name ?? services[0]?.name ?? "")
   const [follow, setFollow] = React.useState(true)
-  const log = useAppLog(a.name, e.name, service, follow)
-  const box = React.useRef<HTMLPreElement>(null)
-  React.useEffect(() => {
-    if (follow && box.current) box.current.scrollTop = box.current.scrollHeight
-  }, [log.rows, follow])
   if (services.length === 0) return <Nothing>Nothing runs yet, so there is no log.</Nothing>
   return (
     <>
@@ -45,8 +39,22 @@ export function AppLogs({ a, e }: { a: App; e: Environment }) {
           <Switch id="follow" checked={follow} onCheckedChange={setFollow} />
           <Label htmlFor="follow">Follow</Label>
         </div>
-        {follow && linkWord[log.link] && <span className="text-muted-foreground">{linkWord[log.link]}</span>}
       </div>
+      {/* A new key per service starts its log from nothing. */}
+      <ServiceLog key={service} app={a.name} env={e.name} service={service} follow={follow} />
+    </>
+  )
+}
+
+function ServiceLog({ app, env, service, follow }: { app: string; env: string; service: string; follow: boolean }) {
+  const log = useAppLog(app, env, service, follow)
+  const box = React.useRef<HTMLPreElement>(null)
+  React.useEffect(() => {
+    if (follow && box.current) box.current.scrollTop = box.current.scrollHeight
+  }, [log.rows, follow])
+  return (
+    <>
+      {follow && linkWord[log.link] && <span className="text-muted-foreground">{linkWord[log.link]}</span>}
       <CodeBox ref={box} role="log" aria-label={`Log of ${service}`} className="max-h-[28rem]">
         {log.rows.length === 0 && <span className="text-muted-foreground">{log.why ?? (log.link === "ended" ? "No lines." : "Reading…")}</span>}
         {log.rows.map((l) => {

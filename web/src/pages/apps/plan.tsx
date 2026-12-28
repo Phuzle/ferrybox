@@ -20,12 +20,13 @@ export function PlanPage({ app }: { app: string }) {
   const [plan, setPlan] = React.useState<Plan>()
   const [error, setError] = React.useState<unknown>()
   const [busy, setBusy] = React.useState(false)
-  const load = React.useCallback(() => {
+  const fetchPlan = React.useCallback(() => appsApi.plan(app, env).then(setPlan, setError), [app, env])
+  React.useEffect(() => void fetchPlan(), [fetchPlan])
+  const load = () => {
     setError(undefined)
     setPlan(undefined)
-    appsApi.plan(app, env).then(setPlan, setError)
-  }, [app, env])
-  React.useEffect(load, [load])
+    void fetchPlan()
+  }
 
   const deploy = async () => {
     if (!plan?.confirm) return
