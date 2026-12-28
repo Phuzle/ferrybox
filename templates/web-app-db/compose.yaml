@@ -1,0 +1,55 @@
+{
+  "services": {
+    "web": {
+      "image": "${IMAGE}",
+      "environment": {
+        "PORT": "${PORT}",
+        "DATABASE_URL": "postgres://app:${DB_PASSWORD}@db:5432/app",
+        "REDIS_URL": "redis://:${REDIS_PASSWORD}@cache:6379/0"
+      },
+      "expose": ["${PORT}"],
+      "healthcheck": {
+        "test": ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:${PORT}${HEALTH_PATH} || curl -fsS -o /dev/null http://127.0.0.1:${PORT}${HEALTH_PATH} || exit 1"],
+        "interval": "5s",
+        "timeout": "5s",
+        "retries": 12,
+        "start_period": "30s"
+      }
+    },
+    "db": {
+      "image": "postgres:17.12-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325",
+      "environment": {
+        "POSTGRES_USER": "app",
+        "POSTGRES_PASSWORD": "${DB_PASSWORD}",
+        "POSTGRES_DB": "app"
+      },
+      "volumes": ["db-data:/var/lib/postgresql/data"],
+      "healthcheck": {
+        "test": ["CMD-SHELL", "pg_isready -q -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""],
+        "interval": "5s",
+        "timeout": "5s",
+        "retries": 12,
+        "start_period": "60s"
+      }
+    },
+    "cache": {
+      "image": "redis:8.6.10-alpine@sha256:5624857f9a20b7d187dcf8d14b2aa7a5e4bf853ffb8658ceb83b6dfa74d6ab22",
+      "command": ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD}"],
+      "environment": {
+        "REDIS_PASSWORD": "${REDIS_PASSWORD}"
+      },
+      "volumes": ["cache-data:/data"],
+      "healthcheck": {
+        "test": ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli -h 127.0.0.1 ping | grep -q PONG"],
+        "interval": "5s",
+        "timeout": "5s",
+        "retries": 12,
+        "start_period": "20s"
+      }
+    }
+  },
+  "volumes": {
+    "db-data": {},
+    "cache-data": {}
+  }
+}

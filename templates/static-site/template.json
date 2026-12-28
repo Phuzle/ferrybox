@@ -1,0 +1,21 @@
+{
+  "title": "Static website",
+  "what": "A web server for a folder of files. The files live in the volume site; it starts with a welcome page.",
+  "icon": "globe",
+  "services": { "web": { "kind": "web", "port": 80 } },
+  "backup": [{ "service": "web", "engine": "volume", "volume": "site" }],
+  "memory_mb": 64,
+  "platforms": {
+    "web": {
+      "linux/amd64": "sha256:e34b30a4e3653605a212b827a52133b54fb40b187547e5899ecd5f0cbe5f9e90",
+      "linux/arm64": "sha256:5cb308c346c6d2bea51b7d4b71c2a60833d97925e5460a9eb18d656016aa9559"
+    }
+  },
+  "about": {
+    "docs": "https://nginx.org/en/docs/",
+    "image": "https://hub.docker.com/_/nginx",
+    "source": "https://github.com/nginx/nginx",
+    "license": "BSD-2-Clause",
+    "logo": "none: NGINX is a trademark of F5, so ferrybox shows a plain icon"
+  }
+}
