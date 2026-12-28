@@ -533,3 +533,51 @@ func TestDomainsHostsOwner(t *testing.T) {
 		t.Error("a second owner")
 	}
 }
+
+func TestCertificatesGoWithTheirDomain(t *testing.T) {
+	st := appstest.Store(t)
+	a := newApp(t, st, "shop")
+	staging, err := st.AddEnvironment(ctx, "shop", "staging", "app-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nb := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for env, name := range map[int64]string{a.Environments[0].ID: "shop.example.com", staging.ID: "staging.example.com"} {
+		if _, err := st.AddDomain(ctx, env, apps.Domain{Name: name, Service: "web"}); err != nil {
+			t.Fatal(err)
+		}
+		st.SaveCertificate(ctx, apps.Certificate{Domain: name, NotBefore: nb, NotAfter: nb})
+	}
+	count := func() (n int) {
+		st.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM apps_certificates`).Scan(&n)
+		return n
+	}
+	if err := st.DeleteEnvironment(ctx, "shop", "staging"); err != nil || count() != 1 {
+		t.Errorf("after DeleteEnvironment: %d certificates, %v", count(), err)
+	}
+	if err := st.DeleteApp(ctx, "shop"); err != nil || count() != 0 {
+		t.Errorf("after DeleteApp: %d certificates, %v", count(), err)
+	}
+}
+
+func TestHistoryHidesValuesOfLaterSecrets(t *testing.T) {
+	st := appstest.Store(t)
+	env := newApp(t, st, "shop").Environments[0].ID
+	value := fakeSecret()
+	r1, _ := st.SaveVariables(ctx, env, 0, []apps.VariableChange{{Name: "KEY", Value: value}, {Name: "MODE", Value: "live"}})
+	r2, _ := st.SaveVariables(ctx, env, r1, []apps.VariableChange{{Name: "KEY", Value: value, Secret: true}})
+	if _, err := st.SaveVariables(ctx, env, r2, []apps.VariableChange{{Name: "KEY", Value: "plain-now"}}); err != nil {
+		t.Fatal(err)
+	}
+	hist, _ := st.VariableHistory(ctx, env)
+	b, _ := json.Marshal(hist)
+	if strings.Contains(string(b), value) {
+		t.Error("history gives a value that was secret at a later revision")
+	}
+	if !strings.Contains(string(b), "plain-now") || !strings.Contains(string(b), "live") {
+		t.Errorf("history hides plain values it may show: %s", b)
+	}
+	if vals, err := st.Values(ctx, env, r1); err != nil || vals[0].Value != value {
+		t.Errorf("Values(%d) from the table: %v", r1, err)
+	}
+}

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/keys/store"
@@ -40,6 +41,8 @@ type Store struct {
 	Secrets store.Store
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
+
+	mu sync.Mutex // around SaveVariables
 }
 
 type querier interface {
@@ -330,8 +333,14 @@ func (s *Store) DeleteApp(ctx context.Context, name string) error {
 		if domains, err = ints(ctx, tx, `SELECT d.id FROM apps_domains d JOIN apps_environments e ON e.id = d.environment_id WHERE e.app_id = ?`, id); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `DELETE FROM apps_apps WHERE id = ?`, id)
-		return err
+		if _, err := tx.ExecContext(ctx, `DELETE FROM apps_certificates WHERE domain IN (SELECT d.name FROM apps_domains d
+			JOIN apps_environments e ON e.id = d.environment_id WHERE e.app_id = ?)`, id); err != nil {
+			return fmt.Errorf("apps: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM apps_apps WHERE id = ?`, id); err != nil {
+			return fmt.Errorf("apps: %w", err)
+		}
+		return nil
 	})
 	if err != nil {
 		return err
@@ -526,16 +535,28 @@ func (s *Store) SetCurrent(ctx context.Context, environment int64, number int) e
 // DeleteEnvironment removes one environment's record and its secrets. Its
 // id is never given again.
 func (s *Store) DeleteEnvironment(ctx context.Context, app, env string) error {
-	id, err := s.EnvironmentID(ctx, app, env)
+	var id int64
+	var domains []int64
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		err := tx.QueryRowContext(ctx, `SELECT e.id FROM apps_environments e JOIN apps_apps a ON a.id = e.app_id
+			WHERE a.name = ? AND e.name = ?`, app, env).Scan(&id)
+		if err != nil {
+			return notFound(fmt.Sprintf("environment %q of %q", env, app), err)
+		}
+		if domains, err = ints(ctx, tx, `SELECT id FROM apps_domains WHERE environment_id = ?`, id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM apps_certificates WHERE domain IN (SELECT name FROM apps_domains
+			WHERE environment_id = ?)`, id); err != nil {
+			return fmt.Errorf("apps: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM apps_environments WHERE id = ?`, id); err != nil {
+			return fmt.Errorf("apps: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
 		return err
-	}
-	domains, err := ints(ctx, s.DB, `SELECT id FROM apps_domains WHERE environment_id = ?`, id)
-	if err != nil {
-		return err
-	}
-	if _, err := s.DB.ExecContext(ctx, `DELETE FROM apps_environments WHERE id = ?`, id); err != nil {
-		return fmt.Errorf("apps: %w", err)
 	}
 	return s.forgetSecrets([]int64{id}, domains)
 }
@@ -545,20 +566,30 @@ func (s *Store) DeleteEnvironment(ctx context.Context, app, env string) error {
 // VersionSums gives a version's Sum and CodeSum: CodeSum is "sha256:" over
 // Compose, Images, Services and Written; Sum over CodeSum and Variables.
 func VersionSums(v Version) (sum, codeSum string) {
+	// Nil and empty lists sum the same: the tables give [] for both.
 	services := slices.Clone(v.Services)
 	for i := range services {
 		services[i].Containers = nil
+		services[i].Volumes = nilIfEmpty(services[i].Volumes)
+		services[i].Env = nilIfEmpty(services[i].Env)
 	}
 	code, _ := json.Marshal(struct {
 		Compose  string        `json:"compose"`
-		Images   []ImagePin    `json:"images"`
-		Services []Service     `json:"services"`
-		Written  []WrittenFile `json:"written"`
-	}{v.Compose, v.Images, services, v.Written})
+		Images   []ImagePin    `json:"images,omitempty"`
+		Services []Service     `json:"services,omitempty"`
+		Written  []WrittenFile `json:"written,omitempty"`
+	}{v.Compose, nilIfEmpty(v.Images), nilIfEmpty(services), nilIfEmpty(v.Written)})
 	c := sha256.Sum256(code)
 	codeSum = "sha256:" + hex.EncodeToString(c[:])
 	all := sha256.Sum256([]byte(codeSum + "\n" + strconv.Itoa(v.Variables)))
 	return "sha256:" + hex.EncodeToString(all[:]), codeSum
+}
+
+func nilIfEmpty[T any](l []T) []T {
+	if len(l) == 0 {
+		return nil
+	}
+	return l
 }
 
 // AddVersion makes the environment's next version from v (Compose,
@@ -567,6 +598,7 @@ func VersionSums(v Version) (sum, codeSum string) {
 // one that exists. There is no way to change a version afterwards.
 func (s *Store) AddVersion(ctx context.Context, environment int64, v Version) (Version, error) {
 	v.Sum, v.CodeSum = VersionSums(v)
+	v.Services = slices.Clone(v.Services) // the caller's own list stays as it is
 	for i := range v.Services {
 		v.Services[i].Containers = nil
 	}
@@ -911,85 +943,125 @@ func (s *Store) SaveVariables(ctx context.Context, environment int64, revision i
 			}
 		}
 	}
-	next := revision
-	err := s.tx(ctx, func(tx *sql.Tx) error {
-		var rev int
-		if err := tx.QueryRowContext(ctx, `SELECT variables_revision FROM apps_environments WHERE id = ?`, environment).Scan(&rev); err != nil {
-			return notFound("environment", err)
+	// The secret store may wait (a Keychain prompt), so it is never called
+	// inside a transaction: read, work out the change, write the secrets,
+	// then a short transaction that checks the revision again. mu keeps two
+	// saves of this Store from crossing.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var rev int
+	if err := s.DB.QueryRowContext(ctx, `SELECT variables_revision FROM apps_environments WHERE id = ?`, environment).Scan(&rev); err != nil {
+		return 0, notFound("environment", err)
+	}
+	if rev != revision {
+		return 0, fmt.Errorf("%w: the variables are at revision %d, not %d", ErrChanged, rev, revision)
+	}
+	type cur struct {
+		secret bool
+		value  string
+	}
+	now := map[string]cur{}
+	rows, err := s.DB.QueryContext(ctx, `SELECT name, secret, value FROM apps_variables WHERE environment_id = ?`, environment)
+	if err != nil {
+		return 0, fmt.Errorf("apps: %w", err)
+	}
+	for rows.Next() {
+		var n, v string
+		var sec int
+		if err := rows.Scan(&n, &sec, &v); err != nil {
+			rows.Close()
+			return 0, fmt.Errorf("apps: %w", err)
 		}
-		if rev != revision {
-			return fmt.Errorf("%w: the variables are at revision %d, not %d", ErrChanged, rev, revision)
-		}
-		type cur struct {
-			secret bool
-			value  string
-		}
-		now := map[string]cur{}
-		rows, err := tx.QueryContext(ctx, `SELECT name, secret, value FROM apps_variables WHERE environment_id = ?`, environment)
-		if err != nil {
-			return fmt.Errorf("apps: %w", err)
-		}
-		for rows.Next() {
-			var n, v string
-			var sec int
-			if err := rows.Scan(&n, &sec, &v); err != nil {
-				rows.Close()
-				return fmt.Errorf("apps: %w", err)
+		now[n] = cur{sec == 1, v}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, fmt.Errorf("apps: %w", err)
+	}
+	secrets, err := s.secretValues(environment, rev)
+	if err != nil {
+		return 0, err
+	}
+	next := rev + 1
+	at := ts(s.now())
+	var diffs []VariableDiff
+	for _, c := range changes {
+		// Secret is the variable's state after the change (before it, for a
+		// removal); a secret's values are never in a diff, and neither is an
+		// old secret value of one that is now plain.
+		old, had := now[c.Name]
+		d := VariableDiff{Name: c.Name, Secret: c.Secret}
+		switch {
+		case c.Remove && !had:
+			continue
+		case c.Remove:
+			d.Change, d.Secret = "removed", old.secret
+			if !old.secret {
+				d.Old = old.value
 			}
-			now[n] = cur{sec == 1, v}
+			delete(secrets, c.Name)
+		case !had:
+			d.Change = "added"
+		case old.secret == c.Secret && (c.Secret && secrets[c.Name] == c.Value || !c.Secret && old.value == c.Value):
+			continue // the same as now
+		default:
+			d.Change = "changed"
 		}
-		rows.Close()
-		secrets, err := s.secretValues(environment, rev)
-		if err != nil {
-			return err
-		}
-		next = rev + 1
-		at := ts(s.now())
-		var diffs []VariableDiff
-		for _, c := range changes {
-			// Secret is the variable's state after the change (before it,
-			// for a removal); a secret's values are never in a diff, and
-			// neither is an old secret value of one that is now plain.
-			old, had := now[c.Name]
-			d := VariableDiff{Name: c.Name, Secret: c.Secret}
-			switch {
-			case c.Remove && !had:
-				continue
-			case c.Remove:
-				d.Change, d.Secret = "removed", old.secret
-				if !old.secret {
+		if !c.Remove {
+			delete(secrets, c.Name)
+			if c.Secret {
+				secrets[c.Name] = c.Value
+			} else {
+				d.New = c.Value
+				if had && !old.secret {
 					d.Old = old.value
 				}
-				delete(secrets, c.Name)
-			case !had:
-				d.Change = "added"
-			case old.secret == c.Secret && (c.Secret && secrets[c.Name] == c.Value || !c.Secret && old.value == c.Value):
-				continue // the same as now
-			default:
-				d.Change = "changed"
 			}
-			if !c.Remove {
-				delete(secrets, c.Name)
-				if c.Secret {
-					secrets[c.Name] = c.Value
-				} else {
-					d.New = c.Value
-					if had && !old.secret {
-						d.Old = old.value
-					}
+		}
+		diffs = append(diffs, d)
+	}
+	if len(diffs) == 0 {
+		return rev, nil
+	}
+
+	// The secrets of the new revision go in first, so a revision in the
+	// table always has its secrets. An entry of that revision left by a save
+	// that failed later is replaced, or removed when no secret is left.
+	if s.Secrets != nil {
+		id := EnvSecretID(environment, next)
+		if len(secrets) == 0 {
+			if err := s.Secrets.Delete(id); err != nil && !errors.Is(err, store.ErrNotFound) {
+				return 0, fmt.Errorf("apps: secrets: %w", err)
+			}
+		} else {
+			b, _ := json.Marshal(secrets)
+			err := s.Secrets.Put(id, b)
+			if errors.Is(err, store.ErrExists) {
+				if err = s.Secrets.Delete(id); err == nil {
+					err = s.Secrets.Put(id, b)
 				}
 			}
-			diffs = append(diffs, d)
+			store.Wipe(b)
+			if err != nil {
+				return 0, fmt.Errorf("apps: secrets: %w", err)
+			}
 		}
-		if len(diffs) == 0 {
-			next = rev
-			return nil
+	}
+
+	err = s.tx(ctx, func(tx *sql.Tx) error {
+		var again int
+		if err := tx.QueryRowContext(ctx, `SELECT variables_revision FROM apps_environments WHERE id = ?`, environment).Scan(&again); err != nil {
+			return notFound("environment", err)
+		}
+		if again != rev {
+			return fmt.Errorf("%w: the variables are at revision %d, not %d", ErrChanged, again, revision)
 		}
 		for _, d := range diffs {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO apps_variable_changes (environment_id, revision, name, change, secret, old, new, made_at)
 				VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, environment, next, d.Name, d.Change, b2i(d.Secret), d.Old, d.New, at); err != nil {
 				return fmt.Errorf("apps: %w", err)
 			}
+			var err error
 			if d.Change == "removed" {
 				_, err = tx.ExecContext(ctx, `DELETE FROM apps_variables WHERE environment_id = ? AND name = ?`, environment, d.Name)
 			} else {
@@ -1005,24 +1077,6 @@ func (s *Store) SaveVariables(ctx context.Context, environment int64, revision i
 		if _, err := tx.ExecContext(ctx, `UPDATE apps_environments SET variables_revision = ? WHERE id = ?`, next, environment); err != nil {
 			return fmt.Errorf("apps: %w", err)
 		}
-		// The secrets go in before the commit: a revision in the table
-		// always has its secrets. A failed commit leaves an entry that the
-		// next try replaces.
-		if len(secrets) == 0 || s.Secrets == nil {
-			return nil
-		}
-		b, _ := json.Marshal(secrets)
-		defer store.Wipe(b)
-		id := EnvSecretID(environment, next)
-		err = s.Secrets.Put(id, b)
-		if errors.Is(err, store.ErrExists) {
-			if err = s.Secrets.Delete(id); err == nil {
-				err = s.Secrets.Put(id, b)
-			}
-		}
-		if err != nil {
-			return fmt.Errorf("apps: secrets: %w", err)
-		}
 		return nil
 	})
 	if err != nil {
@@ -1032,8 +1086,19 @@ func (s *Store) SaveVariables(ctx context.Context, environment int64, revision i
 }
 
 // VariableHistory gives an environment's revisions, newest first, with what
-// changed (no secret values).
+// changed. No secret values: not of a secret, and not the earlier plain
+// values of a variable that is secret now or became secret after that entry
+// (they were saved as plain text, and are often the same value). Values
+// still works from the table.
 func (s *Store) VariableHistory(ctx context.Context, environment int64) ([]VariableRevision, error) {
+	secretNow, err := strings1(ctx, s.DB, `SELECT name FROM apps_variables WHERE environment_id = ? AND secret = 1`, environment)
+	if err != nil {
+		return nil, err
+	}
+	secretLater := map[string]bool{}
+	for _, n := range secretNow {
+		secretLater[n] = true
+	}
 	rows, err := s.DB.QueryContext(ctx, `SELECT revision, name, change, secret, old, new, made_at FROM apps_variable_changes
 		WHERE environment_id = ? ORDER BY revision DESC, name`, environment)
 	if err != nil {
@@ -1049,6 +1114,13 @@ func (s *Store) VariableHistory(ctx context.Context, environment int64) ([]Varia
 			return nil, fmt.Errorf("apps: %w", err)
 		}
 		d.Secret = secret == 1
+		if secretLater[d.Name] {
+			d.Old, d.New = "", ""
+		}
+		// Newest first: an entry that is secret hides every older one.
+		if d.Secret {
+			secretLater[d.Name] = true
+		}
 		if len(out) == 0 || out[len(out)-1].Revision != rev {
 			out = append(out, VariableRevision{Revision: rev, Made: pt(made)})
 		}
@@ -1171,14 +1243,23 @@ func (s *Store) SetDomainPassword(ctx context.Context, name string, on bool) err
 	return rowsOrNotFound(res, err, "domain "+strconv.Quote(name))
 }
 
-// DeleteDomain removes a domain and its password hash.
+// DeleteDomain removes a domain, its certificate row and its password hash.
 func (s *Store) DeleteDomain(ctx context.Context, name string) error {
-	id, _, err := s.DomainID(ctx, name)
+	var id int64
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM apps_domains WHERE name = ?`, name).Scan(&id); err != nil {
+			return notFound("domain "+strconv.Quote(name), err)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM apps_certificates WHERE domain = ?`, name); err != nil {
+			return fmt.Errorf("apps: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM apps_domains WHERE id = ?`, id); err != nil {
+			return fmt.Errorf("apps: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
 		return err
-	}
-	if _, err := s.DB.ExecContext(ctx, `DELETE FROM apps_domains WHERE id = ?`, id); err != nil {
-		return fmt.Errorf("apps: %w", err)
 	}
 	return s.forgetSecrets(nil, []int64{id})
 }
