@@ -149,7 +149,7 @@ func Alerts(certs []apps.Certificate, now time.Time) []Alert {
 				Title: "Caddy could not renew the certificate of " + c.Domain,
 				Body:  "It ends on " + c.NotAfter.Format("2 January 2006") + ". Caddy said: " + c.RenewError})
 		}
-		if left := c.NotAfter.Sub(now); left < ExpiringWithin {
+		if left := c.NotAfter.Sub(now); left < warnWithin(c) {
 			title := "The certificate of " + c.Domain + " ends in " + days(left)
 			if left <= 0 {
 				title = "The certificate of " + c.Domain + " has ended"
@@ -159,6 +159,17 @@ func Alerts(certs []apps.Certificate, now time.Time) []Alert {
 		}
 	}
 	return out
+}
+
+// warnWithin is ExpiringWithin, or a sixth of the certificate's life when
+// that is shorter: Caddy renews when a third is left, so a short-lived
+// certificate (Caddy's own authority gives 12 hours) warns only when its
+// renewal is late too.
+func warnWithin(c apps.Certificate) time.Duration {
+	if life := c.NotAfter.Sub(c.NotBefore); !c.NotBefore.IsZero() && life > 0 && life/6 < ExpiringWithin {
+		return life / 6
+	}
+	return ExpiringWithin
 }
 
 func days(d time.Duration) string {
