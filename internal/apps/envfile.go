@@ -11,6 +11,26 @@ import (
 // reads in .env and in ${NAME}.
 var VariablePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,199}$`)
 
+// CheckVariableName says why name can't be a variable, or nil. Besides
+// VariablePattern, docker compose takes its own settings from .env
+// (COMPOSE_*, DOCKER_*): those names, and a few that steer programs, are
+// kept out.
+func CheckVariableName(name string) error {
+	if !VariablePattern.MatchString(name) {
+		return fmt.Errorf("%q can't be the name of a variable: letters, digits and _ only, not a digit first", name)
+	}
+	up := strings.ToUpper(name)
+	if up == "PATH" || up == "LC_ALL" {
+		return fmt.Errorf("%s can't be a variable: it steers the programs on the host", name)
+	}
+	for _, p := range []string{"COMPOSE_", "DOCKER_", "BUILDKIT_", "BUILDX_", "LD_"} {
+		if strings.HasPrefix(up, p) {
+			return fmt.Errorf("%s can't be a variable: names that start with %s steer docker compose or the programs on the host", name, p)
+		}
+	}
+	return nil
+}
+
 // MaxValue is the longest value ferrybox writes into .env.
 const MaxValue = 64 << 10
 
@@ -45,8 +65,8 @@ func WriteEnv(entries []EnvEntry) (string, error) {
 	slices.SortFunc(sorted, func(a, b EnvEntry) int { return strings.Compare(a.Name, b.Name) })
 	var b strings.Builder
 	for i, e := range sorted {
-		if !VariablePattern.MatchString(e.Name) {
-			return "", fmt.Errorf("%q can't be the name of a variable: letters, digits and _ only, not a digit first", e.Name)
+		if err := CheckVariableName(e.Name); err != nil {
+			return "", err
 		}
 		if i > 0 && sorted[i-1].Name == e.Name {
 			return "", fmt.Errorf("the variable %s is there twice", e.Name)

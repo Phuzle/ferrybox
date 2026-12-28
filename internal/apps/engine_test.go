@@ -103,6 +103,17 @@ func (m *memStore) Deployment(_ context.Context, id int64) (Deployment, error) {
 	defer m.mu.Unlock()
 	return m.deps[id], nil
 }
+func (m *memStore) Deployments(_ context.Context, f DeploymentFilter) ([]Deployment, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []Deployment
+	for id := m.nextDep + 100; id > 0; id-- {
+		if d, ok := m.deps[id]; ok && (f.Limit == 0 || len(out) < f.Limit) {
+			out = append(out, d)
+		}
+	}
+	return out, nil
+}
 func (m *memStore) Variables(context.Context, int64) ([]Variable, int, error) {
 	return []Variable{{Name: "TOKEN", Secret: true}}, m.revision, nil
 }

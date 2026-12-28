@@ -72,9 +72,12 @@ end_step() { # [NOTE]
 	step_now=""
 }
 
-state=checking code="" error="" ended="" current=$FROM
-[ -L "$e/current" ] && current=$(readlink "$e/current" | sed 's|.*/||')
-case $current in '' | *[!0-9]*) current=0 ;; esac
+state=checking code="" error="" ended="" current=$FROM going_back=""
+read_current() { # the version the "current" link names, 0 for none
+	current=0
+	[ ! -L "$e/current" ] || current=$(readlink "$e/current" | sed 's|.*/||')
+	case $current in '' | *[!0-9]*) current=0 ;; esac
+}
 
 write_state() {
 	s=$e/state.json
@@ -96,9 +99,15 @@ write_state() {
 		printf '"started":"%s","updated":"%s",' "$started" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 		[ -z "$ended" ] || printf '"ended":"%s",' "$ended"
 		printf '"unit":"%s","helper":"%s"}\n' "$unit" "$helper"
-	} >"$s.tmp" && sync "$s.tmp" 2>/dev/null
-	mv -f "$s.tmp" "$s"
-	sync "$e" 2>/dev/null
+	} >"$s.tmp" 2>/dev/null
+	# Only a whole file takes the place of the last one (a full disk cuts it).
+	if [ "$(tail -c 2 "$s.tmp" 2>/dev/null)" = "}" ] && sync "$s.tmp" 2>/dev/null; then
+		mv -f "$s.tmp" "$s"
+		sync "$e" 2>/dev/null
+	else
+		rm -f "$s.tmp"
+		say "state.json could not be written"
+	fi
 }
 
 finish() { # STATE CODE ERROR
@@ -111,18 +120,49 @@ finish() { # STATE CODE ERROR
 	exit 0
 }
 
-asked_to_stop() { [ -e "$d/stop" ]; }
+# Going back, a stop asked for is not seen: there is nothing left to stop.
+asked_to_stop() { [ -z "$going_back" ] && [ -e "$d/stop" ]; }
 
-# Compose of one version or of the data.
+# Compose of one version or of the data. Nothing is fetched from git or an
+# OCI registry by compose itself.
+export COMPOSE_EXPERIMENTAL_GIT_REMOTE=0 COMPOSE_EXPERIMENTAL_OCI_REMOTE=0
 dc_version() { n=$1; shift; docker compose -p "${app}_${env}_v$n" -f "$e/versions/$n/compose.yaml" "$@"; }
 dc_data() { docker compose -p "$data" -f "$e/data/compose.yaml" "$@"; }
+
+# watch SECONDS COMMAND...: runs a command (not a function) with a time
+# limit, and looks at the stop file meanwhile. 0 when it ended well; 1 with
+# $why when it failed or took too long; 2 when asked to stop.
+watch() {
+	w=$1 n=0
+	shift
+	"$@" &
+	pid=$!
+	while kill -0 "$pid" 2>/dev/null; do
+		if asked_to_stop; then end_cmd "$pid"; why="stopped by the user"; return 2; fi
+		if [ "$n" -ge "$w" ]; then end_cmd "$pid"; why="it took more than $w s"; return 1; fi
+		n=$((n + 1))
+		sleep 1
+	done
+	wait "$pid" && return 0
+	why="it failed"
+	return 1
+}
+end_cmd() { # PID: TERM, then KILL after 10 seconds
+	kill "$1" 2>/dev/null
+	k=0
+	while kill -0 "$1" 2>/dev/null && [ $k -lt 10 ]; do sleep 1; k=$((k + 1)); done
+	kill -9 "$1" 2>/dev/null
+	wait "$1" 2>/dev/null
+}
+UP_SECONDS=$((HEALTH_SECONDS + STOP_SECONDS + 300))
+up_version() { watch "$UP_SECONDS" docker compose -p "${app}_${env}_v$1" -f "$e/versions/$1/compose.yaml" up -d --no-build --pull never; }
 
 # wait_healthy PROJECT SECONDS: 0 when all its containers are healthy, or
 # running with no health check (both for 3 seconds in a row), or jobs that
 # ended with 0. 1 with $why when one stopped, keeps restarting or the time
 # is up; 2 when asked to stop.
 wait_healthy() {
-	p=$1 t=$2 i=0 good=0 why=""
+	p=$1 t=$2 i=0 good=0 why="" base=""
 	while :; do
 		ids=$(docker ps -aq --filter "label=com.docker.compose.project=$p")
 		if [ -z "$ids" ]; then why="no container of $p runs"; return 1; fi
@@ -131,10 +171,15 @@ wait_healthy() {
 			set -- $(docker inspect --format '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{.State.ExitCode}} {{.RestartCount}} {{index .Config.Labels "com.phuzle.ferrybox.service"}}' "$c" 2>/dev/null) x x x x x
 			st=$1 h=$2 ex=$3 rc=$4 svc=$5
 			case " ${JOBS-} " in *" $svc "*) job=1 ;; *) job=0 ;; esac
-			if [ "$rc" != x ] && [ "$rc" -ge 2 ]; then why="$svc keeps restarting (exit $ex)"; return 1; fi
+			# Restarts count from the start of this wait, not over the
+			# container's life.
+			case $rc in '' | *[!0-9]*) rc=0 ;; esac
+			b=$(printf '%s\n' $base | sed -n "s/^$c://p")
+			[ -n "$b" ] || { b=$rc; base="$base $c:$rc"; }
+			if [ $((rc - b)) -ge 2 ]; then why="$svc keeps restarting (exit $ex)"; return 1; fi
 			case $st/$h in
 			running/healthy) ;;
-			running/none) [ "$rc" = 0 ] || all=0 ;;
+			running/none) [ "$rc" = "$b" ] || all=0 ;;
 			exited/*)
 				if [ $job = 1 ] && [ "$ex" = 0 ]; then :; else why="$svc stopped (exit $ex)"; return 1; fi ;;
 			dead/*) why="$svc is dead"; return 1 ;;
@@ -206,19 +251,27 @@ ours() { # KIND NAME: what Docker has of that name carries this environment's la
 }
 
 # bring_back: the old version runs again, or broken.
+# went_back only when the new version is down, Caddy has the old site and the
+# old version is healthy; otherwise broken.
 bring_back() { # CODE WHY
+	going_back=1
 	say "going back to version $FROM: $2"
-	[ -f "$e/versions/$TO/compose.yaml" ] && dc_version "$TO" down --timeout "$STOP_SECONDS"
+	problem=""
+	if [ -f "$e/versions/$TO/compose.yaml" ]; then
+		dc_version "$TO" down --timeout "$STOP_SECONDS" || problem="version $TO could not be taken down"
+	fi
 	if [ "$FROM" = 0 ]; then
 		set_current 0
+		[ -z "$problem" ] || finish broken back_failed "$2; $problem"
 		finish stopped "$1" "$2"
 	fi
-	caddy_old || say "Caddy did not take the old site"
-	if dc_version "$FROM" up -d --no-build --pull never && wait_healthy "$old" "$HEALTH_SECONDS"; then
+	caddy_old || problem="${problem:+$problem; }Caddy did not take the old site"
+	if up_version "$FROM" && wait_healthy "$old" "$HEALTH_SECONDS"; then
 		set_current "$FROM"
+		[ -z "$problem" ] || finish broken back_failed "$2; version $FROM runs again, but $problem"
 		finish went_back "$1" "$2"
 	fi
-	finish broken back_failed "$2; going back failed too: $why"
+	finish broken back_failed "$2; going back failed too: $why${problem:+; $problem}"
 }
 
 # --- start ---
@@ -236,9 +289,23 @@ while ! flock -w 5 9; do
 	say "waiting for another deployment on this host"
 done
 
+read_current
 if [ "$mode" = back ]; then
+	# Only the environment's newest deployment may go back: an older one
+	# would undo what came after it. Nothing is written then.
+	newest=$(ls "$e/deployments" 2>/dev/null | grep -E '^[0-9]+$' | sort -n | tail -n 1)
+	if [ "$newest" != "$id" ]; then
+		say "deployment $newest came after this one: nothing done"
+		exit 1
+	fi
 	step switching
 	bring_back by_user "brought back by the user"
+fi
+# A deployment planned from another version than the one live now is not
+# what was planned.
+if [ "$current" != "$FROM" ]; then
+	step checking
+	finish stopped replaced "version $current is live on this host, not $FROM: plan again"
 fi
 
 step checking
@@ -259,13 +326,21 @@ for v in $VOLUMES; do
 		ours volume "${app}_${env}_$v" || finish stopped other_owner "the volume ${app}_${env}_$v is not ferrybox's"
 	fi
 done
+# docker compose must take ferrybox's copy, before anything stops.
+if ! out=$(dc_version "$TO" config -q 2>&1); then
+	finish stopped "" "docker compose does not take version $TO: $(printf '%s' "$out" | tail -n 1)"
+fi
+if [ -f "$e/data/compose.yaml" ] && ! out=$(dc_data config -q 2>&1); then
+	finish stopped "" "docker compose does not take the data services: $(printf '%s' "$out" | tail -n 1)"
+fi
 end_step
 
 step fetching
 for img in $IMAGES; do
 	asked_to_stop && finish stopped by_user "stopped by the user"
 	say "pull $img"
-	docker pull -q "$img" || finish stopped pull "could not fetch $img"
+	watch 1800 docker pull -q "$img"
+	case $? in 0) ;; 2) finish stopped by_user "stopped by the user" ;; *) finish stopped pull "could not fetch $img: $why" ;; esac
 done
 docker network inspect "$net" >/dev/null 2>&1 || docker network create --label "$L_APP=$app" --label "$L_ENV=$env" "$net" >/dev/null ||
 	finish stopped "" "could not make the network $net"
@@ -275,7 +350,8 @@ for v in $VOLUMES; do
 done
 if [ -f "$e/data/compose.yaml" ]; then
 	say "data services"
-	dc_data up -d --no-build --pull never || finish stopped health "the data services did not start"
+	watch "$UP_SECONDS" docker compose -p "$data" -f "$e/data/compose.yaml" up -d --no-build --pull never
+	case $? in 0) ;; 2) finish stopped by_user "stopped by the user" ;; *) finish stopped health "the data services did not start: $why" ;; esac
 	wait_healthy "$data" "$HEALTH_SECONDS"
 	case $? in 0) ;; 2) finish stopped by_user "stopped by the user" ;; *) finish stopped health "data: $why" ;; esac
 fi
@@ -289,10 +365,18 @@ if [ "$FROM" != 0 ] && [ -f "$e/versions/$FROM/compose.yaml" ]; then
 	say "stop version $FROM"
 	dc_version "$FROM" stop --timeout "$STOP_SECONDS" || bring_back health "the old version did not stop"
 fi
+# Any other version of this environment still running (one left half-started
+# by a helper that was stopped) stops too; data services carry no version.
+for c in $(docker ps -q --filter "label=$L_APP=$app" --filter "label=$L_ENV=$env"); do
+	v=$(docker inspect --format '{{index .Config.Labels "com.phuzle.ferrybox.version"}}' "$c" 2>/dev/null)
+	[ -z "$v" ] || [ "$v" = "$TO" ] || [ "$v" = "<no value>" ] || {
+		say "stop container $c of version $v"
+		docker stop -t "$STOP_SECONDS" "$c" >/dev/null || bring_back health "a container of version $v did not stop"
+	}
+done
 say "start version $TO"
-if ! dc_version "$TO" up -d --no-build --pull never; then
-	bring_back health "version $TO did not start"
-fi
+up_version "$TO"
+case $? in 0) ;; 2) bring_back by_user "stopped by the user" ;; *) bring_back health "version $TO did not start: $why" ;; esac
 wait_healthy "$new" "$HEALTH_SECONDS"
 r=$?
 if [ $r != 0 ]; then

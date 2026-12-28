@@ -166,13 +166,23 @@ var (
 	nameRegexp   = regexp.MustCompile(NamePattern)
 	ownerPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
 	sumPattern   = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
-	imagePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._/:-]{0,250}@sha256:[0-9a-f]{64}$`)
+	imagePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._/:-]{0,250}@sha256:[0-9a-f]{64}$`)
 )
 
+// scriptNames checks an app's and an environment's names before they go in
+// a script that runs as root on the host, and gives them in sh quotes.
+func scriptNames(app, env string) (string, string, error) {
+	if !nameRegexp.MatchString(app) || !nameRegexp.MatchString(env) {
+		return "", "", errors.New("bad app or environment name")
+	}
+	return remotesh.Quote(app), remotesh.Quote(env), nil
+}
+
 func (l Launch) check() error {
+	if _, _, err := scriptNames(l.App, l.Environment); err != nil {
+		return err
+	}
 	switch {
-	case !nameRegexp.MatchString(l.App) || !nameRegexp.MatchString(l.Environment):
-		return fmt.Errorf("bad app or environment name")
 	case l.Deployment <= 0 || !runPattern.MatchString(l.Run):
 		return fmt.Errorf("bad deployment or run")
 	case l.From < 0 || l.To <= 0:
@@ -313,7 +323,9 @@ func (l Launch) Script() (script string, stdin []byte, err error) {
 		fmt.Fprintf(&files, "mv %s.new %s || ans nowrite\nfi\n", vd, vd)
 	}
 	if dt := l.Data; dt != nil {
-		files.WriteString("if [ ! -f \"$e/data/compose.yaml\" ]; then mkdir -p \"$e/data\" && chmod 700 \"$e/data\" || ans nowrite\n")
+		// Written when there is none, or while no data container exists
+		// (a first deployment with a wrong database image can be put right).
+		files.WriteString("if [ ! -f \"$e/data/compose.yaml\" ] || [ -z \"$(docker ps -aq --filter label=com.docker.compose.project=" + remotesh.Quote(fmt.Sprintf(DataProject, l.App, l.Environment)) + ")\" ]; then mkdir -p \"$e/data\" && chmod 700 \"$e/data\" || ans nowrite\n")
 		take(dt.Env, `"$e/data/`+EnvFile+`"`, "600")
 		take(dt.Compose, `"$e/data/compose.yaml"`, "600")
 		files.WriteString("fi\n")
@@ -330,7 +342,8 @@ func (l Launch) Script() (script string, stdin []byte, err error) {
 	if l.Back {
 		mode, launched = "back", "launched-back-"+l.Run
 	}
-	script = strings.NewReplacer("@OWNER@", l.Owner.ID, "@APP@", l.App, "@ENV@", l.Environment, "@ID@", strconv.FormatInt(l.Deployment, 10),
+	qa, qe, _ := scriptNames(l.App, l.Environment)
+	script = strings.NewReplacer("@OWNER@", l.Owner.ID, "@APP@", qa, "@ENV@", qe, "@ID@", strconv.FormatInt(l.Deployment, 10),
 		"@RUN@", l.Run, "@UNIT@", Unit(l.Deployment, l.Run, l.Back), "@MODE@", mode, "@LAUNCHED@", launched,
 		"@TOTAL@", strconv.Itoa(in.Len())).Replace(launchScript)
 	script = strings.Replace(script, "@FILES@\n", files.String(), 1)
@@ -424,10 +437,11 @@ const LogPart = 64 << 10
 
 // Read reads a deployment on host, with the log from off.
 func Read(ctx context.Context, r Runner, host, app, env string, id int64, run string, off int64) (Reading, error) {
-	if !nameRegexp.MatchString(app) || !nameRegexp.MatchString(env) || id <= 0 || !runPattern.MatchString(run) || off < 0 {
+	qa, qe, err := scriptNames(app, env)
+	if err != nil || id <= 0 || !runPattern.MatchString(run) || off < 0 {
 		return Reading{}, errors.New("bad deployment")
 	}
-	script := strings.NewReplacer("@APP@", app, "@ENV@", env, "@ID@", strconv.FormatInt(id, 10), "@UNIT@", Unit(id, run, false),
+	script := strings.NewReplacer("@APP@", qa, "@ENV@", qe, "@ID@", strconv.FormatInt(id, 10), "@UNIT@", Unit(id, run, false),
 		"@OFF@", strconv.FormatInt(off, 10), "@PART@", strconv.Itoa(LogPart)).Replace(readScript)
 	out, err := r.Run(ctx, host, script, nil)
 	if err != nil {
@@ -476,10 +490,11 @@ const stopScript = `d=` + AppsDir + `/@APP@/@ENV@/deployments/@ID@
 // AskStop asks a running helper to stop: before the switch it ends as
 // stopped, during it it goes back.
 func AskStop(ctx context.Context, r Runner, host, app, env string, id int64) error {
-	if !nameRegexp.MatchString(app) || !nameRegexp.MatchString(env) || id <= 0 {
+	qa, qe, err := scriptNames(app, env)
+	if err != nil || id <= 0 {
 		return errors.New("bad deployment")
 	}
-	out, err := r.Run(ctx, host, strings.NewReplacer("@APP@", app, "@ENV@", env, "@ID@", strconv.FormatInt(id, 10)).Replace(stopScript), nil)
+	out, err := r.Run(ctx, host, strings.NewReplacer("@APP@", qa, "@ENV@", qe, "@ID@", strconv.FormatInt(id, 10)).Replace(stopScript), nil)
 	if err != nil {
 		return err
 	}
@@ -505,8 +520,9 @@ type Outcome struct {
 // end; not at an end with the unit active, that state (it goes on); not at
 // an end with no unit active, unknown with helper_gone. state.json of
 // another deployment or run is unknown with other_writer, unless the unit
-// is active and that one has ended (the helper waits for the host's lock and
-// has written nothing yet: waiting). A newer format is unknown, never
+// is active and that one has ended or is an older deployment of the same
+// environment (the helper waits for the host's lock and has written nothing
+// yet: waiting). A newer format is unknown, never
 // guessed at. No state.json at all: waiting while the unit is active, else
 // helper_gone.
 func Judge(d Deployment, rd Reading) Outcome {
@@ -521,7 +537,9 @@ func Judge(d Deployment, rd Reading) Outcome {
 		return Outcome{State: StateUnknown, Known: d.State, Code: CodeOtherWriter, Error: "state.json on the host is of a newer ferrybox; this one does not guess."}
 	}
 	if hs.Deployment != d.ID || hs.Run != d.Run || hs.App != d.App || hs.Environment != d.Environment {
-		if rd.Active && IsEnd(hs.State) {
+		// The helper waits for the host's lock and has written nothing yet:
+		// state.json is still an earlier deployment's, ended or not.
+		if rd.Active && (IsEnd(hs.State) || hs.App == d.App && hs.Environment == d.Environment && hs.Deployment < d.ID) {
 			return Outcome{State: StateWaiting}
 		}
 		return Outcome{State: StateUnknown, Known: d.State, Code: CodeOtherWriter, Error: fmt.Sprintf("state.json on the host is of deployment %d, not of this one.", hs.Deployment)}

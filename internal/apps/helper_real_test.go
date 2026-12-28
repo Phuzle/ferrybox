@@ -137,7 +137,11 @@ func (s *realServer) pin(service, ref string) ImagePin {
 func (a *testApp) version(n int, compose string, vars []EnvEntry) (*ComposeCopy, VersionFiles, DataFiles) {
 	t := a.s.t
 	t.Helper()
-	model := a.s.run(ComposeConfigScript(a.name, "production"), []byte(compose))
+	script, err := ComposeConfigScript(a.name, "production")
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := a.s.run(script, []byte(compose))
 	c, err := Copy(ComposeInput{App: a.name, Environment: "production", Version: n, Model: []byte(model), Images: a.images,
 		Services: []Service{{Name: "cache", Kind: KindData}}})
 	if err != nil || len(c.Refused) > 0 {
