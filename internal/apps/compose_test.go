@@ -149,13 +149,6 @@ func TestCopyRefuses(t *testing.T) {
 			}
 		})
 	}
-	// Allowed by name, the socket goes through.
-	model := `{"services": {"web": {"image": "nginx:1", ` + cases["socket"] + `}}}`
-	c, _ := Copy(ComposeInput{App: "a", Environment: "production", Version: 1, Model: []byte(model), Allow: []string{"docker-socket:web"},
-		Images: map[string]ImagePin{"web": {Ref: "nginx:1", Digest: digestA}}})
-	if len(c.Refused) != 0 {
-		t.Fatalf("allowed, still refused: %v", c.Refused)
-	}
 }
 
 func TestCopyNeedsDigest(t *testing.T) {

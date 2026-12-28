@@ -35,7 +35,14 @@ type EngineStore interface {
 	Variables(ctx context.Context, environment int64) ([]Variable, int, error)
 	Values(ctx context.Context, environment int64, revision int) ([]EnvEntry, error)
 	Owner(ctx context.Context, name string) (Owner, error)
+	Deployments(ctx context.Context, f DeploymentFilter) ([]Deployment, error)
 	SaveVariables(ctx context.Context, environment int64, revision int, changes []VariableChange) (int, error)
+}
+
+// DeploymentFilter is T-113's (store.go), here until both are on main.
+type DeploymentFilter struct {
+	App, Environment string
+	Limit            int
 }
 
 // EngineEvents is how the engine tells the rest of ferrybox: changes for
@@ -129,11 +136,26 @@ func (e *Engine) PlanNew(ctx context.Context, n NewApp) (Plan, error) {
 	if n.Host == "" {
 		return Plan{}, ErrOneHost
 	}
+	if err := checkAppName(n.Name); err != nil {
+		return Plan{App: n.Name, Environment: DefaultEnvironment, Host: n.Host, Refused: err.Error()}, nil
+	}
 	if _, err := e.Store.App(ctx, n.Name); err == nil {
 		return Plan{App: n.Name, Environment: DefaultEnvironment, Host: n.Host, Refused: fmt.Sprintf("There is an app called %s already.", n.Name)}, nil
 	}
 	a := App{Name: n.Name, Title: cmpStr(n.Title, n.Name), Source: n.Source}
 	return e.plan(ctx, a, Environment{Name: DefaultEnvironment, Hosts: []HostRef{{Host: n.Host}}}, 0, nil, n.Variables)
+}
+
+// checkAppName is T-113's CheckAppName (it replaces this once both are on
+// main): NamePattern, and not one of ReservedNames.
+func checkAppName(name string) error {
+	if !nameRegexp.MatchString(name) {
+		return fmt.Errorf("The name %q can't be used: use 1 to 30 of a-z, 0-9 and -, starting with a letter.", name)
+	}
+	if slices.Contains(ReservedNames, name) {
+		return fmt.Errorf("The name %q is kept for ferrybox's own pages.", name)
+	}
+	return nil
 }
 
 // PlanUpdate plans a deployment of the newest version at the app's source.
@@ -167,6 +189,15 @@ func (e *Engine) plan(ctx context.Context, a App, en Environment, envID int64, c
 		p.Refused = fmt.Sprintf(format, args...)
 		return p, nil
 	}
+	if envID != 0 {
+		u, err := e.unresolved(ctx, a.Name, en.Name, 0)
+		if err != nil {
+			return Plan{}, err
+		}
+		if u != nil {
+			return refuse("%s", unresolvedText(*u))
+		}
+	}
 	src, err := e.source(a.Source.Kind)
 	if err != nil {
 		return refuse("%v", err)
@@ -182,6 +213,9 @@ func (e *Engine) plan(ctx context.Context, a App, en Environment, envID int64, c
 	if len(services) == 0 {
 		services = in.Services
 	}
+	if err := CheckComposeText(in.Compose); err != nil {
+		return refuse("%v", err)
+	}
 	compose, err := withEnv(in.Compose, services)
 	if err != nil {
 		return refuse("%v", err)
@@ -194,7 +228,11 @@ func (e *Engine) plan(ctx context.Context, a App, en Environment, envID int64, c
 	if platform == "" {
 		return refuse("ferrybox does not know the processor of %s.", host)
 	}
-	model, err := e.Runner.Run(ctx, host, ComposeConfigScript(a.Name, en.Name), []byte(compose))
+	script, err := ComposeConfigScript(a.Name, en.Name)
+	if err != nil {
+		return refuse("%v", err)
+	}
+	model, err := e.Runner.Run(ctx, host, script, []byte(compose))
 	if err != nil {
 		return refuse("docker compose on %s did not read the file: %v", host, err)
 	}
@@ -236,11 +274,13 @@ func (e *Engine) plan(ctx context.Context, a App, en Environment, envID int64, c
 		v.Written = append(v.Written, WrittenFile{Path: DataFile, Content: c.Data})
 	}
 	var values, old []EnvEntry
-	secret := map[string]bool{}
+	// Plain variables now and at the live version's revision; a name not
+	// known to be plain shows no value (DiffVariables).
+	plain, oldPlain := map[string]bool{}, map[string]bool{}
 	for _, x := range newVars {
 		if !x.Remove {
 			values = append(values, EnvEntry{Name: x.Name, Value: x.Value})
-			secret[x.Name] = x.Secret
+			plain[x.Name] = !x.Secret
 		}
 	}
 	if len(values) > 0 {
@@ -252,7 +292,11 @@ func (e *Engine) plan(ctx context.Context, a App, en Environment, envID int64, c
 			return Plan{}, err
 		}
 		for _, x := range vars {
-			secret[x.Name] = x.Secret
+			plain[x.Name] = !x.Secret
+			// Not changed since the live version's revision: plain then too.
+			if cur != nil && !x.Secret && x.Revision <= cur.Variables {
+				oldPlain[x.Name] = true
+			}
 		}
 		v.Variables = rev
 		if values, err = e.Store.Values(ctx, envID, rev); err != nil {
@@ -267,6 +311,9 @@ func (e *Engine) plan(ctx context.Context, a App, en Environment, envID int64, c
 	have := map[string]bool{}
 	for _, x := range values {
 		have[x.Name] = true
+		if err := CheckVariableName(x.Name); err != nil {
+			return refuse("%v.", err)
+		}
 		if err := CheckValue(x.Value); err != nil {
 			return refuse("The value of %s can't be sent: %v.", x.Name, err)
 		}
@@ -276,7 +323,7 @@ func (e *Engine) plan(ctx context.Context, a App, en Environment, envID int64, c
 			return refuse("The file needs the variable %s, and it has no value.", r)
 		}
 	}
-	p.Variables = DiffVariables(old, values, secret)
+	p.Variables = DiffVariables(old, values, oldPlain, plain)
 	p.Services, p.Gap = CompareVersions(cur, &v)
 	for _, s := range p.Services {
 		if s.Kind == KindData && s.Change != "same" && s.Change != "new" {
@@ -309,6 +356,32 @@ func (e *Engine) plan(ctx context.Context, a App, en Environment, envID int64, c
 	e.pending[tok] = &planned{plan: p, target: target, app: a, envID: envID, version: v, vars: newVars}
 	e.mu.Unlock()
 	return p, nil
+}
+
+// unresolved gives the deployment of an environment that left it in a state
+// nobody knows (unknown or broken) and that nothing after it resolved: the
+// newest deployment that ran and is not stopped (stopped ones never touched
+// the live version). before > 0 looks only at deployments older than it.
+func (e *Engine) unresolved(ctx context.Context, app, env string, before int64) (*Deployment, error) {
+	ds, err := e.Store.Deployments(ctx, DeploymentFilter{App: app, Environment: env, Limit: 50})
+	if err != nil {
+		return nil, err
+	}
+	for _, d := range ds {
+		if before > 0 && d.ID >= before || d.State == StateWaiting || d.State == StateStopped {
+			continue
+		}
+		if d.State == StateUnknown || d.State == StateBroken {
+			return &d, nil
+		}
+		return nil, nil
+	}
+	return nil, nil
+}
+
+func unresolvedText(d Deployment) string {
+	return fmt.Sprintf("Deployment %d of this environment is %s (%s): nobody knows what runs. Stop it first (it brings the old version back), or look on the host.",
+		d.ID, d.State, cmpStr(d.Code, "no code"))
 }
 
 // versionSum is the version's Sum as the store makes it (T-113's
@@ -349,6 +422,15 @@ func (e *Engine) Deploy(ctx context.Context, token string) (Deployment, error) {
 	}
 	envID := p.envID
 	host := p.plan.Host
+	if envID != 0 {
+		u, err := e.unresolved(ctx, p.plan.App, p.plan.Environment, 0)
+		if err != nil {
+			return Deployment{}, err
+		}
+		if u != nil {
+			return Deployment{}, fmt.Errorf("%w: %s", ErrChanged, unresolvedText(*u))
+		}
+	}
 	if envID == 0 {
 		a := p.app
 		a.Services = p.version.Services
@@ -457,12 +539,33 @@ func (e *Engine) run(ctx context.Context, id int64) {
 	if err != nil || d.State != StateWaiting {
 		return
 	}
+	// While it waited, another deployment may have moved the live version,
+	// or left the environment in a state nobody knows: what was planned is
+	// not what would run.
+	en, err := e.Store.Environment(ctx, d.App, d.Environment)
+	if err != nil {
+		e.end(ctx, d, StateStopped, "", err.Error())
+		return
+	}
+	if en.Current != d.From {
+		e.end(ctx, d, StateStopped, CodeReplaced, fmt.Sprintf("While it waited, version %d became live instead of %d: plan again.", en.Current, d.From))
+		return
+	}
+	if u, err := e.unresolved(ctx, d.App, d.Environment, d.ID); err != nil || u != nil {
+		msg := "the deployments could not be read"
+		if u != nil {
+			msg = unresolvedText(*u)
+		}
+		e.end(ctx, d, StateStopped, CodeReplaced, "While it waited: "+msg)
+		return
+	}
 	l, err := e.launchOf(ctx, d, false)
 	if err != nil {
 		e.end(ctx, d, StateStopped, "", err.Error())
 		return
 	}
 	giveUp := e.now().Add(cmpDur(e.GiveUp, 10*time.Minute))
+	told := false
 	for {
 		res, err := l.Start(ctx, e.Runner, d.Host)
 		if err == nil && !res.Started {
@@ -479,11 +582,15 @@ func (e *Engine) run(ctx context.Context, id int64) {
 			e.end(ctx, d, StateStopped, "", err.Error())
 			return
 		}
-		// Lost: the helper may or may not run. Reading tells; a launch
-		// asked again starts it once.
-		if e.now().After(giveUp) {
-			e.end(ctx, d, StateStopped, CodeNoHost, "The host did not answer for 10 minutes.")
-			return
+		// Lost: the helper may or may not run, and may even have ended.
+		// The launch is asked again until the host answers (it starts the
+		// helper once); after GiveUp the deployment is unknown, never an
+		// end, and the bell rings once.
+		if !told && e.now().After(giveUp) {
+			told = true
+			d.Known, d.State, d.Code, d.Error = d.State, StateUnknown, CodeNoAnswer, "The host does not answer. ferrybox keeps trying, and reads how it went when it answers."
+			e.save(ctx, d)
+			e.ended(d)
 		}
 		sleep(ctx, cmpDur(e.Retry, 30*time.Second))
 	}
@@ -506,6 +613,9 @@ func (e *Engine) launchOf(ctx context.Context, d Deployment, back bool) (Launch,
 	}
 	l := Launch{App: d.App, Environment: d.Environment, Deployment: d.ID, Run: d.Run, Back: back, From: d.From, To: d.To, Owner: owner,
 		HealthSeconds: e.HealthSeconds}
+	if !back {
+		l.DiskNeeded, l.MemNeeded = e.roomNeeded(ctx, v)
+	}
 	for _, p := range v.Images {
 		l.Images = append(l.Images, PinnedRef(p))
 	}
@@ -540,6 +650,24 @@ func (e *Engine) launchOf(ctx context.Context, d Deployment, back bool) (Launch,
 		Images     []string  `json:"images"`
 	}{d.ID, d.From, d.To, v.Services, l.Images})
 	return l, nil
+}
+
+// roomNeeded is what the helper checks the host has free: twice the images'
+// packed size and 256 MB on the disk (as the plan says), and 64 MB of memory
+// for each service's extra copy. An image the registry does not answer for
+// now counts as nothing: the plan already checked it.
+func (e *Engine) roomNeeded(ctx context.Context, v Version) (disk, mem int64) {
+	seen := map[string]bool{}
+	for _, p := range v.Images {
+		if seen[p.Digest] || e.Registry == nil {
+			continue
+		}
+		seen[p.Digest] = true
+		if info, err := e.Registry.Inspect(ctx, p.Ref); err == nil {
+			disk += info.Platforms[p.Platform].Size
+		}
+	}
+	return 2*disk + 256<<20, int64(max(len(v.Services), 1)) * 64 << 20
 }
 
 // follow reads the deployment on its host until it ends or is lost for
@@ -620,7 +748,9 @@ func (e *Engine) end(ctx context.Context, d Deployment, s State, code, msg strin
 		d.Code, d.Error = "", ""
 	}
 	e.save(ctx, d)
-	if envID, err := e.Store.EnvironmentID(ctx, d.App, d.Environment); err == nil {
+	// Only live and went_back say which version serves; stopped never
+	// touched it, and broken is for a person to look at.
+	if envID, err := e.Store.EnvironmentID(ctx, d.App, d.Environment); err == nil && (s == StateLive || s == StateWentBack) {
 		cur := d.From
 		if s == StateLive {
 			cur = d.To
@@ -665,6 +795,14 @@ func (e *Engine) Stop(ctx context.Context, id int64) (Deployment, error) {
 		}
 		if busy, ok := e.queue.Busy(d.Host); ok && busy != id {
 			return d, fmt.Errorf("deployment %d runs on %s; try again when it ends", busy, d.Host)
+		}
+		// Going back from an older deployment would undo what came after.
+		ds, err := e.Store.Deployments(ctx, DeploymentFilter{App: d.App, Environment: d.Environment, Limit: 1})
+		if err != nil {
+			return d, err
+		}
+		if len(ds) == 0 || ds[0].ID != d.ID {
+			return d, errors.New("a newer deployment of this environment came after this one: only the newest can go back")
 		}
 		l, err := e.launchOf(ctx, d, true)
 		if err != nil {

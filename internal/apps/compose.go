@@ -33,7 +33,8 @@ import (
 // the data services' health instead). What could reach the host itself is
 // refused, as internal/docker's compose check refuses it (rule 6): Docker's
 // socket, the host's network or other namespaces, privileged, devices, added
-// capabilities, host folders. A refusal can be allowed by name (Allow).
+// capabilities, host folders. In this round nothing of rule 6 can be
+// allowed: each is refused with the service and the line that asks for it.
 
 // ComposeInput is what Copy needs.
 type ComposeInput struct {
@@ -47,10 +48,6 @@ type ComposeInput struct {
 	// Images are the pinned images, by service. A service without one is
 	// refused.
 	Images map[string]ImagePin
-	// Allow are refusals the user allowed by name: "<what>:<service>",
-	// what being docker-socket, host-network, privileged or folder (any bind
-	// mount). Empty in round 2: nothing stores it yet.
-	Allow []string
 }
 
 // ComposeCopy is ferrybox's copy.
@@ -77,10 +74,32 @@ type ComposeCopy struct {
 // ComposeConfigScript reads the compose file on stdin with the host's docker
 // compose and prints its JSON model. It changes nothing on the host; the
 // project folder is the environment's, so relative paths are seen as there.
-func ComposeConfigScript(app, env string) string {
-	return "set -u\ncd /\nt=$(mktemp) || exit 1\nif ! j=$(docker compose -p " + fmt.Sprintf(DataProject, app, env) + "_check --project-directory " +
-		EnvDir(app, env) + " -f - config --no-interpolate --no-env-resolution --format json 2>\"$t\"); then\n" +
-		"\tsed 's|^|docker compose: |' \"$t\" | tail -n 3; rm -f \"$t\"; exit 1\nfi\nrm -f \"$t\"\nprintf '%s\\n' \"$j\"\n"
+func ComposeConfigScript(app, env string) (string, error) {
+	qa, qe, err := scriptNames(app, env)
+	if err != nil {
+		return "", err
+	}
+	return "set -u\ncd /\nt=$(mktemp) || exit 1\nif ! j=$(" + composeEnv + " docker compose -p " + fmt.Sprintf(DataProject, qa, qe) + "_check --project-directory " +
+		EnvDir(qa, qe) + " -f - config --no-interpolate --no-env-resolution --format json 2>\"$t\"); then\n" +
+		"\tsed 's|^|docker compose: |' \"$t\" | tail -n 3; rm -f \"$t\"; exit 1\nfi\nrm -f \"$t\"\nprintf '%s\\n' \"$j\"\n", nil
+}
+
+// composeEnv runs docker compose with a clean environment, and with what it
+// could fetch from git or an OCI registry (include, extends) turned off.
+const composeEnv = "env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root " +
+	"COMPOSE_EXPERIMENTAL_GIT_REMOTE=0 COMPOSE_EXPERIMENTAL_OCI_REMOTE=0"
+
+var includeRef = regexp.MustCompile(`(^|[\s{,])["']?(include|extends)["']?\s*:`)
+
+// CheckComposeText refuses, before docker compose reads it as root, a file
+// that reads other files: include and extends (from the host, git or an OCI
+// registry). ferrybox has only this one file. A value that only looks like
+// one is refused too; that is rare.
+func CheckComposeText(text string) error {
+	if m := includeRef.FindStringSubmatch(text); m != nil {
+		return fmt.Errorf("The file uses %s, which reads other files. ferrybox takes one file: put everything in it.", m[2])
+	}
+	return nil
 }
 
 // EnvDir is an environment's folder on the host.
@@ -133,8 +152,13 @@ func Copy(in ComposeInput) (*ComposeCopy, error) {
 	_ = json.Unmarshal(in.Model, &top)
 	c := &ComposeCopy{}
 	for _, k := range slices.Sorted(maps.Keys(top)) {
-		switch k {
-		case "name", "services", "volumes", "networks", "configs", "secrets":
+		switch {
+		case k == "name" || k == "services" || k == "volumes" || k == "networks":
+		case k == "configs" || k == "secrets":
+			// Their definitions are not carried into ferrybox's copy yet.
+			c.refuse("The file has %s. ferrybox can't carry them yet: put such values in the app's variables, or files in the image.", k)
+		case strings.HasPrefix(k, "x-"):
+			c.change("%s is left out: ferrybox's copy has no extensions.", k)
 		default:
 			c.refuse("ferrybox does not know the part %s of a compose file, so it can't say what it does to the host.", k)
 		}
@@ -147,7 +171,6 @@ func Copy(in ComposeInput) (*ComposeCopy, error) {
 	for _, s := range in.Services {
 		set[s.Name] = s
 	}
-	allowed := func(what, service string) bool { return slices.Contains(in.Allow, what+":"+service) }
 	network := fmt.Sprintf(NetworkName, in.App, in.Environment)
 	kinds := map[string]Kind{}
 	for _, name := range slices.Sorted(maps.Keys(m.Services)) {
@@ -169,7 +192,7 @@ func Copy(in ComposeInput) (*ComposeCopy, error) {
 		}
 		setS := set[name]
 		setS.Name, setS.Kind = name, kinds[name]
-		out := c.service(in, name, svc, setS, kinds, allowed, volumes)
+		out := c.service(in, name, svc, setS, kinds, volumes)
 		if out == nil {
 			continue
 		}
@@ -205,16 +228,6 @@ func Copy(in ComposeInput) (*ComposeCopy, error) {
 			break
 		}
 	}
-	for name := range m.Configs {
-		if f, _ := m.Configs[name]["file"].(string); f != "" {
-			c.refuse("The config %s is a file on the host (%s). ferrybox gives no host files to containers; put it in the image or a volume.", name, f)
-		}
-	}
-	for name := range m.Secrets {
-		if f, _ := m.Secrets[name]["file"].(string); f != "" {
-			c.refuse("The secret %s is a file on the host (%s). Use a variable for it instead.", name, f)
-		}
-	}
 	if len(app) == 0 && len(c.Refused) == 0 {
 		c.refuse("The file has only data services. An app needs at least one web, worker or job service.")
 	}
@@ -225,13 +238,11 @@ func Copy(in ComposeInput) (*ComposeCopy, error) {
 			switch k {
 			case "name", "labels":
 			case "external":
-				if b, _ := decl[k].(bool); b {
-					c.refuse("The volume %s is external: it belongs to something else on the host. ferrybox uses volumes it made itself.", v)
+				if !literalFalse(decl[k]) {
+					c.refuse("The volume %s has external: %s: it belongs to something else on the host. ferrybox uses volumes it made itself.", v, asWritten(decl[k]))
 				}
 			default:
-				if !allowed("folder", "volume-"+v) {
-					c.refuse("The volume %s has %s: such a volume can hold a folder of the host. ferrybox makes plain volumes only.", v, k)
-				}
+				c.refuse("The volume %s has %s: such a volume can hold a folder of the host. ferrybox makes plain volumes only.", v, k)
 			}
 		}
 		topVolumes[v] = map[string]any{"name": fmt.Sprintf(VolumeName, in.App, in.Environment, v), "external": true}
@@ -282,7 +293,7 @@ func (c *ComposeCopy) change(format string, a ...any) {
 // service checks one service and gives what goes into ferrybox's copy, or
 // nil when it is refused.
 func (c *ComposeCopy) service(in ComposeInput, name string, svc map[string]any, set Service, kinds map[string]Kind,
-	allowed func(what, service string) bool, volumes map[string]bool) map[string]any {
+	volumes map[string]bool) map[string]any {
 	refused := len(c.Refused)
 	str := func(key string) string { s, _ := svc[key].(string); return s }
 	const takesOver = "it could take over the host"
@@ -292,24 +303,48 @@ func (c *ComposeCopy) service(in ComposeInput, name string, svc map[string]any, 
 		if isEmpty(v) {
 			continue
 		}
+		if strings.HasPrefix(key, "x-") || key == "develop" {
+			// Extensions, and develop (only for compose watch), do nothing
+			// on the host.
+			c.change("%s: %s is left out.", name, key)
+			continue
+		}
 		if !composeServiceKeys[key] {
 			c.refuse("%s: ferrybox does not know %s, so it can't say what it does to the host.", name, key)
 			continue
 		}
 		switch key {
 		case "privileged":
-			if !allowed("privileged", name) {
-				c.refuse("%s: ferrybox never runs a container with privileged: %s.", name, takesOver)
+			// Only absent or a plain false: "true", or a variable, is
+			// decided by docker compose later, out of ferrybox's sight.
+			if !literalFalse(v) {
+				c.refuse("%s: privileged: %s: ferrybox never runs a container privileged: %s.", name, asWritten(v), takesOver)
 				continue
 			}
 		case "devices", "device_cgroup_rules", "volumes_from", "cgroup_parent", "runtime", "credential_spec":
-			c.refuse("%s: ferrybox never runs a container with %s: %s.", name, key, takesOver)
+			c.refuse("%s: %s: %s: ferrybox never runs a container with that: %s.", name, key, asWritten(v), takesOver)
 			continue
 		case "use_api_socket":
-			if !allowed("docker-socket", name) {
-				c.refuse("%s: use_api_socket gives the container Docker itself, and with it the host. ferrybox does not do that.", name)
+			if !literalFalse(v) {
+				c.refuse("%s: use_api_socket: %s gives the container Docker itself, and with it the host. ferrybox does not do that.", name, asWritten(v))
 				continue
 			}
+		case "oom_score_adj":
+			// Below 0 the kernel kills other processes first, ferrybox's own
+			// and sshd among them, when memory runs out.
+			if n, ok := v.(float64); !ok || n < 0 {
+				c.refuse("%s: oom_score_adj: %s: ferrybox runs containers at 0 or more, so the host stays alive when memory runs out.", name, asWritten(v))
+				continue
+			}
+		case "logging":
+			l, _ := v.(map[string]any)
+			if d, ok := l["driver"]; ok && d != "json-file" && d != "local" {
+				c.refuse("%s: logging driver %s: ferrybox keeps logs on the host with json-file or local only.", name, asWritten(d))
+				continue
+			}
+		case "configs", "secrets":
+			c.refuse("%s: %s: ferrybox can't carry them yet: put such values in the app's variables, or files in the image.", name, key)
+			continue
 		case "provider":
 			c.refuse("%s: provider runs a program on the host, not a container. ferrybox does not do that.", name)
 			continue
@@ -320,28 +355,29 @@ func (c *ComposeCopy) service(in ComposeInput, name string, svc map[string]any, 
 			}
 		case "network_mode":
 			if m := str(key); m == "host" {
-				if !allowed("host-network", name) {
-					c.refuse("%s: ferrybox does not run a container on the host's own network. Visitors reach web services through Caddy.", name)
-				}
+				c.refuse("%s: network_mode: host: ferrybox does not run a container on the host's own network. Visitors reach web services through Caddy.", name)
 			} else if m != "bridge" {
 				c.refuse("%s: ferrybox does not run a container in the network of another one (network_mode %s).", name, m)
 			}
 			continue // the environment's network is set below
 		case "cap_add":
 			for _, cp := range anyStrings(v) {
-				if !slices.Contains(defaultCaps, strings.TrimPrefix(strings.ToUpper(cp), "CAP_")) && !allowed("privileged", name) {
+				if !slices.Contains(defaultCaps, strings.TrimPrefix(strings.ToUpper(cp), "CAP_")) {
 					c.refuse("%s: ferrybox never runs a container with cap_add %s: %s.", name, cp, takesOver)
 				}
 			}
 		case "security_opt":
 			for _, o := range anyStrings(v) {
-				if o != "no-new-privileges" && o != "no-new-privileges:true" && o != "no-new-privileges=true" && !allowed("privileged", name) {
+				if o != "no-new-privileges" && o != "no-new-privileges:true" && o != "no-new-privileges=true" {
 					c.refuse("%s: security_opt %s takes away what keeps a container apart from the host. ferrybox does not do that.", name, o)
 				}
 			}
 		case "post_start", "pre_stop":
-			if b, _ := json.Marshal(v); bytes.Contains(bytes.ReplaceAll(b, []byte(" "), nil), []byte(`"privileged":true`)) && !allowed("privileged", name) {
-				c.refuse("%s: ferrybox never runs a command with privileged: %s.", name, takesOver)
+			for _, h := range anySlice(v) {
+				hook, _ := h.(map[string]any)
+				if p, ok := hook["privileged"]; ok && !literalFalse(p) {
+					c.refuse("%s: %s with privileged: %s: ferrybox never runs a command privileged: %s.", name, key, asWritten(p), takesOver)
+				}
 			}
 		case "build":
 			if str("image") == "" {
@@ -381,13 +417,26 @@ func (c *ComposeCopy) service(in ComposeInput, name string, svc map[string]any, 
 			}
 			continue
 		case "deploy":
-			if r := replicas(v); r > 1 {
-				c.refuse("%s: replicas %d: one container per service for now.", name, r)
+			d, _ := v.(map[string]any)
+			if r, ok := d["replicas"]; ok {
+				if n, isNum := r.(float64); !isNum || n > 1 {
+					c.refuse("%s: deploy replicas: %s: one container per service for now.", name, asWritten(r))
+					continue
+				}
+			}
+			res, _ := d["resources"].(map[string]any)
+			for _, part := range []string{"reservations", "limits"} {
+				p, _ := res[part].(map[string]any)
+				if devs, ok := p["devices"]; ok && !isEmpty(devs) {
+					c.refuse("%s: deploy resources %s devices: %s: ferrybox never gives a container the host's devices: %s.", name, part, asWritten(devs), takesOver)
+				}
+			}
+			if len(c.Refused) > refused {
 				continue
 			}
 		case "scale":
-			if n, _ := v.(float64); n > 1 {
-				c.refuse("%s: scale %v: one container per service for now.", name, n)
+			if n, isNum := v.(float64); !isNum || n > 1 {
+				c.refuse("%s: scale: %s: one container per service for now.", name, asWritten(v))
 				continue
 			}
 		case "labels":
@@ -406,6 +455,10 @@ func (c *ComposeCopy) service(in ComposeInput, name string, svc map[string]any, 
 				target, _ := vol["target"].(string)
 				switch typ {
 				case "volume":
+					if strings.Contains(src, "$") || !serviceNamePattern.MatchString(src) && src != "" {
+						c.refuse("%s: the volume %q: a volume's name is written out, never a variable, so ferrybox knows which volume it is.", name, src)
+						continue
+					}
 					if src == "" {
 						c.warn("%s: %s is a volume without a name: its data goes when the container goes, at every update. Give it a name.", name, target)
 					} else {
@@ -416,15 +469,11 @@ func (c *ComposeCopy) service(in ComposeInput, name string, svc map[string]any, 
 					kept = append(kept, vol)
 				case "bind":
 					if isDockerSocket(src) {
-						if !allowed("docker-socket", name) {
-							c.refuse("%s: %s is Docker's socket. With it the container controls Docker, and with it the host. ferrybox does not do that.", name, src)
-							continue
-						}
-					} else if !allowed("folder", name) {
+						c.refuse("%s: %s is Docker's socket. With it the container controls Docker, and with it the host. ferrybox does not do that.", name, src)
+					} else {
 						c.refuse("%s: %s is a folder of the host. ferrybox gives containers no host folders: use a named volume.", name, src)
-						continue
 					}
-					kept = append(kept, vol)
+					continue
 				default:
 					c.refuse("%s: ferrybox does not know mounts of the kind %s.", name, typ)
 				}
@@ -560,12 +609,24 @@ func usedVolumes(services map[string]any, all map[string]any) map[string]any {
 	return used
 }
 
-func replicas(v any) int {
-	d, _ := v.(map[string]any)
-	if n, ok := d["replicas"].(float64); ok {
-		return int(n)
+// literalFalse: v is a plain false. A yes/no field that ferrybox checks
+// passes only absent or so: "true", or a ${VARIABLE}, would be decided by
+// docker compose later, out of ferrybox's sight.
+func literalFalse(v any) bool {
+	b, ok := v.(bool)
+	return ok && !b
+}
+
+// asWritten is v as the compose file has it, for a refusal.
+func asWritten(v any) string {
+	if s, ok := v.(string); ok {
+		return strconv.Quote(s)
 	}
-	return 1
+	b, _ := json.Marshal(v)
+	if len(b) > 120 {
+		b = append(b[:117], "..."...)
+	}
+	return string(b)
 }
 
 var varRef = regexp.MustCompile(`\$(\$|\{[^}]*\}|[A-Za-z_][A-Za-z0-9_]*)`)

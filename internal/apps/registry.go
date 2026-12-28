@@ -205,10 +205,26 @@ func (r *Registry) base(registry string) string {
 }
 
 func (r *Registry) client() *http.Client {
+	c := &http.Client{Timeout: 30 * time.Second}
 	if r.HTTP != nil {
-		return r.HTTP
+		cp := *r.HTTP
+		c = &cp
 	}
-	return &http.Client{Timeout: 30 * time.Second}
+	c.CheckRedirect = noDowngrade
+	return c
+}
+
+// noDowngrade follows a registry's redirects (blobs often move to a CDN)
+// only to https, or to http when the registry itself was asked over http (a
+// registry at home set so in Base). At most 10.
+func noDowngrade(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("the registry sent more than 10 redirects")
+	}
+	if req.URL.Scheme != "https" && (req.URL.Scheme != "http" || via[0].URL.Scheme != "http") {
+		return fmt.Errorf("the registry sent ferrybox to %s://%s, which is not https", req.URL.Scheme, req.URL.Host)
+	}
+	return nil
 }
 
 type registrySession struct {

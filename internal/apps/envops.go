@@ -73,7 +73,8 @@ type EnvOp struct {
 }
 
 func (o EnvOp) run(ctx context.Context, r Runner, host, body string) error {
-	if !nameRegexp.MatchString(o.App) || !nameRegexp.MatchString(o.Environment) || !ownerPattern.MatchString(o.Owner.ID) {
+	qa, qe, err := scriptNames(o.App, o.Environment)
+	if err != nil || !ownerPattern.MatchString(o.Owner.ID) {
 		return errors.New("bad app, environment or owner")
 	}
 	var vols []string
@@ -85,7 +86,7 @@ func (o EnvOp) run(ctx context.Context, r Runner, host, body string) error {
 	}
 	slices.Sort(vols)
 	script := strings.Replace(envOpScript, "@BODY@\n", body, 1)
-	script = strings.NewReplacer("@APP@", o.App, "@ENV@", o.Environment, "@OWNER@", o.Owner.ID, "@VOLUMES@", strings.Join(vols, " ")).Replace(script)
+	script = strings.NewReplacer("@APP@", qa, "@ENV@", qe, "@OWNER@", o.Owner.ID, "@VOLUMES@", strings.Join(vols, " ")).Replace(script)
 	out, err := r.Run(ctx, host, script, nil)
 	if err != nil {
 		return err

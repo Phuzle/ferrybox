@@ -131,9 +131,12 @@ func composeServices2(text string) map[string]string {
 	return out
 }
 
-// DiffVariables says which variables change from one set to another;
-// values are shown for plain variables only.
-func DiffVariables(old, new []EnvEntry, secret map[string]bool) []VariableDiff {
+// DiffVariables says which variables change from one set to another. A
+// value is shown only where its variable was plain: an old value where
+// oldPlain has its name, a new one where newPlain has it. A name neither
+// knows counts as secret: a removed secret, or one that became plain, is
+// never shown.
+func DiffVariables(old, new []EnvEntry, oldPlain, newPlain map[string]bool) []VariableDiff {
 	o, n := map[string]string{}, map[string]string{}
 	for _, e := range old {
 		o[e.Name] = e.Value
@@ -147,7 +150,7 @@ func DiffVariables(old, new []EnvEntry, secret map[string]bool) []VariableDiff {
 	for _, name := range slices.Sorted(maps.Keys(names)) {
 		ov, had := o[name]
 		nv, has := n[name]
-		d := VariableDiff{Name: name, Secret: secret[name]}
+		d := VariableDiff{Name: name, Secret: !newPlain[name] || had && !oldPlain[name]}
 		switch {
 		case had && !has:
 			d.Change = "removed"
@@ -158,8 +161,11 @@ func DiffVariables(old, new []EnvEntry, secret map[string]bool) []VariableDiff {
 		default:
 			continue
 		}
-		if !d.Secret {
-			d.Old, d.New = ov, nv
+		if had && oldPlain[name] {
+			d.Old = ov
+		}
+		if has && newPlain[name] {
+			d.New = nv
 		}
 		out = append(out, d)
 	}
