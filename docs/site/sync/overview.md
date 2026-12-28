@@ -73,7 +73,7 @@ Postgres, MySQL and other databases have their own page: [Databases](databases.m
 
 ## What you see
 
-- [Apps](dashboard:/sync/apps): each app with its last backup, and if it is good or late.
+- [Backups](dashboard:/sync/apps): each app with its last backup, and if it is good or late.
 - [Connections](dashboard:/sync/connections): the servers. See [Connections](connections.md).
 - [Runs](dashboard:/sync/runs): each run with its log. See [Runs](runs.md).
 - [Snapshots](dashboard:/sync/snapshots): what you can get back. See [Restore](restore.md).

@@ -14,7 +14,7 @@ If ferrybox can log in, let it [fetch the backups](overview.md#make-a-backup) in
 
 ## Add the app
 
-1. Open [Apps](dashboard:/sync/apps) and choose **Add app**.
+1. Open [Backups](dashboard:/sync/apps) and choose **Add app**.
 2. Give it a name in lower case letters, digits and `-`. You cannot change it later.
 3. Copy the **token** now. It is the password of the app, and ferrybox shows it only once.
 

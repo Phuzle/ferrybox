@@ -1,0 +1,432 @@
+// A new app (/apps/new): what to put online (a template, an image or a
+// compose file), its services as the daemon reads them, their domains, then
+// the plan. Nothing is made until Deploy. The step is in the address, so
+// Back works; a reload starts over at the first step.
+
+import * as React from "react"
+import { BoxIcon, FileCodeIcon, LayoutTemplateIcon, LockIcon, PlayIcon, PlusIcon, Trash2Icon } from "lucide-react"
+
+import { Failed, Nothing, PageHeader, Reading, Section } from "@/components/page"
+import { Segments } from "@/components/segments"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Field as FormField, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Spinner } from "@/components/ui/spinner"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { errorMessage, runAction } from "@/lib/actions"
+import { Link, navigate, setSearchParams, useSearchParam } from "@/lib/router"
+import { useQuery } from "@/lib/use-query"
+import { appsApi, appsKeys, deploymentPath, needsLogin, type Kind, type NewApp, type Plan, type SourceKind, type SourceRef, type Template } from "@/pages/apps/api"
+import { Beta, Choice, StepBar, useApps, useAppsHosts } from "@/pages/apps/bits"
+import { PlanView } from "@/pages/apps/plan-view"
+import { kindWord, nameProblem, newName } from "@/pages/apps/words"
+
+const sources: { id: Exclude<SourceKind, "code">; name: string; what: string; icon: typeof BoxIcon }[] = [
+  { id: "template", name: "Template", what: "A ready app, such as n8n or Uptime Kuma, with its database.", icon: LayoutTemplateIcon },
+  { id: "image", name: "Image", what: "One Docker image from a registry.", icon: BoxIcon },
+  { id: "compose", name: "Compose file", what: "Your own compose.yaml with several services.", icon: FileCodeIcon },
+]
+
+const stepNames = ["What", "Services", "Domains", "Plan"]
+const steps = ["", "services", "domains", "plan"]
+
+type Row = { on: boolean; name: string; kind: Kind; port?: number; image?: string }
+type DomainDraft = { name: string; http: boolean }
+
+export const loginLater = "This image needs a login. That comes later."
+
+const sampleCompose = `services:
+  web:
+    image: ghcr.io/example/app:1.0
+    ports:
+      - "8080:3000"
+    environment:
+      DATABASE_URL: postgres://app:\${DB_PASSWORD}@db/app
+    depends_on: [db]
+  db:
+    image: postgres:17-alpine
+    volumes:
+      - db:/var/lib/postgresql/data
+volumes:
+  db:
+`
+
+export function NewAppPage() {
+  const apps = useApps()
+  const hostsQ = useAppsHosts()
+  const from = useSearchParam("from") as Exclude<SourceKind, "code"> | undefined
+  const step = Math.max(0, steps.indexOf(useSearchParam("step") ?? ""))
+  const hosts = (hostsQ.data?.hosts ?? []).filter((h) => h.on && !h.unreachable)
+
+  const [template, setTemplate] = React.useState(useSearchParam("template") ?? "")
+  const [answers, setAnswers] = React.useState<Record<string, string>>({})
+  const [image, setImage] = React.useState("")
+  const [imagePort, setImagePort] = React.useState("3000")
+  const [compose, setCompose] = React.useState(sampleCompose)
+  const [name, setName] = React.useState("")
+  const [host, setHost] = React.useState(useSearchParam("host") ?? "")
+  const [rows, setRows] = React.useState<Row[]>([])
+  const [domains, setDomains] = React.useState<Record<string, DomainDraft[]>>({})
+  const [plan, setPlan] = React.useState<Plan>()
+  const [busy, setBusy] = React.useState(false)
+  const [problem, setProblem] = React.useState<string>()
+
+  const templates = useQuery<{ templates: Template[] }>(from === "template" ? appsKeys.templates : null)
+  const t = templates.data?.templates.find((x) => x.name === template)
+  const onHost = host && hosts.some((h) => h.host === host) ? host : (hosts[0]?.host ?? "")
+  const taken = (n: string) => !!nameProblem(n, apps.data?.apps ?? [])
+  const base = from === "template" ? (t?.name ?? "app") : from === "image" ? (image.split("/").pop()?.split(/[:@]/)[0] ?? "app") : "app"
+  const appName = name || newName(base, taken)
+  const badName = nameProblem(appName, apps.data?.apps ?? [])
+  const web = rows.filter((r) => r.on && r.kind === "web")
+
+  // A reload on a later step has lost what was picked: back to the start.
+  React.useEffect(() => {
+    if (step > 0 && rows.length === 0) setSearchParams({ step: undefined }, { replace: true })
+  }, [step, rows.length])
+
+  const source = (): SourceRef =>
+    from === "template" ? { kind: "template", template, answers } : from === "image" ? { kind: "image", image: image.trim() } : { kind: "compose", compose }
+  const request = (withChoices: boolean): NewApp => ({
+    name: appName,
+    host: onHost,
+    source: source(),
+    ...(withChoices && {
+      services: rows.filter((r) => r.on).map((r) => ({ name: r.name, kind: r.kind, port: r.kind === "web" ? r.port : undefined })),
+      domains: Object.entries(domains).flatMap(([service, list]) => list.filter((d) => d.name.trim()).map((d) => ({ name: d.name.trim(), service, http: d.http || undefined }))),
+    }),
+  })
+
+  // check asks the daemon for the plan: it changes nothing.
+  const check = async (withChoices: boolean): Promise<Plan | undefined> => {
+    setBusy(true)
+    setProblem(undefined)
+    try {
+      return await appsApi.checkNew(request(withChoices))
+    } catch (e) {
+      setProblem(needsLogin(e) ? loginLater : errorMessage(e))
+      return undefined
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const toServices = async () => {
+    const p = await check(false)
+    if (!p) return
+    const found = p.to?.services ?? []
+    setRows(found.map((s) => ({ on: true, name: s.name, kind: s.kind, port: s.port ?? (from === "image" ? Number(imagePort) || undefined : undefined), image: p.to?.images.find((i) => i.service === s.name)?.ref })))
+    setDomains(Object.fromEntries(found.filter((s) => s.kind === "web").map((s, i) => [s.name, i === 0 ? [{ name: "", http: false }] : []])))
+    setSearchParams({ step: "services" })
+  }
+  const toPlan = async () => {
+    const p = await check(true)
+    if (!p) return
+    setPlan(p)
+    setSearchParams({ step: "plan" })
+  }
+  const deploy = async () => {
+    if (!plan?.confirm) return
+    setBusy(true)
+    const r = await runAction(() => appsApi.create(request(true), plan.confirm!), { success: (x) => `Deploying ${x.app.name}`, error: `Could not make ${appName}`, invalidate: ["/v1/apps"] })
+    setBusy(false)
+    if (r.ok) navigate(deploymentPath(r.value.deployment.id))
+  }
+
+  const ready = from === "template" ? !!t && (t.questions ?? []).every((q) => q.made_up || answers[q.name]?.trim() || q.default) : from === "image" ? !!image.trim() : from === "compose" ? !!compose.trim() : false
+
+  if (hostsQ.loading) return <Shell step={step}><Reading what="the hosts" rows={2} /></Shell>
+  if (hostsQ.error && !hostsQ.data) return <Shell step={step}><Failed title="Could not read the hosts" error={hostsQ.error} onRetry={() => void hostsQ.refresh()} /></Shell>
+  if (hosts.length === 0)
+    return (
+      <Shell step={step}>
+        <Nothing>No host is used for apps yet. Pick one first: ferrybox checks it and shows what it will change.</Nothing>
+        <Button asChild className="self-start">
+          <Link href="/apps/hosts">Pick a host</Link>
+        </Button>
+      </Shell>
+    )
+
+  const failed = problem && (
+    <Alert>
+      <LockIcon />
+      <AlertTitle>{problem === loginLater ? "Private image" : "ferrybox could not read it"}</AlertTitle>
+      <AlertDescription>{problem}</AlertDescription>
+    </Alert>
+  )
+
+  return (
+    <Shell step={step}>
+      {step === 0 && (
+        <>
+          <Section title="What to put online" plain>
+            <div className="grid gap-3 sm:grid-cols-3">
+              {sources.map((s) => (
+                <Choice key={s.id} on={from === s.id} onPick={() => setSearchParams({ from: s.id }, { replace: true })}>
+                  <s.icon className="mt-0.5 size-5 shrink-0 text-muted-foreground" aria-hidden />
+                  <span className="min-w-0">
+                    <span className="block font-medium">{s.name}</span>
+                    <span className="block text-muted-foreground">{s.what}</span>
+                  </span>
+                </Choice>
+              ))}
+            </div>
+          </Section>
+          {from === "template" && (
+            <Section title="Template" note="Pinned images, made-up passwords" plain>
+              {templates.error && !templates.data ? (
+                <Failed title="Could not read the templates" error={templates.error} onRetry={() => void templates.refresh()} />
+              ) : templates.loading ? (
+                <Reading what="the templates" rows={3} />
+              ) : (
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {templates.data!.templates.map((x) => (
+                    <Choice key={x.name} on={template === x.name} onPick={() => setTemplate(x.name)}>
+                      <LayoutTemplateIcon className="mt-0.5 size-5 shrink-0 text-muted-foreground" aria-hidden />
+                      <span className="min-w-0">
+                        <span className="block font-medium">{x.title}</span>
+                        <span className="block text-muted-foreground">{x.what}</span>
+                        <span className="mt-1 block text-xs text-muted-foreground">{x.kinds.map((k) => kindWord[k]).join(", ")}</span>
+                      </span>
+                    </Choice>
+                  ))}
+                </div>
+              )}
+              {t && (t.questions ?? []).length > 0 && (
+                <FieldGroup className="max-w-xl pt-2">
+                  {t.questions!.map((q) =>
+                    q.made_up ? (
+                      <div key={q.name} className="flex items-start gap-3">
+                        <LockIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+                        <div className="min-w-0">
+                          <div>{q.label}: made up for you</div>
+                          <div className="text-muted-foreground">Kept in this Mac's secret store, and on the host in a file only root can read.</div>
+                        </div>
+                      </div>
+                    ) : (
+                      <FormField key={q.name}>
+                        <FieldLabel htmlFor={`q-${q.name}`}>{q.label}</FieldLabel>
+                        <Input id={`q-${q.name}`} type={q.secret ? "password" : "text"} autoComplete="off" value={answers[q.name] ?? q.default ?? ""} onChange={(e) => setAnswers({ ...answers, [q.name]: e.target.value })} />
+                      </FormField>
+                    )
+                  )}
+                </FieldGroup>
+              )}
+            </Section>
+          )}
+          {from === "image" && (
+            <FieldGroup className="max-w-xl">
+              <FormField>
+                <FieldLabel htmlFor="image">Image</FieldLabel>
+                <Input id="image" value={image} onChange={(e) => setImage(e.target.value)} placeholder="ghcr.io/example/app:1.0" className="font-mono" autoComplete="off" spellCheck={false} />
+                <FieldDescription>ferrybox pins its digest, so the version never changes by itself.</FieldDescription>
+              </FormField>
+              <FormField>
+                <FieldLabel htmlFor="port">Port inside the container</FieldLabel>
+                <Input id="port" value={imagePort} onChange={(e) => setImagePort(e.target.value.replace(/\D/g, ""))} inputMode="numeric" className="w-28" />
+              </FormField>
+            </FieldGroup>
+          )}
+          {from === "compose" && (
+            <FormField className="max-w-xl">
+              <FieldLabel htmlFor="compose">compose.yaml</FieldLabel>
+              <textarea
+                id="compose"
+                value={compose}
+                onChange={(e) => setCompose(e.target.value)}
+                rows={14}
+                spellCheck={false}
+                className="w-full rounded-md border bg-transparent px-3 py-2 font-mono text-xs shadow-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              />
+              <FieldDescription>ferrybox leaves out container_name and host ports in its copy. The plan shows what it writes.</FieldDescription>
+            </FormField>
+          )}
+          {failed}
+          <Buttons>
+            <Button variant="outline" asChild>
+              <Link href="/apps">Cancel</Link>
+            </Button>
+            <Button disabled={!ready || busy} onClick={() => void toServices()}>
+              {busy && <Spinner data-icon="inline-start" />}
+              Next
+            </Button>
+          </Buttons>
+        </>
+      )}
+      {step === 1 && (
+        <>
+          <FieldGroup className="max-w-xl">
+            <FormField data-invalid={!!name && !!badName}>
+              <FieldLabel htmlFor="name">Name</FieldLabel>
+              <Input id="name" value={name} placeholder={appName} onChange={(e) => setName(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))} aria-invalid={!!name && !!badName} autoComplete="off" />
+              {name && badName ? <FieldError>{badName}</FieldError> : <FieldDescription>Small letters, numbers and dashes. Used for containers and folders. It never changes.</FieldDescription>}
+            </FormField>
+            <FormField>
+              <FieldLabel htmlFor="host">Host</FieldLabel>
+              <Select value={onHost} onValueChange={setHost}>
+                <SelectTrigger id="host" className="w-full">
+                  <SelectValue placeholder="Pick a host" />
+                </SelectTrigger>
+                <SelectContent>
+                  {hosts.map((h) => (
+                    <SelectItem key={h.host} value={h.host}>
+                      {h.host}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <FieldDescription>
+                Only hosts used for apps.{" "}
+                <Link href="/apps/hosts" className="underline underline-offset-4">
+                  Use another host
+                </Link>
+              </FieldDescription>
+            </FormField>
+          </FieldGroup>
+          <Section title="Services" plain>
+            <Table aria-label="Services">
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="w-10">
+                    <span className="sr-only">Use</span>
+                  </TableHead>
+                  <TableHead>Service</TableHead>
+                  <TableHead>Kind</TableHead>
+                  <TableHead>Port</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {rows.map((r, i) => {
+                  const set = (x: Partial<Row>) => setRows(rows.map((y, j) => (j === i ? { ...y, ...x } : y)))
+                  return (
+                    <TableRow key={r.name} className={r.on ? undefined : "text-muted-foreground"}>
+                      <TableCell className="align-top">
+                        <Checkbox checked={r.on} onCheckedChange={(c) => set({ on: c === true })} aria-label={`Use ${r.name}`} />
+                      </TableCell>
+                      <TableCell className="align-top whitespace-normal">
+                        <span className="font-medium">{r.name}</span>
+                        {r.image && <span className="mt-0.5 block max-w-80 font-mono text-xs wrap-anywhere text-muted-foreground">{r.image}</span>}
+                      </TableCell>
+                      <TableCell className="align-top">
+                        {r.kind === "data" ? (
+                          kindWord.data
+                        ) : (
+                          <Select value={r.kind} onValueChange={(v) => set({ kind: v as Kind })}>
+                            <SelectTrigger className="w-28" aria-label={`Kind of ${r.name}`}>
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {(["web", "worker", "job"] as Kind[]).map((k) => (
+                                <SelectItem key={k} value={k}>
+                                  {kindWord[k]}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        )}
+                      </TableCell>
+                      <TableCell className="align-top">
+                        {r.kind === "web" ? (
+                          <Input value={r.port ?? ""} onChange={(e) => set({ port: Number(e.target.value.replace(/\D/g, "")) || undefined })} inputMode="numeric" className="w-20" aria-label={`Port of ${r.name}`} />
+                        ) : (
+                          <span className="text-muted-foreground">None</span>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  )
+                })}
+              </TableBody>
+            </Table>
+          </Section>
+          {failed}
+          <Buttons>
+            <Button variant="outline" onClick={() => setSearchParams({ step: undefined })}>
+              Back
+            </Button>
+            <Button disabled={!!badName || !onHost || !rows.some((r) => r.on) || web.some((r) => !r.port) || busy} onClick={() => (web.length ? setSearchParams({ step: "domains" }) : void toPlan())}>
+              {busy && <Spinner data-icon="inline-start" />}
+              {web.length ? "Next" : "See the plan"}
+            </Button>
+          </Buttons>
+        </>
+      )}
+      {step === 2 && (
+        <>
+          <p className="max-w-2xl text-muted-foreground">Each web service can have its own domains. HTTPS gets a certificate once the DNS is right. HTTP only is for a private network, or when a proxy in front does HTTPS.</p>
+          {web.map((r) => {
+            const list = domains[r.name] ?? []
+            const set = (l: DomainDraft[]) => setDomains({ ...domains, [r.name]: l })
+            return (
+              <Section key={r.name} title={r.name} note={`Port ${r.port}`} plain>
+                <div className="flex flex-col gap-2">
+                  {list.length === 0 && <p className="text-muted-foreground">No domain: only the app's other services reach it.</p>}
+                  {list.map((x, i) => (
+                    <div key={i} className="flex flex-wrap items-center gap-2">
+                      <Input value={x.name} onChange={(e) => set(list.map((y, j) => (j === i ? { ...y, name: e.target.value.toLowerCase().trim() } : y)))} placeholder={`${appName}.example.com`} aria-label={`Domain ${i + 1} of ${r.name}`} className="w-full sm:w-72" autoComplete="off" />
+                      <Segments
+                        label={`Protocol of ${x.name || "this domain"}`}
+                        value={x.http ? "http" : "https"}
+                        options={[
+                          { id: "https", name: "HTTPS" },
+                          { id: "http", name: "HTTP only" },
+                        ]}
+                        onPick={(v) => set(list.map((y, j) => (j === i ? { ...y, http: v === "http" } : y)))}
+                      />
+                      <Button variant="ghost" size="icon" aria-label={`Remove ${x.name || "this domain"}`} onClick={() => set(list.filter((_, j) => j !== i))}>
+                        <Trash2Icon />
+                      </Button>
+                    </div>
+                  ))}
+                  <Button variant="ghost" size="sm" className="self-start" onClick={() => set([...list, { name: "", http: false }])}>
+                    <PlusIcon data-icon="inline-start" />
+                    Add a domain
+                  </Button>
+                </div>
+              </Section>
+            )
+          })}
+          {failed}
+          <Buttons>
+            <Button variant="outline" onClick={() => setSearchParams({ step: "services" })}>
+              Back
+            </Button>
+            <Button disabled={busy} onClick={() => void toPlan()}>
+              {busy && <Spinner data-icon="inline-start" />}
+              See the plan
+            </Button>
+          </Buttons>
+        </>
+      )}
+      {step === 3 && plan && (
+        <>
+          <p className="text-muted-foreground">Nothing has changed yet. This is what ferrybox will do on {plan.host}, in this order.</p>
+          <PlanView p={plan} />
+          <Buttons>
+            <Button variant="outline" onClick={() => setSearchParams({ step: web.length ? "domains" : "services" })}>
+              Back
+            </Button>
+            <Button disabled={busy || !!plan.refused || !plan.confirm} onClick={() => void deploy()}>
+              {busy ? <Spinner data-icon="inline-start" /> : <PlayIcon data-icon="inline-start" />}
+              Deploy {appName}
+            </Button>
+          </Buttons>
+        </>
+      )}
+    </Shell>
+  )
+}
+
+function Shell({ step, children }: { step: number; children: React.ReactNode }) {
+  return (
+    <>
+      <PageHeader title="New app" badges={<Beta />} />
+      <StepBar steps={stepNames} at={step} />
+      {children}
+    </>
+  )
+}
+
+const Buttons = ({ children }: { children: React.ReactNode }) => <div className="flex flex-wrap gap-2">{children}</div>

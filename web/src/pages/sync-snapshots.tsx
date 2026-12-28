@@ -58,7 +58,7 @@ function JobsList({ app }: { app?: string }) {
             steps={["Every backup that works adds one here.", "Open it to look at its files, take one back, or see what changed.", "Old ones go by themselves. Each job says how long to keep them."]}
             action={
               <Button asChild>
-                <Link href={appsPath}>Open Apps</Link>
+                <Link href={appsPath}>Open Backups</Link>
               </Button>
             }
             guide="sync/restore"

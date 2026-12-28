@@ -307,7 +307,7 @@ function Sent({ id, last, onEdit, onNew }: { id: string; last?: DraftState; onEd
       />
       {is === "failed" && d?.error && <Failed title="ferrybox could not make it" error={new Error(d.error)} />}
       <p className="text-muted-foreground">
-        {is === "gone" ? "If you approved it, the job is under Apps." : "Nothing was set up."}
+        {is === "gone" ? "If you approved it, the job is under Backups." : "Nothing was set up."}
         {(is === "ended" || is === "gone") && " A request ends after 15 minutes, or when ferrybox restarts."} <Link href={appsPath} className="underline underline-offset-4">All apps</Link>
       </p>
       {facts}

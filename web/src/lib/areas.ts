@@ -1,7 +1,7 @@
 // The side panel's areas: an icon each on the rail, and for an area with
 // more than one page a panel that lists them.
 
-import { BellRingIcon, CloudIcon, ContainerIcon, DatabaseBackupIcon, KeyRoundIcon, LayoutDashboardIcon, ScrollTextIcon, SlidersHorizontalIcon, TerminalIcon, type LucideIcon } from "lucide-react"
+import { AppWindowIcon, BellRingIcon, CloudIcon, ContainerIcon, DatabaseBackupIcon, KeyRoundIcon, LayoutDashboardIcon, ScrollTextIcon, SlidersHorizontalIcon, TerminalIcon, type LucideIcon } from "lucide-react"
 
 import { alertsPage, allPages, homePage, isActivePath, redirectFor, routeFor, sections, settingsPage, settingsTabs, timelinePage, type Page } from "@/lib/nav"
 
@@ -27,6 +27,7 @@ export const areas: Area[] = [
   { id: "alerts", title: alertsPage.title, icon: BellRingIcon, groups: [{ pages: pages("/alerts/now", "/alerts/earlier") }, { label: "Set up", pages: pages("/alerts/rules", "/alerts/channels") }] },
   { id: "keys", title: "Keys", icon: KeyRoundIcon, groups: [{ pages: section("Keys") }] },
   { id: "ssh", title: "SSH", icon: TerminalIcon, groups: [{ pages: [...section("SSH"), ...section("Tunnels")] }], hosts: true },
+  { id: "apps", title: "Apps", icon: AppWindowIcon, groups: [{ pages: section("Apps") }] },
   {
     id: "sync",
     title: "Sync",

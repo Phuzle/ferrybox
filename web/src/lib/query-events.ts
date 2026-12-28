@@ -21,6 +21,8 @@ const byPrefix: [string, string[]][] = [
   ["docker.", ["/v1/docker/alerts", "/v1/docker/places", "/v1/alerts"]],
   ["server.", ["/v1/alerts", "/v1/monitor"]],
   ["ferrybox.update", ["/v1/status", "/v1/update"]],
+  // A deployment that ended, a certificate: the Apps pages ask again.
+  ["apps.", ["/v1/apps", "/v1/alerts"]],
 ]
 
 export function invalidationsFor(kind: NotificationKind | string): string[] {
@@ -40,7 +42,18 @@ export function changeInvalidations(c: DaemonChange): KeyMatch {
     return (key: string) =>
       key === "/v1/forwards" || key === "/v1/activity" || key === history || key.startsWith(history + "?")
   }
+  // Apps (apps-api section 2): one deployment's log by its id; the rest
+  // by prefix, as every Apps key is under /v1/apps.
+  if (c.kind === "apps.deployment.log" && c.id) return [`/v1/apps/deployments/${c.id}/log`]
   switch (c.kind) {
+    case "apps":
+    case "apps.deployment":
+    case "apps.variables":
+      return ["/v1/apps"]
+    case "apps.domains":
+      return ["/v1/apps/domains", "/v1/apps"]
+    case "apps.hosts":
+      return ["/v1/apps/hosts", "/v1/hosts"]
     case "monitor":
       return ["/v1/monitor", "/v1/activity"]
     case "alerts":

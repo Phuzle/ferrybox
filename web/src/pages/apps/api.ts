@@ -1,0 +1,311 @@
+// The Apps API (docs: apps-api section 1), as the dashboard uses it. Types
+// mirror internal/apps/types.go; the ones that file does not have yet
+// (templates, databases, a host's check) are marked "screens' own": the
+// parts that serve them may name things differently.
+
+import { ApiError, request, send } from "@/lib/api"
+import { buildPath, withSearch } from "@/lib/paths"
+import { unlockHeaders } from "@/lib/terminals"
+
+export type Kind = "web" | "worker" | "job" | "data"
+export type Platform = "linux/amd64" | "linux/arm64"
+export type SourceKind = "template" | "image" | "compose" | "code"
+
+export type SourceRef = {
+  kind: SourceKind
+  template?: string
+  answers?: Record<string, string>
+  image?: string
+  compose?: string
+  repo?: string
+  branch?: string
+}
+
+export type Container = {
+  host: string
+  environment: string
+  name: string
+  version: number
+  state: string
+  health?: string
+  started: string
+}
+
+export type Service = {
+  name: string
+  kind: Kind
+  port?: number
+  parallel: boolean
+  volumes?: string[]
+  runtime?: string
+  path?: string
+  env?: string[]
+  containers?: Container[]
+}
+
+export type State = "waiting" | "checking" | "fetching" | "backing_up" | "rehearsing" | "migrating" | "switching" | "verifying" | "live" | "went_back" | "stopped" | "broken" | "unknown"
+
+export type Step = { state: State; service?: string; started: string; ended?: string; note?: string }
+
+export type Deployment = {
+  id: number
+  run: string
+  app: string
+  environment: string
+  host: string
+  from: number
+  to: number
+  state: State
+  known?: State
+  steps: Step[]
+  why: string
+  code?: string
+  error?: string
+  started: string
+  ended?: string
+  heard?: string
+}
+
+export type DomainCheck = {
+  state: "ok" | "missing" | "wrong" | "unchecked"
+  want: { name: string; type: string; values: string[]; ttl: number }
+  have?: string[]
+  ports: boolean
+  checked: string
+}
+
+export type Certificate = { domain: string; issuer: string; not_before: string; not_after: string; renew_error?: string }
+
+export type Domain = {
+  name: string
+  service?: string
+  redirect_to?: string
+  http?: boolean
+  password?: boolean
+  dns: DomainCheck
+  certificate?: Certificate
+}
+
+export type Environment = {
+  id: number
+  app: string
+  name: string
+  hosts: { host: string }[]
+  domains: Domain[]
+  current: number
+  variables_revision: number
+  updates: "tell" | "deploy"
+  deployment?: Deployment
+  created: string
+}
+
+export type App = {
+  id: number
+  name: string
+  title: string
+  source: SourceRef
+  services: Service[]
+  environments: Environment[]
+  created: string
+}
+
+export type ImagePin = { service: string; ref: string; digest: string; platform: Platform }
+
+export type Version = {
+  id: number
+  app: string
+  environment: string
+  number: number
+  sum: string
+  compose?: string
+  changed?: string[]
+  images: ImagePin[]
+  services: Service[]
+  variables_revision: number
+  from: { source: SourceRef; revision?: string; copy_of?: { environment: string; number: number }; back?: { environment: string; number: number } }
+  made: string
+}
+
+export type Variable = { name: string; secret: boolean; value?: string; set?: boolean; revision: number; changed: string }
+export type VariableChange = { name: string; value?: string; secret?: boolean; remove?: boolean }
+export type VariableDiff = { name: string; change: "added" | "changed" | "removed"; secret: boolean; old?: string; new?: string }
+export type VariableRevision = { revision: number; made: string; changes: VariableDiff[] }
+export type Variables = { revision: number; variables: Variable[] }
+
+export type PlanChange = { service: string; kind: Kind; change: string; old?: string; new?: string; gap?: boolean }
+
+export type Plan = {
+  app: string
+  environment: string
+  host: string
+  from: number
+  to: Version | null
+  services: PlanChange[]
+  variables?: VariableDiff[]
+  room: { disk_free: number; disk_needed: number; memory_free: number; memory_needed: number }
+  backups?: string[]
+  rehearsal: boolean
+  gap: boolean
+  warnings?: string[]
+  refused?: string
+  confirm?: string
+  expires?: string
+  // Screens' own: the domains of a new app, with their DNS check.
+  domains?: Domain[]
+}
+
+export type AppsHost = {
+  host: string
+  on: boolean
+  since?: string
+  platform?: Platform
+  proxy?: string
+  blocked?: string
+  apps: number
+  // Screens' own: the host did not answer the last look.
+  unreachable?: string
+}
+
+// HostCheck (screens' own) is what "Use this host for apps" finds and will do.
+export type HostCheck = {
+  host: string
+  checks: { name: string; ok: boolean | "fix"; detail: string }[]
+  will: string[]
+  refused?: string
+  confirm?: string
+  expires?: string
+}
+
+// Template (screens' own; part 6 makes them).
+export type TemplateQuestion = { name: string; label: string; secret?: boolean; default?: string; made_up?: boolean }
+export type Template = { name: string; title: string; what: string; kinds: Kind[]; questions?: TemplateQuestion[] }
+
+// Database (screens' own; part 9): a data service and its backups in Sync.
+export type Snapshot = { tag: string; made: string; size: number }
+export type Database = {
+  service: string
+  engine: string
+  sync_app?: string
+  schedule?: string
+  state: "ok" | "late" | "failed" | "off"
+  why?: string
+  last?: string
+  size?: number
+  snapshots: Snapshot[]
+}
+
+// Restore (screens' own; part 9): a dump loaded into a new database.
+export type Restore = {
+  id: string
+  service: string
+  snapshot: string
+  state: "loading" | "ready" | "swapped" | "thrown_away" | "failed"
+  progress?: number
+  tables?: { name: string; backup: number; now: number }[]
+  error?: string
+  confirm?: string
+}
+
+export type NewApp = {
+  name: string
+  host: string
+  source: SourceRef
+  services?: Pick<Service, "name" | "kind" | "port">[]
+  domains?: { name: string; service: string; http?: boolean }[]
+}
+
+// Paths of the dashboard.
+export const appsPath = "/apps"
+export const newAppPath = (host?: string) => withSearch("/apps/new", { host })
+export const appPath = (app: string, tab?: string, env?: string) =>
+  withSearch(tab ? buildPath("/apps/:app/:tab", { app, tab }) : buildPath("/apps/:app", { app }), { env: env && env !== "production" ? env : undefined })
+export const deploymentPath = (id: number) => buildPath("/apps/deployments/:id", { id: String(id) })
+export const hostForAppsPath = (name: string) => buildPath("/apps/hosts/:name", { name })
+export const restorePath = (app: string, env: string, service: string) => withSearch(buildPath("/apps/:app/backups/restore", { app }), { env: env !== "production" ? env : undefined, db: service })
+
+export const domainHref = (d: { name: string; http?: boolean }) => `${d.http ? "http" : "https"}://${d.name}`
+
+// Keys of the API.
+const A = (app: string) => `/v1/apps/${encodeURIComponent(app)}`
+const E = (app: string, env: string) => `${A(app)}/environments/${encodeURIComponent(env)}`
+export const appsKeys = {
+  list: "/v1/apps",
+  app: A,
+  env: E,
+  versions: (app: string, env: string) => `${E(app, env)}/versions`,
+  deployments: (app: string, env: string) => withSearch("/v1/apps/deployments", { app, env, limit: "10" }),
+  deployment: (id: number | string) => `/v1/apps/deployments/${id}`,
+  log: (id: number | string) => `/v1/apps/deployments/${id}/log`,
+  variables: (app: string, env: string) => `${E(app, env)}/variables`,
+  history: (app: string, env: string) => `${E(app, env)}/variables/history`,
+  resources: (app: string, env: string) => `${E(app, env)}/resources`,
+  databases: (app: string, env: string) => `${E(app, env)}/databases`,
+  hosts: "/v1/apps/hosts",
+  domains: "/v1/apps/domains",
+  templates: "/v1/apps/templates",
+}
+
+// errorCode is the daemon's machine code for a failed call.
+export const errorCode = (e: unknown) => (e instanceof ApiError ? (e.body as { code?: string } | undefined)?.code : undefined)
+
+// The code part 4 answers when an image needs a registry login (part 12).
+export const needsLogin = (e: unknown) => errorCode(e) === "image_login"
+export const isLocked = (e: unknown) => e instanceof ApiError && e.status === 423
+
+// ask is the first call of a confirmed action: it changes nothing and
+// answers the plan (or 409 confirm_needed) with a token.
+async function ask<T>(method: string, path: string, body?: unknown): Promise<T> {
+  try {
+    return await request<T>(method, path, body)
+  } catch (e) {
+    if (errorCode(e) === "confirm_needed") return (e as ApiError).body as T
+    throw e
+  }
+}
+const confirmed = (path: string, token: string, more: Record<string, string | undefined> = {}) => withSearch(path, { ...more, confirm: token })
+
+export type LogPart = { text: string; offset: number; done?: boolean }
+
+export const appsApi = {
+  checkNew: (a: NewApp) => request<Plan>("POST", "/v1/apps/check", a),
+  create: (a: NewApp, token: string) => request<{ app: App; deployment: Deployment }>("POST", confirmed("/v1/apps", token), a),
+  plan: (app: string, env: string) => request<Plan>("POST", `${E(app, env)}/plan`, {}),
+  deploy: (app: string, env: string, token: string) => request<Deployment>("POST", confirmed(`${E(app, env)}/deployments`, token)),
+  stopDeployment: (id: number) => request<Deployment>("POST", `/v1/apps/deployments/${id}/stop`),
+  log: (id: number, offset: number) => request<LogPart>("GET", withSearch(appsKeys.log(id), { offset: String(offset) })),
+  addEnvironment: (app: string, name: string, host: string) => request<Environment>("POST", `${A(app)}/environments`, { name, host }),
+  setService: (app: string, services: Pick<Service, "name" | "parallel">[]) => request<App>("PATCH", A(app), { services }),
+  stop: (app: string, env: string, token?: string) => (token ? request<Environment>("POST", confirmed(`${E(app, env)}/stop`, token)) : ask<{ confirm: string }>("POST", `${E(app, env)}/stop`)),
+  start: (app: string, env: string) => request<Environment>("POST", `${E(app, env)}/start`),
+  restart: (app: string, env: string, service: string) => request<unknown>("POST", `${E(app, env)}/services/${encodeURIComponent(service)}/restart`),
+  remove: (app: string, volumes: string[], token?: string) => {
+    const path = withSearch(A(app), {}, volumes.map((v) => `volume=${encodeURIComponent(v)}`).join("&"))
+    return token ? request<unknown>("DELETE", confirmed(path, token)) : ask<{ confirm: string }>("DELETE", path)
+  },
+  saveVariables: (app: string, env: string, revision: number, changes: VariableChange[]) =>
+    request<Variables>("PUT", appsKeys.variables(app, env), { revision, changes }, { headers: changes.some((c) => c.secret && c.value) ? unlockHeaders() : {} }),
+  undoVariables: (app: string, env: string, revision: number, to: number) => request<Variables>("POST", `${appsKeys.variables(app, env)}/undo`, { revision, to }),
+  reveal: (app: string, env: string, names: string[]) => request<{ revision: number; values: Record<string, string> }>("POST", `${appsKeys.variables(app, env)}/reveal`, { names }, { headers: unlockHeaders() }),
+  logStream: (app: string, env: string, service: string, after: string | undefined, signal: AbortSignal) =>
+    send("GET", withSearch(`${E(app, env)}/logs`, { service }), undefined, { headers: after ? { "Last-Event-ID": after } : {}, signal }),
+  addDomain: (app: string, env: string, d: { name: string; service: string; http?: boolean }) => request<Domain>("POST", `${E(app, env)}/domains`, d),
+  checkDomain: (app: string, env: string, name: string) => request<Domain>("POST", `${E(app, env)}/domains/${encodeURIComponent(name)}/check`),
+  setPassword: (app: string, env: string, name: string, password: string) =>
+    request<Domain>("PUT", `${E(app, env)}/domains/${encodeURIComponent(name)}/password`, { password }, { headers: unlockHeaders() }),
+  removeDomain: (app: string, env: string, name: string, token?: string) => {
+    const path = `${E(app, env)}/domains/${encodeURIComponent(name)}`
+    return token ? request<unknown>("DELETE", confirmed(path, token)) : ask<{ confirm: string }>("DELETE", path)
+  },
+  checkHost: (host: string) => request<HostCheck>("POST", `/v1/apps/hosts/${encodeURIComponent(host)}/check`),
+  useHost: (host: string, token: string) => request<AppsHost>("POST", confirmed(`/v1/apps/hosts/${encodeURIComponent(host)}`, token)),
+  restore: (app: string, env: string, service: string, snapshot: string, token?: string) => {
+    const path = withSearch(`${E(app, env)}/databases/${encodeURIComponent(service)}/restore`, { snapshot })
+    return token ? request<Restore>("POST", confirmed(path, token, {})) : ask<{ confirm: string }>("POST", path)
+  },
+  restoreState: (app: string, env: string, service: string, id: string) => request<Restore>("GET", `${E(app, env)}/databases/${encodeURIComponent(service)}/restore/${encodeURIComponent(id)}`),
+  swap: (app: string, env: string, service: string, id: string, token?: string) => {
+    const path = `${E(app, env)}/databases/${encodeURIComponent(service)}/restore/${encodeURIComponent(id)}/swap`
+    return token ? request<Restore>("POST", confirmed(path, token)) : ask<{ confirm: string }>("POST", path)
+  },
+  throwAway: (app: string, env: string, service: string, id: string) => request<Restore>("DELETE", `${E(app, env)}/databases/${encodeURIComponent(service)}/restore/${encodeURIComponent(id)}`),
+}
