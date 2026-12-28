@@ -72,7 +72,7 @@ func TestCompletionScriptsCoverEverything(t *testing.T) {
 	for _, n := range tree.nodes() {
 		names[n.path] = true
 	}
-	for _, want := range []string{"ferrybox completion", "ferrybox keys new", "ferrybox hosts groups", "ferrybox aws db tunnel", "ferrybox tenants keys"} {
+	for _, want := range []string{"ferrybox completion", "ferrybox keys new", "ferrybox hosts groups", "ferrybox aws db tunnel", "ferrybox apps keys"} {
 		if !names[want] {
 			t.Errorf("tree has no %q", want)
 		}
@@ -205,7 +205,7 @@ func TestCompletionBash(t *testing.T) {
 		{[]string{"ferrybox", "hosts", "rm", "-"}, "-h -y"},
 		{[]string{"ferrybox", "completion", "z"}, "zsh"},
 		{[]string{"ferrybox", "aws", "db", "t"}, "token tunnel tunnels"},
-		{[]string{"ferrybox", "tenants", "keys", "r"}, "rm rotate"},
+		{[]string{"ferrybox", "apps", "keys", "r"}, "rm rotate"},
 		{[]string{"FAKE", "ssh", ""}, "prod staging"},
 		{[]string{"FAKE", "ssh", "-key", ""}, "ci deploy"},
 		{[]string{"FAKE", "ssh", "prod", ""}, ""},
@@ -351,7 +351,7 @@ func TestCompleteHelperQuiet(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(ws, db.FileName), []byte("not a database"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, kind := range []string{"keys", "tenants", "forwards", "groups"} {
+	for _, kind := range []string{"keys", "apps", "tenants", "forwards", "groups"} {
 		if code, out, errOut := runCLI(completeCommand, kind); code != exitOK || out != "" || errOut != "" {
 			t.Errorf("%s with a broken database: code %d, stdout %q, stderr %q", kind, code, out, errOut)
 		}
@@ -407,7 +407,8 @@ func TestCompleteHelper(t *testing.T) {
 	want := map[string]string{
 		"hosts":      "prod\nstaging\nweb\n",
 		"keys":       "ci\trsa\ndeploy\ted25519\n",
-		"tenants":    "myapp\nold\tdisabled\n",
+		"apps":       "myapp\nold\tdisabled\n",
+		"tenants":    "myapp\nold\tdisabled\n", // scripts from before
 		"forwards":   "1\tprod -L 5432:localhost:5432\n",
 		"groups":     "web\n",
 		"containers": "shop-db\n",

@@ -200,7 +200,7 @@ export type Key = {
 
 export type KeysResponse = { keys: Key[]; ssh_dir: unknown[] }
 
-// AWS sessions (internal/cloud/aws).
+// AWS profiles and sign-ins (internal/cloud/aws).
 export type AWSProfile = {
   profile: string
   kind: string

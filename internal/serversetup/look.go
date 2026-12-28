@@ -55,7 +55,7 @@ if [ "$(id -u)" = 0 ]; then
 	p firewall "$f"
 fi
 if [ -f ` + stateFile + ` ]; then printf 'state='; head -c 32768 ` + stateFile + ` | tr '\n' ' ' | tr -d '\000-\037\177'; echo; fi
-` + listenScript + `:
+` + paasScript + listenScript + `:
 `
 
 // checksScript runs the plugins' check.sh. The scripts need their files next
@@ -117,6 +117,7 @@ func (c catalog) probe(ctx context.Context, s *session, public string, now time.
 			l.Steps[f[1]] = "todo"
 		}
 	}
+	l.block(c)
 	return l, nil
 }
 
@@ -187,7 +188,7 @@ func parseLook(out string, s *session, now time.Time) Look {
 	}
 	kv := map[string]string{}
 	var ports []int
-	lists := map[string][]string{"listen1": nil, "listen2": nil, "ufw_rule": nil}
+	lists := map[string][]string{"listen1": nil, "listen2": nil, "ufw_rule": nil, "disk_kb": nil, "taken": nil, "begun": nil, "shut": nil}
 	for _, line := range strings.Split(out, "\n") {
 		k, v, ok := strings.Cut(line, "=")
 		if !ok {
@@ -220,7 +221,7 @@ func parseLook(out string, s *session, now time.Time) Look {
 		return ""
 	}
 	l := Look{At: now.UTC(), User: s.user, Root: s.how == "root", Sudo: s.how, Reasons: []string{}, Applied: []Applied{},
-		Steps: map[string]string{}, Arch: is(archPattern, "arch"), Hostname: is(hostnamePattern, "hostname"), Timezone: is(timezonePattern, "timezone"),
+		Steps: map[string]string{}, Blocked: map[string]string{}, Arch: is(archPattern, "arch"), Hostname: is(hostnamePattern, "hostname"), Timezone: is(timezonePattern, "timezone"),
 		Docker: kv["docker"] == "yes", RebootNeeded: kv["reboot"] == "yes", Firewall: "unknown",
 		SSH: SSHFacts{Ports: append([]int{}, ports...)}}
 	if l.Root {
@@ -258,6 +259,7 @@ func parseLook(out string, s *session, now time.Time) Look {
 	}
 	l.OS = OS{ID: is(osIDPattern, "os_id"), Version: is(osVersionPattern, "os_version"), Name: cleanLine(strings.Trim(kv["os_name"], `"'`), 100)}
 	l.OS.judge()
+	l.readRoom(kv, lists)
 	state, err := parseState([]byte(kv["state"]))
 	if err == nil {
 		l.Applied, l.kept.User = state.Applied, state.User

@@ -23,6 +23,10 @@ type job struct {
 
 // begin has a rule do something. Call it with mu held.
 func (x *Rules) begin(r *rule, do func(job)) {
+	leave, err := x.Control.turns.join("a rule is stopping, starting or limiting containers")
+	if err != nil {
+		return // the next round begins it
+	}
 	ctx, stop := context.WithCancel(x.ctx)
 	r.stop = stop
 	j := job{Rules: x, r: r, set: r.set, ctx: ctx}
@@ -32,6 +36,7 @@ func (x *Rules) begin(r *rule, do func(job)) {
 			x.mu.Lock()
 			r.stop = nil
 			x.mu.Unlock()
+			leave()
 		}()
 		do(j)
 	})

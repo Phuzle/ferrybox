@@ -122,8 +122,8 @@ export const tips: Tip[] = [
     id: "aws-keys",
     text: "AWS keys in plain ~/.aws/credentials can move into the Keychain. The AWS CLI still finds them.",
     picture: "aws",
-    label: "Open sessions",
-    href: "/aws/sessions",
+    label: "Open profiles",
+    href: "/aws/profiles",
     fits: (s) => !!s.aws?.some((p) => p.kind === "keys"),
   },
   {

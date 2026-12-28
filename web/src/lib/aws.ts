@@ -80,7 +80,7 @@ export const awsApi = {
 
 export const ssoListPath = "/aws/sso"
 export const ssoPattern = "/aws/sso/:name"
-export const profilePattern = "/aws/sessions/:profile"
+export const profilePattern = "/aws/profiles/:profile"
 
 // ssoPath is an SSO session's own page; signIn opens its sign-in at once
 // (the command box's "Sign in to <session>").
@@ -93,10 +93,10 @@ export function profilePath(profile: string) {
   return buildPath(profilePattern, { profile })
 }
 
-// profilesPath is the Sessions list, filtered to one SSO session's
+// profilesPath is the Profiles list, filtered to one SSO session's
 // profiles when sso is given.
 export function profilesPath(sso?: string) {
-  return withSearch("/aws/sessions", { sso })
+  return withSearch("/aws/profiles", { sso })
 }
 
 // ---- state

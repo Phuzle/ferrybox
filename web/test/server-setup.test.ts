@@ -18,6 +18,8 @@ import {
   findings,
   focusStep,
   askedHostKey,
+  adminPage,
+  adminTunnels,
   guardLeft,
   passwordProblem,
   hasChoiceProblems,
@@ -37,6 +39,7 @@ import {
   setupPath,
   staleLook,
   startChoice,
+  tunnelTo,
   verdict,
   type Choice,
   type Look,
@@ -219,6 +222,18 @@ describe("choosing", () => {
     expect(blockedBy(all, has, start(has), by("caddy"))).toBe(
       "Does not work with Traefik, which is on this server"
     )
+  })
+  test("a server that is too small says so before a plan", () => {
+    const l = look({ blocked: { dokploy: "Needs 2 GB of memory" } })
+    expect(blockedBy(all, l, start(l), by("dokploy"))).toBe(
+      "Needs 2 GB of memory"
+    )
+    expect(blockedBy(all, l, start(l), by("coolify"))).toBeUndefined()
+    const there = look({ ...l, steps: { dokploy: "done" } })
+    expect(blockedBy(all, there, start(there), by("dokploy"))).toBeUndefined()
+    const c = pick(all, look(), start(), "dokploy", true)
+    expect(ids(c)).toContain("docker")
+    expect(blockedBy(all, look(), c, by("coolify"))).toContain("Dokploy")
   })
   test("another firewall is left alone, and another system refused", () => {
     const l = look({ firewall: "firewalld" })
@@ -578,6 +593,46 @@ describe("a run", () => {
     ])
       expect(of(bad)).toBeUndefined()
     expect(loginURL({})).toBeUndefined()
+  })
+  test("an admin page is only plain ports of a step that is done", () => {
+    const page = (ports: string, how = "tunnel", state = "done") =>
+      adminPage({
+        state: state as RunStep["state"],
+        facts: { admin_ports: ports, admin_page: how },
+      })
+    expect(page("8000,6001,6002")).toEqual({
+      ports: [8000, 6001, 6002],
+      open: false,
+    })
+    expect(page("3000", "public")?.open).toBeTrue()
+    for (const bad of ["", "3000;reboot", "3000,", "x", "1,2,3,4,5,6"])
+      expect(page(bad)).toBeUndefined()
+    expect(page("3000", "tunnel", "failed")).toBeUndefined()
+    expect(adminPage({ state: "done", facts: null })).toBeUndefined()
+    expect(adminTunnels("vps", page("8000,6001")!)).toBe(
+      "ferrybox forwards add vps -L 8000:localhost:8000\nferrybox forwards add vps -L 6001:localhost:6001"
+    )
+  })
+  test("a tunnel to the page is one on the same port, from here", () => {
+    const f = {
+      id: 1,
+      host: "vps",
+      kind: "L",
+      bindPort: 3000,
+      targetHost: "localhost",
+      targetPort: 3000,
+      enabled: true,
+      created: "",
+      state: "connected",
+      retries: 0,
+    } as const
+    expect(tunnelTo([f], "vps", 3000)?.id).toBe(1)
+    expect(tunnelTo([f], "vps", 8000)).toBeUndefined()
+    expect(tunnelTo([f], "web", 3000)).toBeUndefined()
+    expect(
+      tunnelTo([{ ...f, targetHost: "10.0.0.5" }], "vps", 3000)
+    ).toBeUndefined()
+    expect(tunnelTo(undefined, "vps", 3000)).toBeUndefined()
   })
   test("messages read as sentences, file names stay", () => {
     expect(said("the connection dropped")).toBe("The connection dropped")

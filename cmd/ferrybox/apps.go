@@ -16,31 +16,34 @@ import (
 	syncstore "github.com/Phuzle/ferrybox/internal/sync/store"
 )
 
-var tenantsCommands = []command{
-	{"add", "add a tenant (an app that pushes backups) and show its token once", tenantsAdd},
-	{"ls", "list tenants and what they store", tenantsList},
-	{"token", "make a new token for a tenant; the old one stops working", tenantsToken},
-	{"disable", "refuse a tenant's pushes and reads (its data stays)", func(a []string, o, e io.Writer) int { return tenantsSwitch("disable", a, o, e) }},
-	{"enable", "accept a disabled tenant again", func(a []string, o, e io.Writer) int { return tenantsSwitch("enable", a, o, e) }},
-	{"keys", "list, rotate and delete the keys receipts are signed with", tenantsKeys},
+var appsCommands = []command{
+	{"add", "add an app that sends its own backups here, and show its token once", appsAdd},
+	{"ls", "list all apps, also those that ferrybox fetches, and what they store", appsList},
+	{"token", "make a new token for an app; the old one stops working", appsToken},
+	{"disable", "refuse an app's backups and reads (its data stays)", func(a []string, o, e io.Writer) int { return appsSwitch("disable", a, o, e) }},
+	{"enable", "accept a disabled app again", func(a []string, o, e io.Writer) int { return appsSwitch("enable", a, o, e) }},
+	{"keys", "list, rotate and delete the keys receipts are signed with", appsKeys},
 }
 
-// tenantsWorkspace is the -workspace flag of `ferrybox tenants`.
-var tenantsWorkspace string
+// appsWorkspace is the -workspace flag of `ferrybox apps`.
+var appsWorkspace string
 
-func runTenants(args []string, stdout, stderr io.Writer) int {
-	fs := newFlagSet("tenants", stderr)
-	fs.StringVar(&tenantsWorkspace, "workspace", "", "workspace `dir` (default $"+daemon.WorkspaceEnv+", else "+daemon.DefaultWorkspace+")")
+func runApps(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("apps", stderr)
+	fs.StringVar(&appsWorkspace, "workspace", "", "workspace `dir` (default $"+daemon.WorkspaceEnv+", else "+daemon.DefaultWorkspace+")")
 	help := func(w io.Writer) {
-		fmt.Fprintln(w, "Usage: "+prog+" tenants [-workspace dir] <command> [flags]")
+		fmt.Fprintln(w, "Usage: "+prog+" apps [-workspace dir] <command> [flags]")
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, "The apps that have backups here, and the tokens of those that send their own.")
+		fmt.Fprintln(w, `To have ferrybox fetch the backups of an app over ssh, use "`+prog+` sync apps add".`)
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "Commands:")
-		writeCommands(w, tenantsCommands)
+		writeCommands(w, appsCommands)
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "  -workspace dir  the workspace (default $"+daemon.WorkspaceEnv+", else "+daemon.DefaultWorkspace+")")
 	}
 	fs.Usage = func() { help(stderr) }
-	tenantsWorkspace = ""
+	appsWorkspace = ""
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return exitOK
@@ -56,20 +59,20 @@ func runTenants(args []string, stdout, stderr io.Writer) int {
 		help(stdout)
 		return exitOK
 	}
-	for _, c := range tenantsCommands {
+	for _, c := range appsCommands {
 		if c.name == args[0] {
 			return c.run(args[1:], stdout, stderr)
 		}
 	}
-	fmt.Fprintf(stderr, prog+" tenants: unknown command %q\n", args[0])
+	fmt.Fprintf(stderr, prog+" apps: unknown command %q\n", args[0])
 	return exitUsage
 }
 
-// withTenants opens the workspace's sync store (tenants only: no secret
+// withApps opens the workspace's sync store (apps only: no secret
 // store) and runs f with it.
-func withTenants(stderr io.Writer, name string, f func(context.Context, daemon.Workspace, *syncstore.Store) error) int {
+func withApps(stderr io.Writer, name string, f func(context.Context, daemon.Workspace, *syncstore.Store) error) int {
 	ctx := context.Background()
-	ws, err := daemon.ResolveWorkspace(tenantsWorkspace)
+	ws, err := daemon.ResolveWorkspace(appsWorkspace)
 	if err == nil {
 		var d *db.DB
 		if d, err = db.Open(ctx, ws.Dir); err == nil {
@@ -81,17 +84,17 @@ func withTenants(stderr io.Writer, name string, f func(context.Context, daemon.W
 		}
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, prog+" tenants %s: %v\n", name, err)
+		fmt.Fprintf(stderr, prog+" apps %s: %v\n", name, err)
 		return exitError
 	}
 	return exitOK
 }
 
-// oneName parses a subcommand that takes exactly one tenant name.
+// oneName parses a subcommand that takes exactly one app name.
 func oneName(name string, args []string, stderr io.Writer) (string, int, bool) {
-	fs := newFlagSet("tenants "+name, stderr)
+	fs := newFlagSet("apps "+name, stderr)
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, "Usage: "+prog+" tenants %s <tenant>\n", name)
+		fmt.Fprintf(stderr, "Usage: "+prog+" apps %s <app>\n", name)
 	}
 	if code, ok := parse(fs, args); !ok {
 		return "", code, false
@@ -103,28 +106,28 @@ func oneName(name string, args []string, stderr io.Writer) (string, int, bool) {
 	return fs.Arg(0), exitOK, true
 }
 
-func tenantsAdd(args []string, stdout, stderr io.Writer) int {
+func appsAdd(args []string, stdout, stderr io.Writer) int {
 	name, code, ok := oneName("add", args, stderr)
 	if !ok {
 		return code
 	}
-	return withTenants(stderr, "add", func(ctx context.Context, ws daemon.Workspace, st *syncstore.Store) error {
+	return withApps(stderr, "add", func(ctx context.Context, ws daemon.Workspace, st *syncstore.Store) error {
 		token, err := st.AddTenant(ctx, name)
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "Added tenant %s.\n\n", name)
+		fmt.Fprintf(stdout, "Added app %s.\n\n", name)
 		printToken(ctx, stdout, ws, st, token)
 		return nil
 	})
 }
 
-func tenantsToken(args []string, stdout, stderr io.Writer) int {
+func appsToken(args []string, stdout, stderr io.Writer) int {
 	name, code, ok := oneName("token", args, stderr)
 	if !ok {
 		return code
 	}
-	return withTenants(stderr, "token", func(ctx context.Context, ws daemon.Workspace, st *syncstore.Store) error {
+	return withApps(stderr, "token", func(ctx context.Context, ws daemon.Workspace, st *syncstore.Store) error {
 		token, err := st.ResetToken(ctx, name)
 		if err != nil {
 			return err
@@ -160,17 +163,17 @@ func printToken(ctx context.Context, w io.Writer, ws daemon.Workspace, st *syncs
 	}
 }
 
-func tenantsList(args []string, stdout, stderr io.Writer) int {
-	fs := newFlagSet("tenants ls", stderr)
+func appsList(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("apps ls", stderr)
 	asJSON := fs.Bool("json", false, "print JSON")
 	if code, ok := parse(fs, args); !ok {
 		return code
 	}
 	if fs.NArg() > 0 {
-		fmt.Fprintf(stderr, prog+" tenants ls: unexpected argument %q\n", fs.Arg(0))
+		fmt.Fprintf(stderr, prog+" apps ls: unexpected argument %q\n", fs.Arg(0))
 		return exitUsage
 	}
-	return withTenants(stderr, "ls", func(ctx context.Context, _ daemon.Workspace, st *syncstore.Store) error {
+	return withApps(stderr, "ls", func(ctx context.Context, _ daemon.Workspace, st *syncstore.Store) error {
 		ts, err := st.Tenants(ctx)
 		if err != nil {
 			return err
@@ -184,7 +187,7 @@ func tenantsList(args []string, stdout, stderr io.Writer) int {
 			return enc.Encode(ts)
 		}
 		if len(ts) == 0 {
-			fmt.Fprintln(stdout, `No tenants yet. Add one with "`+prog+` tenants add <name>".`)
+			fmt.Fprintln(stdout, `No apps yet. Add one with "`+prog+` apps add <name>".`)
 			return nil
 		}
 		tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
@@ -224,29 +227,29 @@ func sizeText(n int64) string {
 // on this machine can use.
 func pushURLHost(addr string) string { return syncapi.LocalPushHost(addr) }
 
-func tenantsSwitch(name string, args []string, stdout, stderr io.Writer) int {
-	tenant, code, ok := oneName(name, args, stderr)
+func appsSwitch(name string, args []string, stdout, stderr io.Writer) int {
+	app, code, ok := oneName(name, args, stderr)
 	if !ok {
 		return code
 	}
-	return withTenants(stderr, name, func(ctx context.Context, _ daemon.Workspace, st *syncstore.Store) error {
-		if err := st.SetTenantDisabled(ctx, tenant, name == "disable"); err != nil {
+	return withApps(stderr, name, func(ctx context.Context, _ daemon.Workspace, st *syncstore.Store) error {
+		if err := st.SetTenantDisabled(ctx, app, name == "disable"); err != nil {
 			return err
 		}
 		if name == "disable" {
-			fmt.Fprintf(stdout, "Disabled %s: its pushes and reads are refused (403); its snapshots stay and retention still runs.\n", tenant)
+			fmt.Fprintf(stdout, "Disabled %s: its pushes and reads are refused (403); its snapshots stay and retention still runs.\n", app)
 		} else {
-			fmt.Fprintf(stdout, "Enabled %s.\n", tenant)
+			fmt.Fprintf(stdout, "Enabled %s.\n", app)
 		}
 		return nil
 	})
 }
 
-func tenantsKeys(args []string, stdout, stderr io.Writer) int {
-	fs := newFlagSet("tenants keys", stderr)
+func appsKeys(args []string, stdout, stderr io.Writer) int {
+	fs := newFlagSet("apps keys", stderr)
 	asJSON := fs.Bool("json", false, "print JSON (ls)")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: "+prog+" tenants keys [ls] [-json] | rotate | rm <key>")
+		fmt.Fprintln(stderr, "Usage: "+prog+" apps keys [ls] [-json] | rotate | rm <key>")
 		fmt.Fprintln(stderr)
 		fmt.Fprintln(stderr, "Receipts are signed with every key listed. rotate makes a new active key; the old")
 		fmt.Fprintln(stderr, "one is retired but still signs, so clients keep verifying until they have the new")
@@ -265,7 +268,7 @@ func tenantsKeys(args []string, stdout, stderr io.Writer) int {
 		fs.Usage()
 		return exitUsage
 	}
-	return withSync(stderr, "tenants keys "+sub, tenantsWorkspace, sub != "ls", func(ctx context.Context, e *syncEnv) error {
+	return withSync(stderr, "apps keys "+sub, appsWorkspace, sub != "ls", func(ctx context.Context, e *syncEnv) error {
 		switch sub {
 		case "rotate":
 			k, err := e.st.RotateReceiptKey(ctx)
@@ -274,7 +277,7 @@ func tenantsKeys(args []string, stdout, stderr io.Writer) int {
 			}
 			fmt.Fprintf(stdout, "New active receipt key: %s\n", k.Key)
 			fmt.Fprintln(stdout, "Give it to push clients (receiptKeys); pull clients get it at their next run.")
-			fmt.Fprintln(stdout, `Then delete the old key with "`+prog+` tenants keys rm <key>".`)
+			fmt.Fprintln(stdout, `Then delete the old key with "`+prog+` apps keys rm <key>".`)
 			return nil
 		case "rm":
 			if err := e.st.DeleteReceiptKey(ctx, pos[0]); err != nil {

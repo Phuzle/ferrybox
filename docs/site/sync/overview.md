@@ -21,7 +21,7 @@ Example: a small server (a VPS) runs a web shop with a Postgres database. You wa
 | **Job** | What is saved together: folders, files, databases | `shop/data`: the Postgres database and the folder with the pictures |
 | **Run** | One time that a job fetches a backup. It ends well or badly | Tonight at 03:00, it took 40 seconds |
 | **Snapshot** | What a good run leaves: everything of the job, as it was at that moment | `shop/data` of tonight |
-| **Task** | A restore or a check that you started. You watch it here | You get back the snapshot of Monday |
+| **Restore** or **check** | Getting files back from a snapshot, or reading one to look for damage. You watch it under Restores and checks | You get back the snapshot of Monday |
 | **Integrity** | A weekly look if the stored files are still intact on your disk | No damage |
 | **Test restore** | ferrybox restores a snapshot for a moment, opens it, and deletes it again | The files are all there |
 | **Storage** | How much disk the backups use, and how fast they grow | 3 GB, and 20 MB more a day |
@@ -32,10 +32,10 @@ How they follow each other:
 2. A schedule starts a **run**.
 3. A good run leaves a **snapshot**.
 4. **Integrity** and **test restores** check the snapshots by themselves.
-5. If you need something back, you restore a snapshot. That is a **task**.
+5. If you need something back, you **restore** a snapshot.
 
 > [!NOTE]
-> In some commands an app is called a tenant: `ferrybox tenants ls` lists your apps. It is the same thing.
+> `ferrybox apps ls` lists all your apps. `ferrybox sync apps ls` lists only those that ferrybox fetches over ssh. The settings of the client call an app a tenant (`FERRYBOX_TENANT`). It is the same thing.
 
 ## Make a backup
 
@@ -77,7 +77,7 @@ Postgres, MySQL and other databases have their own page: [Databases](databases.m
 - [Connections](dashboard:/sync/connections): the servers. See [Connections](connections.md).
 - [Runs](dashboard:/sync/runs): each run with its log. See [Runs](runs.md).
 - [Snapshots](dashboard:/sync/snapshots): what you can get back. See [Restore](restore.md).
-- [Tasks](dashboard:/sync/tasks): restores and checks of the last hour. See [Tasks](restore.md#tasks).
+- [Restores and checks](dashboard:/sync/tasks): those that run now, and those of the last hour. See [Restores and checks](restore.md#restores-and-checks).
 - [Integrity](dashboard:/sync/integrity) and [Test restores](dashboard:/sync/tests). See [Checks](checks.md).
 - [Storage](dashboard:/sync/storage): the disk space. See [Storage](storage.md).
 

@@ -68,9 +68,10 @@ See [Sync](sync/overview.md).
 | Command | What it does |
 | --- | --- |
 | `ferrybox approve CODE` | Sets up a backup from the dashboard |
-| `ferrybox tenants ls` | Lists your apps |
+| `ferrybox apps ls` | Lists all your apps, and what their backups use |
+| `ferrybox apps add APP` | Adds an app that sends its own backups, and shows its token |
 | `ferrybox sync connections ls` | Lists the servers that backups come from |
-| `ferrybox sync apps ls` | Lists the apps that ferrybox fetches, with their jobs |
+| `ferrybox sync apps ls` | Lists only the apps that ferrybox fetches over ssh, with their jobs |
 | `ferrybox sync run APP/JOB` | Runs a backup now |
 | `ferrybox sync runs ls` | Lists runs |
 | `ferrybox sync schedule ls` | Shows when jobs run, and which are late |
@@ -117,6 +118,10 @@ See [Docker](docker.md).
 | `ferrybox docker compose update NAME` | Uses newer images |
 | `ferrybox docker compose down NAME` | Removes a project. Volumes stay |
 | `ferrybox docker repair` | Brings the connection to Docker back, without a restart |
+| `ferrybox docker colima` | Says if Colima runs, and with which settings |
+| `ferrybox docker colima start` | Starts it, and the containers that ran before |
+| `ferrybox docker colima stop` | Stops it, after a question. `restart` starts it again |
+| `ferrybox docker colima set` | Changes its processors, memory and disk |
 | `ferrybox docker cleanup` | Lists what Docker keeps and nothing uses |
 | `ferrybox docker cleanup free` | Removes what you name of it, after a question |
 | `ferrybox docker servers` | Lists the servers whose Docker ferrybox looks after |

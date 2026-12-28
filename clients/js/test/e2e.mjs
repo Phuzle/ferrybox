@@ -42,7 +42,7 @@ const daemonEnv = { ...process.env, HOME: home, FERRYBOX_WORKSPACE: ws, FERRYBOX
 const ferrybox = (...args) => execFileSync(bin, args, { env: daemonEnv, encoding: "utf8" });
 
 function addTenant(name) {
-  const out = ferrybox("tenants", "add", name);
+  const out = ferrybox("apps", "add", name);
   const lines = out.split("\n");
   const i = lines.findIndex((l) => l.startsWith("Token"));
   const token = lines[i + 1]?.trim();

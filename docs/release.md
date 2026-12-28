@@ -237,7 +237,7 @@ links as well as their targets.
 `ferrybox completion bash|zsh|fish` prints a script for both names. It is built from the CLI's own tables and flag
 sets (each command is run with `-h` while `newFlagSet` reports the flag sets it makes), so a new command or flag is in
 it without further work; `TestCompletionCoversFlagSets` fails if a subcommand with its own flag set is outside the
-tables. Names (hosts, host groups, keys, forwards, tenants, AWS profiles, SSO sessions) come from the hidden
+tables. Names (hosts, host groups, keys, forwards, apps, AWS profiles, SSO sessions) come from the hidden
 `ferrybox __complete <kind>`, which the script runs with the binary being completed. It only reads `~/.ssh/config`,
 `~/.aws/config` and the workspace's database (read-only, or immutable when no daemon has it open), and prints nothing
 when anything fails. The scripts never name a namespace: descriptions say `ferrybox`, and the names come from

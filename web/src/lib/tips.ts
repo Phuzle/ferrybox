@@ -135,13 +135,13 @@ const tips = {
   ],
   tasks: () => [
     { text: "Start one from a snapshot: Restore writes its files into a new folder, Verify reads it back.", label: "Open Snapshots", href: snapshotsPath },
-    { text: "A finished task stays here for an hour. The Timeline keeps it for 90 days.", label: "Open Timeline", href: "/timeline" },
-    { text: "Backups are not tasks. Each one that ferrybox fetches is a run.", label: "Open Runs", href: runsPath },
+    { text: "A finished one stays here for an hour. The Timeline keeps it for 90 days.", label: "Open Timeline", href: "/timeline" },
+    { text: "Backups are not here. Each one that ferrybox fetches is a run.", label: "Open Runs", href: runsPath },
   ],
   task: () => [
-    { text: "You can leave this page. The task goes on, and Tasks shows it.", label: "About tasks", guide: "sync/restore", anchor: "tasks" },
+    { text: "You can leave this page. It goes on, and you find it under Restores and checks.", label: "How it works", guide: "sync/restore", anchor: "restores-and-checks" },
     { text: "A restore only fills its new folder. The app gets nothing back until you put it there.", label: "Put the data back", guide: "sync/restore", anchor: "put-the-data-back-into-your-app" },
-    { text: "This page goes an hour after the task ends. The Timeline keeps a line about it.", label: "Open Timeline", href: "/timeline" },
+    { text: "This page goes an hour after it ends. The Timeline keeps a line about it.", label: "Open Timeline", href: "/timeline" },
   ],
   integrity: () => [
     { text: "This runs by itself once a week. Verify now is for when you do not want to wait." },
@@ -163,6 +163,7 @@ const tips = {
     { text: "ferrybox warns you before one ends.", label: "Choose how", href: "/settings/notifications" },
     { text: "Each change to ~/.aws/config can be taken back.", label: "Config history", href: historyPath },
   ],
+  // The AWS profiles. The key stays: browsers keep which tips are hidden by it.
   sessions: (k) => [
     { text: "A profile is one account and one role. Use it in a terminal with --profile and its name.", label: "How it works", guide: "aws/sign-in" },
     { text: "Databases and Clusters show what a profile can see.", label: "Open Databases", href: "/aws/databases" },
@@ -180,7 +181,7 @@ const tips = {
   ],
   contexts: () => [
     { text: "The current context is the cluster kubectl talks to when you name none.", label: "How it works", guide: "aws/clusters" },
-    { text: "A context that needs AWS works only while its profile is signed in.", label: "Open Sessions", href: "/aws/sessions" },
+    { text: "A context that needs AWS works only while its profile is signed in.", label: "Open Profiles", href: "/aws/profiles" },
   ],
   timeline: () => [
     { text: "Click an event to open the host, app or key it is about." },

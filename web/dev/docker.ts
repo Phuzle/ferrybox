@@ -20,6 +20,7 @@ import type { Acted, ContainerDetail, ContainerList, DockerHealth, DockerStatus,
 import { alertRoutesFor } from "./docker-alerts"
 import { atServer, countsOf, placeRoutes } from "./docker-servers"
 import { cleanupActivity, cleanupRoutes } from "./docker-cleanup"
+import { colimaActivity, colimaRoutes } from "./docker-colima"
 import { composeActivity, composeRoutes } from "./docker-compose"
 import { guarded, ruleRoutes } from "./docker-rules"
 import { containers, images, machine, made, type MockContainer } from "./fixtures/docker"
@@ -141,6 +142,7 @@ export const mockDocker = {
   containers: () => all,
   remove: (id: string) => void (all = all.filter((c) => c.id !== id)),
   add: (c: MockContainer) => void all.push(c),
+  turn: (to: "normal" | "stopped") => turn(to),
 }
 export { cancelCleanup } from "./docker-cleanup"
 export { cancelCompose } from "./docker-compose"
@@ -313,7 +315,7 @@ export function dockerActivity(): ActivityItem[] {
     link: r.container ? `/docker/containers/${r.name}` : "/docker/containers",
     actions: r.cancellable ? ["cancel"] : [],
   }))
-  return [...own, ...composeActivity(), ...cleanupActivity()]
+  return [...own, ...composeActivity(), ...cleanupActivity(), ...colimaActivity()]
 }
 export const cancelDockerRun = (id: string) => {
   const r = runs.get(id)
@@ -443,7 +445,7 @@ function place(): PlaceInfo {
   return { at: "", name: "This Mac", kind: "local", status: status(), containers: countsOf(list) }
 }
 
-export const dockerRoutes: DockerRoute[] = [...own, ...alertRoutesFor(status), ...ruleRoutes, ...cleanupRoutes, ...composeRoutes, ...placeRoutes(place)].map((r) => ({
+export const dockerRoutes: DockerRoute[] = [...own, ...alertRoutesFor(status), ...ruleRoutes, ...cleanupRoutes, ...colimaRoutes, ...composeRoutes, ...placeRoutes(place)].map((r) => ({
   ...r,
   handle: (c) => {
     look(c)

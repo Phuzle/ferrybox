@@ -124,11 +124,14 @@ const newLook = (over: Partial<Look> = {}): Look => ({
   firewall: "none",
   docker: false,
   swap_mb: 0,
+  memory_mb: 3819,
+  disk_free_mb: 35_400,
   hostname: "ubuntu-4gb-fsn1-2",
   timezone: "Etc/UTC",
   reboot_needed: false,
   applied: [],
   steps: Object.fromEntries(plugins.map((p) => [p.id, "todo" as const])),
+  blocked: {},
   ...over,
 })
 
@@ -230,6 +233,23 @@ export function lookFor(
       },
     })
   }
+  // Too small for the two big addons, and a web server is there.
+  if (h.name === "small")
+    return newLook({
+      at,
+      memory_mb: 964,
+      disk_free_mb: 7_900,
+      hostname: "small",
+      blocked: Object.fromEntries(
+        [
+          ["dokploy", 15],
+          ["coolify", 10],
+        ].map(([x, gb]) => [
+          x,
+          `Needs 2 GB of memory, and this server has 964 MB. Needs ${gb} GB of free disk, and this server has 7.7 GB. Needs ports that something else uses: 80 (nginx). Stop that program first, or use another server`,
+        ])
+      ),
+    })
   return newLook({ at })
 }
 
@@ -257,6 +277,13 @@ function look(s: SetupState, h: HostStatus): Look {
   )
   return l
 }
+
+const adminPorts: Record<string, string> = {
+  dokploy: "3000",
+  coolify: "8000,6001,6002",
+}
+// open are the runs whose admin page is open to the internet.
+const open = new Set<string>()
 
 // moved are the hosts whose plan changed after a yes; late, whose yes came late.
 const moved = new Set<string>()
@@ -293,6 +320,25 @@ function planOf(s: SetupState, h: HostStatus, req: PlanRequest): Plan | string {
     warnings.push(
       "a port that a container publishes is open to the internet, whatever the firewall says"
     )
+  for (const p of all) {
+    if (p.id !== "dokploy" && p.id !== "coolify") continue
+    const why = l.blocked?.[p.id]
+    if (why) problems.push(`${p.name} does not fit here. ${why}`)
+    if (inputs(p.id).public === "true")
+      warnings.push(
+        `${p.name}'s admin page (port ${adminPorts[p.id].split(",")[0]}) will be open to the whole internet, without HTTPS at first. The first visitor becomes its admin, and with that can do anything on the server`
+      )
+    warnings.push(
+      `Whoever opens ${p.name}'s admin page first becomes its admin. Open it and make the first account as soon as the setup ends: ferrybox shows you how`
+    )
+    if (p.id === "coolify") {
+      const off = all.some((x) => x.id === "sshd") || l.ssh.root_login === "no"
+      const as = off ? (user ?? h.user) : "root"
+      warnings.push(
+        `Coolify gets an SSH key of its own to this server, named "coolify" in ${as}'s authorized_keys. Whoever controls Coolify controls the server${off ? `. root's login is off, so it logs in as ${as}, which Coolify calls experimental` : ""}`
+      )
+    }
+  }
   if (moved.has(h.name))
     warnings.push(
       "the server restarted since you read the plan, and more updates wait now"
@@ -401,6 +447,22 @@ const outputs: Record<string, string[]> = {
     "Get:1 https://pkgs.tailscale.com/stable/ubuntu noble tailscale 1.90.6",
     "tailscaled.service is active",
     "To sign in, open the address ferrybox shows",
+  ],
+  dokploy: [
+    "Getting Dokploy's installer from https://github.com/Dokploy/dokploy/releases/download/v0.32.0/install.sh",
+    "Getting the image dokploy/dokploy:v0.32.0",
+    "Closed from outside: TCP 3000",
+    "Running Dokploy's installer",
+    "Waiting for Dokploy to answer",
+    "Dokploy v0.32.0 runs.",
+  ],
+  coolify: [
+    "Getting Coolify's files from https://raw.githubusercontent.com/coollabsio/coolify/v4.7.13",
+    "Closed from outside: TCP 8000,6001,6002",
+    "Coolify logs in to this server as deploy, with a key of its own.",
+    "Getting the image coollabsio/coolify:4.7.13",
+    "Waiting for Coolify to answer",
+    "Coolify 4.7.13 runs.",
   ],
   "node-pm2": [
     "Get:1 https://deb.nodesource.com/node_24.x nodistro nodejs 24.11.1",
@@ -566,6 +628,12 @@ async function steps(
       ended,
       ...(st.id === "tailscale" && {
         facts: { login_url: "https://login.tailscale.com/a/1f2e3d4c5b6a" },
+      }),
+      ...(adminPorts[st.id] && {
+        facts: {
+          admin_ports: adminPorts[st.id],
+          admin_page: open.has(r.id) ? "public" : "tunnel",
+        },
       }),
     })
   }
@@ -755,6 +823,7 @@ export const setupRoutes: SetupRoute[] = [
         })),
         after: p.after,
       }
+      if (req.steps.some((st) => st.inputs.public === "true")) open.add(r.id)
       ;(x.runs ??= []).unshift(r)
       void work(c.s, r, c.tell)
       return json(202, r)

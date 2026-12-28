@@ -75,6 +75,19 @@ func TestParseFacts(t *testing.T) {
 	}
 }
 
+func TestAdminFacts(t *testing.T) {
+	good := "FERRYBOX_FACT admin_page=tunnel\nFERRYBOX_FACT admin_ports=8000,6001,6002\n"
+	if f := parseFacts("coolify", good); f["admin_page"] != "tunnel" || f["admin_ports"] != "8000,6001,6002" {
+		t.Error(f)
+	}
+	for step, out := range map[string]string{"docker": good, "dokploy": "FERRYBOX_FACT admin_ports=8000,6001,6002\nFERRYBOX_FACT admin_page=open",
+		"coolify": "FERRYBOX_FACT admin_ports=22\nFERRYBOX_FACT admin_ports=8000;reboot\nFERRYBOX_FACT admin_ports=\nFERRYBOX_FACT admin_page="} {
+		if f := parseFacts(step, out); len(f) != 0 {
+			t.Errorf("%s: %v", step, f)
+		}
+	}
+}
+
 func TestParseGuard(t *testing.T) {
 	u := unitOf{run: "abcdef", step: "sshd", attempt: 1}
 	for out, want := range map[string]guardSaid{
@@ -124,6 +137,11 @@ func TestParseLook(t *testing.T) {
 	l = parseLook(good+"state="+`{"format":1,"user":"deploy","applied":[{"id":"user","version":"1","at":"2026-12-01T10:00:00Z"},{"id":"../x","version":"1","at":"2026-12-01T10:00:00Z"}]}`+"\n", s, time.Now())
 	if l.New || len(l.Applied) != 1 || l.kept.User != "deploy" {
 		t.Errorf("%+v", l)
+	}
+	l = parseLook(good+"memory_kb=2015000\ndisk_kb=90000000\ndisk_kb=20000000\ndisk_kb=\nroom=yes\ndocker_use=inactive 0 0\ntaken=tcp 3000 node\ntaken=tcp 3000 node\nbegun=coolify\nbegun=x\nshut=dokploy\n", s, time.Now())
+	if r := l.kept.Room; l.MemoryMB != 1967 || l.DiskFreeMB != 0 || !r.Read || r.DockerUse != "inactive 0 0" || len(r.Taken) != 1 || r.Taken[0].String() != "3000 (node)" ||
+		strings.Join(r.Begun, " ") != "coolify" || strings.Join(r.Shut, " ") != "dokploy" {
+		t.Errorf("%+v %+v", l, r)
 	}
 	// Nothing of a server that answers garbage gets through as it is.
 	bad := "os_id=ubuntu; rm\nos_version=24.04\x1b[1m\nos_name=\x1b]0;x\x07" + strings.Repeat("A", 4000) + "\narch=<script>\nhostname=a b\ntimezone=../../etc\nswap_kb=-5\nfirewall=evil\n" +

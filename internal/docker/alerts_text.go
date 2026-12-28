@@ -328,7 +328,7 @@ func (a *alert) todo(st Status, list []Container, at time.Time) []AlertTodo {
 			add(AlertTodo{Text: "Let ferrybox repair this by itself", Why: "A rule can do it. It makes the connection again and restarts nothing.", Fix: &AlertFix{Do: FixRules}})
 		case a.open() && colima:
 			add(AlertTodo{Text: "See what Docker says inside its virtual machine", Command: st.colimaCommand("ssh") + " -- systemctl status docker"})
-			add(AlertTodo{Text: "Start the virtual machine anew", Why: "This stops every container.", Command: st.colimaCommand("restart")})
+			add(AlertTodo{Text: "Start the virtual machine anew", Why: "This stops every container.", Command: st.machineCommand("restart")})
 		case a.open():
 			add(AlertTodo{Text: "See what Docker says to your user", Why: "It may not run, or this user may not use it.", Command: "docker ps"})
 		}

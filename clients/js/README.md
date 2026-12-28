@@ -25,7 +25,7 @@ const ferry = new Ferry({
   url: "https://backup.example.com", // HTTPS, or http:// to loopback (e.g. an SSH tunnel)
   tenant: "acme-web",
   token: process.env.FERRYBOX_TOKEN,
-  receiptKeys: ["ed25519:…"], // from `ferrybox tenants add`; without it the daemon's keys are pinned on first use
+  receiptKeys: ["ed25519:…"], // from `ferrybox apps add`; without it the daemon's keys are pinned on first use
 });
 
 const r = await ferry.backup({

@@ -426,9 +426,9 @@ func signInLink(key string, g *tokenProfiles) string {
 	case g.session:
 		return "/aws/sso/" + url.PathEscape(key)
 	case len(g.names) == 1:
-		return "/aws/sessions/" + url.PathEscape(g.names[0])
+		return "/aws/profiles/" + url.PathEscape(g.names[0])
 	}
-	return "/aws/sessions"
+	return "/aws/profiles"
 }
 
 // oldExpiry: a sign-in that had already expired this long before ferrybox

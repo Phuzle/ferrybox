@@ -103,7 +103,7 @@ func TestAWSCheckActivity(t *testing.T) {
 	s.flights = map[string]*flight{"dev": {done: make(chan struct{}), started: at}}
 	items := s.Activity()
 	if len(items) != 1 || items[0].ID != "aws-check:dev" || items[0].State != activity.Running || !items[0].Started.Equal(at) ||
-		items[0].Link != "/aws/sessions/dev" || len(items[0].Actions) != 0 {
+		items[0].Link != "/aws/profiles/dev" || len(items[0].Actions) != 0 {
 		t.Errorf("items: %+v", items)
 	}
 	if err := s.Act(context.Background(), "aws-check:dev", activity.Cancel); !errors.Is(err, activity.ErrAction) {

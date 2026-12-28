@@ -253,6 +253,17 @@ func TestHealthPlaces(t *testing.T) {
 }
 
 func TestAdvice(t *testing.T) {
+	was := onMac
+	defer func() { onMac = was }()
+	for _, onMac = range []bool{true, false} {
+		testAdvice(t)
+		if a := Advise(Status{Health: Stopped, Provider: ProviderColima}); strings.Contains(a.Next, "`ferrybox docker colima start`") != onMac {
+			t.Errorf("on a Mac %v: %q", onMac, a.Next)
+		}
+	}
+}
+
+func testAdvice(t *testing.T) {
 	for _, h := range []Health{Healthy, Unreachable, Fault, Stopped, Absent, Checking} {
 		for _, provider := range []string{ProviderColima, ProviderOther} {
 			if h == Unreachable && provider == ProviderOther {
@@ -262,7 +273,7 @@ func TestAdvice(t *testing.T) {
 			if a.Affected == "" || a.Next == "" || strings.HasSuffix(a.Next, ".") {
 				t.Errorf("%s, %s: %+v", h, provider, a)
 			}
-			if strings.Contains(a.Next, "colima ") && (provider == ProviderOther || !strings.Contains(a.Next, "--profile work")) {
+			if strings.Contains(a.Next, "colima ") && (provider == ProviderOther || !strings.Contains(a.Next, "-profile work")) {
 				t.Errorf("%s, %s: %q", h, provider, a.Next)
 			}
 		}

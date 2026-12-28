@@ -104,6 +104,11 @@ func (c *Control) repair(ctx context.Context, by string) (Reconnected, error) {
 	if c.Reconnect == nil {
 		return Reconnected{}, errNotPossible
 	}
+	leave, err := c.turns.join("the connection to Docker is being repaired")
+	if err != nil {
+		return Reconnected{}, err
+	}
+	defer leave()
 	did, err := c.Reconnect(context.WithoutCancel(ctx)) // half a repair is worse than none
 	var no *ctlError
 	if errors.As(err, &no) {

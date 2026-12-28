@@ -203,6 +203,10 @@ func (c *setupClient) look(ctx context.Context) (serversetup.Look, error) {
 	}
 	row("Ports in use", cmp.Or(strings.Join(open, ", "), "none"))
 	row("Docker", yesNo(l.Docker, "installed", "not installed"))
+	if l.MemoryMB > 0 {
+		row("Memory", fmt.Sprintf("%.1f GB", float64(l.MemoryMB)/1024))
+		row("Free disk", fmt.Sprintf("%.1f GB", float64(l.DiskFreeMB)/1024))
+	}
 	row("Swap", yesNo(l.SwapMB > 0, fmt.Sprintf("%d MB", l.SwapMB), "none"))
 	row("Host name", l.Hostname)
 	row("Time zone", l.Timezone)
@@ -248,12 +252,20 @@ func (w setupWanted) request(all []serversetup.Plugin, l serversetup.Look) (serv
 	if w.user != "" {
 		w.set("user", "name", w.user)
 	}
+	// An addon brings the addons that it needs (dokploy: docker). The plan
+	// shows them like the others.
+	var needed []string
+	for _, p := range all {
+		if slices.Contains(w.addons, p.ID) {
+			needed = append(needed, p.Needs...)
+		}
+	}
 	for _, p := range all {
 		on := p.Base && !p.Optional && l.Steps[p.ID] != "done"
 		if p.ID == "user" && !l.Root && l.Sudo == "free" {
 			on = false // the user that logs in is one already
 		}
-		on = on || w.explicit[p.ID] || slices.Contains(w.addons, p.ID)
+		on = on || w.explicit[p.ID] || slices.Contains(w.addons, p.ID) || p.Optional && slices.Contains(needed, p.ID) && l.Steps[p.ID] != "done"
 		if on && !slices.Contains(w.without, p.ID) {
 			req.Steps = append(req.Steps, serversetup.StepRequest{ID: p.ID, Inputs: w.inputs[p.ID]})
 		}
@@ -454,6 +466,7 @@ func (c *setupClient) end(ctx context.Context, run serversetup.Run) {
 		if u := s.Facts["login_url"]; u != "" {
 			fmt.Fprintf(c.out, "%s waits for you to log in: %s\n", s.Name, u)
 		}
+		c.adminPage(run.Host, s)
 		if s.Facts["reboot_needed"] != "" {
 			fmt.Fprintf(c.out, "The updates need a restart, when it suits you: %s ssh %s sudo reboot\n", prog, run.Host)
 		}
@@ -474,6 +487,28 @@ func (c *setupClient) end(ctx context.Context, run serversetup.Run) {
 		fmt.Fprintln(c.out, "ferrybox is working on it now.")
 	default:
 		fmt.Fprintf(c.out, "What is done stays. Go on with: %s setup-server -resume %s\n", prog, run.Host)
+	}
+}
+
+// adminPage says how to reach the admin page of an addon that has one. Its
+// first visitor becomes the admin, so this comes with the end of the setup.
+func (c *setupClient) adminPage(host string, s serversetup.Step) {
+	ports := strings.Split(s.Facts["admin_ports"], ",")
+	if ports[0] == "" {
+		return
+	}
+	fmt.Fprintf(c.out, "\nOpen %s's admin page now and make the first account. Whoever opens it first becomes its admin.\n", s.Name)
+	if s.Facts["admin_page"] == "public" {
+		fmt.Fprintf(c.out, "It is open to the whole internet: http://<address of %s>:%s\n", host, ports[0])
+	} else {
+		fmt.Fprintln(c.out, "Only a tunnel reaches it. Open one, then the page:")
+		for _, p := range ports {
+			fmt.Fprintf(c.out, "  %s forwards add %s -L %s:localhost:%s\n", prog, host, p, p)
+		}
+		fmt.Fprintf(c.out, "  http://localhost:%s\n", ports[0])
+	}
+	if s.ID == "coolify" {
+		fmt.Fprintln(c.out, "Coolify takes the first account only in the 10 minutes after it starts. Later, run this first: "+prog+" ssh "+host+" sudo docker restart coolify")
 	}
 }
 

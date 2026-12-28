@@ -56,6 +56,8 @@ A step that is done already is left as it is. So you can run a setup again later
 | `caddy` | A web server that gets HTTPS certificates by itself. Opens ports 80 and 443 | addon |
 | `tailscale` | A private network between your devices. Shows a link to log in | addon |
 | `node-pm2` | Node.js and pm2, which keeps Node apps running | addon |
+| `dokploy` | Dokploy: runs your apps and databases from a web page. Opens ports 80 and 443 | addon |
+| `coolify` | Coolify: the same idea, with many ready-made services. Opens ports 80 and 443 | addon |
 
 `ferrybox plugins ls` lists them, and `ferrybox plugins show sshd` prints what one does, with its scripts.
 
@@ -65,6 +67,55 @@ ferrybox setup-server -key deploy -addons docker,caddy -swap 2G -timezone Europe
 
 > [!WARNING]
 > The user can use sudo without a password. Whoever has the key controls the server.
+
+## Dokploy and Coolify
+
+Both run your apps from an admin page of their own. Pick one: they do not work together, or with Caddy, because each needs ports 80 and 443. Docker is picked with them.
+
+```bash
+ferrybox setup-server -key deploy -addons dokploy vps
+```
+
+They need a server with 2 GB of memory, free disk (15 GB for Dokploy, 10 GB for Coolify), no other web server, and a Docker without containers, volumes or a swarm. If something does not fit, the plan says what, and nothing changes.
+
+> [!WARNING]
+> Whoever opens the admin page first becomes its admin, and an admin can do anything on the server. Make the first account as soon as the setup ends.
+
+**Open the admin page.** It is closed from outside, and you reach it through a [tunnel](tunnels.md). The last screen of the setup has a button for it, and the terminal shows the command:
+
+```bash
+# Dokploy, then open http://localhost:3000
+ferrybox forwards add vps -L 3000:localhost:3000
+
+# Coolify, then open http://localhost:8000. The other two are for live updates and the terminal in the page
+ferrybox forwards add vps -L 8000:localhost:8000
+ferrybox forwards add vps -L 6001:localhost:6001
+ferrybox forwards add vps -L 6002:localhost:6002
+```
+
+Coolify takes the first account only in the 10 minutes after it starts. If you are later, run `sudo docker restart coolify` on the server.
+
+**Open it to everyone.** Pick **Open the admin page to the internet** in the setup (`-input dokploy.public=true`), or do it later on the server, best after you made the first account:
+
+```bash
+sudo systemctl disable --now ferrybox-closed-dokploy.service   # for Coolify: ferrybox-closed-coolify.service
+```
+
+`sudo systemctl enable --now` with the same name closes it again. After a restart of the server, the page is closed before Docker starts. If that ever fails, Docker starts all the same, and the page is open: `systemctl status` with the same name shows it. To remove what closes it for good, disable it first, then:
+
+```bash
+sudo rm /etc/systemd/system/ferrybox-closed-dokploy.service /usr/local/lib/ferrybox/closed-dokploy.sh
+```
+
+**Coolify logs in to your server.** It gets an SSH key of its own, named `coolify` in `authorized_keys`. Whoever controls Coolify controls the server. If the login for root is off, it uses your user, which Coolify calls experimental. ferrybox does not change the SSH settings for it. If ufw is on, it gets a rule so that Coolify's own containers reach its page. If SSH is not on port 22, set the port of the server `localhost` in Coolify.
+
+**Keep a copy of Coolify's secrets.** They are in `/data/coolify/source/.env` on the server. Without this file its database can't be read.
+
+**What ferrybox checks.** It installs one fixed version of each, with checksums. It does not check Dokploy's PostgreSQL 16 (`postgres:16`, the newest one on Docker Hub), Coolify's web server, and later versions of Coolify: it gets them from its own server and installs them as root by itself. `-input coolify.auto_update=false` turns that off.
+
+**What changes in Docker.** Coolify needs a change in `/etc/docker/daemon.json`, and Docker restarts for it. What is in the file stays, and the old file is kept beside it.
+
+A Dokploy or Coolify that is on the server already is left as it is.
 
 ## The firewall closes what is open now
 
@@ -76,7 +127,7 @@ To keep one open, run this on the server first, and look again. It does not turn
 sudo ufw allow 80/tcp
 ```
 
-Ports that Docker publishes stay open: Docker leads them past ufw.
+Ports that Docker publishes stay open: Docker leads them past ufw. Only the admin pages of Dokploy and Coolify are closed by ferrybox in another way.
 
 ## You cannot be locked out by it
 

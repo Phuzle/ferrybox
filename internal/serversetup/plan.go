@@ -235,6 +235,12 @@ func (s *Service) plan(ctx context.Context, host string, req PlanRequest) (Plan,
 		if pl.ID == pluginFirewall && (look.Firewall == "firewalld" || look.Firewall == "nftables") {
 			problem("%s manages this server's firewall, which ferrybox leaves alone: take the firewall out of the setup", look.Firewall)
 		}
+		if looked {
+			for _, why := range look.paasProblems(pl) {
+				problem("%s %s", pl.Name, why)
+			}
+			look.paasWarnings(pl, inputs, b.login(), has, warn)
+		}
 		p.Steps = append(p.Steps, PlanStep{ID: pl.ID, Name: pl.Name, Version: pl.Version, State: state, Guarded: pl.Guarded,
 			Summary: pl.Summary, Ports: append([]Port{}, pl.Ports...), Trusts: pl.Trusts, Notes: append([]string{}, pl.Notes...)})
 		b.Steps = append(b.Steps, basisStep{ID: pl.ID, Version: pl.Version, Hash: pl.Hash, Guarded: pl.Guarded, Inputs: inputs})
@@ -256,6 +262,9 @@ func (s *Service) plan(ctx context.Context, host string, req PlanRequest) (Plan,
 		closed, _ := look.closes(plugins)
 		b.Closes = ids(closed)
 		s.warnClosed(look, plugins, warn)
+	}
+	if looked && has(pluginSSHD) && look.Steps[pluginSSHD] != "done" && look.SSH.RootLogin != "no" && look.Steps[pluginCoolify] == "done" {
+		warn("Coolify is on this server, and may log in to it as root, which the SSH step turns off. Set another user for the server \"localhost\" in Coolify first")
 	}
 	if looked && look.RebootNeeded {
 		warn("the server waits for a restart after updates; ferrybox does not restart it")

@@ -46,7 +46,7 @@ func apiServer(t *testing.T, w *Watcher) func(method, path string, body any) (in
 	}
 }
 
-// The AWS Sessions screen (T-51) needs every route, behind the dashboard
+// The AWS Profiles screen (T-51) needs every route, behind the dashboard
 // session; none answers with a token.
 func TestRoutesOnHTTP(t *testing.T) {
 	for _, r := range (&Watcher{}).Routes() {

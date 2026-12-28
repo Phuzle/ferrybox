@@ -124,7 +124,7 @@ const fixture: FixtureFn = (now) => {
       state: "running",
       started: iso(now - 2_000),
       updated: iso(now - 2_000),
-      link: "/aws/sessions/dev",
+      link: "/aws/profiles/dev",
       actions: [],
     },
   ]

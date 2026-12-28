@@ -133,8 +133,11 @@ func (p *Places) dispatch(pattern string, local http.Handler) http.Handler {
 		case broken != nil:
 			p.Local().Control.answer(w, ctlRefuse(http.StatusServiceUnavailable, "unavailable", "Docker on %s is not looked after: %v", at, broken))
 			return
-		case s == nil || s.routes[pattern] == nil:
+		case s == nil:
 			p.Local().Control.answer(w, noPlace(at))
+			return
+		case s.routes[pattern] == nil:
+			p.Local().Control.answer(w, ctlRefuse(http.StatusConflict, "not_supported", "ferrybox starts and stops Colima only on this computer."))
 			return
 		}
 		s.Service.Asked()

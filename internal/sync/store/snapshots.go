@@ -136,7 +136,7 @@ func (s *Store) Commit(ctx context.Context, tenant, job, tag, manifest string, s
 			return nil, false, err
 		}
 		if !ok {
-			return nil, false, errorf(http.StatusNotFound, "JOB_UNKNOWN", "tenant %s has no job %s", tenant, job)
+			return nil, false, errorf(http.StatusNotFound, "JOB_UNKNOWN", "app %s has no job %s", tenant, job)
 		}
 	}
 
@@ -265,7 +265,7 @@ func (s *Store) jobExists(ctx context.Context, tenant, job string) error {
 	var one int
 	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM sync_jobs WHERE tenant = ? AND name = ?`, tenant, job).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
-		return errorf(http.StatusNotFound, "JOB_UNKNOWN", "tenant %s has no job %s", tenant, job)
+		return errorf(http.StatusNotFound, "JOB_UNKNOWN", "app %s has no job %s", tenant, job)
 	}
 	return err
 }

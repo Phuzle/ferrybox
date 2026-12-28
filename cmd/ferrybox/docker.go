@@ -37,6 +37,7 @@ var dockerCommands = []command{
 	{"run", "make and start a new container from an image", dockerRun},
 	{"compose", "start a whole project from a compose file, and look after it", dockerCompose},
 	{"repair", "bring the connection to Docker back, without a restart", dockerRepair},
+	{"colima", "start, stop or restart Colima, and change its processors, memory and disk", dockerColima},
 	{"alerts", "list what is wrong with Docker and its containers, and what was", dockerAlerts},
 	{"rules", "list the rules, turn them on or off, and see what they did", dockerRules},
 	{"protect", "keep rules away from containers", dockerProtect("protect", true)},

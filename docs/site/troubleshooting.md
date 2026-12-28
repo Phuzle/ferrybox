@@ -63,9 +63,9 @@ ferrybox knownhosts rm HOST      # asks first, and keeps a backup
 
 ssh may be waiting for a password. Home lists it under **Needs you**, and `ferrybox prompts` prints it. In the dashboard you have about 2 minutes to answer. After that, use `ferrybox prompts answer ID` in a terminal. A question waits up to 12 hours, and `ferrybox prompts dismiss ID` ends it.
 
-## The Tasks page is empty
+## The page Restores and checks is empty
 
-It shows restores and checks of the last hour only. Backups are under [Runs](dashboard:/sync/runs). See [Tasks](sync/restore.md#tasks).
+It shows only the last hour. Backups are under [Runs](dashboard:/sync/runs). See [Restores and checks](sync/restore.md#restores-and-checks).
 
 ## A backup fails
 

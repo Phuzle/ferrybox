@@ -64,6 +64,9 @@ func newOOMWatch() oomWatch { return oomWatch{asked: map[string]time.Time{}} }
 func (x *Alerts) event(e Event) (read bool) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	if x.quiet(e.At) {
+		return false
+	}
 	if e.Past {
 		if list := x.past[e.ID]; len(list) < mostKeep && len(x.past) < mostKeep {
 			x.past[e.ID] = append(list, e.At)
