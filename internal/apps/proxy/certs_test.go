@@ -95,6 +95,17 @@ func TestCertificates(t *testing.T) {
 		t.Errorf("%+v", a)
 	}
 
+	// Caddy's own authority: 12 hours. 6 hours left is fine, 1 is not.
+	short := func(left time.Duration) apps.Certificate {
+		return apps.Certificate{Domain: "c.example.com", NotBefore: now.Add(left - 12*time.Hour), NotAfter: now.Add(left)}
+	}
+	if a := Alerts([]apps.Certificate{short(6 * time.Hour)}, now); len(a) != 0 {
+		t.Errorf("short-lived, renewed in time: %+v", a)
+	}
+	if a := Alerts([]apps.Certificate{short(time.Hour)}, now); len(a) != 1 {
+		t.Errorf("short-lived, late: %+v", a)
+	}
+
 	run.answer = func(string) (string, int) { return "", 3 }
 	if _, err := c.Certificates(context.Background(), apps.HostRef{Host: "app-1"}); err != ErrNoProxy {
 		t.Errorf("err %v", err)

@@ -54,9 +54,19 @@ func newRealHost(t *testing.T) *realHost {
 		t.Fatalf("docker port: %v", err)
 	}
 	_, port, _ := strings.Cut(strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0]), ":")
+	// ferrybox's ssh turns accept-new into ask, so known_hosts is filled
+	// first, from the container's own host key.
+	hostKey := r.exec("cat /etc/ssh/ssh_host_ed25519_key.pub")
+	f := strings.Fields(hostKey)
+	if len(f) < 2 {
+		t.Fatalf("host key %q", hostKey)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "known_hosts"), []byte("[127.0.0.1]:"+port+" "+f[0]+" "+f[1]+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	r.run = SSH{Remote: keys.Remote{Args: []string{"-F", "/dev/null", "-p", port, "-i", key, "-o", "IdentitiesOnly=yes",
 		"-o", "IdentityAgent=none", "-o", "BatchMode=yes", "-o", "UserKnownHostsFile=" + filepath.Join(dir, "known_hosts"),
-		"-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=5"}}, Wait: 5 * time.Minute}
+		"-o", "StrictHostKeyChecking=yes", "-o", "HostKeyAlgorithms=ssh-ed25519", "-o", "ConnectTimeout=5"}}, Wait: 5 * time.Minute}
 	return r
 }
 
