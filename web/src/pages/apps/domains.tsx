@@ -41,7 +41,7 @@ export function ZoneMark({ provider }: { provider: Zone["provider"] }) {
   return provider === "Cloudflare" ? (
     <BrandIcon brand="cloudflare" />
   ) : provider === "Route 53" ? (
-    <BrandIcon brand="aws" label="Route 53" />
+    <BrandIcon brand="route53" />
   ) : (
     <PencilLineIcon className="size-4 text-muted-foreground" aria-hidden />
   )
@@ -258,7 +258,7 @@ export function DomainsPage() {
                     {x.id === "Cloudflare" ? (
                       <BrandIcon brand="cloudflare" color />
                     ) : (
-                      <BrandIcon brand="aws" label="Route 53" />
+                      <BrandIcon brand="route53" color />
                     )}
                     {x.id}
                   </span>

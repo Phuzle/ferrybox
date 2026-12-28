@@ -3,14 +3,16 @@
 // Colour in pickers ("color"); currentColor in rows. Dark marks always use
 // currentColor so they show in dark mode. Sources: src/assets/brands/SOURCES.md.
 
-import { awsMark } from "@/assets/brands/aws"
+import * as React from "react"
+
+import { route53Mark } from "@/assets/brands/route53"
 import { simpleMarks } from "@/assets/brands/simple"
 import { cn } from "@/lib/utils"
 
-export type Brand = keyof typeof simpleMarks | "aws"
+export type Brand = keyof typeof simpleMarks | "route53"
 
 // Marks whose colour is black or near it.
-const dark = new Set<Brand>(["github", "bun", "uptimekuma", "pm2", "aws"])
+const dark = new Set<Brand>(["github", "bun", "uptimekuma", "pm2"])
 
 export function BrandIcon({
   brand,
@@ -23,34 +25,41 @@ export function BrandIcon({
   className?: string
   label?: string
 }) {
-  const title = label ?? (brand === "aws" ? "AWS" : simpleMarks[brand].title)
-  const fill =
-    color && !dark.has(brand) && brand !== "aws"
-      ? `#${simpleMarks[brand].hex}`
-      : "currentColor"
-  if (brand === "aws")
+  const id = React.useId()
+  if (brand === "route53")
+    // In colour: AWS's tile, as drawn. In rows: the shield alone.
     return (
       <svg
         role="img"
-        aria-label={title}
-        viewBox={awsMark.viewBox}
-        fill="currentColor"
-        className={cn("h-4 w-auto shrink-0", className)}
+        aria-label={label ?? "Amazon Route 53"}
+        viewBox={color ? route53Mark.viewBox : "11 11 58 58"}
+        className={cn("size-4 shrink-0", color && "rounded-[3px]", className)}
       >
-        {awsMark.paths.map((d, i) => (
-          <path key={i} d={d} />
-        ))}
+        {color && (
+          <>
+            <defs>
+              <linearGradient id={id} x1="0%" y1="100%" x2="100%" y2="0%">
+                <stop stopColor={route53Mark.from} offset="0%" />
+                <stop stopColor={route53Mark.to} offset="100%" />
+              </linearGradient>
+            </defs>
+            <rect width="80" height="80" fill={`url(#${id})`} />
+          </>
+        )}
+        <path d={route53Mark.path} fill={color ? "#FFFFFF" : "currentColor"} />
       </svg>
     )
+  const m = simpleMarks[brand]
+  const fill = color && !dark.has(brand) ? `#${m.hex}` : "currentColor"
   return (
     <svg
       role="img"
-      aria-label={title}
+      aria-label={label ?? m.title}
       viewBox="0 0 24 24"
       fill={fill}
       className={cn("size-4 shrink-0", className)}
     >
-      <path d={simpleMarks[brand].path} />
+      <path d={m.path} />
     </svg>
   )
 }
