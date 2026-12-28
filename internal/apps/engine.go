@@ -1,0 +1,732 @@
+package apps
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Phuzle/ferrybox/internal/confirm"
+)
+
+// EngineStore is what the engine needs of the store (T-113's Store).
+type EngineStore interface {
+	App(ctx context.Context, name string) (App, error)
+	CreateApp(ctx context.Context, a App, host string) (App, error)
+	SetServices(ctx context.Context, app string, services []Service) error
+	Environment(ctx context.Context, app, env string) (Environment, error)
+	EnvironmentID(ctx context.Context, app, env string) (int64, error)
+	SetCurrent(ctx context.Context, environment int64, number int) error
+	Versions(ctx context.Context, environment int64) ([]Version, error)
+	Version(ctx context.Context, environment int64, number int) (Version, error)
+	AddVersion(ctx context.Context, environment int64, v Version) (Version, error)
+	PlaceVersion(ctx context.Context, version int64, host string) error
+	AddDeployment(ctx context.Context, environment int64, d Deployment) (Deployment, error)
+	SaveDeployment(ctx context.Context, d Deployment) error
+	Deployment(ctx context.Context, id int64) (Deployment, error)
+	Variables(ctx context.Context, environment int64) ([]Variable, int, error)
+	Values(ctx context.Context, environment int64, revision int) ([]EnvEntry, error)
+	Owner(ctx context.Context, name string) (Owner, error)
+	SaveVariables(ctx context.Context, environment int64, revision int, changes []VariableChange) (int, error)
+}
+
+// EngineEvents is how the engine tells the rest of ferrybox: changes for
+// open pages, and a deployment's end (or loss) for the bell.
+type EngineEvents interface {
+	Changed(kind string, id int64)
+	Ended(d Deployment)
+}
+
+// Engine plans and runs deployments. Each host has one worker at a time,
+// fed by the Queue; the helper on the host does the work and ferrybox only
+// starts it and reads how it goes.
+type Engine struct {
+	Store    EngineStore
+	Runner   Runner
+	Registry *Registry
+	// Sources by kind; image and compose are added when missing.
+	Sources map[SourceKind]Source
+	Events  EngineEvents
+	// OwnerName names this installation in the owner file.
+	OwnerName string
+	// Poll is how often a running deployment is read (1 s), Retry how often
+	// a host that does not answer is tried again (30 s), GiveUp how long
+	// before a deployment whose helper never started is stopped (10 min).
+	Poll, Retry, GiveUp time.Duration
+	// HealthSeconds for every deployment (120 when 0).
+	HealthSeconds int
+	Log           *slog.Logger
+	Now           func() time.Time
+
+	tokens  confirm.Tokens
+	queue   Queue
+	mu      sync.Mutex
+	pending map[string]*planned
+	workers map[string]bool
+	ctx     context.Context
+	wg      sync.WaitGroup
+}
+
+// planned is a plan with what its deployment needs, kept for its token.
+type planned struct {
+	plan    Plan
+	target  string
+	app     App // for a new app; ID 0
+	envID   int64
+	version Version
+	vars    []VariableChange // a new app's first variables
+}
+
+func (e *Engine) now() time.Time {
+	if e.Now != nil {
+		return e.Now()
+	}
+	return time.Now()
+}
+
+func (e *Engine) log() *slog.Logger {
+	if e.Log != nil {
+		return e.Log
+	}
+	return slog.Default()
+}
+
+func (e *Engine) source(k SourceKind) (Source, error) {
+	if s, ok := e.Sources[k]; ok {
+		return s, nil
+	}
+	switch k {
+	case SourceImage:
+		return ImageSource{Registry: e.Registry}, nil
+	case SourceCompose:
+		return ComposeSource{}, nil
+	}
+	return nil, fmt.Errorf("ferrybox can't take apps from %q yet", k)
+}
+
+// NewApp is the body of POST /v1/apps/check.
+type NewApp struct {
+	Name   string    `json:"name"`
+	Title  string    `json:"title"`
+	Host   string    `json:"host"`
+	Source SourceRef `json:"source"`
+	// Variables are saved with the app, as its first revision. Secret
+	// values come only from an unlocked page.
+	Variables []VariableChange `json:"variables,omitempty"`
+}
+
+// PlanNew plans a new app: its production and first version on host.
+// Nothing is made; the plan's token allows exactly this.
+func (e *Engine) PlanNew(ctx context.Context, n NewApp) (Plan, error) {
+	if n.Host == "" {
+		return Plan{}, ErrOneHost
+	}
+	if _, err := e.Store.App(ctx, n.Name); err == nil {
+		return Plan{App: n.Name, Environment: DefaultEnvironment, Host: n.Host, Refused: fmt.Sprintf("There is an app called %s already.", n.Name)}, nil
+	}
+	a := App{Name: n.Name, Title: cmpStr(n.Title, n.Name), Source: n.Source}
+	return e.plan(ctx, a, Environment{Name: DefaultEnvironment, Hosts: []HostRef{{Host: n.Host}}}, 0, nil, n.Variables)
+}
+
+// PlanUpdate plans a deployment of the newest version at the app's source.
+func (e *Engine) PlanUpdate(ctx context.Context, app, env string) (Plan, error) {
+	a, err := e.Store.App(ctx, app)
+	if err != nil {
+		return Plan{}, err
+	}
+	en, err := e.Store.Environment(ctx, app, env)
+	if err != nil {
+		return Plan{}, err
+	}
+	if len(en.Hosts) != 1 {
+		return Plan{}, ErrOneHost
+	}
+	var cur *Version
+	if en.Current > 0 {
+		v, err := e.Store.Version(ctx, en.ID, en.Current)
+		if err != nil {
+			return Plan{}, err
+		}
+		cur = &v
+	}
+	return e.plan(ctx, a, en, en.ID, cur, nil)
+}
+
+func (e *Engine) plan(ctx context.Context, a App, en Environment, envID int64, cur *Version, newVars []VariableChange) (Plan, error) {
+	host := en.Hosts[0].Host
+	p := Plan{App: a.Name, Environment: en.Name, Host: host, From: en.Current}
+	refuse := func(format string, args ...any) (Plan, error) {
+		p.Refused = fmt.Sprintf(format, args...)
+		return p, nil
+	}
+	src, err := e.source(a.Source.Kind)
+	if err != nil {
+		return refuse("%v", err)
+	}
+	in, err := src.Fetch(ctx, a.Source)
+	if err != nil {
+		if errors.Is(err, ErrNeedsLogin) {
+			return refuse("%v", ErrNeedsLogin)
+		}
+		return refuse("The source could not be read: %v", err)
+	}
+	services := a.Services
+	if len(services) == 0 {
+		services = in.Services
+	}
+	compose, err := withEnv(in.Compose, services)
+	if err != nil {
+		return refuse("%v", err)
+	}
+	roomOut, err := e.Runner.Run(ctx, host, roomScript, nil)
+	if err != nil {
+		return Plan{}, fmt.Errorf("%s: %w", host, err)
+	}
+	room, platform := parseRoom(roomOut)
+	if platform == "" {
+		return refuse("ferrybox does not know the processor of %s.", host)
+	}
+	model, err := e.Runner.Run(ctx, host, ComposeConfigScript(a.Name, en.Name), []byte(compose))
+	if err != nil {
+		return refuse("docker compose on %s did not read the file: %v", host, err)
+	}
+	pins, size, warnings, err := PinImages(ctx, e.Registry, []byte(model), platform)
+	if err != nil {
+		if errors.Is(err, ErrNeedsLogin) {
+			return refuse("%v", ErrNeedsLogin)
+		}
+		return refuse("%v", err)
+	}
+	number := 1
+	if envID != 0 {
+		vs, err := e.Store.Versions(ctx, envID)
+		if err != nil {
+			return Plan{}, err
+		}
+		for _, v := range vs {
+			number = max(number, v.Number+1)
+		}
+	}
+	c, err := Copy(ComposeInput{App: a.Name, Environment: en.Name, Version: number, Model: []byte(model), Services: services, Images: pins})
+	if err != nil {
+		return refuse("%v", err)
+	}
+	if len(c.Refused) > 0 {
+		p.Warnings = append(warnings, c.Warnings...)
+		return refuse("%s", strings.Join(c.Refused, " "))
+	}
+	p.Warnings = append(warnings, c.Warnings...)
+	var images []ImagePin
+	for _, s := range c.Services {
+		if pin, ok := pins[s.Name]; ok {
+			images = append(images, pin)
+		}
+	}
+	v := Version{App: a.Name, Environment: en.Name, Number: number, Compose: c.Version, Changed: c.Changed, Images: images,
+		Services: c.Services, From: VersionFrom{Source: a.Source, Revision: in.Revision}}
+	if c.Data != "" {
+		v.Written = append(v.Written, WrittenFile{Path: DataFile, Content: c.Data})
+	}
+	var values, old []EnvEntry
+	secret := map[string]bool{}
+	for _, x := range newVars {
+		if !x.Remove {
+			values = append(values, EnvEntry{Name: x.Name, Value: x.Value})
+			secret[x.Name] = x.Secret
+		}
+	}
+	if len(values) > 0 {
+		v.Variables = 1
+	}
+	if envID != 0 {
+		vars, rev, err := e.Store.Variables(ctx, envID)
+		if err != nil {
+			return Plan{}, err
+		}
+		for _, x := range vars {
+			secret[x.Name] = x.Secret
+		}
+		v.Variables = rev
+		if values, err = e.Store.Values(ctx, envID, rev); err != nil {
+			return Plan{}, err
+		}
+		if cur != nil {
+			if old, err = e.Store.Values(ctx, envID, cur.Variables); err != nil {
+				return Plan{}, err
+			}
+		}
+	}
+	have := map[string]bool{}
+	for _, x := range values {
+		have[x.Name] = true
+		if err := CheckValue(x.Value); err != nil {
+			return refuse("The value of %s can't be sent: %v.", x.Name, err)
+		}
+	}
+	for _, r := range c.Required {
+		if !have[r] {
+			return refuse("The file needs the variable %s, and it has no value.", r)
+		}
+	}
+	p.Variables = DiffVariables(old, values, secret)
+	p.Services, p.Gap = CompareVersions(cur, &v)
+	for _, s := range p.Services {
+		if s.Kind == KindData && s.Change != "same" && s.Change != "new" {
+			p.Warnings = append(p.Warnings, fmt.Sprintf("%s is a data service: a deployment leaves it as it is on the host.", s.Service))
+		}
+	}
+	room.DiskNeeded = 2*size + 256<<20
+	p.Room = room
+	if room.DiskFree < room.DiskNeeded {
+		return refuse("%s has %d MB free on its disk; this needs %d MB.", host, room.DiskFree>>20, room.DiskNeeded>>20)
+	}
+	sum, _ := versionSum(v)
+	v.Sum = sum
+	p.To = &v
+	target := fmt.Sprintf("deploy %q %q host %q from %d to %d sum %q", a.Name, en.Name, host, en.Current, number, sum)
+	if envID == 0 {
+		target = "new app " + target
+	}
+	tok, exp := e.tokens.Issue(e.now(), target)
+	p.Confirm, p.Expires = tok, &exp
+	e.mu.Lock()
+	if e.pending == nil {
+		e.pending = map[string]*planned{}
+	}
+	for k, old := range e.pending {
+		if old.plan.Expires != nil && old.plan.Expires.Before(e.now()) {
+			delete(e.pending, k)
+		}
+	}
+	e.pending[tok] = &planned{plan: p, target: target, app: a, envID: envID, version: v, vars: newVars}
+	e.mu.Unlock()
+	return p, nil
+}
+
+// versionSum is the version's Sum as the store makes it (T-113's
+// VersionSums, which replaces it once both are on main): it names the
+// version in the plan's token.
+func versionSum(v Version) (sum, codeSum string) {
+	services := slices.Clone(v.Services)
+	for i := range services {
+		services[i].Containers = nil
+	}
+	code, _ := json.Marshal(struct {
+		Compose  string        `json:"compose"`
+		Images   []ImagePin    `json:"images"`
+		Services []Service     `json:"services"`
+		Written  []WrittenFile `json:"written"`
+	}{v.Compose, v.Images, services, v.Written})
+	c := sha256.Sum256(code)
+	codeSum = "sha256:" + hex.EncodeToString(c[:])
+	all := sha256.Sum256([]byte(codeSum + "\n" + strconv.Itoa(v.Variables)))
+	return "sha256:" + hex.EncodeToString(all[:]), codeSum
+}
+
+// ErrNoPlan is a confirm token that allows nothing (any more).
+var ErrNoPlan = errors.New("the plan is gone: plan again")
+
+// Deploy starts the deployment a plan's token allows: for a new app, it
+// makes the app first. It answers at once with the deployment, waiting.
+func (e *Engine) Deploy(ctx context.Context, token string) (Deployment, error) {
+	e.mu.Lock()
+	p := e.pending[token]
+	delete(e.pending, token)
+	e.mu.Unlock()
+	if p == nil {
+		return Deployment{}, ErrNoPlan
+	}
+	if ok, err := e.tokens.Take(e.now(), token, p.target); !ok || err != nil {
+		return Deployment{}, ErrNoPlan
+	}
+	envID := p.envID
+	host := p.plan.Host
+	if envID == 0 {
+		a := p.app
+		a.Services = p.version.Services
+		if _, err := e.Store.CreateApp(ctx, a, host); err != nil {
+			return Deployment{}, err
+		}
+		id, err := e.Store.EnvironmentID(ctx, a.Name, DefaultEnvironment)
+		if err != nil {
+			return Deployment{}, err
+		}
+		envID = id
+		if len(p.vars) > 0 {
+			rev, err := e.Store.SaveVariables(ctx, envID, 0, p.vars)
+			if err != nil {
+				return Deployment{}, err
+			}
+			if rev != p.version.Variables {
+				return Deployment{}, fmt.Errorf("%w: the variables' revision is %d", ErrChanged, rev)
+			}
+		}
+		e.changed("apps", 0)
+	}
+	v, err := e.Store.AddVersion(ctx, envID, p.version)
+	if err != nil {
+		return Deployment{}, err
+	}
+	if v.Number != p.version.Number {
+		return Deployment{}, fmt.Errorf("%w: another version was made since the plan", ErrChanged)
+	}
+	d, err := e.Store.AddDeployment(ctx, envID, Deployment{Host: host, From: p.plan.From, To: v.Number, Why: "user"})
+	if err != nil {
+		return Deployment{}, err
+	}
+	for _, old := range e.queue.Add(host, Queued{ID: d.ID, App: d.App, Environment: d.Environment}) {
+		e.endWaiting(ctx, old, CodeReplaced, "A newer deployment took its place.")
+	}
+	e.changed("apps.deployment", d.ID)
+	e.kick(host)
+	return d, nil
+}
+
+// Start lets the engine run deployments until ctx ends, and first reads the
+// host of every deployment that did not end (ferrybox stopped or lost the
+// host in the middle).
+func (e *Engine) Start(ctx context.Context, open []Deployment) {
+	e.mu.Lock()
+	e.ctx = ctx
+	e.mu.Unlock()
+	for _, d := range open {
+		if IsEnd(d.State) {
+			continue
+		}
+		if d.State == StateWaiting {
+			// Maybe launched, maybe not: a launch asked again starts the
+			// helper once, then it is followed. Production first, as ever.
+			e.queue.Add(d.Host, Queued{ID: d.ID, App: d.App, Environment: d.Environment})
+			e.kick(d.Host)
+			continue
+		}
+		e.queue.Running(d.Host, d.ID)
+		e.wg.Add(1)
+		go func() {
+			defer e.wg.Done()
+			e.follow(ctx, d)
+			e.queue.Done(d.Host, d.ID)
+			e.kick(d.Host)
+		}()
+	}
+}
+
+// Wait waits for the workers after ctx ended.
+func (e *Engine) Wait() { e.wg.Wait() }
+
+func (e *Engine) kick(host string) {
+	e.mu.Lock()
+	ctx := e.ctx
+	if ctx == nil || e.workers[host] {
+		e.mu.Unlock()
+		return
+	}
+	if e.workers == nil {
+		e.workers = map[string]bool{}
+	}
+	e.workers[host] = true
+	e.mu.Unlock()
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		for ctx.Err() == nil {
+			q, ok := e.queue.Next(host)
+			if !ok {
+				break
+			}
+			e.run(ctx, q.ID)
+			e.queue.Done(host, q.ID)
+		}
+		e.mu.Lock()
+		delete(e.workers, host)
+		e.mu.Unlock()
+	}()
+}
+
+// run launches the helper of a waiting deployment and follows it.
+func (e *Engine) run(ctx context.Context, id int64) {
+	d, err := e.Store.Deployment(ctx, id)
+	if err != nil || d.State != StateWaiting {
+		return
+	}
+	l, err := e.launchOf(ctx, d, false)
+	if err != nil {
+		e.end(ctx, d, StateStopped, "", err.Error())
+		return
+	}
+	giveUp := e.now().Add(cmpDur(e.GiveUp, 10*time.Minute))
+	for {
+		res, err := l.Start(ctx, e.Runner, d.Host)
+		if err == nil && !res.Started {
+			e.end(ctx, d, StateStopped, res.Code, res.Error)
+			return
+		}
+		if err == nil {
+			break
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if !errors.Is(err, ErrLost) {
+			e.end(ctx, d, StateStopped, "", err.Error())
+			return
+		}
+		// Lost: the helper may or may not run. Reading tells; a launch
+		// asked again starts it once.
+		if e.now().After(giveUp) {
+			e.end(ctx, d, StateStopped, CodeNoHost, "The host did not answer for 10 minutes.")
+			return
+		}
+		sleep(ctx, cmpDur(e.Retry, 30*time.Second))
+	}
+	e.follow(ctx, d)
+}
+
+// launchOf makes the helper's launch for d.
+func (e *Engine) launchOf(ctx context.Context, d Deployment, back bool) (Launch, error) {
+	envID, err := e.Store.EnvironmentID(ctx, d.App, d.Environment)
+	if err != nil {
+		return Launch{}, err
+	}
+	owner, err := e.Store.Owner(ctx, e.OwnerName)
+	if err != nil {
+		return Launch{}, err
+	}
+	v, err := e.Store.Version(ctx, envID, d.To)
+	if err != nil {
+		return Launch{}, err
+	}
+	l := Launch{App: d.App, Environment: d.Environment, Deployment: d.ID, Run: d.Run, Back: back, From: d.From, To: d.To, Owner: owner,
+		HealthSeconds: e.HealthSeconds}
+	for _, p := range v.Images {
+		l.Images = append(l.Images, PinnedRef(p))
+	}
+	for _, s := range v.Services {
+		l.Volumes = append(l.Volumes, s.Volumes...)
+		if s.Kind == KindJob {
+			l.Jobs = append(l.Jobs, s.Name)
+		}
+	}
+	slices.Sort(l.Volumes)
+	l.Volumes = slices.Compact(l.Volumes)
+	if back {
+		return l, nil
+	}
+	values, err := e.Store.Values(ctx, envID, v.Variables)
+	if err != nil {
+		return Launch{}, err
+	}
+	env, err := WriteEnv(values)
+	if err != nil {
+		return Launch{}, err
+	}
+	l.Version = &VersionFiles{Sum: v.Sum, Compose: v.Compose, Env: env}
+	if dc := dataCompose(&v); dc != "" {
+		l.Data = &DataFiles{Compose: dc, Env: env}
+	}
+	l.Plan, _ = json.Marshal(struct {
+		Deployment int64     `json:"deployment"`
+		From       int       `json:"from"`
+		To         int       `json:"to"`
+		Services   []Service `json:"services"`
+		Images     []string  `json:"images"`
+	}{d.ID, d.From, d.To, v.Services, l.Images})
+	return l, nil
+}
+
+// follow reads the deployment on its host until it ends or is lost for
+// good (unknown with helper_gone or other_writer). A host that does not
+// answer makes it unknown (no_answer) and is tried again.
+func (e *Engine) follow(ctx context.Context, d Deployment) {
+	var lastSave time.Time
+	var lostSince time.Time
+	told := false
+	for ctx.Err() == nil {
+		rctx, cancel := context.WithTimeout(ctx, readTimeout)
+		rd, err := Read(rctx, e.Runner, d.Host, d.App, d.Environment, d.ID, d.Run, 0)
+		cancel()
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			if lostSince.IsZero() {
+				lostSince = e.now()
+			}
+			if d.State != StateUnknown {
+				d.Known, d.State, d.Code, d.Error = d.State, StateUnknown, CodeNoAnswer, "The host does not answer. It goes on alone; ferrybox reads how it went when it answers."
+				e.save(ctx, d)
+			}
+			if !told && e.now().Sub(lostSince) > 10*time.Minute {
+				told = true
+				e.ended(d)
+			}
+			sleep(ctx, cmpDur(e.Retry, 30*time.Second))
+			continue
+		}
+		lostSince = time.Time{}
+		o := Judge(d, rd)
+		now := e.now()
+		d.Heard = &now
+		was := d.State
+		d.State, d.Known = o.State, o.Known
+		if o.State != StateUnknown {
+			d.Known = ""
+		}
+		d.Code, d.Error = o.Code, o.Error
+		if o.Host != nil {
+			d.Steps = o.Host.Steps
+		}
+		if IsEnd(o.State) {
+			e.end(ctx, d, o.State, o.Code, o.Error)
+			return
+		}
+		if o.State == StateUnknown {
+			e.save(ctx, d)
+			e.ended(d)
+			return
+		}
+		if was != d.State || now.Sub(lastSave) >= time.Second {
+			e.save(ctx, d)
+			lastSave = now
+		}
+		sleep(ctx, cmpDur(e.Poll, time.Second))
+	}
+}
+
+func (e *Engine) save(ctx context.Context, d Deployment) {
+	if err := e.Store.SaveDeployment(context.WithoutCancel(ctx), d); err != nil {
+		e.log().Error("apps: save deployment", "id", d.ID, "err", err)
+	}
+	e.changed("apps.deployment", d.ID)
+}
+
+// end records an end; live moves the environment's current version.
+func (e *Engine) end(ctx context.Context, d Deployment, s State, code, msg string) {
+	ctx = context.WithoutCancel(ctx)
+	now := e.now()
+	d.State, d.Code, d.Error, d.Known = s, code, msg, ""
+	if d.Ended == nil {
+		d.Ended = &now
+	}
+	if s == StateLive {
+		d.Code, d.Error = "", ""
+	}
+	e.save(ctx, d)
+	if envID, err := e.Store.EnvironmentID(ctx, d.App, d.Environment); err == nil {
+		cur := d.From
+		if s == StateLive {
+			cur = d.To
+			if v, err := e.Store.Version(ctx, envID, d.To); err == nil {
+				_ = e.Store.PlaceVersion(ctx, v.ID, d.Host)
+			}
+		}
+		if err := e.Store.SetCurrent(ctx, envID, cur); err != nil {
+			e.log().Error("apps: set current", "id", d.ID, "err", err)
+		}
+	}
+	e.changed("apps", 0)
+	e.ended(d)
+}
+
+func (e *Engine) endWaiting(ctx context.Context, id int64, code, msg string) {
+	d, err := e.Store.Deployment(ctx, id)
+	if err != nil || IsEnd(d.State) {
+		return
+	}
+	now := e.now()
+	d.State, d.Code, d.Error, d.Ended = StateStopped, code, msg, &now
+	e.save(ctx, d)
+	e.ended(d)
+}
+
+// Stop is POST …/deployments/{id}/stop: waiting, it ends as stopped; running,
+// the helper is asked to stop (before the switch: stopped; during it: it
+// goes back); broken, or unknown with helper_gone, a new helper brings the
+// old version back.
+func (e *Engine) Stop(ctx context.Context, id int64) (Deployment, error) {
+	d, err := e.Store.Deployment(ctx, id)
+	if err != nil {
+		return Deployment{}, err
+	}
+	switch {
+	case d.State == StateWaiting && e.queue.Remove(id):
+		e.endWaiting(ctx, id, CodeByUser, "Stopped by the user.")
+	case d.State == StateBroken || d.State == StateUnknown && (d.Code == CodeHelperGone || d.Code == CodeOtherWriter):
+		if d.Code == CodeOtherWriter {
+			return d, errors.New("another deployment wrote on the host: look there first")
+		}
+		if busy, ok := e.queue.Busy(d.Host); ok && busy != id {
+			return d, fmt.Errorf("deployment %d runs on %s; try again when it ends", busy, d.Host)
+		}
+		l, err := e.launchOf(ctx, d, true)
+		if err != nil {
+			return d, err
+		}
+		res, err := l.Start(ctx, e.Runner, d.Host)
+		if err != nil {
+			return d, err
+		}
+		if !res.Started {
+			return d, errors.New(res.Error)
+		}
+		d.State, d.Code, d.Error, d.Ended = StateSwitching, "", "", nil
+		e.save(ctx, d)
+		e.queue.Running(d.Host, d.ID)
+		e.mu.Lock()
+		bctx := e.ctx
+		e.mu.Unlock()
+		if bctx == nil {
+			bctx = context.WithoutCancel(ctx)
+		}
+		e.wg.Add(1)
+		go func() {
+			defer e.wg.Done()
+			e.follow(bctx, d)
+			e.queue.Done(d.Host, d.ID)
+			e.kick(d.Host)
+		}()
+	case IsEnd(d.State):
+		return d, nil
+	default:
+		if err := AskStop(ctx, e.Runner, d.Host, d.App, d.Environment, d.ID); err != nil {
+			return d, err
+		}
+	}
+	return e.Store.Deployment(ctx, id)
+}
+
+func (e *Engine) changed(kind string, id int64) {
+	if e.Events != nil {
+		e.Events.Changed(kind, id)
+	}
+}
+
+func (e *Engine) ended(d Deployment) {
+	if e.Events != nil {
+		e.Events.Ended(d)
+	}
+}
+
+func cmpDur(d, def time.Duration) time.Duration {
+	if d > 0 {
+		return d
+	}
+	return def
+}
+
+func sleep(ctx context.Context, d time.Duration) {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+	case <-t.C:
+	}
+}
