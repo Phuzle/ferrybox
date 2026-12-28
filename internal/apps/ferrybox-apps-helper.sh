@@ -1,0 +1,308 @@
+#!/bin/sh
+# ferrybox-apps-helper: puts one version of an app on this host, by itself.
+#
+# ferrybox (github.com/Phuzle/ferrybox) starts it as a transient systemd unit
+# and may lose the connection at any time: this script finishes alone and
+# writes how it goes to state.json after every step (a temporary file, synced,
+# then renamed over the old one). Everything it uses is plain Docker and
+# files; nothing here needs ferrybox.
+#
+#   ferrybox-apps-helper deploy|back APP ENV DEPLOYMENT RUN
+#
+# deploy: checking, fetching, switching (stop the old version, start the new
+# one, wait for health; if that fails, bring the old one back), then live,
+# stopped, went_back or broken.
+# back: bring the deployment's old version back (after the host restarted in
+# the middle, or after going back failed): went_back, stopped or broken.
+#
+# deployments/ID/plan.env holds the rest, written by ferrybox in sh quotes.
+# Asking it to stop: create deployments/ID/stop. Before the switch it ends as
+# stopped; during the switch it goes back.
+
+set -u
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+LC_ALL=C
+export PATH LC_ALL
+umask 077
+
+mode=${1-} app=${2-} env=${3-} id=${4-} run=${5-}
+case $mode in deploy|back) ;; *) echo "usage: $0 deploy|back APP ENV DEPLOYMENT RUN" >&2; exit 2 ;; esac
+name_ok() { printf '%s' "$1" | grep -Eq '^[a-z][a-z0-9-]{0,29}$'; }
+name_ok "$app" && name_ok "$env" || { echo "bad app or environment" >&2; exit 2; }
+printf '%s' "$id" | grep -Eq '^[1-9][0-9]{0,17}$' || { echo "bad deployment" >&2; exit 2; }
+printf '%s' "$run" | grep -Eq '^[a-z0-9]{6,20}$' || { echo "bad run" >&2; exit 2; }
+
+top=/opt/ferrybox
+e=$top/apps/$app/$env
+d=$e/deployments/$id
+[ -f "$d/plan.env" ] || { echo "no plan for deployment $id" >&2; exit 2; }
+exec </dev/null >>"$d/log" 2>&1
+. "$d/plan.env"
+unit=ferrybox-app-$id-$run
+[ "$mode" = deploy ] || unit=$unit-back
+helper="sha256:$(sha256sum "$0" | cut -d ' ' -f 1)"
+started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+net=fbx_${app}_$env
+old=${app}_${env}_v$FROM
+new=${app}_${env}_v$TO
+data=${app}_${env}_data
+L_APP=com.phuzle.ferrybox.app
+L_ENV=com.phuzle.ferrybox.environment
+
+say() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*"; }
+
+# JSON text of $1: quotes and backslashes escaped, control characters out.
+js() { printf '%s' "$1" | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+
+# Steps: one line each in $d/steps, "state|service|started|ended|note".
+step_now=""
+step() { # STATE [SERVICE]
+	end_step
+	step_now=$1
+	printf '%s|%s|%s||\n' "$1" "${2-}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >>"$d/steps"
+	say "== $1 ${2-}"
+	state=$1
+	write_state
+}
+end_step() { # [NOTE]
+	[ -n "$step_now" ] || return 0
+	t=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+	n=$(printf '%s' "${1-}" | tr -d '|\n')
+	sed -i "\$s/^\\([^|]*|[^|]*|[^|]*\\)||\$/\\1|$t|$(printf '%s' "$n" | sed 's/[\/&]/\\&/g')/" "$d/steps"
+	step_now=""
+}
+
+state=checking code="" error="" ended="" current=$FROM
+[ -L "$e/current" ] && current=$(readlink "$e/current" | sed 's|.*/||')
+case $current in '' | *[!0-9]*) current=0 ;; esac
+
+write_state() {
+	s=$e/state.json
+	{
+		printf '{"format":1,"app":"%s","environment":"%s","deployment":%s,"run":"%s","from":%s,"to":%s,' "$app" "$env" "$id" "$run" "$FROM" "$TO"
+		printf '"state":"%s","current":%s,"steps":[' "$state" "$current"
+		awk -F'|' 'BEGIN { c = "" } {
+			gsub(/["\\]/, "", $5)
+			printf "%s{\"state\":\"%s\"", c, $1
+			if ($2 != "") printf ",\"service\":\"%s\"", $2
+			printf ",\"started\":\"%s\"", $3
+			if ($4 != "") printf ",\"ended\":\"%s\"", $4
+			if ($5 != "") printf ",\"note\":\"%s\"", $5
+			printf "}"; c = ","
+		}' "$d/steps" 2>/dev/null
+		printf '],'
+		[ -z "$code" ] || printf '"code":"%s",' "$code"
+		[ -z "$error" ] || printf '"error":"%s",' "$(js "$error")"
+		printf '"started":"%s","updated":"%s",' "$started" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+		[ -z "$ended" ] || printf '"ended":"%s",' "$ended"
+		printf '"unit":"%s","helper":"%s"}\n' "$unit" "$helper"
+	} >"$s.tmp" && sync "$s.tmp" 2>/dev/null
+	mv -f "$s.tmp" "$s"
+	sync "$e" 2>/dev/null
+}
+
+finish() { # STATE CODE ERROR
+	end_step "${3-}"
+	state=$1 code=$2 error=$3
+	ended=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+	write_state
+	say "== end: $state${code:+ ($code)}${error:+: $error}"
+	tidy
+	exit 0
+}
+
+asked_to_stop() { [ -e "$d/stop" ]; }
+
+# Compose of one version or of the data.
+dc_version() { n=$1; shift; docker compose -p "${app}_${env}_v$n" -f "$e/versions/$n/compose.yaml" "$@"; }
+dc_data() { docker compose -p "$data" -f "$e/data/compose.yaml" "$@"; }
+
+# wait_healthy PROJECT SECONDS: 0 when all its containers are healthy, or
+# running with no health check (both for 3 seconds in a row), or jobs that
+# ended with 0. 1 with $why when one stopped, keeps restarting or the time
+# is up; 2 when asked to stop.
+wait_healthy() {
+	p=$1 t=$2 i=0 good=0 why=""
+	while :; do
+		ids=$(docker ps -aq --filter "label=com.docker.compose.project=$p")
+		if [ -z "$ids" ]; then why="no container of $p runs"; return 1; fi
+		all=1
+		for c in $ids; do
+			set -- $(docker inspect --format '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{.State.ExitCode}} {{.RestartCount}} {{index .Config.Labels "com.phuzle.ferrybox.service"}}' "$c" 2>/dev/null) x x x x x
+			st=$1 h=$2 ex=$3 rc=$4 svc=$5
+			case " ${JOBS-} " in *" $svc "*) job=1 ;; *) job=0 ;; esac
+			if [ "$rc" != x ] && [ "$rc" -ge 2 ]; then why="$svc keeps restarting (exit $ex)"; return 1; fi
+			case $st/$h in
+			running/healthy) ;;
+			running/none) [ "$rc" = 0 ] || all=0 ;;
+			exited/*)
+				if [ $job = 1 ] && [ "$ex" = 0 ]; then :; else why="$svc stopped (exit $ex)"; return 1; fi ;;
+			dead/*) why="$svc is dead"; return 1 ;;
+			*) all=0 ;;
+			esac
+		done
+		if [ $all = 1 ]; then good=$((good + 1)); else good=0; fi
+		[ $good -lt 3 ] || return 0
+		if asked_to_stop; then why="stopped by the user"; return 2; fi
+		if [ $i -ge "$t" ]; then
+			why="not healthy after $t s"
+			for c in $ids; do
+				set -- $(docker inspect --format '{{index .Config.Labels "com.phuzle.ferrybox.service"}} {{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$c" 2>/dev/null) x x
+				case $2/${3-} in running/healthy | running/ | running/x) ;; *) why="$1 not healthy after $t s"; break ;; esac
+			done
+			return 1
+		fi
+		i=$((i + 1))
+		sleep 1
+	done
+}
+
+# Caddy: the site of this environment, when ferrybox sent one. The old one
+# is kept for the way back. Nothing to do without Caddy or a site.
+caddy_reload() {
+	docker exec fbx-caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile --address unix//run/caddy/admin.sock
+}
+caddy_site() { # FILE: put FILE in place and load it; "" takes the site away
+	[ -d $top/caddy/sites ] || return 0
+	site=$top/caddy/sites/$app.$env.caddy
+	(
+		flock -w 60 8 || exit 1
+		if [ -n "$1" ]; then cp "$1" "$site.new" && chmod 600 "$site.new" && mv -f "$site.new" "$site"; else rm -f "$site"; fi
+		caddy_reload
+	) 8>$top/caddy/.lock
+}
+caddy_new() {
+	[ -f "$d/site.caddy" ] || return 0
+	[ -d $top/caddy/sites ] || return 0
+	[ -e "$d/site.old.caddy" ] || [ ! -f "$top/caddy/sites/$app.$env.caddy" ] || cp "$top/caddy/sites/$app.$env.caddy" "$d/site.old.caddy"
+	caddy_site "$d/site.caddy"
+}
+caddy_old() {
+	[ -f "$d/site.caddy" ] || return 0
+	if [ -f "$d/site.old.caddy" ]; then caddy_site "$d/site.old.caddy"; else caddy_site ""; fi
+}
+
+set_current() { # N
+	if [ "$1" = 0 ]; then rm -f "$e/current"; else
+		ln -sfn "$VERSIONS/$1" "$e/current.new" && mv -fT "$e/current.new" "$e/current"
+	fi
+	current=$1
+}
+VERSIONS=versions
+
+# The last few versions and deployments stay; images are left alone.
+tidy() {
+	keep=$KEEP_VERSIONS
+	for v in $(ls "$e/versions" 2>/dev/null | grep -E '^[0-9]+$' | sort -n | head -n "-$keep"); do
+		[ "$v" = "$current" ] || [ "$v" = "$FROM" ] || [ "$v" = "$TO" ] || rm -rf "${e:?}/versions/$v"
+	done
+	for o in $(ls "$e/deployments" 2>/dev/null | grep -E '^[0-9]+$' | sort -n | head -n "-$KEEP_DEPLOYMENTS"); do
+		[ "$o" = "$id" ] || rm -rf "${e:?}/deployments/$o"
+	done
+}
+
+ours() { # KIND NAME: what Docker has of that name carries this environment's labels
+	[ "$(docker "$1" inspect --format "{{index .Labels \"$L_APP\"}}/{{index .Labels \"$L_ENV\"}}" "$2" 2>/dev/null)" = "$app/$env" ]
+}
+
+# bring_back: the old version runs again, or broken.
+bring_back() { # CODE WHY
+	say "going back to version $FROM: $2"
+	[ -f "$e/versions/$TO/compose.yaml" ] && dc_version "$TO" down --timeout "$STOP_SECONDS"
+	if [ "$FROM" = 0 ]; then
+		set_current 0
+		finish stopped "$1" "$2"
+	fi
+	caddy_old || say "Caddy did not take the old site"
+	if dc_version "$FROM" up -d --no-build --pull never && wait_healthy "$old" "$HEALTH_SECONDS"; then
+		set_current "$FROM"
+		finish went_back "$1" "$2"
+	fi
+	finish broken back_failed "$2; going back failed too: $why"
+}
+
+# --- start ---
+
+say "ferrybox apps helper, $mode of deployment $id ($run): version $FROM to $TO, $helper"
+if ! grep -q "\"id\" *: *\"$OWNER\"" $top/owner 2>/dev/null; then
+	say "this host is managed by another ferrybox (or by none): nothing done"
+	exit 1
+fi
+: >>"$d/steps"
+
+exec 9>$top/apps/.lock
+while ! flock -w 5 9; do
+	if asked_to_stop; then step checking; finish stopped by_user "stopped by the user while waiting for the host"; fi
+	say "waiting for another deployment on this host"
+done
+
+if [ "$mode" = back ]; then
+	step switching
+	bring_back by_user "brought back by the user"
+fi
+
+step checking
+asked_to_stop && finish stopped by_user "stopped by the user"
+docker info >/dev/null 2>&1 || finish stopped no_host "Docker does not answer on this host"
+dir=$(docker info --format '{{.DockerRootDir}}' 2>/dev/null)
+free=$(df -Pk "${dir:-/var/lib/docker}" 2>/dev/null | awk 'NR == 2 { print $4 }')
+case $free in '' | *[!0-9]*) free=0 ;; esac
+[ $((free / 1024)) -ge $((DISK_NEEDED / 1048576)) ] || finish stopped no_room "$((free / 1024)) MB free on the disk; $((DISK_NEEDED / 1048576)) MB needed"
+mem=$(awk '/^MemAvailable:/ { print $2 }' /proc/meminfo)
+case $mem in '' | *[!0-9]*) mem=0 ;; esac
+[ $((mem / 1024)) -ge $((MEM_NEEDED / 1048576)) ] || finish stopped no_room "$((mem / 1024)) MB of memory free; $((MEM_NEEDED / 1048576)) MB needed"
+if docker network inspect "$net" >/dev/null 2>&1; then
+	ours network "$net" || finish stopped other_owner "the network $net is not ferrybox's"
+fi
+for v in $VOLUMES; do
+	if docker volume inspect "${app}_${env}_$v" >/dev/null 2>&1; then
+		ours volume "${app}_${env}_$v" || finish stopped other_owner "the volume ${app}_${env}_$v is not ferrybox's"
+	fi
+done
+end_step
+
+step fetching
+for img in $IMAGES; do
+	asked_to_stop && finish stopped by_user "stopped by the user"
+	say "pull $img"
+	docker pull -q "$img" || finish stopped pull "could not fetch $img"
+done
+docker network inspect "$net" >/dev/null 2>&1 || docker network create --label "$L_APP=$app" --label "$L_ENV=$env" "$net" >/dev/null ||
+	finish stopped "" "could not make the network $net"
+for v in $VOLUMES; do
+	docker volume inspect "${app}_${env}_$v" >/dev/null 2>&1 || docker volume create --label "$L_APP=$app" --label "$L_ENV=$env" "${app}_${env}_$v" >/dev/null ||
+		finish stopped "" "could not make the volume ${app}_${env}_$v"
+done
+if [ -f "$e/data/compose.yaml" ]; then
+	say "data services"
+	dc_data up -d --no-build --pull never || finish stopped health "the data services did not start"
+	wait_healthy "$data" "$HEALTH_SECONDS"
+	case $? in 0) ;; 2) finish stopped by_user "stopped by the user" ;; *) finish stopped health "data: $why" ;; esac
+fi
+end_step
+asked_to_stop && finish stopped by_user "stopped by the user"
+
+# In this round every update has a short gap: stop the old version, start
+# the new one, wait for its health, and bring the old one back if that fails.
+step switching
+if [ "$FROM" != 0 ] && [ -f "$e/versions/$FROM/compose.yaml" ]; then
+	say "stop version $FROM"
+	dc_version "$FROM" stop --timeout "$STOP_SECONDS" || bring_back health "the old version did not stop"
+fi
+say "start version $TO"
+if ! dc_version "$TO" up -d --no-build --pull never; then
+	bring_back health "version $TO did not start"
+fi
+wait_healthy "$new" "$HEALTH_SECONDS"
+r=$?
+if [ $r != 0 ]; then
+	dc_version "$TO" logs --no-color --tail 40 2>&1 | sed 's/^/  | /'
+	if [ $r = 2 ]; then bring_back by_user "stopped by the user"; fi
+	bring_back health "version $TO: $why"
+fi
+caddy_new || bring_back health "Caddy did not take the new site"
+set_current "$TO"
+if [ "$FROM" != 0 ] && [ -f "$e/versions/$FROM/compose.yaml" ]; then
+	dc_version "$FROM" down --timeout "$STOP_SECONDS" || say "the old containers could not all be removed"
+fi
+finish live "" ""
