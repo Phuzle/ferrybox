@@ -101,6 +101,7 @@ import {
   changeEnv,
   envOf,
   newVersion,
+  gapped,
   runtimeOf,
   runtimes,
   store,
@@ -165,15 +166,19 @@ export function AppPage({ app, tab = "" }: { app: string; tab?: string }) {
           </>
         }
         summary={
-          <>
-            {sourceWords(a)} · on{" "}
-            <Link
-              href={sshHostPath(e.hosts[0])}
-              className="underline-offset-4 hover:underline"
-            >
-              {e.hosts[0]}
-            </Link>
-          </>
+          <span className="inline-flex flex-wrap items-center gap-x-1.5">
+            {sourceWords(a)}
+            <span aria-hidden>·</span>
+            <span>
+              on{" "}
+              <Link
+                href={sshHostPath(e.hosts[0])}
+                className="underline-offset-4 hover:underline"
+              >
+                {e.hosts[0]}
+              </Link>
+            </span>
+          </span>
         }
         actions={
           <>
@@ -437,6 +442,11 @@ function Overview({ a, e }: { a: App; e: Environment }) {
                     <TableCell className="align-top">
                       <span className="font-medium">{s.name}</span>
                       <Why text={s.why} />
+                      {gapped(s) && s.kind === "web" && (
+                        <span className="block text-xs text-muted-foreground">
+                          Short gap on update: writes to {s.volume}
+                        </span>
+                      )}
                     </TableCell>
                     <TableCell className="hidden align-top sm:table-cell">
                       <Tooltip>
@@ -1373,6 +1383,40 @@ function Settings({ a, e }: { a: App; e: Environment }) {
           </Field>
         )}
       </Section>
+      {e.services.some((s) => s.kind === "web" && s.volume) && (
+        <Section title="Updates">
+          {e.services
+            .filter((s) => s.kind === "web" && s.volume)
+            .map((s) => (
+              <Field key={s.name} label={s.name}>
+                <span className="flex flex-col gap-1">
+                  <span className="flex items-center gap-2">
+                    <Switch
+                      id={`two-${s.name}`}
+                      checked={!!s.parallel}
+                      onCheckedChange={(c) =>
+                        changeEnv(a.name, e.name, (x) => ({
+                          ...x,
+                          services: x.services.map((y) =>
+                            y.name === s.name ? { ...y, parallel: c } : y
+                          ),
+                        }))
+                      }
+                    />
+                    <Label htmlFor={`two-${s.name}`}>
+                      Run two copies during an update
+                    </Label>
+                  </span>
+                  <span className="text-muted-foreground">
+                    {s.parallel
+                      ? `No gap, but old and new both write to ${s.volume} for a moment. Only if the app allows it.`
+                      : `Off: it writes to ${s.volume}, so the old one stops before the new one starts. Visitors see an "Updating" page for a few seconds.`}
+                  </span>
+                </span>
+              </Field>
+            ))}
+        </Section>
+      )}
       <Section
         title="Environments"
         actions={

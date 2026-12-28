@@ -64,7 +64,16 @@ export type Service = {
   // runtime is how its code runs; path is its folder in a repo.
   runtime?: Runtime
   path?: string
+  // volume: a named volume it writes to. Two copies on one volume can
+  // damage it, so such a service stops before the new one starts (a short
+  // gap) unless parallel is switched on.
+  volume?: string
+  parallel?: boolean
 }
+
+// gapped: the service is replaced by stop-then-start, not new beside old.
+export const gapped = (s: Service) =>
+  s.kind === "worker" || (s.kind === "web" && !!s.volume && !s.parallel)
 
 // Runtime: how a service's code runs. Everything but "docker" and
 // "compose" gets a Dockerfile written by ferrybox (shown, editable), so the
@@ -711,6 +720,7 @@ function simple(
     data?: string
     why?: string
     lost?: boolean
+    volume?: string
   }
 ): App {
   const v = o.versions ?? 3
@@ -725,6 +735,7 @@ function simple(
       memLimitMB: 256,
       cpu: 2,
       port: o.port,
+      volume: o.volume,
     },
     ...(o.data
       ? [
@@ -870,6 +881,7 @@ function running(now: number): App {
     domain: "flows.example.com",
     data: "postgres:17-alpine",
     versions: 4,
+    volume: "n8n_data",
   })
   const env = a.envs[0]
   env.state = "fetching"
@@ -1013,6 +1025,7 @@ export function seed(
       image: "louislam/uptime-kuma:2.0.2",
       port: 3001,
       domain: "status.example.com",
+      volume: "kuma_data",
     }),
     broken
       ? simple(now, {
@@ -1056,6 +1069,7 @@ export function seed(
           domain: "flows.example.com",
           data: "postgres:17-alpine",
           versions: 4,
+          volume: "n8n_data",
         }),
     simple(now, {
       name: "billing",

@@ -215,7 +215,7 @@ export function AppsListPage() {
                   <TableHead>Name</TableHead>
                   <TableHead className="hidden md:table-cell">Domain</TableHead>
                   <TableHead className="hidden sm:table-cell">Host</TableHead>
-                  <TableHead className="hidden lg:table-cell">
+                  <TableHead className="hidden xl:table-cell">
                     Version
                   </TableHead>
                   <TableHead className="hidden lg:table-cell">
@@ -243,21 +243,23 @@ export function AppsListPage() {
                         )}
                       </TableCell>
                       <TableCell className="align-top">
-                        <Link
-                          href={appPath(a.name, undefined, e.name)}
-                          className="inline-flex items-center gap-2 font-medium underline-offset-4 hover:underline"
-                        >
-                          <SourceMark
-                            source={a.source}
-                            className="text-muted-foreground"
-                          />
-                          {a.name}
-                        </Link>
-                        {a.envs.length > 1 && (
-                          <span className="ml-2 text-muted-foreground">
-                            {e.name}
-                          </span>
-                        )}
+                        <span className="flex flex-wrap items-center gap-x-2">
+                          <Link
+                            href={appPath(a.name, undefined, e.name)}
+                            className="inline-flex items-center gap-2 font-medium underline-offset-4 hover:underline"
+                          >
+                            <SourceMark
+                              source={a.source}
+                              className="text-muted-foreground"
+                            />
+                            {a.name}
+                          </Link>
+                          {a.envs.length > 1 && (
+                            <span className="text-muted-foreground">
+                              {e.name}
+                            </span>
+                          )}
+                        </span>
                         <Why text={w} />
                       </TableCell>
                       <TableCell className="hidden align-top text-muted-foreground md:table-cell">
@@ -274,7 +276,7 @@ export function AppsListPage() {
                           {e.hosts[0]}
                         </Link>
                       </TableCell>
-                      <TableCell className="hidden align-top tabular-nums lg:table-cell">
+                      <TableCell className="hidden align-top tabular-nums xl:table-cell">
                         {e.current ?? "None"}
                       </TableCell>
                       <TableCell className="hidden align-top text-muted-foreground lg:table-cell">

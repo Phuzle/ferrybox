@@ -36,6 +36,7 @@ import {
 import {
   runtimes,
   envOf,
+  gapped,
   type Runtime,
   startDeployment,
   store,
@@ -107,12 +108,8 @@ export function PlanPage({ app }: { app: string }) {
   const plan: Step[] = [
     {
       icon: LockIcon,
-      text: (
-        <>
-          Take the lock for {a.name} on {host}
-        </>
-      ),
-      note: "One deployment at a time per app.",
+      text: <>Take the lock on {host}</>,
+      note: "One deployment at a time per host, so two never count on the same free memory. Production goes first in the queue.",
     },
     {
       icon: PackageIcon,
@@ -169,67 +166,6 @@ export function PlanPage({ app }: { app: string }) {
               : `${runtimes[g.runtime].how}. On this Mac.`,
         }) satisfies Step
     ),
-    {
-      icon: PackageIcon,
-      text: (
-        <>
-          Check room: one more copy needs about 380 MB of memory and 600 MB of
-          disk
-        </>
-      ),
-      note: `${host} has enough.`,
-    },
-    ...(first
-      ? [
-          {
-            icon: FileTextIcon,
-            text: (
-              <>
-                Make <code className="font-mono text-xs">{dir}</code>
-              </>
-            ),
-            note: "compose.yaml, env (only root can read it), state.json, log/",
-          } satisfies Step,
-          {
-            icon: NetworkIcon,
-            text: (
-              <>
-                Make the network{" "}
-                <code className="font-mono text-xs">fbx-{a.name}</code>
-              </>
-            ),
-            note: "Caddy joins it only for web services.",
-          } satisfies Step,
-        ]
-      : []),
-    ...(a.source.kind === "repo"
-      ? e.services
-          .filter(
-            (s) => s.runtime && s.runtime !== "compose" && s.runtime !== "image"
-          )
-          .map(
-            (s) =>
-              ({
-                icon: HammerIcon,
-                text: (
-                  <>
-                    Build {s.name}
-                    {s.path && (
-                      <>
-                        {" "}
-                        from <code className="font-mono text-xs">{s.path}</code>
-                      </>
-                    )}{" "}
-                    with {runtimes[s.runtime!].name}
-                  </>
-                ),
-                note:
-                  s.runtime === "docker"
-                    ? "Its own Dockerfile, on this Mac."
-                    : `${runtimes[s.runtime!].how}. On this Mac.`,
-              }) satisfies Step
-          )
-      : []),
     {
       icon: PackageIcon,
       text: (
@@ -294,19 +230,24 @@ export function PlanPage({ app }: { app: string }) {
             icon: ArrowRightIcon,
             text: first ? (
               <>Start {s.name}</>
-            ) : s.kind === "web" ? (
+            ) : !gapped(s) ? (
               <>
                 {s.name}: start the new one beside the old one, wait until
                 healthy, switch Caddy, let the old one finish, stop it
               </>
+            ) : s.kind === "web" ? (
+              <>{s.name}: stop the old one, start the new one, switch Caddy</>
             ) : (
               <>{s.name}: stop the old one, start the new one</>
             ),
+            warn: !first && s.kind === "web" && gapped(s),
             note: first
               ? kindWord[s.kind]
-              : s.kind === "web"
+              : !gapped(s)
                 ? "No gap for visitors."
-                : "A short pause in background work.",
+                : s.kind === "web"
+                  ? `A short gap: it writes to the volume ${s.volume}, and two copies on one volume can damage it. Visitors see an "Updating" page meanwhile. Switch on "Run two copies" in Settings if the app allows it.`
+                  : "A short pause in background work.",
           }) satisfies Step
       ),
     ...e.domains.map((x) =>
@@ -504,7 +445,7 @@ export function PlanPage({ app }: { app: string }) {
           <span>
             {first
               ? "Nothing to go back to: ferrybox removes what it started and leaves the folder for you to look at."
-              : `Everything goes back to version ${e.current} by itself. Visitors keep the old one until the new one is healthy.`}
+              : `Everything goes back to version ${e.current} by itself. ${web.some(gapped) ? 'Services that stop first start again on the old version; visitors see the "Updating" page until then.' : "Visitors keep the old one until the new one is healthy."}`}
           </span>
         </p>
       </Section>
