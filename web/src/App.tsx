@@ -126,6 +126,7 @@ import { SyncSnapshotPage } from "@/pages/sync-snapshot"
 import { SyncSnapshotsPage } from "@/pages/sync-snapshots"
 import { SyncTaskPage, SyncTasksPage } from "@/pages/sync-tasks"
 import { ActivityPage } from "@/pages/activity"
+import { AppsArea, isAppsRoute } from "@/pages/apps/area"
 
 // showToast puts a notification that just arrived on the stream on screen.
 // One toast per notification id: a folded repeat replaces it.
@@ -392,7 +393,9 @@ function Dashboard({
             page?.path === "/" && !route?.detail ? "gap-4 p-4 lg:p-5" : "mx-auto max-w-[72rem] gap-6 px-4 py-6 lg:px-10 lg:py-9"
           )}
         >
-          {route?.detail?.pattern === "/aws/databases/:id" ? (
+          {route && isAppsRoute(route) ? (
+            <AppsArea route={route} />
+          ) : route?.detail?.pattern === "/aws/databases/:id" ? (
             <AWSDatabasePage key={route.params.id} id={route.params.id} />
           ) : route?.detail?.pattern === "/aws/clusters/:name" ? (
             <AWSClusterPage key={route.params.name} name={route.params.name} />

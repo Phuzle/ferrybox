@@ -1,4 +1,4 @@
-import { ActivityIcon, ArchiveIcon, BellIcon, BellRingIcon, BoxesIcon, BrushCleaningIcon, CableIcon, CircleArrowUpIcon, CloudIcon, ContainerIcon, CpuIcon, DatabaseIcon, FlaskConicalIcon, GaugeIcon, HardDriveIcon, HeartPulseIcon, HistoryIcon, KeyboardIcon, KeyRoundIcon, LayoutDashboardIcon, LifeBuoyIcon, ListChecksIcon, ListTodoIcon, type LucideIcon, PlusIcon, ScrollTextIcon, SendIcon, ServerIcon, Settings2Icon, ShieldCheckIcon, ShipWheelIcon, SlidersHorizontalIcon, TerminalIcon } from "lucide-react"
+import { ActivityIcon, AppWindowIcon, ArchiveIcon, BellIcon, BellRingIcon, BoxesIcon, BrushCleaningIcon, CableIcon, CircleArrowUpIcon, CloudIcon, ContainerIcon, CpuIcon, DatabaseIcon, FlaskConicalIcon, GaugeIcon, GlobeIcon, HardDriveIcon, HeartPulseIcon, HistoryIcon, KeyboardIcon, KeyRoundIcon, LayoutDashboardIcon, LifeBuoyIcon, ListChecksIcon, ListTodoIcon, type LucideIcon, PlusIcon, ScrollTextIcon, SendIcon, ServerIcon, Settings2Icon, ShieldCheckIcon, ShipWheelIcon, SlidersHorizontalIcon, TerminalIcon } from "lucide-react"
 
 import { alertTitle, dockerId } from "@/lib/alerts"
 import type { Forward } from "@/lib/aws-databases"
@@ -113,6 +113,15 @@ export const sections: { label: string; pages: Page[] }[] = [
         section: "SSH",
         cli: "hosts ls",
       },
+    ],
+  },
+  // MOCKUP (T-109): the Apps area, made-up data only (src/pages/apps).
+  {
+    label: "Apps",
+    pages: [
+      { title: "Apps", path: "/apps", icon: AppWindowIcon, section: "Apps", keywords: ["deploy", "deployment", "put online", "caddy", "compose", "versions"] },
+      { title: "Domains", path: "/apps/domains", icon: GlobeIcon, section: "Apps", keywords: ["dns", "certificate", "https", "zone", "cloudflare", "route 53"] },
+      { title: "Hosts", path: "/apps/hosts", icon: ServerIcon, section: "Apps", keywords: ["use this host for apps", "caddy", "docker"] },
     ],
   },
   {
@@ -293,6 +302,9 @@ export const newBackupPage: Page = {
   keywords: ["add", "set up", "schedule", "pull", "database", "folder"],
 }
 
+// newAppPage (MOCKUP, T-109): a new app, under Apps.
+export const newAppPage: Page = { title: "New app", path: "/apps/new", icon: PlusIcon, section: "Apps", parent: "/apps", keywords: ["deploy", "template", "image", "compose", "github"] }
+
 // settingsPage is the sidebar's Settings item; its path redirects to the
 // first of its tabs (redirects below).
 export const settingsPage: Page = {
@@ -376,6 +388,7 @@ export const allPages: Page[] = [
   awsHistoryPage,
   contextsPage,
   newBackupPage,
+  newAppPage,
   // Last: the command box shows the first few pages with an empty query.
   ...settingsTabs,
   ...alertTabs,
@@ -450,7 +463,15 @@ export type DetailRoute = {
   under?: (params: Record<string, string>) => { label: string; href: string }
 }
 
+const appTabTitle: Record<string, string> = {"versions": "Versions", "logs": "Logs", "variables": "Variables", "domains": "Domains", "backups": "Backups", "settings": "Settings", "plan": "Plan"}
+
 export const detailRoutes: DetailRoute[] = [
+  // MOCKUP (T-109): the Apps area's pages. /apps/hosts/:name before /apps/:app/:tab.
+  { pattern: "/apps/hosts/:name", parent: "/apps/hosts", title: (p) => p.name },
+  { pattern: "/apps/:app/deployments/:id", parent: "/apps", title: () => "Deployment", listParams: [], under: (p) => ({ label: p.app, href: buildPath("/apps/:app", p) }) },
+  { pattern: "/apps/:app/backups/restore", parent: "/apps", title: () => "Restore", listParams: [], under: (p) => ({ label: p.app, href: buildPath("/apps/:app", p) }) },
+  { pattern: "/apps/:app/:tab", parent: "/apps", title: (p) => appTabTitle[p.tab] ?? p.tab, listParams: [], under: (p) => ({ label: p.app, href: buildPath("/apps/:app", p) }) },
+  { pattern: "/apps/:app", parent: "/apps", title: (p) => p.app, listParams: [] },
   { pattern: "/aws/databases/:id", parent: "/aws/databases", title: (p) => p.id },
   { pattern: "/aws/clusters/:name", parent: "/aws/clusters", title: (p) => p.name },
   { pattern: "/alerts/:id", parent: "/alerts/now", title: (p) => alertTitle(p.id), listParams: [] },

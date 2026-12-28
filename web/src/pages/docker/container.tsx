@@ -24,6 +24,8 @@ import { ContainerLogs } from "@/pages/docker/container-logs"
 import { ContainerSetupView } from "@/pages/docker/container-setup"
 import { historyPoll, ranges } from "@/pages/docker/ranges"
 import { RulesAbout } from "@/pages/docker/rules-about"
+import { useAppOf } from "@/components/host-apps"
+import { appPath } from "@/pages/apps/bits"
 
 type Tab = "overview" | "logs" | "details"
 const tabs: { id: Tab; name: string }[] = [
@@ -165,7 +167,16 @@ function Overview({ v, c, act }: { v: DockerView; c: Container; act: ContainerAc
   const where = placeName(p.at)
   const why = blocked(v)
   const ports = published(c)
+  // MOCKUP (T-109): the app it belongs to, by its label.
+  const app = useAppOf(c.name)
   const facts: [string, React.ReactNode][] = [["Image", <span key="image" className="wrap-anywhere">{c.image}</span>]]
+  if (app)
+    facts.unshift([
+      "App",
+      <Link key="app" href={appPath(app.app, undefined, app.env)} className={quietLink}>
+        {app.app}, {app.service}{app.version ? `, version ${app.version}` : ""}
+      </Link>,
+    ])
   if (ports.length) facts.push([ports.length > 1 ? `Ports on ${where}` : `Port on ${where}`, `${ports.join(", ")}${c.ports.some((p) => p.host && p.open) ? ", for other computers too" : ""}`])
   if (statesKnown(v) && v.health !== "stopped" && Date.parse(c.since) > 0) facts.push([isFinished(c) ? "Finished" : c.state === "stopped" ? "Stopped" : "Started", timeAgo(c.since)])
   if (c.project)
