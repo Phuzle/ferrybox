@@ -268,6 +268,7 @@ export const confirmed = (path: string, token: string, more: Record<string, stri
   return withSearch(base, { ...more, confirm: token }, query)
 }
 
+// LogPart is the next part of a helper's log; offset is the one to ask for next.
 export type LogPart = { text: string; offset: number; done?: boolean }
 
 export const appsApi = {

@@ -123,7 +123,7 @@ export function AppsListPage() {
                 return (
                   <TableRow key={a.name} {...rowLink(href)}>
                     <TableCell className="align-top">
-                      {s && (tone === "ok" || stateTone(s) !== "ok") ? <DeployState state={s} /> : <State tone={tone}>{tone === "bad" ? "Broken" : tone === "idle" ? "Nothing yet" : "Needs a look"}</State>}
+                      {s && (tone === "ok" || stateTone(s) !== "ok") ? <DeployState state={s} /> : <State tone={tone}>{tone === "idle" ? "Nothing yet" : "Needs a look"}</State>}
                     </TableCell>
                     <TableCell className="align-top">
                       <span className="flex flex-wrap items-center gap-x-2">

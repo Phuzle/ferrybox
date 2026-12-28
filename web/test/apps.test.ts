@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test"
 
+import { crumbsFor } from "../src/components/page-breadcrumbs"
 import { notificationPage } from "../src/lib/links"
+import { routeFor } from "../src/lib/nav"
 import { changeInvalidations, invalidationsFor } from "../src/lib/query-events"
 import { appPath, confirmed, deploymentPath, domainHref, newAppPath, restorePath, type App, type Deployment, type Domain, type Environment } from "../src/pages/apps/api"
 import { appTone, appWhy, daysLeft, deploymentWhy, domainTone, domainWord, envState, hostWord, isRunning, nameProblem, newName, sortApps, worst } from "../src/pages/apps/words"
@@ -46,7 +48,11 @@ describe("domains", () => {
     const ending = dom("a.example.com", { certificate: { domain: "a.example.com", issuer: "R11", not_before: at(-80 * day), not_after: at(5 * day) } })
     expect(domainTone(ending, now)).toBe("warn")
     expect(daysLeft(ending.certificate!.not_after, now)).toBe(5)
-    expect(domainTone(dom("a.example.com", { certificate: { ...ending.certificate!, renew_error: "acme" } }), now)).toBe("bad")
+    // A failed renewal still serves: a warning until the certificate ends.
+    expect(domainTone(dom("a.example.com", { certificate: { ...ending.certificate!, renew_error: "acme" } }), now)).toBe("warn")
+    const gone = dom("a.example.com", { certificate: { ...ending.certificate!, not_after: at(-day), renew_error: "acme" } })
+    expect(domainTone(gone, now)).toBe("bad")
+    expect(domainWord(gone, now)).toBe("Certificate ended")
     // HTTP only has no certificate to end.
     expect(domainTone(dom("a.example.com", { http: true, certificate: { ...ending.certificate!, renew_error: "acme" } }), now)).toBe("ok")
   })
@@ -107,6 +113,12 @@ describe("paths", () => {
     expect(deploymentPath(12)).toBe("/apps/deployments/12")
     expect(newAppPath("app-1")).toBe("/apps/new?host=app-1")
     expect(restorePath("shop", "production", "db")).toBe("/apps/shop/backups/restore?db=db")
+  })
+  test("the path at the top", () => {
+    const at = (path: string) => crumbsFor(routeFor(path)).map((c) => c.label)
+    expect(at("/apps/new")).toEqual(["Apps", "New app"])
+    expect(at("/apps/hosts/pi")).toEqual(["Apps", "Hosts", "pi"])
+    expect(at("/sync/new")).toEqual(["Sync", "Backups", "New backup"])
   })
   test("a token joins a query that is there already", () => {
     expect(confirmed("/v1/apps/shop", "t1")).toBe("/v1/apps/shop?confirm=t1")

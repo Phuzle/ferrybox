@@ -214,6 +214,14 @@ export function HostForAppsPage({ name }: { name: string }) {
           </Section>
         </>
       )}
+      {!h.on && !h.blocked && !h.unreachable && stage === "idle" && !check && (
+        <div className="flex max-w-prose flex-col gap-2 text-muted-foreground">
+          <p>
+            "Use this host for apps" installs Docker if it is missing, starts Caddy in a container on ports 80 and 443, and writes a small owner file. It changes nothing else on {h.host}.
+          </p>
+          <p>It looks first and shows you what it will do. Nothing happens until you say yes.</p>
+        </div>
+      )}
       {!h.on && h.blocked && stage === "idle" && !check && (
         <Alert>
           <CircleAlertIcon />

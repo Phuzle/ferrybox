@@ -1,16 +1,18 @@
 // Small parts the Apps pages share.
 
 import * as React from "react"
-import { BoxIcon, CheckIcon, FileCodeIcon, LayoutTemplateIcon } from "lucide-react"
+import { BoxIcon, CheckIcon, FileCodeIcon, LayoutTemplateIcon, PlayIcon } from "lucide-react"
 
 import { State } from "@/components/state"
+import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Spinner } from "@/components/ui/spinner"
+import { Link } from "@/lib/router"
 import { useQuery } from "@/lib/use-query"
 import { cn } from "@/lib/utils"
-import { appsKeys, type App, type AppsHost, type SourceRef, type State as DeployState } from "@/pages/apps/api"
+import { appPath, appsKeys, type App, type AppsHost, type Environment, type SourceRef, type State as DeployState, type Version } from "@/pages/apps/api"
 import { isRunning, stateTone, stateWord } from "@/pages/apps/words"
 
 export const link = "rounded-xs underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
@@ -140,5 +142,29 @@ export function Ask({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  )
+}
+
+// NotRunning says that saved variables do not run yet: the environment's
+// revision is newer than the one the running version was made with. It
+// stays until a version with them is deployed.
+export function NotRunning({ a, e }: { a: App; e: Environment }) {
+  const versions = useQuery<{ versions: Version[] }>(e.current ? appsKeys.versions(a.name, e.name) : null)
+  const live = versions.data?.versions.find((v) => v.number === e.current)
+  if (!live || e.variables_revision <= live.variables_revision) return null
+  if (e.deployment && isRunning(e.deployment.state)) return null
+  return (
+    <Alert>
+      <PlayIcon />
+      <AlertTitle>Saved, not running yet</AlertTitle>
+      <AlertDescription>
+        Variables revision {e.variables_revision} is saved. Version {live.number} still runs with revision {live.variables_revision}, until you deploy.
+      </AlertDescription>
+      <AlertAction>
+        <Button size="sm" asChild>
+          <Link href={appPath(a.name, "plan", e.name)}>Deploy</Link>
+        </Button>
+      </AlertAction>
+    </Alert>
   )
 }

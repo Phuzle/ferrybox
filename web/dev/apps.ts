@@ -122,7 +122,7 @@ function containers(a: App, e: Environment, state = "running", since = ago(3 * d
   for (const s of a.services) {
     s.containers = (s.containers ?? []).filter((c) => c.environment !== e.name)
     if (!e.current) continue
-    const c: Container = { host, environment: e.name, name: `${a.name}-${e.name}-${s.name}-1`, version: e.current, state: s.kind === "job" ? "exited" : state, health: s.kind === "web" && state === "running" ? "healthy" : undefined, started: since }
+    const c: Container = { host, environment: e.name, name: `${a.name}_${e.name}_${s.name}_v${e.current}`, version: e.current, state: s.kind === "job" ? "exited" : state, health: s.kind === "web" && state === "running" ? "healthy" : undefined, started: since }
     s.containers.push(c)
   }
 }
@@ -137,7 +137,7 @@ function addVersion(w: World, a: App, e: Environment, n: number, made: string, i
     changed: n === 1 ? undefined : ["web: a new image"],
     images: a.services.map((s, i) => ({ service: s.name, ref: images?.[i] ?? imageOf(a, s, n), digest: `sha256:${(n * 7919 + i).toString(16).padStart(12, "0")}`, platform: "linux/amd64" })),
     services: a.services.map((s) => ({ ...s, containers: undefined })),
-    variables_revision: w.vars.get(e.id)?.revision ?? 1,
+    variables_revision: e.variables_revision,
     from: { source: a.source },
     made,
   }
@@ -153,6 +153,19 @@ function imageOf(a: App, s: Service, n: number): string {
   return `ghcr.io/example/${a.name}-${s.name}:1.${n}`
 }
 
+// hidden is the history as the route gives it (T-113, change 3): no old or
+// new value of a name that is secret now, or at a later revision.
+function hidden(v: Vars): VariableRevision[] {
+  const secretNow = new Set(v.vars.filter((x) => x.secret).map((x) => x.name))
+  return v.history.map((r) => ({
+    ...r,
+    changes: r.changes.map((c) => {
+      const later = secretNow.has(c.name) || v.history.some((o) => o.revision > r.revision && o.changes.some((x) => x.name === c.name && x.secret))
+      return later ? { name: c.name, change: c.change, secret: c.secret } : c
+    }),
+  }))
+}
+
 function vars(w: World, e: Environment): Vars {
   let v = w.vars.get(e.id)
   if (!v) {
@@ -161,7 +174,7 @@ function vars(w: World, e: Environment): Vars {
       { name: "NODE_ENV", secret: false, value: e.name, revision: 1, changed: t },
       { name: "LOG_LEVEL", secret: false, value: "info", revision: 3, changed: ago(2 * day) },
       { name: "DATABASE_URL", secret: true, set: true, revision: 1, changed: t },
-      { name: "SMTP_PASSWORD", secret: true, set: true, revision: 2, changed: ago(5 * day) },
+      { name: "SMTP_PASSWORD", secret: true, set: true, revision: 3, changed: ago(2 * day) },
     ]
     const secrets = { DATABASE_URL: `postgres://app:made-up@db:5432/${e.app}`, SMTP_PASSWORD: "made-up-mail-password" }
     v = {
@@ -169,14 +182,15 @@ function vars(w: World, e: Environment): Vars {
       vars: list,
       secrets,
       history: [
-        { revision: 3, made: ago(2 * day), changes: [{ name: "LOG_LEVEL", change: "changed", secret: false, old: "debug", new: "info" }] },
-        { revision: 2, made: ago(5 * day), changes: [{ name: "SMTP_PASSWORD", change: "added", secret: true }] },
+        { revision: 3, made: ago(2 * day), changes: [{ name: "LOG_LEVEL", change: "changed", secret: false, old: "debug", new: "info" }, { name: "SMTP_PASSWORD", change: "changed", secret: true }] },
+        // Saved as plain text first; the history route hides that value now.
+        { revision: 2, made: ago(5 * day), changes: [{ name: "SMTP_PASSWORD", change: "added", secret: false, new: "made-up-mail-password" }] },
         { revision: 1, made: t, changes: [{ name: "NODE_ENV", change: "added", secret: false, new: e.name }, { name: "LOG_LEVEL", change: "added", secret: false, new: "debug" }, { name: "DATABASE_URL", change: "added", secret: true }] },
       ],
       at: new Map(),
     }
     v.at.set(1, { vars: [list[0], { ...list[1], value: "debug", revision: 1, changed: t }, list[2]], secrets: { DATABASE_URL: secrets.DATABASE_URL } })
-    v.at.set(2, { vars: [list[0], { ...list[1], value: "debug", revision: 1, changed: t }, list[2], list[3]], secrets })
+    v.at.set(2, { vars: [list[0], { ...list[1], value: "debug", revision: 1, changed: t }, list[2], { name: "SMTP_PASSWORD", secret: false, value: secrets.SMTP_PASSWORD, revision: 2, changed: ago(5 * day) }], secrets: { DATABASE_URL: secrets.DATABASE_URL } })
     v.at.set(3, { vars: structuredClone(list), secrets: { ...secrets } })
     w.vars.set(e.id, v)
   }
@@ -797,7 +811,7 @@ const routes: (Omit<AppsRoute, "handle"> & { handle: (c: C) => Response | Promis
   { method: "GET", pattern: `${E}/resources`, handle: (c) => {
     const g = find(c)
     if (g instanceof Response) return g
-    const list = g.a.services.flatMap((s, i) => (s.containers ?? []).filter((x) => x.environment === g.e.name && x.state === "running").map((x) => ({ name: x.name, memory: (90 + i * 140 + (g.a.id % 5) * 30) * MB, ...(s.kind === "data" && { memory_limit: 1 * GB }) })))
+    const list = g.a.services.flatMap((s, i) => (s.containers ?? []).filter((x) => x.environment === g.e.name && x.state === "running").map((x) => ({ name: x.name, memory: (90 + i * 140 + (g.a.id % 5) * 30) * MB, cpu: Math.round((0.4 + ((g.a.id * 7 + i * 13) % 40) / 3) * 10) / 10, ...(s.kind === "data" && { memory_limit: 1 * GB }) })))
     return json(200, { containers: list })
   } },
   { method: "GET", pattern: `${E}/logs`, handle: (c) => {
@@ -815,7 +829,7 @@ const routes: (Omit<AppsRoute, "handle"> & { handle: (c: C) => Response | Promis
   } },
   { method: "GET", pattern: `${E}/variables/history`, handle: (c) => {
     const g = find(c)
-    return g instanceof Response ? g : json(200, { revisions: vars(g.w, g.e).history })
+    return g instanceof Response ? g : json(200, { revisions: hidden(vars(g.w, g.e)) })
   } },
   { method: "PUT", pattern: `${E}/variables`, handle: async (c) => {
     const g = find(c)

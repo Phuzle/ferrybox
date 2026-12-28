@@ -82,8 +82,13 @@ export function envState(e: Environment): State {
   return e.current ? "live" : "stopped"
 }
 
+// A certificate that did not renew still serves until it ends: a warning
+// until then, red only once it has ended.
+const ended = (d: Domain, now: number) => !!d.certificate && !d.http && Date.parse(d.certificate.not_after) <= now
+
 export function domainTone(d: Domain, now = Date.now()): Tone {
-  if (d.certificate?.renew_error && !d.http) return "bad"
+  if (ended(d, now)) return "bad"
+  if (d.certificate?.renew_error && !d.http) return "warn"
   if (d.dns.state === "wrong" || d.dns.state === "missing") return "warn"
   if (d.certificate && !d.http && Date.parse(d.certificate.not_after) - now < 14 * 86_400_000) return "warn"
   return "ok"
@@ -92,6 +97,7 @@ export function domainTone(d: Domain, now = Date.now()): Tone {
 export const daysLeft = (iso: string, now = Date.now()) => Math.max(0, Math.round((Date.parse(iso) - now) / 86_400_000))
 
 export function domainWord(d: Domain, now = Date.now()): string {
+  if (ended(d, now)) return "Certificate ended"
   if (d.certificate?.renew_error && !d.http) return "Renewal failed"
   if (d.dns.state === "wrong") return "DNS points elsewhere"
   if (d.dns.state === "missing") return "No DNS record"

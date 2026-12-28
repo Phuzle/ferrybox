@@ -19,6 +19,7 @@ import { timeAgo } from "@/lib/format"
 import { navigate } from "@/lib/router"
 import { useQuery } from "@/lib/use-query"
 import { appPath, appsApi, appsKeys, isLocked, type App, type Environment, type VariableChange, type VariableRevision, type Variables } from "@/pages/apps/api"
+import { NotRunning } from "@/pages/apps/bits"
 import { UnlockRun } from "@/pages/docker/run-progress"
 
 type Edit = { name: string; value: string; secret: boolean; isNew: boolean; remove?: boolean }
@@ -73,9 +74,13 @@ export function AppVariables({ a, e }: { a: App; e: Environment }) {
   if (vars.loading) return <Reading what="the variables" />
   const list = vars.data!.variables
   const revisions = history.data?.revisions ?? []
+  // A secret now that was once saved as plain text: the history hides that
+  // value, and says once that it was there (T-113).
+  const wasPlain = list.filter((v) => v.secret && revisions.some((r) => r.changes.some((c) => c.name === v.name && !c.secret && c.change !== "removed"))).map((v) => v.name)
 
   return (
     <>
+      <NotRunning a={a} e={e} />
       <Section
         title="Variables"
         note={`revision ${vars.data!.revision}`}
@@ -145,6 +150,11 @@ export function AppVariables({ a, e }: { a: App; e: Environment }) {
         )}
       </Section>
       <Section title="History" plain>
+        {wasPlain.length > 0 && (
+          <p className="text-muted-foreground">
+            Earlier values of {wasPlain.join(", ")} were saved as plain text. Change {wasPlain.length > 1 ? "them if they are real secrets" : "it if it is a real secret"}.
+          </p>
+        )}
         {revisions.length === 0 ? (
           <Nothing>No changes yet.</Nothing>
         ) : (
