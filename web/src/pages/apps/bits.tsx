@@ -24,6 +24,7 @@ import {
   store,
   useApps,
   type DeployState,
+  type Domain,
   type Environment,
   type Kind,
   type ServiceState,
@@ -183,3 +184,7 @@ export function MockupBar() {
 
 // useReading is true in the "Reading" scenario: pages show their skeletons.
 export const useReading = () => useApps().scenario === "reading"
+
+// domainUrl: http only for domains marked so; https for the rest.
+export const domainUrl = (x: Domain) =>
+  `${x.http ? "http" : "https"}://${x.name}`

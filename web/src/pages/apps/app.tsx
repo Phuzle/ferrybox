@@ -86,6 +86,7 @@ import {
   containerLink,
   days,
   deploymentPath,
+  domainUrl,
   EnvState,
   kindWhat,
   kindWord,
@@ -100,11 +101,16 @@ import {
   changeEnv,
   envOf,
   newVersion,
+  runtimeOf,
+  runtimes,
   store,
   useApps,
   type App,
+  type CodeVia,
+  type Domain,
   type Environment,
 } from "@/pages/apps/data"
+import { RuntimeMark, SourceMark } from "@/pages/apps/new"
 
 export const appTabs = [
   { id: "", name: "Overview" },
@@ -146,7 +152,7 @@ export function AppPage({ app, tab = "" }: { app: string; tab?: string }) {
     )
   const e = envOf(a, envName)
   const waiting = e.versions.find((v) => v.state === "new")
-  const url = e.domains[0] && `https://${e.domains[0].name}`
+  const url = e.domains[0] && domainUrl(e.domains[0])
 
   return (
     <>
@@ -225,6 +231,7 @@ export function AppPage({ app, tab = "" }: { app: string; tab?: string }) {
         tabs={appTabs.map((t) => ({
           label: t.name,
           href: appPath(a.name, t.id || undefined, e.name),
+          end: t.id === "",
         }))}
       />
       {tab === "" && <Overview a={a} e={e} />}
@@ -239,15 +246,32 @@ export function AppPage({ app, tab = "" }: { app: string; tab?: string }) {
   )
 }
 
-function sourceWords(a: App) {
+const viaWord: Record<CodeVia, string> = {
+  gh: "GitHub, through gh",
+  local: "A folder on this Mac",
+  app: "GitHub, through ferrybox's GitHub App",
+  url: "Git over ssh",
+}
+
+function sourceWords(a: App, how = false) {
   const s = a.source
-  return s.kind === "template"
-    ? `Template ${s.label}`
-    : s.kind === "repo"
-      ? `${s.label}, ${s.branch}`
-      : s.kind === "compose"
-        ? "Compose file"
-        : s.label
+  return (
+    <span className="inline-flex flex-wrap items-center gap-x-2">
+      <SourceMark source={s} />
+      <span>
+        {s.kind === "template"
+          ? `Template ${s.label}`
+          : s.kind === "repo"
+            ? `${s.label}, ${s.branch}`
+            : s.kind === "compose"
+              ? "Compose file"
+              : s.label}
+      </span>
+      {how && s.kind === "repo" && s.via && (
+        <span className="text-muted-foreground">{viaWord[s.via]}</span>
+      )}
+    </span>
+  )
 }
 
 function Overview({ a, e }: { a: App; e: Environment }) {
@@ -319,18 +343,30 @@ function Overview({ a, e }: { a: App; e: Environment }) {
             ),
           ],
           [
-            "Domain",
+            e.domains.length > 1 ? "Domains" : "Domain",
             e.domains[0] ? (
-              <a
+              <span
                 key="d"
-                href={`https://${e.domains[0].name}`}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 underline-offset-4 hover:underline"
+                className="inline-flex flex-wrap items-center gap-x-2"
               >
-                {e.domains[0].name}
-                <ArrowUpRightIcon className="size-3.5" aria-hidden />
-              </a>
+                <a
+                  href={domainUrl(e.domains[0])}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 underline-offset-4 hover:underline"
+                >
+                  {e.domains[0].name}
+                  <ArrowUpRightIcon className="size-3.5" aria-hidden />
+                </a>
+                {e.domains.length > 1 && (
+                  <Link
+                    href={appPath(a.name, "domains", e.name)}
+                    className="text-muted-foreground underline-offset-4 hover:underline"
+                  >
+                    and {e.domains.length - 1} more
+                  </Link>
+                )}
+              </span>
             ) : (
               "None"
             ),
@@ -379,6 +415,9 @@ function Overview({ a, e }: { a: App; e: Environment }) {
                 <TableHead>State</TableHead>
                 <TableHead>Name</TableHead>
                 <TableHead className="hidden sm:table-cell">Kind</TableHead>
+                <TableHead className="hidden md:table-cell">
+                  Runs with
+                </TableHead>
                 <TableHead className="hidden text-right md:table-cell">
                   Memory
                 </TableHead>
@@ -406,6 +445,17 @@ function Overview({ a, e }: { a: App; e: Environment }) {
                         </TooltipTrigger>
                         <TooltipContent>{kindWhat[s.kind]}</TooltipContent>
                       </Tooltip>
+                    </TableCell>
+                    <TableCell className="hidden align-top md:table-cell">
+                      <span className="inline-flex items-center gap-2">
+                        <RuntimeMark runtime={runtimeOf(s)} />
+                        {runtimes[runtimeOf(s)].name}
+                      </span>
+                      {s.path && (
+                        <span className="block font-mono text-xs text-muted-foreground">
+                          {s.path}
+                        </span>
+                      )}
                     </TableCell>
                     <TableCell className="hidden text-right align-top tabular-nums md:table-cell">
                       {s.memMB
@@ -893,126 +943,188 @@ function Variables({ a, e }: { a: App; e: Environment }) {
   )
 }
 
+function DomainRow({ x }: { x: Domain }) {
+  return (
+    <div className="flex flex-col gap-2 border-t py-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <a
+          href={domainUrl(x)}
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex items-center gap-1 font-medium underline-offset-4 hover:underline"
+        >
+          {x.name}
+          <ArrowUpRightIcon className="size-3.5" aria-hidden />
+        </a>
+        <span className="text-muted-foreground">
+          {x.http ? "HTTP" : "HTTPS"} to port {x.port}
+        </span>
+      </div>
+      <div className="flex flex-wrap gap-x-8 gap-y-1">
+        {x.dns === "ok" ? (
+          <State tone="ok">DNS right</State>
+        ) : x.dns === "checking" ? (
+          <State tone="idle" spin>
+            Checking DNS
+          </State>
+        ) : (
+          <State tone="warn">DNS points elsewhere</State>
+        )}
+        {x.http ? (
+          <State tone="idle">HTTP only, no certificate</State>
+        ) : x.cert === "ok" ? (
+          <State tone="ok">
+            Certificate until{" "}
+            {new Date(x.certUntil!).toLocaleDateString("en-US", {
+              month: "short",
+              day: "numeric",
+            })}
+          </State>
+        ) : x.cert === "renew_failed" ? (
+          <State tone="bad">
+            Renewal failed, ends in {days(x.certUntil!)} days
+          </State>
+        ) : x.cert === "waiting" ? (
+          <State tone="idle">No certificate until DNS is right</State>
+        ) : (
+          <State tone="idle">No certificate yet</State>
+        )}
+        {x.www && <span className="text-muted-foreground">www leads here</span>}
+        {x.password && (
+          <span className="text-muted-foreground">Password in front</span>
+        )}
+      </div>
+      {x.dns === "wrong" && x.record && (
+        <p className="text-muted-foreground">
+          Add{" "}
+          <code className="font-mono text-foreground">
+            {x.record.type} {x.record.name} {x.record.value}
+          </code>
+          {x.record.now && (
+            <>
+              {" "}
+              in {x.zone}. Now it points to {x.record.now}.
+            </>
+          )}
+        </p>
+      )}
+      {x.cert === "renew_failed" && (
+        <p className="text-muted-foreground">
+          Let's Encrypt could not reach {x.name} on port 80. Caddy tries again
+          every hour.
+        </p>
+      )}
+    </div>
+  )
+}
+
 function Domains({ a, e }: { a: App; e: Environment }) {
-  const [adding, setAdding] = React.useState(false)
-  const [name, setName] = React.useState("")
   const web = e.services.filter((s) => s.kind === "web")
+  const [adding, setAdding] = React.useState<string | null>(null)
+  const [name, setName] = React.useState("")
+  const [proto, setProto] = React.useState<"https" | "http">("https")
+  const [www, setWww] = React.useState(false)
+  const [password, setPassword] = React.useState(false)
+  const svc = web.find((s) => s.name === adding) ?? web[0]
+  const taken = e.domains.some((x) => x.name === name)
+  const open = (service: string) => {
+    setAdding(service)
+    setName("")
+    setProto("https")
+    setWww(false)
+    setPassword(false)
+  }
+  const add = () => {
+    const http = proto === "http"
+    changeEnv(a.name, e.name, (x) => ({
+      ...x,
+      domains: [
+        ...x.domains,
+        {
+          name,
+          service: svc.name,
+          port: svc.port ?? 80,
+          dns: "checking",
+          cert: "none",
+          www: www && !http,
+          password,
+          http,
+        },
+      ],
+    }))
+    setAdding(null)
+    toast.success(`Checking DNS for ${name}`)
+    setTimeout(
+      () =>
+        changeEnv(a.name, e.name, (x) => ({
+          ...x,
+          domains: x.domains.map((y) =>
+            y.name === name
+              ? {
+                  ...y,
+                  dns: "ok",
+                  cert: http ? "none" : "ok",
+                  certUntil: http ? undefined : Date.now() + 90 * 86_400_000,
+                }
+              : y
+          ),
+        })),
+      3_000
+    )
+  }
+
   return (
     <>
-      <Section
-        title="Domains"
-        plain
-        actions={
-          <Button
-            variant="outline"
-            onClick={() => setAdding(true)}
-            disabled={web.length === 0}
-          >
-            <PlusIcon data-icon="inline-start" />
-            Add domain
-          </Button>
-        }
-      >
-        {e.domains.length === 0 ? (
-          <Nothing>
-            {web.length === 0
-              ? "No web service, so no domain."
-              : "No domain yet."}
-          </Nothing>
-        ) : (
-          <div className="flex flex-col">
-            {e.domains.map((x) => (
-              <div key={x.name} className="flex flex-col gap-2 border-t py-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <a
-                    href={`https://${x.name}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 font-medium underline-offset-4 hover:underline"
-                  >
-                    {x.name}
-                    <ArrowUpRightIcon className="size-3.5" aria-hidden />
-                  </a>
-                  <span className="text-muted-foreground">
-                    to {x.service}:{x.port}
-                  </span>
+      {web.length === 0 ? (
+        <Nothing>No web service, so no domain.</Nothing>
+      ) : (
+        web.map((s) => {
+          const list = e.domains.filter((x) => x.service === s.name)
+          return (
+            <Section
+              key={s.name}
+              title={s.name}
+              note={`Port ${s.port ?? 80}`}
+              plain
+              actions={
+                <Button variant="outline" onClick={() => open(s.name)}>
+                  <PlusIcon data-icon="inline-start" />
+                  Add domain
+                </Button>
+              }
+            >
+              {list.length === 0 ? (
+                <Nothing>
+                  No domain: only the app's other services reach {s.name}.
+                </Nothing>
+              ) : (
+                <div className="flex flex-col">
+                  {list.map((x) => (
+                    <DomainRow key={x.name} x={x} />
+                  ))}
                 </div>
-                <div className="flex flex-wrap gap-x-8 gap-y-1">
-                  {x.dns === "ok" ? (
-                    <State tone="ok">DNS right</State>
-                  ) : x.dns === "checking" ? (
-                    <State tone="idle" spin>
-                      Checking DNS
-                    </State>
-                  ) : (
-                    <State tone="warn">DNS points elsewhere</State>
-                  )}
-                  {x.cert === "ok" ? (
-                    <State tone="ok">
-                      Certificate until{" "}
-                      {new Date(x.certUntil!).toLocaleDateString("en-US", {
-                        month: "short",
-                        day: "numeric",
-                      })}
-                    </State>
-                  ) : x.cert === "renew_failed" ? (
-                    <State tone="bad">
-                      Renewal failed, ends in {days(x.certUntil!)} days
-                    </State>
-                  ) : x.cert === "waiting" ? (
-                    <State tone="idle">No certificate until DNS is right</State>
-                  ) : (
-                    <State tone="idle">No certificate yet</State>
-                  )}
-                  {x.www && (
-                    <span className="text-muted-foreground">
-                      www leads here
-                    </span>
-                  )}
-                  {x.password && (
-                    <span className="text-muted-foreground">
-                      Password in front
-                    </span>
-                  )}
-                </div>
-                {x.dns === "wrong" && x.record && (
-                  <p className="text-muted-foreground">
-                    Add{" "}
-                    <code className="font-mono text-foreground">
-                      {x.record.type} {x.record.name} {x.record.value}
-                    </code>
-                    {x.record.now && (
-                      <>
-                        {" "}
-                        in {x.zone}. Now it points to {x.record.now}.
-                      </>
-                    )}
-                  </p>
-                )}
-                {x.cert === "renew_failed" && (
-                  <p className="text-muted-foreground">
-                    Let's Encrypt could not reach {x.name} on port 80. Caddy
-                    tries again every hour.
-                  </p>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-      </Section>
+              )}
+            </Section>
+          )
+        })
+      )}
       <p className="text-muted-foreground">
         All domains of all apps:{" "}
         <Link href="/apps/domains" className="underline underline-offset-4">
           Domains
         </Link>
       </p>
-      <Dialog open={adding} onOpenChange={setAdding}>
+      <Dialog
+        open={adding !== null}
+        onOpenChange={(o) => !o && setAdding(null)}
+      >
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>Add a domain</DialogTitle>
             <DialogDescription>
-              ferrybox checks DNS and port 443 first, and asks for a certificate
-              only when both are right.
+              {proto === "https"
+                ? "ferrybox checks DNS and port 443 first, and asks for a certificate only when both are right."
+                : "Plain HTTP on port 80, no certificate. For a private network, or when another proxy in front does HTTPS."}
             </DialogDescription>
           </DialogHeader>
           <FieldGroup>
@@ -1022,62 +1134,71 @@ function Domains({ a, e }: { a: App; e: Environment }) {
                 id="dname"
                 value={name}
                 onChange={(ev) => setName(ev.target.value.toLowerCase())}
-                placeholder={`www.${a.name}.example.com`}
+                placeholder={`${svc?.name === "web" ? "www" : svc?.name}.${a.name}.example.com`}
+                aria-invalid={taken}
+              />
+              {taken && (
+                <FieldDescription>
+                  This app has {name} already.
+                </FieldDescription>
+              )}
+            </FormField>
+            {web.length > 1 && (
+              <FormField>
+                <FieldLabel htmlFor="dservice">Service</FieldLabel>
+                <Select value={svc?.name} onValueChange={setAdding}>
+                  <SelectTrigger id="dservice" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {web.map((s) => (
+                      <SelectItem key={s.name} value={s.name}>
+                        {s.name}{" "}
+                        <span className="text-muted-foreground">
+                          port {s.port ?? 80}
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </FormField>
+            )}
+            <FormField>
+              <FieldLabel>Protocol</FieldLabel>
+              <Segments
+                label="Protocol"
+                value={proto}
+                options={[
+                  { id: "https", name: "HTTPS" },
+                  { id: "http", name: "HTTP only" },
+                ]}
+                onPick={setProto}
               />
             </FormField>
+            {proto === "https" && (
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  id="dwww"
+                  checked={www}
+                  onCheckedChange={(c) => setWww(c === true)}
+                />
+                <Label htmlFor="dwww">Also lead www here</Label>
+              </div>
+            )}
             <div className="flex items-center gap-2">
-              <Checkbox id="dwww" />
-              <Label htmlFor="dwww">Also lead www here</Label>
-            </div>
-            <div className="flex items-center gap-2">
-              <Checkbox id="dpass" />
+              <Checkbox
+                id="dpass"
+                checked={password}
+                onCheckedChange={(c) => setPassword(c === true)}
+              />
               <Label htmlFor="dpass">Ask for a password first</Label>
             </div>
           </FieldGroup>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setAdding(false)}>
+            <Button variant="outline" onClick={() => setAdding(null)}>
               Cancel
             </Button>
-            <Button
-              disabled={!name}
-              onClick={() => {
-                changeEnv(a.name, e.name, (x) => ({
-                  ...x,
-                  domains: [
-                    ...x.domains,
-                    {
-                      name,
-                      service: web[0].name,
-                      port: web[0].port ?? 80,
-                      dns: "checking",
-                      cert: "none",
-                      www: false,
-                      password: false,
-                    },
-                  ],
-                }))
-                setAdding(false)
-                setName("")
-                toast.success(`Checking DNS for ${name}`)
-                setTimeout(
-                  () =>
-                    changeEnv(a.name, e.name, (x) => ({
-                      ...x,
-                      domains: x.domains.map((y) =>
-                        y.name === name
-                          ? {
-                              ...y,
-                              dns: "ok",
-                              cert: "ok",
-                              certUntil: Date.now() + 90 * 86_400_000,
-                            }
-                          : y
-                      ),
-                    })),
-                  3_000
-                )
-              }}
-            >
+            <Button disabled={!name || taken} onClick={add}>
               Add
             </Button>
           </DialogFooter>
@@ -1222,7 +1343,7 @@ function Settings({ a, e }: { a: App; e: Environment }) {
   return (
     <>
       <Section title="Source">
-        <Field label="From">{sourceWords(a)}</Field>
+        <Field label="From">{sourceWords(a, true)}</Field>
         {a.source.kind === "repo" && (
           <Field label="On a new commit">
             <Select

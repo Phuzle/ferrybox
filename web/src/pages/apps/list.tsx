@@ -38,6 +38,7 @@ import {
   useReading,
 } from "@/pages/apps/bits"
 import { useApps, type App, type Environment } from "@/pages/apps/data"
+import { SourceMark } from "@/pages/apps/new"
 
 // worst is the environment a row speaks for: the one with trouble, else
 // the one deploying, else production.
@@ -136,11 +137,11 @@ export function AppsListPage() {
             useable.length === 0
               ? [
                   "Pick a host and switch on “Use this host for apps”. ferrybox checks it first and shows what it will change.",
-                  "Pick a template, an image, a compose file or a GitHub repo.",
+                  "Pick a template, an image, a compose file or your code: a GitHub repo or a folder on this Mac.",
                   "Look at the plan, then deploy.",
                 ]
               : [
-                  "Pick a template, an image, a compose file or a GitHub repo.",
+                  "Pick a template, an image, a compose file or your code: a GitHub repo or a folder on this Mac.",
                   "Say the domain. ferrybox checks the DNS before it asks for a certificate.",
                   "Look at the plan, then deploy.",
                 ]
@@ -244,8 +245,12 @@ export function AppsListPage() {
                       <TableCell className="align-top">
                         <Link
                           href={appPath(a.name, undefined, e.name)}
-                          className="font-medium underline-offset-4 hover:underline"
+                          className="inline-flex items-center gap-2 font-medium underline-offset-4 hover:underline"
                         >
+                          <SourceMark
+                            source={a.source}
+                            className="text-muted-foreground"
+                          />
                           {a.name}
                         </Link>
                         {a.envs.length > 1 && (
@@ -257,6 +262,9 @@ export function AppsListPage() {
                       </TableCell>
                       <TableCell className="hidden align-top text-muted-foreground md:table-cell">
                         {e.domains[0]?.name ?? "None"}
+                        {e.domains.length > 1 && (
+                          <span> and {e.domains.length - 1} more</span>
+                        )}
                       </TableCell>
                       <TableCell className="hidden align-top sm:table-cell">
                         <Link

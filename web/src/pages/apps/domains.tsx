@@ -1,12 +1,29 @@
 // MOCKUP (T-109): Domains (/apps/domains), all apps' domains on all hosts,
 // then the DNS zones ferrybox may change.
 
-import { PlusIcon } from "lucide-react"
+import * as React from "react"
+import { PencilLineIcon, PlusIcon } from "lucide-react"
 import { toast } from "sonner"
 
+import { BrandIcon } from "@/components/brand-icon"
 import { Nothing, PageHeader, Reading, Section } from "@/components/page"
 import { State, Why } from "@/components/state"
 import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import {
+  Field as FormField,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
 import {
   Table,
   TableBody,
@@ -18,10 +35,40 @@ import {
 import { Link, rowLink } from "@/lib/router"
 import { byTone, type Tone } from "@/lib/tone"
 import { appPath, Beta, days, MockupBar, useReading } from "@/pages/apps/bits"
-import { useApps, type Domain } from "@/pages/apps/data"
+import { store, useApps, type Domain, type Zone } from "@/pages/apps/data"
+
+export function ZoneMark({ provider }: { provider: Zone["provider"] }) {
+  return provider === "Cloudflare" ? (
+    <BrandIcon brand="cloudflare" />
+  ) : provider === "Route 53" ? (
+    <BrandIcon brand="aws" label="Route 53" />
+  ) : (
+    <PencilLineIcon className="size-4 text-muted-foreground" aria-hidden />
+  )
+}
+
+const providers: {
+  id: Exclude<Zone["provider"], "None">
+  what: string
+  ask: string
+  hint: string
+}[] = [
+  {
+    id: "Cloudflare",
+    what: "A token that may edit DNS, only in the zones you pick.",
+    ask: "API token",
+    hint: "Kept in this Mac's secret store. Never sent to a host.",
+  },
+  {
+    id: "Route 53",
+    what: "Uses your AWS sign-in on this Mac (aws login or a profile).",
+    ask: "AWS profile",
+    hint: "Needs route53:ChangeResourceRecordSets on this zone only.",
+  },
+]
 
 function tone(x: Domain): Tone {
-  if (x.cert === "renew_failed") return "bad"
+  if (x.cert === "renew_failed" && !x.http) return "bad"
   if (x.dns === "wrong") return "warn"
   return "ok"
 }
@@ -29,6 +76,23 @@ function tone(x: Domain): Tone {
 export function DomainsPage() {
   const d = useApps()
   const reading = useReading()
+  const [linking, setLinking] = React.useState(false)
+  const [provider, setProvider] =
+    React.useState<(typeof providers)[number]["id"]>("Cloudflare")
+  const [zone, setZone] = React.useState("")
+  const [secret, setSecret] = React.useState("")
+  const p = providers.find((x) => x.id === provider)!
+  const link = () => {
+    store.set((x) => ({
+      ...x,
+      zones: [
+        ...x.zones.filter((z) => z.name !== zone),
+        { name: zone, provider, records: 0, linked: true },
+      ],
+    }))
+    setLinking(false)
+    toast.success(`${zone} linked through ${provider}`)
+  }
   const rows = d.apps
     .flatMap((a) =>
       a.envs.flatMap((e) => e.domains.map((x) => ({ a, e, x, t: tone(x) })))
@@ -102,11 +166,13 @@ export function DomainsPage() {
                   {e.hosts[0]}
                 </TableCell>
                 <TableCell className="hidden align-top text-muted-foreground lg:table-cell">
-                  {x.cert === "ok"
-                    ? `${days(x.certUntil!)} days left`
-                    : x.cert === "renew_failed"
+                  {x.http
+                    ? "HTTP only"
+                    : x.cert === "ok"
                       ? `${days(x.certUntil!)} days left`
-                      : "None yet"}
+                      : x.cert === "renew_failed"
+                        ? `${days(x.certUntil!)} days left`
+                        : "None yet"}
                 </TableCell>
               </TableRow>
             ))}
@@ -120,11 +186,11 @@ export function DomainsPage() {
         actions={
           <Button
             variant="outline"
-            onClick={() =>
-              toast(
-                "Cloudflare: a token for the zones you pick. Route 53: your AWS sign-in."
-              )
-            }
+            onClick={() => {
+              setZone(d.zones.find((z) => !z.linked)?.name ?? "")
+              setSecret("")
+              setLinking(true)
+            }}
           >
             <PlusIcon data-icon="inline-start" />
             Link a zone
@@ -144,9 +210,15 @@ export function DomainsPage() {
                   <TableCell className="font-medium">{z.name}</TableCell>
                   <TableCell>
                     {z.linked ? (
-                      z.provider
+                      <span className="inline-flex items-center gap-2">
+                        <ZoneMark provider={z.provider} />
+                        {z.provider}
+                      </span>
                     ) : (
-                      <span className="text-muted-foreground">Not linked</span>
+                      <span className="inline-flex items-center gap-2 text-muted-foreground">
+                        <ZoneMark provider="None" />
+                        Not linked: you add records yourself
+                      </span>
                     )}
                   </TableCell>
                   <TableCell className="text-right text-muted-foreground tabular-nums">
@@ -158,6 +230,77 @@ export function DomainsPage() {
           </Table>
         )}
       </Section>
+      <Dialog open={linking} onOpenChange={setLinking}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Link a DNS zone</DialogTitle>
+            <DialogDescription>
+              ferrybox then adds and fixes the records for your domains itself.
+              It changes only records it made.
+            </DialogDescription>
+          </DialogHeader>
+          <FieldGroup>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {providers.map((x) => (
+                <button
+                  key={x.id}
+                  type="button"
+                  aria-pressed={provider === x.id}
+                  onClick={() => setProvider(x.id)}
+                  className={
+                    "flex min-w-0 flex-col items-start gap-1 rounded-lg border p-3 text-left outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring" +
+                    (provider === x.id
+                      ? " border-primary ring-1 ring-primary"
+                      : "")
+                  }
+                >
+                  <span className="inline-flex items-center gap-2 font-medium">
+                    {x.id === "Cloudflare" ? (
+                      <BrandIcon brand="cloudflare" color />
+                    ) : (
+                      <BrandIcon brand="aws" label="Route 53" />
+                    )}
+                    {x.id}
+                  </span>
+                  <span className="text-muted-foreground">{x.what}</span>
+                </button>
+              ))}
+            </div>
+            <FormField>
+              <FieldLabel htmlFor="zname">Zone</FieldLabel>
+              <Input
+                id="zname"
+                value={zone}
+                onChange={(e) => setZone(e.target.value.toLowerCase())}
+                placeholder="example.com"
+              />
+            </FormField>
+            <FormField>
+              <FieldLabel htmlFor="zsecret">{p.ask}</FieldLabel>
+              <Input
+                id="zsecret"
+                type={provider === "Cloudflare" ? "password" : "text"}
+                value={secret}
+                onChange={(e) => setSecret(e.target.value)}
+                placeholder={provider === "Cloudflare" ? "" : "default"}
+                autoComplete="off"
+              />
+              <FieldDescription>{p.hint}</FieldDescription>
+            </FormField>
+          </FieldGroup>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setLinking(false)}>
+              Cancel
+            </Button>
+            <Button
+              disabled={!zone || (provider === "Cloudflare" && !secret)}
+              onClick={link}
+            >
+              Link
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <MockupBar />
     </>
   )

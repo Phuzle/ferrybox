@@ -5,6 +5,7 @@
 
 import * as React from "react"
 import {
+  HammerIcon,
   ArrowRightIcon,
   CircleAlertIcon,
   DatabaseIcon,
@@ -33,7 +34,9 @@ import {
   MockupBar,
 } from "@/pages/apps/bits"
 import {
+  runtimes,
   envOf,
+  type Runtime,
   startDeployment,
   store,
   useApps,
@@ -71,6 +74,32 @@ export function PlanPage({ app }: { app: string }) {
   const back = !!asked && asked < (e.current ?? 0)
   const host = e.hosts[0]
   const data = e.services.filter((s) => s.kind === "data")
+  // builds: one per folder and runtime; services sharing one use one image.
+  const builds =
+    a.source.kind === "repo"
+      ? Object.values(
+          e.services
+            .filter(
+              (s) =>
+                s.runtime && s.runtime !== "compose" && s.runtime !== "image"
+            )
+            .reduce<
+              Record<
+                string,
+                { path?: string; runtime: Runtime; names: string[] }
+              >
+            >((m, s) => {
+              const k = `${s.path}|${s.runtime}`
+              ;(m[k] ??= {
+                path: s.path,
+                runtime: s.runtime!,
+                names: [],
+              }).names.push(s.name)
+              return m
+            }, {})
+        )
+      : []
+  const builtCount = builds.reduce((n, g) => n + g.names.length, 0)
   const web = e.services.filter((s) => s.kind === "web")
   const wrong = e.domains.filter((x) => x.dns === "wrong")
   const dir = `/opt/ferrybox/apps/${a.name}/${e.name}`
@@ -118,11 +147,97 @@ export function PlanPage({ app }: { app: string }) {
           } satisfies Step,
         ]
       : []),
+    ...builds.map(
+      (g) =>
+        ({
+          icon: HammerIcon,
+          text: (
+            <>
+              Build {g.names.join(" and ")}
+              {g.path && (
+                <>
+                  {" "}
+                  from <code className="font-mono text-xs">{g.path}</code>
+                </>
+              )}{" "}
+              with {runtimes[g.runtime].name}
+            </>
+          ),
+          note:
+            g.runtime === "docker"
+              ? "Its own Dockerfile, on this Mac."
+              : `${runtimes[g.runtime].how}. On this Mac.`,
+        }) satisfies Step
+    ),
     {
       icon: PackageIcon,
       text: (
         <>
-          Fetch {v.images.length} images, digests pinned, for{" "}
+          Check room: one more copy needs about 380 MB of memory and 600 MB of
+          disk
+        </>
+      ),
+      note: `${host} has enough.`,
+    },
+    ...(first
+      ? [
+          {
+            icon: FileTextIcon,
+            text: (
+              <>
+                Make <code className="font-mono text-xs">{dir}</code>
+              </>
+            ),
+            note: "compose.yaml, env (only root can read it), state.json, log/",
+          } satisfies Step,
+          {
+            icon: NetworkIcon,
+            text: (
+              <>
+                Make the network{" "}
+                <code className="font-mono text-xs">fbx-{a.name}</code>
+              </>
+            ),
+            note: "Caddy joins it only for web services.",
+          } satisfies Step,
+        ]
+      : []),
+    ...(a.source.kind === "repo"
+      ? e.services
+          .filter(
+            (s) => s.runtime && s.runtime !== "compose" && s.runtime !== "image"
+          )
+          .map(
+            (s) =>
+              ({
+                icon: HammerIcon,
+                text: (
+                  <>
+                    Build {s.name}
+                    {s.path && (
+                      <>
+                        {" "}
+                        from <code className="font-mono text-xs">{s.path}</code>
+                      </>
+                    )}{" "}
+                    with {runtimes[s.runtime!].name}
+                  </>
+                ),
+                note:
+                  s.runtime === "docker"
+                    ? "Its own Dockerfile, on this Mac."
+                    : `${runtimes[s.runtime!].how}. On this Mac.`,
+              }) satisfies Step
+          )
+      : []),
+    {
+      icon: PackageIcon,
+      text: (
+        <>
+          {builds.length
+            ? `Send ${builds.length} built ${builds.length === 1 ? "image" : "images"} (only missing layers) and fetch ${v.images.length - builtCount}`
+            : `Fetch ${v.images.length} ${v.images.length === 1 ? "image" : "images"}`}
+          , digests pinned, for{" "}
           {d.hosts.find((h) => h.name === host)?.arch ?? "amd64"}
         </>
       ),
@@ -150,6 +265,16 @@ export function PlanPage({ app }: { app: string }) {
             note: "Visitors see nothing of it.",
           } satisfies Step,
         ]
+      : []),
+    ...(first
+      ? data.map(
+          (s) =>
+            ({
+              icon: DatabaseIcon,
+              text: <>Start {s.name}, with its own volume</>,
+              note: "A deployment never touches it again.",
+            }) satisfies Step
+        )
       : []),
     ...e.services
       .filter((s) => s.kind === "job")
@@ -184,43 +309,43 @@ export function PlanPage({ app }: { app: string }) {
                 : "A short pause in background work.",
           }) satisfies Step
       ),
-    ...(first
-      ? data.map(
-          (s) =>
-            ({
-              icon: DatabaseIcon,
-              text: <>Start {s.name}, with its own volume</>,
-              note: "A deployment never touches it again.",
-            }) satisfies Step
-        )
-      : []),
     ...e.domains.map((x) =>
-      x.dns === "wrong"
+      x.http
         ? ({
-            icon: CircleAlertIcon,
-            warn: true,
-            text: <>{x.name}: no certificate yet</>,
-            note: (
-              <>
-                The DNS points elsewhere. Add the record below; ferrybox asks
-                for a certificate only once it is right.
-              </>
-            ),
-          } satisfies Step)
-        : ({
             icon: GlobeIcon,
             text: (
               <>
-                {x.name}:{" "}
-                {first || x.cert === "none"
-                  ? "check DNS and port 443, then ask for a certificate"
-                  : "ask through the domain"}
+                {x.name}: plain HTTP on port 80, to {x.service}
               </>
             ),
-            note: first
-              ? "Let's Encrypt. ferrybox never asks before the DNS is right."
-              : "Must answer like before, else everything goes back.",
+            note: "No certificate. Only for a private network or a proxy that does HTTPS.",
           } satisfies Step)
+        : x.dns === "wrong"
+          ? ({
+              icon: CircleAlertIcon,
+              warn: true,
+              text: <>{x.name}: no certificate yet</>,
+              note: (
+                <>
+                  The DNS points elsewhere. Add the record below; ferrybox asks
+                  for a certificate only once it is right.
+                </>
+              ),
+            } satisfies Step)
+          : ({
+              icon: GlobeIcon,
+              text: (
+                <>
+                  {x.name} to {x.service}:{" "}
+                  {first || x.cert === "none"
+                    ? "check DNS and port 443, then ask for a certificate"
+                    : "ask through the domain"}
+                </>
+              ),
+              note: first
+                ? "Let's Encrypt. ferrybox never asks before the DNS is right."
+                : "Must answer like before, else everything goes back.",
+            } satisfies Step)
     ),
   ]
 
@@ -411,6 +536,20 @@ export function PlanPage({ app }: { app: string }) {
         <pre className="overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs leading-5">
           {composeOf(a.name, e.name, v)}
         </pre>
+        {builds
+          .filter((g) => g.runtime !== "docker")
+          .map((g) => (
+            <div key={g.names.join()} className="flex flex-col gap-2">
+              <p className="text-muted-foreground">
+                Dockerfile for {g.names.join(" and ")}, written by ferrybox
+                because {g.path ?? "the repo"} has none. Commit your own to
+                replace it.
+              </p>
+              <pre className="overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs leading-5">
+                {dockerfileOf(g.runtime)}
+              </pre>
+            </div>
+          ))}
         <p className="text-muted-foreground">
           Works by hand too:{" "}
           <code className="font-mono text-xs">
@@ -430,6 +569,25 @@ export function PlanPage({ app }: { app: string }) {
       <MockupBar />
     </>
   )
+}
+
+function dockerfileOf(r: Runtime) {
+  switch (r) {
+    case "node":
+      return 'FROM node:24-alpine\nWORKDIR /app\nCOPY package*.json ./\nRUN npm ci\nCOPY . .\nRUN npm run build\nUSER node\nCMD ["npm", "start"]'
+    case "bun":
+      return 'FROM oven/bun:1-alpine\nWORKDIR /app\nCOPY package.json bun.lock ./\nRUN bun install --frozen-lockfile --production\nCOPY . .\nUSER bun\nCMD ["bun", "run", "start"]'
+    case "pm2":
+      return 'FROM node:24-alpine\nWORKDIR /app\nRUN npm install -g pm2@6\nCOPY package*.json ./\nRUN npm ci --omit=dev\nCOPY . .\nUSER node\nCMD ["pm2-runtime", "ecosystem.config.js"]'
+    case "go":
+      return 'FROM golang:1.27-alpine AS build\nWORKDIR /src\nCOPY . .\nRUN CGO_ENABLED=0 go build -o /app .\n\nFROM alpine:3\nCOPY --from=build /app /app\nUSER nobody\nCMD ["/app"]'
+    case "python":
+      return 'FROM python:3.13-slim\nWORKDIR /app\nCOPY requirements.txt .\nRUN pip install --no-cache-dir -r requirements.txt\nCOPY . .\nUSER nobody\nCMD ["python", "-m", "app"]'
+    case "static":
+      return 'FROM node:24-alpine AS build\nWORKDIR /app\nCOPY . .\nRUN npm ci && npm run build\n\nFROM caddy:2.10-alpine\nCOPY --from=build /app/dist /srv\nCMD ["caddy", "file-server", "--root", "/srv"]'
+    default:
+      return ""
+  }
 }
 
 function composeOf(app: string, env: string, v: Version) {

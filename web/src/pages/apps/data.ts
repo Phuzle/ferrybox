@@ -61,6 +61,83 @@ export type Service = {
   cpu: number
   port?: number
   why?: string
+  // runtime is how its code runs; path is its folder in a repo.
+  runtime?: Runtime
+  path?: string
+}
+
+// Runtime: how a service's code runs. Everything but "docker" and
+// "compose" gets a Dockerfile written by ferrybox (shown, editable), so the
+// host still runs plain Docker.
+export type Runtime =
+  | "docker"
+  | "compose"
+  | "node"
+  | "bun"
+  | "pm2"
+  | "go"
+  | "python"
+  | "static"
+  | "image"
+
+export const runtimes: Record<
+  Runtime,
+  {
+    name: string
+    brand?: "docker" | "nodedotjs" | "bun" | "pm2" | "go" | "python" | "caddy"
+    how: string
+  }
+> = {
+  docker: {
+    name: "Dockerfile",
+    brand: "docker",
+    how: "Built from its Dockerfile",
+  },
+  compose: {
+    name: "Compose",
+    brand: "docker",
+    how: "A service of the repo's compose.yaml",
+  },
+  node: {
+    name: "Node.js",
+    brand: "nodedotjs",
+    how: "npm ci, npm run build, npm start: ferrybox writes the Dockerfile",
+  },
+  bun: {
+    name: "Bun",
+    brand: "bun",
+    how: "bun install, bun run start: ferrybox writes the Dockerfile",
+  },
+  pm2: {
+    name: "PM2",
+    brand: "pm2",
+    how: "pm2-runtime with ecosystem.config.js: ferrybox writes the Dockerfile",
+  },
+  go: {
+    name: "Go",
+    brand: "go",
+    how: "go build, a small image with the binary: ferrybox writes the Dockerfile",
+  },
+  python: {
+    name: "Python",
+    brand: "python",
+    how: "pip install, then the start command: ferrybox writes the Dockerfile",
+  },
+  static: {
+    name: "Static files",
+    brand: "caddy",
+    how: "The build folder, served by Caddy",
+  },
+  image: {
+    name: "Image",
+    brand: "docker",
+    how: "A ready image from a registry",
+  },
+}
+
+// runtimeOf guesses a service's runtime from its image when none is set.
+export function runtimeOf(s: Pick<Service, "runtime" | "image">): Runtime {
+  return s.runtime ?? "image"
 }
 
 export type Version = {
@@ -107,6 +184,9 @@ export type Domain = {
   www: boolean
   password: boolean
   zone?: string
+  // http: plain HTTP on port 80, no certificate (behind a VPN or another
+  // proxy). Default is HTTPS.
+  http?: boolean
 }
 
 export type Variable = {
@@ -155,9 +235,14 @@ export type Environment = {
 
 export type SourceKind = "template" | "image" | "compose" | "repo"
 
+// CodeVia: how ferrybox reaches the code. gh: the GitHub CLI's sign-in on
+// this Mac; local: a folder with git on this Mac; app: ferrybox's own GitHub
+// App (commit statuses, repos picked one by one); url: any git URL over ssh.
+export type CodeVia = "gh" | "local" | "app" | "url"
+
 export type App = {
   name: string
-  source: { kind: SourceKind; label: string; branch?: string }
+  source: { kind: SourceKind; label: string; branch?: string; via?: CodeVia }
   made: number
   envs: Environment[]
   // news: a new commit waits (auto "tell").
@@ -271,8 +356,9 @@ function deployLog(
 function shop(now: number, broken: boolean): App {
   const refs: [string, string][] = [
     ["web", "ghcr.io/example/shop-web"],
-    ["worker", "ghcr.io/example/shop-web"],
-    ["migrate", "ghcr.io/example/shop-web"],
+    ["api", "ghcr.io/example/shop-api"],
+    ["worker", "ghcr.io/example/shop-worker"],
+    ["migrate", "ghcr.io/example/shop-api"],
     ["postgres", "postgres:17-alpine"],
   ]
   const froms = [
@@ -298,6 +384,21 @@ function shop(now: number, broken: boolean): App {
         memLimitMB: 512,
         cpu: 4,
         port: 3000,
+        runtime: "node",
+        path: "apps/web",
+      },
+      {
+        name: "api",
+        kind: "web",
+        image: "ghcr.io/example/shop-api:12",
+        state: "running",
+        container: "shop-production-api-12",
+        memMB: 88,
+        memLimitMB: 256,
+        cpu: 2,
+        port: 8080,
+        runtime: "bun",
+        path: "apps/api",
       },
       {
         name: "worker",
@@ -309,6 +410,8 @@ function shop(now: number, broken: boolean): App {
         memLimitMB: 256,
         cpu: 2,
         why: broken ? "Ended 6 times in 10 minutes: out of memory" : undefined,
+        runtime: "pm2",
+        path: "apps/worker",
       },
       {
         name: "migrate",
@@ -318,6 +421,8 @@ function shop(now: number, broken: boolean): App {
         container: "shop-production-migrate-12",
         memMB: 0,
         cpu: 0,
+        runtime: "bun",
+        path: "apps/api",
       },
       {
         name: "postgres",
@@ -397,11 +502,32 @@ function shop(now: number, broken: boolean): App {
         password: false,
         zone: "example.com",
       },
+      {
+        name: "shop.example.org",
+        service: "web",
+        port: 3000,
+        dns: "ok",
+        cert: "ok",
+        certUntil: now + 61 * day,
+        www: false,
+        password: false,
+        zone: "example.org",
+      },
+      {
+        name: "shop.internal",
+        service: "web",
+        port: 3000,
+        dns: "ok",
+        cert: "none",
+        www: false,
+        password: false,
+        http: true,
+      },
       broken
         ? {
             name: "api.shop.example.com",
-            service: "web",
-            port: 3000,
+            service: "api",
+            port: 8080,
             dns: "wrong",
             record: {
               type: "A",
@@ -416,8 +542,8 @@ function shop(now: number, broken: boolean): App {
           }
         : {
             name: "api.shop.example.com",
-            service: "web",
-            port: 3000,
+            service: "api",
+            port: 8080,
             dns: "ok",
             cert: "ok",
             certUntil: now + 61 * day,
@@ -563,7 +689,7 @@ function shop(now: number, broken: boolean): App {
   }
   return {
     name: "shop",
-    source: { kind: "repo", label: "example/shop", branch: "main" },
+    source: { kind: "repo", label: "example/shop", branch: "main", via: "gh" },
     made: now - 40 * day,
     envs: [prod, staging],
     news: "Commit 0c4d5e6: Gift cards",
@@ -892,7 +1018,12 @@ export function seed(
       ? simple(now, {
           name: "blog",
           host: "shop-live",
-          source: { kind: "repo", label: "example/blog", branch: "main" },
+          source: {
+            kind: "repo",
+            label: "example/blog",
+            branch: "main",
+            via: "local",
+          },
           image: "ghcr.io/example/blog",
           port: 8080,
           domain: "blog.example.com",
@@ -903,7 +1034,12 @@ export function seed(
       : simple(now, {
           name: "blog",
           host: "shop-live",
-          source: { kind: "repo", label: "example/blog", branch: "main" },
+          source: {
+            kind: "repo",
+            label: "example/blog",
+            branch: "main",
+            via: "local",
+          },
           image: "ghcr.io/example/blog",
           port: 8080,
           domain: "blog.example.com",

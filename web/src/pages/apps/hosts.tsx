@@ -6,6 +6,7 @@ import * as React from "react"
 import { CheckIcon, CircleAlertIcon, XIcon } from "lucide-react"
 import { toast } from "sonner"
 
+import { BrandIcon } from "@/components/brand-icon"
 import { Facts, Nothing, PageHeader, Reading, Section } from "@/components/page"
 import { State, Why } from "@/components/state"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -237,8 +238,20 @@ export function HostForAppsPage({ name }: { name: string }) {
         <>
           <Facts
             items={[
-              ["Docker", h.docker],
-              ["Caddy", `${h.caddy}, in a container`],
+              [
+                "Docker",
+                <span key="d" className="inline-flex items-center gap-2">
+                  <BrandIcon brand="docker" />
+                  {h.docker}
+                </span>,
+              ],
+              [
+                "Caddy",
+                <span key="c" className="inline-flex items-center gap-2">
+                  <BrandIcon brand="caddy" />
+                  {h.caddy}, in a container
+                </span>,
+              ],
               ["Processor", h.arch],
               ["Free", `${h.diskFreeGB} GB disk, ${h.memFreeMB} MB memory`],
             ]}
