@@ -179,7 +179,16 @@ CREATE TABLE apps_certificates (
 	checked_at  TEXT NOT NULL
 ) STRICT;
 
--- One row: this installation, written to each host's owner file.
+-- Secret store ids whose rows were removed, written in the same
+-- transaction, and removed from here once the secret store has deleted
+-- them. A sweep deletes only what is listed here: the secret store is
+-- shared by every workspace of a namespace.
+CREATE TABLE apps_secrets_gone (
+	id TEXT PRIMARY KEY
+) STRICT;
+
+-- One row: this installation, written to each host's owner file. Its id
+-- is also the installation part of the secret ids.
 CREATE TABLE apps_owner (
 	id   TEXT PRIMARY KEY,
 	name TEXT NOT NULL
