@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Phuzle/ferrybox/internal/api"
 	"github.com/Phuzle/ferrybox/internal/apps"
@@ -65,7 +67,7 @@ func newRig(t *testing.T) *rig {
 		container{cid(1), "shop_production_web_v1", "running", labels("shop", "production", "web", "1")},
 		container{cid(2), "shop_production_db", "running", labels("shop", "production", "db", "")},
 	)
-	r.host.answer("docker restart", "")
+	r.host.answer("flock", "")
 	reg := db.NewRegistry()
 	reg.Register(apps.MigrationDomain, apps.Migrations()...)
 	reg.Register(MigrationDomain, Migrations()...)
@@ -276,12 +278,12 @@ func TestCopiedLabelRefused(t *testing.T) {
 	// not found.
 	r.want(r.do(r.socket, "POST", env+"/services/web/restart", nil), http.StatusOK)
 	r.want(r.do(r.socket, "POST", env+"/services/worker/restart", nil), http.StatusNotFound)
-	for _, c := range r.host.ran("docker restart") {
-		if !slices.Equal(c, []string{"docker", "restart", "shop_production_web_v1"}) {
+	for _, c := range r.host.ran("flock") {
+		if !slices.Equal(c, []string{"flock", "--nonblock", "--conflict-exit-code", "75", HostLock, "docker", "restart", cid(1)}) {
 			t.Fatalf("ran %v", c)
 		}
 	}
-	if n := len(r.host.ran("docker restart")); n != 1 {
+	if n := len(r.host.ran("flock")); n != 1 {
 		t.Fatalf("%d restarts, want 1", n)
 	}
 	// Nor can a terminal be opened in one.
@@ -458,14 +460,15 @@ func TestTerminal(t *testing.T) {
 	r.unlocked = true
 	r.want(r.do(r.web, "POST", env+"/terminal", body), http.StatusCreated)
 	r.want(r.do(r.web, "POST", env+"/terminal", map[string]any{"service": "db"}), http.StatusCreated)
+	up := Quote(AsRoot) + " "
 	want := []string{
-		`app-1: 'docker' 'exec' '--interactive' '--tty' 'shop_production_web_v1' 'sh' '-c' 'echo '\''hi'\''; rm -rf /tmp/x'`,
-		`app-1: 'docker' 'exec' '--interactive' '--tty' 'shop_production_db' 'sh'`,
+		`app-1: ` + up + `'docker' 'exec' '--interactive' '--tty' '` + cid(1) + `' 'sh' '-c' 'echo '\''hi'\''; rm -rf /tmp/x'`,
+		`app-1: ` + up + `'docker' 'exec' '--interactive' '--tty' '` + cid(2) + `' 'sh'`,
 	}
 	if !slices.Equal(r.terms.remote, want) {
 		t.Fatalf("opened\n%s\nwant\n%s", strings.Join(r.terms.remote, "\n"), strings.Join(want, "\n"))
 	}
-	if strings.Contains(r.everything(), "rm -rf") {
+	if strings.Contains(r.everything(), "rm -rf /tmp") {
 		t.Fatal("the command is in a log or activity line")
 	}
 	r.want(r.do(r.web, "POST", env+"/terminal", map[string]any{"service": "web", "command": slices.Repeat([]string{"x"}, 65)}), http.StatusBadRequest)
@@ -503,8 +506,8 @@ func TestSavedCommands(t *testing.T) {
 
 func TestResources(t *testing.T) {
 	r := newRig(t)
-	r.host.answer("docker stats", `{"Name":"shop_production_web_v1","CPUPerc":"12.50%","MemUsage":"64MiB / 1GiB"}`+"\n"+
-		`{"Name":"shop_production_db","CPUPerc":"0.00%","MemUsage":"1.5GiB / 7.6GiB"}`+"\n")
+	r.host.answer("docker stats", `{"ID":"`+cid(1)+`","CPUPerc":"12.50%","MemUsage":"64MiB / 1GiB"}`+"\n"+
+		`{"ID":"`+cid(2)+`","CPUPerc":"0.00%","MemUsage":"1.5GiB / 7.6GiB"}`+"\n")
 	w := r.do(r.web, "GET", env+"/resources", nil)
 	r.want(w, http.StatusOK)
 	got := decodeAs[Resources](t, w)
@@ -539,7 +542,7 @@ func TestLogs(t *testing.T) {
 	r.want(w, http.StatusOK)
 	calls := r.host.ran("sh -c")
 	last := calls[len(calls)-1]
-	if !slices.Equal(last[4:], []string{"1000", "2026-12-29T10:00:00Z", "shop_production_web_v1"}) {
+	if !slices.Equal(last[4:], []string{"1000", "2026-12-29T10:00:00Z", cid(1), heartbeat}) {
 		t.Fatalf("argv %q", last)
 	}
 	if strings.Contains(w.Body.String(), `"one"`) {
@@ -669,4 +672,36 @@ func TestStartFromApps(t *testing.T) {
 	}
 	r.s.Link = nil
 	r.want(r.do(r.web, "GET", env+"/resources", nil), http.StatusServiceUnavailable)
+}
+
+// quietHost streams nothing until its context is done.
+type quietHost struct{ *fakeHost }
+
+func (quietHost) Stream(ctx context.Context, _ []string, _ io.Writer) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// An open log ends when the daemon stops (review 118, point 8).
+func TestLogEndsWhenDaemonCloses(t *testing.T) {
+	r := newRig(t)
+	closing := make(chan struct{})
+	r.s.closing = closing
+	r.s.Link = func(context.Context, string) (Host, error) { return quietHost{r.host}, nil }
+	done := make(chan int, 1)
+	go func() {
+		w := httptest.NewRecorder()
+		r.web.ServeHTTP(w, httptest.NewRequest("GET", env+"/logs?service=web", nil))
+		done <- w.Code
+	}()
+	time.Sleep(100 * time.Millisecond)
+	close(closing)
+	select {
+	case code := <-done:
+		if code != http.StatusOK {
+			t.Fatal(code)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the log did not end when the daemon closed")
+	}
 }

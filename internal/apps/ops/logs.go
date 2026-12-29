@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"slices"
@@ -59,28 +60,39 @@ func (h hider) hide(s string) string {
 	return h.r.Replace(s)
 }
 
-// secretsOf builds a hider from the secret values of the environment now and
-// of its live version. Values shorter than 4 characters are left: they would
-// hide half of every line.
-func (s *Service) secretsOf(ctx context.Context, e apps.Environment) (hider, error) {
-	vars, rev, err := s.Record.Variables(ctx, e.ID)
+// secretsOf builds a hider from the secret values of the environment now,
+// of its live version and of the version whose log is read (0: none, as a
+// data container). Any revision or version it can't read is an error: the
+// log is then not shown, rather than shown without hiding.
+func (s *Service) secretsOf(ctx context.Context, e apps.Environment, version int) (hider, error) {
+	_, rev, err := s.Record.Variables(ctx, e.ID)
 	if err != nil {
 		return hider{}, err
 	}
-	if !slices.ContainsFunc(vars, func(v apps.Variable) bool { return v.Secret }) && e.Current == 0 {
-		return hider{}, nil
-	}
 	revs := []int{rev}
-	if e.Current > 0 {
-		if v, err := s.Record.Version(ctx, e.ID, e.Current); err == nil && v.Variables != rev {
+	for _, n := range []int{e.Current, version} {
+		if n <= 0 {
+			continue
+		}
+		v, err := s.Record.Version(ctx, e.ID, n)
+		if err != nil {
+			return hider{}, err
+		}
+		if !slices.Contains(revs, v.Variables) {
 			revs = append(revs, v.Variables)
 		}
 	}
+	hist, err := s.Record.VariableHistory(ctx, e.ID)
+	if err != nil {
+		return hider{}, err
+	}
 	var values []string
 	for _, r := range revs {
-		secret, err := s.secretNames(ctx, e.ID, r)
-		if err != nil {
-			return hider{}, err
+		secret := map[string]bool{}
+		for n, sec := range at(hist, r) {
+			if sec {
+				secret[n] = true
+			}
 		}
 		if len(secret) == 0 {
 			continue
@@ -90,21 +102,55 @@ func (s *Service) secretsOf(ctx context.Context, e apps.Environment) (hider, err
 			return hider{}, err
 		}
 		for _, v := range entries {
-			if secret[v.Name] && len(v.Value) >= 4 {
-				values = append(values, v.Value)
+			if secret[v.Name] {
+				values = append(values, forms(v.Value)...)
 			}
 		}
 	}
+	return newHider(values), nil
+}
+
+// forms are the ways a secret value can show in a log line: the value, the
+// value without its line end, each line of a value of several lines, and
+// the value as JSON writes it. Forms under 4 characters are left out: they
+// would hide parts of every line. Base64 and other encodings are not found
+// (the guide says so).
+func forms(v string) []string {
+	cands := []string{v, strings.TrimRight(v, "\r\n")}
+	if strings.ContainsAny(v, "\r\n") {
+		for _, l := range strings.Split(v, "\n") {
+			cands = append(cands, strings.TrimRight(l, "\r"))
+		}
+	}
+	for _, c := range slices.Clone(cands) {
+		var b strings.Builder
+		enc := json.NewEncoder(&b)
+		enc.SetEscapeHTML(false) // as most programs write JSON
+		enc.Encode(c)
+		j := strings.TrimSpace(b.String())
+		cands = append(cands, j[1:len(j)-1])
+	}
+	var out []string
+	for _, c := range cands {
+		if len(c) >= 4 && !strings.ContainsAny(c, "\n") {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func newHider(values []string) hider {
 	if len(values) == 0 {
-		return hider{}, nil
+		return hider{}
 	}
 	// Longest first, so that a value inside another is not half hidden.
 	slices.SortFunc(values, func(a, b string) int { return len(b) - len(a) })
+	values = slices.Compact(values)
 	pairs := make([]string, 0, 2*len(values))
-	for _, v := range slices.Compact(values) {
+	for _, v := range values {
 		pairs = append(pairs, v, Hidden)
 	}
-	return hider{strings.NewReplacer(pairs...)}, nil
+	return hider{strings.NewReplacer(pairs...)}
 }
 
 // serveLogs sends a service's log as server-sent events, as Docker's log
@@ -151,7 +197,7 @@ func (s *Service) serveLogs(w http.ResponseWriter, r *http.Request) error {
 	}
 	slices.SortStableFunc(cs, func(a, b Owned) int { return b2i(a.State != "running") - b2i(b.State != "running") })
 	c := cs[0]
-	hide, err := s.secretsOf(ctx, e)
+	hide, err := s.secretsOf(ctx, e, c.Version)
 	if err != nil {
 		return err
 	}
@@ -197,12 +243,15 @@ func (s *Service) serveLogs(w http.ResponseWriter, r *http.Request) error {
 	defer cancel()
 	lines := make(chan LogLine, 4*batchLines)
 	done := make(chan error, 1)
+	pr, pw := io.Pipe()
 	go func() {
-		pr, pw := io.Pipe()
-		go func() { done <- readLines(ctx, pr, since, hide, lines) }()
-		err := h.Stream(ctx, logArgv(c.Name, tail, since), pw)
-		pw.CloseWithError(err)
+		// A reader that stops closes the pipe, so Stream's next write
+		// fails instead of waiting for ever.
+		err := readLines(ctx, pr, since, hide, lines)
+		pr.CloseWithError(errStopped)
+		done <- err
 	}()
+	go func() { pw.CloseWithError(h.Stream(ctx, logArgv(c.ID, tail, since), pw)) }()
 
 	flush, check := time.NewTicker(logFlush), time.NewTicker(logTick)
 	defer flush.Stop()
@@ -223,6 +272,8 @@ func (s *Service) serveLogs(w http.ResponseWriter, r *http.Request) error {
 	for {
 		select {
 		case <-ctx.Done():
+			return nil
+		case <-s.closing:
 			return nil
 		case <-check.C:
 			if !api.StillAuthorized(ctx) || !send(": ping", nil) {
@@ -259,15 +310,31 @@ func b2i(b bool) int {
 	return 0
 }
 
-// logArgv reads a container's log with its times, stderr with stdout. The
-// shell only joins the two streams: every value is an argument of its own.
-func logArgv(name string, tail int, since time.Time) []string {
+var errStopped = errors.New("the log was closed")
+
+// heartbeat is how often the host writes an empty line while a log is open:
+// the reader drops it (Docker's lines all start with a time). When the login
+// is gone, the write fails and docker logs is stopped, so a quiet
+// container's log does not stay open on the host.
+const heartbeat = "2"
+
+// logScript follows a container's log with its times, stderr with stdout,
+// until it ends or the login goes. Every value is an argument of its own.
+const logScript = `docker logs --follow --timestamps --tail "$1" ${2:+--since "$2"} -- "$3" 2>&1 &
+p=$!
+( trap '' PIPE; while kill -0 "$p" 2>/dev/null; do sleep "$4"; printf '\n' || { kill "$p" 2>/dev/null; exit 0; }; done ) &
+w=$!
+wait "$p"; s=$?
+kill "$w" 2>/dev/null
+exit "$s"`
+
+// logArgv reads the log of the container id.
+func logArgv(id string, tail int, since time.Time) []string {
 	at := ""
 	if !since.IsZero() {
 		at = since.UTC().Format(time.RFC3339Nano)
 	}
-	return []string{"sh", "-c", `exec docker logs --follow --timestamps --tail "$1" ${2:+--since "$2"} -- "$3" 2>&1`,
-		"sh", strconv.Itoa(tail), at, name}
+	return []string{"sh", "-c", logScript, "sh", strconv.Itoa(tail), at, id, heartbeat}
 }
 
 // readLines reads `docker logs --timestamps` into lines: each starts with
@@ -276,7 +343,7 @@ func readLines(ctx context.Context, r io.Reader, since time.Time, hide hider, ou
 	br := bufio.NewReaderSize(r, 64<<10)
 	for {
 		raw, err := readLine(br)
-		if len(raw) > 0 {
+		if len(raw) > 0 && strings.TrimRight(string(raw), "\r\n") != "" { // not a heartbeat
 			l := parseLine(raw, hide)
 			if since.IsZero() || l.At.IsZero() || l.At.After(since) {
 				select {

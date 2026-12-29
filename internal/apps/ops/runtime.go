@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -53,23 +54,22 @@ func (s *Service) serveResources(w http.ResponseWriter, r *http.Request) error {
 	}
 	out := Resources{Containers: []Usage{}}
 	var running []string
+	byID := map[string]int{}
 	for _, c := range cs {
 		if c.App != e.App || c.Environment != e.Name {
 			continue
 		}
 		out.Containers = append(out.Containers, Usage{Name: c.Name, Service: c.Service, Kind: c.Kind, Version: c.Version, State: c.State})
 		if c.State == "running" {
-			running = append(running, c.Name)
+			running = append(running, c.ID)
+			byID[c.ID] = len(out.Containers) - 1
 		}
 	}
 	if len(running) > 0 {
-		b, err := h.Run(ctx, append([]string{"docker", "stats", "--no-stream", "--format", "{{json .}}"}, running...), nil)
-		if err != nil {
-			return err
-		}
-		stats := parseStats(b)
-		for i := range out.Containers {
-			if st, ok := stats[out.Containers[i].Name]; ok {
+		// A container that stopped meanwhile is left without numbers.
+		b, _ := h.Run(ctx, append([]string{"docker", "stats", "--no-stream", "--no-trunc", "--format", "{{json .}}"}, running...), nil)
+		for id, st := range parseStats(b) {
+			if i, ok := byID[id]; ok {
 				u := &out.Containers[i]
 				u.Memory, u.MemoryLimit, u.CPU = st.Memory, st.MemoryLimit, st.CPU
 			}
@@ -79,24 +79,25 @@ func (s *Service) serveResources(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// parseStats reads `docker stats --format '{{json .}}'`: one object a line.
+// parseStats reads `docker stats --no-trunc --format '{{json .}}'`: one
+// object a line, by container id.
 func parseStats(b []byte) map[string]Usage {
 	out := map[string]Usage{}
 	sc := bufio.NewScanner(bytes.NewReader(b))
 	for sc.Scan() {
 		var st struct {
-			Name     string `json:"Name"`
+			ID       string `json:"ID"`
 			CPUPerc  string `json:"CPUPerc"`
 			MemUsage string `json:"MemUsage"`
 		}
-		if json.Unmarshal(sc.Bytes(), &st) != nil || st.Name == "" {
+		if json.Unmarshal(sc.Bytes(), &st) != nil || st.ID == "" {
 			continue
 		}
 		u := Usage{}
 		u.CPU, _ = strconv.ParseFloat(strings.TrimSuffix(strings.TrimSpace(st.CPUPerc), "%"), 64)
 		used, limit, _ := strings.Cut(st.MemUsage, "/")
 		u.Memory, u.MemoryLimit = bytesOf(used), bytesOf(limit)
-		out[st.Name] = u
+		out[st.ID] = u
 	}
 	return out
 }
@@ -121,20 +122,48 @@ func bytesOf(s string) int64 {
 	return 0
 }
 
-// Restarted is the body of POST …/restart.
+// Restarted is the body of POST …/restart: how many containers.
 type Restarted struct {
-	Restarted []string `json:"restarted"`
+	Restarted int `json:"restarted"`
 }
 
-// serveRestart restarts one service's containers of the live version (or,
-// before there is one, of the newest), or the data container of a data
-// service.
+// HostLock is the host's lock that every deployment holds
+// (/opt/ferrybox/apps/.lock).
+const HostLock = "/opt/ferrybox/apps/.lock"
+
+// lockBusy is flock's exit code when the lock is held: chosen, so it is not
+// one of docker's.
+const lockBusy = 75
+
+// busy says whether the environment's newest deployment may still be
+// changing its containers: not ended, unknown, or broken.
+func busy(e apps.Environment) bool {
+	if e.Deployment == nil {
+		return false
+	}
+	switch e.Deployment.State {
+	case apps.StateLive, apps.StateWentBack, apps.StateStopped:
+		return false
+	}
+	return true
+}
+
+var errDeploying = refuse(http.StatusConflict, "deploying", "A deployment of this environment is running or needs a look. Restart when it is over.")
+
+// serveRestart restarts one service's running containers of the live
+// version (or, before there is one, of the newest), or the data container
+// of a data service. Never a job: that would run it again. Not while a
+// deployment may be changing the containers; it holds the host's lock and
+// does not wait for it.
 func (s *Service) serveRestart(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	service := r.PathValue("service")
 	e, host, err := s.environment(r)
 	if err != nil {
 		return err
+	}
+	if busy(e) {
+		return errDeploying
 	}
 	h, err := s.link(ctx, host)
 	if err != nil {
@@ -144,26 +173,34 @@ func (s *Service) serveRestart(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if cs[0].Kind == apps.KindJob {
+		return refuse(http.StatusConflict, "job", "%s runs once with each deployment. Restarting it would run it again.", service)
+	}
 	want := cs[0].Version // newest
 	if e.Current > 0 && cs[0].Kind != apps.KindData {
 		want = e.Current
 	}
-	var names []string
+	var ids []string
 	for _, c := range cs {
-		if c.Version == want {
-			names = append(names, c.Name)
+		if c.Version == want && c.State == "running" {
+			ids = append(ids, c.ID)
 		}
 	}
-	if len(names) == 0 {
-		return refuse(http.StatusNotFound, "not_found", "No container of %s's version %d runs.", service, want)
+	if len(ids) == 0 {
+		return refuse(http.StatusConflict, "not_running", "%s is not running, so there is nothing to restart.", service)
 	}
-	if _, err := h.Run(ctx, append([]string{"docker", "restart"}, names...), nil); err != nil {
+	argv := append([]string{"flock", "--nonblock", "--conflict-exit-code", strconv.Itoa(lockBusy), HostLock, "docker", "restart"}, ids...)
+	if _, err := h.Run(ctx, argv, nil); err != nil {
+		var re *apps.RunError
+		if errors.As(err, &re) && re.Code == lockBusy {
+			return errDeploying
+		}
 		return err
 	}
 	s.logger().Info("restarted a service", "app", e.App, "environment", e.Name, "service", service)
 	s.record(history.Event{Kind: history.Change, Object: e.App + "/" + e.Name, Result: history.Info,
 		Text: "Restarted " + service, Detail: fmt.Sprintf("on %s", host), Link: appLink(e.App, e.Name)})
 	s.changed(apps.ChangeApps, 0)
-	api.WriteJSON(w, http.StatusOK, Restarted{names})
+	api.WriteJSON(w, http.StatusOK, Restarted{len(ids)})
 	return nil
 }

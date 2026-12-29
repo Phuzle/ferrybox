@@ -92,6 +92,7 @@ type Service struct {
 	DB *sql.DB
 
 	log     *slog.Logger
+	closing <-chan struct{} // the daemon's: open streams end on it
 	mu      sync.Mutex
 	streams int
 }
@@ -103,6 +104,9 @@ func (s *Service) Name() string { return "apps-ops" }
 // the secret entries whose rows are gone (Sweep).
 func (s *Service) Start(ctx context.Context, h daemon.Host) (func(context.Context) error, error) {
 	s.log = h.Logger()
+	if d, ok := h.(interface{ Closing() <-chan struct{} }); ok {
+		s.closing = d.Closing()
+	}
 	if s.DB == nil {
 		s.DB = h.DB().DB
 	}
