@@ -3,6 +3,7 @@ package apps
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"path"
@@ -89,17 +90,61 @@ func ComposeConfigScript(app, env string) (string, error) {
 const composeEnv = "env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root " +
 	"COMPOSE_EXPERIMENTAL_GIT_REMOTE=0 COMPOSE_EXPERIMENTAL_OCI_REMOTE=0"
 
-var includeRef = regexp.MustCompile(`(^|[\s{,])["']?(include|extends)["']?\s*:`)
+var (
+	includeRef = regexp.MustCompile(`(^|[\s{,])["']?(include|extends)["']?\s*:`)
+	aliasKey   = regexp.MustCompile(`(^|[\s{,?])\*[^\s,\[\]{}]+\s*:`)
+)
 
 // CheckComposeText refuses, before docker compose reads it as root, a file
 // that reads other files: include and extends (from the host, git or an OCI
-// registry). ferrybox has only this one file. A value that only looks like
-// one is refused too; that is rare.
+// registry). ferrybox has only this one file. Keys are looked at as YAML
+// reads them: quoted keys with their escapes undone ("incl\x75de"), tags
+// and explicit keys; an alias used as a key is refused, as it could be
+// anything. A value that only looks like one is refused too; that is rare.
 func CheckComposeText(text string) error {
-	if m := includeRef.FindStringSubmatch(text); m != nil {
-		return fmt.Errorf("The file uses %s, which reads other files. ferrybox takes one file: put everything in it.", m[2])
+	for _, t := range []string{text, unquoteYAML(text)} {
+		if m := includeRef.FindStringSubmatch(t); m != nil {
+			return fmt.Errorf("The file uses %s, which reads other files. ferrybox takes one file: put everything in it.", m[2])
+		}
+	}
+	if aliasKey.MatchString(text) {
+		return errors.New("The file uses an alias (*name) as a key. Write the key out.")
 	}
 	return nil
+}
+
+// unquoteYAML undoes the escapes of every double-quoted string in text (as
+// YAML and JSON read them) and leaves the rest as it is.
+func unquoteYAML(text string) string {
+	var b strings.Builder
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		if c != '"' {
+			b.WriteByte(c)
+			continue
+		}
+		b.WriteByte('"')
+		for i++; i < len(text) && text[i] != '"'; i++ {
+			if text[i] != '\\' || i+1 >= len(text) {
+				b.WriteByte(text[i])
+				continue
+			}
+			i++
+			n := map[byte]int{'x': 2, 'u': 4, 'U': 8}[text[i]]
+			if n > 0 && i+n < len(text) {
+				if r, err := strconv.ParseUint(text[i+1:i+1+n], 16, 32); err == nil {
+					b.WriteRune(rune(r))
+					i += n
+					continue
+				}
+			}
+			if r, ok := map[byte]byte{'n': '\n', 't': '\t', 'r': '\r', '0': 0, ' ': ' ', '/': '/', '"': '"', '\\': '\\'}[text[i]]; ok {
+				b.WriteByte(r)
+			}
+		}
+		b.WriteByte('"')
+	}
+	return b.String()
 }
 
 // EnvDir is an environment's folder on the host.

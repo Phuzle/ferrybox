@@ -75,8 +75,9 @@ func (h SSHHost) ReadFile(ctx context.Context, path string) ([]byte, error) {
 
 func (h SSHHost) WriteFile(ctx context.Context, path string, data []byte, mode fs.FileMode) error {
 	_, err := h.Run(ctx, []string{"sh", "-c", `umask 077; t="$1.ferrybox-new"
-cat > "$t" && chmod "$2" "$t" && sync "$t" 2>/dev/null; [ -s "$t" ] || [ "$3" = 0 ] || { rm -f "$t"; exit 1; }
-mv -f "$t" "$1"`, "sh", path, strconv.FormatUint(uint64(mode.Perm()), 8), strconv.Itoa(len(data))}, data)
+# Only the whole file takes the place of the old one (a cut login, a full disk).
+if cat > "$t" && chmod "$2" "$t" && [ $(($(wc -c <"$t"))) -eq "$3" ] && sync "$t" 2>/dev/null && mv -f "$t" "$1"; then exit 0; fi
+rm -f "$t"; echo "the file did not arrive whole" >&2; exit 1`, "sh", path, strconv.FormatUint(uint64(mode.Perm()), 8), strconv.Itoa(len(data))}, data)
 	return err
 }
 
@@ -93,11 +94,13 @@ func (h SSHHost) run(ctx context.Context, argv []string, stdin io.Reader, w io.W
 	}
 	r := make([]byte, 12)
 	_, _ = rand.Read(r)
-	mark := "\nferrybox-run-end-" + hex.EncodeToString(r) + " "
+	// The mark starts with a record separator (0x1e), not a line break, so
+	// the end of a log line is never held back as a possible mark.
+	mark := "\x1eferrybox-run-end-" + hex.EncodeToString(r) + " "
 	script := `t=$(mktemp) || exit 1
 (exec ` + strings.Join(q, " ") + `) 2>"$t"
 c=$?
-printf '` + strings.ReplaceAll(mark, "\n", `\n`) + `%s\n' "$c"
+printf '` + strings.ReplaceAll(mark, "\x1e", `\036`) + `%s\n' "$c"
 tail -c ` + strconv.Itoa(maxStderr) + ` "$t"
 rm -f "$t"
 `
@@ -112,21 +115,17 @@ rm -f "$t"
 		}
 		s.In.Close()
 	}()
-	tw := &tailWriter{w: w, keep: len(mark) + 24 + maxStderr}
-	if _, err := io.Copy(tw, s.Out); err != nil {
+	mw := &markWriter{w: w, mark: []byte(mark), limit: 24 + maxStderr}
+	if _, err := io.Copy(mw, s.Out); err != nil {
 		return fmt.Errorf("%w: %w", ErrNoAnswer, err)
 	}
-	i := bytes.LastIndex(tw.tail, []byte(mark))
-	if i < 0 {
+	if !mw.found {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		return fmt.Errorf("%w: %w", ErrNoAnswer, s.Failure())
 	}
-	if _, err := w.Write(tw.tail[:i]); err != nil {
-		return err
-	}
-	rest := string(tw.tail[i+len(mark):])
+	rest := string(mw.held)
 	codeText, stderr, _ := strings.Cut(rest, "\n")
 	code, err := strconv.Atoi(strings.TrimSpace(codeText))
 	if err != nil {
@@ -138,22 +137,45 @@ rm -f "$t"
 	return nil
 }
 
-// tailWriter passes everything to w but the last keep bytes, which it holds.
-type tailWriter struct {
-	w    io.Writer
-	keep int
-	tail []byte
+// markWriter passes the command's output to w as it comes and keeps what
+// follows the mark (exit code and stderr). It holds back only bytes that
+// could be the start of the mark, so a live log is never held behind it.
+type markWriter struct {
+	w     io.Writer
+	mark  []byte
+	limit int    // most bytes kept after the mark
+	held  []byte // before the mark: a possible start of it; after: the rest
+	found bool
 }
 
-func (t *tailWriter) Write(p []byte) (int, error) {
-	t.tail = append(t.tail, p...)
-	if n := len(t.tail) - t.keep; n > 0 {
-		if _, err := t.w.Write(t.tail[:n]); err != nil {
+func (m *markWriter) Write(p []byte) (int, error) {
+	n := len(p)
+	if m.found {
+		m.held = append(m.held, p[:min(len(p), max(m.limit-len(m.held), 0))]...)
+		return n, nil
+	}
+	buf := append(m.held, p...)
+	if i := bytes.Index(buf, m.mark); i >= 0 {
+		if _, err := m.w.Write(buf[:i]); err != nil {
 			return 0, err
 		}
-		t.tail = append(t.tail[:0], t.tail[n:]...)
+		after := buf[i+len(m.mark):]
+		m.held = append([]byte(nil), after[:min(len(after), m.limit)]...)
+		m.found = true
+		return n, nil
 	}
-	return len(p), nil
+	k := len(buf)
+	for j := max(0, len(buf)-len(m.mark)+1); j < len(buf); j++ {
+		if bytes.HasPrefix(m.mark, buf[j:]) {
+			k = j
+			break
+		}
+	}
+	if _, err := m.w.Write(buf[:k]); err != nil {
+		return 0, err
+	}
+	m.held = append([]byte(nil), buf[k:]...)
+	return n, nil
 }
 
 // limitedBuffer keeps up to maxRunOutput bytes and notes more.

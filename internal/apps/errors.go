@@ -18,6 +18,10 @@ type ErrorAnswer struct {
 	Error   string     `json:"error"`
 	Confirm string     `json:"confirm,omitempty"`
 	Expires *time.Time `json:"expires,omitempty"`
+	// Forget: the confirm removes only ferrybox's record (the host does
+	// not answer); Stays lists what stays on the host.
+	Forget bool     `json:"forget,omitempty"`
+	Stays  []string `json:"stays,omitempty"`
 }
 
 // WriteError answers status with code and msg made a sentence.

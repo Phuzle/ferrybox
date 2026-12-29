@@ -104,6 +104,17 @@ func (m *memStore) Deployment(_ context.Context, id int64) (Deployment, error) {
 	defer m.mu.Unlock()
 	return m.deps[id], nil
 }
+func (m *memStore) DeleteApp(_ context.Context, name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for id, d := range m.deps {
+		if d.App == name {
+			delete(m.deps, id)
+		}
+	}
+	return nil
+}
+
 func (m *memStore) Deployments(_ context.Context, f DeploymentFilter) ([]Deployment, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -133,6 +144,7 @@ func (m *memStore) Owner(context.Context, string) (Owner, error) {
 // fakeHost answers the engine's scripts the way a host would, with the
 // helper's state.json set by the test.
 type fakeHost struct {
+	taken    int // the version Take finds on the host
 	mu       sync.Mutex
 	model    string
 	launches []string
@@ -176,6 +188,8 @@ func (f *fakeHost) Run(_ context.Context, host, script string, stdin []byte) (st
 			out += "ferrybox:state\n"
 		}
 		return out + "ferrybox:log 0\n", nil
+	case strings.Contains(script, "flock -w 30 9 || ans busy") && strings.Contains(script, "ans running"):
+		return fmt.Sprintf("ferrybox:ok %d\n", f.taken), nil // take it as it is
 	case strings.Contains(script, "flock -w 30 9 || ans busy"):
 		return "ferrybox:ok\n", nil
 	case strings.Contains(script, `: > "$d/stop"`):

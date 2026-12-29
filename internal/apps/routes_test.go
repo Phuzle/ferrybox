@@ -23,14 +23,31 @@ func TestEngineRoutesReserved(t *testing.T) {
 	}
 }
 
-func TestTailWriter(t *testing.T) {
+func TestMarkWriter(t *testing.T) {
+	mark := "\x1eferrybox-run-end-ab12 "
 	var out bytes.Buffer
-	tw := &tailWriter{w: &out, keep: 4}
-	for _, p := range []string{"ab", "cdefg", "h", ""} {
-		_, _ = tw.Write([]byte(p))
+	mw := &markWriter{w: &out, mark: []byte(mark), limit: 100}
+	step := func(p, want string) {
+		t.Helper()
+		_, _ = mw.Write([]byte(p))
+		if out.String() != want {
+			t.Fatalf("after %q: passed %q, want %q", p, out.String(), want)
+		}
 	}
-	if out.String() != "abcd" || string(tw.tail) != "efgh" {
-		t.Fatalf("%q %q", out.String(), tw.tail)
+	step("quiet app\n", "quiet app\n") // a live log is not held back
+	step("x\x1eferr", "quiet app\nx")  // only a possible start of the mark is
+	step("z", "quiet app\nx\x1eferrz") // a false start goes on
+	step("\x1eferrybox-run-end-ab1", "quiet app\nx\x1eferrz")
+	for _, c := range "2 3\nwhy" {
+		step(string(c), "quiet app\nx\x1eferrz")
+	}
+	if !mw.found || string(mw.held) != "3\nwhy" {
+		t.Fatalf("found %v, after the mark %q", mw.found, mw.held)
+	}
+	mw = &markWriter{w: &out, mark: []byte(mark), limit: 4}
+	_, _ = mw.Write([]byte(mark + "0\nlong stderr"))
+	if string(mw.held) != "0\nlo" {
+		t.Fatalf("limit: %q", mw.held)
 	}
 }
 

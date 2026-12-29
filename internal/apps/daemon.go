@@ -35,9 +35,9 @@ type Daemon struct {
 	// Registry is where images are looked up and pinned; nil is the
 	// registries themselves.
 	Registry *Registry
-	// Unlocked says whether an HTTP request comes from a page the dashboard
-	// password unlocked (webterm.Service.Unlocked): secrets go in only
-	// then. nil: none does.
+	// Unlocked says whether a request from the dashboard comes from a page
+	// the password unlocked (webterm's); routes that take secret values
+	// answer 423 otherwise. nil: none is.
 	Unlocked func(*http.Request) bool
 
 	store  *Store
