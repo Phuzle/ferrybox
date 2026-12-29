@@ -6,8 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
+	"net/netip"
+	"os"
 	"slices"
 	"strconv"
 	"sync"
@@ -39,6 +42,10 @@ type Service struct {
 	Run      Runner
 	Resolver Resolver
 	Dial     func(ctx context.Context, network, address string) (net.Conn, error)
+	// Addresses are the public addresses ferrybox reaches a host by: its ssh
+	// HostName, resolved; none through a jump host or a proxy command. The
+	// host's own public addresses, and one typed on its page, are added.
+	Addresses func(ctx context.Context, host string) ([]netip.Addr, error)
 	// Internal: Caddy's own authority for every site (tests, private
 	// networks).
 	Internal bool
@@ -52,6 +59,14 @@ type Service struct {
 	tokens confirm.Tokens
 	mu     sync.Mutex
 	checks map[string]apps.DomainCheck // last check per domain; not stored (no column)
+	// Loads per environment ("app/env"): gen counts builds, applied is the
+	// newest build the host has, pending are changes under way that every
+	// build includes, failed says why the host does not have the record's
+	// site ("not loaded yet").
+	gen     map[string]int
+	applied map[string]int
+	pending map[string]map[int]func(*apps.Site)
+	failed  map[string]string
 }
 
 // Record is what the service needs of the apps daemon.
@@ -60,8 +75,16 @@ type Record interface {
 	Changed(kind string, id int64)
 }
 
-// OwnerName is this installation's name in owner files.
-const OwnerName = "ferrybox"
+// OwnerName is this installation's name in owner files, as the engine has
+// it.
+var OwnerName = "ferrybox on " + thisComputer()
+
+func thisComputer() string {
+	if n, err := os.Hostname(); err == nil && n != "" {
+		return clean(n, 60)
+	}
+	return "this computer"
+}
 
 func (s *Service) Name() string { return "apps-proxy" }
 
@@ -81,6 +104,13 @@ func (s *Service) Start(ctx context.Context, _ daemon.Host) (func(context.Contex
 			every = 6 * time.Hour
 		}
 		go func() {
+			// The first look soon after a start, not a whole period later.
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(min(time.Minute, every)):
+				s.refreshCerts(ctx)
+			}
 			t := time.NewTicker(every)
 			defer t.Stop()
 			for {
@@ -99,14 +129,17 @@ func (s *Service) Start(ctx context.Context, _ daemon.Host) (func(context.Contex
 func (s *Service) setup(ctx context.Context) {
 	s.ctx = ctx
 	if s.Run == nil {
-		s.Run = SSH{Remote: keys.Remote{Args: []string{"-o", "BatchMode=yes"}}}
+		s.Run = SSH{Remote: keys.Remote{Args: []string{"-o", "BatchMode=yes", "-o", "ConnectTimeout=10"}}}
 	}
 	if s.Resolver == nil {
 		s.Resolver = net.DefaultResolver
 	}
 	s.checks = map[string]apps.DomainCheck{}
+	s.gen, s.applied, s.failed = map[string]int{}, map[string]int{}, map[string]string{}
+	s.pending = map[string]map[int]func(*apps.Site){}
 	owner := func(ctx context.Context) (apps.Owner, error) { return s.Apps.Store().Owner(ctx, OwnerName) }
-	s.caddy = &Caddy{Run: s.Run, Owner: owner, Password: s.password, Checker: &Checker{Resolver: s.Resolver, Dial: s.Dial}, Now: s.Now}
+	s.caddy = &Caddy{Run: s.Run, Owner: owner, Password: s.password, Addresses: s.Addresses,
+		Checker: &Checker{Resolver: s.Resolver, Dial: s.Dial}, Now: s.Now}
 	s.hosts = &Hosts{Run: s.Run, Owner: owner, Tokens: &s.tokens, Options: Options{Internal: s.Internal}, Now: s.Now,
 		Apps: s.appsOn, Done: s.jobDone, Changed: func() { s.Apps.Changed(apps.ChangeHosts, 0) }}
 	if s.Setup != nil {
@@ -123,9 +156,11 @@ func (s *Service) Routes() []api.Route {
 		{Pattern: "POST /v1/apps/hosts/{host}/check", Handler: http.HandlerFunc(s.checkHost)},
 		{Pattern: "POST /v1/apps/hosts/{host}", Handler: http.HandlerFunc(s.hostOn)},
 		{Pattern: "DELETE /v1/apps/hosts/{host}", Handler: http.HandlerFunc(s.hostOff)},
+		{Pattern: "PUT /v1/apps/hosts/{host}/address", Handler: http.HandlerFunc(s.setAddress)},
 		{Pattern: "GET /v1/apps/domains", Handler: http.HandlerFunc(s.listDomains)},
 		{Pattern: "POST " + E + "/domains", Handler: http.HandlerFunc(s.addDomain)},
 		{Pattern: "POST " + E + "/domains/{name}/check", Handler: http.HandlerFunc(s.recheck)},
+		{Pattern: "POST " + E + "/domains/load", Handler: http.HandlerFunc(s.loadAgain)},
 		{Pattern: "PUT " + E + "/domains/{name}/password", Handler: http.HandlerFunc(s.setPassword)},
 		{Pattern: "DELETE " + E + "/domains/{name}", Handler: http.HandlerFunc(s.deleteDomain)},
 	}
@@ -156,7 +191,7 @@ func (s *Service) answerErr(w http.ResponseWriter, err error) {
 		fail(w, http.StatusBadRequest, "bad", err.Error())
 	case errors.Is(err, ErrRunning), errors.Is(err, ErrBusy):
 		fail(w, http.StatusConflict, "busy", err.Error())
-	case errors.Is(err, ErrNoProxy):
+	case errors.Is(err, ErrNoProxy), errors.Is(err, ErrStopped):
 		fail(w, http.StatusConflict, "no_proxy", err.Error())
 	case errors.Is(err, ErrRefused):
 		fail(w, http.StatusUnprocessableEntity, "refused", err.Error())
@@ -353,6 +388,9 @@ type DomainRow struct {
 	Host        string `json:"host"`
 	apps.Domain
 	Advice string `json:"advice,omitempty"`
+	// NotLoaded: the last change of the environment did not reach Caddy
+	// (why); the host serves an older site until it is loaded again.
+	NotLoaded string `json:"not_loaded,omitempty"`
 }
 
 func (s *Service) withCheck(d apps.Domain) apps.Domain {
@@ -375,7 +413,7 @@ func (s *Service) listDomains(w http.ResponseWriter, r *http.Request) {
 		for _, e := range a.Environments {
 			for _, d := range e.Domains {
 				d = s.withCheck(d)
-				rows = append(rows, DomainRow{App: a.Name, Environment: e.Name, Host: hostOf(e), Domain: d, Advice: advice(d)})
+				rows = append(rows, DomainRow{App: a.Name, Environment: e.Name, Host: hostOf(e), Domain: d, Advice: advice(d), NotLoaded: s.notLoaded(a.Name, e.Name)})
 			}
 		}
 	}
@@ -482,13 +520,20 @@ func (s *Service) addDomain(w http.ResponseWriter, r *http.Request) {
 	}
 	nd := checked[len(checked)-1]
 	d := apps.Domain{Name: nd.Name, Service: nd.Service, RedirectTo: nd.RedirectTo, HTTP: nd.HTTP}
+	dc := s.check(ctx, host, d)
+	// The check takes seconds: a deployment may have started meanwhile, and
+	// its switch writes the site file with what the record has.
+	if err := s.deploying(ctx, a, e); err != nil {
+		s.answerErr(w, err)
+		return
+	}
 	if _, err := s.Apps.Store().AddDomain(ctx, e.ID, d); err != nil {
 		s.answerErr(w, err)
 		return
 	}
-	d.DNS = s.check(ctx, host, d)
+	d.DNS = dc
 	s.Apps.Changed(apps.ChangeDomains, 0)
-	if err := s.reload(ctx, a.Name, e.Name); err != nil {
+	if err := s.reload(ctx, a.Name, e.Name, nil); err != nil {
 		s.answerErr(w, err)
 		return
 	}
@@ -533,7 +578,7 @@ func (s *Service) recheck(w http.ResponseWriter, r *http.Request) {
 	if (was == CheckOK) != (d.DNS.State == CheckOK) {
 		// It goes into Caddy's config now, or out of it.
 		if err := s.deploying(ctx, a, e); err == nil {
-			if err := s.reload(ctx, a.Name, e.Name); err != nil {
+			if err := s.reload(ctx, a.Name, e.Name, nil); err != nil {
 				s.answerErr(w, err)
 				return
 			}
@@ -588,29 +633,49 @@ func (s *Service) setPassword(w http.ResponseWriter, r *http.Request) {
 		s.answerErr(w, err)
 		return
 	}
-	// The secret store, never inside a transaction of the database.
+	// The secret store, never inside a transaction of the database. The
+	// record says "on" only once Caddy has the password; until then a
+	// failed load leaves it as it was.
 	sec := s.Apps.Store().Secrets
-	if err := sec.Delete(apps.AuthSecretID(id)); err != nil && !errors.Is(err, secrets.ErrNotFound) {
-		s.answerErr(w, err)
-		return
-	}
-	if req.Password != "" {
+	on := req.Password != ""
+	if on {
 		b, _ := json.Marshal(p)
+		if err := sec.Delete(apps.AuthSecretID(id)); err != nil && !errors.Is(err, secrets.ErrNotFound) {
+			s.answerErr(w, err)
+			return
+		}
 		if err := sec.Put(apps.AuthSecretID(id), b); err != nil {
 			s.answerErr(w, err)
 			return
 		}
 	}
-	if err := s.Apps.Store().SetDomainPassword(ctx, d.Name, req.Password != ""); err != nil {
+	name := d.Name
+	err = s.reload(ctx, a.Name, e.Name, func(site *apps.Site) {
+		for i := range site.Domains {
+			if site.Domains[i].Name == name {
+				site.Domains[i].Password = on
+			}
+		}
+	})
+	if err != nil {
+		if on && !d.Password {
+			sec.Delete(apps.AuthSecretID(id)) // never there without the record saying so
+		}
 		s.answerErr(w, err)
 		return
+	}
+	if err := s.Apps.Store().SetDomainPassword(ctx, d.Name, on); err != nil {
+		s.answerErr(w, err)
+		return
+	}
+	if !on {
+		if err := sec.Delete(apps.AuthSecretID(id)); err != nil && !errors.Is(err, secrets.ErrNotFound) {
+			s.answerErr(w, err)
+			return
+		}
 	}
 	s.Apps.Changed(apps.ChangeDomains, 0)
-	if err := s.reload(ctx, a.Name, e.Name); err != nil {
-		s.answerErr(w, err)
-		return
-	}
-	d.Password = req.Password != ""
+	d.Password = on
 	w.Header().Set("Cache-Control", "no-store")
 	api.WriteJSON(w, http.StatusOK, DomainRow{App: a.Name, Environment: e.Name, Host: hostOf(e), Domain: d})
 }
@@ -638,6 +703,16 @@ func (s *Service) deleteDomain(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// Caddy first: the record keeps the domain until Caddy no longer serves
+	// it, so a failed load can be tried again.
+	name := d.Name
+	err = s.reload(ctx, a.Name, e.Name, func(site *apps.Site) {
+		site.Domains = slices.DeleteFunc(site.Domains, func(d apps.Domain) bool { return d.Name == name })
+	})
+	if err != nil {
+		s.answerErr(w, err)
+		return
+	}
 	if err := s.Apps.Store().DeleteDomain(ctx, d.Name); err != nil {
 		s.answerErr(w, err)
 		return
@@ -646,17 +721,66 @@ func (s *Service) deleteDomain(w http.ResponseWriter, r *http.Request) {
 	delete(s.checks, d.Name)
 	s.mu.Unlock()
 	s.Apps.Changed(apps.ChangeDomains, 0)
-	if err := s.reload(ctx, a.Name, e.Name); err != nil {
-		s.answerErr(w, err)
-		return
-	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// reload writes the environment's site file from the record and has Caddy
-// load it. Before the first deployment there is nothing to serve: the
+// reload writes the environment's site file from the record, with change
+// (a change under way that the record has only once Caddy has it), and has
+// Caddy load it. Before the first deployment there is nothing to serve: the
 // engine writes the site file at the switch.
-func (s *Service) reload(ctx context.Context, app, env string) error {
+//
+// Two changes at once: each build includes every change under way, and a
+// load that the host got after a newer one is sent again, built anew, so
+// the host always ends with the newest. A failed load marks the
+// environment "not loaded yet" until one succeeds.
+func (s *Service) reload(ctx context.Context, app, env string, change func(*apps.Site)) error {
+	key := app + "/" + env
+	s.mu.Lock()
+	s.gen[key]++
+	id := s.gen[key]
+	if change != nil {
+		if s.pending[key] == nil {
+			s.pending[key] = map[int]func(*apps.Site){}
+		}
+		s.pending[key][id] = change
+	}
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.pending[key], id)
+		s.mu.Unlock()
+	}()
+	for range 5 {
+		s.mu.Lock()
+		s.gen[key]++
+		build := s.gen[key]
+		changes := make([]func(*apps.Site), 0, len(s.pending[key]))
+		for _, k := range slices.Sorted(maps.Keys(s.pending[key])) {
+			changes = append(changes, s.pending[key][k])
+		}
+		s.mu.Unlock()
+		err := s.loadOnce(ctx, app, env, changes)
+		s.mu.Lock()
+		if err != nil {
+			s.failed[key] = clean(err.Error(), 300)
+			s.mu.Unlock()
+			s.Apps.Changed(apps.ChangeDomains, 0)
+			return err
+		}
+		overtaken := s.applied[key] > build
+		if !overtaken {
+			s.applied[key] = build
+			delete(s.failed, key)
+		}
+		s.mu.Unlock()
+		if !overtaken {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: Caddy's config of %s %s changed too often at once; load it again", ErrBusy, app, env)
+}
+
+func (s *Service) loadOnce(ctx context.Context, app, env string, changes []func(*apps.Site)) error {
 	e, err := s.Apps.Store().Environment(ctx, app, env)
 	if err != nil {
 		return err
@@ -668,11 +792,79 @@ func (s *Service) reload(ctx context.Context, app, env string) error {
 	if err != nil {
 		return err
 	}
+	for _, c := range changes {
+		c(&site)
+	}
 	name, content, err := s.caddy.SiteFile(ctx, site)
 	if err != nil {
 		return err
 	}
 	return s.caddy.Load(ctx, apps.HostRef{Host: hostOf(e)}, map[string][]byte{name: content})
+}
+
+func (s *Service) notLoaded(app, env string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.failed[app+"/"+env]
+}
+
+// loadAgain is POST E/domains/load: the environment's site from the record,
+// after a load that failed.
+func (s *Service) loadAgain(w http.ResponseWriter, r *http.Request) {
+	a, e, err := s.env(r)
+	if err != nil {
+		s.answerErr(w, err)
+		return
+	}
+	if err := s.deploying(r.Context(), a, e); err != nil {
+		s.answerErr(w, err)
+		return
+	}
+	if err := s.reload(r.Context(), a.Name, e.Name, nil); err != nil {
+		s.answerErr(w, err)
+		return
+	}
+	s.Apps.Changed(apps.ChangeDomains, 0)
+	api.WriteJSON(w, http.StatusOK, struct {
+		Loaded bool `json:"loaded"`
+	}{true})
+}
+
+// AddressRequest is the body of PUT /v1/apps/hosts/{host}/address: the
+// host's public address when ferrybox can't see it (behind NAT, a jump host
+// or a tunnel); "" forgets it.
+type AddressRequest struct {
+	Address string `json:"address"`
+}
+
+// setAddress keeps a typed public address on the host itself, in
+// apps.ServerRoot/address, so every ssh name of the host has it.
+func (s *Service) setAddress(w http.ResponseWriter, r *http.Request) {
+	host := r.PathValue("host")
+	if !hostPattern.MatchString(host) {
+		s.answerErr(w, ErrBadHost)
+		return
+	}
+	var req AddressRequest
+	if err := readBody(r, &req); err != nil {
+		s.answerErr(w, err)
+		return
+	}
+	script, err := addressFileScript(req.Address)
+	if err != nil {
+		s.answerErr(w, err)
+		return
+	}
+	if h, err := s.Apps.Store().Host(r.Context(), host); err != nil || !h.On {
+		fail(w, http.StatusConflict, "no_proxy", ErrNoProxy.Error())
+		return
+	}
+	if _, err := s.hosts.script(r.Context(), host, script, nil); err != nil {
+		s.answerErr(w, err)
+		return
+	}
+	s.Apps.Changed(apps.ChangeHosts, 0)
+	api.WriteJSON(w, http.StatusOK, req)
 }
 
 // Site is what Caddy serves for an environment now: its domains with their
@@ -731,13 +923,19 @@ func (s *Service) refreshCerts(ctx context.Context) {
 		if !h.On {
 			continue
 		}
-		certs, err := s.caddy.Certificates(ctx, apps.HostRef{Host: h.Host})
+		all, err := s.caddy.Certificates(ctx, apps.HostRef{Host: h.Host})
 		if err != nil {
 			continue
 		}
-		for _, c := range certs {
-			if _, _, err := st.DomainID(ctx, c.Domain); err == nil && !c.NotAfter.IsZero() {
-				st.SaveCertificate(ctx, c)
+		// Caddy keeps certificates of domains that are gone: no alerts for
+		// those.
+		var certs []apps.Certificate
+		for _, c := range all {
+			if _, _, err := st.DomainID(ctx, c.Domain); err == nil {
+				certs = append(certs, c)
+				if !c.NotAfter.IsZero() {
+					st.SaveCertificate(ctx, c)
+				}
 			}
 		}
 		if d, ok := s.Apps.(*apps.Daemon); ok && d.Notify != nil {

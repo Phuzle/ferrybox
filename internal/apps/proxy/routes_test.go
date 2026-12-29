@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync"
 	"testing"
@@ -56,6 +57,10 @@ func newRouteRig(t *testing.T) *routeRig {
 		return "fbx ok\n", 0
 	}}
 	s := &Service{Apps: &fakeRecord{st: st}, Run: run, CertEvery: -1, Dial: fh.dial,
+		// The ssh HostName of app-1 (and of every name in these tests).
+		Addresses: func(context.Context, string) ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr(hostIP)}, nil
+		},
 		Resolver: &fakeResolver{names: map[string][]string{"shop.example.com": {hostIP}, "www.shop.example.com": {hostIP}, "wrong.example.com": {"198.51.100.7"}}},
 		SSHHosts: func() []string { return []string{"app-1", "-bad"} }}
 	s.setup(context.Background())

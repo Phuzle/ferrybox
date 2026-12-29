@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
 	"net/netip"
 	"regexp"
 	"slices"
@@ -44,6 +45,9 @@ var (
 	// ErrRefused: Caddy refused the new config. The old one runs on, and
 	// the old site files are back. The error that wraps it has Caddy's words.
 	ErrRefused = errors.New("Caddy refused the new config; the old one runs on")
+	// ErrStopped: ferrybox's Caddy is there but not running. Nothing was
+	// changed.
+	ErrStopped = errors.New("Caddy is not running on this host; nothing was changed. Switch \"Use this host for apps\" on again to start it")
 	// ErrBusy: another change of Caddy's config holds its lock too long.
 	ErrBusy = errors.New("another change of Caddy's config is under way; try again")
 )
@@ -125,6 +129,8 @@ func loadResult(out string, status int) error {
 		return ErrNoProxy
 	case word == "busy":
 		return ErrBusy
+	case word == "stopped":
+		return ErrStopped
 	case word == "refused":
 		_, why, _ := strings.Cut(out, "fbx refused\n")
 		return fmt.Errorf("%w. Caddy said: %s", ErrRefused, clean(caddyError(why), 600))
@@ -167,39 +173,63 @@ func caddyError(out string) string {
 
 // loadScript runs as root on the host with a tar of site files on stdin
 // (and .remove, the names of site files to remove). Under Caddy's lock it
-// keeps a copy of the sites folder, puts the new files in, and has Caddy
-// reload; if Caddy refuses, the copy goes back, so the files on disk are
-// always what Caddy runs and a restart of Caddy starts from them. It goes
-// on if the connection is lost on the way.
+// first finishes a load that was cut off (a ".old" folder left: the files
+// before it go back). It then makes the new sites folder in a stage beside
+// the live one, has the running Caddy validate it, swaps the folders and
+// has Caddy reload. If Caddy refuses, the old folder goes back, so the files
+// on disk are always what Caddy runs and a restart of Caddy starts from
+// them. It goes on if the connection is lost on the way.
 const loadScript = `set -u
 umask 077
 d=` + apps.CaddyDir + `
 say() { printf 'fbx %s\n' "$*"; }
-[ -d "$d/sites" ] || { say noproxy; exit 3; }
-[ "$(docker inspect -f '{{index .Config.Labels "` + apps.LabelProxy + `"}}' ` + apps.CaddyName + ` 2>/dev/null)" = caddy ] || { say noproxy; exit 3; }
+[ -d "$d/sites" ] || [ -d "$d/.old" ] || { say noproxy; exit 3; }
+set -- $(docker inspect -f '{{index .Config.Labels "` + apps.LabelProxy + `"}} {{.State.Running}}' ` + apps.CaddyName + ` 2>/dev/null)
+[ "${1:-}" = caddy ] || { say noproxy; exit 3; }
 exec 9>>"$d/.lock"
 flock -w 120 9 || { say busy; exit 4; }
 trap '' HUP PIPE
+if [ -d "$d/.old" ]; then
+	rm -rf "$d/.cut"
+	if [ -d "$d/sites" ]; then mv "$d/sites" "$d/.cut" || { say fail cannot undo a load that was cut off; exit 5; }; fi
+	mv "$d/.old" "$d/sites" || { say fail cannot undo a load that was cut off; exit 5; }
+	rm -rf "$d/.cut"
+fi
+rm -rf "$d"/.stage.* "$d"/.back.*
+[ "${2:-}" = true ] || { say stopped; exit 7; }
 st=$(mktemp -d "$d/.stage.XXXXXX") || { say fail cannot make a folder; exit 5; }
-bk=$(mktemp -d "$d/.back.XXXXXX") || { rm -rf "$st"; say fail cannot make a folder; exit 5; }
-tidy() { rm -rf "$st" "$bk"; }
-tar -x -C "$st" -f - --no-same-owner --no-same-permissions 2>/dev/null || { tidy; say fail the files did not arrive whole; exit 5; }
-for f in "$d"/sites/*.caddy; do [ -f "$f" ] && cp -p "$f" "$bk/"; done
-for f in "$st"/*.caddy; do
+tidy() { rm -rf "$st"; }
+mkdir "$st/in" "$st/sites" && chmod 0700 "$st/sites" || { tidy; say fail cannot make a folder; exit 5; }
+tar -x -C "$st/in" -f - --no-same-owner --no-same-permissions 2>/dev/null || { tidy; say fail the files did not arrive whole; exit 5; }
+for f in "$d"/sites/*.caddy; do
 	[ -f "$f" ] || continue
-	chmod 0600 "$f" && mv -f "$f" "$d/sites/${f##*/}" || { tidy; say fail cannot write a site file; exit 5; }
+	cp -p "$f" "$st/sites/" || { tidy; say fail cannot copy the site files, is the disk full? Nothing was changed; exit 5; }
 done
-if [ -f "$st/.remove" ]; then
+if [ -f "$st/in/.remove" ]; then
 	while IFS= read -r n; do
-		case "$n" in ""|.*|*[!a-z0-9.-]*) continue ;; *.caddy) rm -f "$d/sites/$n" ;; esac
-	done < "$st/.remove"
+		case "$n" in ""|.*|*[!a-z0-9.-]*) continue ;; *.caddy) rm -f "$st/sites/$n" ;; esac
+	done < "$st/in/.remove"
 fi
+for f in "$st"/in/*.caddy; do
+	[ -f "$f" ] || continue
+	chmod 0600 "$f" && mv -f "$f" "$st/sites/" || { tidy; say fail cannot write a site file, is the disk full? Nothing was changed; exit 5; }
+done
+cp -p "$d/Caddyfile" "$st/Caddyfile" || { tidy; say fail cannot copy the Caddyfile, is the disk full? Nothing was changed; exit 5; }
+if ! out=$(docker exec ` + apps.CaddyName + ` caddy validate --config "/etc/caddy/${st##*/}/Caddyfile" --adapter caddyfile 2>&1); then
+	tidy
+	say refused
+	printf '%s\n' "$out" | tail -n 20
+	exit 6
+fi
+mv "$d/sites" "$d/.old" || { tidy; say fail cannot swap the sites folder; exit 5; }
+mv "$st/sites" "$d/sites" || { mv "$d/.old" "$d/sites"; tidy; say fail cannot swap the sites folder; exit 5; }
 if out=$(docker exec ` + apps.CaddyName + ` caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile --address unix//run/caddy/admin.sock 2>&1); then
-	tidy; say ok; exit 0
+	rm -rf "$d/.old"; tidy; say ok; exit 0
 fi
-rm -f "$d"/sites/*.caddy
-for f in "$bk"/*.caddy; do [ -f "$f" ] && mv -f "$f" "$d/sites/"; done
+rm -rf "$d/sites" && mv "$d/.old" "$d/sites"
 tidy
+set -- $(docker inspect -f '{{index .Config.Labels "` + apps.LabelProxy + `"}} {{.State.Running}}' ` + apps.CaddyName + ` 2>/dev/null)
+if [ "${2:-}" != true ]; then say stopped; exit 7; fi
 say refused
 printf '%s\n' "$out" | tail -n 20
 exit 6
@@ -260,10 +290,59 @@ func (c *Caddy) HostAddresses(ctx context.Context, host string) ([]netip.Addr, e
 }
 
 const addressScript = `ip -o addr show scope global 2>/dev/null | awk '{print $4}' | head -n 64
+[ -f ` + AddressFile + ` ] && head -c 64 ` + AddressFile + ` | head -n 1
 set -- ${SSH_CONNECTION:-}
 [ -n "${3:-}" ] && echo "$3"
 exit 0
 `
+
+// AddressFile holds the host's public address as typed on its page.
+const AddressFile = apps.ServerRoot + "/address"
+
+// addressFileScript writes AddressFile with a, a public address; "" removes
+// it.
+func addressFileScript(a string) (string, error) {
+	if a == "" {
+		return scriptHead + `rm -f ` + AddressFile + ` || fail cannot remove the address
+say ok the address is forgotten
+`, nil
+	}
+	ip, err := netip.ParseAddr(a)
+	if err != nil || !Public(ip.Unmap()) {
+		return "", fmt.Errorf("%w: %q is not a public IPv4 or IPv6 address", ErrBadName, clean(a, 60))
+	}
+	return scriptHead + `umask 022
+[ -d ` + apps.ServerRoot + ` ] || fail this host is not set up for apps
+printf '%s\n' ` + remotesh.Quote(ip.Unmap().String()) + ` > ` + AddressFile + `.tmp && mv -f ` + AddressFile + `.tmp ` + AddressFile + ` || fail cannot write the address
+say ok the address is kept
+`, nil
+}
+
+// SSHAddresses are the public addresses ssh reaches host by: hostName
+// gives its HostName, ProxyJump and ProxyCommand. Through a jump host or a
+// proxy command there are none: that address is not the host's. r nil is
+// the system's resolver.
+func SSHAddresses(hostName func(host string) (name, jump, command string), r Resolver) func(ctx context.Context, host string) ([]netip.Addr, error) {
+	if r == nil {
+		r = net.DefaultResolver
+	}
+	return func(ctx context.Context, host string) ([]netip.Addr, error) {
+		name, jump, command := hostName(host)
+		if (jump != "" && !strings.EqualFold(jump, "none")) || (command != "" && !strings.EqualFold(command, "none")) || name == "" {
+			return nil, nil
+		}
+		if a, err := netip.ParseAddr(name); err == nil {
+			return []netip.Addr{a}, nil
+		}
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		as, err := r.LookupNetIP(ctx, "ip", name)
+		if err != nil {
+			return nil, nil // the host's own addresses, or a typed one, may still do
+		}
+		return as, nil
+	}
+}
 
 func parseAddresses(out string) []netip.Addr {
 	var as []netip.Addr

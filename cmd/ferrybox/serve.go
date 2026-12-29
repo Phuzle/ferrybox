@@ -156,7 +156,18 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 			names = append(names, h.Name)
 		}
 		return names
-	}}) // Apps part 5: Caddy, hosts and domains
+	}, Addresses: proxy.SSHAddresses(func(host string) (name, jump, command string) {
+		c, err := sshConfig.Config()
+		if err != nil || c == nil {
+			return "", "", ""
+		}
+		for _, h := range c.Hosts(sshm.LocalUser()) {
+			if h.Name == host {
+				return h.HostName, h.ProxyJump, h.ProxyCommand
+			}
+		}
+		return "", "", ""
+	}, nil)}) // Apps part 5: Caddy, hosts and domains
 	opts.Services = append(opts.Services, &activity.Registry{Sources: activitySources})
 	alerting := newAlerts(health, dockerPlaces, pulls)
 	joinMonitoring(monitoring, alerting)

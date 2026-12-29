@@ -178,7 +178,7 @@ func TestHostRefused(t *testing.T) {
 }
 
 func TestHostOff(t *testing.T) {
-	look := freshLook + "docker 29\ncaddy running caddy|caddy:2.10-alpine\npublished 80 fbx-caddy\n" + ownerLine(`{"id":"0123456789abcdef","name":"x"}`)
+	look := freshLook + "docker 29\ncaddy running caddy|caddy:2.10-alpine\npublished 80 fbx-caddy\ncounted yes\n" + ownerLine(`{"id":"0123456789abcdef","name":"x"}`)
 	h, run, _ := newHosts(look, func(string) (string, int) { return "fbx ok\n", 0 })
 	n := 2
 	h.Apps = func(context.Context, string) (int, error) { return n, nil }
@@ -201,6 +201,40 @@ func TestHostOff(t *testing.T) {
 	last := run.scripts[len(run.scripts)-1]
 	if !strings.Contains(last, "rm -f "+apps.OwnerFile) || !strings.Contains(last, me.ID) {
 		t.Fatal(last)
+	}
+}
+
+// What is on the host itself refuses switching off, whatever the record
+// says (the host may be on under another ssh name).
+func TestHostOffCountsOnTheHost(t *testing.T) {
+	base := freshLook + "docker 29\ncaddy running caddy|caddy:2.10-alpine\n" + ownerLine(`{"id":"0123456789abcdef","name":"x"}`)
+	for look, want := range map[string]string{
+		base + "counted yes\npresent site shop.production.caddy\npresent container shop_production_web_v1\n": "present site shop.production.caddy, container shop_production_web_v1",
+		base + "counted yes\npresent folder shop\n":                                                          "folder shop",
+		base + "docker-stopped yes\n":                                                                        "could not count",
+	} {
+		h, _, _ := newHosts(look, nil)
+		ctx := context.Background()
+		if _, p, _ := h.Off(ctx, ctx, "app-1", ""); p == nil || !strings.Contains(p.Refused, strings.TrimPrefix(want, "present ")) || p.Confirm != "" {
+			t.Errorf("%q: %+v", want, p)
+		}
+	}
+}
+
+func TestLookNetworksAndFolders(t *testing.T) {
+	l := parseLook(freshLook+"docker 29\ncaddy running caddy|caddy:2.10-alpine\ncaddynet bridge\ncaddynet fbx_shop_production\n"+
+		"net fbx_shop_production\nnet fbx_blog_production\nnet bad;name\nfolders yes\nno-ss yes\n", me)
+	if !l.Folders || !l.NoPorts || len(l.Networks) != 2 || len(l.Missing) != 1 || l.Missing[0] != "fbx_blog_production" {
+		t.Fatalf("%+v", l)
+	}
+	h, _, _ := newHosts(freshLook+"docker 29\ncaddy running caddy|caddy:2.10-alpine\nnet fbx_shop_production\nfolders yes\n", nil)
+	p, _ := h.Plan(context.Background(), "app-1")
+	if p.Steps[2].Done || !p.Steps[3].Done {
+		t.Fatalf("Caddy off a network is a step to do; folders there are not: %+v", p.Steps)
+	}
+	h, _, _ = newHosts(freshLook+"docker-stopped yes\n", nil)
+	if p, _ := h.Plan(context.Background(), "app-1"); !strings.Contains(p.Refused, "does not run") {
+		t.Fatalf("Docker stopped: %q", p.Refused)
 	}
 }
 
