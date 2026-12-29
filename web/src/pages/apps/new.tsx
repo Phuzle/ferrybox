@@ -88,6 +88,8 @@ export function NewAppPage() {
     if (step > 0 && rows.length === 0) setSearchParams({ step: undefined }, { replace: true })
   }, [step, rows.length])
 
+  // A typed answer to a secret question goes only from an unlocked page.
+  const secretGiven = from === "template" && (t?.questions ?? []).some((q) => q.secret && !!answers[q.name]?.trim())
   // A question left as it was sends its default; made-up ones the daemon makes.
   const filled = () => Object.fromEntries((t?.questions ?? []).flatMap((q) => {
     const v = answers[q.name]?.trim() || q.default
@@ -110,7 +112,7 @@ export function NewAppPage() {
     setBusy(true)
     setProblem(undefined)
     try {
-      return await appsApi.checkNew(request(withChoices))
+      return await appsApi.checkNew(request(withChoices), secretGiven)
     } catch (e) {
       setProblem(needsLogin(e) ? loginLater : errorMessage(e))
       return undefined
@@ -136,9 +138,9 @@ export function NewAppPage() {
   const deploy = async () => {
     if (!plan?.confirm) return
     setBusy(true)
-    const r = await runAction(() => appsApi.create(request(true), plan.confirm!), { success: (x) => `Deploying ${x.app.name}`, error: `Could not make ${appName}`, invalidate: ["/v1/apps"] })
+    const r = await runAction(() => appsApi.create(request(true), plan.confirm!, secretGiven), { success: (x) => `Deploying ${x.app}`, error: `Could not make ${appName}`, invalidate: ["/v1/apps"] })
     setBusy(false)
-    if (r.ok) navigate(deploymentPath(r.value.deployment.id))
+    if (r.ok) navigate(deploymentPath(r.value.id))
   }
 
   const ready = from === "template" ? !!t && (t.questions ?? []).every((q) => q.made_up || answers[q.name]?.trim() || q.default) : from === "image" ? !!image.trim() : from === "compose" ? !!compose.trim() : false

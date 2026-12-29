@@ -121,10 +121,11 @@ describe("paths", () => {
     expect(at("/apps/hosts/pi")).toEqual(["Apps", "Hosts", "pi"])
     expect(at("/sync/new")).toEqual(["Sync", "Backups", "New backup"])
   })
-  test("an error's code, in code or (part 9) in error", () => {
-    expect(errorCode(new ApiError(409, "x", { error: "the plan is old", code: "confirm_stale" }))).toBe("confirm_stale")
-    expect(errorCode(new ApiError(409, "x", { error: "confirm_needed", confirm: "t1" }))).toBe("confirm_needed")
-    expect(errorCode(new ApiError(409, "x", { error: "restore 4 is not ready" }))).toBeUndefined()
+  test("an error's code is in code; error is a sentence", () => {
+    expect(errorCode(new ApiError(409, "x", { error: "The plan is old.", code: "confirm_stale" }))).toBe("confirm_stale")
+    // No more guessing from error: a word there is not a code.
+    expect(errorCode(new ApiError(409, "x", { error: "confirm_needed", confirm: "t1" }))).toBeUndefined()
+    expect(errorCode(new ApiError(409, "x", { error: "Restore 4 is not ready." }))).toBeUndefined()
     expect(errorCode(new Error("x"))).toBeUndefined()
   })
   test("a token joins a query that is there already", () => {

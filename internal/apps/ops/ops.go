@@ -226,22 +226,22 @@ var (
 // Error is the body of a failed call.
 type Error struct {
 	Error string `json:"error"`
-	Code  string `json:"code,omitempty"`
+	Code  string `json:"code"`
 }
 
 func (s *Service) fail(w http.ResponseWriter, err error) {
 	var f *failure
 	switch {
 	case errors.As(err, &f):
-		api.WriteJSON(w, f.status, Error{f.msg, f.code})
+		api.WriteJSON(w, f.status, Error{apps.Sentence(f.msg), f.code})
 	case errors.Is(err, apps.ErrChanged):
 		api.WriteJSON(w, http.StatusConflict, Error{"Someone changed the variables meanwhile. Look again, then change them.", "changed"})
 	case errors.Is(err, apps.ErrNotFound):
-		api.WriteJSON(w, http.StatusNotFound, Error{err.Error(), "not_found"})
+		api.WriteJSON(w, http.StatusNotFound, Error{apps.Sentence(err.Error()), "not_found"})
 	case errors.Is(err, apps.ErrBadName) || errors.Is(err, apps.ErrReserved):
-		api.WriteJSON(w, http.StatusBadRequest, Error{err.Error(), "bad_request"})
+		api.WriteJSON(w, http.StatusBadRequest, Error{apps.Sentence(err.Error()), "bad_request"})
 	case errors.Is(err, apps.ErrOtherOwner):
-		api.WriteJSON(w, http.StatusConflict, Error{err.Error(), "other_owner"})
+		api.WriteJSON(w, http.StatusConflict, Error{apps.Sentence(err.Error()), "other_owner"})
 	case errors.Is(err, context.Canceled):
 	default:
 		// The text of an unknown error is not shown or logged as it is: it

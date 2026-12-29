@@ -20,6 +20,7 @@
 // switched on for apps; db-prod is refused (another program holds 80/443).
 
 import type {
+  AppPatch,
   App,
   AppsHost,
   Container,
@@ -73,8 +74,15 @@ export type AppsCtx = {
 }
 export type AppsRoute = { method: string; pattern: string; handle: (c: AppsCtx) => Response | Promise<Response> }
 
-const fail = (status: number, error: string, code?: string, more: object = {}) => json(status, { error, ...(code && { code }), ...more })
-const askAgain = (error: string, more: object = {}) => (confirm: string, expires: string) => json(409, { error, code: "confirm_needed", confirm, expires, ...more })
+// Every error answers {code, error}: a machine word and a sentence, as the daemon does.
+const sentence = (s: string) => {
+  const t = s.trim()
+  const c = t.charAt(0).toUpperCase() + t.slice(1)
+  return /[.?!]$/.test(c) ? c : `${c}.`
+}
+const codeOf = (status: number) => (status === 404 ? "not_found" : status === 400 ? "bad_request" : status === 423 ? "locked" : "failed")
+const fail = (status: number, error: string, code?: string, more: object = {}) => json(status, { error: sentence(error), code: code ?? codeOf(status), ...more })
+const askAgain = (error: string, more: object = {}) => (confirm: string, expires: string) => json(409, { error: sentence(error), code: "confirm_needed", confirm, expires, ...more })
 const locked = () => fail(423, "the dashboard is locked: type its password", "locked")
 
 // ---- what there is
@@ -90,10 +98,10 @@ type World = {
   deployments: Deployment[]
   versions: Map<number, Version[]>
   vars: Map<number, Vars>
-  restores: Map<string, Restore & { at: number; app: string; env: string }>
+  restores: Map<number, Restore & { at: number; app: string; env: string }>
   running: Map<number, Running>
   added: Map<string, number>
-  ids: { env: number; app: number; dep: number; ver: number }
+  ids: { env: number; app: number; dep: number; ver: number; restore: number }
   out?: Pick<AppsCtx, "tell" | "changed">
 }
 
@@ -101,7 +109,7 @@ const steps: State[] = ["waiting", "checking", "fetching", "switching", "live"]
 const stepFor = 3 * sec
 
 function newWorld(): World {
-  return { apps: [], hosts: [], deployments: [], versions: new Map(), vars: new Map(), restores: new Map(), running: new Map(), added: new Map(), ids: { env: 0, app: 0, dep: 0, ver: 0 } }
+  return { apps: [], hosts: [], deployments: [], versions: new Map(), vars: new Map(), restores: new Map(), running: new Map(), added: new Map(), ids: { env: 0, app: 0, dep: 0, ver: 0, restore: 0 } }
 }
 
 const svc = (name: string, kind: Kind, more: Partial<Service> = {}): Service => ({ name, kind, parallel: false, ...(kind === "web" && { port: 3000 }), ...more })
@@ -661,11 +669,19 @@ const routes: (Omit<AppsRoute, "handle"> & { handle: (c: C) => Response | Promis
     if (!url.searchParams.get("confirm")) return fail(400, "check the host first: POST …/check gives the token", "confirm_needed")
     const no = confirm(`host:${h.host}`, askAgain("check the host again"))
     if (no) return no
+    const job = { host: h.host, action: "on", state: "running", started: iso(Date.now()), steps: [
+      { id: "owner", text: "Write the owner file", state: "running" },
+      { id: "docker", text: "Docker", state: "waiting" },
+      { id: "caddy", text: "Caddy", state: "waiting" },
+      { id: "helper", text: "The helper", state: "waiting" },
+    ] }
+    Object.assign(h, { job })
     setTimeout(() => {
-      Object.assign(h, { on: true, since: iso(Date.now()), proxy: "caddy 2.10" })
+      Object.assign(job, { state: "done", ended: iso(Date.now()), steps: job.steps.map((s) => ({ ...s, state: "done" })) })
+      Object.assign(h, { on: true, since: iso(Date.now()), proxy: "2.10.2" })
       changed("apps.hosts")
     }, 4_000)
-    return json(202, h)
+    return json(202, job)
   } },
 
   // A new app.
@@ -692,7 +708,7 @@ const routes: (Omit<AppsRoute, "handle"> & { handle: (c: C) => Response | Promis
     const d = start(w, a, e, image, image.some((i) => i.includes("fail")))
     count(w)
     changed("apps")
-    return json(202, { app: a, deployment: d })
+    return json(202, d)
   } },
 
   // One app.
@@ -703,12 +719,16 @@ const routes: (Omit<AppsRoute, "handle"> & { handle: (c: C) => Response | Promis
   { method: "PATCH", pattern: A, handle: async (c) => {
     const g = find(c)
     if (g instanceof Response) return g
-    const b = await c.body<{ title?: string; services?: { name: string; parallel?: boolean }[] }>()
-    if (b.title !== undefined) g.a.title = b.title
+    const b = await c.body<AppPatch>()
+    if (b.title !== undefined) g.a.title = b.title.trim() || g.a.name
     for (const s of b.services ?? []) {
       const have = g.a.services.find((x) => x.name === s.name)
       if (!have) return fail(400, `${g.a.name} has no service ${s.name}`)
+      if (s.kind !== undefined) have.kind = s.kind
+      if (s.port !== undefined) have.port = s.port
       if (s.parallel !== undefined) have.parallel = s.parallel
+      if (have.kind !== "web") delete have.port
+      if (have.kind === "data" || have.kind === "job") have.parallel = false
     }
     c.changed("apps")
     return json(200, g.a)
@@ -977,7 +997,7 @@ const routes: (Omit<AppsRoute, "handle"> & { handle: (c: C) => Response | Promis
     if (!db.snapshots.some((s) => s.tag === snap)) return fail(404, `no backup ${snap || "(none given)"} of ${db.service}`)
     const no = c.confirm(`restore:${g.a.name}:${g.e.name}:${db.service}:${snap}`, askAgain(`this loads the backup into a new, empty database beside ${db.service}. ${db.service} itself does not change yet.`))
     if (no) return no
-    const id = crypto.randomUUID().slice(0, 8)
+    const id = ++g.w.ids.restore
     const r = { id, service: db.service, snapshot: snap, state: "loading" as const, progress: 0, at: Date.now(), app: g.a.name, env: g.e.name }
     g.w.restores.set(id, r)
     return json(202, restoreView(r))
@@ -985,13 +1005,13 @@ const routes: (Omit<AppsRoute, "handle"> & { handle: (c: C) => Response | Promis
   { method: "GET", pattern: `${E}/databases/{service}/restore/{id}`, handle: (c) => {
     const g = find(c)
     if (g instanceof Response) return g
-    const r = g.w.restores.get(c.p.id)
+    const r = g.w.restores.get(Number(c.p.id))
     return r ? json(200, restoreView(r)) : fail(404, `no restore ${c.p.id}`)
   } },
   { method: "DELETE", pattern: `${E}/databases/{service}/restore/{id}`, handle: (c) => {
     const g = find(c)
     if (g instanceof Response) return g
-    const r = g.w.restores.get(c.p.id)
+    const r = g.w.restores.get(Number(c.p.id))
     if (!r) return fail(404, `no restore ${c.p.id}`)
     if (r.state === "swapped") return fail(409, "it is swapped in already", "swapped")
     r.state = "thrown_away"
@@ -1000,7 +1020,7 @@ const routes: (Omit<AppsRoute, "handle"> & { handle: (c: C) => Response | Promis
   { method: "POST", pattern: `${E}/databases/{service}/restore/{id}/swap`, handle: async (c) => {
     const g = find(c)
     if (g instanceof Response) return g
-    const r = g.w.restores.get(c.p.id)
+    const r = g.w.restores.get(Number(c.p.id))
     if (!r) return fail(404, `no restore ${c.p.id}`)
     if (restoreView(r).state !== "ready") return fail(409, "the backup is not loaded yet", "not_ready")
     const no = c.confirm(`swap:${r.id}`, askAgain(`${r.service} stops for a few seconds, and the loaded copy takes its place. The old data is kept for 7 days.`))
@@ -1019,7 +1039,7 @@ const routes: (Omit<AppsRoute, "handle"> & { handle: (c: C) => Response | Promis
   { method: "POST", pattern: `${E}/databases/{service}/restore/{id}/back`, handle: async (c) => {
     const g = find(c)
     if (g instanceof Response) return g
-    const r = g.w.restores.get(c.p.id)
+    const r = g.w.restores.get(Number(c.p.id))
     if (!r) return fail(404, `no restore ${c.p.id}`)
     if (r.state !== "swapped" || r.old_removed) return fail(409, "there is no way back: the old database was removed")
     const no = c.confirm(`back:${r.id}`, askAgain(`${r.service} gets the database it had before the swap.`))
@@ -1031,7 +1051,7 @@ const routes: (Omit<AppsRoute, "handle"> & { handle: (c: C) => Response | Promis
   { method: "POST", pattern: `${E}/databases/{service}/restore/{id}/remove-old`, handle: (c) => {
     const g = find(c)
     if (g instanceof Response) return g
-    const r = g.w.restores.get(c.p.id)
+    const r = g.w.restores.get(Number(c.p.id))
     if (!r) return fail(404, `no restore ${c.p.id}`)
     if (r.state !== "swapped" || r.old_removed) return fail(409, "the old database is removed already")
     const no = c.confirm(`old:${r.id}`, askAgain("the database from before the swap is deleted; there is no way back after this."))

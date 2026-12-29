@@ -164,6 +164,23 @@ export type AppsHost = {
   apps: number
   // Screens' own: the host did not answer the last look.
   unreachable?: string
+  // The running or last job (switch on or off) since ferrybox started.
+  job?: HostJob
+}
+
+// HostJob is what POST /v1/apps/hosts/{host}/on and DELETE …/{host} answer
+// (202), and a host's job in the list: its steps as they go.
+export type HostJobStep = { id: string; text: string; state: "waiting" | "running" | "done" | "skipped" | "failed"; detail?: string }
+export type HostJob = {
+  host: string
+  action: string
+  state: "running" | "done" | "failed"
+  steps: HostJobStep[]
+  error?: string
+  started: string
+  ended?: string
+  platform?: Platform
+  proxy?: string
 }
 
 // HostCheck (screens' own) is what "Use this host for apps" finds and will do.
@@ -199,7 +216,7 @@ export type Database = {
 // goes back ("Swapping"), and whether the old database is still there to go
 // back to. A table's now is -1 when the database in use has no such table.
 export type Restore = {
-  id: string | number
+  id: number
   service: string
   snapshot: string
   state: "loading" | "ready" | "swapped" | "thrown_away" | "failed"
@@ -210,6 +227,11 @@ export type Restore = {
   can_go_back?: boolean
   old_removed?: boolean
   made?: string
+}
+
+export type AppPatch = {
+  title?: string
+  services?: ({ name: string } & Partial<Pick<Service, "kind" | "port" | "parallel">>)[]
 }
 
 export type NewApp = {
@@ -251,12 +273,11 @@ export const appsKeys = {
   templates: "/v1/apps/templates",
 }
 
-// errorCode is the daemon's machine code for a failed call.
-// Most parts put it in code; part 9 puts it in error ({"error": "confirm_needed"}).
+// errorCode is the daemon's machine word for a failed call: every Apps
+// error answers {code, error}, error being a sentence for people.
 export function errorCode(e: unknown): string | undefined {
   if (!(e instanceof ApiError)) return undefined
-  const b = e.body as { code?: string; error?: string } | undefined
-  return b?.code ?? (b?.error && /^[a-z_]+$/.test(b.error) ? b.error : undefined)
+  return (e.body as { code?: string } | undefined)?.code
 }
 
 // The code part 4 answers when an image needs a registry login (part 12).
@@ -287,14 +308,17 @@ const restoreStep = (path: string, token?: string) => (token ? request<Restore>(
 export type LogPart = { text: string; offset: number; done?: boolean }
 
 export const appsApi = {
-  checkNew: (a: NewApp) => request<Plan>("POST", "/v1/apps/check", a),
-  create: (a: NewApp, token: string) => request<{ app: App; deployment: Deployment }>("POST", confirmed("/v1/apps", token), a),
+  // A secret answer (a template's secret question) goes only from an unlocked page.
+  checkNew: (a: NewApp, secret = false) => request<Plan>("POST", "/v1/apps/check", a, { headers: secret ? unlockHeaders() : {} }),
+  // The plan's token makes the app and starts its first deployment.
+  create: (a: NewApp, token: string, secret = false) => request<Deployment>("POST", confirmed("/v1/apps", token), a, { headers: secret ? unlockHeaders() : {} }),
   plan: (app: string, env: string) => request<Plan>("POST", `${E(app, env)}/plan`, {}),
   deploy: (app: string, env: string, token: string) => request<Deployment>("POST", confirmed(`${E(app, env)}/deployments`, token)),
   stopDeployment: (id: number) => request<Deployment>("POST", `/v1/apps/deployments/${id}/stop`),
   log: (id: number, offset: number) => request<LogPart>("GET", withSearch(appsKeys.log(id), { offset: String(offset) })),
   addEnvironment: (app: string, name: string, host: string) => request<Environment>("POST", `${A(app)}/environments`, { name, host }),
-  setService: (app: string, services: Pick<Service, "name" | "parallel">[]) => request<App>("PATCH", A(app), { services }),
+  // PATCH A: title, and per service kind, port and parallel. Takes effect with the next version.
+  patchApp: (app: string, patch: AppPatch) => request<App>("PATCH", A(app), patch),
   stop: (app: string, env: string, token?: string) => (token ? request<Environment>("POST", confirmed(`${E(app, env)}/stop`, token)) : ask<{ confirm: string }>("POST", `${E(app, env)}/stop`)),
   start: (app: string, env: string) => request<Environment>("POST", `${E(app, env)}/start`),
   restart: (app: string, env: string, service: string) => request<unknown>("POST", `${E(app, env)}/services/${encodeURIComponent(service)}/restart`),
@@ -317,7 +341,7 @@ export const appsApi = {
     return token ? request<unknown>("DELETE", confirmed(path, token)) : ask<{ confirm: string }>("DELETE", path)
   },
   checkHost: (host: string) => request<HostCheck>("POST", `/v1/apps/hosts/${encodeURIComponent(host)}/check`),
-  useHost: (host: string, token: string) => request<AppsHost>("POST", confirmed(`/v1/apps/hosts/${encodeURIComponent(host)}/on`, token)),
+  useHost: (host: string, token: string) => request<HostJob>("POST", confirmed(`/v1/apps/hosts/${encodeURIComponent(host)}/on`, token)),
   restore: (app: string, env: string, service: string, snapshot: string, token?: string) => {
     const path = withSearch(`${E(app, env)}/databases/${encodeURIComponent(service)}/restore`, { snapshot })
     return token ? request<Restore>("POST", confirmed(path, token, {})) : ask<{ confirm: string }>("POST", path)

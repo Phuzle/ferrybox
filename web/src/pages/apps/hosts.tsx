@@ -15,7 +15,8 @@ import { errorMessage, runAction } from "@/lib/actions"
 import { timeAgo } from "@/lib/format"
 import { buildPath, Link, rowLink } from "@/lib/router"
 import { byTone } from "@/lib/tone"
-import { appPath, appsApi, hostForAppsPath, newAppPath, type HostCheck } from "@/pages/apps/api"
+import type { Tone } from "@/lib/tone"
+import { appPath, appsApi, hostForAppsPath, newAppPath, type HostCheck, type HostJob, type HostJobStep } from "@/pages/apps/api"
 import { Beta, DeployState, link, useApps, useAppsHosts } from "@/pages/apps/bits"
 import { appsOn, envState, hostWord } from "@/pages/apps/words"
 
@@ -71,6 +72,42 @@ export function HostsForAppsPage() {
   )
 }
 
+const stepWord: Record<HostJobStep["state"], [string, Tone]> = {
+  waiting: ["Waiting", "idle"],
+  running: ["Running", "ok"],
+  done: ["Done", "ok"],
+  skipped: ["Not needed", "idle"],
+  failed: ["Failed", "bad"],
+}
+
+// JobSteps are the steps of switching a host on or off, as they go.
+function JobSteps({ job }: { job: HostJob }) {
+  const title = job.state === "running" ? (job.action === "off" ? "Switching off" : "Setting up") : job.state === "failed" ? "Setting up failed" : "Set up"
+  return (
+    <Section title={title} plain>
+      {job.error && <p className="text-sm text-destructive">{job.error}</p>}
+      <Table aria-label="Steps">
+        <TableBody>
+          {job.steps.map((st) => {
+            const [word, tone] = stepWord[st.state]
+            return (
+              <TableRow key={st.id}>
+                <TableCell className="w-32 align-top">
+                  <State tone={tone}>{word}</State>
+                </TableCell>
+                <TableCell className="align-top">
+                  {st.text}
+                  <Why text={st.detail} />
+                </TableCell>
+              </TableRow>
+            )
+          })}
+        </TableBody>
+      </Table>
+    </Section>
+  )
+}
+
 export function HostForAppsPage({ name }: { name: string }) {
   const q = useAppsHosts()
   const apps = useApps()
@@ -78,6 +115,9 @@ export function HostForAppsPage({ name }: { name: string }) {
   const [check, setCheck] = React.useState<HostCheck>()
   const [stage, setStage] = React.useState<"idle" | "checking" | "checked" | "doing">("idle")
   const [problem, setProblem] = React.useState<string>()
+  const [started, setStarted] = React.useState<HostJob>()
+  // The list's job is newer once it has one; until then, the one the route answered.
+  const job = h?.job ?? started
 
   const look = async () => {
     setStage("checking")
@@ -93,9 +133,12 @@ export function HostForAppsPage({ name }: { name: string }) {
   const use = async () => {
     if (!check?.confirm) return
     setStage("doing")
-    const r = await runAction(() => appsApi.useHost(name, check.confirm!), { success: { title: `Setting up ${name} for apps`, description: "Docker, Caddy and the helper. It takes a minute or two." }, error: `Could not set up ${name}`, invalidate: ["/v1/apps", "/v1/hosts"] })
+    const r = await runAction(() => appsApi.useHost(name, check.confirm!), { success: { title: `Setting up ${name} for apps`, description: "Docker, Caddy and the helper. It takes a minute or two." }, error: `Could not set up ${name}`, invalidate: ["/v1/apps", "/v1/apps/hosts", "/v1/hosts"] })
     setStage("idle")
-    if (r.ok) setCheck(undefined)
+    if (r.ok) {
+      setCheck(undefined)
+      setStarted(r.value)
+    }
   }
 
   const header = (badge?: React.ReactNode, actions?: React.ReactNode) => (
@@ -169,6 +212,7 @@ export function HostForAppsPage({ name }: { name: string }) {
         </Alert>
       )}
       {problem && <Failed title={`Could not look at ${h.host}`} error={new Error(problem)} onRetry={() => void look()} />}
+      {job && (job.state !== "done" || !h.on) && <JobSteps job={job} />}
       {h.on && (
         <>
           <Facts

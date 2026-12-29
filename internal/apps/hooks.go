@@ -3,7 +3,11 @@ package apps
 import (
 	"context"
 	"sync"
+	"time"
 )
+
+// fillTimeout is how long a list waits for the hosts' containers.
+const fillTimeout = 10 * time.Second
 
 // The parts that are services of their own start after the Daemon and give
 // it, at their Start, what the engine and the reading routes need of them:
@@ -81,6 +85,8 @@ func (s *Daemon) fill(ctx context.Context, list []App) {
 	f := s.hooks.fill
 	s.hooks.mu.Unlock()
 	if f != nil {
+		ctx, cancel := context.WithTimeout(ctx, fillTimeout)
+		defer cancel()
 		_ = f(ctx, list)
 	}
 }

@@ -193,13 +193,18 @@ func (s *Service) Routes() []api.Route {
 
 type errorAnswer struct {
 	Error   string     `json:"error"`
-	Code    string     `json:"code,omitempty"`
+	Code    string     `json:"code"`
 	Confirm string     `json:"confirm,omitempty"`
 	Expires *time.Time `json:"expires,omitempty"`
 }
 
+// fail answers an error: kind is the machine word (always one), msg a
+// sentence for people.
 func fail(w http.ResponseWriter, code int, kind, msg string) {
-	api.WriteJSON(w, code, errorAnswer{Error: msg, Code: kind})
+	if kind == "" {
+		kind = "failed"
+	}
+	api.WriteJSON(w, code, errorAnswer{Error: apps.Sentence(msg), Code: kind})
 }
 
 func (s *Service) answerErr(w http.ResponseWriter, err error) {

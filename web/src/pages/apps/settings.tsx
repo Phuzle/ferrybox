@@ -11,11 +11,91 @@ import { Field as FormField, FieldDescription, FieldGroup, FieldLabel } from "@/
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { runAction } from "@/lib/actions"
 import { navigate } from "@/lib/router"
-import { appPath, appsApi, type App, type Environment } from "@/pages/apps/api"
+import { appPath, appsApi, type App, type Environment, type Kind, type Service } from "@/pages/apps/api"
 import { Ask, DeployState, SourceMark, sourceText, useAppsHosts } from "@/pages/apps/bits"
-import { envState, isRunning, namePattern } from "@/pages/apps/words"
+import { envState, isRunning, kindWord, namePattern } from "@/pages/apps/words"
+
+type ServiceDraft = Pick<Service, "name" | "kind" | "port" | "parallel">
+
+const servicesOf = (a: App) => ({ title: a.title, services: a.services.map((s): ServiceDraft => ({ name: s.name, kind: s.kind, port: s.port, parallel: s.parallel })) })
+
+// ServicesForm sets the title and, per service, its kind, port and whether
+// the old and new copies may run at once (PATCH A). The next version uses it.
+function ServicesForm({ a }: { a: App }) {
+  const saved = servicesOf(a)
+  const [draft, setDraft] = React.useState<{ title: string; services: ServiceDraft[] }>(saved)
+  const [busy, setBusy] = React.useState(false)
+  const changed = JSON.stringify(draft) !== JSON.stringify(saved)
+  const badPort = draft.services.some((s) => s.kind === "web" && s.port !== undefined && (!Number.isInteger(s.port) || s.port < 1 || s.port > 65535))
+  const set = (i: number, x: Partial<ServiceDraft>) => setDraft({ ...draft, services: draft.services.map((s, j) => (j === i ? { ...s, ...x } : s)) })
+  const save = async () => {
+    setBusy(true)
+    await runAction(() => appsApi.patchApp(a.name, { title: draft.title, services: draft.services }), { success: "Saved. It takes effect with the next deployment.", error: `Could not save ${a.name}`, invalidate: ["/v1/apps"] })
+    setBusy(false)
+  }
+  return (
+    <Section title="Services" plain>
+      <FieldGroup className="max-w-md">
+        <FormField>
+          <FieldLabel htmlFor="atitle">Title</FieldLabel>
+          <Input id="atitle" value={draft.title} placeholder={a.name} maxLength={100} onChange={(ev) => setDraft({ ...draft, title: ev.target.value })} autoComplete="off" />
+        </FormField>
+      </FieldGroup>
+      {draft.services.length > 0 && (
+        <Table aria-label="Services">
+          <TableHeader>
+            <TableRow>
+              <TableHead>Service</TableHead>
+              <TableHead>Kind</TableHead>
+              <TableHead>Port</TableHead>
+              <TableHead>Old and new at once</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {draft.services.map((s, i) => (
+              <TableRow key={s.name}>
+                <TableCell className="font-medium">{s.name}</TableCell>
+                <TableCell>
+                  <Select value={s.kind} onValueChange={(v) => set(i, { kind: v as Kind, parallel: v === "web" || v === "worker" ? s.parallel : false })}>
+                    <SelectTrigger aria-label={`Kind of ${s.name}`} className="w-28">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {(Object.keys(kindWord) as Kind[]).map((k) => (
+                        <SelectItem key={k} value={k}>
+                          {kindWord[k]}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </TableCell>
+                <TableCell>
+                  {s.kind === "web" ? (
+                    <Input aria-label={`Port of ${s.name}`} className="w-24" inputMode="numeric" value={s.port ?? ""} onChange={(ev) => set(i, { port: ev.target.value === "" ? undefined : Number(ev.target.value) })} />
+                  ) : (
+                    <span className="text-muted-foreground">None</span>
+                  )}
+                </TableCell>
+                <TableCell>
+                  <Checkbox aria-label={`${s.name}: old and new copies at once`} disabled={s.kind === "data" || s.kind === "job"} checked={s.parallel} onCheckedChange={(c) => set(i, { parallel: c === true })} />
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+      <div className="flex flex-wrap items-center gap-3">
+        <Button variant="outline" disabled={!changed || badPort || busy} onClick={() => void save()}>
+          Save
+        </Button>
+        <span className="text-sm text-muted-foreground">A service that writes to a volume should not run twice at once. Changes take effect with the next deployment.</span>
+      </div>
+    </Section>
+  )
+}
 
 export function AppSettings({ a, e }: { a: App; e: Environment }) {
   const hosts = (useAppsHosts().data?.hosts ?? []).filter((h) => h.on)
@@ -87,6 +167,8 @@ export function AppSettings({ a, e }: { a: App; e: Environment }) {
         </Field>
         <Field label="Services">{a.services.map((s) => s.name).join(", ") || "None"}</Field>
       </Section>
+      {/* A saved change (here or elsewhere) starts the form again. */}
+      <ServicesForm key={JSON.stringify(servicesOf(a))} a={a} />
       <Section
         title="Environments"
         actions={

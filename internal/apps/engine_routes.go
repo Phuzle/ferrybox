@@ -108,6 +108,7 @@ func (s *Daemon) engineRoutes() []api.Route {
 	return []api.Route{
 		{Pattern: "POST /v1/apps/check", Handler: http.HandlerFunc(s.checkApp)},
 		{Pattern: "POST /v1/apps", Handler: http.HandlerFunc(s.makeApp)},
+		{Pattern: "PATCH /v1/apps/{app}", Handler: http.HandlerFunc(s.patchApp)},
 		{Pattern: "DELETE /v1/apps/{app}", Handler: http.HandlerFunc(s.deleteApp)},
 		{Pattern: "POST /v1/apps/{app}/environments", Handler: http.HandlerFunc(s.addEnvironment)},
 		{Pattern: "DELETE /v1/apps/{app}/environments/{env}", Handler: http.HandlerFunc(s.deleteEnvironment)},
@@ -174,6 +175,98 @@ func (s *Daemon) checkApp(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Daemon) makeApp(w http.ResponseWriter, r *http.Request) { s.deploy(w, r) }
+
+// AppPatch is the body of PATCH A: what is given changes, the rest stays.
+// Services are named; each takes effect with the next version.
+type AppPatch struct {
+	Title    *string        `json:"title"`
+	Services []ServicePatch `json:"services"`
+}
+
+// ServicePatch changes one service of PATCH A.
+type ServicePatch struct {
+	Name     string `json:"name"`
+	Kind     *Kind  `json:"kind"`
+	Port     *int   `json:"port"`
+	Parallel *bool  `json:"parallel"`
+}
+
+// patchApp: title, and per service kind, port and parallel (apps-api
+// section 1). Answers the app.
+func (s *Daemon) patchApp(w http.ResponseWriter, r *http.Request) {
+	var p AppPatch
+	if !readBody(w, r, &p) {
+		return
+	}
+	ctx := r.Context()
+	a, err := s.store.App(ctx, r.PathValue("app"))
+	if err != nil {
+		engineErr(w, err)
+		return
+	}
+	if p.Title != nil {
+		t := strings.TrimSpace(*p.Title)
+		if len(t) > 100 || strings.ContainsAny(t, "\r\n\t") {
+			badRequest(w, "A title is one line of at most 100 characters.")
+			return
+		}
+		a.Title = cmpStr(t, a.Name)
+		if err := s.store.UpdateApp(ctx, a); err != nil {
+			engineErr(w, err)
+			return
+		}
+	}
+	if len(p.Services) > 0 {
+		services := slices.Clone(a.Services)
+		for _, sp := range p.Services {
+			i := slices.IndexFunc(services, func(x Service) bool { return x.Name == sp.Name })
+			if i < 0 {
+				WriteError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("%s has no service called %q.", a.Name, sp.Name))
+				return
+			}
+			svc := &services[i]
+			if sp.Kind != nil {
+				switch *sp.Kind {
+				case KindWeb, KindWorker, KindJob, KindData:
+				default:
+					WriteError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("%q is not a kind: web, worker, job or data.", *sp.Kind))
+					return
+				}
+				svc.Kind = *sp.Kind
+			}
+			if sp.Port != nil {
+				if *sp.Port < 0 || *sp.Port > 65535 {
+					badRequest(w, "A port is a number from 1 to 65535.")
+					return
+				}
+				svc.Port = *sp.Port
+			}
+			if sp.Parallel != nil {
+				svc.Parallel = *sp.Parallel
+			}
+			if svc.Kind != KindWeb {
+				svc.Port = 0
+			}
+			if svc.Kind == KindData || svc.Kind == KindJob {
+				svc.Parallel = false
+			}
+		}
+		for i := range services {
+			services[i].Containers = nil
+		}
+		if err := s.store.SetServices(ctx, a.Name, services); err != nil {
+			engineErr(w, err)
+			return
+		}
+	}
+	a, err = s.store.App(ctx, a.Name)
+	if err != nil {
+		engineErr(w, err)
+		return
+	}
+	s.Changed(ChangeApps, 0)
+	api.WriteJSON(w, http.StatusOK, a)
+}
 
 func (s *Daemon) planDeployment(w http.ResponseWriter, r *http.Request) {
 	var body struct {
