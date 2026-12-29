@@ -21,6 +21,12 @@ else fail "the mysql client is not in the container"; fi
 case $1 in
 sql) exec "$c" --user=root --batch --skip-column-names --default-character-set=utf8mb4 ;;
 load) exec "$c" --user=root --default-character-set=utf8mb4 "--database=$2" ;;
+dump) if command -v mariadb-dump >/dev/null 2>&1; then t=mariadb-dump; else t=mysqldump; fi
+  db=$2
+  set -- --user=root --single-transaction --quick --routines --triggers --events --hex-blob --no-tablespaces \
+    --default-character-set=utf8mb4 --comments --skip-dump-date
+  case $("$t" --version) in *MariaDB*) ;; *) set -- "$@" --set-gtid-purged=OFF ;; esac
+  exec "$t" "$@" -- "$db" ;;
 free) free "$(exec "$c" --user=root --batch --skip-column-names -e 'SELECT @@datadir')" ;;
 esac
 `

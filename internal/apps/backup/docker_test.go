@@ -176,6 +176,24 @@ func testReal(t *testing.T, k realKind) {
 		t.Fatalf("a refusal changed the database: %s, want %s", got, damaged)
 	}
 
+	// The dump step of a fill, and a test restore in a server of its own.
+	var again bytes.Buffer
+	if err := e.Dump(ctx, target, &again); err != nil {
+		t.Fatal("dump: ", err)
+	}
+	if _, err := Inspect(k.kind, &again); err != nil {
+		t.Fatal("the engine's dump: ", err)
+	}
+	sb := &Sandbox{Run: Local{}, Dir: t.TempDir(), Prefix: name + "-sandbox-", Image: func(Dump) string { return k.image }}
+	tl, err := sb.LoadDump(ctx, k.kind, target.Database, bytes.NewReader(dump.Bytes()))
+	if err != nil {
+		t.Fatal("test restore: ", err)
+	}
+	t.Logf("test restore: %+v", tl)
+	if tl.Rows() != map[string]int64{Postgres: 3, MySQL: 3, MongoDB: 4, Redis: 3}[k.kind] {
+		t.Fatalf("test restore: %+v", tl)
+	}
+
 	// Load next to the one in use, and look.
 	p, err := e.Prepare(ctx, target, bytes.NewReader(dump.Bytes()))
 	if err != nil {

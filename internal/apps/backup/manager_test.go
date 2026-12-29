@@ -57,6 +57,8 @@ func (f *fakePG) Run(_ context.Context, argv []string, stdin io.Reader, stdout i
 		return say("psql (PostgreSQL) 17.2\n")
 	case "free":
 		return say(fmt.Sprint(f.free))
+	case "dump":
+		return say(pgDump)
 	case "load":
 		f.calls = append(f.calls, "load "+name)
 		f.dbs[name] = int64(len(regexp.MustCompile(`(?m)^\d+\t`).FindAllString(in, -1)))

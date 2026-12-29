@@ -63,6 +63,8 @@ type ConfirmNeeded struct {
 	Expires time.Time `json:"expires"`
 	Target  string    `json:"-"`
 	Plan    *Plan     `json:"plan,omitempty"`
+	// Warning is said before the yes (filling from another environment).
+	Warning string `json:"warning,omitempty"`
 }
 
 func (c *ConfirmNeeded) Error() string { return "confirm_needed" }
@@ -73,8 +75,12 @@ type Opener func(ctx context.Context) (io.ReadCloser, error)
 // Manager keeps the restores of one ferrybox and runs them. Loads run in the
 // background; swaps while the request waits.
 type Manager struct {
-	DB     *sql.DB
+	DB *sql.DB
+	// Engine does the work on this machine, and holds the margin.
 	Engine *Engine
+	// Hosts gives the Runner of a host (Target.Host); nil means everything
+	// is on this machine.
+	Hosts  func(host string) Runner
 	Tokens *confirm.Tokens
 	Now    func() time.Time
 	// OnChange hears of every change of a restore (an event for the
@@ -87,6 +93,14 @@ type Manager struct {
 	wg     sync.WaitGroup
 	ctx    context.Context
 	cancel context.CancelFunc
+}
+
+// engine is the Engine for t's host.
+func (m *Manager) engine(t Target) *Engine {
+	if t.Host == "" || m.Hosts == nil {
+		return m.Engine
+	}
+	return &Engine{Run: m.Hosts(t.Host), Margin: m.Engine.Margin}
 }
 
 func (m *Manager) now() time.Time {
@@ -129,7 +143,7 @@ func (m *Manager) Stop() {
 }
 
 func loadTarget(p Plan, snapshot string) string {
-	return fmt.Sprintf("restore %s %q in %q from %q (sum %s) into new %q", p.Target.Kind, p.Target.Database, p.Target.Container, snapshot, p.Dump.Sum, p.Aside)
+	return fmt.Sprintf("restore %s %q in %q on %q from %q (sum %s) into new %q", p.Target.Kind, p.Target.Database, p.Target.Container, p.Target.Host, snapshot, p.Dump.Sum, p.Aside)
 }
 
 func (m *Manager) prepare(ctx context.Context, t Target, open Opener) (Plan, error) {
@@ -138,7 +152,7 @@ func (m *Manager) prepare(ctx context.Context, t Target, open Opener) (Plan, err
 		return Plan{}, err
 	}
 	defer r.Close()
-	return m.Engine.Prepare(ctx, t, r)
+	return m.engine(t).Prepare(ctx, t, r)
 }
 
 // Begin checks a restore of the dump open gives into a new database next to
@@ -157,6 +171,13 @@ func (m *Manager) Begin(ctx context.Context, scope, service, snapshot string, t 
 	if _, err := m.Tokens.Take(m.now(), token, target); err != nil {
 		return Restore{}, err
 	}
+	return m.start(ctx, scope, service, snapshot, p, open, nil)
+}
+
+// start keeps a restore of p and loads it in the background.
+// done, if set, runs when the load has ended.
+func (m *Manager) start(ctx context.Context, scope, service, snapshot string, p Plan, open Opener, done func()) (Restore, error) {
+	t := p.Target
 	now := m.now().Format(time.RFC3339)
 	tj, _ := json.Marshal(t)
 	res, err := m.DB.ExecContext(ctx, `INSERT INTO apps_backup_restores
@@ -164,6 +185,9 @@ func (m *Manager) Begin(ctx context.Context, scope, service, snapshot string, t 
   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		scope, service, snapshot, string(tj), p.Key, p.Aside, p.Before, p.Dump.Sum, p.Dump.Size, StateLoading, "Loading the dump", now, now)
 	if err != nil {
+		if done != nil {
+			done()
+		}
 		return Restore{}, err
 	}
 	id, _ := res.LastInsertId()
@@ -171,6 +195,9 @@ func (m *Manager) Begin(ctx context.Context, scope, service, snapshot string, t 
 	m.wg.Add(1)
 	go func() {
 		defer m.wg.Done()
+		if done != nil {
+			defer done()
+		}
 		defer m.release(id)
 		m.load(id, p, open)
 	}()
@@ -182,7 +209,7 @@ func (m *Manager) load(id int64, p Plan, open Opener) {
 	r, err := open(ctx)
 	var l Look
 	if err == nil {
-		l, err = m.Engine.Load(ctx, p, r)
+		l, err = m.engine(p.Target).Load(ctx, p, r)
 		r.Close()
 	}
 	if err != nil {
@@ -190,7 +217,7 @@ func (m *Manager) load(id int64, p Plan, open Opener) {
 		return
 	}
 	// The one in use is only read, for the "now" column.
-	live, lerr := m.Engine.Look(ctx, p.Target, "")
+	live, lerr := m.engine(p.Target).Look(ctx, p.Target, "")
 	if lerr != nil && m.Log != nil {
 		m.Log.Warn("restore: could not look at the database in use", "id", id, "err", lerr)
 	}
@@ -341,7 +368,7 @@ func (m *Manager) Swap(ctx context.Context, id int64, token string) (Restore, er
 		return fmt.Sprintf("restore %d swap %q in for %q in %q, keep the old one as %q", r.ID, r.Aside, live(r.Target), r.Target.Container, r.Before)
 	}, []string{StateReady}, func(r Restore) error {
 		m.set(r.ID, StateReady, progressSwapping, "", nil, 0)
-		if err := m.Engine.Swap(ctx, r.Target, r.Aside, r.Before, r.Key); err != nil {
+		if err := m.engine(r.Target).Swap(ctx, r.Target, r.Aside, r.Before, r.Key); err != nil {
 			m.set(r.ID, StateReady, "", "The swap failed: "+err.Error(), nil, 0)
 			return err
 		}
@@ -360,7 +387,7 @@ func (m *Manager) Back(ctx context.Context, id int64, token string) (Restore, er
 			return fmt.Errorf("%w: the old database was removed, so there is no way back", ErrState)
 		}
 		m.set(r.ID, StateSwapped, progressBack, "", nil, 0)
-		if err := m.Engine.Swap(ctx, r.Target, r.Before, r.Aside, r.Key); err != nil {
+		if err := m.engine(r.Target).Swap(ctx, r.Target, r.Before, r.Aside, r.Key); err != nil {
 			m.set(r.ID, StateSwapped, "", "Going back failed: "+err.Error(), nil, 0)
 			return err
 		}
@@ -376,12 +403,12 @@ func (m *Manager) ThrowAway(ctx context.Context, id int64) (Restore, error) {
 		if r.Error != "" && r.State == StateFailed {
 			// A load that failed removed its database already, unless
 			// ferrybox stopped in the middle.
-			if ok, _ := m.Engine.driver(r.Target).exists(ctx, r.Aside); !ok {
+			if ok, _ := m.engine(r.Target).driver(r.Target).exists(ctx, r.Aside); !ok {
 				m.set(r.ID, StateThrownAway, "", "", nil, 0)
 				return nil
 			}
 		}
-		if err := m.Engine.Drop(ctx, r.Target, r.Aside, r.Key); err != nil {
+		if err := m.engine(r.Target).Drop(ctx, r.Target, r.Aside, r.Key); err != nil {
 			return err
 		}
 		m.set(r.ID, StateThrownAway, "", "", nil, 0)
@@ -398,7 +425,7 @@ func (m *Manager) RemoveOld(ctx context.Context, id int64, token string) (Restor
 		if r.OldRemoved {
 			return nil
 		}
-		if err := m.Engine.Drop(ctx, r.Target, r.Before, r.Key); err != nil {
+		if err := m.engine(r.Target).Drop(ctx, r.Target, r.Before, r.Key); err != nil {
 			return err
 		}
 		if _, err := m.DB.ExecContext(ctx, `UPDATE apps_backup_restores SET old_removed = 1, changed_at = ? WHERE id = ?`, m.now().Format(time.RFC3339), r.ID); err != nil {
