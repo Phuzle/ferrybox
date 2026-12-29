@@ -414,7 +414,7 @@ func (s *Service) jobAnswer(w http.ResponseWriter, j *Job, again *HostPlan, err 
 			Error string `json:"error"`
 			Code  string `json:"code"`
 			HostCheck
-		}{"read what will be done and confirm it", "confirm_needed", c})
+		}{"Read what will be done, then confirm it.", "confirm_needed", c})
 	default:
 		api.WriteJSON(w, http.StatusAccepted, j)
 	}

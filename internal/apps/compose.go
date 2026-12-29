@@ -299,8 +299,11 @@ func Copy(in ComposeInput) (*ComposeCopy, error) {
 	topNetworks := map[string]any{"env": map[string]any{"name": network, "external": true}}
 	file := func(services map[string]any, project string) string {
 		f := map[string]any{"name": project, "services": services, "networks": topNetworks}
-		if len(topVolumes) > 0 {
-			f["volumes"] = usedVolumes(services, topVolumes)
+		// Only the volumes this file's services use: none is no key at all
+		// (compose refuses "volumes": null), as for web services beside a
+		// data service that holds the volume.
+		if used := usedVolumes(services, topVolumes); len(used) > 0 {
+			f["volumes"] = used
 		}
 		var b bytes.Buffer
 		enc := json.NewEncoder(&b)

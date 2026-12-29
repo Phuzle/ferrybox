@@ -201,3 +201,34 @@ func TestCopyReadByCompose(t *testing.T) {
 		t.Fatalf("DB = %q, want %q", got, want)
 	}
 }
+
+// Web services beside a data service that holds the only volume: their
+// file has no volumes key at all (compose refuses "volumes": null). Found
+// by T-122's walk on the test server.
+func TestCopyVolumeOnlyInData(t *testing.T) {
+	model := `{"name": "x", "services": {
+    "db": {"image": "postgres:17", "volumes": [{"source": "pg", "target": "/var/lib/postgresql/data", "type": "volume"}]},
+    "web": {"image": "ghcr.io/example/shop:1.4"}
+  }, "volumes": {"pg": {}}}`
+	c, err := Copy(ComposeInput{App: "shop", Environment: "production", Version: 1, Model: []byte(model),
+		Images: map[string]ImagePin{
+			"web": {Service: "web", Ref: "ghcr.io/example/shop:1.4", Digest: digestA},
+			"db":  {Service: "db", Ref: "postgres:17", Digest: digestB},
+		}})
+	if err != nil || len(c.Refused) > 0 {
+		t.Fatalf("%v %v", err, c.Refused)
+	}
+	var v, d map[string]any
+	if err := json.Unmarshal([]byte(c.Version), &v); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(c.Data), &d); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := v["volumes"]; ok {
+		t.Errorf("the web file has volumes: %s", c.Version)
+	}
+	if vols, _ := d["volumes"].(map[string]any); vols["pg"] == nil {
+		t.Errorf("the data file lacks its volume: %s", c.Data)
+	}
+}
