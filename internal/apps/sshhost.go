@@ -75,8 +75,9 @@ func (h SSHHost) ReadFile(ctx context.Context, path string) ([]byte, error) {
 
 func (h SSHHost) WriteFile(ctx context.Context, path string, data []byte, mode fs.FileMode) error {
 	_, err := h.Run(ctx, []string{"sh", "-c", `umask 077; t="$1.ferrybox-new"
-cat > "$t" && chmod "$2" "$t" && sync "$t" 2>/dev/null; [ -s "$t" ] || [ "$3" = 0 ] || { rm -f "$t"; exit 1; }
-mv -f "$t" "$1"`, "sh", path, strconv.FormatUint(uint64(mode.Perm()), 8), strconv.Itoa(len(data))}, data)
+# Only the whole file takes the place of the old one (a cut login, a full disk).
+if cat > "$t" && chmod "$2" "$t" && [ $(($(wc -c <"$t"))) -eq "$3" ] && sync "$t" 2>/dev/null && mv -f "$t" "$1"; then exit 0; fi
+rm -f "$t"; echo "the file did not arrive whole" >&2; exit 1`, "sh", path, strconv.FormatUint(uint64(mode.Perm()), 8), strconv.Itoa(len(data))}, data)
 	return err
 }
 

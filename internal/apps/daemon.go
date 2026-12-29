@@ -28,6 +28,10 @@ type Daemon struct {
 	// Remote is the ssh for hosts; nil is the system ssh with BatchMode
 	// (part 4's engine and HostLinks).
 	Remote *keys.Remote
+	// Unlocked says whether a request from the dashboard comes from a page
+	// the password unlocked (webterm's); routes that take secret values
+	// answer 423 otherwise. nil: none is.
+	Unlocked func(*http.Request) bool
 
 	store  *Store
 	engine *Engine

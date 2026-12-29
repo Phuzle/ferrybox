@@ -67,7 +67,7 @@ step() { # STATE [SERVICE]
 end_step() { # [NOTE]
 	[ -n "$step_now" ] || return 0
 	t=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-	n=$(printf '%s' "${1-}" | tr -d '|\n')
+	n=$(printf '%s' "${1-}" | tr -d '|\000-\037')
 	sed -i "\$s/^\\([^|]*|[^|]*|[^|]*\\)||\$/\\1|$t|$(printf '%s' "$n" | sed 's/[\/&]/\\&/g')/" "$d/steps"
 	step_now=""
 }
@@ -263,12 +263,14 @@ bring_back() { # CODE WHY
 	if [ -f "$e/versions/$TO/compose.yaml" ]; then
 		dc_version "$TO" down --timeout "$STOP_SECONDS" || problem="version $TO could not be taken down"
 	fi
+	# The old site (or none, for a first deployment) goes back first: a site
+	# Caddy refused must not stay to break every later reload on the host.
+	caddy_old || problem="${problem:+$problem; }Caddy did not take the old site"
 	if [ "$FROM" = 0 ]; then
 		set_current 0
 		[ -z "$problem" ] || finish broken back_failed "$2; $problem"
 		finish stopped "$1" "$2"
 	fi
-	caddy_old || problem="${problem:+$problem; }Caddy did not take the old site"
 	if up_version "$FROM" && wait_healthy "$old" "$HEALTH_SECONDS"; then
 		set_current "$FROM"
 		[ -z "$problem" ] || finish broken back_failed "$2; version $FROM runs again, but $problem"
@@ -294,9 +296,13 @@ done
 
 read_current
 if [ "$mode" = back ]; then
-	# Only the environment's newest deployment may go back: an older one
-	# would undo what came after it. Nothing is written then.
-	newest=$(ls "$e/deployments" 2>/dev/null | grep -E '^[0-9]+$' | sort -n | tail -n 1)
+	# Only the environment's newest deployment that began (has steps) may go
+	# back: an older one would undo what came after it. One that never got
+	# the lock changed nothing and does not count. Nothing is written then.
+	newest=""
+	for o in $(ls "$e/deployments" 2>/dev/null | grep -E '^[0-9]+$' | sort -n); do
+		[ "$o" = "$id" ] || [ -s "$e/deployments/$o/steps" ] && newest=$o
+	done
 	if [ "$newest" != "$id" ]; then
 		say "deployment $newest came after this one: nothing done"
 		exit 1

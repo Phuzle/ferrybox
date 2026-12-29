@@ -134,6 +134,9 @@ type Launch struct {
 	// HealthSeconds is how long a new copy may take to be healthy;
 	// StopSeconds how long a container has to stop.
 	HealthSeconds, StopSeconds int
+	// Until is when the launch is too late: one that arrives after it (a
+	// login that hung, delivered hours later) starts nothing. Start sets it.
+	Until time.Time
 	// Site is Caddy's site file for this deployment, if any; Plan the plan
 	// as JSON (no secrets), kept beside the log.
 	Site []byte
@@ -205,6 +208,9 @@ func (l Launch) check() error {
 	return nil
 }
 
+// unitNamePattern is what Unit makes.
+var unitNamePattern = regexp.MustCompile(`^ferrybox-app-[0-9]+-[a-z0-9]+(-back)?$`)
+
 // Unit is the helper's systemd unit for a deployment; the helper that brings
 // the old version back has "-back" after it.
 func Unit(id int64, run string, back bool) string {
@@ -264,6 +270,7 @@ the log of each.
 const launchScript = `set -u
 umask 077
 ans() { printf 'ferrybox:%s\n' "$*"; exit 0; }
+[ "$(date +%s)" -le @UNTIL@ ] || ans late
 [ "$(id -u)" = 0 ] || ans noroot
 [ -d /run/systemd/system ] && command -v systemd-run >/dev/null 2>&1 && command -v flock >/dev/null 2>&1 || ans nosystemd
 command -v docker >/dev/null 2>&1 || ans nodocker
@@ -323,9 +330,16 @@ func (l Launch) Script() (script string, stdin []byte, err error) {
 		fmt.Fprintf(&files, "mv %s.new %s || ans nowrite\nfi\n", vd, vd)
 	}
 	if dt := l.Data; dt != nil {
-		// Written when there is none, or while no data container exists
-		// (a first deployment with a wrong database image can be put right).
-		files.WriteString("if [ ! -f \"$e/data/compose.yaml\" ] || [ -z \"$(docker ps -aq --filter label=com.docker.compose.project=" + remotesh.Quote(fmt.Sprintf(DataProject, l.App, l.Environment)) + ")\" ]; then mkdir -p \"$e/data\" && chmod 700 \"$e/data\" || ans nowrite\n")
+		// Written when there is none; for a first deployment while nothing
+		// was ever live (a database that exits at once can be put right);
+		// else only while no data container exists. Never on a doubt: when
+		// Docker does not answer, nothing is launched.
+		first := ""
+		if l.From == 0 {
+			first = ` || [ ! -e "$e/current" ]`
+		}
+		files.WriteString("w=\nif [ ! -f \"$e/data/compose.yaml\" ]" + first + "; then w=1\nelse c=$(docker ps -aq --filter label=com.docker.compose.project=" + remotesh.Quote(fmt.Sprintf(DataProject, l.App, l.Environment)) + ") || { rm -f \"$in\"; ans dockerdown; }\n[ -n \"$c\" ] || w=1\nfi\n")
+		files.WriteString("if [ -n \"$w\" ]; then mkdir -p \"$e/data\" && chmod 700 \"$e/data\" || ans nowrite\n")
 		take(dt.Env, `"$e/data/`+EnvFile+`"`, "600")
 		take(dt.Compose, `"$e/data/compose.yaml"`, "600")
 		files.WriteString("fi\n")
@@ -345,7 +359,7 @@ func (l Launch) Script() (script string, stdin []byte, err error) {
 	qa, qe, _ := scriptNames(l.App, l.Environment)
 	script = strings.NewReplacer("@OWNER@", l.Owner.ID, "@APP@", qa, "@ENV@", qe, "@ID@", strconv.FormatInt(l.Deployment, 10),
 		"@RUN@", l.Run, "@UNIT@", Unit(l.Deployment, l.Run, l.Back), "@MODE@", mode, "@LAUNCHED@", launched,
-		"@TOTAL@", strconv.Itoa(in.Len())).Replace(launchScript)
+		"@TOTAL@", strconv.Itoa(in.Len()), "@UNTIL@", strconv.FormatInt(until(l.Until), 10)).Replace(launchScript)
 	script = strings.Replace(script, "@FILES@\n", files.String(), 1)
 	if l.Back {
 		// A second Stop after a helper that brought nothing back starts
@@ -357,6 +371,12 @@ func (l Launch) Script() (script string, stdin []byte, err error) {
 
 // Start launches the helper on host.
 func (l Launch) Start(ctx context.Context, r Runner, host string) (LaunchResult, error) {
+	// A login that hangs (a Mac that sleeps) must not hold the host's queue.
+	ctx, cancel := context.WithTimeout(ctx, LaunchTimeout)
+	defer cancel()
+	if l.Until.IsZero() {
+		l.Until = time.Now().Add(LaunchTimeout + LateMargin)
+	}
 	script, stdin, err := l.Script()
 	if err != nil {
 		return LaunchResult{}, err
@@ -366,6 +386,20 @@ func (l Launch) Start(ctx context.Context, r Runner, host string) (LaunchResult,
 		return LaunchResult{}, err
 	}
 	return parseLaunch(out)
+}
+
+// LaunchTimeout bounds one launch; LateMargin is how much later than that
+// the host may still take it (its clock may be a little off).
+const (
+	LaunchTimeout = 2 * time.Minute
+	LateMargin    = 15 * time.Minute
+)
+
+func until(t time.Time) int64 {
+	if t.IsZero() {
+		t = time.Now().Add(LaunchTimeout + LateMargin)
+	}
+	return t.Unix()
 }
 
 func parseLaunch(out string) (LaunchResult, error) {
@@ -392,6 +426,10 @@ func parseLaunch(out string) (LaunchResult, error) {
 			return LaunchResult{Code: CodeNoRoom, Error: "ferrybox could not write the deployment's files on the host (is the disk full?)."}, nil
 		case "differs":
 			return LaunchResult{Code: CodeOtherWriter, Error: "The host has a version of this number that differs from ferrybox's. Nothing was changed."}, nil
+		case "late":
+			return LaunchResult{Code: CodeNoHost, Error: "The launch reached the host too late (or the host's clock is off by more than 15 minutes); it started nothing."}, nil
+		case "dockerdown":
+			return LaunchResult{Code: CodeNoHost, Error: "Docker on this host did not answer. Nothing was changed."}, nil
 		case "nostart":
 			return LaunchResult{Code: CodeNoHost, Error: "systemd did not start the helper."}, nil
 		}
@@ -414,6 +452,9 @@ type Reading struct {
 	// Active: the deployment's helper unit or its "-back" unit is active
 	// (or activating, or deactivating).
 	Active bool
+	// Steps: the helper of this deployment got the host's lock and began
+	// (its steps file is not empty).
+	Steps bool
 	// State is state.json, nil when there is none. Raw is its text.
 	State *HostState
 	Raw   string
@@ -426,7 +467,8 @@ const readScript = `e=` + AppsDir + `/@APP@/@ENV@
 d=$e/deployments/@ID@
 a=$(systemctl is-active @UNIT@ 2>/dev/null)
 b=$(systemctl is-active @UNIT@-back 2>/dev/null)
-printf 'ferrybox:units %s %s\n' "${a:-unknown}" "${b:-unknown}"
+s=nosteps; [ ! -s "$d/steps" ] || s=steps
+printf 'ferrybox:units %s %s %s\n' "${a:-unknown}" "${b:-unknown}" "$s"
 f=$e/` + StateFile + `
 [ ! -f "$d/end.json" ] || f=$d/end.json
 if [ -f "$f" ]; then printf 'ferrybox:state '; head -c 262144 "$f" | tr -d '\n'; echo; else echo ferrybox:state; fi
@@ -463,6 +505,9 @@ func parseReading(out string) (Reading, error) {
 	for _, u := range strings.Fields(a) {
 		if u == "active" || u == "activating" || u == "deactivating" || u == "reloading" {
 			rd.Active = true
+		}
+		if u == "steps" {
+			rd.Steps = true
 		}
 	}
 	state, rest, ok := strings.Cut(rest, "\n")
@@ -542,10 +587,26 @@ func Judge(d Deployment, rd Reading) Outcome {
 	if hs.Deployment != d.ID || hs.Run != d.Run || hs.App != d.App || hs.Environment != d.Environment {
 		// The helper waits for the host's lock and has written nothing yet:
 		// state.json is still an earlier deployment's, ended or not.
-		if rd.Active && (IsEnd(hs.State) || hs.App == d.App && hs.Environment == d.Environment && hs.Deployment < d.ID) {
+		earlier := hs.App == d.App && hs.Environment == d.Environment && hs.Deployment < d.ID
+		if rd.Active && (IsEnd(hs.State) || earlier) {
 			return Outcome{State: StateWaiting}
 		}
+		// No helper, never began, and the host's last word is an earlier
+		// deployment's: this one never ran (its launch never arrived, or the
+		// host restarted while it waited for the lock). Nothing changed.
+		if !rd.Active && !rd.Steps && earlier {
+			return Outcome{State: StateStopped, Code: CodeNoHost, Error: "It never started on the host: nothing was changed. Plan again."}
+		}
 		return Outcome{State: StateUnknown, Known: d.State, Code: CodeOtherWriter, Error: fmt.Sprintf("state.json on the host is of deployment %d, not of this one.", hs.Deployment)}
+	}
+	if IsEnd(hs.State) && rd.Active {
+		// An active unit wins over an end: the helper is finishing, or a back
+		// helper waits for the lock while the old end is still there.
+		s := d.State
+		if IsEnd(s) || s == StateUnknown || s == StateWaiting {
+			s = StateSwitching
+		}
+		return Outcome{State: s, Host: hs}
 	}
 	if IsEnd(hs.State) {
 		return Outcome{State: hs.State, Code: hs.Code, Error: hs.Error, Host: hs}

@@ -33,6 +33,7 @@ type EngineStore interface {
 	Values(ctx context.Context, environment int64, revision int) ([]EnvEntry, error)
 	Owner(ctx context.Context, name string) (Owner, error)
 	Deployments(ctx context.Context, f DeploymentFilter) ([]Deployment, error)
+	DeleteApp(ctx context.Context, name string) error
 	SaveVariables(ctx context.Context, environment int64, revision int, changes []VariableChange) (int, error)
 }
 
@@ -168,13 +169,17 @@ func (e *Engine) plan(ctx context.Context, a App, en Environment, envID int64, c
 		p.Refused = fmt.Sprintf(format, args...)
 		return p, nil
 	}
+	brokenWarning := ""
 	if envID != 0 {
 		u, err := e.unresolved(ctx, a.Name, en.Name, 0)
 		if err != nil {
 			return Plan{}, err
 		}
-		if u != nil {
+		if u != nil && u.State == StateUnknown {
 			return refuse("%s", unresolvedText(*u))
+		}
+		if u != nil {
+			brokenWarning = brokenText(*u)
 		}
 	}
 	src, err := e.source(a.Source.Kind)
@@ -241,6 +246,9 @@ func (e *Engine) plan(ctx context.Context, a App, en Environment, envID int64, c
 		return refuse("%s", strings.Join(c.Refused, " "))
 	}
 	p.Warnings = append(warnings, c.Warnings...)
+	if brokenWarning != "" {
+		p.Warnings = append([]string{brokenWarning}, p.Warnings...)
+	}
 	var images []ImagePin
 	for _, s := range c.Services {
 		if pin, ok := pins[s.Name]; ok {
@@ -358,9 +366,29 @@ func (e *Engine) unresolved(ctx context.Context, app, env string, before int64) 
 	return nil, nil
 }
 
+// unresolvedText is why an unknown deployment refuses a plan, and the ways out.
 func unresolvedText(d Deployment) string {
-	return fmt.Sprintf("Deployment %d of this environment is %s (%s): nobody knows what runs. Stop it first (it brings the old version back), or look on the host.",
-		d.ID, d.State, cmpStr(d.Code, "no code"))
+	return fmt.Sprintf("Deployment %d of this environment is unknown (%s): nobody knows what runs. Stop it (it brings the old version back), take it as it is, or look on the host.",
+		d.ID, cmpStr(d.Code, "no code"))
+}
+
+// brokenText warns a plan made after a broken deployment.
+func brokenText(d Deployment) string {
+	return fmt.Sprintf("Deployment %d of this environment is broken: what runs on the host is not known for sure. This deployment stops every other version of the environment when it switches.", d.ID)
+}
+
+// launched says whether d may have changed the environment on its host:
+// waiting ones and stopped ones that never began did not (the helper's
+// back mode counts the same way, by the steps file).
+func launched(d Deployment) bool {
+	return d.State != StateWaiting && (d.State != StateStopped || len(d.Steps) > 0)
+}
+
+// lostLaunch says whether d is a launch that never got an answer: nothing
+// of it was ever read from the host.
+func lostLaunch(d Deployment) bool {
+	return d.State == StateUnknown && d.Code == CodeNoAnswer && d.Heard == nil && len(d.Steps) == 0 &&
+		(d.Known == StateWaiting || d.Known == "")
 }
 
 // Planned says what a plan's token is for, without taking it.
@@ -397,7 +425,7 @@ func (e *Engine) Deploy(ctx context.Context, token string) (Deployment, error) {
 		if err != nil {
 			return Deployment{}, err
 		}
-		if u != nil {
+		if u != nil && u.State == StateUnknown {
 			return Deployment{}, fmt.Errorf("%w: %s", ErrChanged, unresolvedText(*u))
 		}
 	}
@@ -453,7 +481,7 @@ func (e *Engine) Start(ctx context.Context, open []Deployment) {
 		if IsEnd(d.State) {
 			continue
 		}
-		if d.State == StateWaiting {
+		if d.State == StateWaiting || lostLaunch(d) {
 			// Maybe launched, maybe not: a launch asked again starts the
 			// helper once, then it is followed. Production first, as ever.
 			e.queue.Add(d.Host, Queued{ID: d.ID, App: d.App, Environment: d.Environment})
@@ -489,24 +517,27 @@ func (e *Engine) kick(host string) {
 	e.wg.Add(1)
 	go func() {
 		defer e.wg.Done()
-		for ctx.Err() == nil {
+		for {
+			// The queue is asked and the worker let go under one lock, so a
+			// deployment added just then finds no worker and kicks one.
+			e.mu.Lock()
 			q, ok := e.queue.Next(host)
-			if !ok {
-				break
+			if !ok || ctx.Err() != nil {
+				delete(e.workers, host)
+				e.mu.Unlock()
+				return
 			}
+			e.mu.Unlock()
 			e.run(ctx, q.ID)
 			e.queue.Done(host, q.ID)
 		}
-		e.mu.Lock()
-		delete(e.workers, host)
-		e.mu.Unlock()
 	}()
 }
 
 // run launches the helper of a waiting deployment and follows it.
 func (e *Engine) run(ctx context.Context, id int64) {
 	d, err := e.Store.Deployment(ctx, id)
-	if err != nil || d.State != StateWaiting {
+	if err != nil || d.State != StateWaiting && !lostLaunch(d) {
 		return
 	}
 	// While it waited, another deployment may have moved the live version,
@@ -521,7 +552,9 @@ func (e *Engine) run(ctx context.Context, id int64) {
 		e.end(ctx, d, StateStopped, CodeReplaced, fmt.Sprintf("While it waited, version %d became live instead of %d: plan again.", en.Current, d.From))
 		return
 	}
-	if u, err := e.unresolved(ctx, d.App, d.Environment, d.ID); err != nil || u != nil {
+	// A broken one that ended after this was planned: the plan never showed
+	// its warning. An unknown one: nobody knows what runs.
+	if u, err := e.unresolved(ctx, d.App, d.Environment, d.ID); err != nil || u != nil && (u.State == StateUnknown || u.Ended == nil || u.Ended.After(d.Started)) {
 		msg := "the deployments could not be read"
 		if u != nil {
 			msg = unresolvedText(*u)
@@ -535,7 +568,7 @@ func (e *Engine) run(ctx context.Context, id int64) {
 		return
 	}
 	giveUp := e.now().Add(cmpDur(e.GiveUp, 10*time.Minute))
-	told := false
+	told := d.State == StateUnknown // rung before ferrybox started again
 	for {
 		res, err := l.Start(ctx, e.Runner, d.Host)
 		if err == nil && !res.Started {
@@ -563,6 +596,10 @@ func (e *Engine) run(ctx context.Context, id int64) {
 			e.ended(d)
 		}
 		sleep(ctx, cmpDur(e.Retry, 30*time.Second))
+		// Stopped (or forgotten) meanwhile: no more launches.
+		if x, err := e.Store.Deployment(ctx, id); err != nil && ctx.Err() == nil || err == nil && IsEnd(x.State) {
+			return
+		}
 	}
 	e.follow(ctx, d)
 }
@@ -646,7 +683,7 @@ func (e *Engine) roomNeeded(ctx context.Context, v Version) (disk, mem int64) {
 func (e *Engine) follow(ctx context.Context, d Deployment) {
 	var lastSave time.Time
 	var lostSince time.Time
-	told := false
+	told := d.State == StateUnknown && d.Code == CodeNoAnswer // rung before ferrybox started again
 	for ctx.Err() == nil {
 		rctx, cancel := context.WithTimeout(ctx, readTimeout)
 		rd, err := Read(rctx, e.Runner, d.Host, d.App, d.Environment, d.ID, d.Run, 0)
@@ -654,6 +691,9 @@ func (e *Engine) follow(ctx context.Context, d Deployment) {
 		if err != nil {
 			if ctx.Err() != nil {
 				return
+			}
+			if _, err := e.Store.Deployment(ctx, d.ID); errors.Is(err, ErrNotFound) {
+				return // the app was forgotten
 			}
 			if lostSince.IsZero() {
 				lostSince = e.now()
@@ -673,7 +713,7 @@ func (e *Engine) follow(ctx context.Context, d Deployment) {
 		o := Judge(d, rd)
 		now := e.now()
 		d.Heard = &now
-		was := d.State
+		was, wasCode := d.State, d.Code
 		d.State, d.Known = o.State, o.Known
 		if o.State != StateUnknown {
 			d.Known = ""
@@ -688,7 +728,9 @@ func (e *Engine) follow(ctx context.Context, d Deployment) {
 		}
 		if o.State == StateUnknown {
 			e.save(ctx, d)
-			e.ended(d)
+			if was != StateUnknown || wasCode != d.Code {
+				e.ended(d) // once, not again at each start of ferrybox
+			}
 			return
 		}
 		if was != d.State || now.Sub(lastSave) >= time.Second {
@@ -708,6 +750,9 @@ func (e *Engine) save(ctx context.Context, d Deployment) {
 
 // end records an end; live moves the environment's current version.
 func (e *Engine) end(ctx context.Context, d Deployment, s State, code, msg string) {
+	if ctx.Err() != nil {
+		return // ferrybox stops: the deployment is read again at the next start
+	}
 	ctx = context.WithoutCancel(ctx)
 	now := e.now()
 	d.State, d.Code, d.Error, d.Known = s, code, msg, ""
@@ -738,7 +783,7 @@ func (e *Engine) end(ctx context.Context, d Deployment, s State, code, msg strin
 
 func (e *Engine) endWaiting(ctx context.Context, id int64, code, msg string) {
 	d, err := e.Store.Deployment(ctx, id)
-	if err != nil || IsEnd(d.State) {
+	if err != nil || IsEnd(d.State) || ctx.Err() != nil {
 		return
 	}
 	now := e.now()
@@ -759,6 +804,16 @@ func (e *Engine) Stop(ctx context.Context, id int64) (Deployment, error) {
 	switch {
 	case d.State == StateWaiting && e.queue.Remove(id):
 		e.endWaiting(ctx, id, CodeByUser, "Stopped by the user.")
+	case lostLaunch(d):
+		// Its launch never got an answer; one still on its way is refused by
+		// the host after its end time, and ferrybox sends no more.
+		e.queue.Remove(id)
+		now := e.now()
+		d.State, d.Code, d.Ended = StateStopped, CodeByUser, &now
+		d.Error = fmt.Sprintf("Stopped by the user. A launch sent before may still reach the host until %s UTC; it is refused after that.",
+			now.Add(LaunchTimeout+LateMargin).UTC().Format("15:04"))
+		e.save(ctx, d)
+		e.ended(d)
 	case d.State == StateBroken || d.State == StateUnknown && (d.Code == CodeHelperGone || d.Code == CodeOtherWriter):
 		if d.Code == CodeOtherWriter {
 			return d, errors.New("another deployment wrote on the host: look there first")
@@ -767,11 +822,13 @@ func (e *Engine) Stop(ctx context.Context, id int64) (Deployment, error) {
 			return d, fmt.Errorf("deployment %d runs on %s; try again when it ends", busy, d.Host)
 		}
 		// Going back from an older deployment would undo what came after.
-		ds, err := e.Store.Deployments(ctx, DeploymentFilter{App: d.App, Environment: d.Environment, Limit: 1})
+		// Only those that may have changed the host count, as the helper
+		// counts.
+		ds, err := e.Store.Deployments(ctx, DeploymentFilter{App: d.App, Environment: d.Environment, Limit: 50})
 		if err != nil {
 			return d, err
 		}
-		if len(ds) == 0 || ds[0].ID != d.ID {
+		if i := slices.IndexFunc(ds, func(x Deployment) bool { return x.ID == d.ID || launched(x) }); i < 0 || ds[i].ID != d.ID {
 			return d, errors.New("a newer deployment of this environment came after this one: only the newest can go back")
 		}
 		l, err := e.launchOf(ctx, d, true)
@@ -809,6 +866,66 @@ func (e *Engine) Stop(ctx context.Context, id int64) (Deployment, error) {
 		}
 	}
 	return e.Store.Deployment(ctx, id)
+}
+
+// Take is "take it as it is" for an unknown deployment whose helper ended
+// (other_writer, helper_gone): under the host's lock, with no helper of it
+// running, the record takes the version the host's current link names, and
+// the deployment ends as stopped, saying so.
+func (e *Engine) Take(ctx context.Context, id int64) (Deployment, error) {
+	d, err := e.Store.Deployment(ctx, id)
+	if err != nil {
+		return Deployment{}, err
+	}
+	if d.State != StateUnknown || d.Code != CodeOtherWriter && d.Code != CodeHelperGone {
+		return d, fmt.Errorf("%w: only a deployment that is unknown after its helper ended can be taken as it is", ErrChanged)
+	}
+	if busy, ok := e.queue.Busy(d.Host); ok {
+		return d, fmt.Errorf("%w (deployment %d runs on %s)", ErrDeploying, busy, d.Host)
+	}
+	envID, err := e.Store.EnvironmentID(ctx, d.App, d.Environment)
+	if err != nil {
+		return d, err
+	}
+	owner, err := e.Store.Owner(ctx, e.OwnerName)
+	if err != nil {
+		return d, err
+	}
+	op := EnvOp{App: d.App, Environment: d.Environment, Owner: owner, Units: []string{Unit(d.ID, d.Run, false), Unit(d.ID, d.Run, true)}}
+	cur, err := op.Take(ctx, e.Runner, d.Host)
+	if err != nil {
+		return d, err
+	}
+	if cur > 0 {
+		if _, err := e.Store.Version(ctx, envID, cur); err != nil {
+			return d, fmt.Errorf("%w: the host serves version %d, which ferrybox has no record of: look on the host", ErrChanged, cur)
+		}
+	}
+	if err := e.Store.SetCurrent(ctx, envID, cur); err != nil {
+		return d, err
+	}
+	msg := fmt.Sprintf("Taken as it is: the host serves version %d.", cur)
+	if cur == 0 {
+		msg = "Taken as it is: no version of it serves on the host."
+	}
+	e.end(ctx, d, StateStopped, CodeByUser, msg)
+	return e.Store.Deployment(ctx, id)
+}
+
+// Forget removes an app from the record only, for a host that is gone: its
+// deployments leave the queue (one being followed stops when its record is
+// gone), then the record and its secrets go. What is on the host stays.
+func (e *Engine) Forget(ctx context.Context, app string) error {
+	ds, err := e.Store.Deployments(ctx, DeploymentFilter{App: app, Limit: MaxLimit})
+	if err != nil {
+		return err
+	}
+	for _, d := range ds {
+		if !IsEnd(d.State) {
+			e.queue.Remove(d.ID)
+		}
+	}
+	return e.Store.DeleteApp(ctx, app)
 }
 
 func (e *Engine) changed(kind string, id int64) {

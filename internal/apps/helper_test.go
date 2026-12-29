@@ -153,11 +153,12 @@ func TestJudge(t *testing.T) {
 		code  string
 	}{
 		{"end", Reading{State: mine(StateWentBack)}, StateWentBack, "health"},
-		{"end, unit still ending", Reading{Active: true, State: mine(StateLive)}, StateLive, "health"},
+		{"end, unit still ending: not yet", Reading{Active: true, State: mine(StateLive)}, StateSwitching, ""},
 		{"goes on", Reading{Active: true, State: mine(StateFetching)}, StateFetching, ""},
 		{"helper gone", Reading{State: mine(StateSwitching)}, StateUnknown, CodeHelperGone},
 		{"waits for the lock", Reading{Active: true, State: other}, StateWaiting, ""},
-		{"other writer", Reading{State: other}, StateUnknown, CodeOtherWriter},
+		{"other writer", Reading{State: other, Steps: true}, StateUnknown, CodeOtherWriter},
+		{"never ran", Reading{State: other}, StateStopped, CodeNoHost},
 		{"newer format", Reading{State: &HostState{Format: 2, Deployment: 42, Run: "k3v9q2", State: StateLive}}, StateUnknown, CodeOtherWriter},
 		{"nothing yet", Reading{Active: true}, StateWaiting, ""},
 		{"nothing, gone", Reading{}, StateUnknown, CodeHelperGone},

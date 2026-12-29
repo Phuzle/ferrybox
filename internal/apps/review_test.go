@@ -229,12 +229,12 @@ func TestReviewUnresolved(t *testing.T) {
 }
 
 // lostLaunch loses the answer to every launch while lose is set.
-type lostLaunch struct {
+type lostLaunchRunner struct {
 	*fakeHost
 	lose *atomic.Bool
 }
 
-func (l lostLaunch) Run(ctx context.Context, h, s string, in []byte) (string, error) {
+func (l lostLaunchRunner) Run(ctx context.Context, h, s string, in []byte) (string, error) {
 	out, err := l.fakeHost.Run(ctx, h, s, in)
 	if strings.Contains(s, "systemd-run") && l.lose.Load() {
 		return "", fmt.Errorf("%w: cut", ErrLost)
@@ -255,7 +255,7 @@ func TestReviewLostLaunch(t *testing.T) {
 	}
 	lose := &atomic.Bool{}
 	lose.Store(true)
-	e.Runner = lostLaunch{h, lose}
+	e.Runner = lostLaunchRunner{h, lose}
 	e.Start(ctx, nil)
 	p, _ := e.PlanUpdate(ctx, "shop", "production")
 	d, err := e.Deploy(ctx, p.Confirm)
@@ -291,8 +291,12 @@ func TestReviewJudgeWaiting(t *testing.T) {
 	if o := Judge(d, Reading{Active: true, State: hostState(Deployment{ID: 7, Run: "run007"}, StateSwitching)}); o.Code != CodeOtherWriter {
 		t.Fatalf("later: %s %s", o.State, o.Code)
 	}
-	if o := Judge(d, Reading{State: hostState(Deployment{ID: 5, Run: "run005"}, StateSwitching)}); o.Code != CodeOtherWriter {
-		t.Fatalf("not active: %s %s", o.State, o.Code)
+	if o := Judge(d, Reading{Steps: true, State: hostState(Deployment{ID: 5, Run: "run005"}, StateSwitching)}); o.Code != CodeOtherWriter {
+		t.Fatalf("not active, began: %s %s", o.State, o.Code)
+	}
+	// Not active and never began: it never ran (second look, 2).
+	if o := Judge(d, Reading{State: hostState(Deployment{ID: 5, Run: "run005"}, StateSwitching)}); o.State != StateStopped {
+		t.Fatalf("not active, never began: %s %s", o.State, o.Code)
 	}
 }
 

@@ -21,11 +21,15 @@ var _ EngineStore = (*Store)(nil)
 
 // remote is the ssh the engine and HostLinks use: Remote, or the system ssh
 // that never asks (a host must be known and its key in place).
+// remote is the ssh for hosts: no questions (BatchMode), and a login whose
+// other end went away (a Mac that slept) ends within a minute.
 func (s *Daemon) remote() keys.Remote {
+	r := keys.Remote{Args: []string{"-o", "BatchMode=yes"}}
 	if s.Remote != nil {
-		return *s.Remote
+		r = *s.Remote
 	}
-	return keys.Remote{Args: []string{"-o", "BatchMode=yes"}}
+	r.Args = append(slices.Clone(r.Args), "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4")
+	return r
 }
 
 // HostLink is a login on host, for the parts that work there (logs,
@@ -105,6 +109,7 @@ func (s *Daemon) engineRoutes() []api.Route {
 		{Pattern: "POST /v1/apps/{app}/environments/{env}/deployments", Handler: http.HandlerFunc(s.startDeployment)},
 		{Pattern: "GET /v1/apps/deployments/{id}/log", Handler: http.HandlerFunc(s.deploymentLog)},
 		{Pattern: "POST /v1/apps/deployments/{id}/stop", Handler: http.HandlerFunc(s.stopDeployment)},
+		{Pattern: "POST /v1/apps/deployments/{id}/take", Handler: http.HandlerFunc(s.takeDeployment)},
 	}
 }
 
@@ -114,6 +119,20 @@ type refusal struct {
 	Code    string     `json:"code,omitempty"`
 	Confirm string     `json:"confirm,omitempty"`
 	Expires *time.Time `json:"expires,omitempty"`
+	// Forget: the confirm removes only ferrybox's record (the host does
+	// not answer); Stays lists what stays on the host.
+	Forget bool     `json:"forget,omitempty"`
+	Stays  []string `json:"stays,omitempty"`
+}
+
+// unlocked says whether r may send secret values: from the dashboard only a
+// page the password unlocked may; else it answers 423.
+func (s *Daemon) unlocked(w http.ResponseWriter, r *http.Request) bool {
+	if !api.ViaHTTP(r.Context()) || s.Unlocked != nil && s.Unlocked(r) {
+		return true
+	}
+	api.WriteJSON(w, http.StatusLocked, refusal{Error: "To send passwords and keys, type your dashboard password.", Code: "locked"})
+	return false
 }
 
 func engineErr(w http.ResponseWriter, err error) {
@@ -142,6 +161,9 @@ func readBody(w http.ResponseWriter, r *http.Request, v any) bool {
 }
 
 func (s *Daemon) checkApp(w http.ResponseWriter, r *http.Request) {
+	if !s.unlocked(w, r) {
+		return
+	}
 	var n NewApp
 	if !readBody(w, r, &n) {
 		return
@@ -154,7 +176,12 @@ func (s *Daemon) checkApp(w http.ResponseWriter, r *http.Request) {
 	api.WriteJSON(w, http.StatusOK, p)
 }
 
-func (s *Daemon) makeApp(w http.ResponseWriter, r *http.Request) { s.deploy(w, r) }
+func (s *Daemon) makeApp(w http.ResponseWriter, r *http.Request) {
+	if !s.unlocked(w, r) {
+		return
+	}
+	s.deploy(w, r)
+}
 
 func (s *Daemon) planDeployment(w http.ResponseWriter, r *http.Request) {
 	var body struct {
@@ -259,8 +286,31 @@ func (s *Daemon) deploymentLog(w http.ResponseWriter, r *http.Request) {
 		engineErr(w, err)
 		return
 	}
+	// The log ends with the failed app's last lines: its secrets are hidden.
+	h, err := s.deploymentHider(r.Context(), d)
+	if err != nil {
+		engineErr(w, err)
+		return
+	}
 	next := off + int64(len(rd.Log))
-	api.WriteJSON(w, http.StatusOK, LogPartAnswer{Text: strings.ToValidUTF8(rd.Log, "\uFFFD"), Offset: next, Done: IsEnd(d.State) && next >= rd.LogSize})
+	api.WriteJSON(w, http.StatusOK, LogPartAnswer{Text: h.Hide(strings.ToValidUTF8(rd.Log, "\uFFFD")), Offset: next, Done: IsEnd(d.State) && next >= rd.LogSize})
+}
+
+// deploymentHider hides the secrets of d's version and of now. A value cut
+// in two by a log part's edge is not hidden: parts end at a line's end
+// where they can.
+func (s *Daemon) deploymentHider(ctx context.Context, d Deployment) (Hider, error) {
+	envID, err := s.store.EnvironmentID(ctx, d.App, d.Environment)
+	if err != nil {
+		return Hider{}, err
+	}
+	var revs []int
+	for _, n := range []int{d.To, d.From} {
+		if v, err := s.store.Version(ctx, envID, n); err == nil {
+			revs = append(revs, v.Variables)
+		}
+	}
+	return SecretHider(ctx, s.store, envID, revs...)
 }
 
 // envOp is an environment's host and what an EnvOp needs, refused while a
@@ -395,6 +445,37 @@ func (s *Daemon) deleteEnvironment(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// takeDeployment is "take it as it is" for an unknown deployment: confirmed,
+// it ends as stopped and the record takes the version the host serves.
+func (s *Daemon) takeDeployment(w http.ResponseWriter, r *http.Request) {
+	id, ok := deploymentID(w, r)
+	if !ok {
+		return
+	}
+	d, err := s.store.Deployment(r.Context(), id)
+	if err != nil {
+		engineErr(w, err)
+		return
+	}
+	if !s.confirmed(w, r, fmt.Sprintf("take %d run %q", d.ID, d.Run), fmt.Sprintf("This ends deployment %d as it is: ferrybox reads which version %s serves and records that. Nothing on the host changes.", d.ID, d.Host)) {
+		return
+	}
+	d, err = s.engine.Take(r.Context(), id)
+	if err != nil {
+		engineErr(w, err)
+		return
+	}
+	api.WriteJSON(w, http.StatusOK, d)
+}
+
+// hostGone says whether host does not answer now (a short try).
+func (s *Daemon) hostGone(ctx context.Context, op EnvOp, host string) bool {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	_, err := op.run(ctx, s.engine.Runner, host, "ans ok\n")
+	return err != nil && (errors.Is(err, ErrLost) || errors.Is(err, ErrNoAnswer) || ctx.Err() != nil)
+}
+
 func (s *Daemon) deleteApp(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("app")
 	vols, ok := volumesAsked(w, r)
@@ -411,9 +492,26 @@ func (s *Daemon) deleteApp(w http.ResponseWriter, r *http.Request) {
 		host string
 	}
 	var places []place
-	var where []string
+	var where, gone []string
 	for _, en := range a.Environments {
 		op, host, err := s.envOp(r.Context(), name, en.Name, vols)
+		if err != nil && !errors.Is(err, ErrDeploying) {
+			engineErr(w, err)
+			return
+		}
+		// A host that does not answer: the app can only be forgotten
+		// (whatever its deployments are), never removed from there.
+		if len(en.Hosts) == 1 {
+			owner, oerr := s.store.Owner(r.Context(), s.engine.OwnerName)
+			if oerr != nil {
+				engineErr(w, oerr)
+				return
+			}
+			if s.hostGone(r.Context(), EnvOp{App: name, Environment: en.Name, Owner: owner}, en.Hosts[0].Host) {
+				gone = append(gone, en.Name+" on "+en.Hosts[0].Host)
+				continue
+			}
+		}
 		if err != nil {
 			engineErr(w, err)
 			return
@@ -421,14 +519,41 @@ func (s *Daemon) deleteApp(w http.ResponseWriter, r *http.Request) {
 		places = append(places, place{op, host})
 		where = append(where, en.Name+" on "+host)
 	}
-	target := fmt.Sprintf("delete app %q at %q volumes %q", name, strings.Join(where, ";"), strings.Join(vols, ","))
-	if !s.confirmed(w, r, target, fmt.Sprintf("This removes %s everywhere (%s), and the volumes named (%s).", name, cmpStr(strings.Join(where, ", "), "nowhere"), cmpStr(strings.Join(vols, ", "), "none"))) {
-		return
-	}
-	for _, p := range places {
-		if err := p.op.Delete(r.Context(), s.engine.Runner, p.host); err != nil {
+	if len(gone) > 0 {
+		stays := []string{"its containers, volumes, files and site on " + strings.Join(gone, ", ")}
+		if len(where) > 0 {
+			stays = append(stays, "everything of "+strings.Join(where, ", ")+" (those hosts answer, but the app is forgotten as one)")
+		}
+		target := fmt.Sprintf("forget app %q gone %q", name, strings.Join(gone, ";"))
+		tok := r.URL.Query().Get("confirm")
+		if tok == "" {
+			t, exp := s.tokens.Issue(time.Now(), target)
+			api.WriteJSON(w, http.StatusConflict, refusal{Code: "confirm_needed", Confirm: t, Expires: &exp, Forget: true, Stays: stays,
+				Error: fmt.Sprintf("The host of %s does not answer. Forgetting the app removes only ferrybox's record of it and its secrets; on the host stay %s.", strings.Join(gone, ", "), stays[0])})
+			return
+		}
+		if ok, err := s.tokens.Take(time.Now(), tok, target); !ok || err != nil {
+			api.WriteJSON(w, http.StatusConflict, refusal{Error: "That token is not for this, or it is used or old: ask again.", Code: "confirm_stale"})
+			return
+		}
+		if err := s.engine.Forget(r.Context(), name); err != nil {
 			engineErr(w, err)
 			return
+		}
+		s.Changed(ChangeApps, 0)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	{
+		target := fmt.Sprintf("delete app %q at %q volumes %q", name, strings.Join(where, ";"), strings.Join(vols, ","))
+		if !s.confirmed(w, r, target, fmt.Sprintf("This removes %s everywhere (%s), and the volumes named (%s).", name, cmpStr(strings.Join(where, ", "), "nowhere"), cmpStr(strings.Join(vols, ", "), "none"))) {
+			return
+		}
+		for _, p := range places {
+			if err := p.op.Delete(r.Context(), s.engine.Runner, p.host); err != nil {
+				engineErr(w, err)
+				return
+			}
 		}
 	}
 	if err := s.store.DeleteApp(r.Context(), name); err != nil {
