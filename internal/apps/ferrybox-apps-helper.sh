@@ -115,6 +115,9 @@ finish() { # STATE CODE ERROR
 	state=$1 code=$2 error=$3
 	ended=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 	write_state
+	# The end stays with the deployment too: the next one on this host
+	# writes state.json before ferrybox may have read this one's end.
+	cp "$e/state.json" "$d/end.json.tmp" 2>/dev/null && mv -f "$d/end.json.tmp" "$d/end.json"
 	say "== end: $state${code:+ ($code)}${error:+: $error}"
 	tidy
 	exit 0

@@ -79,7 +79,7 @@ func (m *memStore) AddVersion(_ context.Context, _ int64, v Version) (Version, e
 	defer m.mu.Unlock()
 	v.Number = len(m.versions) + 1
 	v.ID = int64(v.Number)
-	v.Sum, v.CodeSum = versionSum(v)
+	v.Sum, v.CodeSum = VersionSums(v)
 	m.versions = append(m.versions, v)
 	return v, nil
 }
@@ -174,6 +174,8 @@ func (f *fakeHost) Run(_ context.Context, host, script string, stdin []byte) (st
 			out += "ferrybox:state\n"
 		}
 		return out + "ferrybox:log 0\n", nil
+	case strings.Contains(script, "flock -w 30 9 || ans busy"):
+		return "ferrybox:ok\n", nil
 	case strings.Contains(script, `: > "$d/stop"`):
 		f.stops++
 		return "ferrybox:ok\n", nil
