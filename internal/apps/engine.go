@@ -2,14 +2,11 @@ package apps
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -37,12 +34,6 @@ type EngineStore interface {
 	Owner(ctx context.Context, name string) (Owner, error)
 	Deployments(ctx context.Context, f DeploymentFilter) ([]Deployment, error)
 	SaveVariables(ctx context.Context, environment int64, revision int, changes []VariableChange) (int, error)
-}
-
-// DeploymentFilter is T-113's (store.go), here until both are on main.
-type DeploymentFilter struct {
-	App, Environment string
-	Limit            int
 }
 
 // EngineEvents is how the engine tells the rest of ferrybox: changes for
@@ -136,7 +127,7 @@ func (e *Engine) PlanNew(ctx context.Context, n NewApp) (Plan, error) {
 	if n.Host == "" {
 		return Plan{}, ErrOneHost
 	}
-	if err := checkAppName(n.Name); err != nil {
+	if err := CheckAppName(n.Name); err != nil {
 		return Plan{App: n.Name, Environment: DefaultEnvironment, Host: n.Host, Refused: err.Error()}, nil
 	}
 	if _, err := e.Store.App(ctx, n.Name); err == nil {
@@ -144,18 +135,6 @@ func (e *Engine) PlanNew(ctx context.Context, n NewApp) (Plan, error) {
 	}
 	a := App{Name: n.Name, Title: cmpStr(n.Title, n.Name), Source: n.Source}
 	return e.plan(ctx, a, Environment{Name: DefaultEnvironment, Hosts: []HostRef{{Host: n.Host}}}, 0, nil, n.Variables)
-}
-
-// checkAppName is T-113's CheckAppName (it replaces this once both are on
-// main): NamePattern, and not one of ReservedNames.
-func checkAppName(name string) error {
-	if !nameRegexp.MatchString(name) {
-		return fmt.Errorf("The name %q can't be used: use 1 to 30 of a-z, 0-9 and -, starting with a letter.", name)
-	}
-	if slices.Contains(ReservedNames, name) {
-		return fmt.Errorf("The name %q is kept for ferrybox's own pages.", name)
-	}
-	return nil
 }
 
 // PlanUpdate plans a deployment of the newest version at the app's source.
@@ -335,7 +314,7 @@ func (e *Engine) plan(ctx context.Context, a App, en Environment, envID int64, c
 	if room.DiskFree < room.DiskNeeded {
 		return refuse("%s has %d MB free on its disk; this needs %d MB.", host, room.DiskFree>>20, room.DiskNeeded>>20)
 	}
-	sum, _ := versionSum(v)
+	sum, _ := VersionSums(v)
 	v.Sum = sum
 	p.To = &v
 	target := fmt.Sprintf("deploy %q %q host %q from %d to %d sum %q", a.Name, en.Name, host, en.Current, number, sum)
@@ -384,24 +363,15 @@ func unresolvedText(d Deployment) string {
 		d.ID, d.State, cmpStr(d.Code, "no code"))
 }
 
-// versionSum is the version's Sum as the store makes it (T-113's
-// VersionSums, which replaces it once both are on main): it names the
-// version in the plan's token.
-func versionSum(v Version) (sum, codeSum string) {
-	services := slices.Clone(v.Services)
-	for i := range services {
-		services[i].Containers = nil
+// Planned says what a plan's token is for, without taking it.
+func (e *Engine) Planned(token string) (app, env string, isNew, ok bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	p := e.pending[token]
+	if p == nil {
+		return "", "", false, false
 	}
-	code, _ := json.Marshal(struct {
-		Compose  string        `json:"compose"`
-		Images   []ImagePin    `json:"images"`
-		Services []Service     `json:"services"`
-		Written  []WrittenFile `json:"written"`
-	}{v.Compose, v.Images, services, v.Written})
-	c := sha256.Sum256(code)
-	codeSum = "sha256:" + hex.EncodeToString(c[:])
-	all := sha256.Sum256([]byte(codeSum + "\n" + strconv.Itoa(v.Variables)))
-	return "sha256:" + hex.EncodeToString(all[:]), codeSum
+	return p.plan.App, p.plan.Environment, p.envID == 0, true
 }
 
 // ErrNoPlan is a confirm token that allows nothing (any more).

@@ -203,6 +203,20 @@ func (a *testApp) follow(l Launch, within time.Duration) Outcome {
 	}
 }
 
+// waitServing waits up to 30 seconds for want to answer: a container that
+// was started again (not made new) can look healthy before it serves.
+func (a *testApp) waitServing(want string) {
+	a.s.t.Helper()
+	got := ""
+	for i := 0; i < 30; i++ {
+		if got = a.serving(); got == want {
+			return
+		}
+		time.Sleep(time.Second)
+	}
+	a.s.t.Fatalf("serving %q, not %q", got, want)
+}
+
 // waitSwitching waits until the deployment on the host is switching.
 func (a *testApp) waitSwitching() {
 	a.s.exec(fmt.Sprintf(`for i in $(seq 90); do grep -q '"state":"switching"' /opt/ferrybox/apps/%s/production/state.json && exit 0; sleep 1; done; exit 1`, a.name))
@@ -284,9 +298,7 @@ func TestRealHelper(t *testing.T) {
 			t.Fatalf("ended %s %s: %s", o.State, o.Code, o.Error)
 		}
 		a.current = 1
-		if got := a.serving(); got != "one" {
-			t.Fatalf("serving %q", got)
-		}
+		a.waitServing("one")
 		got := s.exec(fmt.Sprintf("docker exec %s_production_web_v1 printenv SECRET", a.name))
 		if got != secret+"\n" {
 			t.Fatalf("the value arrived as %q, not %q", got, secret)
@@ -319,9 +331,7 @@ func TestRealHelper(t *testing.T) {
 		s.exec(fmt.Sprintf("docker rm -f %s_production_web_v1 %s_production_cache", a.name, a.name))
 		s.exec("cd / && " + lines[0] + " && " + lines[1])
 		s.exec(fmt.Sprintf(`for i in $(seq 30); do [ "$(docker inspect -f '{{.State.Health.Status}}' %s_production_web_v1)" = healthy ] && exit 0; sleep 1; done; exit 1`, a.name))
-		if got := a.serving(); got != "one" {
-			t.Fatalf("by hand: serving %q", got)
-		}
+		a.waitServing("one")
 		if got := s.exec(fmt.Sprintf("docker exec %s_production_web_v1 printenv SECRET", a.name)); got != secret+"\n" {
 			t.Fatalf("by hand: the value arrived as %q", got)
 		}
@@ -334,9 +344,7 @@ func TestRealHelper(t *testing.T) {
 			t.Fatalf("ended %s %s: %s", o.State, o.Code, o.Error)
 		}
 		a.current = 2
-		if got := a.serving(); got != "two" {
-			t.Fatalf("serving %q", got)
-		}
+		a.waitServing("two")
 		if out := s.exec(fmt.Sprintf("docker ps -aq --filter label=%s=%s --filter label=%s=1", LabelApp, a.name, LabelVersion)); strings.TrimSpace(out) != "" {
 			t.Fatal("version 1's containers are still there")
 		}
@@ -349,9 +357,7 @@ func TestRealHelper(t *testing.T) {
 		if o.State != StateWentBack || o.Code != CodeHealth || o.Host.Current != 2 {
 			t.Fatalf("ended %s %s: %s", o.State, o.Code, o.Error)
 		}
-		if got := a.serving(); got != "two" {
-			t.Fatalf("serving %q after going back", got)
-		}
+		a.waitServing("two")
 		if link := strings.TrimSpace(s.exec("readlink " + EnvDir(a.name, "production") + "/current")); link != "versions/2" {
 			t.Fatalf("current is %s", link)
 		}
@@ -396,9 +402,7 @@ func TestRealHelper(t *testing.T) {
 		if o := a.follow(back, 3*time.Minute); o.State != StateWentBack || o.Host.Current != 4 {
 			t.Fatalf("back ended %s %s: %s", o.State, o.Code, o.Error)
 		}
-		if got := a.serving(); got != "four" {
-			t.Fatalf("serving %q", got)
-		}
+		a.waitServing("four")
 	})
 
 	t.Run("second ferrybox refused", func(t *testing.T) {
@@ -424,9 +428,7 @@ func TestRealHelper(t *testing.T) {
 		if o.State != StateStopped || o.Code != CodePull || o.Host.Current != 4 {
 			t.Fatalf("ended %s %s", o.State, o.Code)
 		}
-		if got := a.serving(); got != "four" {
-			t.Fatalf("serving %q", got)
-		}
+		a.waitServing("four")
 	})
 
 	t.Run("stop during the switch goes back", func(t *testing.T) {
@@ -441,9 +443,7 @@ func TestRealHelper(t *testing.T) {
 		if o.State != StateWentBack || o.Code != CodeByUser || o.Host.Current != 4 {
 			t.Fatalf("ended %s %s: %s", o.State, o.Code, o.Error)
 		}
-		if got := a.serving(); got != "four" {
-			t.Fatalf("serving %q", got)
-		}
+		a.waitServing("four")
 	})
 
 	t.Run("two deployments one after the other", func(t *testing.T) {
@@ -463,9 +463,7 @@ func TestRealHelper(t *testing.T) {
 			t.Fatalf("second ended %s %s: %s", o.State, o.Code, o.Error)
 		}
 		a.current = 10
-		if got := a.serving(); got != "ten" {
-			t.Fatalf("serving %q", got)
-		}
+		a.waitServing("ten")
 		// One planned from a version that is no longer live does nothing.
 		c11, v11, d11 := a.version(11, webCompose("eleven", 1), vars)
 		a.current = 9
@@ -474,9 +472,7 @@ func TestRealHelper(t *testing.T) {
 		if o := a.follow(l11, 2*time.Minute); o.State != StateStopped || o.Code != CodeReplaced {
 			t.Fatalf("stale ended %s %s: %s", o.State, o.Code, o.Error)
 		}
-		if got := a.serving(); got != "ten" {
-			t.Fatalf("serving %q", got)
-		}
+		a.waitServing("ten")
 	})
 
 	t.Run("a deployment after helper_gone", func(t *testing.T) {
@@ -499,9 +495,7 @@ func TestRealHelper(t *testing.T) {
 			t.Fatalf("ended %s %s: %s", o.State, o.Code, o.Error)
 		}
 		a.current = 13
-		if got := a.serving(); got != "thirteen" {
-			t.Fatalf("serving %q", got)
-		}
+		a.waitServing("thirteen")
 		if out := s.exec(fmt.Sprintf("docker ps -q --filter label=%s=%s --filter label=%s=12", LabelApp, a.name, LabelVersion)); strings.TrimSpace(out) != "" {
 			t.Fatal("version 12 still runs")
 		}

@@ -350,7 +350,7 @@ func (l Launch) Script() (script string, stdin []byte, err error) {
 	if l.Back {
 		// A second Stop after a helper that brought nothing back starts
 		// another: the old "launched" mark goes first.
-		script = strings.Replace(script, `[ ! -e "$d/`+launched+`" ] || ans started`, `rm -f "$d/`+launched+`" "$d/stop"`, 1)
+		script = strings.Replace(script, `[ ! -e "$d/`+launched+`" ] || ans started`, `rm -f "$d/`+launched+`" "$d/stop" "$d/end.json"`, 1)
 	}
 	return script, in.Bytes(), nil
 }
@@ -407,7 +407,8 @@ func cmpStr(s, d string) string {
 }
 
 // Reading is what ferrybox reads of a deployment on the host: first whether
-// its units are active, then state.json, then the size of the log and the
+// its units are active, then its end.json when it ended (else state.json),
+// then the size of the log and the
 // next part of it.
 type Reading struct {
 	// Active: the deployment's helper unit or its "-back" unit is active
@@ -426,7 +427,9 @@ d=$e/deployments/@ID@
 a=$(systemctl is-active @UNIT@ 2>/dev/null)
 b=$(systemctl is-active @UNIT@-back 2>/dev/null)
 printf 'ferrybox:units %s %s\n' "${a:-unknown}" "${b:-unknown}"
-if [ -f "$e/` + StateFile + `" ]; then printf 'ferrybox:state '; head -c 262144 "$e/` + StateFile + `" | tr -d '\n'; echo; else echo ferrybox:state; fi
+f=$e/` + StateFile + `
+[ ! -f "$d/end.json" ] || f=$d/end.json
+if [ -f "$f" ]; then printf 'ferrybox:state '; head -c 262144 "$f" | tr -d '\n'; echo; else echo ferrybox:state; fi
 n=0; [ ! -f "$d/log" ] || n=$(($(wc -c < "$d/log")))
 printf 'ferrybox:log %s\n' "$n"
 [ "$n" -le @OFF@ ] || tail -c "+$((@OFF@ + 1))" "$d/log" | head -c @PART@
