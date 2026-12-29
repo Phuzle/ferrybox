@@ -233,6 +233,43 @@ func TestRealCaddy(t *testing.T) {
 		t.Fatalf("site file mode %s", got)
 	}
 
+	// Caddy made new (stopped, then switched on again): it is back on the
+	// apps' network, so the site still reaches its service.
+	r.exec("docker stop -t 5 fbx-caddy >/dev/null")
+	p, err = h.Plan(ctx, r.host)
+	if err != nil || p.Refused != "" || p.Steps[2].Done {
+		t.Fatalf("plan with Caddy stopped: %+v %v", p, err)
+	}
+	if _, again, err := h.On(ctx, ctx, r.host, p.Confirm); err != nil || again != nil {
+		t.Fatalf("on again: %+v %v", again, err)
+	}
+	r.wait("the second job", func() bool { jj := h.JobOf(r.host); j = *jj; return jj.State != JobRunning })
+	if j.State != JobDone {
+		t.Fatalf("second job: %+v", j)
+	}
+	r.wait("the site after Caddy was made new", func() bool { return r.get(https+"-u admin:'long enough' https://shop.example.com/") == "200 v1" })
+	if l, err := h.Look(ctx, r.host); err != nil || len(l.Missing) != 0 || !l.Folders || !l.Counted {
+		t.Fatalf("look after: %+v %v", l, err)
+	}
+
+	// A load cut off between the swap and the reload (a bad file live, the
+	// old folder left as .old): the next load puts the old folder back
+	// first, then goes on.
+	good := r.exec("cat /opt/ferrybox/caddy/sites/shop.production.caddy")
+	r.exec("cd /opt/ferrybox/caddy && cp -a sites .old && printf 'shop.example.com {\\n\\tnot_a_directive\\n}\\n' > sites/shop.production.caddy")
+	if err := c.Load(ctx, host, map[string][]byte{"blog.production.caddy": []byte("# nothing yet\n")}); err != nil {
+		t.Fatalf("load after a cut-off one: %v", err)
+	}
+	if got := r.exec("cat /opt/ferrybox/caddy/sites/shop.production.caddy"); got != good {
+		t.Fatalf("not undone:\n%s", got)
+	}
+	if got := r.exec("ls -a /opt/ferrybox/caddy | grep -E '^[.](old|cut|stage)' || true"); strings.TrimSpace(got) != "" {
+		t.Fatalf("left behind: %q", got)
+	}
+	if err := c.Load(ctx, host, map[string][]byte{"blog.production.caddy": nil}); err != nil {
+		t.Fatal(err)
+	}
+
 	// The gap: "Updating", 503 and Retry-After.
 	site.Domains[0].Auth = nil
 	site.Updating = []string{"web"}
