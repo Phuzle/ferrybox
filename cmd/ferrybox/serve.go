@@ -15,6 +15,7 @@ import (
 
 	"github.com/Phuzle/ferrybox/internal/activity"
 	"github.com/Phuzle/ferrybox/internal/apps"
+	"github.com/Phuzle/ferrybox/internal/apps/backup"
 	"github.com/Phuzle/ferrybox/internal/cli"
 	"github.com/Phuzle/ferrybox/internal/cloud/aws"
 	"github.com/Phuzle/ferrybox/internal/daemon"
@@ -143,7 +144,11 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	opts.Services = append(opts.Services, dockerPlaces) // after terminals, whose unlock it asks for, and the ssh settings
 	opts.Services = append(opts.Services, monitoring)   // after askpass and the ssh settings
 	opts.Services = append(opts.Services, updater)
-	opts.Services = append(opts.Services, &apps.Daemon{}) // Apps: the record and its routes (parts add theirs after it)
+	appsDaemon := &apps.Daemon{}
+	opts.Services = append(opts.Services, appsDaemon) // Apps: the record and its routes (parts add theirs after it)
+	// Apps part 9: databases, their Sync jobs, restores. The engine's host
+	// login (part 4) goes in Link when it is wired.
+	opts.Services = append(opts.Services, &backup.Service{Apps: appsDaemon.Store, Pull: pulls, SyncStore: syncSvc.Store})
 	opts.Services = append(opts.Services, &activity.Registry{Sources: activitySources})
 	alerting := newAlerts(health, dockerPlaces, pulls)
 	joinMonitoring(monitoring, alerting)
