@@ -8,6 +8,7 @@ import (
 	"strconv"
 
 	"github.com/Phuzle/ferrybox/internal/api"
+	"github.com/Phuzle/ferrybox/internal/confirm"
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	"github.com/Phuzle/ferrybox/internal/keys"
 	"github.com/Phuzle/ferrybox/internal/keys/store"
@@ -24,14 +25,20 @@ type Daemon struct {
 	// OpenSecrets opens the secret store for the workspace; nil is
 	// keys.OpenStore.
 	OpenSecrets func(dir string) (store.Store, error)
+	// Remote is the ssh for hosts; nil is the system ssh with BatchMode
+	// (part 4's engine and HostLinks).
+	Remote *keys.Remote
 
-	store *Store
+	store  *Store
+	engine *Engine
+	tokens confirm.Tokens
 }
 
 // Name is the service's name in the daemon's log.
 func (s *Daemon) Name() string { return "apps" }
 
-// Start opens the store.
+// Start opens the store and starts the engine, which first reads every
+// deployment that did not end.
 func (s *Daemon) Start(ctx context.Context, h daemon.Host) (func(context.Context) error, error) {
 	open := s.OpenSecrets
 	if open == nil {
@@ -42,7 +49,7 @@ func (s *Daemon) Start(ctx context.Context, h daemon.Host) (func(context.Context
 		return nil, fmt.Errorf("apps: secret store: %w", err)
 	}
 	s.store = &Store{DB: h.DB().DB, Secrets: sec}
-	return nil, nil
+	return s.startEngine(ctx)
 }
 
 // Store is the apps record; nil before Start.
@@ -71,14 +78,14 @@ type (
 // Routes are those that only read. All are on HTTP (behind the dashboard
 // session); none gives a secret value.
 func (s *Daemon) Routes() []api.Route {
-	return []api.Route{
+	return append([]api.Route{
 		{Pattern: "GET /v1/apps", Handler: http.HandlerFunc(s.listApps)},
 		{Pattern: "GET /v1/apps/{app}", Handler: http.HandlerFunc(s.getApp)},
 		{Pattern: "GET /v1/apps/{app}/environments/{env}/versions", Handler: http.HandlerFunc(s.listVersions)},
 		{Pattern: "GET /v1/apps/{app}/environments/{env}/versions/{n}", Handler: http.HandlerFunc(s.getVersion)},
 		{Pattern: "GET /v1/apps/deployments", Handler: http.HandlerFunc(s.listDeployments)},
 		{Pattern: "GET /v1/apps/deployments/{id}", Handler: http.HandlerFunc(s.getDeployment)},
-	}
+	}, s.engineRoutes()...)
 }
 
 // writeErr answers err: 404 for ErrNotFound, 400 for a bad name or number,
