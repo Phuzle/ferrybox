@@ -163,6 +163,10 @@ func CheckUser(user string) error {
 	if !userPattern.MatchString(user) {
 		return fmt.Errorf("%w: a user name is 1 to 32 letters, digits, \".\", \"_\" or \"-\", starting with a letter or digit", ErrBadName)
 	}
+	if strings.EqualFold(user, "import") {
+		// Caddy would read the line as its import directive.
+		return fmt.Errorf("%w: the user name %q is a word of Caddy's; take another", ErrBadName, user)
+	}
 	return nil
 }
 

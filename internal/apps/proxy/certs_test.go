@@ -80,10 +80,14 @@ func TestCertificates(t *testing.T) {
 			t.Errorf("key %q", a.Key)
 		}
 	}
-	for _, want := range []string{KindRenewFailed + " shop.example.com", KindExpiring + " shop.example.com", KindRenewFailed + " new.example.com", KindExpiring + " new.example.com"} {
+	for _, want := range []string{KindRenewFailed + " shop.example.com", KindExpiring + " shop.example.com", KindRenewFailed + " new.example.com"} {
 		if !kinds[want] {
 			t.Errorf("no alert %q in %+v", want, alerts)
 		}
+	}
+	// A certificate that never came does not "end".
+	if kinds[KindExpiring+" new.example.com"] {
+		t.Errorf("new expiring: %+v", alerts)
 	}
 	if kinds[KindExpiring+" blog.example.com"] || kinds[KindRenewFailed+" blog.example.com"] {
 		t.Errorf("blog alerted: %+v", alerts)

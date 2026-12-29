@@ -75,6 +75,20 @@ type HostLook struct {
 	Platform apps.Platform `json:"platform,omitempty"`
 	Systemd  bool          `json:"systemd"`
 	Tools    bool          `json:"tools"` // flock and tar are there
+	// DockerStopped: docker is installed but its daemon does not answer.
+	DockerStopped bool `json:"docker_stopped,omitempty"`
+	// NoPorts: the host has no ss, so what holds 80 and 443 is not known.
+	NoPorts bool `json:"ports_unknown,omitempty"`
+	// Folders: Caddy's folders and lock, and the helper's, are all there.
+	Folders bool `json:"folders"`
+	// Networks are ferrybox's environment networks; Missing those Caddy
+	// is not on.
+	Networks []string `json:"networks,omitempty"`
+	Missing  []string `json:"missing,omitempty"`
+	// Counted: the apps on the host could be counted (Docker answered);
+	// Present are their site files, folders and containers.
+	Counted bool     `json:"counted"`
+	Present []string `json:"present,omitempty"`
 }
 
 // Steps of the job.
@@ -183,23 +197,40 @@ func (h *Hosts) Look(ctx context.Context, host string) (HostLook, error) {
 	return parseLook(out, o), nil
 }
 
-// lookScript reads, as root, the owner file, Docker, ferrybox's Caddy, what
-// listens on 80 and 443, the processor, systemd and the tools the helper
-// needs. One "key value" line each.
+// lookScript reads, as root, the owner file, Docker, ferrybox's Caddy and
+// its networks, what listens on 80 and 443, the processor, systemd, the
+// tools and folders the helper needs, and what of apps is on the host. One
+// "key value" line each.
 const lookScript = `[ -f ` + apps.OwnerFile + ` ] && printf 'owner %s\n' "$(head -c 4096 ` + apps.OwnerFile + ` | base64 | tr -d '\n')"
 printf 'arch %s\n' "$(uname -m)"
 [ -d /run/systemd/system ] && echo 'systemd yes'
 command -v flock >/dev/null 2>&1 && command -v tar >/dev/null 2>&1 && echo 'tools yes'
-if command -v docker >/dev/null 2>&1 && v=$(docker version -f '{{.Server.Version}}' 2>/dev/null); then
-	printf 'docker %s\n' "$v"
-	docker inspect -f 'caddy {{.State.Status}} {{index .Config.Labels "` + apps.LabelProxy + `"}}|{{.Config.Image}}' ` + apps.CaddyName + ` 2>/dev/null
-	for p in 80 443; do
-		docker ps --filter "publish=$p" --format "published $p {{.Names}}" 2>/dev/null
-	done
+[ -d ` + apps.CaddySites + ` ] && [ -d ` + apps.CaddyDir + `/data ] && [ -d ` + apps.CaddyDir + `/run ] && [ -f ` + apps.CaddyDir + `/.lock ] && [ -d ` + apps.ServerRoot + `/bin ] && [ -f ` + apps.HostLock + ` ] && echo 'folders yes'
+for f in ` + apps.CaddySites + `/*.caddy; do [ -f "$f" ] && printf 'present site %s\n' "${f##*/}"; done
+for f in ` + apps.AppsDir + `/*/; do [ -d "$f" ] && f=${f%/} && printf 'present folder %s\n' "${f##*/}"; done
+counted=
+if command -v docker >/dev/null 2>&1; then
+	if v=$(docker version -f '{{.Server.Version}}' 2>/dev/null); then
+		printf 'docker %s\n' "$v"
+		docker inspect -f 'caddy {{.State.Status}} {{index .Config.Labels "` + apps.LabelProxy + `"}}|{{.Config.Image}}' ` + apps.CaddyName + ` 2>/dev/null
+		docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}caddynet {{$k}}{{println}}{{end}}' ` + apps.CaddyName + ` 2>/dev/null
+		docker network ls --filter label=` + apps.LabelApp + ` --format 'net {{.Name}}' 2>/dev/null
+		for p in 80 443; do
+			docker ps --filter "publish=$p" --format "published $p {{.Names}}" 2>/dev/null
+		done
+		docker ps -a --filter label=` + apps.LabelApp + ` --format 'present container {{.Names}}' 2>/dev/null && counted=yes
+	else
+		echo 'docker-stopped yes'
+	fi
+else
+	counted=yes
 fi
+[ -n "$counted" ] && echo 'counted yes'
 if command -v ss >/dev/null 2>&1; then
 	ss -Hltnp 2>/dev/null | awk '{print "listen tcp", $4, $6}'
 	ss -Hlunp 2>/dev/null | awk '{print "listen udp", $4, $6}'
+else
+	echo 'no-ss yes'
 fi
 exit 0
 `
@@ -209,6 +240,7 @@ var procPattern = regexp.MustCompile(`users:\(\("([^"]{1,64})"`)
 func parseLook(out string, me apps.Owner) HostLook {
 	var l HostLook
 	published := map[string]bool{} // names of containers that publish 80 or 443
+	var caddyNets []string
 	for _, line := range strings.Split(out, "\n") {
 		k, v, _ := strings.Cut(strings.TrimSpace(line), " ")
 		switch k {
@@ -231,6 +263,25 @@ func parseLook(out string, me apps.Owner) HostLook {
 			}
 		case "systemd":
 			l.Systemd = true
+		case "docker-stopped":
+			l.DockerStopped = true
+		case "no-ss":
+			l.NoPorts = true
+		case "folders":
+			l.Folders = true
+		case "counted":
+			l.Counted = true
+		case "present":
+			kind, name, _ := strings.Cut(v, " ")
+			if len(l.Present) < 50 {
+				l.Present = append(l.Present, clean(kind+" "+name, 120))
+			}
+		case "caddynet":
+			caddyNets = append(caddyNets, v)
+		case "net":
+			if networkPattern.MatchString(v) && !slices.Contains(l.Networks, v) {
+				l.Networks = append(l.Networks, v)
+			}
 		case "tools":
 			l.Tools = true
 		case "docker":
@@ -263,6 +314,14 @@ func parseLook(out string, me apps.Owner) HostLook {
 			holder := fmt.Sprintf("%s listens on port %s (%s)", proc, port, f[0])
 			if !slices.Contains(l.Holders, holder) {
 				l.Holders = append(l.Holders, holder)
+			}
+		}
+	}
+	slices.Sort(l.Networks)
+	if l.Caddy != "" {
+		for _, n := range l.Networks {
+			if !slices.Contains(caddyNets, n) {
+				l.Missing = append(l.Missing, n)
 			}
 		}
 	}
@@ -310,8 +369,8 @@ func (h *Hosts) planOn(ctx context.Context, host string) (HostPlan, error) {
 	p.Steps = []PlanStep{
 		{ID: StepOwner, Text: "Write " + apps.OwnerFile + ": this host is managed by " + o.Name, Done: l.Ours},
 		{ID: StepDocker, Text: "Install Docker with server setup", Done: l.Docker != ""},
-		{ID: StepCaddy, Text: "Start Caddy (" + h.image() + ") in the container " + apps.CaddyName + " on ports 80 and 443", Done: l.Caddy == "running" && l.CaddyOurs && l.CaddyImage == h.image()},
-		{ID: StepHelper, Text: "Make the folders for apps and the helper in " + apps.ServerRoot, Done: l.Ours},
+		{ID: StepCaddy, Text: "Start Caddy (" + h.image() + ") in the container " + apps.CaddyName + " on ports 80 and 443", Done: l.Caddy == "running" && l.CaddyOurs && l.CaddyImage == h.image() && len(l.Missing) == 0},
+		{ID: StepHelper, Text: "Make the folders for apps and the helper in " + apps.ServerRoot, Done: l.Folders},
 	}
 	switch {
 	case l.Owner != nil && !l.Ours:
@@ -326,10 +385,18 @@ func (h *Hosts) planOn(ctx context.Context, host string) (HostPlan, error) {
 		p.Refused = "this host lacks flock or tar"
 	case l.Platform == "":
 		p.Refused = "ferrybox runs apps on amd64 and arm64 hosts only"
+	case l.DockerStopped:
+		p.Refused = "Docker is installed but does not run on this host. Start it yourself (the containers it has start with it), then look again"
 	case l.Docker == "" && h.Docker == nil:
 		p.Refused = "Docker is not on this host; install it with server setup first"
 	}
-	if l.Docker == "" {
+	if len(l.Missing) > 0 {
+		p.Notes = append(p.Notes, "Caddy is joined again to the apps' networks: "+strings.Join(l.Missing, ", ")+".")
+	}
+	if l.NoPorts {
+		p.Notes = append(p.Notes, "This host has no ss, so ferrybox could not see what holds ports 80 and 443. If something does, Caddy will not start.")
+	}
+	if l.Docker == "" && !l.DockerStopped {
 		p.Notes = append(p.Notes, "Docker comes from Docker's own apt repository, as server setup installs it.")
 	}
 	p.Notes = append(p.Notes, "Caddy gets certificates for your domains by itself, after each domain's DNS check passes.")
@@ -580,8 +647,12 @@ func ownerNeedle(id string) (string, error) {
 }
 
 // caddyScript writes Caddy's folders and Caddyfile, and starts ferrybox's
-// Caddy container, or has a running one load the Caddyfile. A stale admin
-// socket is removed at each start, so a restarted Caddy can listen again.
+// Caddy container, or has a running one load the Caddyfile, under Caddy's
+// lock. A Caddyfile that Caddy refuses is not kept: the old one comes back.
+// A new container is joined to every network the old one was on and to
+// every network of ferrybox's apps, so the sites keep reaching their
+// services. A stale admin socket is removed at each start, so a restarted
+// Caddy can listen again.
 func caddyScript(image string) (string, error) {
 	if !imagePattern.MatchString(image) {
 		return "", fmt.Errorf("proxy: bad image %q", image)
@@ -592,32 +663,54 @@ d=` + d + `
 img=` + remotesh.Quote(image) + `
 mkdir -p "$d/sites" "$d/data" "$d/config" "$d/run" || fail cannot make Caddy\'s folders
 chmod 0755 "$d" && chmod 0700 "$d/sites" "$d/data" "$d/config" "$d/run" && touch "$d/.lock" && chmod 0600 "$d/.lock" || fail cannot set Caddy\'s folders
+exec 9>>"$d/.lock"
+flock -w 120 9 || fail another change of Caddy\'s config is under way, try again
+trap '' HUP PIPE
 unpack
-install -m 0644 "$st/Caddyfile" "$d/Caddyfile.tmp" && mv -f "$d/Caddyfile.tmp" "$d/Caddyfile" || { rm -rf "$st"; fail cannot write the Caddyfile; }
+install -m 0644 "$st/Caddyfile" "$d/Caddyfile.new" || { rm -rf "$st"; fail cannot write the Caddyfile; }
 rm -rf "$st"
-docker image inspect "$img" >/dev/null 2>&1 || docker pull -q "$img" >/dev/null || fail cannot pull $img
+docker image inspect "$img" >/dev/null 2>&1 || docker pull -q "$img" >/dev/null || { rm -f "$d/Caddyfile.new"; fail cannot pull $img; }
 state=$(docker inspect -f '{{.State.Status}} {{index .Config.Labels "` + apps.LabelProxy + `"}} {{.Config.Image}}' ` + apps.CaddyName + ` 2>/dev/null)
 case "$state" in
-"") ;;
-"running caddy $img") ;;
-*" caddy "*) docker rm -f ` + apps.CaddyName + ` >/dev/null || fail cannot remove the old Caddy container ;;
-*) fail a container named ` + apps.CaddyName + ` is not ferrybox\'s ;;
+""|*" caddy "*) ;;
+*) rm -f "$d/Caddyfile.new"; fail a container named ` + apps.CaddyName + ` is not ferrybox\'s ;;
 esac
+nets=
+[ -n "$state" ] && nets=$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' ` + apps.CaddyName + ` 2>/dev/null)
+nets="$nets $(docker network ls --filter label=` + apps.LabelApp + ` --format '{{.Name}}' 2>/dev/null | tr '\n' ' ')"
+rm -f "$d/Caddyfile.old"
+[ -f "$d/Caddyfile" ] && { cp -p "$d/Caddyfile" "$d/Caddyfile.old" || { rm -f "$d/Caddyfile.new"; fail cannot keep a copy of the Caddyfile, is the disk full?; }; }
+back() { [ -f "$d/Caddyfile.old" ] && mv -f "$d/Caddyfile.old" "$d/Caddyfile"; }
 if [ "$state" = "running caddy $img" ]; then
-	out=$(docker exec ` + apps.CaddyName + ` caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile --address unix//run/caddy/admin.sock 2>&1) || fail Caddy refused the Caddyfile: $(printf '%s' "$out" | tail -n 1)
+	out=$(docker exec ` + apps.CaddyName + ` caddy validate --config /etc/caddy/Caddyfile.new --adapter caddyfile 2>&1) || { rm -f "$d/Caddyfile.new" "$d/Caddyfile.old"; fail Caddy refused the Caddyfile, the old one runs on: $(printf '%s' "$out" | tail -n 1); }
+	mv -f "$d/Caddyfile.new" "$d/Caddyfile" || fail cannot write the Caddyfile
+	out=$(docker exec ` + apps.CaddyName + ` caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile --address unix//run/caddy/admin.sock 2>&1) || { back; fail Caddy refused the Caddyfile, the old one runs on: $(printf '%s' "$out" | tail -n 1); }
 else
+	mv -f "$d/Caddyfile.new" "$d/Caddyfile" || fail cannot write the Caddyfile
+	if [ -n "$state" ]; then docker rm -f ` + apps.CaddyName + ` >/dev/null || { back; fail cannot remove the old Caddy container; }; fi
 	docker run -d --name ` + apps.CaddyName + ` --restart unless-stopped \
 		--label ` + apps.LabelProxy + `=caddy \
 		--log-opt max-size=10m --log-opt max-file=5 \
 		-p 80:80 -p 443:443 -p 443:443/udp \
 		-v "$d":/etc/caddy:ro -v "$d/data":/data -v "$d/config":/config -v "$d/run":/run/caddy \
-		"$img" sh -c 'rm -f /run/caddy/admin.sock; exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile' >/dev/null || fail cannot start Caddy
+		"$img" sh -c 'rm -f /run/caddy/admin.sock; exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile' >/dev/null || { back; fail cannot start Caddy; }
 fi
+for n in $nets; do
+	case "$n" in fbx_?*_?*) ;; *) continue ;; esac
+	case "$n" in *[!a-z0-9_-]*) continue ;; esac
+	out=$(docker network connect "$n" ` + apps.CaddyName + ` 2>&1) || case "$out" in *"already exists"*) ;; *) fail Caddy could not join the network $n: $(printf '%s' "$out" | tail -n 1) ;; esac
+done
 i=0
 until [ -S "$d/run/admin.sock" ] && docker exec ` + apps.CaddyName + ` wget -q -O /dev/null --header 'Host: localhost' http://127.0.0.1` + CheckPath + ` 2>/dev/null; do
-	i=$((i+1)); [ $i -gt 60 ] && fail Caddy did not start: $(docker logs --tail 1 ` + apps.CaddyName + ` 2>&1)
+	i=$((i+1))
+	if [ $i -gt 60 ]; then
+		why=$(docker logs --tail 1 ` + apps.CaddyName + ` 2>&1)
+		back
+		fail Caddy did not start, the old Caddyfile is back for its next start: $why
+	fi
 	sleep 0.5
 done
+rm -f "$d/Caddyfile.old"
 say ok Caddy $(docker exec ` + apps.CaddyName + ` caddy version 2>/dev/null | cut -d ' ' -f 1)
 `, nil
 }
@@ -660,6 +753,11 @@ func (h *Hosts) Off(ctx context.Context, jobCtx context.Context, host, token str
 		p.Refused = fmt.Sprintf("this host is managed by another ferrybox (%s)", l.Owner.Name)
 	case n > 0:
 		p.Refused = fmt.Sprintf("%d app environments run on this host. Remove them first", n)
+	case len(l.Present) > 0:
+		// Counted on the host itself: it may be on under another ssh name.
+		p.Refused = "apps are still on this host (" + strings.Join(l.Present, ", ") + "). Remove them first"
+	case !l.Counted:
+		p.Refused = "ferrybox could not count the apps on this host (Docker does not answer). Start Docker, then look again"
 	case l.Caddy != "" && !l.CaddyOurs:
 		p.Steps[0].Done = true // not ours: left alone
 	}
@@ -671,11 +769,14 @@ func (h *Hosts) Off(ctx context.Context, jobCtx context.Context, host, token str
 	return h.start(jobCtx, p, token)
 }
 
-const stopScript = scriptHead + `case "$(docker inspect -f '{{index .Config.Labels "` + apps.LabelProxy + `"}}' ` + apps.CaddyName + ` 2>/dev/null)" in
-caddy) docker rm -f ` + apps.CaddyName + ` >/dev/null || fail cannot remove Caddy\'s container ;;
-"") ;;
-*) fail the container ` + apps.CaddyName + ` is not ferrybox\'s ;;
-esac
+const stopScript = scriptHead + `if command -v docker >/dev/null 2>&1; then
+	docker version >/dev/null 2>&1 || fail Docker does not answer on this host, so Caddy was not stopped: it would start again with Docker
+	case "$(docker inspect -f '{{index .Config.Labels "` + apps.LabelProxy + `"}}' ` + apps.CaddyName + ` 2>/dev/null)" in
+	caddy) docker rm -f ` + apps.CaddyName + ` >/dev/null || fail cannot remove Caddy\'s container ;;
+	"") ;;
+	*) fail the container ` + apps.CaddyName + ` is not ferrybox\'s ;;
+	esac
+fi
 say ok Caddy is stopped
 `
 

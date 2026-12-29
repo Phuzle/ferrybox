@@ -11,17 +11,30 @@ import (
 	"github.com/Phuzle/ferrybox/internal/apps"
 )
 
-// fakeDocker stands in for docker on the host: ferrybox's Caddy exists, and
-// "caddy reload" refuses any site file that holds the word BROKEN.
+// fakeDocker stands in for docker on the host: ferrybox's Caddy exists and
+// runs (unless $FAKE_ROOT/stopped is there); "caddy validate" refuses a
+// staged site file that holds the word INVALID, and "caddy reload" a live
+// one that holds BROKEN (what only shows when Caddy applies it).
 const fakeDocker = `case "$1" in
-inspect) echo caddy ;;
+inspect) if [ -f "$FAKE_ROOT/stopped" ]; then echo "caddy false"; else echo "caddy true"; fi ;;
 exec)
-	if grep -l BROKEN "$FAKE_ROOT"/opt/ferrybox/caddy/sites/*.caddy >/dev/null 2>&1; then
-		echo '{"level":"info","msg":"using config from file"}'
-		echo 'Error: sending configuration to instance: caddy responded with error: HTTP 400: {"error":"loading config: Caddyfile:3 - Error during parsing: unrecognized directive: BROKEN"}'
-		exit 1
-	fi
-	echo reloaded >> "$FAKE_ROOT/reloads" ;;
+	case "$*" in
+	*validate*)
+		dir=$(printf '%s\n' "$*" | sed -n 's|.*--config /etc/caddy/\([^/ ]*\)/Caddyfile.*|\1|p')
+		if [ -z "$dir" ] || [ ! -f "$FAKE_ROOT/opt/ferrybox/caddy/$dir/Caddyfile" ]; then echo "Error: no staged Caddyfile"; exit 1; fi
+		if grep -l INVALID "$FAKE_ROOT/opt/ferrybox/caddy/$dir"/sites/*.caddy >/dev/null 2>&1; then
+			echo 'Error: adapting config using caddyfile: Caddyfile:2: unrecognized directive: INVALID'
+			exit 1
+		fi
+		echo validated >> "$FAKE_ROOT/validates" ;;
+	*)
+		if grep -l BROKEN "$FAKE_ROOT"/opt/ferrybox/caddy/sites/*.caddy >/dev/null 2>&1; then
+			echo '{"level":"info","msg":"using config from file"}'
+			echo 'Error: sending configuration to instance: caddy responded with error: HTTP 400: {"error":"loading config: Caddyfile:3 - Error during parsing: unrecognized directive: BROKEN"}'
+			exit 1
+		fi
+		echo reloaded >> "$FAKE_ROOT/reloads" ;;
+	esac ;;
 esac
 `
 
@@ -29,6 +42,9 @@ func newLoadRig(t *testing.T) (*Caddy, *localRunner) {
 	l := newLocalRunner(t)
 	l.fake(t, "docker", fakeDocker)
 	if err := os.MkdirAll(l.path(apps.CaddySites), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(l.path(apps.CaddyDir+"/Caddyfile"), []byte("import sites/*.caddy\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	return &Caddy{Run: l}, l
@@ -72,6 +88,22 @@ func TestLoad(t *testing.T) {
 		t.Fatalf("old files not back: %v", got)
 	}
 
+	// Caddy's validate refuses before anything is swapped.
+	err = c.Load(ctx, host, map[string][]byte{"shop.production.caddy": []byte("INVALID\n"), "blog.production.caddy": nil})
+	if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "unrecognized directive: INVALID") {
+		t.Fatalf("err %v", err)
+	}
+	if got := readSites(t, l); len(got) != 2 || got["shop.production.caddy"] != "one\n" {
+		t.Fatalf("validate: %v", got)
+	}
+
+	// A stopped Caddy is not "refused": nothing changes.
+	os.WriteFile(l.root+"/stopped", nil, 0o644)
+	if err := c.Load(ctx, host, map[string][]byte{"blog.production.caddy": nil}); !errors.Is(err, ErrStopped) {
+		t.Fatalf("stopped: %v", err)
+	}
+	os.Remove(l.root + "/stopped")
+
 	// A removal.
 	if err := c.Load(ctx, host, map[string][]byte{"blog.production.caddy": nil}); err != nil {
 		t.Fatal(err)
@@ -82,7 +114,7 @@ func TestLoad(t *testing.T) {
 	// Nothing left behind.
 	es, _ := os.ReadDir(l.path(apps.CaddyDir))
 	for _, e := range es {
-		if strings.HasPrefix(e.Name(), ".stage") || strings.HasPrefix(e.Name(), ".back") {
+		if strings.HasPrefix(e.Name(), ".stage") || strings.HasPrefix(e.Name(), ".old") || strings.HasPrefix(e.Name(), ".cut") {
 			t.Errorf("left behind: %s", e.Name())
 		}
 	}

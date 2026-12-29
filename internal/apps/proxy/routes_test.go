@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync"
 	"testing"
@@ -56,6 +57,10 @@ func newRouteRig(t *testing.T) *routeRig {
 		return "fbx ok\n", 0
 	}}
 	s := &Service{Apps: &fakeRecord{st: st}, Run: run, CertEvery: -1, Dial: fh.dial,
+		// The ssh HostName of app-1 (and of every name in these tests).
+		Addresses: func(context.Context, string) ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr(hostIP)}, nil
+		},
 		Resolver: &fakeResolver{names: map[string][]string{"shop.example.com": {hostIP}, "www.shop.example.com": {hostIP}, "wrong.example.com": {"198.51.100.7"}}},
 		SSHHosts: func() []string { return []string{"app-1", "-bad"} }}
 	s.setup(context.Background())
@@ -203,7 +208,8 @@ func TestRoutes(t *testing.T) {
 		t.Fatalf("site:\n%s", site)
 	}
 	id, _, _ := r.st.DomainID(ctx, "shop.example.com")
-	if b, err := r.st.Secrets.Get(apps.AuthSecretID(id)); err != nil || !strings.Contains(string(b), `"hash":"$2a$`) || strings.Contains(string(b), "long enough") {
+	inst, _ := r.st.Installation(ctx)
+	if b, err := r.st.Secrets.Get(apps.AuthSecretID(inst, id)); err != nil || !strings.Contains(string(b), `"hash":"$2a$`) || strings.Contains(string(b), "long enough") {
 		t.Fatalf("secret %q %v", b, err)
 	}
 	if code, _ := r.do("PUT", E+"/domains/www.shop.example.com/password", PasswordRequest{Password: "long enough"}); code != 400 {
@@ -212,7 +218,7 @@ func TestRoutes(t *testing.T) {
 	if code, _ := r.do("PUT", E+"/domains/shop.example.com/password", PasswordRequest{}); code != 200 {
 		t.Fatal("clear")
 	}
-	if _, err := r.st.Secrets.Get(apps.AuthSecretID(id)); err == nil {
+	if _, err := r.st.Secrets.Get(apps.AuthSecretID(inst, id)); err == nil {
 		t.Fatal("hash still stored")
 	}
 

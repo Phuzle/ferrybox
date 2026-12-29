@@ -144,6 +144,15 @@ func Alerts(certs []apps.Certificate, now time.Time) []Alert {
 	var out []Alert
 	for _, c := range certs {
 		key := "cert:" + c.Domain
+		if c.NotAfter.IsZero() {
+			// The first certificate never came: nothing ends.
+			if c.RenewError != "" {
+				out = append(out, Alert{Kind: KindRenewFailed, Key: key, Domain: c.Domain,
+					Title: "Caddy could not get a certificate for " + c.Domain,
+					Body:  "Visitors get a certificate error until it can. Check that the domain leads to the host and that ports 80 and 443 are open. Caddy said: " + c.RenewError})
+			}
+			continue
+		}
 		if c.RenewError != "" {
 			out = append(out, Alert{Kind: KindRenewFailed, Key: key, Domain: c.Domain,
 				Title: "Caddy could not renew the certificate of " + c.Domain,

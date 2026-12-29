@@ -25,10 +25,11 @@ import (
 // Check states (apps.DomainCheck.State).
 const (
 	CheckOK        = "ok"
-	CheckMissing   = "missing"   // no A or AAAA record
-	CheckWrong     = "wrong"     // a record leads somewhere else
-	CheckNoPorts   = "no_ports"  // the record is right, but 80 or 443 do not reach ferrybox's Caddy
-	CheckUnchecked = "unchecked" // not looked at yet, or DNS did not answer
+	CheckMissing   = "missing"    // no A or AAAA record
+	CheckWrong     = "wrong"      // a record leads somewhere else
+	CheckNoPorts   = "no_ports"   // the record is right, but 80 or 443 do not reach ferrybox's Caddy
+	CheckUnchecked = "unchecked"  // not looked at yet, or DNS did not answer
+	CheckNoAddress = "no_address" // ferrybox knows no public address of the host
 )
 
 // RecordTTL is the TTL of the record ferrybox asks for.
@@ -70,7 +71,9 @@ func (c *Checker) Check(ctx context.Context, domain string, addrs []netip.Addr, 
 	}
 	dc := apps.DomainCheck{State: CheckUnchecked, Want: want(name, addrs), Checked: now().UTC()}
 	if len(addrs) == 0 {
-		return dc, errors.New("ferrybox does not know the host's public address")
+		// No record to show: one without a value would be wrong.
+		dc.State = CheckNoAddress
+		return dc, nil
 	}
 	got, err := c.Resolver.LookupNetIP(ctx, "ip", name)
 	var dnsErr *net.DNSError
@@ -102,7 +105,19 @@ func (c *Checker) Check(ctx context.Context, domain string, addrs []netip.Addr, 
 		dc.State = CheckWrong
 		return dc, nil
 	}
-	dc.Ports = c.ports(ctx, got[0].Unmap(), token, http)
+	// Every address a visitor may get must reach Caddy: an IPv6 address
+	// with its ports closed fails every visitor who has IPv6.
+	seen := map[netip.Addr]bool{}
+	for _, a := range got {
+		if a = a.Unmap(); !seen[a] {
+			seen[a] = true
+			if !c.ports(ctx, a, token, http) {
+				dc.Closed = append(dc.Closed, a.String())
+			}
+		}
+	}
+	slices.Sort(dc.Closed)
+	dc.Ports = len(dc.Closed) == 0
 	if dc.Ports {
 		dc.State = CheckOK
 	} else {
@@ -183,8 +198,15 @@ func Advice(dc apps.DomainCheck) string {
 	case CheckWrong:
 		return "The domain leads to " + strings.Join(dc.Have, ", ") + ", not to this host. Change the record to: " + recordLine(dc.Want) +
 			". If a proxy (like Cloudflare's orange cloud) is in front, switch it off for this name. ferrybox asks for a certificate only after that."
+	case CheckNoAddress:
+		return "ferrybox does not know this host's public address (it may be behind NAT, a jump host or a tunnel). Type it on the host's page, then look again."
 	case CheckNoPorts:
-		return "The domain leads to this host, but ports 80 and 443 do not reach ferrybox's Caddy there. Open them in the host's firewall and at your provider."
+		closed := dc.Closed
+		if len(closed) == 0 {
+			closed = dc.Have
+		}
+		return "The domain leads to this host, but ports 80 and 443 do not reach ferrybox's Caddy at " + strings.Join(closed, ", ") +
+			". Open them in the host's firewall and at your provider, or remove the record of that address."
 	default:
 		return "DNS did not answer. Look again in a moment."
 	}
