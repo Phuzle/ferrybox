@@ -1,9 +1,10 @@
 // Restore with a button (/apps/:app/backups/restore?db=): pick a backup,
 // load it into a new, empty database, look at it, then swap or throw it
-// away. Visitors see nothing until the swap.
+// away. Visitors see nothing until the swap. After it, the old database is
+// kept: go back to it, or remove it. A reload picks the restore up again.
 
 import * as React from "react"
-import { ArrowLeftRightIcon } from "lucide-react"
+import { ArrowLeftRightIcon, Trash2Icon, Undo2Icon } from "lucide-react"
 
 import { Failed, PageHeader, Reading, Section } from "@/components/page"
 import { State } from "@/components/state"
@@ -21,6 +22,13 @@ import { Ask, Beta, link, StepBar } from "@/pages/apps/bits"
 
 const stages = ["Pick a backup", "Load into a new database", "Look", "Swap"]
 
+type Step = "load" | "swap" | "back" | "old"
+
+// open is a restore to pick up again after a reload: one that loads, waits
+// to be looked at, or was swapped and can still go back.
+const open = (r: Restore) => r.state === "loading" || r.state === "ready" || (r.state === "swapped" && !!r.can_go_back && !r.old_removed)
+const busyWord = (r: Restore) => (typeof r.progress === "string" && r.progress ? r.progress : undefined)
+
 export function RestorePage({ app }: { app: string }) {
   const env = useSearchParam("env") ?? "production"
   const db = useSearchParam("db")
@@ -28,12 +36,25 @@ export function RestorePage({ app }: { app: string }) {
   const [pick, setPick] = React.useState<string>()
   const [job, setJob] = React.useState<Restore>()
   const [busy, setBusy] = React.useState(false)
-  const [asking, setAsking] = React.useState<{ what: "load" | "swap"; confirm: string }>()
+  const [asking, setAsking] = React.useState<{ what: Step; confirm: string }>()
   const b = q.data?.databases.find((x) => x.service === db) ?? q.data?.databases[0]
+  const service = b?.service
 
-  // While it loads, ask how far it is.
+  // A restore of this database that is still open (after a reload).
   React.useEffect(() => {
-    if (!job || job.state !== "loading" || !b) return
+    if (!service) return
+    appsApi.restores(app, env, service).then(
+      (r) => {
+        const last = [...r.restores].reverse().find(open)
+        if (last) setJob((j) => j ?? last)
+      },
+      () => {}
+    )
+  }, [app, env, service])
+
+  // While it loads, swaps or goes back, ask how far it is.
+  React.useEffect(() => {
+    if (!job || (job.state !== "loading" && !busyWord(job)) || !b) return
     const t = window.setInterval(() => {
       appsApi.restoreState(app, env, b.service, job.id).then(setJob, () => {})
     }, 1_500)
@@ -81,22 +102,38 @@ export function RestorePage({ app }: { app: string }) {
   const now = !job ? 0 : job.state === "loading" ? 1 : job.state === "swapped" ? 3 : 2
   const snap = b.snapshots.find((s) => s.tag === (job?.snapshot ?? pick))
 
-  const askFor = async (what: "load" | "swap") => {
+  // call is one step: without a token it asks (and gets one), with it it goes.
+  const call = (what: Step, token?: string) => {
+    if (what === "load") return appsApi.restore(app, env, b.service, pick!, token)
+    const f = what === "swap" ? appsApi.swap : what === "back" ? appsApi.goBack : appsApi.removeOld
+    return f(app, env, b.service, job!.id, token)
+  }
+  const words: Record<Step, { error: string; success: string }> = {
+    load: { error: "Could not load the backup", success: `Loading into a new database beside ${b.service}` },
+    swap: { error: "Could not swap", success: `${b.service} now has the backup from ${snap ? timeAgo(snap.made) : "before"}` },
+    back: { error: "Could not go back", success: `${b.service} has its data from before the swap again` },
+    old: { error: "Could not remove the old database", success: "Removed the old database. There is no way back now." },
+  }
+  const askFor = async (what: Step) => {
     setBusy(true)
-    const r = await runAction(() => (what === "load" ? appsApi.restore(app, env, b.service, pick!) : appsApi.swap(app, env, b.service, job!.id)) as Promise<{ confirm: string }>, { error: what === "load" ? "Could not load the backup" : "Could not swap" })
+    const r = await runAction(() => call(what) as Promise<{ confirm: string }>, { error: words[what].error })
     setBusy(false)
     if (r.ok && r.value.confirm) setAsking({ what, confirm: r.value.confirm })
   }
   const yes = async () => {
     if (!asking) return
     setBusy(true)
-    const r =
-      asking.what === "load"
-        ? await runAction(() => appsApi.restore(app, env, b.service, pick!, asking.confirm) as Promise<Restore>, { success: `Loading into a new database beside ${b.service}`, error: "Could not load the backup" })
-        : await runAction(() => appsApi.swap(app, env, b.service, job!.id, asking.confirm) as Promise<Restore>, { success: `${b.service} now has the backup from ${snap ? timeAgo(snap.made) : "before"}`, error: "Could not swap", invalidate: ["/v1/apps"] })
+    const w = words[asking.what]
+    const r = await runAction(() => call(asking.what, asking.confirm) as Promise<Restore>, { success: w.success, error: w.error, invalidate: asking.what === "load" ? undefined : ["/v1/apps"] })
     setBusy(false)
     setAsking(undefined)
     if (r.ok) setJob(r.value)
+  }
+  const ask: Record<Step, { title: string; body: string; action: string }> = {
+    load: { title: "Load this backup?", body: `It goes into a new, empty database beside ${b.service}. Nothing changes for visitors.`, action: "Load" },
+    swap: { title: `Swap ${b.service}?`, body: "The app stops for a few seconds while the databases swap. Rows written since the backup are lost.", action: "Swap" },
+    back: { title: "Go back to before the swap?", body: `The app stops for a few seconds, and ${b.service} gets the database it had before. The loaded backup stays beside it.`, action: "Go back" },
+    old: { title: "Remove the old database?", body: "The database from before the swap is deleted. After this there is no way back.", action: "Remove" },
   }
   const throwAway = async () => {
     const r = await runAction(() => appsApi.throwAway(app, env, b.service, job!.id), { success: "Threw the loaded copy away. Nothing changed.", error: "Could not throw it away" })
@@ -146,7 +183,7 @@ export function RestorePage({ app }: { app: string }) {
       )}
       {job?.state === "loading" && (
         <Section title="Loading into a new database" plain>
-          <Progress value={job.progress ?? 0} aria-label="Loaded" />
+          {typeof job.progress === "number" ? <Progress value={job.progress} aria-label="Loaded" /> : <State tone="ok" spin>{job.progress || "Loading"}</State>}
           <p className="text-muted-foreground">A new, empty database beside the real one. The real one keeps working.</p>
         </Section>
       )}
@@ -167,14 +204,18 @@ export function RestorePage({ app }: { app: string }) {
                   <TableRow key={t.name}>
                     <TableCell className="font-mono text-xs">{t.name}</TableCell>
                     <TableCell className="text-right tabular-nums">{t.backup.toLocaleString("en-US")}</TableCell>
-                    <TableCell className="text-right tabular-nums">{t.now.toLocaleString("en-US")}</TableCell>
+                    <TableCell className="text-right tabular-nums">{t.now < 0 ? <span className="text-muted-foreground">No such table</span> : t.now.toLocaleString("en-US")}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>
             </Table>
             <p className="text-muted-foreground">Rows written since the backup are lost after the swap. ferrybox keeps the database of now beside it, stopped, so nothing is deleted.</p>
           </Section>
-          {job.state === "ready" ? (
+          {busyWord(job) ? (
+            <State tone="ok" spin>
+              {busyWord(job)}
+            </State>
+          ) : job.state === "ready" ? (
             <div className="flex flex-wrap gap-2">
               <Button variant="outline" onClick={() => void throwAway()}>
                 Throw away
@@ -186,20 +227,35 @@ export function RestorePage({ app }: { app: string }) {
             </div>
           ) : (
             <div className="flex flex-col items-start gap-3">
-              <State tone="ok">Swapped. The database from before is kept beside it.</State>
-              <Button variant="outline" asChild>
-                <Link href={appPath(app, undefined, env)}>Back to {app}</Link>
-              </Button>
+              <State tone="ok">{job.can_go_back && !job.old_removed ? "Swapped. The database from before is kept beside it." : "Swapped. The database from before is removed."}</State>
+              {job.error && <p className="text-bad-text">{job.error}</p>}
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" asChild>
+                  <Link href={appPath(app, undefined, env)}>Back to {app}</Link>
+                </Button>
+                {job.can_go_back && !job.old_removed && (
+                  <>
+                    <Button variant="outline" disabled={busy} onClick={() => void askFor("back")}>
+                      <Undo2Icon data-icon="inline-start" />
+                      Go back to before
+                    </Button>
+                    <Button variant="outline" disabled={busy} onClick={() => void askFor("old")}>
+                      <Trash2Icon data-icon="inline-start" />
+                      Remove the old database
+                    </Button>
+                  </>
+                )}
+              </div>
             </div>
           )}
         </>
       )}
       <Ask
         open={!!asking}
-        title={asking?.what === "swap" ? `Swap ${b.service}?` : "Load this backup?"}
-        body={asking?.what === "swap" ? "The app stops for a few seconds while the databases swap. Rows written since the backup are lost." : `It goes into a new, empty database beside ${b.service}. Nothing changes for visitors.`}
-        action={asking?.what === "swap" ? "Swap" : "Load"}
-        destructive={asking?.what === "swap"}
+        title={asking ? ask[asking.what].title : ""}
+        body={asking ? ask[asking.what].body : ""}
+        action={asking ? ask[asking.what].action : ""}
+        destructive={asking?.what === "swap" || asking?.what === "old"}
         busy={busy}
         onYes={() => void yes()}
         onClose={() => setAsking(undefined)}

@@ -194,16 +194,22 @@ export type Database = {
   snapshots: Snapshot[]
 }
 
-// Restore (screens' own; part 9): a dump loaded into a new database.
+// Restore (apps-api section 10; part 9): a dump loaded into a new
+// database. T-119 gives a number id, progress as a word while it swaps or
+// goes back ("Swapping"), and whether the old database is still there to go
+// back to. A table's now is -1 when the database in use has no such table.
 export type Restore = {
-  id: string
+  id: string | number
   service: string
   snapshot: string
   state: "loading" | "ready" | "swapped" | "thrown_away" | "failed"
-  progress?: number
+  progress?: number | string
   tables?: { name: string; backup: number; now: number }[]
   error?: string
   confirm?: string
+  can_go_back?: boolean
+  old_removed?: boolean
+  made?: string
 }
 
 export type NewApp = {
@@ -246,7 +252,12 @@ export const appsKeys = {
 }
 
 // errorCode is the daemon's machine code for a failed call.
-export const errorCode = (e: unknown) => (e instanceof ApiError ? (e.body as { code?: string } | undefined)?.code : undefined)
+// Most parts put it in code; part 9 puts it in error ({"error": "confirm_needed"}).
+export function errorCode(e: unknown): string | undefined {
+  if (!(e instanceof ApiError)) return undefined
+  const b = e.body as { code?: string; error?: string } | undefined
+  return b?.code ?? (b?.error && /^[a-z_]+$/.test(b.error) ? b.error : undefined)
+}
 
 // The code part 4 answers when an image needs a registry login (part 12).
 export const needsLogin = (e: unknown) => errorCode(e) === "image_login"
@@ -269,6 +280,10 @@ export const confirmed = (path: string, token: string, more: Record<string, stri
 }
 
 // LogPart is the next part of a helper's log; offset is the one to ask for next.
+const R = (app: string, env: string, service: string, id?: Restore["id"], step?: string) =>
+  `${E(app, env)}/databases/${encodeURIComponent(service)}/restore${id === undefined ? "" : `/${encodeURIComponent(String(id))}`}${step ? `/${step}` : ""}`
+const restoreStep = (path: string, token?: string) => (token ? request<Restore>("POST", confirmed(path, token)) : ask<{ confirm: string }>("POST", path))
+
 export type LogPart = { text: string; offset: number; done?: boolean }
 
 export const appsApi = {
@@ -307,10 +322,12 @@ export const appsApi = {
     const path = withSearch(`${E(app, env)}/databases/${encodeURIComponent(service)}/restore`, { snapshot })
     return token ? request<Restore>("POST", confirmed(path, token, {})) : ask<{ confirm: string }>("POST", path)
   },
-  restoreState: (app: string, env: string, service: string, id: string) => request<Restore>("GET", `${E(app, env)}/databases/${encodeURIComponent(service)}/restore/${encodeURIComponent(id)}`),
-  swap: (app: string, env: string, service: string, id: string, token?: string) => {
-    const path = `${E(app, env)}/databases/${encodeURIComponent(service)}/restore/${encodeURIComponent(id)}/swap`
-    return token ? request<Restore>("POST", confirmed(path, token)) : ask<{ confirm: string }>("POST", path)
-  },
-  throwAway: (app: string, env: string, service: string, id: string) => request<Restore>("DELETE", `${E(app, env)}/databases/${encodeURIComponent(service)}/restore/${encodeURIComponent(id)}`),
+  restores: (app: string, env: string, service: string) => request<{ restores: Restore[] }>("GET", R(app, env, service)),
+  restoreState: (app: string, env: string, service: string, id: Restore["id"]) => request<Restore>("GET", R(app, env, service, id)),
+  // swap, goBack (after a swap, while the old database is there) and
+  // removeOld (no way back after it) each ask first, then go with the token.
+  swap: (app: string, env: string, service: string, id: Restore["id"], token?: string) => restoreStep(R(app, env, service, id, "swap"), token),
+  goBack: (app: string, env: string, service: string, id: Restore["id"], token?: string) => restoreStep(R(app, env, service, id, "back"), token),
+  removeOld: (app: string, env: string, service: string, id: Restore["id"], token?: string) => restoreStep(R(app, env, service, id, "remove-old"), token),
+  throwAway: (app: string, env: string, service: string, id: Restore["id"]) => request<Restore>("DELETE", R(app, env, service, id)),
 }

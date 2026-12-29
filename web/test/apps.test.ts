@@ -4,7 +4,8 @@ import { crumbsFor } from "../src/components/page-breadcrumbs"
 import { notificationPage } from "../src/lib/links"
 import { routeFor } from "../src/lib/nav"
 import { changeInvalidations, invalidationsFor } from "../src/lib/query-events"
-import { appPath, confirmed, deploymentPath, domainHref, newAppPath, restorePath, type App, type Deployment, type Domain, type Environment } from "../src/pages/apps/api"
+import { ApiError } from "../src/lib/api"
+import { appPath, confirmed, deploymentPath, errorCode, domainHref, newAppPath, restorePath, type App, type Deployment, type Domain, type Environment } from "../src/pages/apps/api"
 import { appTone, appWhy, daysLeft, deploymentWhy, domainTone, domainWord, envState, hostWord, isRunning, nameProblem, newName, sortApps, worst } from "../src/pages/apps/words"
 
 const now = new Date(2026, 11, 29, 12, 0).getTime()
@@ -119,6 +120,12 @@ describe("paths", () => {
     expect(at("/apps/new")).toEqual(["Apps", "New app"])
     expect(at("/apps/hosts/pi")).toEqual(["Apps", "Hosts", "pi"])
     expect(at("/sync/new")).toEqual(["Sync", "Backups", "New backup"])
+  })
+  test("an error's code, in code or (part 9) in error", () => {
+    expect(errorCode(new ApiError(409, "x", { error: "the plan is old", code: "confirm_stale" }))).toBe("confirm_stale")
+    expect(errorCode(new ApiError(409, "x", { error: "confirm_needed", confirm: "t1" }))).toBe("confirm_needed")
+    expect(errorCode(new ApiError(409, "x", { error: "restore 4 is not ready" }))).toBeUndefined()
+    expect(errorCode(new Error("x"))).toBeUndefined()
   })
   test("a token joins a query that is there already", () => {
     expect(confirmed("/v1/apps/shop", "t1")).toBe("/v1/apps/shop?confirm=t1")

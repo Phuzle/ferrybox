@@ -1006,7 +1006,37 @@ const routes: (Omit<AppsRoute, "handle"> & { handle: (c: C) => Response | Promis
     const no = c.confirm(`swap:${r.id}`, askAgain(`${r.service} stops for a few seconds, and the loaded copy takes its place. The old data is kept for 7 days.`))
     if (no) return no
     await sleep(1_500)
-    r.state = "swapped"
+    Object.assign(r, { state: "swapped", can_go_back: true })
+    return json(200, restoreView(r))
+  } },
+  // T-119's three more: the list (a reload picks a restore up again), the
+  // way back after a swap, and removing the old database (no way back).
+  { method: "GET", pattern: `${E}/databases/{service}/restore`, handle: (c) => {
+    const g = find(c)
+    if (g instanceof Response) return g
+    return json(200, { restores: [...g.w.restores.values()].filter((r) => r.app === g.a.name && r.env === g.e.name && r.service === c.p.service).map(restoreView) })
+  } },
+  { method: "POST", pattern: `${E}/databases/{service}/restore/{id}/back`, handle: async (c) => {
+    const g = find(c)
+    if (g instanceof Response) return g
+    const r = g.w.restores.get(c.p.id)
+    if (!r) return fail(404, `no restore ${c.p.id}`)
+    if (r.state !== "swapped" || r.old_removed) return fail(409, "there is no way back: the old database was removed")
+    const no = c.confirm(`back:${r.id}`, askAgain(`${r.service} gets the database it had before the swap.`))
+    if (no) return no
+    await sleep(1_500)
+    Object.assign(r, { state: "ready", can_go_back: false })
+    return json(200, restoreView(r))
+  } },
+  { method: "POST", pattern: `${E}/databases/{service}/restore/{id}/remove-old`, handle: (c) => {
+    const g = find(c)
+    if (g instanceof Response) return g
+    const r = g.w.restores.get(c.p.id)
+    if (!r) return fail(404, `no restore ${c.p.id}`)
+    if (r.state !== "swapped" || r.old_removed) return fail(409, "the old database is removed already")
+    const no = c.confirm(`old:${r.id}`, askAgain("the database from before the swap is deleted; there is no way back after this."))
+    if (no) return no
+    Object.assign(r, { old_removed: true, can_go_back: false })
     return json(200, restoreView(r))
   } },
 ]
