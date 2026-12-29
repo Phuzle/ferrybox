@@ -15,6 +15,15 @@ import (
 // host's lock, as a deployment does, and touches only what carries the
 // environment's labels and is in its folder (rule 3).
 
+// HostLock (types.go) is the host's one lock (flock) for everything that
+// changes what runs: deployments, going back, environment stop, start,
+// delete and take, part 8's restart and part 9's swap. The kernel lets it go
+// when its holder exits, however it ends; nothing is written in it. Only
+// the helper waits for it; the rest wait a little and answer busy.
+// HostLockShell takes HostLock on fd 9 for the rest of a root script, or
+// says "ferrybox:busy" and ends: put it before the work.
+const HostLockShell = "exec 9>" + HostLock + "\nflock -w 30 9 || { echo ferrybox:busy; exit 0; }\n"
+
 const envOpScript = `set -u
 ans() { printf 'ferrybox:%s\n' "$*"; exit 0; }
 [ "$(id -u)" = 0 ] || ans noroot
