@@ -111,6 +111,16 @@ func newRig(t *testing.T) *rig {
 	return r
 }
 
+// inst is the installation part of this rig's secret ids.
+func (r *rig) inst() string {
+	r.t.Helper()
+	id, err := r.st.Installation(context.Background())
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return id
+}
+
 // addVersion makes the environment's next version, made with the variables
 // at revision, and places it on the host when placed.
 func (r *rig) addVersion(revision int, placed bool) int {
@@ -389,7 +399,7 @@ func TestOldSecretsKeptForKeptVersions(t *testing.T) {
 	var kept []int
 	for _, id := range ids {
 		var n int
-		fmt.Sscanf(id, fmt.Sprintf("app-env:%d:%%d", r.envID), &n)
+		fmt.Sscanf(id, strings.TrimSuffix(apps.EnvSecretID(r.inst(), r.envID, 0), "0")+"%d", &n)
 		kept = append(kept, n)
 	}
 	slices.Sort(kept)
@@ -622,43 +632,32 @@ func TestQuote(t *testing.T) {
 	}
 }
 
-// The sweep removes secret entries of environments and domains that have no
-// row, and nothing when the tables can't be read.
+// The sweep deletes only what this database listed as gone; an entry with
+// no row that it did not list (another workspace's) stays.
 func TestSweep(t *testing.T) {
 	r := newRig(t)
 	ctx := context.Background()
-	dom, err := r.st.AddDomain(ctx, r.envID, apps.Domain{Name: "shop.example.com", Service: "web"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	keep := []string{apps.EnvSecretID(r.envID, 1), apps.AuthSecretID(dom), "app-env:bad", "app-auth:007", "ssh-key:1"}
-	gone := []string{apps.EnvSecretID(r.envID+99, 1), apps.EnvSecretID(r.envID+99, 2), apps.AuthSecretID(dom + 5)}
-	for _, id := range append(slices.Clone(keep), gone...) {
+	inst := r.inst()
+	listed := apps.EnvSecretID(inst, r.envID+99, 1)
+	other := []string{apps.EnvSecretID(inst, r.envID+98, 1), apps.EnvSecretID("another0installation", 1, 1), "ssh-key:1"}
+	for _, id := range append([]string{listed}, other...) {
 		if err := r.st.Secrets.Put(id, []byte("x")); err != nil {
 			t.Fatal(err)
 		}
 	}
-	// No tables: nothing goes.
-	empty, err := db.OpenFile(ctx, filepath.Join(t.TempDir(), db.FileName), db.NewRegistry())
-	if err != nil {
+	if _, err := r.st.DB.ExecContext(ctx, `INSERT INTO apps_secrets_gone (id) VALUES (?)`, listed); err != nil {
 		t.Fatal(err)
 	}
-	defer empty.Close()
-	lost := &Service{Secrets: r.st.Secrets, DB: empty.DB}
-	if n, err := lost.Sweep(ctx); err == nil || n != 0 {
-		t.Fatalf("without tables: %d, %v", n, err)
-	}
-	if ids, _ := r.st.Secrets.List(); len(ids) != len(keep)+len(gone) {
-		t.Fatalf("without tables it removed some: %v", ids)
-	}
-	n, err := r.s.Sweep(ctx)
-	if err != nil || n != len(gone) {
-		t.Fatalf("swept %d, %v", n, err)
+	if err := r.s.Sweep(ctx); err != nil {
+		t.Fatal(err)
 	}
 	ids, _ := r.st.Secrets.List()
-	slices.Sort(keep)
-	if !slices.Equal(ids, keep) {
-		t.Fatalf("left %v, want %v", ids, keep)
+	slices.Sort(other)
+	if !slices.Equal(ids, other) {
+		t.Fatalf("left %v, want %v", ids, other)
+	}
+	if gone, _ := r.st.GoneSecrets(ctx); len(gone) != 0 {
+		t.Fatalf("still listed: %v", gone)
 	}
 }
 

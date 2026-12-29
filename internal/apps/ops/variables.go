@@ -169,7 +169,7 @@ func (s *Service) serveHistory(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	kept, err := s.keptRevisions(e.ID)
+	kept, err := s.keptRevisions(ctx, e.ID)
 	if err != nil {
 		return err
 	}
@@ -202,19 +202,28 @@ func at(revs []apps.VariableRevision, to int) map[string]bool {
 
 // envSecretPrefix is what every secret id of env's revisions starts with:
 // apps.EnvSecretID without the revision.
-func envSecretPrefix(env int64) string { return strings.TrimSuffix(apps.EnvSecretID(env, 0), "0") }
+func (s *Service) envSecretPrefix(ctx context.Context, env int64) (string, error) {
+	inst, err := s.Record.Installation(ctx)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(apps.EnvSecretID(inst, env, 0), "0"), nil
+}
 
 // keptRevisions gives the revisions of an environment whose secrets the
 // store has (one List); nil when there is no secret store.
-func (s *Service) keptRevisions(env int64) (map[int]bool, error) {
+func (s *Service) keptRevisions(ctx context.Context, env int64) (map[int]bool, error) {
 	if s.Secrets == nil {
 		return nil, nil
+	}
+	prefix, err := s.envSecretPrefix(ctx, env)
+	if err != nil {
+		return nil, err
 	}
 	ids, err := s.Secrets.List()
 	if err != nil {
 		return nil, err
 	}
-	prefix := envSecretPrefix(env)
 	kept := map[int]bool{}
 	for _, id := range ids {
 		if rest, ok := strings.CutPrefix(id, prefix); ok {
@@ -265,7 +274,7 @@ func (s *Service) serveUndo(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	kept, err := s.keptRevisions(e.ID)
+	kept, err := s.keptRevisions(ctx, e.ID)
 	if err != nil {
 		return err
 	}
@@ -393,11 +402,14 @@ func (s *Service) Prune(ctx context.Context, app, env string) error {
 			keep[v.Variables] = true
 		}
 	}
+	prefix, err := s.envSecretPrefix(ctx, e.ID)
+	if err != nil {
+		return err
+	}
 	ids, err := s.Secrets.List()
 	if err != nil {
 		return err
 	}
-	prefix := envSecretPrefix(e.ID)
 	var errs []error
 	for _, id := range ids {
 		rest, ok := strings.CutPrefix(id, prefix)

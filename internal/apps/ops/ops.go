@@ -57,6 +57,8 @@ type Record interface {
 	VariableHistory(ctx context.Context, environment int64) ([]apps.VariableRevision, error)
 	Values(ctx context.Context, environment int64, revision int) ([]apps.EnvEntry, error)
 	Reveal(ctx context.Context, environment int64, names []string) (apps.VariableReveal, error)
+	Installation(ctx context.Context) (string, error)
+	SweepGoneSecrets(ctx context.Context) error
 }
 
 var (
@@ -132,12 +134,8 @@ func (s *Service) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		n, err := s.Sweep(ctx)
-		switch {
-		case err != nil:
-			s.logger().Warn("apps: could not sweep old secrets", "error", fmt.Sprintf("%T", err))
-		case n > 0:
-			s.logger().Info("apps: removed secrets of removed environments and domains", "count", n)
+		if err := s.Sweep(ctx); err != nil {
+			s.logger().Warn("apps: could not remove the secrets of removed environments and domains", "error", fmt.Sprintf("%T", err))
 		}
 	}()
 	return func(stop context.Context) error {

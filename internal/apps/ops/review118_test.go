@@ -39,10 +39,12 @@ func TestRev118SweepOtherWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	second := &Service{DB: conn.DB, Secrets: r.st.Secrets}
-	n, err := second.Sweep(ctx)
-	if _, e := r.st.Secrets.Get(apps.EnvSecretID(r.envID, 1)); errors.Is(e, store.ErrNotFound) {
-		t.Errorf("LOST: second workspace swept %d (err %v); first: Values -> %v", n, err, func() error { _, e := r.st.Values(ctx, r.envID, 1); return e }())
+	// Adapted after the base's change: Sweep gives only an error and works
+	// through the second workspace's own store.
+	second := &Service{DB: conn.DB, Secrets: r.st.Secrets, Record: &apps.Store{DB: conn.DB, Secrets: r.st.Secrets}}
+	err = second.Sweep(ctx)
+	if _, e := r.st.Secrets.Get(apps.EnvSecretID(r.inst(), r.envID, 1)); errors.Is(e, store.ErrNotFound) {
+		t.Errorf("LOST: second workspace swept (err %v); first: Values -> %v", err, func() error { _, e := r.st.Values(ctx, r.envID, 1); return e }())
 	}
 }
 
