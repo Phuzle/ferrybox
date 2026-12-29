@@ -45,8 +45,7 @@ type Host interface {
 	Stream(ctx context.Context, argv []string, w io.Writer) error
 }
 
-// Record is the part of apps.Store (T-113) that this package uses: its
-// method names and signatures.
+// Record is the part of apps.Store that this package uses.
 type Record interface {
 	App(ctx context.Context, name string) (apps.App, error)
 	Environment(ctx context.Context, app, env string) (apps.Environment, error)
@@ -60,14 +59,23 @@ type Record interface {
 	Reveal(ctx context.Context, environment int64, names []string) (apps.VariableReveal, error)
 }
 
+var (
+	_ Record = (*apps.Store)(nil)
+	_ Host   = apps.HostLink(nil)
+)
+
 // Service is the daemon service of part 8. Set the fields before Start.
 type Service struct {
+	// Apps is the apps service, started before this one: Start takes
+	// Record, Secrets and Changed from it when they are not set.
+	Apps *apps.Daemon
 	// Record is the apps store (apps.Daemon.Store()).
 	Record Record
 	// Secrets is the store's secret store, for keeping only the secret
-	// revisions that are still needed (Prune).
+	// revisions that are still needed (Prune) and the sweep at start.
 	Secrets store.Store
-	// Link gives a login on a host (the engine's ssh link).
+	// Link gives a login on a host (the engine's ssh link). nil: the routes
+	// that need a host answer 503 until the engine gives one.
 	Link func(ctx context.Context, host string) (Host, error)
 	// Unlocked says whether a dashboard request comes from a page that the
 	// password unlocked (webterm.Service.Unlocked). nil: none does. The
@@ -91,13 +99,59 @@ type Service struct {
 // Name implements daemon.Service.
 func (s *Service) Name() string { return "apps-ops" }
 
-// Start implements daemon.Service.
+// Start implements daemon.Service. It sweeps, once and in the background,
+// the secret entries whose rows are gone (Sweep).
 func (s *Service) Start(ctx context.Context, h daemon.Host) (func(context.Context) error, error) {
 	s.log = h.Logger()
 	if s.DB == nil {
 		s.DB = h.DB().DB
 	}
-	return func(context.Context) error { return nil }, nil
+	if s.Apps != nil {
+		st := s.Apps.Store()
+		if st == nil {
+			return nil, errors.New("apps ops: the apps service has not started")
+		}
+		if s.Record == nil {
+			s.Record = st
+		}
+		if s.Secrets == nil {
+			s.Secrets = st.Secrets
+		}
+		if s.Changed == nil {
+			s.Changed = s.Apps.Changed
+		}
+	}
+	if s.Record == nil {
+		return nil, errors.New("apps ops: no apps record")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		n, err := s.Sweep(ctx)
+		switch {
+		case err != nil:
+			s.logger().Warn("apps: could not sweep old secrets", "error", fmt.Sprintf("%T", err))
+		case n > 0:
+			s.logger().Info("apps: removed secrets of removed environments and domains", "count", n)
+		}
+	}()
+	return func(stop context.Context) error {
+		cancel()
+		select {
+		case <-done:
+		case <-stop.Done():
+		}
+		return nil
+	}, nil
+}
+
+// link is a login on host.
+func (s *Service) link(ctx context.Context, host string) (Host, error) {
+	if s.Link == nil {
+		return nil, refuse(http.StatusServiceUnavailable, "no_link", "ferrybox can't reach hosts for apps yet.")
+	}
+	return s.Link(ctx, host)
 }
 
 func (s *Service) logger() *slog.Logger {
@@ -158,13 +212,6 @@ var (
 	errNotOurs = errors.New("that container is not one of ferrybox's apps")
 )
 
-// Errors of the record. Once T-113 is merged these are apps.ErrNotFound and
-// apps.ErrBadName (wire.go); a test store gives these.
-var (
-	ErrNotFound = errors.New("not found")
-	ErrBadName  = errors.New("bad name")
-)
-
 // Error is the body of a failed call.
 type Error struct {
 	Error string `json:"error"`
@@ -178,9 +225,9 @@ func (s *Service) fail(w http.ResponseWriter, err error) {
 		api.WriteJSON(w, f.status, Error{f.msg, f.code})
 	case errors.Is(err, apps.ErrChanged):
 		api.WriteJSON(w, http.StatusConflict, Error{"Someone changed the variables meanwhile. Look again, then change them.", "changed"})
-	case errors.Is(err, ErrNotFound) || isNotFound(err):
+	case errors.Is(err, apps.ErrNotFound):
 		api.WriteJSON(w, http.StatusNotFound, Error{err.Error(), "not_found"})
-	case errors.Is(err, ErrBadName) || isBadName(err):
+	case errors.Is(err, apps.ErrBadName) || errors.Is(err, apps.ErrReserved):
 		api.WriteJSON(w, http.StatusBadRequest, Error{err.Error(), "bad_request"})
 	case errors.Is(err, apps.ErrOtherOwner):
 		api.WriteJSON(w, http.StatusConflict, Error{err.Error(), "other_owner"})

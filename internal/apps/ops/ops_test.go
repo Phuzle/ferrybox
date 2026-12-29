@@ -19,6 +19,7 @@ import (
 	"github.com/Phuzle/ferrybox/internal/apps"
 	"github.com/Phuzle/ferrybox/internal/db"
 	"github.com/Phuzle/ferrybox/internal/history"
+	"github.com/Phuzle/ferrybox/internal/keys/store"
 )
 
 type backend struct{}
@@ -29,7 +30,9 @@ func (backend) Status(context.Context) (api.Status, error) { return api.Status{}
 // says kept: answers, log, activity lines, changes.
 type rig struct {
 	t        *testing.T
-	rec      *fakeRecord
+	st       *apps.Store
+	envID    int64
+	made     int // versions made, for a compose text of their own
 	host     *fakeHost
 	s        *Service
 	socket   http.Handler
@@ -57,27 +60,33 @@ var (
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	r := &rig{t: t, rec: newFakeRecord(), host: newFakeHost("app-1"), terms: &fakeTerms{}}
-	r.rec.addApp(1, "shop", "production", "app-1", webSvc, dbSvc)
-	r.rec.addVersion("shop", 1, 0, true, webSvc)
-	r.rec.setCurrent("shop", 1)
+	r := &rig{t: t, host: newFakeHost("app-1"), terms: &fakeTerms{}}
 	r.host.docker(
 		container{cid(1), "shop_production_web_v1", "running", labels("shop", "production", "web", "1")},
 		container{cid(2), "shop_production_db", "running", labels("shop", "production", "db", "")},
 	)
 	r.host.answer("docker restart", "")
-	conn, err := db.OpenFile(context.Background(), filepath.Join(t.TempDir(), "ferrybox.db"), func() *db.Registry {
-		reg := db.NewRegistry()
-		reg.Register(MigrationDomain, Migrations()...)
-		return reg
-	}())
+	reg := db.NewRegistry()
+	reg.Register(apps.MigrationDomain, apps.Migrations()...)
+	reg.Register(MigrationDomain, Migrations()...)
+	conn, err := db.OpenFile(context.Background(), filepath.Join(t.TempDir(), db.FileName), reg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close() })
+	r.st = &apps.Store{DB: conn.DB, Secrets: store.NewMemory()}
+	ctx := context.Background()
+	if _, err := r.st.CreateApp(ctx, apps.App{Name: "shop", Services: []apps.Service{webSvc, dbSvc}}, "app-1"); err != nil {
+		t.Fatal(err)
+	}
+	if r.envID, err = r.st.EnvironmentID(ctx, "shop", "production"); err != nil {
+		t.Fatal(err)
+	}
+	r.addVersion(0, true)
+	r.setCurrent(1)
 	r.s = &Service{
-		Record:  r.rec,
-		Secrets: r.rec.secrets,
+		Record:  r.st,
+		Secrets: r.st.Secrets,
 		Link: func(_ context.Context, host string) (Host, error) {
 			if host == r.host.name {
 				return r.host, nil
@@ -98,6 +107,31 @@ func newRig(t *testing.T) *rig {
 	r.socket = api.NewHandler(backend{}, r.s.Routes()...)
 	r.web = api.NewHTTPHandler(backend{}, r.s.Routes()...)
 	return r
+}
+
+// addVersion makes the environment's next version, made with the variables
+// at revision, and places it on the host when placed.
+func (r *rig) addVersion(revision int, placed bool) int {
+	r.t.Helper()
+	r.made++
+	ctx := context.Background()
+	v, err := r.st.AddVersion(ctx, r.envID, apps.Version{Compose: fmt.Sprintf("version %d", r.made), Services: []apps.Service{webSvc}, Variables: revision})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	if placed {
+		if err := r.st.PlaceVersion(ctx, v.ID, "app-1"); err != nil {
+			r.t.Fatal(err)
+		}
+	}
+	return v.Number
+}
+
+func (r *rig) setCurrent(n int) {
+	r.t.Helper()
+	if err := r.st.SetCurrent(context.Background(), r.envID, n); err != nil {
+		r.t.Fatal(err)
+	}
 }
 
 type lockedWriter struct{ r *rig }
@@ -208,7 +242,7 @@ func TestCopiedLabelRefused(t *testing.T) {
 	}
 
 	// The same labels on a host where the environment does not run.
-	cs, err := containers(ctx, other, newLooked(r.rec))
+	cs, err := containers(ctx, other, newLooked(r.st))
 	if err != nil || len(cs) != 0 {
 		t.Fatalf("on app-2: %v %v, want none", cs, err)
 	}
@@ -223,13 +257,18 @@ func TestCopiedLabelRefused(t *testing.T) {
 	}
 
 	// Fill puts only the owned ones into the app's services.
-	a, _ := r.rec.App(ctx, "shop")
+	a, _ := r.st.App(ctx, "shop")
 	list := []apps.App{a}
 	if err := r.s.Fill(ctx, list); err != nil {
 		t.Fatal(err)
 	}
-	if len(list[0].Services[0].Containers) != 1 || list[0].Services[0].Containers[0].Name != "shop_production_web_v1" ||
-		len(list[0].Services[1].Containers) != 1 {
+	filled := map[string][]string{}
+	for _, sv := range list[0].Services {
+		for _, c := range sv.Containers {
+			filled[sv.Name] = append(filled[sv.Name], c.Name)
+		}
+	}
+	if !slices.Equal(filled["web"], []string{"shop_production_web_v1"}) || !slices.Equal(filled["db"], []string{"shop_production_db"}) || len(filled) != 2 {
 		t.Fatalf("filled %+v", list[0].Services)
 	}
 
@@ -303,7 +342,7 @@ func TestSecretInNoLogEventOrError(t *testing.T) {
 	if !strings.Contains(all, "API_KEY (secret)") {
 		t.Fatalf("no activity line names the change:\n%s", all)
 	}
-	if !slices.Contains(r.changes, "apps.variables:10") {
+	if !slices.Contains(r.changes, fmt.Sprintf("apps.variables:%d", r.envID)) {
 		t.Fatalf("changes %v", r.changes)
 	}
 
@@ -334,21 +373,21 @@ func TestOldSecretsKeptForKeptVersions(t *testing.T) {
 	// Version 2 was made with revision 5 and has left the host; version 3,
 	// live, with revision 3 is on it; version 4, made with revision 10, waits
 	// to be deployed.
-	r.rec.addVersion("shop", 2, 5, false, webSvc)
-	r.rec.addVersion("shop", 3, 3, true, webSvc)
-	r.rec.setCurrent("shop", 3)
-	r.rec.addVersion("shop", 4, 10, false, webSvc)
+	r.addVersion(5, false)
+	r.addVersion(3, true)
+	r.setCurrent(3)
+	r.addVersion(10, false)
 	for i := 11; i <= 30; i++ {
 		put(i-1, fmt.Sprintf("v%d-%s", i, secretValue))
 	}
 	if err := r.s.Prune(context.Background(), "shop", "production"); err != nil {
 		t.Fatal(err)
 	}
-	ids, _ := r.rec.secrets.List()
+	ids, _ := r.st.Secrets.List()
 	var kept []int
 	for _, id := range ids {
 		var n int
-		fmt.Sscanf(id, "app-env:10:%d", &n)
+		fmt.Sscanf(id, fmt.Sprintf("app-env:%d:%%d", r.envID), &n)
 		kept = append(kept, n)
 	}
 	slices.Sort(kept)
@@ -376,8 +415,8 @@ func TestOldSecretsKeptForKeptVersions(t *testing.T) {
 	w = r.do(r.socket, "POST", env+"/variables/undo", map[string]any{"revision": 30, "to": 3})
 	r.want(w, http.StatusOK)
 	ctx := context.Background()
-	back, _ := r.rec.Values(ctx, 10, 31)
-	then, _ := r.rec.Values(ctx, 10, 3)
+	back, _ := r.st.Values(ctx, r.envID, 31)
+	then, _ := r.st.Values(ctx, r.envID, 3)
 	if !slices.Equal(back, then) || then[0].Value != "v3-"+secretValue {
 		t.Fatalf("after undo %v, want %v", back, then)
 	}
@@ -398,13 +437,13 @@ func TestUndoKinds(t *testing.T) {
 	put(0, apps.VariableChange{Name: "A", Value: "1"}, apps.VariableChange{Name: "S", Value: "s3cr3t-value", Secret: true})
 	put(1, apps.VariableChange{Name: "A", Remove: true}, apps.VariableChange{Name: "S", Value: "now-plain"}, apps.VariableChange{Name: "B", Value: "2"})
 	r.want(r.do(r.socket, "POST", env+"/variables/undo", map[string]any{"revision": 2, "to": 1}), http.StatusOK)
-	vars, rev, _ := r.rec.Variables(context.Background(), 10)
+	vars, rev, _ := r.st.Variables(context.Background(), r.envID)
 	if rev != 3 || len(vars) != 2 || vars[0].Name != "A" || vars[0].Value != "1" || vars[1].Name != "S" || !vars[1].Secret {
 		t.Fatalf("after undo rev %d %+v", rev, vars)
 	}
 	// Back to nothing at all.
 	r.want(r.do(r.socket, "POST", env+"/variables/undo", map[string]any{"revision": 3, "to": 0}), http.StatusOK)
-	if vars, _, _ := r.rec.Variables(context.Background(), 10); len(vars) != 0 {
+	if vars, _, _ := r.st.Variables(context.Background(), r.envID); len(vars) != 0 {
 		t.Fatalf("after undo to 0: %+v", vars)
 	}
 }
@@ -578,4 +617,56 @@ func TestQuote(t *testing.T) {
 	if got := Quote([]string{"a b", "it's", "$HOME", ""}); got != `'a b' 'it'\''s' '$HOME' ''` {
 		t.Fatal(got)
 	}
+}
+
+// The sweep removes secret entries of environments and domains that have no
+// row, and nothing when the tables can't be read.
+func TestSweep(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	dom, err := r.st.AddDomain(ctx, r.envID, apps.Domain{Name: "shop.example.com", Service: "web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	keep := []string{apps.EnvSecretID(r.envID, 1), apps.AuthSecretID(dom), "app-env:bad", "app-auth:007", "ssh-key:1"}
+	gone := []string{apps.EnvSecretID(r.envID+99, 1), apps.EnvSecretID(r.envID+99, 2), apps.AuthSecretID(dom + 5)}
+	for _, id := range append(slices.Clone(keep), gone...) {
+		if err := r.st.Secrets.Put(id, []byte("x")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// No tables: nothing goes.
+	empty, err := db.OpenFile(ctx, filepath.Join(t.TempDir(), db.FileName), db.NewRegistry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer empty.Close()
+	lost := &Service{Secrets: r.st.Secrets, DB: empty.DB}
+	if n, err := lost.Sweep(ctx); err == nil || n != 0 {
+		t.Fatalf("without tables: %d, %v", n, err)
+	}
+	if ids, _ := r.st.Secrets.List(); len(ids) != len(keep)+len(gone) {
+		t.Fatalf("without tables it removed some: %v", ids)
+	}
+	n, err := r.s.Sweep(ctx)
+	if err != nil || n != len(gone) {
+		t.Fatalf("swept %d, %v", n, err)
+	}
+	ids, _ := r.st.Secrets.List()
+	slices.Sort(keep)
+	if !slices.Equal(ids, keep) {
+		t.Fatalf("left %v, want %v", ids, keep)
+	}
+}
+
+// Started after the apps service, it takes the record from it; without a
+// way to reach hosts, host routes say so.
+func TestStartFromApps(t *testing.T) {
+	r := newRig(t)
+	s := &Service{DB: r.st.DB}
+	if _, err := s.Start(context.Background(), fakeDaemonHost{}); err == nil {
+		t.Fatal("started without a record")
+	}
+	r.s.Link = nil
+	r.want(r.do(r.web, "GET", env+"/resources", nil), http.StatusServiceUnavailable)
 }

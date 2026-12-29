@@ -157,6 +157,6 @@ func (s *Service) serveSaveCommands(w http.ResponseWriter, r *http.Request) erro
 	}
 	s.record(history.Event{Kind: history.Change, Object: a.Name, Result: history.Info,
 		Text: "Saved commands", Detail: fmt.Sprintf("%d", len(req.Commands)), Link: "/apps/" + a.Name})
-	s.changed(changeApps, a.ID)
+	s.changed(apps.ChangeApps, a.ID)
 	return s.serveCommands(w, r)
 }

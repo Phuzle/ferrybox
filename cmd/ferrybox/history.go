@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strconv"
 
+	"github.com/Phuzle/ferrybox/internal/apps/ops"
 	"github.com/Phuzle/ferrybox/internal/cloud/aws"
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	"github.com/Phuzle/ferrybox/internal/docker"
@@ -42,6 +43,8 @@ func withHistory(services []daemon.Service) []daemon.Service {
 		case *serversetup.Service:
 			s.History = h
 		case *webterm.Service:
+			s.History = h
+		case *ops.Service:
 			s.History = h
 		case *docker.Places:
 			s.History = h

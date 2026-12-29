@@ -141,7 +141,7 @@ func (s *Service) serveLogs(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	h, err := s.Link(ctx, host)
+	h, err := s.link(ctx, host)
 	if err != nil {
 		return err
 	}

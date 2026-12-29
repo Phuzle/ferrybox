@@ -42,7 +42,7 @@ func (l *looked) app(ctx context.Context, name string) (*apps.App, error) {
 		return a, nil
 	}
 	a, err := l.rec.App(ctx, name)
-	if err != nil && !errors.Is(err, ErrNotFound) && !isNotFound(err) {
+	if err != nil && !errors.Is(err, apps.ErrNotFound) {
 		return nil, err
 	}
 	var p *apps.App
@@ -59,7 +59,7 @@ func (l *looked) version(ctx context.Context, env int64, n int) (*apps.Version, 
 		return v, nil
 	}
 	v, err := l.rec.Version(ctx, env, n)
-	if err != nil && !errors.Is(err, ErrNotFound) && !isNotFound(err) {
+	if err != nil && !errors.Is(err, apps.ErrNotFound) {
 		return nil, err
 	}
 	var p *apps.Version
@@ -137,7 +137,7 @@ type inspected struct {
 // name. Containers with ferrybox's labels that are not in the record are
 // left out: copied labels, or what another installation left.
 func (s *Service) Containers(ctx context.Context, host string) ([]Owned, error) {
-	h, err := s.Link(ctx, host)
+	h, err := s.link(ctx, host)
 	if err != nil {
 		return nil, err
 	}
@@ -221,7 +221,7 @@ func (s *Service) Fill(ctx context.Context, list []apps.App) error {
 	l := newLooked(s.Record)
 	byApp := map[string][]Owned{}
 	for _, host := range slices.Sorted(maps.Keys(hosts)) {
-		h, err := s.Link(ctx, host)
+		h, err := s.link(ctx, host)
 		if err == nil {
 			var cs []Owned
 			if cs, err = containers(ctx, h, l); err == nil {
