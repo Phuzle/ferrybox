@@ -190,3 +190,20 @@ func (s *Sandbox) roles(ctx context.Context, p *pgDriver, path string) error {
 	_, err = p.sql(ctx, "postgres", q.String())
 	return err
 }
+
+// TestDump is LoadDump in a few words, for Sync's test restores
+// (drill.DumpLoader).
+func (s *Sandbox) TestDump(ctx context.Context, kind, database string, dump io.Reader) (string, error) {
+	l, err := s.LoadDump(ctx, kind, database, dump)
+	if err != nil {
+		return "", err
+	}
+	what := "tables"
+	switch kind {
+	case MongoDB:
+		what = "collections"
+	case Redis:
+		what = "databases"
+	}
+	return fmt.Sprintf("%d %s, %d rows, %s", len(l.Tables), what, l.Rows(), bytesText(max(l.Size, 0))), nil
+}
