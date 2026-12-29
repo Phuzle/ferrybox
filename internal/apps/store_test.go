@@ -715,3 +715,33 @@ func TestDomainCheckKept(t *testing.T) {
 		t.Errorf("missing domain: %v", err)
 	}
 }
+
+func TestProxyErrorAndClosed(t *testing.T) {
+	st := appstest.Store(t)
+	env := newApp(t, st, "shop").Environments[0].ID
+	if e, _ := st.Environment(ctx, "shop", "production"); e.ProxyError != "" {
+		t.Fatalf("new environment: %q", e.ProxyError)
+	}
+	if err := st.SetProxyError(ctx, env, "caddy refused the config"); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := st.Environment(ctx, "shop", "production"); e.ProxyError != "caddy refused the config" {
+		t.Errorf("after a failed load: %q", e.ProxyError)
+	}
+	var isNull bool
+	st.SetProxyError(ctx, env, "")
+	st.DB.QueryRowContext(ctx, `SELECT proxy_error IS NULL FROM apps_environments WHERE id = ?`, env).Scan(&isNull)
+	if e, _ := st.Environment(ctx, "shop", "production"); e.ProxyError != "" || !isNull {
+		t.Errorf("after a load that worked: %q, NULL %v", e.ProxyError, isNull)
+	}
+	if err := st.SetProxyError(ctx, 999, "x"); !errors.Is(err, apps.ErrNotFound) {
+		t.Errorf("missing environment: %v", err)
+	}
+
+	st.AddDomain(ctx, env, apps.Domain{Name: "shop.example.com", Service: "web"})
+	want := apps.DomainCheck{State: "ok", Closed: []string{"203.0.113.7:443"}}
+	st.SetDomainCheck(ctx, "shop.example.com", want)
+	if c, _, err := st.DomainCheck(ctx, "shop.example.com"); err != nil || !slices.Equal(c.Closed, want.Closed) {
+		t.Errorf("closed %v, %v", c.Closed, err)
+	}
+}

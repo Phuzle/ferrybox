@@ -48,6 +48,7 @@ CREATE TABLE apps_environments (
 	variables_revision INTEGER NOT NULL DEFAULT 0,
 	updates            TEXT NOT NULL DEFAULT 'tell',
 	rehearsal          TEXT NOT NULL DEFAULT '{}',
+	proxy_error        TEXT, -- the last failed load into Caddy; NULL: loaded
 	created_at         TEXT NOT NULL,
 	UNIQUE (app_id, name)
 ) STRICT;

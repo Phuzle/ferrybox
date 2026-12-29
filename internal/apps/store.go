@@ -516,13 +516,14 @@ func (s *Store) EnvironmentID(ctx context.Context, app, env string) (int64, erro
 func (s *Store) Environment(ctx context.Context, app, env string) (Environment, error) {
 	var e Environment
 	var updates, rehearsal, created string
-	err := s.DB.QueryRowContext(ctx, `SELECT e.id, a.name, e.name, e.current, e.variables_revision, e.updates, e.rehearsal, e.created_at
+	var proxyErr sql.NullString
+	err := s.DB.QueryRowContext(ctx, `SELECT e.id, a.name, e.name, e.current, e.variables_revision, e.updates, e.rehearsal, e.proxy_error, e.created_at
 		FROM apps_environments e JOIN apps_apps a ON a.id = e.app_id WHERE a.name = ? AND e.name = ?`, app, env).
-		Scan(&e.ID, &e.App, &e.Name, &e.Current, &e.Variables, &updates, &rehearsal, &created)
+		Scan(&e.ID, &e.App, &e.Name, &e.Current, &e.Variables, &updates, &rehearsal, &proxyErr, &created)
 	if err != nil {
 		return Environment{}, notFound(fmt.Sprintf("environment %q of %q", env, app), err)
 	}
-	e.Updates = UpdateMode(updates)
+	e.Updates, e.ProxyError = UpdateMode(updates), proxyErr.String
 	json.Unmarshal([]byte(rehearsal), &e.Rehearsal)
 	e.Created = pt(created)
 	hosts, err := strings1(ctx, s.DB, `SELECT host FROM apps_environment_hosts WHERE environment_id = ? ORDER BY position, host`, e.ID)
@@ -591,6 +592,17 @@ func (s *Store) UpdateEnvironment(ctx context.Context, environment int64, update
 	}
 	r, _ := json.Marshal(rehearsal)
 	res, err := s.DB.ExecContext(ctx, `UPDATE apps_environments SET updates = ?, rehearsal = ? WHERE id = ?`, string(updates), string(r), environment)
+	return rowsOrNotFound(res, err, "environment")
+}
+
+// SetProxyError records that loading an environment's sites into Caddy
+// failed, in words; "" records that Caddy has them.
+func (s *Store) SetProxyError(ctx context.Context, environment int64, msg string) error {
+	var v any
+	if msg != "" {
+		v = msg
+	}
+	res, err := s.DB.ExecContext(ctx, `UPDATE apps_environments SET proxy_error = ? WHERE id = ?`, v, environment)
 	return rowsOrNotFound(res, err, "environment")
 }
 
