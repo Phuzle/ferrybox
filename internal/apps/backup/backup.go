@@ -45,6 +45,8 @@ const LabelRestore = "com.phuzle.ferrybox.restore"
 // reaches, and the database's name in it (none for Redis, whose dump is the
 // whole server).
 type Target struct {
+	// Host is where the container runs ("" for this machine).
+	Host      string `json:"host,omitempty"`
 	Kind      string `json:"kind"`
 	Container string `json:"container"`
 	Database  string `json:"database,omitempty"`

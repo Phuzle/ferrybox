@@ -18,6 +18,7 @@ case $1 in
 sql) exec psql -X -q -A -t -F "$(printf '\t')" -v ON_ERROR_STOP=1 --no-password -d "$2" ;;
 load) exec psql -X -q -v ON_ERROR_STOP=1 --single-transaction --no-password -d "$2" -o /dev/null ;;
 tool) psql --version ;;
+dump) exec pg_dump --no-password --format=plain -d "$2" ;;
 free) free "${PGDATA:-/var/lib/postgresql/data}" ;;
 esac
 `

@@ -19,6 +19,12 @@ op=$1 db=$2 src=$3
 case $op in
 js) command -v mongosh >/dev/null 2>&1 || fail "mongosh is not in the container"
   exec mongosh --quiet --norc mongodb://127.0.0.1:27017/admin --eval "$db" ;;
+dump) command -v mongodump >/dev/null 2>&1 || fail "mongodump is not in the container"
+  set -- --host=127.0.0.1 --archive --quiet "--db=$db"
+  if [ -z "$FBX_U" ]; then exec mongodump "$@"; fi
+  c=$(mktemp); trap 'rm -f "$c"' EXIT; chmod 600 "$c"
+  printf 'password: "%s"\n' "$(printf '%s' "$FBX_P" | sed 's/\\/\\\\/g; s/"/\\"/g')" >"$c"
+  mongodump "$@" "--username=$FBX_U" --authenticationDatabase=admin "--config=$c" ;;
 load) command -v mongorestore >/dev/null 2>&1 || fail "mongorestore is not in the container"
   set -- --host=127.0.0.1 --archive --stopOnError --quiet "--nsInclude=$src.*" "--nsFrom=$src.*" "--nsTo=$db.*"
   if [ -z "$FBX_U" ]; then exec mongorestore "$@"; fi

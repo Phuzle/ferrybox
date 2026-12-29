@@ -45,7 +45,7 @@ type Plan struct {
 // same database gives the same names, so a second load of it is refused
 // until the first is thrown away.
 func KeyFor(t Target, dumpSum string) string {
-	h := sha256.Sum256([]byte(t.Kind + "\x00" + t.Container + "\x00" + t.Database + "\x00" + dumpSum))
+	h := sha256.Sum256([]byte(t.Host + "\x00" + t.Kind + "\x00" + t.Container + "\x00" + t.Database + "\x00" + dumpSum))
 	return hex.EncodeToString(h[:])[:8]
 }
 
@@ -195,6 +195,31 @@ func (e *Engine) Swap(ctx context.Context, t Target, in, out, key string) error 
 		return errors.Join(fmt.Errorf("%s is there already", out), err)
 	}
 	return drv.swap(ctx, in, out, key)
+}
+
+// Dump writes a dump of the database in use to w, made by the server's own
+// tool in its container and checked as Sync checks a backup. It only reads.
+func (e *Engine) Dump(ctx context.Context, t Target, w io.Writer) error {
+	if err := t.Check(); err != nil {
+		return err
+	}
+	script, args := map[string]string{Postgres: pgScript, MySQL: myScript, MongoDB: mongoScript, Redis: redisScript}[t.Kind], []string{"dump", t.Database}
+	switch t.Kind {
+	case MongoDB:
+		args = append(args, "")
+	case Redis:
+		args = []string{"rdb"}
+	}
+	pr, pw := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		err := shell(ctx, e.Run, t.Container, script, args, nil, pw)
+		pw.CloseWithError(err)
+		done <- err
+	}()
+	_, err := io.Copy(w, pull.CheckedDump(t.Kind, pr))
+	pr.CloseWithError(errors.New("stopped"))
+	return errors.Join(err, <-done)
 }
 
 // Drop removes name, a database this restore made. It is never the one in
