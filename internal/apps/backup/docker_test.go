@@ -59,8 +59,8 @@ func realKinds(pw string) []realKind {
 		},
 		{
 			kind: Redis, image: "redis:8-alpine",
-			tool:   []string{"sh", "-c", `for c in $1; do redis-cli $(echo "$c" | tr , ' ') >/dev/null; done; redis-cli DBSIZE`, "sh"},
-			seed:   "SET,a,1 SET,b,2 SET,c,3", damage: "DEL,b DEL,c SET,oops,9",
+			tool: []string{"sh", "-c", `for c in $1; do redis-cli $(echo "$c" | tr , ' ') >/dev/null; done; redis-cli DBSIZE`, "sh"},
+			seed: "SET,a,1 SET,b,2 SET,c,3", damage: "DEL,b DEL,c SET,oops,9",
 			count: "", dump: []string{"redis-cli", "--rdb", "-"},
 		},
 	}
