@@ -50,6 +50,10 @@ type Target struct {
 	Kind      string `json:"kind"`
 	Container string `json:"container"`
 	Database  string `json:"database,omitempty"`
+	// App and Environment are whose database it is, when an app's: its
+	// containers are stopped during a swap.
+	App         string `json:"app,omitempty"`
+	Environment string `json:"environment,omitempty"`
 }
 
 // Errors.
@@ -88,6 +92,16 @@ func (t Target) Check() error {
 		if t.Database != "" {
 			return refuse("a redis dump is the whole server: give no database")
 		}
+	default:
+		return refuse("%q is not a database kind a restore knows (postgres, mysql, mongodb, redis)", clip(t.Kind))
+	}
+	return t.checkPlace()
+}
+
+// checkPlace checks the kind and the container only.
+func (t Target) checkPlace() error {
+	switch t.Kind {
+	case Postgres, MySQL, MongoDB, Redis:
 	default:
 		return refuse("%q is not a database kind a restore knows (postgres, mysql, mongodb, redis)", clip(t.Kind))
 	}

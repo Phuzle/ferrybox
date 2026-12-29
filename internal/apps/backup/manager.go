@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -42,10 +44,19 @@ type Restore struct {
 	Error    string    `json:"error,omitempty"`
 	// OldRemoved: after a swap, the user removed the old database, so
 	// there is no way back.
-	OldRemoved bool      `json:"old_removed,omitempty"`
-	CanGoBack  bool      `json:"can_go_back"`
-	Made       time.Time `json:"made"`
-	Changed    time.Time `json:"changed"`
+	OldRemoved bool `json:"old_removed,omitempty"`
+	// InUseFrom and InUseTo are when it was last put in use and stopped
+	// being in use (by going back).
+	InUseFrom string `json:"in_use_from,omitempty"`
+	InUseTo   string `json:"in_use_to,omitempty"`
+	// SupersededBy is a newer restore of the same database swapped in over
+	// this one: only the newest swap has a way back.
+	SupersededBy int64 `json:"superseded_by,omitempty"`
+	// Warning is what went wrong that did not stop it.
+	Warning   string    `json:"warning,omitempty"`
+	CanGoBack bool      `json:"can_go_back"`
+	Made      time.Time `json:"made"`
+	Changed   time.Time `json:"changed"`
 }
 
 // Compare is a table in the backup (rows in the restored database) and now
@@ -89,7 +100,7 @@ type Manager struct {
 	Log      *slog.Logger
 
 	mu     sync.Mutex
-	busy   map[int64]bool
+	busy   map[string]bool
 	wg     sync.WaitGroup
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -117,21 +128,55 @@ const (
 )
 
 // Start marks what was under way when ferrybox stopped. A load that was cut
-// off left a new database that is not in use; a swap that was cut off is
-// looked at by the user, as only they know whether the app was writing.
+// off left a new database that is not in use. A swap that was cut off went
+// on, on the host; what it did is looked at there (settle), in the
+// background.
 func (m *Manager) Start(ctx context.Context) error {
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	if m.Tokens == nil {
 		m.Tokens = &confirm.Tokens{}
 	}
 	now := m.now().Format(time.RFC3339)
-	_, err := m.DB.ExecContext(ctx, `UPDATE apps_backup_restores SET state = ?, progress = '',
-  error = 'ferrybox stopped while it loaded; throw it away and load it again', changed_at = ? WHERE state = ?`, StateFailed, now, StateLoading)
-	if err == nil {
-		_, err = m.DB.ExecContext(ctx, `UPDATE apps_backup_restores SET progress = '',
-  error = 'ferrybox stopped during the swap; look at both databases before you use them', changed_at = ? WHERE progress IN (?, ?)`, now, progressSwapping, progressBack)
+	if _, err := m.DB.ExecContext(ctx, `UPDATE apps_backup_restores SET state = ?, progress = '',
+  error = 'ferrybox stopped while it loaded; throw it away and load it again', changed_at = ? WHERE state = ?`, StateFailed, now, StateLoading); err != nil {
+		return err
 	}
-	return err
+	rows, err := m.DB.QueryContext(ctx, `SELECT `+restoreCols+` FROM apps_backup_restores WHERE progress IN (?, ?)`, progressSwapping, progressBack)
+	if err != nil {
+		return err
+	}
+	var cut []Restore
+	for rows.Next() {
+		r, err := scanRestore(rows)
+		if err != nil {
+			rows.Close()
+			return err
+		}
+		cut = append(cut, r)
+	}
+	rows.Close()
+	for _, r := range cut {
+		m.wg.Add(1)
+		go func() {
+			defer m.wg.Done()
+			key := dbKey(r.Target)
+			for !m.hold(key) { // a swap asked for meanwhile waits
+				select {
+				case <-m.ctx.Done():
+					return
+				case <-time.After(time.Second):
+				}
+			}
+			defer m.release(key)
+			back := r.Progress == progressBack
+			in, out := r.Aside, r.Before
+			if back {
+				in, out = r.Before, r.Aside
+			}
+			m.settle(m.ctx, r, back, in, out, errors.New("ferrybox stopped during it"))
+		}()
+	}
+	return rows.Err()
 }
 
 // Stop cancels loads under way and waits for them.
@@ -191,14 +236,14 @@ func (m *Manager) start(ctx context.Context, scope, service, snapshot string, p 
 		return Restore{}, err
 	}
 	id, _ := res.LastInsertId()
-	m.hold(id)
+	m.hold(loadKey(id))
 	m.wg.Add(1)
 	go func() {
 		defer m.wg.Done()
 		if done != nil {
 			defer done()
 		}
-		defer m.release(id)
+		defer m.release(loadKey(id))
 		m.load(id, p, open)
 	}()
 	return m.Get(ctx, id)
@@ -263,33 +308,41 @@ func (m *Manager) changed(id int64) {
 	}
 }
 
-// hold marks id as being worked on; it fails if it already is.
-func (m *Manager) hold(id int64) bool {
+// hold marks key (a restore's "r<id>", a database's dbKey) as being worked
+// on; it fails if it already is.
+func (m *Manager) hold(key string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.busy == nil {
-		m.busy = map[int64]bool{}
+		m.busy = map[string]bool{}
 	}
-	if m.busy[id] {
+	if m.busy[key] {
 		return false
 	}
-	m.busy[id] = true
+	m.busy[key] = true
 	return true
 }
 
-func (m *Manager) release(id int64) {
+func (m *Manager) release(key string) {
 	m.mu.Lock()
-	delete(m.busy, id)
+	delete(m.busy, key)
 	m.mu.Unlock()
 }
 
-const restoreCols = `id, scope, service, snapshot, target, key, aside, before, dump_sum, dump_size, state, progress, tables, size, error, old_removed, created_at, changed_at`
+// dbKey names a database, for the lock of its swaps and the newest swap.
+func dbKey(t Target) string {
+	return t.Host + "\x00" + t.Kind + "\x00" + t.Container + "\x00" + t.Database
+}
+
+func loadKey(id int64) string { return fmt.Sprintf("r%d", id) }
+
+const restoreCols = `id, scope, service, snapshot, target, key, aside, before, dump_sum, dump_size, state, progress, tables, size, error, old_removed, swapped_at, back_at, superseded_by, warning, created_at, changed_at`
 
 func scanRestore(row interface{ Scan(...any) error }) (Restore, error) {
 	var r Restore
 	var target, tables, made, changed string
 	err := row.Scan(&r.ID, &r.Scope, &r.Service, &r.Snapshot, &target, &r.Key, &r.Aside, &r.Before, &r.DumpSum, &r.DumpSize,
-		&r.State, &r.Progress, &tables, &r.Size, &r.Error, &r.OldRemoved, &made, &changed)
+		&r.State, &r.Progress, &tables, &r.Size, &r.Error, &r.OldRemoved, &r.InUseFrom, &r.InUseTo, &r.SupersededBy, &r.Warning, &made, &changed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, ErrNotFound
 	}
@@ -300,7 +353,7 @@ func scanRestore(row interface{ Scan(...any) error }) (Restore, error) {
 	_ = json.Unmarshal([]byte(tables), &r.Tables)
 	r.Made, _ = time.Parse(time.RFC3339, made)
 	r.Changed, _ = time.Parse(time.RFC3339, changed)
-	r.CanGoBack = r.State == StateSwapped && !r.OldRemoved
+	r.CanGoBack = r.State == StateSwapped && !r.OldRemoved && r.SupersededBy == 0
 	return r, nil
 }
 
@@ -328,78 +381,187 @@ func (m *Manager) List(ctx context.Context, scope string) ([]Restore, error) {
 }
 
 // step runs f on restore id if it is in one of states, with a confirm token
-// for target when confirmed. It holds id while f runs.
-func (m *Manager) step(ctx context.Context, id int64, token string, confirmed bool, target func(Restore) string, states []string, f func(Restore) error) (Restore, error) {
+// for target when confirmed (target "" asks none). It holds the database
+// while f runs, on the manager's context: closing the page does not stop
+// it, and the answer waits for it unless the request ends first.
+func (m *Manager) step(ctx context.Context, id int64, token string, confirmed bool, target func(Restore) string, states []string, f func(context.Context, Restore) error) (Restore, error) {
 	r, err := m.Get(ctx, id)
 	if err != nil {
 		return r, err
 	}
-	ok := false
-	for _, s := range states {
-		ok = ok || r.State == s
-	}
-	if !ok {
+	if !slices.Contains(states, r.State) {
 		return r, fmt.Errorf("%w: the restore is %s", ErrState, r.State)
 	}
 	if confirmed {
-		t := target(r)
-		if token == "" {
-			tok, exp := m.Tokens.Issue(m.now(), t)
-			return r, &ConfirmNeeded{Token: tok, Expires: exp, Target: t}
-		}
-		if _, err := m.Tokens.Take(m.now(), token, t); err != nil {
-			return r, err
+		if t := target(r); t != "" {
+			if token == "" {
+				tok, exp := m.Tokens.Issue(m.now(), t)
+				return r, &ConfirmNeeded{Token: tok, Expires: exp, Target: t, Warning: confirmText(t)}
+			}
+			if _, err := m.Tokens.Take(m.now(), token, t); err != nil {
+				return r, err
+			}
 		}
 	}
-	if !m.hold(id) {
-		return r, fmt.Errorf("%w: something else is being done with it", ErrState)
+	key := dbKey(r.Target)
+	if !m.hold(key) {
+		return r, fmt.Errorf("%w: something else is being done with this database", ErrState)
 	}
-	defer m.release(id)
-	if err := f(r); err != nil {
+	done := make(chan error, 1)
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		defer m.release(key)
+		done <- f(context.WithoutCancel(m.ctx), r)
+	}()
+	select {
+	case err = <-done:
+	case <-ctx.Done():
+		return r, ctx.Err()
+	}
+	if err != nil {
 		return r, err
 	}
 	return m.Get(ctx, id)
 }
 
+// confirmText is what the yes says, for the screens: the target's text
+// after its id.
+func confirmText(target string) string {
+	if _, t, ok := strings.Cut(target, ": "); ok {
+		return t
+	}
+	return ""
+}
+
+const quietText = "The app's web, worker and job containers are stopped for the swap and started after it, so the app is away for a short time."
+
 // Swap puts the restored database in use and keeps the old one. It needs a
 // yes: without a token the answer is a *ConfirmNeeded.
 func (m *Manager) Swap(ctx context.Context, id int64, token string) (Restore, error) {
 	return m.step(ctx, id, token, true, func(r Restore) string {
-		return fmt.Sprintf("restore %d swap %q in for %q in %q, keep the old one as %q", r.ID, r.Aside, live(r.Target), r.Target.Container, r.Before)
-	}, []string{StateReady}, func(r Restore) error {
+		return fmt.Sprintf("restore %d swap %q in for %q in %q, keep the old one as %q: %s", r.ID, r.Aside, live(r.Target), r.Target.Container, r.Before, quietFor(r.Target))
+	}, []string{StateReady}, func(ctx context.Context, r Restore) error {
 		m.set(r.ID, StateReady, progressSwapping, "", nil, 0)
-		if err := m.engine(r.Target).Swap(ctx, r.Target, r.Aside, r.Before, r.Key); err != nil {
-			m.set(r.ID, StateReady, "", "The swap failed: "+err.Error(), nil, 0)
-			return err
+		warn, err := m.engine(r.Target).Swap(ctx, r.Target, r.Aside, r.Before, r.Key)
+		if err != nil {
+			return m.settle(ctx, r, false, r.Aside, r.Before, err)
 		}
-		m.set(r.ID, StateSwapped, "", "", nil, 0)
+		m.swappedIn(ctx, r, warn)
 		return nil
 	})
+}
+
+func quietFor(t Target) string {
+	if t.App == "" {
+		return "stop what writes to it first."
+	}
+	return quietText
+}
+
+// swappedIn records that r is in use now: older swaps of the same database
+// have no way back any more.
+func (m *Manager) swappedIn(ctx context.Context, r Restore, warn []string) {
+	now := m.now().Format(time.RFC3339)
+	tj, _ := json.Marshal(r.Target)
+	_, err := m.DB.ExecContext(ctx, `UPDATE apps_backup_restores SET state = ?, progress = '', error = '', warning = ?, swapped_at = ?, back_at = '', changed_at = ? WHERE id = ?`,
+		StateSwapped, strings.Join(warn, "; "), now, now, r.ID)
+	if err == nil {
+		_, err = m.DB.ExecContext(ctx, `UPDATE apps_backup_restores SET superseded_by = ?, changed_at = ? WHERE target = ? AND state = ? AND id <> ? AND superseded_by = 0`,
+			r.ID, now, string(tj), StateSwapped, r.ID)
+	}
+	if err != nil && m.Log != nil {
+		m.Log.Error("restore: could not save the swap", "id", r.ID, "err", err)
+	}
+	m.changed(r.ID)
+}
+
+// wentBack records that r is not in use any more: the restore it had
+// superseded has its way back again.
+func (m *Manager) wentBack(ctx context.Context, r Restore, warn []string) {
+	now := m.now().Format(time.RFC3339)
+	_, err := m.DB.ExecContext(ctx, `UPDATE apps_backup_restores SET state = ?, progress = '', error = '', warning = ?, back_at = ?, changed_at = ? WHERE id = ?`,
+		StateReady, strings.Join(warn, "; "), now, now, r.ID)
+	if err == nil {
+		_, err = m.DB.ExecContext(ctx, `UPDATE apps_backup_restores SET superseded_by = 0, changed_at = ? WHERE superseded_by = ?`, now, r.ID)
+	}
+	if err != nil && m.Log != nil {
+		m.Log.Error("restore: could not save going back", "id", r.ID, "err", err)
+	}
+	m.changed(r.ID)
+}
+
+// settle looks at the server after a swap (back: the way back) of in for
+// out ended with cause, or was cut off: what is there says whether it took
+// place, and the state follows. Nothing changed on a busy host or a
+// refusal. When it cannot tell, the state stays with the error.
+func (m *Manager) settle(ctx context.Context, r Restore, back bool, in, out string, cause error) error {
+	from := StateReady
+	if back {
+		from = StateSwapped
+	}
+	if errors.Is(cause, ErrBusy) || errors.Is(cause, ErrRefused) {
+		m.set(r.ID, from, "", "", nil, 0)
+		return cause
+	}
+	ok, err := m.engine(r.Target).Swapped(ctx, r.Target, in, out, r.Key)
+	switch {
+	case err != nil:
+		m.set(r.ID, from, "", sentence(cause.Error())+" Ferrybox could not tell what it did ("+err.Error()+"): look at both databases before you use them.", nil, 0)
+		return cause
+	case ok && back:
+		m.wentBack(ctx, r, []string{"the answer was lost, but going back took place (" + cause.Error() + ")"})
+		return nil
+	case ok:
+		m.swappedIn(ctx, r, []string{"the answer was lost, but the swap took place (" + cause.Error() + ")"})
+		return nil
+	}
+	what := "The swap"
+	if back {
+		what = "Going back"
+	}
+	m.set(r.ID, from, "", what+" did not take place: "+cause.Error(), nil, 0)
+	return cause
 }
 
 // Back is the way back after a swap: the old database is in use again, and
 // the restored one is next to it again (with what was written to it since).
+// Only the newest swap of a database has one.
 func (m *Manager) Back(ctx context.Context, id int64, token string) (Restore, error) {
+	if r, err := m.Get(ctx, id); err == nil {
+		switch {
+		case r.State == StateSwapped && r.SupersededBy != 0:
+			return r, fmt.Errorf("%w: restore %d was swapped in after this one; go back on that one first", ErrState, r.SupersededBy)
+		case r.State == StateSwapped && r.OldRemoved:
+			return r, fmt.Errorf("%w: the old database was removed, so there is no way back", ErrState)
+		}
+	}
 	return m.step(ctx, id, token, true, func(r Restore) string {
-		return fmt.Sprintf("restore %d back: %q in for %q in %q, keep the restored one as %q", r.ID, r.Before, live(r.Target), r.Target.Container, r.Aside)
-	}, []string{StateSwapped}, func(r Restore) error {
-		if r.OldRemoved {
-			return fmt.Errorf("%w: the old database was removed, so there is no way back", ErrState)
+		return fmt.Sprintf("restore %d back: %q in for %q in %q, keep the restored one as %q: %s", r.ID, r.Before, live(r.Target), r.Target.Container, r.Aside, quietFor(r.Target))
+	}, []string{StateSwapped}, func(ctx context.Context, r Restore) error {
+		if r.OldRemoved || r.SupersededBy != 0 {
+			return fmt.Errorf("%w: there is no way back from this restore", ErrState)
 		}
 		m.set(r.ID, StateSwapped, progressBack, "", nil, 0)
-		if err := m.engine(r.Target).Swap(ctx, r.Target, r.Before, r.Aside, r.Key); err != nil {
-			m.set(r.ID, StateSwapped, "", "Going back failed: "+err.Error(), nil, 0)
-			return err
+		warn, err := m.engine(r.Target).Swap(ctx, r.Target, r.Before, r.Aside, r.Key)
+		if err != nil {
+			return m.settle(ctx, r, true, r.Before, r.Aside, err)
 		}
-		m.set(r.ID, StateReady, "", "", nil, 0)
+		m.wentBack(ctx, r, warn)
 		return nil
 	})
 }
 
-// ThrowAway removes the restored database, which is not in use. It needs no
-// yes: nothing in use changes.
-func (m *Manager) ThrowAway(ctx context.Context, id int64) (Restore, error) {
-	return m.step(ctx, id, "", false, nil, []string{StateReady, StateFailed}, func(r Restore) error {
+// ThrowAway removes the restored database, which is not in use. Once it was
+// in use, what was written to it then goes with it, so that needs a yes that
+// says when.
+func (m *Manager) ThrowAway(ctx context.Context, id int64, token string) (Restore, error) {
+	return m.step(ctx, id, token, true, func(r Restore) string {
+		if r.InUseFrom == "" {
+			return ""
+		}
+		return fmt.Sprintf("restore %d throw away %q in %q: it was in use from %s to %s, and what was written to it then is lost with it.", r.ID, r.Aside, r.Target.Container, r.InUseFrom, r.InUseTo)
+	}, []string{StateReady, StateFailed}, func(ctx context.Context, r Restore) error {
 		if r.Error != "" && r.State == StateFailed {
 			// A load that failed removed its database already, unless
 			// ferrybox stopped in the middle.
@@ -420,8 +582,8 @@ func (m *Manager) ThrowAway(ctx context.Context, id int64) (Restore, error) {
 // back, so it needs a yes.
 func (m *Manager) RemoveOld(ctx context.Context, id int64, token string) (Restore, error) {
 	return m.step(ctx, id, token, true, func(r Restore) string {
-		return fmt.Sprintf("restore %d remove the old database %q in %q", r.ID, r.Before, r.Target.Container)
-	}, []string{StateSwapped}, func(r Restore) error {
+		return fmt.Sprintf("restore %d remove the old database %q in %q: there is no way back after it.", r.ID, r.Before, r.Target.Container)
+	}, []string{StateSwapped}, func(ctx context.Context, r Restore) error {
 		if r.OldRemoved {
 			return nil
 		}

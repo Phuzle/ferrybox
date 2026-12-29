@@ -7,6 +7,7 @@ import (
 	"io"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -36,10 +37,22 @@ var (
 func (f *fakePG) Run(_ context.Context, argv []string, stdin io.Reader, stdout io.Writer) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if len(argv) < 2 || argv[len(argv)-3] != "sh" {
+	say := func(s string) error {
+		if stdout == nil {
+			return nil
+		}
+		_, err := io.WriteString(stdout, s)
+		return err
+	}
+	if len(argv) > 2 && argv[0] == "docker" && argv[1] == "inspect" {
+		return say("PATH=/usr/bin\nPOSTGRES_DB=shop\n")
+	}
+	c := slices.Index(argv, "-c")
+	if c < 0 || len(argv) < c+5 {
 		return fmt.Errorf("unexpected %q", argv)
 	}
-	op, name := argv[len(argv)-2], argv[len(argv)-1]
+	args := argv[c+3:]
+	op, name := args[0], args[1]
 	var in string
 	if stdin != nil {
 		b, err := io.ReadAll(stdin)
@@ -48,7 +61,9 @@ func (f *fakePG) Run(_ context.Context, argv []string, stdin io.Reader, stdout i
 		}
 		in = string(b)
 	}
-	say := func(s string) error { _, err := io.WriteString(stdout, s); return err }
+	if op == "swap" {
+		op, in = "sql", name
+	}
 	if f.failSQL != "" && strings.Contains(in, f.failSQL) {
 		return &RunError{Code: 3, Stderr: "ERROR: " + f.failSQL}
 	}
@@ -60,6 +75,9 @@ func (f *fakePG) Run(_ context.Context, argv []string, stdin io.Reader, stdout i
 	case "dump":
 		return say(pgDump)
 	case "load":
+		if len(args) < 3 || !strings.HasPrefix(args[2], "fbx_load_") {
+			return fmt.Errorf("loaded as %q", args)
+		}
 		f.calls = append(f.calls, "load "+name)
 		f.dbs[name] = int64(len(regexp.MustCompile(`(?m)^\d+\t`).FindAllString(in, -1)))
 		return nil
@@ -68,7 +86,16 @@ func (f *fakePG) Run(_ context.Context, argv []string, stdin io.Reader, stdout i
 	case strings.Contains(in, "SHOW server_version"):
 		return say("17.2\n")
 	case strings.Contains(in, "pg_get_userbyid"):
-		return say("app\tUTF8\n")
+		return say("app\n")
+	case strings.Contains(in, "pg_encoding_to_char"):
+		return say("UTF8\ten_US.utf8\ten_US.utf8\n")
+	case strings.Contains(in, "CREATE ROLE"), strings.Contains(in, "REASSIGN OWNED"), strings.Contains(in, "DROP ROLE") && !strings.Contains(in, "DROP DATABASE"):
+	case strings.Contains(in, "NOT datistemplate"):
+		var l []string
+		for n := range f.dbs {
+			l = append(l, n)
+		}
+		return say(strings.Join(l, "\n") + "\n")
 	case strings.Contains(in, "CREATE DATABASE"):
 		n := pgCreateRE.FindStringSubmatch(in)[1]
 		f.calls = append(f.calls, "create "+n)
@@ -176,7 +203,7 @@ func TestManagerFlow(t *testing.T) {
 	if f.dbs["shop"] != 2 || f.dbs[r.Before] != 1 {
 		t.Fatalf("after the swap: %v", f.dbs)
 	}
-	if _, err := m.ThrowAway(ctx, r.ID); !errors.Is(err, ErrState) {
+	if _, err := m.ThrowAway(ctx, r.ID, ""); !errors.Is(err, ErrState) {
 		t.Fatalf("throw away after the swap: %v", err)
 	}
 	_, err = m.Back(ctx, r.ID, "")
@@ -223,7 +250,7 @@ func TestManagerRefusesFirst(t *testing.T) {
 		"newer":       {strings.ReplaceAll(pgDump, "database version 17.2", "database version 18.1"), 10 << 30, "newer"},
 		"newer tool":  {strings.ReplaceAll(pgDump, "pg_dump version 17.2", "pg_dump version 17.9"), 10 << 30, "newer"},
 		"little disk": {pgDump, 1 << 20, "disk"},
-		"outside":     {strings.Replace(pgDump, "SET statement", "\\connect postgres\nSET statement", 1), 10 << 30, "outside"},
+		"outside":     {strings.Replace(pgDump, "SET statement", "\\connect postgres\nSET statement", 1), 10 << 30, "client command"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := &fakePG{dbs: map[string]int64{"shop": 1}, free: c.free}
@@ -258,7 +285,7 @@ func TestManagerLoadFails(t *testing.T) {
 	if _, ok := f.dbs[r.Aside]; ok || f.dbs["shop"] != 1 {
 		t.Fatalf("after a failed load: %v", f.dbs)
 	}
-	if r, err = m.ThrowAway(ctx, r.ID); err != nil || r.State != StateThrownAway {
+	if r, err = m.ThrowAway(ctx, r.ID, ""); err != nil || r.State != StateThrownAway {
 		t.Fatalf("%+v %v", r, err)
 	}
 }

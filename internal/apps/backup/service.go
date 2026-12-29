@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -44,6 +45,12 @@ func (s *Service) Name() string { return "apps-backup" }
 // Start opens the restores and marks those ferrybox stopped in.
 func (s *Service) Start(ctx context.Context, h daemon.Host) (func(context.Context) error, error) {
 	s.dir = filepath.Join(h.Workspace().Dir, "tmp", "apps-backup")
+	// Dumps of a fill cut off by a stop (real people's data) go.
+	if old, _ := filepath.Glob(filepath.Join(s.dir, "fill-*.dump")); len(old) > 0 {
+		for _, f := range old {
+			_ = os.Remove(f)
+		}
+	}
 	s.m = &Manager{DB: h.DB().DB, Engine: &Engine{Run: Local{}}, Log: h.Logger(), Hosts: s.runner}
 	if err := s.m.Start(ctx); err != nil {
 		return nil, err
@@ -90,6 +97,7 @@ const (
 type Database struct {
 	Service   string     `json:"service"`
 	Engine    string     `json:"engine"`
+	Database  string     `json:"database,omitempty"`
 	SyncApp   string     `json:"sync_app,omitempty"`
 	Job       string     `json:"job,omitempty"`
 	Schedule  string     `json:"schedule,omitempty"`
@@ -128,8 +136,23 @@ func notFound(err error) error {
 	return err
 }
 
-// Data finds a data service of an environment, as the current version runs it.
+// Data finds a data service of an environment, as the current version runs
+// it, with the database it uses (as kept with its link, else asked of the
+// container).
 func (s *Service) Data(ctx context.Context, app, env, service string) (Data, error) {
+	d, err := s.dataService(ctx, app, env, service)
+	if err != nil {
+		return d, err
+	}
+	picked := ""
+	if l, err := LinkOf(ctx, s.m.DB, d.Env, d.Service); err == nil {
+		picked = l.Database
+	}
+	d.Target.Database, err = s.engine(d.Target).FindDatabase(ctx, d.Target, picked)
+	return d, err
+}
+
+func (s *Service) dataService(ctx context.Context, app, env, service string) (Data, error) {
 	all, err := s.DataServices(ctx, app, env)
 	if err != nil {
 		return Data{}, err
@@ -142,8 +165,11 @@ func (s *Service) Data(ctx context.Context, app, env, service string) (Data, err
 	return Data{}, fmt.Errorf("%w: %s has no data service %q", ErrNotFound, env, service)
 }
 
+// engine is the Engine on t's host.
+func (s *Service) engine(t Target) *Engine { return s.m.engine(t) }
+
 // DataServices gives an environment's data services that run a database
-// this part knows.
+// this part knows. Their Target has no database yet (Data finds it).
 func (s *Service) DataServices(ctx context.Context, app, env string) ([]Data, error) {
 	st := s.Apps()
 	e, err := st.Environment(ctx, app, env)
@@ -156,16 +182,6 @@ func (s *Service) DataServices(ctx context.Context, app, env string) ([]Data, er
 	v, err := st.Version(ctx, e.ID, e.Current)
 	if err != nil {
 		return nil, notFound(err)
-	}
-	vars, _, err := st.Variables(ctx, e.ID)
-	if err != nil {
-		return nil, err
-	}
-	plain := map[string]string{}
-	for _, x := range vars {
-		if !x.Secret {
-			plain[x.Name] = x.Value
-		}
 	}
 	var out []Data
 	for _, svc := range v.Services {
@@ -183,35 +199,10 @@ func (s *Service) DataServices(ctx context.Context, app, env string) ([]Data, er
 		}
 		out = append(out, Data{
 			Scope: fmt.Sprintf("app:%d", e.ID), Env: e.ID, Service: svc.Name,
-			Target: Target{Host: e.Hosts[0].Host, Kind: kind, Container: fmt.Sprintf(apps.DataContainer, app, env, svc.Name), Database: databaseOf(kind, plain)},
+			Target: Target{Host: e.Hosts[0].Host, Kind: kind, Container: fmt.Sprintf(apps.DataContainer, app, env, svc.Name), App: app, Environment: env},
 		})
 	}
 	return out, nil
-}
-
-// databaseOf is the database's name, from the variables the official images
-// read.
-func databaseOf(kind string, vars map[string]string) string {
-	pick := func(names ...string) string {
-		for _, n := range names {
-			if v := vars[n]; v != "" {
-				return v
-			}
-		}
-		return ""
-	}
-	switch kind {
-	case Postgres:
-		if db := pick("POSTGRES_DB", "POSTGRES_USER"); db != "" {
-			return db
-		}
-		return "postgres"
-	case MySQL:
-		return pick("MARIADB_DATABASE", "MYSQL_DATABASE")
-	case MongoDB:
-		return pick("MONGO_INITDB_DATABASE")
-	}
-	return ""
 }
 
 // dumpPath is where Sync keeps the dump of d in a snapshot of its job.
@@ -286,7 +277,7 @@ func (s *Service) database(ctx context.Context, d Data) Database {
 		db.Why = "Not backed up yet"
 		return db
 	}
-	db.SyncApp, db.Job, db.State = l.Tenant, l.Job, "ok"
+	db.SyncApp, db.Job, db.Database, db.State = l.Tenant, l.Job, l.Database, "ok"
 	if s.Pull != nil {
 		if sc, err := s.Pull.Schedule(ctx, l.Tenant, l.Job); err == nil {
 			db.Schedule, db.Last = timingText(sc.Timing), sc.LastGood
@@ -322,37 +313,71 @@ func timingText(t pull.Timing) string {
 	return t.Kind
 }
 
-// link is POST E/databases/{service}/link {schedule: Timing}: a Sync job
-// that dumps the data service with its own tool, on its schedule.
+// SyncName is the Sync app of an environment's backups: made of its id, so
+// it never meets another environment's, nor one of an app made again.
+func SyncName(env int64) string { return fmt.Sprintf("app-%d", env) }
+
+// link is POST E/databases/{service}/link {schedule: Timing, database?}: a
+// Sync job that dumps the data service with its own tool, on its schedule.
+// The link is kept first, so a Sync job is never made without one; a Sync
+// app or job ferrybox did not make is never taken over.
 func (s *Service) link(w http.ResponseWriter, r *http.Request) {
 	ctx, app, env := r.Context(), r.PathValue("app"), r.PathValue("env")
-	d, err := s.Data(ctx, app, env, r.PathValue("service"))
-	if err != nil {
-		fail(w, err)
-		return
-	}
 	var in struct {
 		Schedule pull.Timing `json:"schedule"`
+		Database string      `json:"database"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
 		fail(w, refuse("the body is not {\"schedule\": {...}}"))
 		return
 	}
-	tenant, job := app+"-"+env, d.Service
-	if !protocol.ValidName(tenant) || !protocol.ValidName(job) || !protocol.ValidSourceName(d.Service) {
-		fail(w, refuse("%s or %s cannot be a Sync name (a-z, 0-9 and -)", tenant, job))
+	d, err := s.dataService(ctx, app, env, r.PathValue("service"))
+	if err != nil {
+		fail(w, err)
 		return
 	}
 	if s.Pull == nil {
 		fail(w, errors.New("Sync is not running"))
 		return
 	}
-	if _, err := s.Pull.LinkJob(ctx, tenant, d.Target.Host, pull.Job{Job: job, Sources: []pull.Source{JobSource(d.Service, d.Target)}}, in.Schedule); err != nil {
-		fail(w, refuse("%v", err))
+	tenant, job := SyncName(d.Env), d.Service
+	if !protocol.ValidName(job) || !protocol.ValidSourceName(d.Service) {
+		fail(w, refuse("the service name %s cannot be a Sync job's (a-z, 0-9 and - only)", d.Service))
 		return
 	}
-	if err := SaveLink(ctx, s.m.DB, Link{EnvironmentID: d.Env, Service: d.Service, Tenant: tenant, Job: job}); err != nil {
+	old, oerr := LinkOf(ctx, s.m.DB, d.Env, d.Service)
+	picked := in.Database
+	if picked == "" && oerr == nil {
+		picked = old.Database
+	}
+	eng := s.engine(d.Target)
+	if d.Target.Database, err = eng.FindDatabase(ctx, d.Target, picked); err != nil {
 		fail(w, err)
+		return
+	}
+	if d.Target.Kind != Redis {
+		if l, err := eng.Look(ctx, d.Target, ""); err != nil {
+			fail(w, err)
+			return
+		} else if len(l.Tables) == 0 {
+			fail(w, refuse("the database %s has no tables, so a backup of it would be empty: pick the one the app uses", d.Target.Database))
+			return
+		}
+	}
+	ours, err := LinkedJobs(ctx, s.m.DB, d.Env)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if err := SaveLink(ctx, s.m.DB, Link{EnvironmentID: d.Env, Service: d.Service, Tenant: tenant, Job: job, Database: d.Target.Database}); err != nil {
+		fail(w, err)
+		return
+	}
+	if _, err := s.Pull.LinkJob(ctx, tenant, d.Target.Host, pull.Job{Job: job, Sources: []pull.Source{JobSource(d.Service, d.Target)}}, in.Schedule, ours); err != nil {
+		if oerr != nil {
+			_ = UnLink(ctx, s.m.DB, d.Env, d.Service)
+		}
+		fail(w, refuse("%v", err))
 		return
 	}
 	writeJSON(w, http.StatusOK, s.database(ctx, d))

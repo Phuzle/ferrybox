@@ -1,0 +1,480 @@
+package backup
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+// The scan of SQL dumps is a first, friendly check: what keeps a dump
+// inside its own database is the load, which runs as a user that has rights
+// on the new database only (postgres.go, mysql.go). The scan reads the dump
+// as the client would: strings, quoted names, comments, dollar quotes and a
+// COPY's data are told apart, statements are split at their semicolons, and
+// every statement is checked with its comments and string contents left
+// out. A client command (a backslash outside strings) is refused wherever it
+// is, but for those the dump tools write themselves.
+
+// stmtKeep: text past it in a statement is not looked at (INSERT values).
+const stmtKeep = 64 << 10
+
+var (
+	// pgStmtBadRE: statements that reach outside the database.
+	pgStmtBadRE  = regexp.MustCompile(`(?i)^((CREATE|DROP|ALTER)\s+(DATABASE|ROLE|USER|GROUP|TABLESPACE|SUBSCRIPTION|SERVER|EVENT\s+TRIGGER|FOREIGN\s+DATA\s+WRAPPER|USER\s+MAPPING)\b|ALTER\s+SYSTEM\b|(SET|RESET)\s+((SESSION|LOCAL)\s+)?(ROLE|SESSION\s+AUTHORIZATION|SESSION_AUTHORIZATION)\b|LOAD\b|CHECKPOINT\b|VACUUM\b|REINDEX\s+(SYSTEM|DATABASE)\b)`)
+	pgCopyStmtRE = regexp.MustCompile(`(?is)^COPY\s+[^;]*?\s+FROM\s+stdin\s*;$`)
+	// pgGrantRoleRE: GRANT or REVOKE of a role (no ON).
+	pgGrantRE    = regexp.MustCompile(`(?is)^(GRANT|REVOKE)\b`)
+	pgOnRE       = regexp.MustCompile(`(?is)\sON\s`)
+	pgExtRE      = regexp.MustCompile(`(?is)^CREATE\s+EXTENSION\s+(IF\s+NOT\s+EXISTS\s+)?("?)([a-z0-9_-]+)("?)(\s+WITH)?(\s+SCHEMA\s+("?)([a-z0-9_]+)("?))?(\s+VERSION\s+'')?\s*;$`)
+	pgRestrictRE = regexp.MustCompile(`^\\(un)?restrict ([A-Za-z0-9]+)\s*$`)
+
+	myStmtBadRE  = regexp.MustCompile(`(?i)^((USE|CONNECT|SOURCE|SYSTEM|DELIMITER)\b|(CREATE|DROP|ALTER)\s+(DATABASE|SCHEMA|USER|ROLE|SERVER|TABLESPACE|LOGFILE)\b|(GRANT|REVOKE|INSTALL|UNINSTALL|SHUTDOWN|KILL|FLUSH|RESET|PURGE|CHANGE\s+(MASTER|REPLICATION)|START\s+(SLAVE|REPLICA)|STOP\s+(SLAVE|REPLICA))\b|SET\s+(PASSWORD|GLOBAL|PERSIST|PERSIST_ONLY|DEFAULT\s+ROLE|ROLE)\b|SET\s+@@(GLOBAL|PERSIST)|LOAD\s+(DATA|XML|INDEX)\b|HANDLER\b|CALL\b)`)
+	myIntoFileRE = regexp.MustCompile(`(?i)\bINTO\s+(OUT|DUMP)FILE\b|\bLOAD_FILE\s*\(`)
+	// mySwapRE: what a MySQL swap cannot move (RENAME TABLE).
+	mySwapRE = regexp.MustCompile("(?i)^CREATE\\s+(OR\\s+REPLACE\\s+)?((ALGORITHM\\s*=\\s*\\w+|DEFINER\\s*=\\s*\\S+|SQL\\s+SECURITY\\s+\\w+)\\s+)*(VIEW|TRIGGER|PROCEDURE|FUNCTION|EVENT|SEQUENCE)\\b|\\bWITH\\s+SYSTEM\\s+VERSIONING\\b")
+	myGTIDRE = regexp.MustCompile(`(?i)\bGTID_PURGED\b|\bSQL_LOG_BIN\b`)
+	myQualRE = regexp.MustCompile("`[^`]*`\\s*\\.\\s*`")
+	// The line MariaDB's dump tool starts with: it puts the client in its
+	// sandbox (no client commands), which is good.
+	mySandboxRE = regexp.MustCompile(`^/\*M!999999\\- enable the sandbox mode \*/\s*$`)
+)
+
+// pgExtensions are the extensions a load may have: ferrybox makes them, as
+// the server's superuser, before the load (the load's user cannot).
+var pgExtensions = []string{"plpgsql", "pgcrypto", "uuid-ossp", "citext", "hstore", "pg_trgm", "btree_gin", "btree_gist", "unaccent", "fuzzystrmatch", "intarray", "ltree", "cube", "earthdistance", "tablefunc", "pg_stat_statements", "postgis", "vector"}
+
+// sqlInfo is what the scan learned for the load.
+type sqlInfo struct {
+	// Restricted: the dump starts with pg_dump's own \restrict line.
+	Restricted bool
+	// Extensions the dump makes (in schema public).
+	Extensions []string
+}
+
+// sqlLexer reads a dump byte by byte, as psql or mysql would.
+type sqlLexer struct {
+	kind string
+	r    *bufio.Reader
+	line int
+	stmt strings.Builder // the statement so far, without comments and string contents
+	// atStart: nothing but blanks since the last statement ended.
+	atStart bool
+	info    sqlInfo
+	key     string // pg's \restrict key
+	stmts   int
+}
+
+func scanSQL(kind string, r io.Reader) (sqlInfo, error) {
+	l := &sqlLexer{kind: kind, r: bufio.NewReaderSize(r, 64<<10), line: 1, atStart: true}
+	err := l.run()
+	return l.info, err
+}
+
+func (l *sqlLexer) next() (byte, error) {
+	b, err := l.r.ReadByte()
+	if b == '\n' {
+		l.line++
+	}
+	return b, err
+}
+
+func (l *sqlLexer) peek() byte {
+	p, err := l.r.Peek(1)
+	if err != nil {
+		return 0
+	}
+	return p[0]
+}
+
+func (l *sqlLexer) keep(s string) {
+	if l.stmt.Len() < stmtKeep {
+		l.stmt.WriteString(s)
+	}
+}
+
+func (l *sqlLexer) bad(format string, a ...any) error {
+	tool := "pg_dump"
+	if l.kind == MySQL {
+		tool = "mysqldump"
+	}
+	return refuse("line %d of the dump %s; a restore loads only what %s writes for one database", l.line, fmt.Sprintf(format, a...), tool)
+}
+
+// restOfLine reads to the end of the line, for a client command.
+func (l *sqlLexer) restOfLine() (string, error) {
+	s, err := l.r.ReadString('\n')
+	if strings.HasSuffix(s, "\n") {
+		l.line++
+	}
+	if errors.Is(err, io.EOF) {
+		err = nil
+	}
+	return strings.TrimRight(s, "\r\n"), err
+}
+
+func (l *sqlLexer) run() error {
+	for {
+		b, err := l.next()
+		if err == io.EOF {
+			if strings.TrimSpace(l.stmt.String()) != "" {
+				return l.end(false)
+			}
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		switch {
+		case b == '\\':
+			if err := l.command(); err != nil {
+				return err
+			}
+			continue
+		case b == '\'':
+			err = l.quoted('\'', l.kind == MySQL || l.escapeString())
+			l.keep("''")
+		case b == '"' && l.kind == MySQL:
+			err = l.quoted('"', true)
+			l.keep(`""`)
+		case b == '"':
+			err = l.ident('"')
+		case b == '`' && l.kind == MySQL:
+			err = l.ident('`')
+		case b == '-' && l.peek() == '-':
+			if l.kind == MySQL {
+				// "--" is a comment only before a blank.
+				l.next()
+				if c := l.peek(); c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != 0 {
+					l.keep("--")
+					continue
+				}
+			}
+			if _, err := l.restOfLine(); err != nil {
+				return err
+			}
+			l.keep(" ")
+			continue
+		case b == '#' && l.kind == MySQL:
+			if _, err := l.restOfLine(); err != nil {
+				return err
+			}
+			l.keep(" ")
+			continue
+		case b == '/' && l.peek() == '*':
+			l.next()
+			if err := l.comment(); err != nil {
+				return err
+			}
+			continue
+		case b == '$' && l.kind == Postgres && !l.afterWord():
+			err = l.dollar()
+		case b == ';':
+			l.keep(";")
+			if err := l.end(true); err != nil {
+				return err
+			}
+			continue
+		default:
+			if l.atStart && (b == ' ' || b == '\t' || b == '\n' || b == '\r') {
+				continue
+			}
+			l.atStart = false
+			l.keep(string(b))
+			continue
+		}
+		l.atStart = false
+		if err != nil {
+			return err
+		}
+	}
+}
+
+// escapeString: a PostgreSQL E'...' string, where backslashes escape.
+func (l *sqlLexer) escapeString() bool {
+	s := l.stmt.String()
+	return len(s) > 0 && (s[len(s)-1] == 'E' || s[len(s)-1] == 'e') && (len(s) == 1 || !isWord(s[len(s)-2]))
+}
+
+func (l *sqlLexer) afterWord() bool {
+	s := l.stmt.String()
+	return len(s) > 0 && isWord(s[len(s)-1])
+}
+
+func isWord(b byte) bool {
+	return b == '_' || b == '$' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= 0x80
+}
+
+// quoted skips a string to its closing q (doubled q is one; with esc, a
+// backslash escapes the next byte).
+func (l *sqlLexer) quoted(q byte, esc bool) error {
+	for {
+		b, err := l.next()
+		if err != nil {
+			return l.cut(err, "a string")
+		}
+		switch {
+		case esc && b == '\\':
+			if _, err := l.next(); err != nil {
+				return l.cut(err, "a string")
+			}
+		case b == q && l.peek() == q:
+			l.next()
+		case b == q:
+			return nil
+		}
+	}
+}
+
+// ident keeps a quoted name.
+func (l *sqlLexer) ident(q byte) error {
+	var sb strings.Builder
+	sb.WriteByte(q)
+	for {
+		b, err := l.next()
+		if err != nil {
+			return l.cut(err, "a quoted name")
+		}
+		sb.WriteByte(b)
+		if b == q {
+			if l.peek() == q {
+				c, _ := l.next()
+				sb.WriteByte(c)
+				continue
+			}
+			l.keep(sb.String())
+			return nil
+		}
+	}
+}
+
+// comment skips a /* */ comment (nested in PostgreSQL). A MySQL comment that
+// starts with ! (or M!) and a version is SQL the server runs: its contents
+// are read on, and its end is skipped where it comes.
+func (l *sqlLexer) comment() error {
+	if l.kind == MySQL {
+		if p, _ := l.r.Peek(11); l.stmts == 0 && string(p) == `M!999999\- ` {
+			rest, err := l.restOfLine()
+			if err != nil || !mySandboxRE.MatchString("/*"+rest) {
+				return errors.Join(l.bad("has a client command inside a comment the server runs"), err)
+			}
+			return nil
+		}
+		p, _ := l.r.Peek(2)
+		if len(p) > 0 && (p[0] == '!' || len(p) > 1 && p[0] == 'M' && p[1] == '!') {
+			if p[0] == 'M' {
+				l.next()
+			}
+			l.next()
+			for c := l.peek(); c >= '0' && c <= '9'; c = l.peek() {
+				l.next()
+			}
+			l.keep(" ")
+			return l.versioned()
+		}
+	}
+	depth := 1
+	for depth > 0 {
+		b, err := l.next()
+		if err != nil {
+			return l.cut(err, "a comment")
+		}
+		switch {
+		case b == '*' && l.peek() == '/':
+			l.next()
+			depth--
+		case b == '/' && l.peek() == '*' && l.kind == Postgres:
+			l.next()
+			depth++
+		}
+	}
+	l.keep(" ")
+	return nil
+}
+
+// versioned reads a MySQL /*!NNNNN ... */ as SQL until its */.
+func (l *sqlLexer) versioned() error {
+	for {
+		b, err := l.next()
+		if err != nil {
+			return l.cut(err, "a comment")
+		}
+		var e error
+		switch {
+		case b == '*' && l.peek() == '/':
+			l.next()
+			l.keep(" ")
+			return nil
+		case b == '\\':
+			return l.bad("has a client command inside a comment the server runs")
+		case b == '\'' || b == '"':
+			e = l.quoted(b, true)
+			l.keep("''")
+		case b == '`':
+			e = l.ident('`')
+		case b == ';':
+			l.keep(";")
+			e = l.end(true)
+		default:
+			l.atStart = false
+			l.keep(string(b))
+		}
+		if e != nil {
+			return e
+		}
+	}
+}
+
+// dollar skips a PostgreSQL $tag$ ... $tag$ string; a lone $ is kept.
+func (l *sqlLexer) dollar() error {
+	tag := "$"
+	for {
+		c := l.peek()
+		if c == '$' {
+			l.next()
+			tag += "$"
+			break
+		}
+		if !(c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80 || (len(tag) > 1 && c >= '0' && c <= '9')) {
+			l.keep(tag)
+			return nil
+		}
+		l.next()
+		tag += string(c)
+	}
+	// Find the closing tag.
+	got := 0
+	for got < len(tag) {
+		b, err := l.next()
+		if err != nil {
+			return l.cut(err, "a $$ string")
+		}
+		switch {
+		case b == tag[got]:
+			got++
+		case b == tag[0]:
+			got = 1
+		default:
+			got = 0
+		}
+	}
+	l.keep("''")
+	return nil
+}
+
+// command is a backslash outside strings: a client command.
+func (l *sqlLexer) command() error {
+	rest, err := l.restOfLine()
+	if err != nil {
+		return err
+	}
+	line := `\` + rest
+	if l.kind == Postgres && l.atStart && strings.TrimSpace(l.stmt.String()) == "" {
+		if m := pgRestrictRE.FindStringSubmatch(line); m != nil {
+			switch {
+			case m[1] == "" && l.stmts == 0 && l.key == "":
+				l.key, l.info.Restricted = m[2], true
+				return nil
+			case m[1] == "un" && l.key != "" && m[2] == l.key:
+				l.key = "-" // nothing may follow but blanks and comments
+				return nil
+			}
+		}
+	}
+	return l.bad("has a client command (%s)", clip(line))
+}
+
+func (l *sqlLexer) cut(err error, what string) error {
+	if err == io.EOF {
+		return l.bad("ends inside %s", what)
+	}
+	return err
+}
+
+// end checks the statement that ended (semi: at a semicolon).
+func (l *sqlLexer) end(semi bool) error {
+	s := strings.Join(strings.Fields(l.stmt.String()), " ")
+	l.stmt.Reset()
+	l.atStart = true
+	if s == "" || s == ";" {
+		return nil
+	}
+	l.stmts++
+	if l.key == "-" {
+		return l.bad("has more after pg_dump's end (%s)", clip(s))
+	}
+	if !semi {
+		return l.bad("ends inside a statement (%s)", clip(s))
+	}
+	if l.kind == Postgres {
+		return l.pgStatement(s)
+	}
+	return l.myStatement(s)
+}
+
+func (l *sqlLexer) pgStatement(s string) error {
+	switch {
+	case pgStmtBadRE.MatchString(s):
+		return l.bad("reaches outside its own database (%s)", clip(s))
+	case pgGrantRE.MatchString(s) && !pgOnRE.MatchString(s):
+		return l.bad("grants a role (%s)", clip(s))
+	case strings.HasPrefix(strings.ToUpper(s), "COPY"):
+		if !pgCopyStmtRE.MatchString(s) || strings.Contains(strings.ToUpper(s), " PROGRAM") {
+			return l.bad("has a COPY that is not of the dump's own data (%s)", clip(s))
+		}
+		return l.copyData()
+	case strings.HasPrefix(strings.ToUpper(s), "CREATE EXTENSION"):
+		m := pgExtRE.FindStringSubmatch(s)
+		if m == nil || !slices.Contains(pgExtensions, m[3]) || m[8] != "" && m[8] != "public" && m[8] != "pg_catalog" {
+			return l.bad("makes an extension a restore does not make (%s); restore it by hand", clip(s))
+		}
+		if !slices.Contains(l.info.Extensions, m[3]) {
+			l.info.Extensions = append(l.info.Extensions, m[3])
+		}
+	}
+	return nil
+}
+
+// copyData skips a COPY's data: its lines up to \. alone. The COPY must
+// end its line.
+func (l *sqlLexer) copyData() error {
+	rest, err := l.restOfLine()
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(rest) != "" {
+		return l.bad("has more on the line of a COPY")
+	}
+	for {
+		line, err := l.r.ReadString('\n')
+		if err != nil && err != io.EOF {
+			return err
+		}
+		if strings.HasSuffix(line, "\n") {
+			l.line++
+		}
+		if strings.TrimRight(line, "\r\n") == `\.` {
+			return nil
+		}
+		if err == io.EOF {
+			return l.bad("ends inside a COPY's data")
+		}
+	}
+}
+
+func (l *sqlLexer) myStatement(s string) error {
+	switch {
+	case myGTIDRE.MatchString(s):
+		return l.bad("sets the server's GTIDs, which needs more rights than a restore has; make the dump with --set-gtid-purged=OFF")
+	case mySwapRE.MatchString(s):
+		return l.bad("has views, triggers, routines, events, sequences or versioned tables, which a swap cannot move; restore it by hand")
+	case myStmtBadRE.MatchString(s), myIntoFileRE.MatchString(s):
+		return l.bad("reaches outside its own database (%s)", clip(s))
+	case myQualRE.MatchString(s):
+		return l.bad("names another database's table (%s)", clip(s))
+	}
+	return nil
+}

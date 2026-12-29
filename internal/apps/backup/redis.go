@@ -7,17 +7,14 @@ import (
 	"io"
 	"strings"
 	"time"
-
-	"github.com/Phuzle/ferrybox/internal/sync/pull"
 )
 
 // Redis keeps one server's data in one file, so a restore of it is a new
 // container next to the one in use, with a volume of its own that has the
 // same name. The swap first saves what the one in use holds into a new
 // volume (the way back), then lets it copy the restored one by replication
-// (REPLICAOF), which Redis does whole or not at all, and makes it stand on
-// its own again. The app keeps its container, its address and its settings;
-// while it copies, writes are refused for a moment.
+// (REPLICAOF) and makes it stand on its own again. The app keeps its
+// container, its address and its settings.
 
 // redisScript runs redis-cli in a container, with the password of the
 // variables the official images use.
@@ -28,12 +25,17 @@ op=$1; shift
 case $op in
 cli) exec redis-cli --no-auth-warning "$@" ;;
 rdb) exec redis-cli --no-auth-warning --rdb - ;;
+rdbfile) f=$(mktemp); trap 'rm -f "$f"' EXIT
+  # Into a file, which redis-cli ends where the data ends (to stdout it
+  # leaves the end mark of a diskless copy).
+  redis-cli --no-auth-warning --rdb "$f" >/dev/null && cat "$f" ;;
 free) d=$(redis-cli --no-auth-warning CONFIG GET dir 2>/dev/null | tail -n 1); free "${d:-/data}" ;;
 esac
 `
 
 type redisDriver struct {
 	r     Runner
+	q     Runner // swaps
 	t     Target
 	image string
 	net   string
@@ -204,6 +206,65 @@ func (d *redisDriver) dbsize(ctx context.Context, container string) (int64, erro
 	return l.Rows(), err
 }
 
+// redisSwapScript is the swap, run on the host as one command (under the
+// host's lock with the app stopped, see quietRunner). Its arguments: the
+// redis-cli script, the one in use, in (a restore's container), out (the
+// volume for the way back), the restore's key, the image, the network and
+// the label. Keys expire, so the count after the copy may be a little
+// lower; a larger gap is a warning, never a failure, once the data is in
+// use.
+const redisSwapScript = `set -u
+rs=$1 live=$2 in=$3 out=$4 key=$5 image=$6 net=$7 label=$8
+cli() { c=$1; shift; docker exec "$c" sh -c "$rs" sh cli "$@"; }
+fail() { echo "ferrybox: $1" >&2; exit 1; }
+keys() { cli "$1" INFO keyspace | tr -d '\r' | awk -F'[=,:]' '/^db[0-9]+:keys=/ { n += $3 } END { print n + 0 }'; }
+ours() { [ "$(docker $1 inspect -f "{{index $2 \"$label\"}}" "$3" 2>/dev/null)" = "$key" ]; }
+n=$(cli "$live" CLIENT LIST | tr -d '\r' | grep -v -E ' cmd=client(\|list)? ' | grep -v -E ' flags=[A-Za-z]*[SM]' | grep -c .)
+[ "$n" = 0 ] || fail "$n other clients are connected to $live; close them and swap again"
+# What a swap cut off before left of out, and a kept copy, are this
+# restore's and not in use.
+! ours container .Config.Labels "$out" || docker rm -f "$out" >/dev/null || fail "could not remove $out"
+if docker volume inspect "$out" >/dev/null 2>&1; then
+  ours volume .Labels "$out" || fail "$out is there and was not made by this restore"
+  docker volume rm "$out" >/dev/null || fail "could not remove $out"
+fi
+docker volume create --label "$label=$key" "$out" >/dev/null || fail "could not make the volume $out"
+t=$(mktemp -d) || fail "no temporary folder"
+trap 'rm -rf "$t"' EXIT
+gone() { docker volume rm "$out" >/dev/null 2>&1; fail "$1, so nothing was changed"; }
+# The way back first: what the one in use holds now, whole, into out.
+{ docker exec "$live" sh -c "$rs" sh rdbfile 2>"$t/e" || echo x >"$t/bad"; } |
+  docker run --rm -i --network none -v "$out:/data" --entrypoint sh "$image" -c \
+    'cat >/data/dump.rdb.part && { ! command -v redis-check-rdb >/dev/null 2>&1 || redis-check-rdb /data/dump.rdb.part >/dev/null; } && mv /data/dump.rdb.part /data/dump.rdb && chmod 644 /data/dump.rdb' ||
+  echo x >"$t/bad"
+[ ! -e "$t/bad" ] || gone "could not save the data in use first ($(tail -n 1 "$t/e"))"
+want=$(keys "$in")
+ip=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$net\").IPAddress}}" "$in" 2>/dev/null)
+[ -n "$ip" ] || gone "could not find the address of $in"
+off() { i=0; while [ $i -lt 10 ]; do cli "$live" REPLICAOF NO ONE >/dev/null 2>&1 && return 0; i=$((i + 1)); sleep 1; done; return 1; }
+trap 'off; rm -rf "$t"' EXIT
+cli "$live" REPLICAOF "$ip" 6379 >/dev/null || gone "redis refused to copy"
+ok=0 i=0
+while [ $i -lt 2000 ]; do
+  r=$(cli "$live" INFO replication | tr -d '\r')
+  case $r in *master_link_status:up*) case $r in *master_sync_in_progress:0*) ok=1; break ;; esac ;; esac
+  i=$((i + 1)); sleep 0.3
+done
+off || fail "redis still copies from $in; run REPLICAOF NO ONE in $live"
+trap 'rm -rf "$t"' EXIT
+if [ $ok = 0 ]; then
+  echo "` + warnPrefix + `the copy did not finish in time, so redis may hold only part of it: go back to have the data from before"; exit 0
+fi
+got=$(keys "$live")
+if [ "$got" -lt $((want - want / 50 - 5)) ] || [ "$got" -gt $((want + want / 50 + 5)) ]; then
+  echo "` + warnPrefix + `redis holds $got keys after the copy, the backup $want; $in is kept to look at"; exit 0
+fi
+# in's data is the one in use now.
+! ours container .Config.Labels "$in" || docker rm -f "$in" >/dev/null 2>&1
+! ours volume .Labels "$in" || docker volume rm "$in" >/dev/null 2>&1
+exit 0
+`
+
 func (d *redisDriver) swap(ctx context.Context, in, out, key string) error {
 	if err := d.setup(ctx); err != nil {
 		return err
@@ -211,49 +272,42 @@ func (d *redisDriver) swap(ctx context.Context, in, out, key string) error {
 	if err := d.up(ctx, in); err != nil {
 		return err
 	}
-	// The way back first: what the one in use holds now, whole, into out.
-	if err := d.create(ctx, out, key); err != nil {
-		return err
-	}
-	pr, pw := io.Pipe()
-	saved := make(chan error, 1)
-	go func() {
-		err := shell(ctx, d.r, d.t.Container, redisScript, []string{"rdb"}, nil, pw)
-		pw.CloseWithError(err)
-		saved <- err
-	}()
-	err := d.write(ctx, out, pull.CheckedDump(Redis, pr))
-	pr.CloseWithError(errors.New("stopped"))
-	if err = errors.Join(err, <-saved); err != nil {
-		_ = d.drop(ctx, out, key)
-		return fmt.Errorf("could not save the data in use first, so nothing was changed: %w", err)
-	}
-	want, err := d.dbsize(ctx, in)
+	return orRun(d.q, d.r).Run(ctx, []string{"sh", "-c", redisSwapScript, "sh", redisScript, d.t.Container, in, out, key, d.image, d.net, LabelRestore}, nil, nil)
+}
+
+// swapped: the one in use still copying is a swap cut off after the copy
+// began, so the copy is finished first. Else out missing is a swap that did
+// not begin, in gone one that ended; with both there, the one in use copied
+// from in if its replication id before is in's.
+func (d *redisDriver) swapped(ctx context.Context, in, out, key string) (bool, error) {
+	live, err := d.info(ctx, d.t.Container, "replication")
 	if err != nil {
-		return err
+		return false, err
 	}
-	ip, err := d.docker(ctx, "inspect", "-f", `{{(index .NetworkSettings.Networks "`+d.net+`").IPAddress}}`, in)
-	if err != nil || ip == "" {
-		return errors.Join(errors.New("could not find the address of the restored redis"), err)
+	if live["role"] == "slave" {
+		_ = wait(ctx, 10*time.Minute, time.Second, func() (bool, error) {
+			m, err := d.info(ctx, d.t.Container, "replication")
+			return err == nil && m["master_link_status"] == "up" && m["master_sync_in_progress"] == "0", nil
+		})
+		if _, err := d.cli(ctx, d.t.Container, "REPLICAOF", "NO", "ONE"); err != nil {
+			return false, fmt.Errorf("redis still copies from %s; run REPLICAOF NO ONE in it: %w", in, err)
+		}
+		return true, nil
 	}
-	if _, err := d.cli(ctx, d.t.Container, "REPLICAOF", ip, "6379"); err != nil {
-		return err
+	if _, err := d.docker(ctx, "volume", "inspect", out); err != nil {
+		return false, nil
 	}
-	err = wait(ctx, 10*time.Minute, 300*time.Millisecond, func() (bool, error) {
-		m, err := d.info(ctx, d.t.Container, "replication")
-		return err == nil && m["master_link_status"] == "up" && m["master_sync_in_progress"] == "0", nil
-	})
-	if _, err2 := d.cli(ctx, d.t.Container, "REPLICAOF", "NO", "ONE"); err2 != nil {
-		return fmt.Errorf("redis still copies from the restored one; run REPLICAOF NO ONE in it: %w", err2)
+	if _, err := d.docker(ctx, "inspect", in); err != nil {
+		return true, nil
 	}
+	if _, err := d.docker(ctx, "start", in); err != nil {
+		return false, err
+	}
+	m, err := d.info(ctx, in, "replication")
 	if err != nil {
-		return fmt.Errorf("redis did not copy the restored data, and stays as it was: %w", err)
+		return false, err
 	}
-	if got, err := d.dbsize(ctx, d.t.Container); err != nil || got != want {
-		return errors.Join(fmt.Errorf("redis holds %d keys after the copy, not %d; the data in use before is in %s", got, want, out), err)
-	}
-	// in's data is the one in use now.
-	return d.drop(ctx, in, key)
+	return live["master_replid2"] != "" && live["master_replid2"] == m["master_replid"], nil
 }
 
 // drop removes the container and the volume name, only if a restore with

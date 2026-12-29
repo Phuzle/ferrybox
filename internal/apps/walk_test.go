@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -518,7 +519,9 @@ func (w *walk) answer() {
 	})
 	h.On([]string{"docker", "restart"}, func([]string, []byte) ([]byte, error) { return nil, nil })
 	h.On([]string{"docker", "exec"}, func(argv []string, stdin []byte) ([]byte, error) {
-		op, name := argv[len(argv)-2], argv[len(argv)-1]
+		// docker exec [-i] C sh -c SCRIPT sh OP DB [MORE...]
+		i := slices.Index(argv, "-c")
+		op := argv[i+3]
 		q := string(stdin)
 		w.mu.Lock()
 		defer w.mu.Unlock()
@@ -533,6 +536,14 @@ func (w *walk) answer() {
 			switch {
 			case strings.Contains(q, "SHOW server_version"):
 				return []byte("17.2\n"), nil
+			case strings.Contains(q, "SELECT datname FROM pg_database"):
+				out := "app\n"
+				for n := range w.dbs {
+					if strings.HasPrefix(n, "app_") { // restores made beside it
+						out += n + "\n"
+					}
+				}
+				return []byte(out), nil
 			case strings.Contains(q, "SELECT 1 FROM pg_database"):
 				n := q[strings.Index(q, "'")+1 : strings.LastIndex(q, "'")]
 				if w.dbs[n] {
@@ -549,7 +560,6 @@ func (w *walk) answer() {
 			}
 			return nil, nil
 		}
-		_ = name
 		return nil, &apps.RunError{Argv: argv, Code: 1, Stderr: "psql: no answer"}
 	})
 }

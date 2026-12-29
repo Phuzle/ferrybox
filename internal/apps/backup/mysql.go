@@ -20,7 +20,14 @@ elif command -v mysql >/dev/null 2>&1; then c=mysql
 else fail "the mysql client is not in the container"; fi
 case $1 in
 sql) exec "$c" --user=root --batch --skip-column-names --default-character-set=utf8mb4 ;;
-load) exec "$c" --user=root --default-character-set=utf8mb4 "--database=$2" ;;
+load) IFS= read -r p; export MYSQL_PWD="$p"
+  db=$2 u=$3
+  set -- "--user=$u" --default-character-set=utf8mb4 "--database=$db"
+  if "$c" --help 2>/dev/null | grep -q -E '^ +--sandbox'; then set -- "$@" --sandbox; fi
+  exec "$c" "$@" ;;
+swap) n=$("$c" --user=root --batch --skip-column-names -e "$2") || exit 1
+  [ "$n" = 0 ] || fail "$n other clients are connected to the database; close them and swap again"
+  exec "$c" --user=root --batch --skip-column-names -e "$3" ;;
 dump) if command -v mariadb-dump >/dev/null 2>&1; then t=mariadb-dump; else t=mysqldump; fi
   db=$2
   set -- --user=root --single-transaction --quick --routines --triggers --events --hex-blob --no-tablespaces \
@@ -33,12 +40,13 @@ esac
 
 type myDriver struct {
 	r Runner
+	q Runner // swaps
 	t Target
 }
 
-func (m *myDriver) run(ctx context.Context, op, db string, stdin io.Reader) (string, error) {
+func (m *myDriver) run(ctx context.Context, op, db string, stdin io.Reader, more ...string) (string, error) {
 	var out strings.Builder
-	err := shell(ctx, m.r, m.t.Container, myScript, []string{op, db}, stdin, &out)
+	err := shell(ctx, m.r, m.t.Container, myScript, append([]string{op, db}, more...), stdin, &out)
 	return out.String(), err
 }
 
@@ -81,8 +89,20 @@ func (m *myDriver) create(ctx context.Context, name, _ string) error {
 	return err
 }
 
-func (m *myDriver) load(ctx context.Context, name string, _ Dump, dump io.Reader) error {
-	_, err := m.run(ctx, "load", name, dump)
+// load runs the dump as a user made for it, with rights on the new
+// database only (no FILE, no other database), and the client in its sandbox
+// (no client commands) where it has one.
+func (m *myDriver) load(ctx context.Context, name string, _ Dump, dump io.Reader) (err error) {
+	user, pw := qlit(loadRole(name))+"@'localhost'", randomHex(16)
+	if _, err := m.sql(ctx, "DROP USER IF EXISTS "+user+";\nCREATE USER "+user+" IDENTIFIED BY "+qlit(pw)+";\nGRANT ALL PRIVILEGES ON "+bt(name)+".* TO "+user+";\n"); err != nil {
+		return err
+	}
+	defer func() {
+		if _, e := m.sql(context.WithoutCancel(ctx), "DROP USER IF EXISTS "+user+";\n"); err == nil {
+			err = e
+		}
+	}()
+	_, err = m.run(ctx, "load", name, io.MultiReader(strings.NewReader(pw+"\n"), dump), loadRole(name))
 	return err
 }
 
@@ -159,13 +179,65 @@ func (m *myDriver) swap(ctx context.Context, in, out, _ string) error {
 		moves = append(moves, bt(in)+"."+bt(r[0])+" TO "+bt(live)+"."+bt(r[0]))
 	}
 	if len(moves) > 0 {
-		if _, err := m.sql(ctx, "SET SESSION lock_wait_timeout = 30;\nRENAME TABLE "+strings.Join(moves, ",\n  ")+";\n"); err != nil {
+		// The app is stopped (quietRunner); another client still connected
+		// refuses it.
+		check := "SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE DB IN (" + list + ") AND ID <> CONNECTION_ID()"
+		err := shell(ctx, orRun(m.q, m.r), m.t.Container, myScript, []string{"swap", check, "SET SESSION lock_wait_timeout = 30; RENAME TABLE " + strings.Join(moves, ", ") + ";"}, nil, nil)
+		if err != nil {
 			_ = m.dropEmpty(ctx, out)
+			if strings.Contains(err.Error(), "other clients are connected") {
+				return refuse("%s", strings.TrimPrefix(firstLine(lastLine(err.Error())), "ferrybox: "))
+			}
 			return err
 		}
 	}
 	// in is empty now, and this package made it.
 	return m.dropEmpty(ctx, in)
+}
+
+// canSwap refuses a database in use with what RENAME TABLE cannot move:
+// views, triggers, routines, events, and MariaDB's sequences and versioned
+// tables.
+func (m *myDriver) canSwap(ctx context.Context) error {
+	l := qlit(m.t.Database)
+	rows, err := m.sql(ctx, "SELECT (SELECT COUNT(*) FROM information_schema.VIEWS WHERE TABLE_SCHEMA = "+l+")"+
+		" + (SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = "+l+")"+
+		" + (SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = "+l+")"+
+		" + (SELECT COUNT(*) FROM information_schema.EVENTS WHERE EVENT_SCHEMA = "+l+")"+
+		" + (SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = "+l+" AND TABLE_TYPE IN ('SEQUENCE', 'SYSTEM VERSIONED'));\n")
+	if err != nil {
+		return err
+	}
+	if len(rows) == 0 || rows[0][0] != "0" {
+		return refuse("the database in use has views, triggers, routines, events, sequences or versioned tables, which a swap cannot move; restore it by hand")
+	}
+	return nil
+}
+
+// swapped: the tables moved in one step, so in still has tables if it did
+// not happen. What is left empty is removed.
+func (m *myDriver) swapped(ctx context.Context, in, out, _ string) (bool, error) {
+	count := func(name string) (int64, error) {
+		rows, err := m.sql(ctx, "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = "+qlit(name)+";\n")
+		if err != nil || len(rows) == 0 {
+			return 0, errors.Join(errors.New("MySQL does not answer"), err)
+		}
+		return atoi(rows[0][0]), nil
+	}
+	n, err := count(in)
+	if err != nil {
+		return false, err
+	}
+	if n > 0 {
+		if ok, _ := m.exists(ctx, out); ok {
+			_ = m.dropEmpty(ctx, out)
+		}
+		return false, nil
+	}
+	if ok, _ := m.exists(ctx, in); ok {
+		_ = m.dropEmpty(ctx, in)
+	}
+	return true, nil
 }
 
 // dropEmpty drops name only if no table is left in it.
@@ -181,6 +253,7 @@ func (m *myDriver) dropEmpty(ctx context.Context, name string) error {
 }
 
 func (m *myDriver) drop(ctx context.Context, name, _ string) error {
-	_, err := m.sql(ctx, "DROP DATABASE "+bt(name)+";\n")
+	// A load cut off may have left its user.
+	_, err := m.sql(ctx, "DROP DATABASE "+bt(name)+";\nDROP USER IF EXISTS "+qlit(loadRole(name))+"@'localhost';\n")
 	return err
 }

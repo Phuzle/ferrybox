@@ -60,7 +60,7 @@ func TestDataServices(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	s := &Service{Apps: func() *apps.Store { return st }, m: &Manager{DB: d.DB, Engine: &Engine{Run: Local{}}, Tokens: &confirm.Tokens{}}}
+	s := &Service{Apps: func() *apps.Store { return st }, m: &Manager{DB: d.DB, Engine: &Engine{Run: &fakePG{dbs: map[string]int64{"shop": 3, "other": 1}, free: 10 << 30}}, Tokens: &confirm.Tokens{}}}
 
 	// Not deployed yet: nothing to back up.
 	if list, err := s.DataServices(ctx, "shop", "production"); err != nil || len(list) != 0 {
@@ -74,14 +74,16 @@ func TestDataServices(t *testing.T) {
 	if err := st.SetCurrent(ctx, env, v.Number); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.SaveVariables(ctx, env, 0, []apps.VariableChange{{Name: "POSTGRES_DB", Value: "shop"}, {Name: "POSTGRES_PASSWORD", Value: "x", Secret: true}}); err != nil {
+	if _, err := st.SaveVariables(ctx, env, 0, []apps.VariableChange{{Name: "POSTGRES_PASSWORD", Value: "x", Secret: true}}); err != nil {
 		t.Fatal(err)
 	}
 	list, err := s.DataServices(ctx, "shop", "production")
 	if err != nil || len(list) != 2 {
 		t.Fatalf("%+v %v", list, err)
 	}
-	want := Target{Host: "app-1", Kind: Postgres, Container: "shop_production_db", Database: "shop"}
+	// The database is asked of the container (POSTGRES_DB there), not
+	// taken from ferrybox's record.
+	want := Target{Host: "app-1", Kind: Postgres, Container: "shop_production_db", Database: "shop", App: "shop", Environment: "production"}
 	if got, err := s.Data(ctx, "shop", "production", "db"); err != nil || got.Target != want || got.Env != env {
 		t.Fatalf("%+v %v", got, err)
 	}
