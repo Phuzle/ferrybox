@@ -60,6 +60,10 @@ export type UpdateProgress = {
   /** How long the download has brought nothing. */
   idle_seconds?: number
   cancellable?: boolean
+  /** The download has asked GitHub and no byte has come yet. */
+  connecting?: boolean
+  /** How it is downloaded when not the usual way ("Homebrew downloads it: …"). */
+  note?: string
 }
 
 // UpdateJob is an upgrade started from the dashboard (GET /v1/update).

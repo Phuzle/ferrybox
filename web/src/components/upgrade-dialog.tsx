@@ -5,6 +5,7 @@ import {
   ChevronRightIcon,
   CircleIcon,
   ExternalLinkIcon,
+  CopyIcon,
   RotateCwIcon,
   TriangleAlertIcon,
 } from "lucide-react"
@@ -34,13 +35,14 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import { runAction } from "@/lib/actions"
+import { copyText, runAction } from "@/lib/actions"
 import type { Status } from "@/lib/api"
 import { dateTime, formatUptime } from "@/lib/format"
 import { queryCache } from "@/lib/query"
 import {
   badgeShown,
   brewSteps,
+  terminalCommand,
   connection,
   downloadPercent,
   downloadText,
@@ -218,7 +220,25 @@ function UpgradeBody({ onClose }: { onClose: () => void }) {
           <TriangleAlertIcon />
           <AlertTitle>The upgrade failed</AlertTitle>
           <AlertDescription>
-            {job.data?.job?.error} ferrybox keeps running {v(update?.current)}.
+            <p>
+              {job.data?.job?.error} ferrybox keeps running{" "}
+              {v(update?.current)}.
+            </p>
+            <p>Start again, or run this in a terminal:</p>
+            <span className="mt-1 flex items-center gap-2">
+              <code className="rounded-md bg-muted px-2 py-1 font-mono text-xs text-foreground">
+                {terminalCommand}
+              </code>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-7"
+                aria-label="Copy the command"
+                onClick={() => void copyText(terminalCommand, "command")}
+              >
+                <CopyIcon />
+              </Button>
+            </span>
           </AlertDescription>
         </Alert>
       )}
@@ -283,7 +303,7 @@ function UpgradeBody({ onClose }: { onClose: () => void }) {
             </Button>
             <Button onClick={() => void upgrade()} disabled={stopping !== ""}>
               <RotateCwIcon data-icon="inline-start" />
-              Try again
+              Start again
             </Button>
           </>
         ) : (
@@ -363,6 +383,16 @@ function Steps({
                 <Elapsed key={p.step} since={p.since} percent={percent} />
               )}
             </span>
+            {state === "now" && i === 1 && p && percent === undefined && p.connecting && (
+              <span className="col-start-2 mt-1 text-xs text-muted-foreground">
+                Connecting to GitHub
+              </span>
+            )}
+            {state === "now" && i === 1 && p?.note && (
+              <span className="col-start-2 mt-1 text-xs text-muted-foreground">
+                {p.note}
+              </span>
+            )}
             {state === "now" && i === 1 && percent !== undefined && p && (
               <span className="col-start-2 mt-2 grid gap-1.5">
                 <Progress

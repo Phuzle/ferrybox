@@ -13,10 +13,11 @@ import (
 	"github.com/Phuzle/ferrybox/internal/api"
 )
 
-// How far an upgrade is. brew prints nothing while it downloads (its own
-// progress needs a terminal), so the size of the file it downloads into is
-// read instead: Homebrew keeps it in its cache as <SHA-256 of the address>,
-// ".incomplete" until it is whole.
+// How far an upgrade is. ferrybox downloads the archive itself and counts
+// what arrives. When brew downloads it instead, brew prints nothing while it
+// downloads (its own progress needs a terminal), so the size of the file it
+// downloads into is read: Homebrew keeps it in its cache as <SHA-256 of the
+// address>, ".incomplete" until it is whole.
 
 const (
 	// progressEvery is how often the download's size is read.
@@ -38,6 +39,8 @@ type progress struct {
 	cache   string // brew --cache, once known
 	formula string // the formula's file in the tap, once known
 	known   bool   // the formula downloads archive, so all of it can be seen
+	own     bool   // ferrybox downloads it (Download), not brew
+	note    string // how it is downloaded, when not the usual way
 	done    int64
 	moved   time.Time // when done last grew
 	samples []sample
@@ -53,10 +56,49 @@ func (p *progress) start(step string, now time.Time) {
 	}
 }
 
-// sample reads how much brew has downloaded.
+// formulaArchive: the formula downloads a.
+func (p *progress) formulaArchive(a FormulaArchive) {
+	size := p.archive.Size
+	if p.archive.URL != a.URL {
+		size = 0
+	}
+	p.archive = Asset{Name: a.Name, URL: a.URL, Size: size}
+	p.known = true
+}
+
+// downloaded is how far ferrybox's own download is.
+func (p *progress) downloaded(now time.Time, done, total int64) {
+	p.own = true
+	if total > 0 {
+		p.archive.Size = total
+	}
+	p.grew(now, done)
+}
+
+// byBrew: brew downloads it, as said.
+func (p *progress) byBrew(reason string) {
+	p.own, p.done, p.moved, p.samples = false, 0, time.Time{}, nil
+	p.note = "Homebrew downloads it: " + reason
+}
+
+func (p *progress) grew(now time.Time, done int64) {
+	if done != p.done || p.moved.IsZero() && done > 0 {
+		p.done, p.moved = done, now
+	}
+	p.samples = append(p.samples, sample{now, p.done})
+	for len(p.samples) > 2 && now.Sub(p.samples[0].at) > rateOver {
+		p.samples = p.samples[1:]
+	}
+}
+
+// sample reads how much brew has downloaded, and whether the whole file is
+// there.
 func (p *progress) sample(now time.Time) {
 	if p.step != api.UpdateStepDownload || p.cache == "" || p.archive.URL == "" {
 		return
+	}
+	if p.own && (p.archive.Size == 0 || p.done < p.archive.Size) {
+		return // ferrybox's download reports itself
 	}
 	if !p.known && p.formula != "" {
 		b, _ := os.ReadFile(p.formula)
@@ -83,13 +125,10 @@ func (p *progress) sample(now time.Time) {
 	if err != nil {
 		return // it was just renamed
 	}
-	if fi.Size() != p.done || p.moved.IsZero() {
+	if p.moved.IsZero() {
 		p.done, p.moved = fi.Size(), now
 	}
-	p.samples = append(p.samples, sample{now, p.done})
-	for len(p.samples) > 2 && now.Sub(p.samples[0].at) > rateOver {
-		p.samples = p.samples[1:]
-	}
+	p.grew(now, fi.Size())
 }
 
 // cancellable: brew has not begun to replace files. Where the download
@@ -99,14 +138,19 @@ func (p *progress) cancellable() bool {
 	case api.UpdateStepFormula:
 		return true
 	case api.UpdateStepDownload:
-		return p.known || !p.moved.IsZero()
+		return p.own || p.known || !p.moved.IsZero()
 	}
 	return false
 }
 
 func (p *progress) report(now time.Time) api.UpdateProgress {
 	r := api.UpdateProgress{Step: p.step, Since: p.since.UTC(), Cancellable: p.cancellable()}
-	if p.step != api.UpdateStepDownload || !p.known && p.moved.IsZero() {
+	if p.step != api.UpdateStepDownload {
+		return r
+	}
+	r.Note = p.note
+	r.Connecting = p.done == 0
+	if !p.known && !p.own && p.moved.IsZero() {
 		return r
 	}
 	r.Done = p.done
@@ -171,6 +215,12 @@ func ProgressText(p api.UpdateProgress) string {
 		return "Getting the newest formula"
 	case api.UpdateStepInstall:
 		return "Installing"
+	}
+	if p.Connecting {
+		if p.IdleSeconds >= StallAfter {
+			return "Connecting to GitHub, no answer for " + span(p.IdleSeconds)
+		}
+		return "Connecting to GitHub"
 	}
 	if p.Done == 0 && p.Total == 0 {
 		return "Downloading"
