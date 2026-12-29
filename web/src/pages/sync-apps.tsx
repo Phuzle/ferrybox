@@ -60,7 +60,7 @@ export function SyncAppsPage() {
   const { shown, rest } = folded(list, (a) => a.tone === "ok", more)
   return (
     <>
-      <PageHeader title="Apps" summary={<>What you back up. An app has jobs, such as its database and its uploads, and each job has its backups. <LearnMore slug="sync/overview" what="apps and backups" /></>} actions={!none && add} />
+      <PageHeader title="Backups" summary={<>What you back up. An app has jobs, such as its database and its uploads, and each job has its backups. <LearnMore slug="sync/overview" what="apps and backups" /></>} actions={!none && add} />
       {apps.error && <Failed title="Could not read the apps" error={apps.error} />}
       {!apps.data ? (
         apps.error ? null : <Reading what="the list" />
@@ -77,7 +77,7 @@ export function SyncAppsPage() {
           guide="sync/overview"
         />
       ) : (
-        <Table aria-label="Apps">
+        <Table aria-label="Backups">
           <TableHeader>
             <TableRow>
               <TableHead>State</TableHead>

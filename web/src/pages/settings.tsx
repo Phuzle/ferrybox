@@ -107,6 +107,42 @@ const kindText: Record<
     title: "A Docker rule did something",
     description: "One of your rules stopped, restarted or limited a container, or tells you what it was made to tell.",
   },
+  "apps.deploy.live": {
+    title: "An app is live",
+    description: "A deployment ended and the new version is running.",
+  },
+  "apps.deploy.went_back": {
+    title: "An app went back",
+    description: "A new version failed after the switch, so the old one runs again.",
+  },
+  "apps.deploy.stopped": {
+    title: "A deployment stopped",
+    description: "A deployment stopped before the switch. The old version still runs.",
+  },
+  "apps.deploy.broken": {
+    title: "An app needs a person",
+    description: "Going back to the old version failed too.",
+  },
+  "apps.deploy.unknown": {
+    title: "A deployment is not heard from",
+    description: "The host has not answered for 10 minutes during a deployment.",
+  },
+  "apps.version.new": {
+    title: "A new version is out",
+    description: "An app's source has something new to deploy.",
+  },
+  "apps.cert.renew_failed": {
+    title: "A certificate did not renew",
+    description: "Renewing an app domain's HTTPS certificate failed.",
+  },
+  "apps.cert.expiring": {
+    title: "A certificate ends soon",
+    description: "An app domain's certificate ends in less than 14 days.",
+  },
+  "apps.login.expiring": {
+    title: "An image login ends soon",
+    description: "A registry login of an app ends in less than 14 days.",
+  },
   "ferrybox.update": {
     title: "ferrybox updated",
     description: "A new version is installed, ferrybox restarts into it, or the upgrade failed.",

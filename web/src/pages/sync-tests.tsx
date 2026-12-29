@@ -85,7 +85,7 @@ export function SyncTestsPage() {
           steps={["Make a first backup of an app.", "Test it here: ferrybox checks its files and opens its SQLite databases.", "Let it repeat that every week. You hear from it only if a test fails."]}
           action={
             <Button asChild>
-              <Link href={appsPath}>Open Apps</Link>
+              <Link href={appsPath}>Open Backups</Link>
             </Button>
           }
           guide={{ slug: "sync/checks", anchor: "test-restores" }}

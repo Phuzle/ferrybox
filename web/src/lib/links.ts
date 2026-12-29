@@ -95,8 +95,13 @@ const kindPages: Record<string, string> = {
   "server.alert": "/alerts/now",
   "server.recovered": "/alerts/now",
   "ferrybox.update": "/settings/updates",
+  "apps.cert.renew_failed": "/apps/domains",
+  "apps.cert.expiring": "/apps/domains",
   // prompt.waiting: Home lists waiting prompts.
 }
+
+// The other apps.* kinds (deployments, a new version, image logins) open
+// the Apps list when their link is not known.
 
 // linkPages are the dashboard's pages, and detailPrefixes the paths its
 // detail pages sit under ("/ssh/hosts/" for /ssh/hosts/:name): the pages
@@ -137,5 +142,5 @@ export const linkPage = (link: string | undefined): string | undefined => (link 
 export function notificationPage(n: Pick<Notification, "kind" | "link">): string {
   const link = n.link ?? ""
   if (knownLink(link)) return link
-  return kindPages[n.kind] ?? "/"
+  return kindPages[n.kind] ?? (n.kind.startsWith("apps.") ? "/apps" : "/")
 }

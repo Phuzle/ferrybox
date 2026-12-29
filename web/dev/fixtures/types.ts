@@ -174,6 +174,15 @@ const kinds: NotificationKind[] = [
   "docker.rule",
   "server.alert",
   "server.recovered",
+  "apps.deploy.live",
+  "apps.deploy.went_back",
+  "apps.deploy.stopped",
+  "apps.deploy.broken",
+  "apps.deploy.unknown",
+  "apps.version.new",
+  "apps.cert.renew_failed",
+  "apps.cert.expiring",
+  "apps.login.expiring",
   "ferrybox.update",
 ]
 
@@ -198,6 +207,15 @@ const defaultMode: Record<NotificationKind, NotifyMode> = {
   "docker.rule": "alert",
   "server.alert": "alert",
   "server.recovered": "in-app",
+  "apps.deploy.live": "in-app",
+  "apps.deploy.went_back": "alert",
+  "apps.deploy.stopped": "alert",
+  "apps.deploy.broken": "alert",
+  "apps.deploy.unknown": "alert",
+  "apps.version.new": "in-app",
+  "apps.cert.renew_failed": "alert",
+  "apps.cert.expiring": "alert",
+  "apps.login.expiring": "alert",
   "ferrybox.update": "alert",
 }
 

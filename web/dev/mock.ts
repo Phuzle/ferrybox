@@ -35,6 +35,7 @@
 // the production build or the Go embed.
 
 import { alertsRoutes } from "./alerts"
+import { appsRoutes } from "./apps"
 import { cancelCleanup, cancelCompose, cancelDockerRun, dockerActivity, dockerRoutes } from "./docker"
 import { hostsHistory, isRange, storageHistory, timeline, tunnelsHistory } from "./history"
 import type {
@@ -2503,6 +2504,24 @@ for (const r of [...monitorRoutes, ...alertsRoutes])
             tell: (n) => void notify(c.s, n),
           })
         : new Response("404 page not found\n", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } }),
+  })
+
+// Apps (dev/apps.ts): ?apps=<world> picks what there is.
+for (const r of appsRoutes)
+  routes.push({
+    method: r.method,
+    pattern: r.pattern,
+    handle: (c) =>
+      r.handle({
+        ...c,
+        confirm: (target, ask) => confirmed(c, target, ask, { code: "confirm_stale" }),
+        unlocked: () => (c.s.terminals?.keys.get(c.req.headers.get("Ferrybox-Terminal-Key") ?? "")?.until ?? 0) > Date.now(),
+        tell: (n) => void notify(c.s, n),
+        changed: (kind, id) => {
+          const data = `event: change\ndata: ${JSON.stringify(id === undefined ? { kind } : { kind, id })}\n\n`
+          for (const cl of c.s.clients) if (!cl.send(data)) c.s.clients.delete(cl)
+        },
+      }),
   })
 
 // Docker (dev/docker.ts).

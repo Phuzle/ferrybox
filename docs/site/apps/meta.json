@@ -1,0 +1,10 @@
+{
+  "title": "Apps (beta)",
+  "pages": [
+    "overview",
+    "deployments",
+    "domains",
+    "hosts",
+    "backups"
+  ]
+}

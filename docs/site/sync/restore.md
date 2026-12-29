@@ -27,7 +27,7 @@ The **tag** is the name of a snapshot. `latest` is the newest.
 
 ## Restore an app
 
-1. Open the app under [Apps](dashboard:/sync/apps) and choose **Restore**.
+1. Open the app under [Backups](dashboard:/sync/apps) and choose **Restore**.
 2. Do you know when it still worked? Set that under **It still worked at**, and ferrybox picks the last good backup before it. Or pick one from the bars.
 3. Choose what to take out: everything, or one part.
 4. Choose **Restore**, and name a folder that does not exist yet.

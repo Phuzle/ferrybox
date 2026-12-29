@@ -59,7 +59,7 @@ It shows what will be read from your server. Say yes, and the first backup start
 
 ## 6. Try to get it back
 
-A backup is only good if you can restore it. Open the app under [Apps](dashboard:/sync/apps) and choose **Restore**. It goes to a new folder on this computer. Your app on the server is not touched.
+A backup is only good if you can restore it. Open the app under [Backups](dashboard:/sync/apps) and choose **Restore**. It goes to a new folder on this computer. Your app on the server is not touched.
 
 ```bash
 ferrybox restore shop/data -to ./restored
