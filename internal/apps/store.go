@@ -1358,7 +1358,7 @@ func (s *Store) DeleteDomain(ctx context.Context, name string) error {
 }
 
 func (s *Store) domains(ctx context.Context, environment int64) ([]Domain, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT d.name, d.service, d.redirect_to, d.http, d.password,
+	rows, err := s.DB.QueryContext(ctx, `SELECT d.name, d.service, d.redirect_to, d.http, d.password, d.dns_check,
 		c.issuer, c.not_before, c.not_after, c.renew_error
 		FROM apps_domains d LEFT JOIN apps_certificates c ON c.domain = d.name
 		WHERE d.environment_id = ? ORDER BY d.name`, environment)
@@ -1370,12 +1370,13 @@ func (s *Store) domains(ctx context.Context, environment int64) ([]Domain, error
 	for rows.Next() {
 		var d Domain
 		var http, password int
+		var check string
 		var issuer, before, after, renew sql.NullString
-		if err := rows.Scan(&d.Name, &d.Service, &d.RedirectTo, &http, &password, &issuer, &before, &after, &renew); err != nil {
+		if err := rows.Scan(&d.Name, &d.Service, &d.RedirectTo, &http, &password, &check, &issuer, &before, &after, &renew); err != nil {
 			return nil, fmt.Errorf("apps: %w", err)
 		}
 		d.HTTP, d.Password = http == 1, password == 1
-		d.DNS.State = "unchecked"
+		json.Unmarshal([]byte(check), &d.DNS)
 		if before.Valid {
 			d.Cert = &Certificate{Domain: d.Name, Issuer: issuer.String, NotBefore: pt(before.String), NotAfter: pt(after.String),
 				RenewError: renew.String}
@@ -1383,6 +1384,29 @@ func (s *Store) domains(ctx context.Context, environment int64) ([]Domain, error
 		out = append(out, d)
 	}
 	return out, rows.Err()
+}
+
+// SetDomainCheck keeps a domain's last check, and that it was ok once when
+// c.State is "ok". ok once is never taken back: only removing the domain
+// ends it.
+func (s *Store) SetDomainCheck(ctx context.Context, name string, c DomainCheck) error {
+	b, _ := json.Marshal(c)
+	res, err := s.DB.ExecContext(ctx, `UPDATE apps_domains SET dns_check = ?, ok_once = MAX(ok_once, ?) WHERE name = ?`,
+		string(b), b2i(c.State == "ok"), name)
+	return rowsOrNotFound(res, err, "domain "+strconv.Quote(name))
+}
+
+// DomainCheck gives a domain's last check ("unchecked" before the first)
+// and whether a check was ok once.
+func (s *Store) DomainCheck(ctx context.Context, name string) (c DomainCheck, okOnce bool, err error) {
+	var check string
+	var once int
+	err = s.DB.QueryRowContext(ctx, `SELECT dns_check, ok_once FROM apps_domains WHERE name = ?`, name).Scan(&check, &once)
+	if err != nil {
+		return DomainCheck{}, false, notFound("domain "+strconv.Quote(name), err)
+	}
+	json.Unmarshal([]byte(check), &c)
+	return c, once == 1, nil
 }
 
 // SaveCertificate keeps what Caddy said of a domain's certificate.

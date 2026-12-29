@@ -677,3 +677,41 @@ func TestGoneSecrets(t *testing.T) {
 		t.Errorf("after the sweep the store has %v, want only %v", ids, other)
 	}
 }
+
+func TestDomainCheckKept(t *testing.T) {
+	st := appstest.Store(t)
+	env := newApp(t, st, "shop").Environments[0].ID
+	st.AddDomain(ctx, env, apps.Domain{Name: "shop.example.com", Service: "web"})
+	c, once, err := st.DomainCheck(ctx, "shop.example.com")
+	if err != nil || c.State != "unchecked" || once {
+		t.Fatalf("new domain: %+v %v %v", c, once, err)
+	}
+	at := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	for _, step := range []struct {
+		state string
+		once  bool
+	}{{"missing", false}, {"ok", true}, {"wrong", true}, {"unchecked", true}} {
+		want := apps.DomainCheck{State: step.state, Want: apps.Record{Name: "shop.example.com", Type: "A", Values: []string{"203.0.113.7"}},
+			Have: []string{"198.51.100.1"}, Ports: true, Checked: at}
+		if err := st.SetDomainCheck(ctx, "shop.example.com", want); err != nil {
+			t.Fatal(err)
+		}
+		c, once, err := st.DomainCheck(ctx, "shop.example.com")
+		if err != nil || !reflect.DeepEqual(c, want) || once != step.once {
+			t.Errorf("after %s: %+v ok once %v, %v", step.state, c, once, err)
+		}
+	}
+	e, _ := st.Environment(ctx, "shop", "production")
+	if e.Domains[0].DNS.State != "unchecked" || !e.Domains[0].DNS.Checked.Equal(at) {
+		t.Errorf("the environment shows %+v", e.Domains[0].DNS)
+	}
+	// Removed and added again: a new domain, never ok yet.
+	st.DeleteDomain(ctx, "shop.example.com")
+	st.AddDomain(ctx, env, apps.Domain{Name: "shop.example.com", Service: "web"})
+	if _, once, _ := st.DomainCheck(ctx, "shop.example.com"); once {
+		t.Error("ok once outlived the domain")
+	}
+	if err := st.SetDomainCheck(ctx, "nope.example.com", apps.DomainCheck{State: "ok"}); !errors.Is(err, apps.ErrNotFound) {
+		t.Errorf("missing domain: %v", err)
+	}
+}
