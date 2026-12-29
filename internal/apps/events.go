@@ -39,13 +39,17 @@ func CertKey(domain string) string { return "cert:" + domain }
 func LoginKey(id int64) string { return fmt.Sprintf("login:%d", id) }
 
 // Secret store ids (internal/keys/store). Names go by number, because ids
-// are lower case only.
+// are lower case only. installation is this installation's id
+// (Store.Installation): the secret store is shared by every workspace of a
+// namespace, and two workspaces both have an environment 1.
 
 // EnvSecretID is the id of an environment's secret values at a revision: one
 // JSON object of name to value.
-func EnvSecretID(environment int64, revision int) string {
-	return fmt.Sprintf("app-env:%d:%d", environment, revision)
+func EnvSecretID(installation string, environment int64, revision int) string {
+	return fmt.Sprintf("app-env:%s:%d:%d", installation, environment, revision)
 }
 
 // AuthSecretID is the id of the password hash in front of a domain.
-func AuthSecretID(domain int64) string { return fmt.Sprintf("app-auth:%d", domain) }
+func AuthSecretID(installation string, domain int64) string {
+	return fmt.Sprintf("app-auth:%s:%d", installation, domain)
+}

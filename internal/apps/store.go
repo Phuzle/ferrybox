@@ -43,6 +43,9 @@ type Store struct {
 	Now func() time.Time
 
 	mu sync.Mutex // around SaveVariables
+
+	instMu sync.Mutex
+	inst   string // Installation, once read
 }
 
 type querier interface {
@@ -321,8 +324,13 @@ func appID(ctx context.Context, q querier, app string) (int64, error) {
 // DeleteApp removes an app's record with all its environments, and their
 // secrets. What runs on hosts is the engine's to remove first.
 func (s *Store) DeleteApp(ctx context.Context, name string) error {
-	var envs, domains []int64
-	err := s.tx(ctx, func(tx *sql.Tx) error {
+	inst, err := s.Installation(ctx)
+	if err != nil {
+		return err
+	}
+	var gone []string
+	err = s.tx(ctx, func(tx *sql.Tx) error {
+		var envs, domains []int64
 		id, err := appID(ctx, tx, name)
 		if err != nil {
 			return err
@@ -337,6 +345,9 @@ func (s *Store) DeleteApp(ctx context.Context, name string) error {
 			JOIN apps_environments e ON e.id = d.environment_id WHERE e.app_id = ?)`, id); err != nil {
 			return fmt.Errorf("apps: %w", err)
 		}
+		if gone, err = markGone(ctx, tx, inst, envs, domains); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM apps_apps WHERE id = ?`, id); err != nil {
 			return fmt.Errorf("apps: %w", err)
 		}
@@ -345,7 +356,7 @@ func (s *Store) DeleteApp(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	return s.forgetSecrets(envs, domains)
+	return s.forgetSecrets(ctx, gone)
 }
 
 func ints(ctx context.Context, q querier, query string, args ...any) ([]int64, error) {
@@ -365,31 +376,88 @@ func ints(ctx context.Context, q querier, query string, args ...any) ([]int64, e
 	return out, rows.Err()
 }
 
-// forgetSecrets deletes every secret of the environments and domains.
-func (s *Store) forgetSecrets(envs, domains []int64) error {
-	if s.Secrets == nil || len(envs)+len(domains) == 0 {
-		return nil
+// markGone lists in apps_secrets_gone every secret id the environments and
+// domains may hold: each revision up to the environment's current one and
+// the next (a save that failed after the secret store took it), and each
+// domain's password hash. It runs in the transaction that deletes their
+// rows, before the delete, and never calls the secret store.
+func markGone(ctx context.Context, tx *sql.Tx, inst string, envs, domains []int64) ([]string, error) {
+	var ids []string
+	for _, e := range envs {
+		var rev int
+		if err := tx.QueryRowContext(ctx, `SELECT variables_revision FROM apps_environments WHERE id = ?`, e).Scan(&rev); err != nil {
+			return nil, fmt.Errorf("apps: %w", err)
+		}
+		for r := 1; r <= rev+1; r++ {
+			ids = append(ids, EnvSecretID(inst, e, r))
+		}
 	}
-	ids, err := s.Secrets.List()
-	if err != nil {
-		return fmt.Errorf("apps: secrets: %w", err)
+	for _, d := range domains {
+		ids = append(ids, AuthSecretID(inst, d))
 	}
+	for _, id := range ids {
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO apps_secrets_gone (id) VALUES (?)`, id); err != nil {
+			return nil, fmt.Errorf("apps: %w", err)
+		}
+	}
+	return ids, nil
+}
+
+// forgetSecrets deletes ids from the secret store, after the transaction
+// that listed them in apps_secrets_gone, and takes each one deleted (or
+// already gone) off that list. What fails stays listed for
+// SweepGoneSecrets.
+func (s *Store) forgetSecrets(ctx context.Context, ids []string) error {
+	var done []string
 	var errs []error
 	for _, id := range ids {
-		drop := false
-		for _, e := range envs {
-			drop = drop || strings.HasPrefix(id, fmt.Sprintf("app-env:%d:", e))
-		}
-		for _, d := range domains {
-			drop = drop || id == AuthSecretID(d)
-		}
-		if drop {
+		if s.Secrets != nil {
 			if err := s.Secrets.Delete(id); err != nil && !errors.Is(err, store.ErrNotFound) {
 				errs = append(errs, err)
+				continue
 			}
 		}
+		done = append(done, id)
 	}
-	return errors.Join(errs...)
+	if err := s.ClearGoneSecrets(ctx, done); err != nil {
+		errs = append(errs, err)
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("apps: secrets: %w", errors.Join(errs...))
+	}
+	return nil
+}
+
+// GoneSecrets gives the secret store ids whose rows were removed and that
+// the secret store has not yet deleted, sorted.
+func (s *Store) GoneSecrets(ctx context.Context) ([]string, error) {
+	return strings1(ctx, s.DB, `SELECT id FROM apps_secrets_gone ORDER BY id`)
+}
+
+// ClearGoneSecrets takes ids off the list, once the secret store has
+// deleted them (or never had them).
+func (s *Store) ClearGoneSecrets(ctx context.Context, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	return s.tx(ctx, func(tx *sql.Tx) error {
+		for _, id := range ids {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM apps_secrets_gone WHERE id = ?`, id); err != nil {
+				return fmt.Errorf("apps: %w", err)
+			}
+		}
+		return nil
+	})
+}
+
+// SweepGoneSecrets deletes from the secret store what GoneSecrets lists,
+// and nothing else: other workspaces share the secret store.
+func (s *Store) SweepGoneSecrets(ctx context.Context) error {
+	ids, err := s.GoneSecrets(ctx)
+	if err != nil {
+		return err
+	}
+	return s.forgetSecrets(ctx, ids)
 }
 
 // ---- Environments
@@ -448,13 +516,14 @@ func (s *Store) EnvironmentID(ctx context.Context, app, env string) (int64, erro
 func (s *Store) Environment(ctx context.Context, app, env string) (Environment, error) {
 	var e Environment
 	var updates, rehearsal, created string
-	err := s.DB.QueryRowContext(ctx, `SELECT e.id, a.name, e.name, e.current, e.variables_revision, e.updates, e.rehearsal, e.created_at
+	var proxyErr sql.NullString
+	err := s.DB.QueryRowContext(ctx, `SELECT e.id, a.name, e.name, e.current, e.variables_revision, e.updates, e.rehearsal, e.proxy_error, e.created_at
 		FROM apps_environments e JOIN apps_apps a ON a.id = e.app_id WHERE a.name = ? AND e.name = ?`, app, env).
-		Scan(&e.ID, &e.App, &e.Name, &e.Current, &e.Variables, &updates, &rehearsal, &created)
+		Scan(&e.ID, &e.App, &e.Name, &e.Current, &e.Variables, &updates, &rehearsal, &proxyErr, &created)
 	if err != nil {
 		return Environment{}, notFound(fmt.Sprintf("environment %q of %q", env, app), err)
 	}
-	e.Updates = UpdateMode(updates)
+	e.Updates, e.ProxyError = UpdateMode(updates), proxyErr.String
 	json.Unmarshal([]byte(rehearsal), &e.Rehearsal)
 	e.Created = pt(created)
 	hosts, err := strings1(ctx, s.DB, `SELECT host FROM apps_environment_hosts WHERE environment_id = ? ORDER BY position, host`, e.ID)
@@ -526,6 +595,17 @@ func (s *Store) UpdateEnvironment(ctx context.Context, environment int64, update
 	return rowsOrNotFound(res, err, "environment")
 }
 
+// SetProxyError records that loading an environment's sites into Caddy
+// failed, in words; "" records that Caddy has them.
+func (s *Store) SetProxyError(ctx context.Context, environment int64, msg string) error {
+	var v any
+	if msg != "" {
+		v = msg
+	}
+	res, err := s.DB.ExecContext(ctx, `UPDATE apps_environments SET proxy_error = ? WHERE id = ?`, v, environment)
+	return rowsOrNotFound(res, err, "environment")
+}
+
 // SetCurrent records the version that is live on an environment.
 func (s *Store) SetCurrent(ctx context.Context, environment int64, number int) error {
 	res, err := s.DB.ExecContext(ctx, `UPDATE apps_environments SET current = ? WHERE id = ?`, number, environment)
@@ -535,9 +615,14 @@ func (s *Store) SetCurrent(ctx context.Context, environment int64, number int) e
 // DeleteEnvironment removes one environment's record and its secrets. Its
 // id is never given again.
 func (s *Store) DeleteEnvironment(ctx context.Context, app, env string) error {
+	inst, err := s.Installation(ctx)
+	if err != nil {
+		return err
+	}
 	var id int64
-	var domains []int64
-	err := s.tx(ctx, func(tx *sql.Tx) error {
+	var gone []string
+	err = s.tx(ctx, func(tx *sql.Tx) error {
+		var domains []int64
 		err := tx.QueryRowContext(ctx, `SELECT e.id FROM apps_environments e JOIN apps_apps a ON a.id = e.app_id
 			WHERE a.name = ? AND e.name = ?`, app, env).Scan(&id)
 		if err != nil {
@@ -550,6 +635,9 @@ func (s *Store) DeleteEnvironment(ctx context.Context, app, env string) error {
 			WHERE environment_id = ?)`, id); err != nil {
 			return fmt.Errorf("apps: %w", err)
 		}
+		if gone, err = markGone(ctx, tx, inst, []int64{id}, domains); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM apps_environments WHERE id = ?`, id); err != nil {
 			return fmt.Errorf("apps: %w", err)
 		}
@@ -558,7 +646,7 @@ func (s *Store) DeleteEnvironment(ctx context.Context, app, env string) error {
 	if err != nil {
 		return err
 	}
-	return s.forgetSecrets([]int64{id}, domains)
+	return s.forgetSecrets(ctx, gone)
 }
 
 // ---- Versions
@@ -901,12 +989,16 @@ func (s *Store) Variables(ctx context.Context, environment int64) ([]Variable, i
 
 // secretValues gives the secret values of an environment at a revision; none
 // when the store has no entry (no secrets then).
-func (s *Store) secretValues(environment int64, revision int) (map[string]string, error) {
+func (s *Store) secretValues(ctx context.Context, environment int64, revision int) (map[string]string, error) {
 	out := map[string]string{}
 	if s.Secrets == nil || revision == 0 {
 		return out, nil
 	}
-	b, err := s.Secrets.Get(EnvSecretID(environment, revision))
+	inst, err := s.Installation(ctx)
+	if err != nil {
+		return nil, err
+	}
+	b, err := s.Secrets.Get(EnvSecretID(inst, environment, revision))
 	if errors.Is(err, store.ErrNotFound) {
 		return out, nil
 	}
@@ -978,7 +1070,7 @@ func (s *Store) SaveVariables(ctx context.Context, environment int64, revision i
 	if err := rows.Err(); err != nil {
 		return 0, fmt.Errorf("apps: %w", err)
 	}
-	secrets, err := s.secretValues(environment, rev)
+	secrets, err := s.secretValues(ctx, environment, rev)
 	if err != nil {
 		return 0, err
 	}
@@ -1028,7 +1120,11 @@ func (s *Store) SaveVariables(ctx context.Context, environment int64, revision i
 	// table always has its secrets. An entry of that revision left by a save
 	// that failed later is replaced, or removed when no secret is left.
 	if s.Secrets != nil {
-		id := EnvSecretID(environment, next)
+		inst, err := s.Installation(ctx)
+		if err != nil {
+			return 0, err
+		}
+		id := EnvSecretID(inst, environment, next)
 		if len(secrets) == 0 {
 			if err := s.Secrets.Delete(id); err != nil && !errors.Is(err, store.ErrNotFound) {
 				return 0, fmt.Errorf("apps: secrets: %w", err)
@@ -1159,7 +1255,7 @@ func (s *Store) Values(ctx context.Context, environment int64, revision int) ([]
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("apps: %w", err)
 	}
-	values, err := s.secretValues(environment, revision)
+	values, err := s.secretValues(ctx, environment, revision)
 	if err != nil {
 		return nil, err
 	}
@@ -1185,7 +1281,7 @@ func (s *Store) Reveal(ctx context.Context, environment int64, names []string) (
 	if err := s.DB.QueryRowContext(ctx, `SELECT variables_revision FROM apps_environments WHERE id = ?`, environment).Scan(&rev); err != nil {
 		return VariableReveal{}, notFound("environment", err)
 	}
-	values, err := s.secretValues(environment, rev)
+	values, err := s.secretValues(ctx, environment, rev)
 	if err != nil {
 		return VariableReveal{}, err
 	}
@@ -1245,10 +1341,19 @@ func (s *Store) SetDomainPassword(ctx context.Context, name string, on bool) err
 
 // DeleteDomain removes a domain, its certificate row and its password hash.
 func (s *Store) DeleteDomain(ctx context.Context, name string) error {
-	var id int64
-	err := s.tx(ctx, func(tx *sql.Tx) error {
+	inst, err := s.Installation(ctx)
+	if err != nil {
+		return err
+	}
+	var gone []string
+	err = s.tx(ctx, func(tx *sql.Tx) error {
+		var id int64
 		if err := tx.QueryRowContext(ctx, `SELECT id FROM apps_domains WHERE name = ?`, name).Scan(&id); err != nil {
 			return notFound("domain "+strconv.Quote(name), err)
+		}
+		var err error
+		if gone, err = markGone(ctx, tx, inst, nil, []int64{id}); err != nil {
+			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM apps_certificates WHERE domain = ?`, name); err != nil {
 			return fmt.Errorf("apps: %w", err)
@@ -1261,11 +1366,11 @@ func (s *Store) DeleteDomain(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	return s.forgetSecrets(nil, []int64{id})
+	return s.forgetSecrets(ctx, gone)
 }
 
 func (s *Store) domains(ctx context.Context, environment int64) ([]Domain, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT d.name, d.service, d.redirect_to, d.http, d.password,
+	rows, err := s.DB.QueryContext(ctx, `SELECT d.name, d.service, d.redirect_to, d.http, d.password, d.dns_check,
 		c.issuer, c.not_before, c.not_after, c.renew_error
 		FROM apps_domains d LEFT JOIN apps_certificates c ON c.domain = d.name
 		WHERE d.environment_id = ? ORDER BY d.name`, environment)
@@ -1277,12 +1382,13 @@ func (s *Store) domains(ctx context.Context, environment int64) ([]Domain, error
 	for rows.Next() {
 		var d Domain
 		var http, password int
+		var check string
 		var issuer, before, after, renew sql.NullString
-		if err := rows.Scan(&d.Name, &d.Service, &d.RedirectTo, &http, &password, &issuer, &before, &after, &renew); err != nil {
+		if err := rows.Scan(&d.Name, &d.Service, &d.RedirectTo, &http, &password, &check, &issuer, &before, &after, &renew); err != nil {
 			return nil, fmt.Errorf("apps: %w", err)
 		}
 		d.HTTP, d.Password = http == 1, password == 1
-		d.DNS.State = "unchecked"
+		json.Unmarshal([]byte(check), &d.DNS)
 		if before.Valid {
 			d.Cert = &Certificate{Domain: d.Name, Issuer: issuer.String, NotBefore: pt(before.String), NotAfter: pt(after.String),
 				RenewError: renew.String}
@@ -1290,6 +1396,29 @@ func (s *Store) domains(ctx context.Context, environment int64) ([]Domain, error
 		out = append(out, d)
 	}
 	return out, rows.Err()
+}
+
+// SetDomainCheck keeps a domain's last check, and that it was ok once when
+// c.State is "ok". ok once is never taken back: only removing the domain
+// ends it.
+func (s *Store) SetDomainCheck(ctx context.Context, name string, c DomainCheck) error {
+	b, _ := json.Marshal(c)
+	res, err := s.DB.ExecContext(ctx, `UPDATE apps_domains SET dns_check = ?, ok_once = MAX(ok_once, ?) WHERE name = ?`,
+		string(b), b2i(c.State == "ok"), name)
+	return rowsOrNotFound(res, err, "domain "+strconv.Quote(name))
+}
+
+// DomainCheck gives a domain's last check ("unchecked" before the first)
+// and whether a check was ok once.
+func (s *Store) DomainCheck(ctx context.Context, name string) (c DomainCheck, okOnce bool, err error) {
+	var check string
+	var once int
+	err = s.DB.QueryRowContext(ctx, `SELECT dns_check, ok_once FROM apps_domains WHERE name = ?`, name).Scan(&check, &once)
+	if err != nil {
+		return DomainCheck{}, false, notFound("domain "+strconv.Quote(name), err)
+	}
+	json.Unmarshal([]byte(check), &c)
+	return c, once == 1, nil
 }
 
 // SaveCertificate keeps what Caddy said of a domain's certificate.
@@ -1366,13 +1495,18 @@ func (s *Store) SaveHost(ctx context.Context, h Host) error {
 	return nil
 }
 
-// Owner gives this installation's Owner, made with a random id and name the
-// first time.
+// Owner gives this installation's Owner, made with a random id the first
+// time. name is kept when there is none yet.
 func (s *Store) Owner(ctx context.Context, name string) (Owner, error) {
 	var o Owner
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		err := tx.QueryRowContext(ctx, `SELECT id, name FROM apps_owner`).Scan(&o.ID, &o.Name)
-		if !errors.Is(err, sql.ErrNoRows) {
+		switch {
+		case err == nil && o.Name == "" && name != "":
+			o.Name = name
+			_, err = tx.ExecContext(ctx, `UPDATE apps_owner SET name = ? WHERE id = ?`, name, o.ID)
+			return err
+		case !errors.Is(err, sql.ErrNoRows):
 			return err
 		}
 		var b [16]byte
@@ -1385,4 +1519,21 @@ func (s *Store) Owner(ctx context.Context, name string) (Owner, error) {
 		return Owner{}, fmt.Errorf("apps: owner: %w", err)
 	}
 	return o, nil
+}
+
+// Installation is this installation's id: the Owner's, made the first time.
+// It is the installation part of every secret id (EnvSecretID,
+// AuthSecretID), so that two workspaces never share an entry.
+func (s *Store) Installation(ctx context.Context) (string, error) {
+	s.instMu.Lock()
+	defer s.instMu.Unlock()
+	if s.inst != "" {
+		return s.inst, nil
+	}
+	o, err := s.Owner(ctx, "")
+	if err != nil {
+		return "", err
+	}
+	s.inst = o.ID
+	return s.inst, nil
 }

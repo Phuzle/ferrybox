@@ -48,6 +48,7 @@ CREATE TABLE apps_environments (
 	variables_revision INTEGER NOT NULL DEFAULT 0,
 	updates            TEXT NOT NULL DEFAULT 'tell',
 	rehearsal          TEXT NOT NULL DEFAULT '{}',
+	proxy_error        TEXT, -- the last failed load into Caddy; NULL: loaded
 	created_at         TEXT NOT NULL,
 	UNIQUE (app_id, name)
 ) STRICT;
@@ -147,7 +148,9 @@ CREATE TABLE apps_deployment_steps (
 ) STRICT;
 
 -- One name leads to one place. password is only whether one is set: the
--- hash is in the secret store (app-auth:<id>) and the site file.
+-- hash is in the secret store (app-auth:<installation>:<id>) and the site
+-- file. dns_check is the last DomainCheck (JSON); ok_once says a check was
+-- ok once, so the domain is served from then on whatever later checks say.
 CREATE TABLE apps_domains (
 	id             INTEGER PRIMARY KEY AUTOINCREMENT,
 	environment_id INTEGER NOT NULL REFERENCES apps_environments(id) ON DELETE CASCADE,
@@ -156,6 +159,8 @@ CREATE TABLE apps_domains (
 	redirect_to    TEXT NOT NULL DEFAULT '',
 	http           INTEGER NOT NULL DEFAULT 0,
 	password       INTEGER NOT NULL DEFAULT 0,
+	dns_check      TEXT NOT NULL DEFAULT '{"state":"unchecked"}',
+	ok_once        INTEGER NOT NULL DEFAULT 0,
 	created_at     TEXT NOT NULL,
 	CHECK ((service = '') <> (redirect_to = ''))
 ) STRICT;
@@ -179,7 +184,16 @@ CREATE TABLE apps_certificates (
 	checked_at  TEXT NOT NULL
 ) STRICT;
 
--- One row: this installation, written to each host's owner file.
+-- Secret store ids whose rows were removed, written in the same
+-- transaction, and removed from here once the secret store has deleted
+-- them. A sweep deletes only what is listed here: the secret store is
+-- shared by every workspace of a namespace.
+CREATE TABLE apps_secrets_gone (
+	id TEXT PRIMARY KEY
+) STRICT;
+
+-- One row: this installation, written to each host's owner file. Its id
+-- is also the installation part of the secret ids.
 CREATE TABLE apps_owner (
 	id   TEXT PRIMARY KEY,
 	name TEXT NOT NULL

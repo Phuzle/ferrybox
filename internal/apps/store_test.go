@@ -19,6 +19,7 @@ import (
 
 	"github.com/Phuzle/ferrybox/internal/apps"
 	"github.com/Phuzle/ferrybox/internal/apps/appstest"
+	kstore "github.com/Phuzle/ferrybox/internal/keys/store"
 )
 
 var ctx = context.Background()
@@ -226,7 +227,7 @@ func TestDeletedEnvironmentIDNeverAgain(t *testing.T) {
 		}
 		ids, _ := st.Secrets.List()
 		for _, id := range ids {
-			if strings.HasPrefix(id, fmt.Sprintf("app-env:%d:", e.ID)) {
+			if inst, _ := st.Installation(ctx); id == apps.EnvSecretID(inst, e.ID, 1) {
 				t.Errorf("secret %s outlived its environment", id)
 			}
 		}
@@ -495,7 +496,8 @@ func TestDomainsHostsOwner(t *testing.T) {
 	if _, err := st.AddDomain(ctx, env, apps.Domain{Name: "Bad_Name", Service: "web"}); !errors.Is(err, apps.ErrBadName) {
 		t.Errorf("bad: %v", err)
 	}
-	st.Secrets.Put(apps.AuthSecretID(id), []byte("hash"))
+	inst, _ := st.Installation(ctx)
+	st.Secrets.Put(apps.AuthSecretID(inst, id), []byte("hash"))
 	st.SetDomainPassword(ctx, "shop.example.com", true)
 	nb := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	st.SaveCertificate(ctx, apps.Certificate{Domain: "shop.example.com", Issuer: "test", NotBefore: nb, NotAfter: nb.AddDate(0, 3, 0)})
@@ -506,7 +508,7 @@ func TestDomainsHostsOwner(t *testing.T) {
 	if err := st.DeleteDomain(ctx, "shop.example.com"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.Secrets.Get(apps.AuthSecretID(id)); err == nil {
+	if _, err := st.Secrets.Get(apps.AuthSecretID(inst, id)); err == nil {
 		t.Error("the password hash outlived its domain")
 	}
 
@@ -579,5 +581,167 @@ func TestHistoryHidesValuesOfLaterSecrets(t *testing.T) {
 	}
 	if vals, err := st.Values(ctx, env, r1); err != nil || vals[0].Value != value {
 		t.Errorf("Values(%d) from the table: %v", r1, err)
+	}
+}
+
+// Two workspaces share one secret store (the Keychain goes by namespace)
+// and both have environment 1: their entries never meet.
+func TestSecretIDsCarryTheInstallation(t *testing.T) {
+	a, b := appstest.Store(t), appstest.Store(t)
+	b.Secrets = a.Secrets
+	envA, envB := newApp(t, a, "shop").Environments[0].ID, newApp(t, b, "shop").Environments[0].ID
+	if envA != envB {
+		t.Fatalf("environments %d and %d: the test needs the same id", envA, envB)
+	}
+	ia, _ := a.Installation(ctx)
+	ib, _ := b.Installation(ctx)
+	if ia == ib || len(ia) != 32 {
+		t.Fatalf("installations %q and %q", ia, ib)
+	}
+	if o, _ := a.Owner(ctx, "ferrybox on a laptop"); o.ID != ia || o.Name != "ferrybox on a laptop" {
+		t.Errorf("owner %+v: the installation is the owner's id, and the name is kept", o)
+	}
+	va, vb := fakeSecret(), fakeSecret()
+	if _, err := a.SaveVariables(ctx, envA, 0, []apps.VariableChange{{Name: "TOKEN", Value: va, Secret: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.SaveVariables(ctx, envB, 0, []apps.VariableChange{{Name: "TOKEN", Value: vb, Secret: true}}); err != nil {
+		t.Fatal(err)
+	}
+	ids, _ := a.Secrets.List()
+	want := []string{apps.EnvSecretID(ia, envA, 1), apps.EnvSecretID(ib, envB, 1)}
+	slices.Sort(want)
+	if !slices.Equal(ids, want) {
+		t.Errorf("secret ids %v, want %v", ids, want)
+	}
+	if err := a.DeleteEnvironment(ctx, "shop", "production"); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := b.Reveal(ctx, envB, []string{"TOKEN"}); err != nil || r.Values["TOKEN"] != vb {
+		t.Errorf("the other workspace lost its secret: %v", err)
+	}
+}
+
+// failDelete is a secret store whose Delete fails while fail is set.
+type failDelete struct {
+	kstore.Store
+	fail *bool
+}
+
+func (f failDelete) Delete(id string) error {
+	if *f.fail {
+		return kstore.ErrUnavailable
+	}
+	return f.Store.Delete(id)
+}
+
+func TestGoneSecrets(t *testing.T) {
+	st := appstest.Store(t)
+	a := newApp(t, st, "shop")
+	env := a.Environments[0].ID
+	dom, _ := st.AddDomain(ctx, env, apps.Domain{Name: "shop.example.com", Service: "web"})
+	inst, _ := st.Installation(ctx)
+	st.Secrets.Put(apps.AuthSecretID(inst, dom), []byte("hash"))
+	r, _ := st.SaveVariables(ctx, env, 0, []apps.VariableChange{{Name: "TOKEN", Value: fakeSecret(), Secret: true}})
+	st.SaveVariables(ctx, env, r, []apps.VariableChange{{Name: "MODE", Value: "live"}})
+	// Not this database's: a sweep must never touch them.
+	other := []string{"app-env:" + strings.Repeat("0", 32) + ":1:1", "app-auth:" + strings.Repeat("0", 32) + ":1"}
+	for _, id := range other {
+		st.Secrets.Put(id, []byte("{}"))
+	}
+
+	fail := true
+	st.Secrets = failDelete{st.Secrets, &fail}
+	if err := st.DeleteEnvironment(ctx, "shop", "production"); err == nil {
+		t.Error("a failed delete in the secret store was not reported")
+	}
+	gone, err := st.GoneSecrets(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{apps.EnvSecretID(inst, env, 1), apps.EnvSecretID(inst, env, 2), apps.EnvSecretID(inst, env, 3), apps.AuthSecretID(inst, dom)} {
+		if !slices.Contains(gone, id) {
+			t.Errorf("%s is not listed as gone: %v", id, gone)
+		}
+	}
+	fail = false
+	if err := st.SweepGoneSecrets(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if gone, _ := st.GoneSecrets(ctx); len(gone) != 0 {
+		t.Errorf("still listed after the sweep: %v", gone)
+	}
+	ids, _ := st.Secrets.List()
+	slices.Sort(other)
+	if !slices.Equal(ids, other) {
+		t.Errorf("after the sweep the store has %v, want only %v", ids, other)
+	}
+}
+
+func TestDomainCheckKept(t *testing.T) {
+	st := appstest.Store(t)
+	env := newApp(t, st, "shop").Environments[0].ID
+	st.AddDomain(ctx, env, apps.Domain{Name: "shop.example.com", Service: "web"})
+	c, once, err := st.DomainCheck(ctx, "shop.example.com")
+	if err != nil || c.State != "unchecked" || once {
+		t.Fatalf("new domain: %+v %v %v", c, once, err)
+	}
+	at := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	for _, step := range []struct {
+		state string
+		once  bool
+	}{{"missing", false}, {"ok", true}, {"wrong", true}, {"unchecked", true}} {
+		want := apps.DomainCheck{State: step.state, Want: apps.Record{Name: "shop.example.com", Type: "A", Values: []string{"203.0.113.7"}},
+			Have: []string{"198.51.100.1"}, Ports: true, Checked: at}
+		if err := st.SetDomainCheck(ctx, "shop.example.com", want); err != nil {
+			t.Fatal(err)
+		}
+		c, once, err := st.DomainCheck(ctx, "shop.example.com")
+		if err != nil || !reflect.DeepEqual(c, want) || once != step.once {
+			t.Errorf("after %s: %+v ok once %v, %v", step.state, c, once, err)
+		}
+	}
+	e, _ := st.Environment(ctx, "shop", "production")
+	if e.Domains[0].DNS.State != "unchecked" || !e.Domains[0].DNS.Checked.Equal(at) {
+		t.Errorf("the environment shows %+v", e.Domains[0].DNS)
+	}
+	// Removed and added again: a new domain, never ok yet.
+	st.DeleteDomain(ctx, "shop.example.com")
+	st.AddDomain(ctx, env, apps.Domain{Name: "shop.example.com", Service: "web"})
+	if _, once, _ := st.DomainCheck(ctx, "shop.example.com"); once {
+		t.Error("ok once outlived the domain")
+	}
+	if err := st.SetDomainCheck(ctx, "nope.example.com", apps.DomainCheck{State: "ok"}); !errors.Is(err, apps.ErrNotFound) {
+		t.Errorf("missing domain: %v", err)
+	}
+}
+
+func TestProxyErrorAndClosed(t *testing.T) {
+	st := appstest.Store(t)
+	env := newApp(t, st, "shop").Environments[0].ID
+	if e, _ := st.Environment(ctx, "shop", "production"); e.ProxyError != "" {
+		t.Fatalf("new environment: %q", e.ProxyError)
+	}
+	if err := st.SetProxyError(ctx, env, "caddy refused the config"); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := st.Environment(ctx, "shop", "production"); e.ProxyError != "caddy refused the config" {
+		t.Errorf("after a failed load: %q", e.ProxyError)
+	}
+	var isNull bool
+	st.SetProxyError(ctx, env, "")
+	st.DB.QueryRowContext(ctx, `SELECT proxy_error IS NULL FROM apps_environments WHERE id = ?`, env).Scan(&isNull)
+	if e, _ := st.Environment(ctx, "shop", "production"); e.ProxyError != "" || !isNull {
+		t.Errorf("after a load that worked: %q, NULL %v", e.ProxyError, isNull)
+	}
+	if err := st.SetProxyError(ctx, 999, "x"); !errors.Is(err, apps.ErrNotFound) {
+		t.Errorf("missing environment: %v", err)
+	}
+
+	st.AddDomain(ctx, env, apps.Domain{Name: "shop.example.com", Service: "web"})
+	want := apps.DomainCheck{State: "ok", Closed: []string{"203.0.113.7:443"}}
+	st.SetDomainCheck(ctx, "shop.example.com", want)
+	if c, _, err := st.DomainCheck(ctx, "shop.example.com"); err != nil || !slices.Equal(c.Closed, want.Closed) {
+		t.Errorf("closed %v, %v", c.Closed, err)
 	}
 }
