@@ -15,6 +15,7 @@ import (
 
 	"github.com/Phuzle/ferrybox/internal/activity"
 	"github.com/Phuzle/ferrybox/internal/apps"
+	"github.com/Phuzle/ferrybox/internal/apps/proxy"
 	"github.com/Phuzle/ferrybox/internal/cli"
 	"github.com/Phuzle/ferrybox/internal/cloud/aws"
 	"github.com/Phuzle/ferrybox/internal/daemon"
@@ -143,7 +144,19 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	opts.Services = append(opts.Services, dockerPlaces) // after terminals, whose unlock it asks for, and the ssh settings
 	opts.Services = append(opts.Services, monitoring)   // after askpass and the ssh settings
 	opts.Services = append(opts.Services, updater)
-	opts.Services = append(opts.Services, &apps.Daemon{}) // Apps: the record and its routes (parts add theirs after it)
+	appsDaemon := &apps.Daemon{}
+	opts.Services = append(opts.Services, appsDaemon) // Apps: the record and its routes (parts add theirs after it)
+	opts.Services = append(opts.Services, &proxy.Service{Apps: appsDaemon, Setup: setups, Unlocked: terminals.Unlocked, SSHHosts: func() []string {
+		c, err := sshConfig.Config()
+		if err != nil || c == nil {
+			return nil
+		}
+		var names []string
+		for _, h := range c.Hosts(sshm.LocalUser()) {
+			names = append(names, h.Name)
+		}
+		return names
+	}}) // Apps part 5: Caddy, hosts and domains
 	opts.Services = append(opts.Services, &activity.Registry{Sources: activitySources})
 	alerting := newAlerts(health, dockerPlaces, pulls)
 	joinMonitoring(monitoring, alerting)
