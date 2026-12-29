@@ -123,8 +123,18 @@ func TestDataServices(t *testing.T) {
 	// A restore of a service without backups in Sync.
 	rec = httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/apps/shop/environments/production/databases/cache/restore?snapshot=x", nil))
-	if rec.Code != 404 {
+	var e ErrorBody
+	_ = json.Unmarshal(rec.Body.Bytes(), &e)
+	if rec.Code != 404 || e.Code != "not_found" || e.Error == "" || e.Error[0] < 'A' || e.Error[0] > 'Z' {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestSentence(t *testing.T) {
+	for in, want := range map[string]string{"": "Something went wrong.", "the dump is cut off": "The dump is cut off.", "Done.": "Done.", "why?": "Why?"} {
+		if got := sentence(in); got != want {
+			t.Errorf("%q: %q", in, got)
+		}
 	}
 }
 

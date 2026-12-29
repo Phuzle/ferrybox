@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -51,7 +52,7 @@ func TestRoutes(t *testing.T) {
 	call("POST", base+"?snapshot=nope", 404)
 	call("POST", "/v1/apps/shop/environments/production/databases/cache/restore?snapshot=2026-12-29T03:00:00Z", 404)
 	v := call("POST", base+"?snapshot=2026-12-29T03:00:00Z", 409)
-	if v["error"] != "confirm_needed" || v["confirm"] == "" {
+	if v["code"] != "confirm_needed" || v["confirm"] == "" || !strings.HasSuffix(v["error"].(string), ".") {
 		t.Fatal(v)
 	}
 	call("POST", base+"?snapshot=2026-12-29T03:00:00Z&confirm=wrong", 409)
