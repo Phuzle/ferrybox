@@ -1,0 +1,751 @@
+package proxy
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"slices"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/Phuzle/ferrybox/internal/api"
+	"github.com/Phuzle/ferrybox/internal/apps"
+	"github.com/Phuzle/ferrybox/internal/confirm"
+	"github.com/Phuzle/ferrybox/internal/daemon"
+	"github.com/Phuzle/ferrybox/internal/keys"
+	secrets "github.com/Phuzle/ferrybox/internal/keys/store"
+	"github.com/Phuzle/ferrybox/internal/notify"
+)
+
+// Service is part 5 in the daemon: the hosts and domains routes, on the
+// apps store, and a look at certificates every few hours.
+type Service struct {
+	// Apps is the apps record: *apps.Daemon.
+	Apps Record
+	// Setup installs Docker when a host has none (server setup).
+	Setup SetupService
+	// Unlocked: the dashboard password was typed (webterm); site passwords
+	// come in only then.
+	Unlocked func(r *http.Request) bool
+	// SSHHosts are the hosts of the ssh configuration, for the hosts list.
+	SSHHosts func() []string
+	// Run, Resolver: nil is ssh with the user's configuration, and the
+	// system's resolver. Tests give fakes.
+	Run      Runner
+	Resolver Resolver
+	Dial     func(ctx context.Context, network, address string) (net.Conn, error)
+	// Internal: Caddy's own authority for every site (tests, private
+	// networks).
+	Internal bool
+	// CertEvery is how often certificates are read; 0 is 6 hours, <0 never.
+	CertEvery time.Duration
+	Now       func() time.Time
+
+	ctx    context.Context
+	hosts  *Hosts
+	caddy  *Caddy
+	tokens confirm.Tokens
+	mu     sync.Mutex
+	checks map[string]apps.DomainCheck // last check per domain; not stored (no column)
+}
+
+// Record is what the service needs of the apps daemon.
+type Record interface {
+	Store() *apps.Store
+	Changed(kind string, id int64)
+}
+
+// OwnerName is this installation's name in owner files.
+const OwnerName = "ferrybox"
+
+func (s *Service) Name() string { return "apps-proxy" }
+
+func (s *Service) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
+// Start sets up the parts and the look at certificates.
+func (s *Service) Start(ctx context.Context, _ daemon.Host) (func(context.Context) error, error) {
+	s.setup(ctx)
+	if s.CertEvery >= 0 {
+		every := s.CertEvery
+		if every == 0 {
+			every = 6 * time.Hour
+		}
+		go func() {
+			t := time.NewTicker(every)
+			defer t.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-t.C:
+					s.refreshCerts(ctx)
+				}
+			}
+		}()
+	}
+	return nil, nil
+}
+
+func (s *Service) setup(ctx context.Context) {
+	s.ctx = ctx
+	if s.Run == nil {
+		s.Run = SSH{Remote: keys.Remote{Args: []string{"-o", "BatchMode=yes"}}}
+	}
+	if s.Resolver == nil {
+		s.Resolver = net.DefaultResolver
+	}
+	s.checks = map[string]apps.DomainCheck{}
+	owner := func(ctx context.Context) (apps.Owner, error) { return s.Apps.Store().Owner(ctx, OwnerName) }
+	s.caddy = &Caddy{Run: s.Run, Owner: owner, Password: s.password, Checker: &Checker{Resolver: s.Resolver, Dial: s.Dial}, Now: s.Now}
+	s.hosts = &Hosts{Run: s.Run, Owner: owner, Tokens: &s.tokens, Options: Options{Internal: s.Internal}, Now: s.Now,
+		Apps: s.appsOn, Done: s.jobDone, Changed: func() { s.Apps.Changed(apps.ChangeHosts, 0) }}
+	if s.Setup != nil {
+		s.hosts.Docker = ServerSetupDocker{Setup: s.Setup}
+	}
+}
+
+// Routes of part 5 (apps-api.md section 1). All on HTTP behind the
+// dashboard session; the site password only on an unlocked page.
+func (s *Service) Routes() []api.Route {
+	const E = "/v1/apps/{app}/environments/{env}"
+	return []api.Route{
+		{Pattern: "GET /v1/apps/hosts", Handler: http.HandlerFunc(s.listHosts)},
+		{Pattern: "POST /v1/apps/hosts/{host}/check", Handler: http.HandlerFunc(s.checkHost)},
+		{Pattern: "POST /v1/apps/hosts/{host}", Handler: http.HandlerFunc(s.hostOn)},
+		{Pattern: "DELETE /v1/apps/hosts/{host}", Handler: http.HandlerFunc(s.hostOff)},
+		{Pattern: "GET /v1/apps/domains", Handler: http.HandlerFunc(s.listDomains)},
+		{Pattern: "POST " + E + "/domains", Handler: http.HandlerFunc(s.addDomain)},
+		{Pattern: "POST " + E + "/domains/{name}/check", Handler: http.HandlerFunc(s.recheck)},
+		{Pattern: "PUT " + E + "/domains/{name}/password", Handler: http.HandlerFunc(s.setPassword)},
+		{Pattern: "DELETE " + E + "/domains/{name}", Handler: http.HandlerFunc(s.deleteDomain)},
+	}
+}
+
+// ---- answers
+
+type errorAnswer struct {
+	Error   string     `json:"error"`
+	Code    string     `json:"code,omitempty"`
+	Confirm string     `json:"confirm,omitempty"`
+	Expires *time.Time `json:"expires,omitempty"`
+}
+
+func fail(w http.ResponseWriter, code int, kind, msg string) {
+	api.WriteJSON(w, code, errorAnswer{Error: msg, Code: kind})
+}
+
+func (s *Service) answerErr(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, apps.ErrNotFound):
+		fail(w, http.StatusNotFound, "not_found", err.Error())
+	case errors.Is(err, apps.ErrDeploying):
+		fail(w, http.StatusConflict, "deploying", err.Error())
+	case errors.Is(err, apps.ErrTaken):
+		fail(w, http.StatusConflict, "taken", err.Error())
+	case errors.Is(err, ErrBadName), errors.Is(err, apps.ErrBadName), errors.Is(err, ErrBadHost):
+		fail(w, http.StatusBadRequest, "bad", err.Error())
+	case errors.Is(err, ErrRunning), errors.Is(err, ErrBusy):
+		fail(w, http.StatusConflict, "busy", err.Error())
+	case errors.Is(err, ErrNoProxy):
+		fail(w, http.StatusConflict, "no_proxy", err.Error())
+	case errors.Is(err, ErrRefused):
+		fail(w, http.StatusUnprocessableEntity, "refused", err.Error())
+	default:
+		fail(w, http.StatusBadGateway, "", clean(err.Error(), 400))
+	}
+}
+
+func readBody(r *http.Request, v any) error {
+	b, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(b, v); err != nil {
+		return fmt.Errorf("%w: the body is not the JSON this route takes", ErrBadName)
+	}
+	return nil
+}
+
+// ---- hosts
+
+// HostRow is one host in GET /v1/apps/hosts: the record, and its running or
+// last job since ferrybox started.
+type HostRow struct {
+	apps.Host
+	Job *Job `json:"job,omitempty"`
+}
+
+func (s *Service) listHosts(w http.ResponseWriter, r *http.Request) {
+	list, err := s.Apps.Store().Hosts(r.Context())
+	if err != nil {
+		s.answerErr(w, err)
+		return
+	}
+	rows := []HostRow{}
+	seen := map[string]bool{}
+	for _, h := range list {
+		seen[h.Host] = true
+		rows = append(rows, HostRow{Host: h, Job: s.hosts.JobOf(h.Host)})
+	}
+	if s.SSHHosts != nil {
+		for _, name := range s.SSHHosts() {
+			if !seen[name] && hostPattern.MatchString(name) {
+				seen[name] = true
+				rows = append(rows, HostRow{Host: apps.Host{Host: name}, Job: s.hosts.JobOf(name)})
+			}
+		}
+	}
+	slices.SortFunc(rows, func(a, b HostRow) int {
+		if a.Host.Host < b.Host.Host {
+			return -1
+		}
+		if a.Host.Host > b.Host.Host {
+			return 1
+		}
+		return 0
+	})
+	api.WriteJSON(w, http.StatusOK, struct {
+		Hosts []HostRow `json:"hosts"`
+	}{rows})
+}
+
+// HostCheck is the answer of POST /v1/apps/hosts/{host}/check (apps-api.md
+// section 10): what was found, what will be done, and the token in this 200.
+type HostCheck struct {
+	Host    string      `json:"host"`
+	Action  string      `json:"action"`
+	Checks  []CheckItem `json:"checks"`
+	Will    []string    `json:"will"`
+	Notes   []string    `json:"notes,omitempty"`
+	Refused string      `json:"refused,omitempty"`
+	Confirm string      `json:"confirm,omitempty"`
+	Expires *time.Time  `json:"expires,omitempty"`
+}
+
+// CheckItem is one thing found: Ok is true, false, or "fix" (ferrybox does
+// it in the job).
+type CheckItem struct {
+	Name   string `json:"name"`
+	Ok     any    `json:"ok"`
+	Detail string `json:"detail"`
+}
+
+func hostCheck(p HostPlan) HostCheck {
+	l := p.Look
+	c := HostCheck{Host: p.Host, Action: p.Action, Notes: p.Notes, Refused: p.Refused, Confirm: p.Confirm, Expires: p.Expires, Will: []string{}}
+	owner := CheckItem{Name: "owner", Ok: true, Detail: "No other ferrybox manages this host"}
+	switch {
+	case l.Owner != nil && !l.Ours:
+		owner.Ok, owner.Detail = false, "Managed by another ferrybox: "+l.Owner.Name
+	case l.Ours:
+		owner.Detail = "This ferrybox manages this host"
+	}
+	ports := CheckItem{Name: "ports", Ok: true, Detail: "Ports 80 and 443 are free for Caddy"}
+	if len(l.Holders) > 0 {
+		ports.Ok, ports.Detail = false, l.Holders[0]
+	} else if l.CaddyOurs {
+		ports.Detail = "ferrybox's Caddy has ports 80 and 443"
+	}
+	docker := CheckItem{Name: "docker", Ok: true, Detail: "Docker " + l.Docker}
+	if l.Docker == "" {
+		docker.Ok, docker.Detail = "fix", "Docker is not installed; server setup installs it"
+	}
+	caddy := CheckItem{Name: "caddy", Ok: true, Detail: "ferrybox's Caddy runs"}
+	switch {
+	case l.Caddy != "" && !l.CaddyOurs:
+		caddy.Ok, caddy.Detail = false, "A container named "+apps.CaddyName+" is not ferrybox's"
+	case l.Caddy != "running" || !l.CaddyOurs:
+		caddy.Ok, caddy.Detail = "fix", "Caddy is started in the job"
+	}
+	system := CheckItem{Name: "system", Ok: true, Detail: string(l.Platform) + ", systemd"}
+	if !l.Systemd || !l.Tools || l.Platform == "" {
+		system.Ok, system.Detail = false, "Needs systemd, flock and tar on amd64 or arm64"
+	}
+	c.Checks = []CheckItem{owner, ports, docker, caddy, system}
+	if p.Action == "off" {
+		c.Checks = []CheckItem{owner}
+	}
+	for _, st := range p.Steps {
+		if !st.Done {
+			c.Will = append(c.Will, st.Text)
+		}
+	}
+	return c
+}
+
+func (s *Service) checkHost(w http.ResponseWriter, r *http.Request) {
+	p, err := s.hosts.Plan(r.Context(), r.PathValue("host"))
+	if err != nil {
+		s.answerErr(w, err)
+		return
+	}
+	api.WriteJSON(w, http.StatusOK, hostCheck(p))
+}
+
+func (s *Service) hostOn(w http.ResponseWriter, r *http.Request) {
+	j, again, err := s.hosts.On(r.Context(), s.ctx, r.PathValue("host"), r.URL.Query().Get("confirm"))
+	s.jobAnswer(w, j, again, err)
+}
+
+func (s *Service) hostOff(w http.ResponseWriter, r *http.Request) {
+	token := r.URL.Query().Get("confirm")
+	if token == "" {
+		token = "-" // a missing token gets the plan with a new one, as a wrong one does
+	}
+	j, again, err := s.hosts.Off(r.Context(), s.ctx, r.PathValue("host"), token)
+	s.jobAnswer(w, j, again, err)
+}
+
+func (s *Service) jobAnswer(w http.ResponseWriter, j *Job, again *HostPlan, err error) {
+	switch {
+	case err != nil:
+		s.answerErr(w, err)
+	case again != nil:
+		// The token was not good for what would happen now: the plan as it
+		// is, with a new token (none when refused).
+		c := hostCheck(*again)
+		api.WriteJSON(w, http.StatusConflict, struct {
+			Error string `json:"error"`
+			Code  string `json:"code"`
+			HostCheck
+		}{"read what will be done and confirm it", "confirm_needed", c})
+	default:
+		api.WriteJSON(w, http.StatusAccepted, j)
+	}
+}
+
+func (s *Service) appsOn(ctx context.Context, host string) (int, error) {
+	h, err := s.Apps.Store().Host(ctx, host)
+	if errors.Is(err, apps.ErrNotFound) {
+		list, err := s.Apps.Store().Apps(ctx, host)
+		return len(list), err
+	}
+	return h.Apps, err
+}
+
+func (s *Service) jobDone(ctx context.Context, j Job) {
+	if j.State != JobDone {
+		return
+	}
+	h := apps.Host{Host: j.Host, On: j.Action == "on", Platform: j.Platform, Proxy: j.Proxy}
+	if err := s.Apps.Store().SaveHost(ctx, h); err != nil {
+		// The job is done on the host; the record says so at the next look.
+		_ = err
+	}
+}
+
+// ---- domains
+
+// DomainRow is a domain in GET /v1/apps/domains.
+type DomainRow struct {
+	App         string `json:"app"`
+	Environment string `json:"environment"`
+	Host        string `json:"host"`
+	apps.Domain
+	Advice string `json:"advice,omitempty"`
+}
+
+func (s *Service) withCheck(d apps.Domain) apps.Domain {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c, ok := s.checks[d.Name]; ok {
+		d.DNS = c
+	}
+	return d
+}
+
+func (s *Service) listDomains(w http.ResponseWriter, r *http.Request) {
+	list, err := s.Apps.Store().Apps(r.Context(), "")
+	if err != nil {
+		s.answerErr(w, err)
+		return
+	}
+	rows := []DomainRow{}
+	for _, a := range list {
+		for _, e := range a.Environments {
+			for _, d := range e.Domains {
+				d = s.withCheck(d)
+				rows = append(rows, DomainRow{App: a.Name, Environment: e.Name, Host: hostOf(e), Domain: d, Advice: advice(d)})
+			}
+		}
+	}
+	api.WriteJSON(w, http.StatusOK, struct {
+		Domains []DomainRow `json:"domains"`
+	}{rows})
+}
+
+func hostOf(e apps.Environment) string {
+	if len(e.Hosts) == 1 {
+		return e.Hosts[0].Host
+	}
+	return ""
+}
+
+func advice(d apps.Domain) string {
+	if d.RedirectTo != "" && d.DNS.State == "" {
+		return ""
+	}
+	return Advice(d.DNS)
+}
+
+// env is the environment of the route, with its app.
+func (s *Service) env(r *http.Request) (apps.App, apps.Environment, error) {
+	a, err := s.Apps.Store().App(r.Context(), r.PathValue("app"))
+	if err != nil {
+		return apps.App{}, apps.Environment{}, err
+	}
+	for _, e := range a.Environments {
+		if e.Name == r.PathValue("env") {
+			return a, e, nil
+		}
+	}
+	return apps.App{}, apps.Environment{}, fmt.Errorf("%w: environment %q", apps.ErrNotFound, clean(r.PathValue("env"), 40))
+}
+
+// deploying: a deployment of the environment has not ended (unknown counts:
+// it may still run on the host).
+func (s *Service) deploying(ctx context.Context, a apps.App, e apps.Environment) error {
+	list, err := s.Apps.Store().Deployments(ctx, apps.DeploymentFilter{App: a.Name, Environment: e.Name, Limit: 1})
+	if err != nil {
+		return err
+	}
+	if len(list) == 1 {
+		switch list[0].State {
+		case apps.StateLive, apps.StateWentBack, apps.StateStopped, apps.StateBroken:
+		default:
+			return fmt.Errorf("%w: domains can change when it has ended", apps.ErrDeploying)
+		}
+	}
+	return nil
+}
+
+// DomainRequest is the body of POST E/domains.
+type DomainRequest struct {
+	Name       string `json:"name"`
+	Service    string `json:"service,omitempty"`
+	RedirectTo string `json:"redirect_to,omitempty"`
+	HTTP       bool   `json:"http,omitempty"`
+}
+
+func webServices(a apps.App) []string {
+	var out []string
+	for _, svc := range a.Services {
+		if svc.Kind == apps.KindWeb {
+			out = append(out, svc.Name)
+		}
+	}
+	return out
+}
+
+func (s *Service) addDomain(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	var req DomainRequest
+	if err := readBody(r, &req); err != nil {
+		s.answerErr(w, err)
+		return
+	}
+	a, e, err := s.env(r)
+	if err != nil {
+		s.answerErr(w, err)
+		return
+	}
+	if err := s.deploying(ctx, a, e); err != nil {
+		s.answerErr(w, err)
+		return
+	}
+	host := hostOf(e)
+	if h, err := s.Apps.Store().Host(ctx, host); err != nil || !h.On {
+		fail(w, http.StatusConflict, "no_proxy", ErrNoProxy.Error())
+		return
+	}
+	// The new one with those there, checked together: names, redirects
+	// within the environment, services.
+	all := []Domain{}
+	for _, d := range e.Domains {
+		all = append(all, Domain{Name: d.Name, Service: d.Service, RedirectTo: d.RedirectTo, HTTP: d.HTTP})
+	}
+	all = append(all, Domain{Name: req.Name, Service: req.Service, RedirectTo: req.RedirectTo, HTTP: req.HTTP})
+	checked, err := CheckDomains(all, webServices(a))
+	if err != nil {
+		s.answerErr(w, err)
+		return
+	}
+	nd := checked[len(checked)-1]
+	d := apps.Domain{Name: nd.Name, Service: nd.Service, RedirectTo: nd.RedirectTo, HTTP: nd.HTTP}
+	if _, err := s.Apps.Store().AddDomain(ctx, e.ID, d); err != nil {
+		s.answerErr(w, err)
+		return
+	}
+	d.DNS = s.check(ctx, host, d)
+	s.Apps.Changed(apps.ChangeDomains, 0)
+	if err := s.reload(ctx, a.Name, e.Name); err != nil {
+		s.answerErr(w, err)
+		return
+	}
+	api.WriteJSON(w, http.StatusCreated, DomainRow{App: a.Name, Environment: e.Name, Host: host, Domain: d, Advice: advice(d)})
+}
+
+// check runs the DNS and port check and keeps its answer.
+func (s *Service) check(ctx context.Context, host string, d apps.Domain) apps.DomainCheck {
+	dc, err := s.caddy.CheckDomain(ctx, apps.HostRef{Host: host}, d.Name, d.HTTP)
+	if err != nil && dc.State == "" {
+		dc = apps.DomainCheck{State: CheckUnchecked, Checked: s.now().UTC()}
+	}
+	s.mu.Lock()
+	s.checks[d.Name] = dc
+	s.mu.Unlock()
+	return dc
+}
+
+func (s *Service) domainOf(r *http.Request) (apps.App, apps.Environment, apps.Domain, error) {
+	a, e, err := s.env(r)
+	if err != nil {
+		return a, e, apps.Domain{}, err
+	}
+	for _, d := range e.Domains {
+		if d.Name == r.PathValue("name") {
+			return a, e, s.withCheck(d), nil
+		}
+	}
+	return a, e, apps.Domain{}, fmt.Errorf("%w: domain %q in this environment", apps.ErrNotFound, clean(r.PathValue("name"), 260))
+}
+
+func (s *Service) recheck(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	a, e, d, err := s.domainOf(r)
+	if err != nil {
+		s.answerErr(w, err)
+		return
+	}
+	was := d.DNS.State
+	d.DNS = s.check(ctx, hostOf(e), d)
+	s.Apps.Changed(apps.ChangeDomains, 0)
+	if (was == CheckOK) != (d.DNS.State == CheckOK) {
+		// It goes into Caddy's config now, or out of it.
+		if err := s.deploying(ctx, a, e); err == nil {
+			if err := s.reload(ctx, a.Name, e.Name); err != nil {
+				s.answerErr(w, err)
+				return
+			}
+		}
+	}
+	api.WriteJSON(w, http.StatusOK, DomainRow{App: a.Name, Environment: e.Name, Host: hostOf(e), Domain: d, Advice: advice(d)})
+}
+
+// PasswordRequest is the body of PUT E/domains/{name}/password. An empty
+// password takes the password away.
+type PasswordRequest struct {
+	User     string `json:"user"`
+	Password string `json:"password"`
+}
+
+func (s *Service) setPassword(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	if api.ViaHTTP(ctx) && (s.Unlocked == nil || !s.Unlocked(r)) {
+		fail(w, http.StatusLocked, "locked", "type the dashboard password first")
+		return
+	}
+	var req PasswordRequest
+	if err := readBody(r, &req); err != nil {
+		s.answerErr(w, err)
+		return
+	}
+	a, e, d, err := s.domainOf(r)
+	if err != nil {
+		s.answerErr(w, err)
+		return
+	}
+	if d.RedirectTo != "" {
+		fail(w, http.StatusBadRequest, "bad", "this domain sends visitors on: put the password on "+d.RedirectTo)
+		return
+	}
+	if err := s.deploying(ctx, a, e); err != nil {
+		s.answerErr(w, err)
+		return
+	}
+	var p Password
+	if req.Password != "" {
+		if req.User == "" {
+			req.User = "admin"
+		}
+		if p, err = NewPassword(req.User, req.Password); err != nil {
+			s.answerErr(w, err)
+			return
+		}
+	}
+	id, _, err := s.Apps.Store().DomainID(ctx, d.Name)
+	if err != nil {
+		s.answerErr(w, err)
+		return
+	}
+	// The secret store, never inside a transaction of the database.
+	sec := s.Apps.Store().Secrets
+	if err := sec.Delete(apps.AuthSecretID(id)); err != nil && !errors.Is(err, secrets.ErrNotFound) {
+		s.answerErr(w, err)
+		return
+	}
+	if req.Password != "" {
+		b, _ := json.Marshal(p)
+		if err := sec.Put(apps.AuthSecretID(id), b); err != nil {
+			s.answerErr(w, err)
+			return
+		}
+	}
+	if err := s.Apps.Store().SetDomainPassword(ctx, d.Name, req.Password != ""); err != nil {
+		s.answerErr(w, err)
+		return
+	}
+	s.Apps.Changed(apps.ChangeDomains, 0)
+	if err := s.reload(ctx, a.Name, e.Name); err != nil {
+		s.answerErr(w, err)
+		return
+	}
+	d.Password = req.Password != ""
+	w.Header().Set("Cache-Control", "no-store")
+	api.WriteJSON(w, http.StatusOK, DomainRow{App: a.Name, Environment: e.Name, Host: hostOf(e), Domain: d})
+}
+
+func (s *Service) deleteDomain(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	a, e, d, err := s.domainOf(r)
+	if err != nil {
+		s.answerErr(w, err)
+		return
+	}
+	if err := s.deploying(ctx, a, e); err != nil {
+		s.answerErr(w, err)
+		return
+	}
+	target := fmt.Sprintf("apps-domain-remove %q %q %q", a.Name, e.Name, d.Name)
+	if ok, _ := s.tokens.Take(s.now(), r.URL.Query().Get("confirm"), target); !ok {
+		t, exp := s.tokens.Issue(s.now(), target)
+		api.WriteJSON(w, http.StatusConflict, errorAnswer{Error: "Remove " + d.Name + "? Caddy stops serving it.", Code: "confirm_needed", Confirm: t, Expires: &exp})
+		return
+	}
+	for _, o := range e.Domains {
+		if o.RedirectTo == d.Name {
+			fail(w, http.StatusConflict, "in_use", o.Name+" sends visitors to "+d.Name+": remove that first")
+			return
+		}
+	}
+	if err := s.Apps.Store().DeleteDomain(ctx, d.Name); err != nil {
+		s.answerErr(w, err)
+		return
+	}
+	s.mu.Lock()
+	delete(s.checks, d.Name)
+	s.mu.Unlock()
+	s.Apps.Changed(apps.ChangeDomains, 0)
+	if err := s.reload(ctx, a.Name, e.Name); err != nil {
+		s.answerErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// reload writes the environment's site file from the record and has Caddy
+// load it. Before the first deployment there is nothing to serve: the
+// engine writes the site file at the switch.
+func (s *Service) reload(ctx context.Context, app, env string) error {
+	e, err := s.Apps.Store().Environment(ctx, app, env)
+	if err != nil {
+		return err
+	}
+	if e.Current == 0 {
+		return nil
+	}
+	site, err := s.Site(ctx, app, e)
+	if err != nil {
+		return err
+	}
+	name, content, err := s.caddy.SiteFile(ctx, site)
+	if err != nil {
+		return err
+	}
+	return s.caddy.Load(ctx, apps.HostRef{Host: hostOf(e)}, map[string][]byte{name: content})
+}
+
+// Site is what Caddy serves for an environment now: its domains with their
+// last checks, and the web services of its current version.
+func (s *Service) Site(ctx context.Context, app string, e apps.Environment) (apps.Site, error) {
+	v, err := s.Apps.Store().Version(ctx, e.ID, e.Current)
+	if err != nil {
+		return apps.Site{}, err
+	}
+	site := apps.Site{App: app, Environment: e.Name, Upstreams: map[string][]string{}}
+	for _, svc := range v.Services {
+		if svc.Kind == apps.KindWeb && svc.Port > 0 {
+			site.Upstreams[svc.Name] = []string{fmt.Sprintf(apps.ContainerName, app, e.Name, svc.Name, v.Number) + ":" + strconv.Itoa(svc.Port)}
+		}
+	}
+	for _, d := range e.Domains {
+		site.Domains = append(site.Domains, s.withCheck(d))
+	}
+	return site, nil
+}
+
+// password reads a domain's password from the secret store.
+func (s *Service) password(ctx context.Context, domain string) (*Password, error) {
+	id, _, err := s.Apps.Store().DomainID(ctx, domain)
+	if err != nil {
+		return nil, err
+	}
+	b, err := s.Apps.Store().Secrets.Get(apps.AuthSecretID(id))
+	if errors.Is(err, secrets.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var p Password
+	if err := json.Unmarshal(b, &p); err != nil {
+		return nil, fmt.Errorf("the stored password of %s is unreadable; set it again", domain)
+	}
+	return &p, p.check()
+}
+
+// ---- certificates
+
+// refreshCerts reads the certificates of every host that takes apps, keeps
+// them and sends the alerts they call for.
+func (s *Service) refreshCerts(ctx context.Context) {
+	st := s.Apps.Store()
+	if st == nil {
+		return
+	}
+	hosts, err := st.Hosts(ctx)
+	if err != nil {
+		return
+	}
+	for _, h := range hosts {
+		if !h.On {
+			continue
+		}
+		certs, err := s.caddy.Certificates(ctx, apps.HostRef{Host: h.Host})
+		if err != nil {
+			continue
+		}
+		for _, c := range certs {
+			if _, _, err := st.DomainID(ctx, c.Domain); err == nil && !c.NotAfter.IsZero() {
+				st.SaveCertificate(ctx, c)
+			}
+		}
+		if d, ok := s.Apps.(*apps.Daemon); ok && d.Notify != nil {
+			for _, a := range Alerts(certs, s.now()) {
+				d.Notify.Post(ctx, notify.Event{Kind: notify.Kind(a.Kind), Severity: notify.Warning, Title: a.Title, Body: a.Body,
+					Key: a.Key, Link: "/apps/domains"})
+			}
+		}
+	}
+	s.Apps.Changed(apps.ChangeDomains, 0)
+}
