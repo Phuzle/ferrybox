@@ -210,14 +210,14 @@ func TestStepScripts(t *testing.T) {
 	l.fake(t, "systemd-run", "exit 0\n")
 	h := &Hosts{Run: l}
 	ctx := context.Background()
-	if _, err := h.script(ctx, "app-1", ownerScript(me.ID), map[string][]byte{"owner": []byte(`{"id":"` + me.ID + `","name":"x"}` + "\n")}); err != nil {
+	if _, err := h.script(ctx, "app-1", must(ownerScript(me.ID)), map[string][]byte{"owner": []byte(`{"id":"` + me.ID + `","name":"x"}` + "\n")}); err != nil {
 		t.Fatal(err)
 	}
 	if fi, err := os.Stat(l.path(apps.OwnerFile)); err != nil || fi.Mode().Perm() != 0o644 {
 		t.Fatalf("%v %v", fi, err)
 	}
 	// Another ferrybox's owner file stays.
-	if _, err := h.script(ctx, "app-1", ownerScript("ffffffffffffffff"), map[string][]byte{"owner": []byte(`{"id":"ffffffffffffffff"}`)}); err == nil || !strings.Contains(err.Error(), "another ferrybox") {
+	if _, err := h.script(ctx, "app-1", must(ownerScript("ffffffffffffffff")), map[string][]byte{"owner": []byte(`{"id":"ffffffffffffffff"}`)}); err == nil || !strings.Contains(err.Error(), "another ferrybox") {
 		t.Fatalf("err %v", err)
 	}
 	if b, _ := os.ReadFile(l.path(apps.OwnerFile)); !strings.Contains(string(b), me.ID) {
@@ -229,10 +229,10 @@ func TestStepScripts(t *testing.T) {
 	if fi, err := os.Stat(l.path(apps.AppsDir)); err != nil || fi.Mode().Perm() != 0o700 {
 		t.Fatalf("%v %v", fi, err)
 	}
-	if _, err := h.script(ctx, "app-1", forgetScript("ffffffffffffffff"), nil); err == nil {
+	if _, err := h.script(ctx, "app-1", must(forgetScript("ffffffffffffffff")), nil); err == nil {
 		t.Fatal("forgot another's owner file")
 	}
-	if _, err := h.script(ctx, "app-1", forgetScript(me.ID), nil); err != nil {
+	if _, err := h.script(ctx, "app-1", must(forgetScript(me.ID)), nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(l.path(apps.OwnerFile)); !os.IsNotExist(err) {
