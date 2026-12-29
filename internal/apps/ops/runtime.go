@@ -127,13 +127,21 @@ type Restarted struct {
 	Restarted int `json:"restarted"`
 }
 
-// HostLock is the host's lock that every deployment holds
-// (/opt/ferrybox/apps/.lock).
-const HostLock = "/opt/ferrybox/apps/.lock"
-
-// lockBusy is flock's exit code when the lock is held: chosen, so it is not
-// one of docker's.
-const lockBusy = 75
+// restartScript restarts containers by id under the host's lock, as the
+// engine's stop, start and delete do (envops.go) and every deployment does:
+// root, this installation's owner file, then fd 9 on apps/.lock. It does
+// not wait for the lock: a deployment there means 409. The answer is one
+// line, ferrybox:<word>.
+const restartScript = `set -u
+ans() { printf 'ferrybox:%s\n' "$*"; exit 0; }
+[ "$(id -u)" = 0 ] || ans noroot
+top=` + apps.ServerRoot + `
+o=$1; shift
+grep -q "\"id\" *: *\"$o\"" "$top/owner" 2>/dev/null || ans owner
+exec 9>"$top/apps/.lock"
+flock -n 9 || ans busy
+docker restart "$@" >/dev/null || ans failed
+ans ok`
 
 // busy says whether the environment's newest deployment may still be
 // changing its containers: not ended, unknown, or broken.
@@ -189,13 +197,27 @@ func (s *Service) serveRestart(w http.ResponseWriter, r *http.Request) error {
 	if len(ids) == 0 {
 		return refuse(http.StatusConflict, "not_running", "%s is not running, so there is nothing to restart.", service)
 	}
-	argv := append([]string{"flock", "--nonblock", "--conflict-exit-code", strconv.Itoa(lockBusy), HostLock, "docker", "restart"}, ids...)
-	if _, err := h.Run(ctx, argv, nil); err != nil {
-		var re *apps.RunError
-		if errors.As(err, &re) && re.Code == lockBusy {
-			return errDeploying
-		}
+	owner, err := s.Record.Installation(ctx)
+	if err != nil {
 		return err
+	}
+	if !hexID(owner) {
+		return errors.New("apps: the installation id is not one ferrybox makes")
+	}
+	out, err := h.Run(ctx, append([]string{"sh", "-c", restartScript, "sh", owner}, ids...), nil)
+	if err != nil {
+		return err
+	}
+	switch strings.TrimSpace(string(out)) {
+	case "ferrybox:ok":
+	case "ferrybox:busy":
+		return errDeploying
+	case "ferrybox:owner":
+		return refuse(http.StatusConflict, "other_owner", "Another ferrybox manages this host, or none: nothing was restarted.")
+	case "ferrybox:noroot":
+		return refuse(http.StatusBadGateway, "no_root", "ferrybox is not root on this host, so it can't restart containers there.")
+	default:
+		return refuse(http.StatusBadGateway, "failed", "The restart did not work. Look at the host, then try again.")
 	}
 	s.logger().Info("restarted a service", "app", e.App, "environment", e.Name, "service", service)
 	s.record(history.Event{Kind: history.Change, Object: e.App + "/" + e.Name, Result: history.Info,

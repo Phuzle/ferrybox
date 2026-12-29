@@ -67,7 +67,7 @@ func newRig(t *testing.T) *rig {
 		container{cid(1), "shop_production_web_v1", "running", labels("shop", "production", "web", "1")},
 		container{cid(2), "shop_production_db", "running", labels("shop", "production", "db", "")},
 	)
-	r.host.answer("flock", "")
+	r.host.answer("sh -c "+restartScript, "ferrybox:ok\n")
 	reg := db.NewRegistry()
 	reg.Register(apps.MigrationDomain, apps.Migrations()...)
 	reg.Register(MigrationDomain, Migrations()...)
@@ -288,12 +288,12 @@ func TestCopiedLabelRefused(t *testing.T) {
 	// not found.
 	r.want(r.do(r.socket, "POST", env+"/services/web/restart", nil), http.StatusOK)
 	r.want(r.do(r.socket, "POST", env+"/services/worker/restart", nil), http.StatusNotFound)
-	for _, c := range r.host.ran("flock") {
-		if !slices.Equal(c, []string{"flock", "--nonblock", "--conflict-exit-code", "75", HostLock, "docker", "restart", cid(1)}) {
+	for _, c := range r.host.ran("sh -c " + restartScript) {
+		if !slices.Equal(c, []string{"sh", "-c", restartScript, "sh", r.inst(), cid(1)}) {
 			t.Fatalf("ran %v", c)
 		}
 	}
-	if n := len(r.host.ran("flock")); n != 1 {
+	if n := len(r.host.ran("sh -c " + restartScript)); n != 1 {
 		t.Fatalf("%d restarts, want 1", n)
 	}
 	// Nor can a terminal be opened in one.
@@ -702,5 +702,47 @@ func TestLogEndsWhenDaemonCloses(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("the log did not end when the daemon closed")
+	}
+}
+
+// Restart takes the host's lock as deployments do and does not wait: a
+// deployment there, or another owner, is a 409 and nothing restarts.
+func TestRestartLock(t *testing.T) {
+	for answer, code := range map[string]int{"ferrybox:busy": http.StatusConflict, "ferrybox:owner": http.StatusConflict,
+		"ferrybox:noroot": http.StatusBadGateway, "ferrybox:failed": http.StatusBadGateway, "": http.StatusBadGateway} {
+		r := newRig(t)
+		r.host.answer("sh -c "+restartScript, answer+"\n")
+		w := r.do(r.web, "POST", env+"/services/web/restart", nil)
+		r.want(w, code)
+		if answer == "ferrybox:busy" && !strings.Contains(w.Body.String(), `"deploying"`) {
+			t.Fatalf("busy: %s", w.Body)
+		}
+	}
+	if !strings.Contains(restartScript, `exec 9>"$top/apps/.lock"`) || !strings.Contains(restartScript, "flock -n 9 || ans busy") {
+		t.Fatal("the restart does not take the host's lock as deployments do")
+	}
+}
+
+// HiderFor is one hider for live logs and deployment logs: the versions
+// named count too.
+func TestHiderFor(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	r.want(r.do(r.socket, "PUT", env+"/variables", map[string]any{"revision": 0, "changes": []apps.VariableChange{{Name: "K", Value: "first-" + secretValue, Secret: true}}}), http.StatusOK)
+	r.addVersion(1, false)
+	r.want(r.do(r.socket, "PUT", env+"/variables", map[string]any{"revision": 1, "changes": []apps.VariableChange{{Name: "K", Value: "second-" + secretValue, Secret: true}}}), http.StatusOK)
+	e, _ := r.st.Environment(ctx, "shop", "production")
+	h, err := HiderFor(ctx, r.st, e, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := h.Hide("a first-" + secretValue + " b second-" + secretValue); got != "a "+Hidden+" b "+Hidden {
+		t.Fatal(got)
+	}
+	if _, err := HiderFor(ctx, r.st, e, 9); err == nil {
+		t.Fatal("a version not in the record gave a hider")
+	}
+	if (Hider{}).Hide("x") != "x" {
+		t.Fatal("zero Hider")
 	}
 }

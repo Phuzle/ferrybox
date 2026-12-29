@@ -49,42 +49,55 @@ type LogEnd struct {
 	Why       string    `json:"why,omitempty"`
 }
 
-// hider replaces the environment's secret values in log lines: an app that
-// prints its own password does not show it on the page.
-type hider struct{ r *strings.Replacer }
+// Hider hides an environment's secret values in log text: an app that
+// prints its own password does not show it on a page. One for the live logs
+// here and the deployment logs (HiderFor). The zero Hider hides nothing.
+type Hider struct{ r *strings.Replacer }
 
-func (h hider) hide(s string) string {
+// Hide gives s with every secret value, in each form that forms finds,
+// replaced by Hidden. Give it whole lines: a value split between two calls
+// is not found.
+func (h Hider) Hide(s string) string {
 	if h.r == nil {
 		return s
 	}
 	return h.r.Replace(s)
 }
 
-// secretsOf builds a hider from the secret values of the environment now,
-// of its live version and of the version whose log is read (0: none, as a
-// data container). Any revision or version it can't read is an error: the
-// log is then not shown, rather than shown without hiding.
-func (s *Service) secretsOf(ctx context.Context, e apps.Environment, version int) (hider, error) {
-	_, rev, err := s.Record.Variables(ctx, e.ID)
+// Secrets is what HiderFor reads; *apps.Store is one.
+type Secrets interface {
+	Variables(ctx context.Context, environment int64) ([]apps.Variable, int, error)
+	Version(ctx context.Context, environment int64, number int) (apps.Version, error)
+	VariableHistory(ctx context.Context, environment int64) ([]apps.VariableRevision, error)
+	Values(ctx context.Context, environment int64, revision int) ([]apps.EnvEntry, error)
+}
+
+// HiderFor gives the Hider of an environment's logs: the secret values of
+// its variables now, of its live version and of each version named (the
+// one whose log is read; a deployment's from and to). Any revision or
+// version it can't read is an error: show the log then not at all, rather
+// than without hiding.
+func HiderFor(ctx context.Context, rec Secrets, e apps.Environment, versions ...int) (Hider, error) {
+	_, rev, err := rec.Variables(ctx, e.ID)
 	if err != nil {
-		return hider{}, err
+		return Hider{}, err
 	}
 	revs := []int{rev}
-	for _, n := range []int{e.Current, version} {
+	for _, n := range append([]int{e.Current}, versions...) {
 		if n <= 0 {
 			continue
 		}
-		v, err := s.Record.Version(ctx, e.ID, n)
+		v, err := rec.Version(ctx, e.ID, n)
 		if err != nil {
-			return hider{}, err
+			return Hider{}, err
 		}
 		if !slices.Contains(revs, v.Variables) {
 			revs = append(revs, v.Variables)
 		}
 	}
-	hist, err := s.Record.VariableHistory(ctx, e.ID)
+	hist, err := rec.VariableHistory(ctx, e.ID)
 	if err != nil {
-		return hider{}, err
+		return Hider{}, err
 	}
 	var values []string
 	for _, r := range revs {
@@ -97,9 +110,9 @@ func (s *Service) secretsOf(ctx context.Context, e apps.Environment, version int
 		if len(secret) == 0 {
 			continue
 		}
-		entries, err := s.Record.Values(ctx, e.ID, r)
+		entries, err := rec.Values(ctx, e.ID, r)
 		if err != nil {
-			return hider{}, err
+			return Hider{}, err
 		}
 		for _, v := range entries {
 			if secret[v.Name] {
@@ -139,9 +152,9 @@ func forms(v string) []string {
 	return out
 }
 
-func newHider(values []string) hider {
+func newHider(values []string) Hider {
 	if len(values) == 0 {
-		return hider{}
+		return Hider{}
 	}
 	// Longest first, so that a value inside another is not half hidden.
 	slices.SortFunc(values, func(a, b string) int { return len(b) - len(a) })
@@ -150,7 +163,7 @@ func newHider(values []string) hider {
 	for _, v := range values {
 		pairs = append(pairs, v, Hidden)
 	}
-	return hider{strings.NewReplacer(pairs...)}
+	return Hider{strings.NewReplacer(pairs...)}
 }
 
 // serveLogs sends a service's log as server-sent events, as Docker's log
@@ -197,7 +210,7 @@ func (s *Service) serveLogs(w http.ResponseWriter, r *http.Request) error {
 	}
 	slices.SortStableFunc(cs, func(a, b Owned) int { return b2i(a.State != "running") - b2i(b.State != "running") })
 	c := cs[0]
-	hide, err := s.secretsOf(ctx, e, c.Version)
+	hide, err := HiderFor(ctx, s.Record, e, c.Version)
 	if err != nil {
 		return err
 	}
@@ -339,7 +352,7 @@ func logArgv(id string, tail int, since time.Time) []string {
 
 // readLines reads `docker logs --timestamps` into lines: each starts with
 // its time. Lines at or before since were seen.
-func readLines(ctx context.Context, r io.Reader, since time.Time, hide hider, out chan<- LogLine) error {
+func readLines(ctx context.Context, r io.Reader, since time.Time, hide Hider, out chan<- LogLine) error {
 	br := bufio.NewReaderSize(r, 64<<10)
 	for {
 		raw, err := readLine(br)
@@ -382,7 +395,7 @@ func readLine(br *bufio.Reader) ([]byte, error) {
 	}
 }
 
-func parseLine(raw []byte, hide hider) LogLine {
+func parseLine(raw []byte, hide Hider) LogLine {
 	s := strings.TrimRight(string(raw), "\r\n")
 	l := LogLine{Stream: "stdout"}
 	if t, rest, ok := strings.Cut(s, " "); ok {
@@ -390,7 +403,7 @@ func parseLine(raw []byte, hide hider) LogLine {
 			l.At, s = at, rest
 		}
 	}
-	s = hide.hide(s)
+	s = hide.Hide(s)
 	if len(s) > maxLine {
 		s, l.Cut = s[:maxLine], true
 		for len(s) > 0 && !utf8.RuneStart(s[len(s)-1]) {
