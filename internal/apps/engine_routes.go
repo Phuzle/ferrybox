@@ -40,7 +40,29 @@ func (s *Daemon) HostLink(host string) HostLink {
 	if s.store == nil {
 		return nil
 	}
+	if s.Links != nil {
+		return s.Links(host)
+	}
 	return SSHHost{Name: host, Remote: s.remote()}
+}
+
+// LinkRunner runs the engine's scripts through HostLinks: sh -c script.
+type LinkRunner struct{ Links func(host string) HostLink }
+
+func (r LinkRunner) Run(ctx context.Context, host, script string, stdin []byte) (string, error) {
+	l := r.Links(host)
+	if l == nil {
+		return "", fmt.Errorf("%w: no login on %s", ErrLost, host)
+	}
+	out, err := l.Run(ctx, []string{"sh", "-c", script}, stdin)
+	var re *RunError
+	switch {
+	case errors.As(err, &re):
+		return string(out), &ScriptError{Code: strconv.Itoa(re.Code), Out: lastLine(string(out))}
+	case errors.Is(err, ErrNoAnswer):
+		return string(out), fmt.Errorf("%w: %w", ErrLost, err)
+	}
+	return string(out), err
 }
 
 // Engine is the engine; nil before Start.
@@ -50,7 +72,15 @@ func (s *Daemon) Engine() *Engine { return s.engine }
 // not end. Its stop waits for its workers.
 func (s *Daemon) startEngine(ctx context.Context) (func(context.Context) error, error) {
 	name, _ := os.Hostname()
-	e := &Engine{Store: s.store, Runner: SSHRunner{Remote: s.remote()}, Registry: &Registry{}, Events: daemonEvents{s},
+	var runner Runner = SSHRunner{Remote: s.remote()}
+	if s.Links != nil {
+		runner = LinkRunner{Links: s.Links}
+	}
+	reg := s.Registry
+	if reg == nil {
+		reg = &Registry{}
+	}
+	e := &Engine{Store: s.store, Runner: runner, Registry: reg, Events: daemonEvents{s},
 		OwnerName: "ferrybox on " + cmpStr(name, "this computer"), Site: s.siteFile, Domains: s.checkDomains}
 	s.hooks.mu.Lock()
 	for _, src := range s.hooks.sources {

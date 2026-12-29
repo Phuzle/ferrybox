@@ -30,6 +30,9 @@ type Service struct {
 	// Link gives the login on an app host (the engine's, part 4); nil until
 	// it is wired, and then only databases on this machine can be restored.
 	Link func(host string) (apps.HostLink, error)
+	// Snapshots opens a dump of a data service in a snapshot; nil is
+	// Sync's snapshots of the service's link (tests give their own).
+	Snapshots func(ctx context.Context, d Data, tag string) (Opener, error)
 
 	m   *Manager
 	dir string
@@ -228,6 +231,9 @@ func dumpFileOf(t Target) string {
 
 // Snapshot opens the dump of d in a snapshot of its linked Sync job.
 func (s *Service) Snapshot(ctx context.Context, d Data, tag string) (Opener, error) {
+	if s.Snapshots != nil {
+		return s.Snapshots(ctx, d, tag)
+	}
 	l, err := LinkOf(ctx, s.m.DB, d.Env, d.Service)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s has no backups in Sync yet", ErrNotFound, d.Service)

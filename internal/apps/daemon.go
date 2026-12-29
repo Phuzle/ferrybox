@@ -28,6 +28,13 @@ type Daemon struct {
 	// Remote is the ssh for hosts; nil is the system ssh with BatchMode
 	// (part 4's engine and HostLinks).
 	Remote *keys.Remote
+	// Links gives the login on a host; nil is ssh (SSHHost over Remote).
+	// The engine runs its scripts through it too (LinkRunner). Tests give
+	// appstest hosts.
+	Links func(host string) HostLink
+	// Registry is where images are looked up and pinned; nil is the
+	// registries themselves.
+	Registry *Registry
 	// Unlocked says whether an HTTP request comes from a page the dashboard
 	// password unlocked (webterm.Service.Unlocked): secrets go in only
 	// then. nil: none does.
