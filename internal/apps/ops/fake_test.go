@@ -82,21 +82,18 @@ type container struct {
 
 // docker makes h answer docker ps and inspect with cs.
 func (h *fakeHost) docker(cs ...container) {
-	var ids bytes.Buffer
-	byID := map[string]container{}
+	var ps bytes.Buffer
 	for _, c := range cs {
-		fmt.Fprintln(&ids, c.id)
-		byID[c.id] = c
+		json.NewEncoder(&ps).Encode(listed{ID: c.id, Names: c.name, State: c.state, Status: "Up 1 hour",
+			App: c.labels[apps.LabelApp], Environment: c.labels[apps.LabelEnvironment], Service: c.labels[apps.LabelService], Version: c.labels[apps.LabelVersion]})
 	}
-	h.answer("docker ps", ids.String())
+	h.answer("docker ps", ps.String())
 	h.on("docker inspect", func(argv []string) ([]byte, error) {
-		var out []map[string]any
-		for _, id := range argv[4:] {
-			c := byID[id]
-			out = append(out, map[string]any{"Name": "/" + c.name, "Config": map[string]any{"Labels": c.labels},
-				"State": map[string]any{"Status": c.state, "StartedAt": "2026-12-29T09:00:00Z"}})
+		var out bytes.Buffer
+		for _, id := range argv[6:] {
+			fmt.Fprintf(&out, "%s 2026-12-29T09:00:00Z\n", id)
 		}
-		return json.Marshal(out)
+		return out.Bytes(), nil
 	})
 }
 

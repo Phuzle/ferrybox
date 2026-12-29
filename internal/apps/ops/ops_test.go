@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Phuzle/ferrybox/internal/api"
 	"github.com/Phuzle/ferrybox/internal/apps"
@@ -65,7 +67,7 @@ func newRig(t *testing.T) *rig {
 		container{cid(1), "shop_production_web_v1", "running", labels("shop", "production", "web", "1")},
 		container{cid(2), "shop_production_db", "running", labels("shop", "production", "db", "")},
 	)
-	r.host.answer("docker restart", "")
+	r.host.answer("sh -c "+restartScript, "ferrybox:ok\n")
 	reg := db.NewRegistry()
 	reg.Register(apps.MigrationDomain, apps.Migrations()...)
 	reg.Register(MigrationDomain, Migrations()...)
@@ -107,6 +109,16 @@ func newRig(t *testing.T) *rig {
 	r.socket = api.NewHandler(backend{}, r.s.Routes()...)
 	r.web = api.NewHTTPHandler(backend{}, r.s.Routes()...)
 	return r
+}
+
+// inst is the installation part of this rig's secret ids.
+func (r *rig) inst() string {
+	r.t.Helper()
+	id, err := r.st.Installation(context.Background())
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return id
 }
 
 // addVersion makes the environment's next version, made with the variables
@@ -276,12 +288,12 @@ func TestCopiedLabelRefused(t *testing.T) {
 	// not found.
 	r.want(r.do(r.socket, "POST", env+"/services/web/restart", nil), http.StatusOK)
 	r.want(r.do(r.socket, "POST", env+"/services/worker/restart", nil), http.StatusNotFound)
-	for _, c := range r.host.ran("docker restart") {
-		if !slices.Equal(c, []string{"docker", "restart", "shop_production_web_v1"}) {
+	for _, c := range r.host.ran("sh -c " + restartScript) {
+		if !slices.Equal(c, []string{"sh", "-c", restartScript, "sh", r.inst(), cid(1)}) {
 			t.Fatalf("ran %v", c)
 		}
 	}
-	if n := len(r.host.ran("docker restart")); n != 1 {
+	if n := len(r.host.ran("sh -c " + restartScript)); n != 1 {
 		t.Fatalf("%d restarts, want 1", n)
 	}
 	// Nor can a terminal be opened in one.
@@ -387,7 +399,7 @@ func TestOldSecretsKeptForKeptVersions(t *testing.T) {
 	var kept []int
 	for _, id := range ids {
 		var n int
-		fmt.Sscanf(id, fmt.Sprintf("app-env:%d:%%d", r.envID), &n)
+		fmt.Sscanf(id, strings.TrimSuffix(apps.EnvSecretID(r.inst(), r.envID, 0), "0")+"%d", &n)
 		kept = append(kept, n)
 	}
 	slices.Sort(kept)
@@ -458,14 +470,15 @@ func TestTerminal(t *testing.T) {
 	r.unlocked = true
 	r.want(r.do(r.web, "POST", env+"/terminal", body), http.StatusCreated)
 	r.want(r.do(r.web, "POST", env+"/terminal", map[string]any{"service": "db"}), http.StatusCreated)
+	up := Quote(AsRoot) + " "
 	want := []string{
-		`app-1: 'docker' 'exec' '--interactive' '--tty' 'shop_production_web_v1' 'sh' '-c' 'echo '\''hi'\''; rm -rf /tmp/x'`,
-		`app-1: 'docker' 'exec' '--interactive' '--tty' 'shop_production_db' 'sh'`,
+		`app-1: ` + up + `'docker' 'exec' '--interactive' '--tty' '` + cid(1) + `' 'sh' '-c' 'echo '\''hi'\''; rm -rf /tmp/x'`,
+		`app-1: ` + up + `'docker' 'exec' '--interactive' '--tty' '` + cid(2) + `' 'sh'`,
 	}
 	if !slices.Equal(r.terms.remote, want) {
 		t.Fatalf("opened\n%s\nwant\n%s", strings.Join(r.terms.remote, "\n"), strings.Join(want, "\n"))
 	}
-	if strings.Contains(r.everything(), "rm -rf") {
+	if strings.Contains(r.everything(), "rm -rf /tmp") {
 		t.Fatal("the command is in a log or activity line")
 	}
 	r.want(r.do(r.web, "POST", env+"/terminal", map[string]any{"service": "web", "command": slices.Repeat([]string{"x"}, 65)}), http.StatusBadRequest)
@@ -503,8 +516,8 @@ func TestSavedCommands(t *testing.T) {
 
 func TestResources(t *testing.T) {
 	r := newRig(t)
-	r.host.answer("docker stats", `{"Name":"shop_production_web_v1","CPUPerc":"12.50%","MemUsage":"64MiB / 1GiB"}`+"\n"+
-		`{"Name":"shop_production_db","CPUPerc":"0.00%","MemUsage":"1.5GiB / 7.6GiB"}`+"\n")
+	r.host.answer("docker stats", `{"ID":"`+cid(1)+`","CPUPerc":"12.50%","MemUsage":"64MiB / 1GiB"}`+"\n"+
+		`{"ID":"`+cid(2)+`","CPUPerc":"0.00%","MemUsage":"1.5GiB / 7.6GiB"}`+"\n")
 	w := r.do(r.web, "GET", env+"/resources", nil)
 	r.want(w, http.StatusOK)
 	got := decodeAs[Resources](t, w)
@@ -539,7 +552,7 @@ func TestLogs(t *testing.T) {
 	r.want(w, http.StatusOK)
 	calls := r.host.ran("sh -c")
 	last := calls[len(calls)-1]
-	if !slices.Equal(last[4:], []string{"1000", "2026-12-29T10:00:00Z", "shop_production_web_v1"}) {
+	if !slices.Equal(last[4:], []string{"1000", "2026-12-29T10:00:00Z", cid(1), heartbeat}) {
 		t.Fatalf("argv %q", last)
 	}
 	if strings.Contains(w.Body.String(), `"one"`) {
@@ -619,43 +632,32 @@ func TestQuote(t *testing.T) {
 	}
 }
 
-// The sweep removes secret entries of environments and domains that have no
-// row, and nothing when the tables can't be read.
+// The sweep deletes only what this database listed as gone; an entry with
+// no row that it did not list (another workspace's) stays.
 func TestSweep(t *testing.T) {
 	r := newRig(t)
 	ctx := context.Background()
-	dom, err := r.st.AddDomain(ctx, r.envID, apps.Domain{Name: "shop.example.com", Service: "web"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	keep := []string{apps.EnvSecretID(r.envID, 1), apps.AuthSecretID(dom), "app-env:bad", "app-auth:007", "ssh-key:1"}
-	gone := []string{apps.EnvSecretID(r.envID+99, 1), apps.EnvSecretID(r.envID+99, 2), apps.AuthSecretID(dom + 5)}
-	for _, id := range append(slices.Clone(keep), gone...) {
+	inst := r.inst()
+	listed := apps.EnvSecretID(inst, r.envID+99, 1)
+	other := []string{apps.EnvSecretID(inst, r.envID+98, 1), apps.EnvSecretID("another0installation", 1, 1), "ssh-key:1"}
+	for _, id := range append([]string{listed}, other...) {
 		if err := r.st.Secrets.Put(id, []byte("x")); err != nil {
 			t.Fatal(err)
 		}
 	}
-	// No tables: nothing goes.
-	empty, err := db.OpenFile(ctx, filepath.Join(t.TempDir(), db.FileName), db.NewRegistry())
-	if err != nil {
+	if _, err := r.st.DB.ExecContext(ctx, `INSERT INTO apps_secrets_gone (id) VALUES (?)`, listed); err != nil {
 		t.Fatal(err)
 	}
-	defer empty.Close()
-	lost := &Service{Secrets: r.st.Secrets, DB: empty.DB}
-	if n, err := lost.Sweep(ctx); err == nil || n != 0 {
-		t.Fatalf("without tables: %d, %v", n, err)
-	}
-	if ids, _ := r.st.Secrets.List(); len(ids) != len(keep)+len(gone) {
-		t.Fatalf("without tables it removed some: %v", ids)
-	}
-	n, err := r.s.Sweep(ctx)
-	if err != nil || n != len(gone) {
-		t.Fatalf("swept %d, %v", n, err)
+	if err := r.s.Sweep(ctx); err != nil {
+		t.Fatal(err)
 	}
 	ids, _ := r.st.Secrets.List()
-	slices.Sort(keep)
-	if !slices.Equal(ids, keep) {
-		t.Fatalf("left %v, want %v", ids, keep)
+	slices.Sort(other)
+	if !slices.Equal(ids, other) {
+		t.Fatalf("left %v, want %v", ids, other)
+	}
+	if gone, _ := r.st.GoneSecrets(ctx); len(gone) != 0 {
+		t.Fatalf("still listed: %v", gone)
 	}
 }
 
@@ -669,4 +671,78 @@ func TestStartFromApps(t *testing.T) {
 	}
 	r.s.Link = nil
 	r.want(r.do(r.web, "GET", env+"/resources", nil), http.StatusServiceUnavailable)
+}
+
+// quietHost streams nothing until its context is done.
+type quietHost struct{ *fakeHost }
+
+func (quietHost) Stream(ctx context.Context, _ []string, _ io.Writer) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// An open log ends when the daemon stops (review 118, point 8).
+func TestLogEndsWhenDaemonCloses(t *testing.T) {
+	r := newRig(t)
+	closing := make(chan struct{})
+	r.s.closing = closing
+	r.s.Link = func(context.Context, string) (Host, error) { return quietHost{r.host}, nil }
+	done := make(chan int, 1)
+	go func() {
+		w := httptest.NewRecorder()
+		r.web.ServeHTTP(w, httptest.NewRequest("GET", env+"/logs?service=web", nil))
+		done <- w.Code
+	}()
+	time.Sleep(100 * time.Millisecond)
+	close(closing)
+	select {
+	case code := <-done:
+		if code != http.StatusOK {
+			t.Fatal(code)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the log did not end when the daemon closed")
+	}
+}
+
+// Restart takes the host's lock as deployments do and does not wait: a
+// deployment there, or another owner, is a 409 and nothing restarts.
+func TestRestartLock(t *testing.T) {
+	for answer, code := range map[string]int{"ferrybox:busy": http.StatusConflict, "ferrybox:owner": http.StatusConflict,
+		"ferrybox:noroot": http.StatusBadGateway, "ferrybox:failed": http.StatusBadGateway, "": http.StatusBadGateway} {
+		r := newRig(t)
+		r.host.answer("sh -c "+restartScript, answer+"\n")
+		w := r.do(r.web, "POST", env+"/services/web/restart", nil)
+		r.want(w, code)
+		if answer == "ferrybox:busy" && !strings.Contains(w.Body.String(), `"deploying"`) {
+			t.Fatalf("busy: %s", w.Body)
+		}
+	}
+	if !strings.Contains(restartScript, `exec 9>"$top/apps/.lock"`) || !strings.Contains(restartScript, "flock -n 9 || ans busy") {
+		t.Fatal("the restart does not take the host's lock as deployments do")
+	}
+}
+
+// HiderFor is one hider for live logs and deployment logs: the versions
+// named count too.
+func TestHiderFor(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	r.want(r.do(r.socket, "PUT", env+"/variables", map[string]any{"revision": 0, "changes": []apps.VariableChange{{Name: "K", Value: "first-" + secretValue, Secret: true}}}), http.StatusOK)
+	r.addVersion(1, false)
+	r.want(r.do(r.socket, "PUT", env+"/variables", map[string]any{"revision": 1, "changes": []apps.VariableChange{{Name: "K", Value: "second-" + secretValue, Secret: true}}}), http.StatusOK)
+	e, _ := r.st.Environment(ctx, "shop", "production")
+	h, err := HiderFor(ctx, r.st, e, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := h.Hide("a first-" + secretValue + " b second-" + secretValue); got != "a "+Hidden+" b "+Hidden {
+		t.Fatal(got)
+	}
+	if _, err := HiderFor(ctx, r.st, e, 9); err == nil {
+		t.Fatal("a version not in the record gave a hider")
+	}
+	if (Hider{}).Hide("x") != "x" {
+		t.Fatal("zero Hider")
+	}
 }

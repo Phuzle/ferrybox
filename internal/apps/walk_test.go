@@ -179,7 +179,10 @@ func TestWalk(t *testing.T) {
 	}
 	var restarted ops.Restarted
 	w.call("POST", E+"/services/web/restart", nil, nil, 200, &restarted)
-	if len(restarted.Restarted) != 1 || !w.host.Ran("docker", "restart", fmt.Sprintf(apps.ContainerName, "shop", "production", "web", 2)) {
+	w.mu.Lock()
+	ids := w.restarted
+	w.mu.Unlock()
+	if restarted.Restarted != 1 || len(ids) != 1 || ids[0] != strings.Repeat("a", 64) {
 		t.Errorf("restart: %+v", restarted)
 	}
 
@@ -270,13 +273,14 @@ type walk struct {
 	host *appstest.Host
 	d    *apps.Daemon
 
-	mu       sync.Mutex
-	launches [][]byte // stdin of each launch
-	fates    map[int64]apps.State
-	failOne  bool
-	live     int // the version whose containers run
-	made     string
-	dbs      map[string]bool
+	mu        sync.Mutex
+	launches  [][]byte // stdin of each launch
+	fates     map[int64]apps.State
+	failOne   bool
+	live      int      // the version whose containers run
+	restarted []string // container ids the restart script got
+	made      string
+	dbs       map[string]bool
 }
 
 func newWalk(t *testing.T) *walk {
@@ -431,7 +435,7 @@ func (w *walk) answer() {
 	h.On([]string{"sh", "-c"}, func(argv []string, stdin []byte) ([]byte, error) {
 		script := argv[2]
 		switch {
-		case strings.Contains(script, "exec docker logs"):
+		case strings.Contains(script, "docker logs --follow"):
 			return []byte("2026-12-29T10:00:00.000000000Z hello from web\n"), nil
 		case strings.Contains(script, "MemAvailable"):
 			return []byte("disk 10485760\nmem 2097152\narch aarch64\n"), nil
@@ -472,30 +476,43 @@ func (w *walk) answer() {
 			b, _ := json.Marshal(hs)
 			log := "pull\nswitching\n" + string(fate) + "\n"
 			return []byte("ferrybox:units inactive inactive\nferrybox:state " + string(b) + "\nferrybox:log " + fmt.Sprint(len(log)) + "\n" + log), nil
+		case strings.Contains(script, `docker restart "$@"`):
+			w.mu.Lock()
+			w.restarted = append(w.restarted, argv[5:]...) // after sh -c SCRIPT sh OWNER
+			w.mu.Unlock()
+			return []byte("ferrybox:ok\n"), nil
 		case strings.Contains(script, "flock -w 30 9 || ans busy"), strings.Contains(script, `: > "$d/stop"`):
 			return []byte("ferrybox:ok\n"), nil
 		}
 		return nil, &apps.RunError{Argv: argv[:2], Code: 127, Stderr: "no answer for this script"}
 	})
+	webID, dbID := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	// docker ps with ops' format: one JSON object a line.
 	h.On([]string{"docker", "ps"}, func([]string, []byte) ([]byte, error) {
-		return []byte(strings.Repeat("a", 64) + "\n" + strings.Repeat("b", 64) + "\n"), nil
-	})
-	h.On([]string{"docker", "inspect", "--type", "container"}, func([]string, []byte) ([]byte, error) {
 		w.mu.Lock()
 		v := w.live
 		w.mu.Unlock()
-		web := map[string]any{"Name": "/" + fmt.Sprintf(apps.ContainerName, "shop", "production", "web", v),
-			"Config": map[string]any{"Labels": map[string]string{apps.LabelApp: "shop", apps.LabelEnvironment: "production", apps.LabelService: "web", apps.LabelVersion: fmt.Sprint(v)}},
-			"State":  map[string]any{"Status": "running", "StartedAt": time.Now().UTC()}}
-		data := map[string]any{"Name": "/" + fmt.Sprintf(apps.DataContainer, "shop", "production", "db"),
-			"Config": map[string]any{"Labels": map[string]string{apps.LabelApp: "shop", apps.LabelEnvironment: "production", apps.LabelService: "db"}},
-			"State":  map[string]any{"Status": "running", "StartedAt": time.Now().UTC()}}
-		return json.Marshal([]any{web, data})
+		line := func(id, name, service, version string) string {
+			b, _ := json.Marshal(map[string]string{"id": id, "names": name, "state": "running", "status": "Up 2 minutes",
+				"app": "shop", "environment": "production", "service": service, "version": version})
+			return string(b) + "\n"
+		}
+		return []byte(line(webID, fmt.Sprintf(apps.ContainerName, "shop", "production", "web", v), "web", fmt.Sprint(v)) +
+			line(dbID, fmt.Sprintf(apps.DataContainer, "shop", "production", "db"), "db", "")), nil
+	})
+	h.On([]string{"docker", "inspect", "--type", "container"}, func(argv []string, _ []byte) ([]byte, error) {
+		var out strings.Builder
+		for _, a := range argv[6:] {
+			fmt.Fprintf(&out, "%s %s\n", a, time.Now().UTC().Format(time.RFC3339Nano))
+		}
+		return []byte(out.String()), nil
 	})
 	h.On([]string{"docker", "stats"}, func(argv []string, _ []byte) ([]byte, error) {
 		var out strings.Builder
-		for _, n := range argv[5:] {
-			fmt.Fprintf(&out, `{"Name":%q,"CPUPerc":"1.50%%","MemUsage":"20MiB / 1GiB"}`+"\n", n)
+		for _, a := range argv {
+			if a == webID || a == dbID {
+				fmt.Fprintf(&out, `{"ID":%q,"CPUPerc":"1.50%%","MemUsage":"20MiB / 1GiB"}`+"\n", a)
+			}
 		}
 		return []byte(out.String()), nil
 	})

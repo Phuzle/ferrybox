@@ -17,6 +17,8 @@ import (
 // Owned is a container that is ferrybox's: it carries the labels and is in
 // the record.
 type Owned struct {
+	// ID is Docker's id: what ops acts on, never the name.
+	ID      string    `json:"-"`
 	App     string    `json:"app"`
 	Service string    `json:"service"`
 	Kind    apps.Kind `json:"kind"`
@@ -118,20 +120,23 @@ func (l *looked) owned(ctx context.Context, host, name string, labels Labels) (O
 	return o, true, nil
 }
 
-// inspected is what `docker inspect` gives of a container, the parts read.
-type inspected struct {
-	Name   string `json:"Name"`
-	Config struct {
-		Labels Labels `json:"Labels"`
-	} `json:"Config"`
-	State struct {
-		Status    string    `json:"Status"`
-		StartedAt time.Time `json:"StartedAt"`
-		Health    *struct {
-			Status string `json:"Status"`
-		} `json:"Health"`
-	} `json:"State"`
+// listed is one line of `docker ps` with psFormat: every value JSON-quoted,
+// so a label can't break a line or make another.
+type listed struct {
+	ID          string `json:"id"`
+	Names       string `json:"names"`
+	State       string `json:"state"`
+	Status      string `json:"status"`
+	App         string `json:"app"`
+	Environment string `json:"environment"`
+	Service     string `json:"service"`
+	Version     string `json:"version"`
 }
+
+// psFormat makes `docker ps` give what owned needs, one JSON object a line.
+var psFormat = `{"id":{{json .ID}},"names":{{json .Names}},"state":{{json .State}},"status":{{json .Status}},` +
+	`"app":{{json (.Label "` + apps.LabelApp + `")}},"environment":{{json (.Label "` + apps.LabelEnvironment + `")}},` +
+	`"service":{{json (.Label "` + apps.LabelService + `")}},"version":{{json (.Label "` + apps.LabelVersion + `")}}}`
 
 // Containers gives the containers on host that are ferrybox's, sorted by
 // name. Containers with ferrybox's labels that are not in the record are
@@ -144,45 +149,72 @@ func (s *Service) Containers(ctx context.Context, host string) ([]Owned, error) 
 	return containers(ctx, h, newLooked(s.Record))
 }
 
+// containers reads the host's labelled containers with one `docker ps`; a
+// container that goes meanwhile is simply not there. When they started
+// comes from `docker inspect`, and is left out when that fails (one of them
+// went between the two).
 func containers(ctx context.Context, h Host, l *looked) ([]Owned, error) {
-	out, err := h.Run(ctx, []string{"docker", "ps", "--all", "--quiet", "--no-trunc", "--filter", "label=" + apps.LabelApp}, nil)
+	out, err := h.Run(ctx, []string{"docker", "ps", "--all", "--no-trunc", "--filter", "label=" + apps.LabelApp, "--format", psFormat}, nil)
 	if err != nil {
 		return nil, err
-	}
-	ids := strings.Fields(string(out))
-	if len(ids) == 0 {
-		return []Owned{}, nil
-	}
-	for _, id := range ids {
-		if !hexID(id) {
-			return nil, fmt.Errorf("docker ps gave %q, not a container id", id)
-		}
-	}
-	out, err = h.Run(ctx, append([]string{"docker", "inspect", "--type", "container"}, ids...), nil)
-	if err != nil {
-		return nil, err
-	}
-	var all []inspected
-	if err := json.Unmarshal(out, &all); err != nil {
-		return nil, fmt.Errorf("docker inspect: %w", err)
 	}
 	owned := []Owned{}
-	for _, c := range all {
-		o, ok, err := l.owned(ctx, h.Host(), strings.TrimPrefix(c.Name, "/"), c.Config.Labels)
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var c listed
+		if err := json.Unmarshal([]byte(line), &c); err != nil || !hexID(c.ID) {
+			return nil, errors.New("docker ps gave a line ferrybox can't read")
+		}
+		lb := Labels{apps.LabelApp: c.App, apps.LabelEnvironment: c.Environment, apps.LabelService: c.Service}
+		if c.Version != "" {
+			lb[apps.LabelVersion] = c.Version
+		}
+		o, ok, err := l.owned(ctx, h.Host(), c.Names, lb)
 		if err != nil {
 			return nil, err
 		}
 		if !ok {
 			continue
 		}
-		o.State, o.Started = c.State.Status, c.State.StartedAt
-		if c.State.Health != nil {
-			o.Health = c.State.Health.Status
-		}
+		o.ID, o.State, o.Health = c.ID, c.State, healthOf(c.Status)
 		owned = append(owned, o)
+	}
+	if len(owned) > 0 {
+		ids := make([]string, len(owned))
+		for i, o := range owned {
+			ids[i] = o.ID
+		}
+		// stdout holds the ones still there even when one went.
+		b, _ := h.Run(ctx, append([]string{"docker", "inspect", "--type", "container", "--format", "{{.Id}} {{.State.StartedAt}}"}, ids...), nil)
+		started := map[string]time.Time{}
+		for _, line := range strings.Split(string(b), "\n") {
+			id, at, _ := strings.Cut(strings.TrimSpace(line), " ")
+			if t, err := time.Parse(time.RFC3339Nano, at); err == nil {
+				started[id] = t
+			}
+		}
+		for i := range owned {
+			owned[i].Started = started[owned[i].ID]
+		}
 	}
 	slices.SortFunc(owned, func(a, b Owned) int { return strings.Compare(a.Name, b.Name) })
 	return owned, nil
+}
+
+// healthOf reads the health from docker ps's status: "Up 2 minutes
+// (healthy)".
+func healthOf(status string) string {
+	switch {
+	case strings.HasSuffix(status, "(healthy)"):
+		return "healthy"
+	case strings.HasSuffix(status, "(unhealthy)"):
+		return "unhealthy"
+	case strings.HasSuffix(status, "(health: starting)"):
+		return "starting"
+	}
+	return ""
 }
 
 func hexID(s string) bool {

@@ -26,6 +26,11 @@ const (
 	maxWordSize = 4 << 10
 )
 
+// AsRoot runs what follows as root, as the other commands on the host run:
+// itself when the login is root, else through sudo without a password. A
+// login in the docker group alone is not enough for the rest of ferrybox.
+var AsRoot = []string{"sh", "-c", `if [ "$(id -u)" = 0 ]; then exec "$@"; fi; exec sudo -n -- "$@"`, "sh"}
+
 // DefaultCommand is what a terminal in a container runs when no command is
 // given: a shell.
 var DefaultCommand = []string{"sh"}
@@ -102,7 +107,7 @@ func (s *Service) serveTerminal(w http.ResponseWriter, r *http.Request) error {
 	if len(cmd) == 0 {
 		cmd = DefaultCommand
 	}
-	argv := append([]string{"docker", "exec", "--interactive", "--tty", cs[i].Name}, cmd...)
+	argv := append(append(slices.Clone(AsRoot), "docker", "exec", "--interactive", "--tty", cs[i].ID), cmd...)
 	text := "Opened a shell in " + req.Service
 	if len(req.Command) > 0 {
 		text = "Ran a command in " + req.Service

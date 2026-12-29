@@ -169,15 +169,13 @@ func (s *Service) serveHistory(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	kept, err := s.keptRevisions(ctx, e.ID)
+	if err != nil {
+		return err
+	}
 	out := History{Revisions: []Revision{}}
 	for _, rv := range revs {
-		ok := rv.Revision < e.Variables
-		if ok {
-			if ok, err = s.canGoBack(ctx, e.ID, revs, rv.Revision); err != nil {
-				return err
-			}
-		}
-		out.Revisions = append(out.Revisions, Revision{rv, ok})
+		out.Revisions = append(out.Revisions, Revision{rv, rv.Revision < e.Variables && canGoBack(revs, rv.Revision, kept)})
 	}
 	api.WriteJSON(w, http.StatusOK, out)
 	return nil
@@ -202,28 +200,53 @@ func at(revs []apps.VariableRevision, to int) map[string]bool {
 	return out
 }
 
-// canGoBack says whether the secrets of revision to are still kept, or it
-// had none.
-func (s *Service) canGoBack(ctx context.Context, env int64, revs []apps.VariableRevision, to int) (bool, error) {
-	if to == 0 || s.Secrets == nil {
-		return true, nil
-	}
-	secret := false
-	for _, sec := range at(revs, to) {
-		secret = secret || sec
-	}
-	if !secret {
-		return true, nil
-	}
-	b, err := s.Secrets.Get(apps.EnvSecretID(env, to))
-	if errors.Is(err, store.ErrNotFound) {
-		return false, nil
-	}
+// envSecretPrefix is what every secret id of env's revisions starts with:
+// apps.EnvSecretID without the revision.
+func (s *Service) envSecretPrefix(ctx context.Context, env int64) (string, error) {
+	inst, err := s.Record.Installation(ctx)
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	store.Wipe(b)
-	return true, nil
+	return strings.TrimSuffix(apps.EnvSecretID(inst, env, 0), "0"), nil
+}
+
+// keptRevisions gives the revisions of an environment whose secrets the
+// store has (one List); nil when there is no secret store.
+func (s *Service) keptRevisions(ctx context.Context, env int64) (map[int]bool, error) {
+	if s.Secrets == nil {
+		return nil, nil
+	}
+	prefix, err := s.envSecretPrefix(ctx, env)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := s.Secrets.List()
+	if err != nil {
+		return nil, err
+	}
+	kept := map[int]bool{}
+	for _, id := range ids {
+		if rest, ok := strings.CutPrefix(id, prefix); ok {
+			if n, err := strconv.Atoi(rest); err == nil {
+				kept[n] = true
+			}
+		}
+	}
+	return kept, nil
+}
+
+// canGoBack says whether the secrets of revision to are still kept, or it
+// had none. kept nil: no secret store, nothing to lose.
+func canGoBack(revs []apps.VariableRevision, to int, kept map[int]bool) bool {
+	if to == 0 || kept == nil || kept[to] {
+		return true
+	}
+	for _, sec := range at(revs, to) {
+		if sec {
+			return false
+		}
+	}
+	return true
 }
 
 // serveUndo makes a new revision equal to {to}. 409 when {revision}, the
@@ -251,11 +274,11 @@ func (s *Service) serveUndo(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	ok, err := s.canGoBack(ctx, e.ID, revs, req.To)
+	kept, err := s.keptRevisions(ctx, e.ID)
 	if err != nil {
 		return err
 	}
-	if !ok {
+	if !canGoBack(revs, req.To, kept) {
 		return refuse(http.StatusGone, "too_old", "Revision %d is too old to go back to: its secrets are no longer kept.", req.To)
 	}
 	changes, err := s.undoChanges(ctx, e, revs, req.To)
@@ -273,7 +296,9 @@ func (s *Service) serveUndo(w http.ResponseWriter, r *http.Request) error {
 	return s.save(w, r, e, req.Revision, changes, fmt.Sprintf("Went back to the variables of revision %d", req.To))
 }
 
-// undoChanges are the changes from the current revision to revision to.
+// undoChanges are the changes from the current revision to revision to. A
+// variable that is secret now stays secret, with the old value: undo never
+// turns a secret into a plain variable, whose value every page shows.
 func (s *Service) undoChanges(ctx context.Context, e apps.Environment, revs []apps.VariableRevision, to int) ([]apps.VariableChange, error) {
 	want := map[string]string{}
 	if to > 0 {
@@ -303,8 +328,9 @@ func (s *Service) undoChanges(ctx context.Context, e apps.Environment, revs []ap
 	}
 	for _, n := range slices.Sorted(maps.Keys(want)) {
 		v, ok := have[n]
-		if !ok || v != want[n] || haveSecret[n] != wantSecret[n] {
-			changes = append(changes, apps.VariableChange{Name: n, Value: want[n], Secret: wantSecret[n]})
+		secret := wantSecret[n] || haveSecret[n]
+		if !ok || v != want[n] || haveSecret[n] != secret {
+			changes = append(changes, apps.VariableChange{Name: n, Value: want[n], Secret: secret})
 		}
 	}
 	return changes, nil
@@ -376,11 +402,14 @@ func (s *Service) Prune(ctx context.Context, app, env string) error {
 			keep[v.Variables] = true
 		}
 	}
+	prefix, err := s.envSecretPrefix(ctx, e.ID)
+	if err != nil {
+		return err
+	}
 	ids, err := s.Secrets.List()
 	if err != nil {
 		return err
 	}
-	prefix := fmt.Sprintf("app-env:%d:", e.ID)
 	var errs []error
 	for _, id := range ids {
 		rest, ok := strings.CutPrefix(id, prefix)
@@ -396,19 +425,4 @@ func (s *Service) Prune(ctx context.Context, app, env string) error {
 		}
 	}
 	return errors.Join(errs...)
-}
-
-// secretNames gives the names of the variables that are secret at revision.
-func (s *Service) secretNames(ctx context.Context, env int64, revision int) (map[string]bool, error) {
-	revs, err := s.Record.VariableHistory(ctx, env)
-	if err != nil {
-		return nil, err
-	}
-	out := map[string]bool{}
-	for n, secret := range at(revs, revision) {
-		if secret {
-			out[n] = true
-		}
-	}
-	return out, nil
 }
