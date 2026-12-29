@@ -1,0 +1,23 @@
+{
+  "services": {
+    "web": {
+      "image": "louislam/uptime-kuma:2.5.13@sha256:d4cc60d8f4f2b103425ae4206ddbb2f2cc8f01b3280c7b9f9b4f1a5dc9eb279e",
+      "environment": {
+        "UPTIME_KUMA_DB_TYPE": "sqlite",
+        "TZ": "${TZ}"
+      },
+      "volumes": ["data:/app/data"],
+      "expose": ["3001"],
+      "healthcheck": {
+        "test": ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/').then(r => process.exit(r.status < 500 ? 0 : 1), () => process.exit(1))"],
+        "interval": "10s",
+        "timeout": "10s",
+        "retries": 12,
+        "start_period": "120s"
+      }
+    }
+  },
+  "volumes": {
+    "data": {}
+  }
+}

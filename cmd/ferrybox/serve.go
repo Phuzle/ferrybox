@@ -16,6 +16,7 @@ import (
 	"github.com/Phuzle/ferrybox/internal/activity"
 	"github.com/Phuzle/ferrybox/internal/apps"
 	"github.com/Phuzle/ferrybox/internal/apps/proxy"
+	"github.com/Phuzle/ferrybox/internal/apps/templates"
 	"github.com/Phuzle/ferrybox/internal/cli"
 	"github.com/Phuzle/ferrybox/internal/cloud/aws"
 	"github.com/Phuzle/ferrybox/internal/daemon"
@@ -157,6 +158,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		}
 		return names
 	}}) // Apps part 5: Caddy, hosts and domains
+	opts.Services = append(opts.Services, &templates.Service{Apps: appsDaemon})
 	opts.Services = append(opts.Services, &activity.Registry{Sources: activitySources})
 	alerting := newAlerts(health, dockerPlaces, pulls)
 	joinMonitoring(monitoring, alerting)

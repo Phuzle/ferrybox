@@ -1,0 +1,16 @@
+{
+  "title": "Web app",
+  "what": "Your own image from a registry, online with a domain.",
+  "icon": "box",
+  "services": { "web": { "kind": "web", "port_from": "PORT" } },
+  "questions": [
+    { "name": "IMAGE", "label": "Image of your app", "type": "image", "default": "nginx:1.30.9-alpine", "help": "An image from a public registry, with a version: ghcr.io/example/shop:1.4" },
+    { "name": "PORT", "label": "Port your app listens on", "type": "port", "default": "80", "help": "It also gets it as PORT." },
+    { "name": "HEALTH_PATH", "label": "Path that answers when it is ready", "type": "path", "default": "/", "help": "Checked with wget or curl inside the container, so the image needs one of them." }
+  ],
+  "memory_mb": 256,
+  "about": {
+    "license": "Your image, your licence.",
+    "logo": "none: it is your app"
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "title": "Uptime Kuma",
+  "what": "A status page that watches your sites and tells you when one is down. You make its first user on its own page.",
+  "icon": "activity",
+  "services": { "web": { "kind": "web", "port": 3001 } },
+  "questions": [
+    { "name": "TZ", "label": "Time zone", "default": "UTC", "help": "Like Europe/Berlin or Asia/Kolkata." }
+  ],
+  "backup": [{ "service": "web", "engine": "volume", "volume": "data" }],
+  "memory_mb": 512,
+  "platforms": {
+    "web": {
+      "linux/amd64": "sha256:42cb991ea7745dfe700576731794746bc625b7a694ebd2eb0c7e75cd3c120a2f",
+      "linux/arm64": "sha256:40531fec1d263ba23e07325de2fe32a21a9631e058e2393de9afd5f92a0dacc7"
+    }
+  },
+  "about": {
+    "docs": "https://github.com/louislam/uptime-kuma/wiki",
+    "image": "https://hub.docker.com/r/louislam/uptime-kuma",
+    "source": "https://github.com/louislam/uptime-kuma",
+    "license": "MIT",
+    "logo": "none: the project gives no licence for its logo apart from the code, so ferrybox shows a plain icon"
+  }
+}

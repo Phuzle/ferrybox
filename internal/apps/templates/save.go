@@ -1,0 +1,315 @@
+package templates
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/Phuzle/ferrybox/internal/apps"
+	"github.com/Phuzle/ferrybox/internal/fsperm"
+)
+
+// "Save as template" (POST E/save-template) makes a template from an
+// environment's live version: its compose file and services, and its
+// variables as questions. It never takes a secret value: a secret variable
+// becomes a secret question that ferrybox makes up anew for each app, and
+// the compose file holds only ${NAME} for it (values live in .env).
+
+// SaveRequest is the body of the route.
+type SaveRequest struct {
+	Name  string `json:"name"`
+	Title string `json:"title"`
+	What  string `json:"what,omitempty"`
+}
+
+// Files are a template's two files.
+type Files struct {
+	Compose []byte
+	Spec    []byte
+}
+
+// Store is what saving needs from the apps store (part 3, T-113): the
+// method names and signatures of its Store.
+type Store interface {
+	EnvironmentID(ctx context.Context, app, env string) (int64, error)
+	Environment(ctx context.Context, app, env string) (apps.Environment, error)
+	Version(ctx context.Context, environment int64, number int) (apps.Version, error)
+	Variables(ctx context.Context, environment int64) ([]apps.Variable, int, error)
+}
+
+// The apps store is one.
+var _ Store = (*apps.Store)(nil)
+
+// Save makes a template of app/env's live version and writes it into dir
+// (the workspace's templates folder), where LoadDir finds it.
+func Save(ctx context.Context, st Store, dir, app, env string, req SaveRequest) (Template, error) {
+	e, err := st.Environment(ctx, app, env)
+	if err != nil {
+		return Template{}, err
+	}
+	if e.Current == 0 {
+		return Template{}, errors.New("this environment has no live version yet: deploy it first")
+	}
+	id, err := st.EnvironmentID(ctx, app, env)
+	if err != nil {
+		return Template{}, err
+	}
+	v, err := st.Version(ctx, id, e.Current)
+	if err != nil {
+		return Template{}, err
+	}
+	vars, _, err := st.Variables(ctx, id)
+	if err != nil {
+		return Template{}, err
+	}
+	f, err := FromVersion(v, vars, req)
+	if err != nil {
+		return Template{}, err
+	}
+	return SaveDir(dir, req.Name, f)
+}
+
+// varPattern is ${NAME}, ${NAME:-default}, ${NAME-default}, ${NAME:?why}
+// or ${NAME?why}, not after a $.
+var varPattern = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(?:(:?[-?+])([^}]*))?\}`)
+
+// ferryboxKeys are what ferrybox's copy of a compose file adds to a
+// service; a template leaves them out (ferrybox adds them again).
+var ferryboxKeys = []string{"networks", "restart", "container_name", "ports", "env_file", "depends_on", "links"}
+
+// FromVersion makes a saved template's files from a version (ferrybox's
+// copy of the compose file, the data file in Written, the services) and
+// the environment's variables as the store gives them (no secret values).
+func FromVersion(v apps.Version, vars []apps.Variable, req SaveRequest) (Files, error) {
+	if !namePattern.MatchString(req.Name) {
+		return Files{}, fmt.Errorf("%q can't be a template's name: lower-case letters, digits and -, a letter first", req.Name)
+	}
+	if _, ok := Get(req.Name); ok {
+		return Files{}, fmt.Errorf("%s is the name of a template of ferrybox: choose another", req.Name)
+	}
+	if strings.TrimSpace(req.Title) == "" {
+		return Files{}, errors.New("give the template a title")
+	}
+	if strings.TrimSpace(req.What) == "" {
+		req.What = fmt.Sprintf("Saved from %s (%s), version %d.", v.App, v.Environment, v.Number)
+	}
+	services := map[string]map[string]any{}
+	volumes := map[string]any{}
+	read := func(text string) error {
+		if strings.TrimSpace(text) == "" {
+			return nil
+		}
+		var f struct {
+			Services map[string]map[string]any `json:"services"`
+			Volumes  map[string]map[string]any `json:"volumes"`
+		}
+		if err := json.Unmarshal([]byte(text), &f); err != nil {
+			return fmt.Errorf("the version's compose file makes no sense: %w", err)
+		}
+		maps.Copy(services, f.Services)
+		for name := range f.Volumes {
+			volumes[name] = map[string]any{} // ferrybox makes it again, for the new app
+		}
+		return nil
+	}
+	if err := read(v.Compose); err != nil {
+		return Files{}, err
+	}
+	for _, w := range v.Written {
+		if w.Path == "data/compose.yaml" {
+			if err := read(w.Content); err != nil {
+				return Files{}, err
+			}
+		}
+	}
+	if len(services) == 0 {
+		return Files{}, errors.New("the version has no services")
+	}
+	pins := map[string]apps.ImagePin{}
+	for _, p := range v.Images {
+		pins[p.Service] = p
+	}
+	for name, svc := range services {
+		for _, k := range ferryboxKeys {
+			delete(svc, k)
+		}
+		if labels, ok := svc["labels"].(map[string]any); ok {
+			for l := range labels {
+				if strings.HasPrefix(l, "com.phuzle.ferrybox.") {
+					delete(labels, l)
+				}
+			}
+			if len(labels) == 0 {
+				delete(svc, "labels")
+			}
+		}
+		// The version is pinned for one processor: the template keeps the
+		// tag, and ferrybox pins it again for the host it goes to.
+		if p, ok := pins[name]; ok && p.Ref != "" && p.Build == 0 {
+			svc["image"] = p.Ref
+		}
+	}
+	top := map[string]any{"services": services}
+	if len(volumes) > 0 {
+		top["volumes"] = volumes
+	}
+	compose, err := marshal(top)
+	if err != nil {
+		return Files{}, err
+	}
+
+	// Variables the file reads become questions: plain ones with today's
+	// value as default, secret ones made up anew. A secret's value is never
+	// read; the store does not give it anyway.
+	byName := map[string]apps.Variable{}
+	for _, x := range vars {
+		byName[x.Name] = x
+	}
+	asked := map[string]*Question{}
+	var order []string
+	var out bytes.Buffer
+	last := 0
+	for _, ix := range varPattern.FindAllSubmatchIndex(compose, -1) {
+		if ix[0] > 0 && compose[ix[0]-1] == '$' {
+			continue // $${…}: a $ for the container's shell
+		}
+		name := string(compose[ix[2]:ix[3]])
+		var op, def string
+		if ix[4] >= 0 {
+			op, def = string(compose[ix[4]:ix[5]]), string(compose[ix[6]:ix[7]])
+		}
+		if op == "+" || op == ":+" {
+			return Files{}, fmt.Errorf("${%s%s…} can't be in a template: write ${%s}", name, op, name)
+		}
+		if asked[name] == nil {
+			q := &Question{Name: name, Label: name}
+			x, ok := byName[name]
+			switch {
+			case ok && x.Secret:
+				q.Secret, q.MadeUp = true, true
+			case ok && x.Value != "":
+				q.Default = x.Value
+			case op == "-" || op == ":-":
+				q.Default = def
+			}
+			if q.Default != "" && checkValue(q.Default) != nil {
+				q.Default = ""
+			}
+			asked[name] = q
+			order = append(order, name)
+		}
+		out.Write(compose[last:ix[0]])
+		out.WriteString("${" + name + "}")
+		last = ix[1]
+	}
+	out.Write(compose[last:])
+	compose = out.Bytes()
+
+	type svcSpec struct {
+		Kind apps.Kind `json:"kind"`
+		Port int       `json:"port,omitempty"`
+	}
+	specServices := map[string]svcSpec{}
+	for _, s := range v.Services {
+		if _, ok := services[s.Name]; !ok {
+			continue
+		}
+		ss := svcSpec{Kind: s.Kind}
+		if s.Kind == apps.KindWeb {
+			ss.Port = s.Port
+		}
+		specServices[s.Name] = ss
+	}
+	for name := range services {
+		if _, ok := specServices[name]; !ok {
+			specServices[name] = svcSpec{Kind: apps.KindWorker}
+		}
+	}
+	questions := []Question{}
+	for _, n := range order {
+		questions = append(questions, *asked[n])
+	}
+	spec := map[string]any{
+		"title":     strings.TrimSpace(req.Title),
+		"what":      strings.TrimSpace(req.What),
+		"icon":      "box",
+		"services":  specServices,
+		"questions": questions,
+		"saved":     true,
+		"about":     About{Logo: "none: saved from an app"},
+	}
+	specJSON, err := marshal(spec)
+	if err != nil {
+		return Files{}, err
+	}
+	if _, err := Parse(req.Name, compose, specJSON); err != nil {
+		return Files{}, fmt.Errorf("this app can't be a template: %w", err)
+	}
+	return Files{Compose: compose, Spec: specJSON}, nil
+}
+
+func marshal(v any) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return b.Bytes(), nil
+}
+
+// SaveDir writes a saved template into dir/<name> (0700, files 0600),
+// replacing one saved before under that name.
+func SaveDir(dir, name string, f Files) (Template, error) {
+	t, err := Parse(name, f.Compose, f.Spec)
+	if err != nil {
+		return Template{}, err
+	}
+	if !t.Saved {
+		return Template{}, errors.New("only saved templates go into the templates folder")
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return Template{}, err
+	}
+	if _, err := fsperm.PrivateDir(dir); err != nil {
+		return Template{}, err
+	}
+	tmp, err := os.MkdirTemp(dir, "."+name+"-")
+	if err != nil {
+		return Template{}, err
+	}
+	defer os.RemoveAll(tmp)
+	for file, data := range map[string][]byte{"compose.yaml": f.Compose, "template.json": f.Spec} {
+		if err := os.WriteFile(filepath.Join(tmp, file), data, 0o600); err != nil {
+			return Template{}, err
+		}
+	}
+	final := filepath.Join(dir, name)
+	old := final + ".old"
+	_ = os.RemoveAll(old)
+	if err := os.Rename(final, old); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return Template{}, err
+	}
+	if err := os.Rename(tmp, final); err != nil {
+		_ = os.Rename(old, final)
+		return Template{}, err
+	}
+	_ = os.RemoveAll(old)
+	return t, nil
+}
+
+// LoadDir reads the saved templates in dir; a missing dir has none.
+func LoadDir(dir string) ([]Template, error) {
+	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return loadFS(os.DirFS(dir), true)
+}
