@@ -569,6 +569,8 @@ type Plan struct {
 	// that is not Parallel). The services are marked in Services.
 	Gap      bool     `json:"gap"`
 	Warnings []string `json:"warnings,omitempty"`
+	// Domains are a new app's domains with their DNS check (section 10).
+	Domains []Domain `json:"domains,omitempty"`
 	// Refused says why it cannot be done; Confirm is then empty.
 	Refused string     `json:"refused,omitempty"`
 	Confirm string     `json:"confirm,omitempty"`

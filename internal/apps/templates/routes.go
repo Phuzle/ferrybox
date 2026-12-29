@@ -31,6 +31,7 @@ func (s *Service) Start(_ context.Context, h daemon.Host) (func(context.Context)
 		}
 		return nil
 	}
+	s.Apps.AddSource(s.Handlers.Source) // new apps from templates (part 4)
 	return nil, nil
 }
 
@@ -129,5 +130,6 @@ func answer(w http.ResponseWriter, code int, v any) {
 }
 
 func answerError(w http.ResponseWriter, code int, err error) {
-	answer(w, code, map[string]string{"error": err.Error()})
+	word := map[int]string{http.StatusNotFound: "not_found", http.StatusBadRequest: "bad_request", http.StatusServiceUnavailable: "not_ready"}[code]
+	apps.WriteError(w, code, word, err.Error())
 }

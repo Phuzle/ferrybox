@@ -282,3 +282,31 @@ func (s Source) Latest(_ context.Context, ref apps.SourceRef) (string, error) {
 	}
 	return t.Revision, nil
 }
+
+var _ apps.Filler = Source{}
+
+// Fill is a new app's first variables from its answers (Template.Fill), and
+// the SourceRef to keep: its Answers hold no secret and no made-up value. A
+// secret answer is taken only from an unlocked page (else apps.ErrLocked).
+func (s Source) Fill(_ context.Context, ref apps.SourceRef, unlocked bool) (apps.SourceRef, []apps.VariableChange, error) {
+	t, err := s.Find(ref.Template)
+	if err != nil {
+		return ref, nil, err
+	}
+	if !unlocked {
+		for _, q := range t.Questions {
+			if q.Secret && ref.Answers[q.Name] != "" {
+				return ref, nil, apps.ErrLocked
+			}
+		}
+	}
+	f, err := t.Fill(ref.Answers, nil)
+	if err != nil {
+		return ref, nil, err
+	}
+	ref.Answers = f.Answers
+	if len(ref.Answers) == 0 {
+		ref.Answers = nil
+	}
+	return ref, f.Variables, nil
+}

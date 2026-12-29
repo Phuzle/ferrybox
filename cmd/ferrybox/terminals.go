@@ -36,6 +36,15 @@ func newTerminals() *webterm.Service {
 			}
 			return webterm.Command{Argv: sshm.LoginArgv(exe, ws.Dir, host), Env: terminalEnv(aws.ToolEnv())}, nil
 		},
+		// A command in an app's container (apps part 8): plain ssh (no host
+		// container or login commands), with a terminal.
+		SSHRemote: func(ws daemon.Workspace, host, remote string) (webterm.Command, error) {
+			exe, err := sshExecutable()
+			if err != nil {
+				return webterm.Command{}, err
+			}
+			return webterm.Command{Argv: []string{exe, "ssh", "-workspace", ws.Dir, "-plain", "-t", "--", host, "--", remote}, Env: terminalEnv(aws.ToolEnv())}, nil
+		},
 	}
 }
 

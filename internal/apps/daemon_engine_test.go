@@ -90,7 +90,7 @@ func TestDaemonEngineRoutes(t *testing.T) {
 	}
 
 	// Stop of an environment is confirmed: the token comes in a 409.
-	var ref refusal
+	var ref ErrorAnswer
 	call("POST", "/v1/apps/shop/environments/production/stop", "", 409, &ref)
 	if ref.Code != "confirm_needed" || ref.Confirm == "" {
 		t.Fatalf("%+v", ref)

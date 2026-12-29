@@ -120,6 +120,17 @@ func (s *Service) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 		if s.Changed == nil {
 			s.Changed = s.Apps.Changed
 		}
+		if s.Link == nil {
+			d := s.Apps
+			s.Link = func(_ context.Context, host string) (Host, error) {
+				if l := d.HostLink(host); l != nil {
+					return l, nil
+				}
+				return nil, refuse(http.StatusServiceUnavailable, "no_link", "ferrybox can't reach hosts for apps yet.")
+			}
+		}
+		s.Apps.UseFill(s.Fill)
+		s.Apps.UsePrune(s.Prune)
 	}
 	if s.Record == nil {
 		return nil, errors.New("apps ops: no apps record")

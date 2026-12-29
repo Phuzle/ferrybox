@@ -28,6 +28,12 @@ func (s *Daemon) remote() keys.Remote {
 	return keys.Remote{Args: []string{"-o", "BatchMode=yes"}}
 }
 
+// unlocked: r comes from the socket, or from a page the dashboard password
+// unlocked.
+func (s *Daemon) unlocked(r *http.Request) bool {
+	return !api.ViaHTTP(r.Context()) || s.Unlocked != nil && s.Unlocked(r)
+}
+
 // HostLink is a login on host, for the parts that work there (logs,
 // resources, restart, terminal, restore). nil before Start.
 func (s *Daemon) HostLink(host string) HostLink {
@@ -44,8 +50,14 @@ func (s *Daemon) Engine() *Engine { return s.engine }
 // not end. Its stop waits for its workers.
 func (s *Daemon) startEngine(ctx context.Context) (func(context.Context) error, error) {
 	name, _ := os.Hostname()
-	s.engine = &Engine{Store: s.store, Runner: SSHRunner{Remote: s.remote()}, Registry: &Registry{}, Events: daemonEvents{s},
-		OwnerName: "ferrybox on " + cmpStr(name, "this computer")}
+	e := &Engine{Store: s.store, Runner: SSHRunner{Remote: s.remote()}, Registry: &Registry{}, Events: daemonEvents{s},
+		OwnerName: "ferrybox on " + cmpStr(name, "this computer"), Site: s.siteFile, Domains: s.checkDomains}
+	s.hooks.mu.Lock()
+	for _, src := range s.hooks.sources {
+		e.AddSource(src)
+	}
+	s.engine = e
+	s.hooks.mu.Unlock()
 	open, err := s.store.Deployments(ctx, DeploymentFilter{Limit: MaxLimit})
 	if err != nil {
 		return nil, err
@@ -108,27 +120,34 @@ func (s *Daemon) engineRoutes() []api.Route {
 	}
 }
 
-// refusal is an error answer with a code: confirm_needed carries a token.
-type refusal struct {
-	Error   string     `json:"error"`
-	Code    string     `json:"code,omitempty"`
-	Confirm string     `json:"confirm,omitempty"`
-	Expires *time.Time `json:"expires,omitempty"`
-}
-
+// engineErr answers err with its status and code (ErrorAnswer).
 func engineErr(w http.ResponseWriter, err error) {
-	code := http.StatusInternalServerError
+	status, code := http.StatusInternalServerError, "failed"
 	switch {
 	case errors.Is(err, ErrNotFound):
-		code = http.StatusNotFound
-	case errors.Is(err, ErrBadName), errors.Is(err, ErrOneHost):
-		code = http.StatusBadRequest
-	case errors.Is(err, ErrNoPlan), errors.Is(err, ErrChanged), errors.Is(err, ErrDeploying), errors.Is(err, ErrOtherOwner), errors.Is(err, ErrExists):
-		code = http.StatusConflict
+		status, code = http.StatusNotFound, "not_found"
+	case errors.Is(err, ErrBadName):
+		status, code = http.StatusBadRequest, "bad_name"
+	case errors.Is(err, ErrOneHost):
+		status, code = http.StatusBadRequest, "one_host"
+	case errors.Is(err, ErrNeedsLogin):
+		status, code = http.StatusBadRequest, "image_login"
+	case errors.Is(err, ErrLocked):
+		status, code = http.StatusLocked, "locked"
+	case errors.Is(err, ErrNoPlan):
+		status, code = http.StatusConflict, "confirm_stale"
+	case errors.Is(err, ErrChanged):
+		status, code = http.StatusConflict, "changed"
+	case errors.Is(err, ErrDeploying):
+		status, code = http.StatusConflict, "deploying"
+	case errors.Is(err, ErrOtherOwner):
+		status, code = http.StatusConflict, "other_owner"
+	case errors.Is(err, ErrExists):
+		status, code = http.StatusConflict, "exists"
 	case errors.Is(err, ErrLost), errors.Is(err, ErrNoAnswer):
-		code = http.StatusBadGateway
+		status, code = http.StatusBadGateway, "no_answer"
 	}
-	api.WriteJSON(w, code, refusal{Error: err.Error()})
+	WriteError(w, status, code, err.Error())
 }
 
 func readBody(w http.ResponseWriter, r *http.Request, v any) bool {
@@ -146,7 +165,7 @@ func (s *Daemon) checkApp(w http.ResponseWriter, r *http.Request) {
 	if !readBody(w, r, &n) {
 		return
 	}
-	p, err := s.engine.PlanNew(r.Context(), n)
+	p, err := s.engine.PlanNew(r.Context(), n, s.unlocked(r))
 	if err != nil {
 		engineErr(w, err)
 		return
@@ -183,7 +202,7 @@ func (s *Daemon) startDeployment(w http.ResponseWriter, r *http.Request) { s.dep
 func (s *Daemon) deploy(w http.ResponseWriter, r *http.Request) {
 	tok := r.URL.Query().Get("confirm")
 	if tok == "" {
-		api.WriteJSON(w, http.StatusConflict, refusal{Error: "Plan it first, and send the plan's token along (?confirm=).", Code: "confirm_needed"})
+		WriteError(w, http.StatusConflict, "confirm_needed", "Plan it first, and send the plan's token along (?confirm=).")
 		return
 	}
 	// A token is good only on the route of what it plans: a new app's on
@@ -295,11 +314,11 @@ func (s *Daemon) confirmed(w http.ResponseWriter, r *http.Request, target, what 
 		if ok, err := s.tokens.Take(time.Now(), tok, target); ok && err == nil {
 			return true
 		}
-		api.WriteJSON(w, http.StatusConflict, refusal{Error: "That token is not for this, or it is used or old: ask again.", Code: "confirm_stale"})
+		WriteError(w, http.StatusConflict, "confirm_stale", "That token is not for this, or it is used or old: ask again.")
 		return false
 	}
 	t, exp := s.tokens.Issue(time.Now(), target)
-	api.WriteJSON(w, http.StatusConflict, refusal{Error: what, Code: "confirm_needed", Confirm: t, Expires: &exp})
+	api.WriteJSON(w, http.StatusConflict, ErrorAnswer{Error: Sentence(what), Code: "confirm_needed", Confirm: t, Expires: &exp})
 	return false
 }
 

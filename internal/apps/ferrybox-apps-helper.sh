@@ -219,15 +219,31 @@ caddy_site() { # FILE: put FILE in place and load it; "" takes the site away
 		caddy_reload
 	) 8>$top/caddy/.lock
 }
+caddy_join() { # Caddy reaches the environment's containers by name
+	[ -f "$d/site.caddy" ] || return 0
+	docker inspect fbx-caddy >/dev/null 2>&1 || return 0
+	docker inspect --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' fbx-caddy 2>/dev/null | tr ' ' '\n' | grep -qx "$net" && return 0
+	docker network connect "$net" fbx-caddy >/dev/null
+}
+caddy_keep() { # before anything stops: the site that serves now, for the way back
+	[ -f "$d/site.caddy" ] || return 0
+	[ -d $top/caddy/sites ] || return 0
+	[ -e "$d/site.old.caddy" ] || [ -e "$d/site.none" ] && return 0
+	if [ -f "$top/caddy/sites/$app.$env.caddy" ]; then
+		cp "$top/caddy/sites/$app.$env.caddy" "$d/site.old.caddy"
+	else
+		: >"$d/site.none"
+	fi
+}
 caddy_new() {
 	[ -f "$d/site.caddy" ] || return 0
 	[ -d $top/caddy/sites ] || return 0
-	[ -e "$d/site.old.caddy" ] || [ ! -f "$top/caddy/sites/$app.$env.caddy" ] || cp "$top/caddy/sites/$app.$env.caddy" "$d/site.old.caddy"
+	caddy_keep || return 1
 	caddy_site "$d/site.caddy"
 }
-caddy_old() {
+caddy_old() { # the kept site again; nothing when none was kept (Caddy was never changed)
 	[ -f "$d/site.caddy" ] || return 0
-	if [ -f "$d/site.old.caddy" ]; then caddy_site "$d/site.old.caddy"; else caddy_site ""; fi
+	if [ -f "$d/site.old.caddy" ]; then caddy_site "$d/site.old.caddy"; elif [ -e "$d/site.none" ]; then caddy_site ""; fi
 }
 
 set_current() { # N
@@ -347,6 +363,7 @@ for img in $IMAGES; do
 done
 docker network inspect "$net" >/dev/null 2>&1 || docker network create --label "$L_APP=$app" --label "$L_ENV=$env" "$net" >/dev/null ||
 	finish stopped "" "could not make the network $net"
+caddy_join || finish stopped "" "Caddy could not join the network $net"
 for v in $VOLUMES; do
 	docker volume inspect "${app}_${env}_$v" >/dev/null 2>&1 || docker volume create --label "$L_APP=$app" --label "$L_ENV=$env" "${app}_${env}_$v" >/dev/null ||
 		finish stopped "" "could not make the volume ${app}_${env}_$v"
@@ -364,6 +381,7 @@ asked_to_stop && finish stopped by_user "stopped by the user"
 # In this round every update has a short gap: stop the old version, start
 # the new one, wait for its health, and bring the old one back if that fails.
 step switching
+caddy_keep || finish stopped "" "the site Caddy serves now could not be kept"
 if [ "$FROM" != 0 ] && [ -f "$e/versions/$FROM/compose.yaml" ]; then
 	say "stop version $FROM"
 	dc_version "$FROM" stop --timeout "$STOP_SECONDS" || bring_back health "the old version did not stop"

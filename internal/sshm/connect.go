@@ -25,6 +25,8 @@ type Connect struct {
 	// Options are -o options for ssh. They come first on the command line,
 	// so they win over the config files.
 	Options []Option
+	// TTY gives Command a terminal (ssh -t), for one that is interactive.
+	TTY bool
 }
 
 // Login is what to set up on a host after logging in: environment variables,
@@ -127,6 +129,9 @@ func (c Connect) SSHArgs() ([]string, error) {
 			return nil, err
 		}
 		args = append(args, "-o", o.String())
+	}
+	if c.TTY && len(c.Command) > 0 {
+		args = append(args, "-t")
 	}
 	if c.Container == "" && c.Login.Empty() {
 		return append(append(args, "--", c.Host), c.Command...), nil

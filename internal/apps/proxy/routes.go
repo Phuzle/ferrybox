@@ -112,6 +112,64 @@ func (s *Service) setup(ctx context.Context) {
 	if s.Setup != nil {
 		s.hosts.Docker = ServerSetupDocker{Setup: s.Setup}
 	}
+	if d, ok := s.Apps.(interface {
+		UseCaddy(apps.SiteMaker, apps.DomainChecker)
+	}); ok {
+		d.UseCaddy(s.deploymentSite, s.planDomains)
+	}
+}
+
+// deploymentSite is the site file a deployment takes to the host: the
+// environment's domains, to the containers of v, the version going live.
+// nil when the environment has no domain.
+func (s *Service) deploymentSite(ctx context.Context, app, env string, v apps.Version) ([]byte, error) {
+	e, err := s.Apps.Store().Environment(ctx, app, env)
+	if err != nil {
+		return nil, err
+	}
+	if len(e.Domains) == 0 {
+		return nil, nil
+	}
+	host := hostOf(e)
+	for _, d := range e.Domains {
+		// Checks are kept in memory: after a restart, look again, or a
+		// domain that serves would fall out of the site.
+		s.mu.Lock()
+		_, known := s.checks[d.Name]
+		s.mu.Unlock()
+		if !known && !d.HTTP {
+			s.check(ctx, host, d)
+		}
+	}
+	_, content, err := s.caddy.SiteFile(ctx, s.siteOf(app, e, v))
+	return content, err
+}
+
+// planDomains checks a new app's domains for its plan: the host takes apps,
+// names, redirects and services, then DNS (the check is kept, as POST
+// E/domains keeps it).
+func (s *Service) planDomains(ctx context.Context, host string, ds []apps.Domain, web []string) ([]apps.Domain, error) {
+	if h, err := s.Apps.Store().Host(ctx, host); err != nil || !h.On {
+		return nil, ErrNoProxy
+	}
+	in := make([]Domain, 0, len(ds))
+	for _, d := range ds {
+		in = append(in, Domain{Name: d.Name, Service: d.Service, RedirectTo: d.RedirectTo, HTTP: d.HTTP})
+	}
+	checked, err := CheckDomains(in, web)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]apps.Domain, 0, len(checked))
+	for _, c := range checked {
+		d := apps.Domain{Name: c.Name, Service: c.Service, RedirectTo: c.RedirectTo, HTTP: c.HTTP}
+		if _, _, err := s.Apps.Store().DomainID(ctx, d.Name); err == nil {
+			return nil, fmt.Errorf("%w: %s is used by another app", apps.ErrTaken, d.Name)
+		}
+		d.DNS = s.check(ctx, host, d)
+		out = append(out, d)
+	}
+	return out, nil
 }
 
 // Routes of part 5 (apps-api.md section 1). All on HTTP behind the
@@ -682,6 +740,11 @@ func (s *Service) Site(ctx context.Context, app string, e apps.Environment) (app
 	if err != nil {
 		return apps.Site{}, err
 	}
+	return s.siteOf(app, e, v), nil
+}
+
+// siteOf is what Caddy serves for e when v is live.
+func (s *Service) siteOf(app string, e apps.Environment, v apps.Version) apps.Site {
 	site := apps.Site{App: app, Environment: e.Name, Upstreams: map[string][]string{}}
 	for _, svc := range v.Services {
 		if svc.Kind == apps.KindWeb && svc.Port > 0 {
@@ -691,7 +754,7 @@ func (s *Service) Site(ctx context.Context, app string, e apps.Environment) (app
 	for _, d := range e.Domains {
 		site.Domains = append(site.Domains, s.withCheck(d))
 	}
-	return site, nil
+	return site
 }
 
 // password reads a domain's password from the secret store.

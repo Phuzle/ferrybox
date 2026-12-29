@@ -260,6 +260,49 @@ func (s *Service) serveOpen(w http.ResponseWriter, r *http.Request, ref web.Sess
 	return nil
 }
 
+// OpenRemote opens a terminal for r's page, as POST /v1/terminals does
+// (the same session, unlock key, limits and "only on this computer" rule),
+// that logs in to host and runs remote there with a terminal. remote is one
+// line for the host's shell, every word quoted. It writes the answer: 201
+// with the terminal, or the error. cols and rows of 0 are 80 by 24.
+func (s *Service) OpenRemote(w http.ResponseWriter, r *http.Request, host, remote string, cols, rows int) {
+	ref, why := s.asks(r)
+	if why != "" {
+		api.WriteJSON(w, http.StatusForbidden, Error{why, "not_here"})
+		return
+	}
+	if err := s.openRemote(w, r, ref, host, remote, cols, rows); err != nil {
+		s.fail(w, err)
+	}
+}
+
+func (s *Service) openRemote(w http.ResponseWriter, r *http.Request, ref web.SessionRef, host, remote string, cols, rows int) error {
+	if s.SSHRemote == nil {
+		api.WriteJSON(w, http.StatusNotImplemented, Error{"Terminals in a container are not offered here.", "not_offered"})
+		return nil
+	}
+	if cols == 0 && rows == 0 {
+		cols, rows = 80, 24
+	}
+	size, err := sizeRequest{Cols: cols, Rows: rows}.size()
+	if err != nil {
+		return err
+	}
+	known, err := s.HasHost(host)
+	if err != nil {
+		return err
+	}
+	if !known {
+		return errNoHost
+	}
+	t, err := s.openWith(ref, keyOf(r), host, size, func() (Command, error) { return s.SSHRemote(s.ws, host, remote) })
+	if err != nil {
+		return err
+	}
+	api.WriteJSON(w, http.StatusCreated, t)
+	return nil
+}
+
 func (s *Service) serveResize(w http.ResponseWriter, r *http.Request, ref web.SessionRef) error {
 	var req sizeRequest
 	if err := decode(w, r, &req, `{"cols": 80, "rows": 24}`); err != nil {

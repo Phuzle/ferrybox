@@ -387,3 +387,17 @@ func TestLoginStore(t *testing.T) {
 		t.Error("bad env stored")
 	}
 }
+
+// TTY gives a command a terminal: -t before the host.
+func TestConnectTTY(t *testing.T) {
+	args, err := Connect{Host: "web", Command: []string{"docker exec -it 'c' 'sh'"}, TTY: true}.SSHArgs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"-t", "--", "web", "docker exec -it 'c' 'sh'"}; !slices.Equal(args, want) {
+		t.Errorf("args = %q, want %q", args, want)
+	}
+	if args, _ := (Connect{Host: "web", TTY: true}).SSHArgs(); slices.Contains(args, "-t") {
+		t.Errorf("a login shell got -t twice or at all: %q", args)
+	}
+}

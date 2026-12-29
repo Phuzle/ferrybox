@@ -28,10 +28,15 @@ type Daemon struct {
 	// Remote is the ssh for hosts; nil is the system ssh with BatchMode
 	// (part 4's engine and HostLinks).
 	Remote *keys.Remote
+	// Unlocked says whether an HTTP request comes from a page the dashboard
+	// password unlocked (webterm.Service.Unlocked): secrets go in only
+	// then. nil: none does.
+	Unlocked func(*http.Request) bool
 
 	store  *Store
 	engine *Engine
 	tokens confirm.Tokens
+	hooks  hooks
 }
 
 // Name is the service's name in the daemon's log.
@@ -98,11 +103,11 @@ func writeErr(w http.ResponseWriter, err error) {
 	case errors.Is(err, ErrBadName):
 		code = http.StatusBadRequest
 	}
-	api.WriteJSON(w, code, api.Error{Error: err.Error()})
+	WriteError(w, code, map[int]string{404: "not_found", 400: "bad_name"}[code], err.Error())
 }
 
 func badRequest(w http.ResponseWriter, msg string) {
-	api.WriteJSON(w, http.StatusBadRequest, api.Error{Error: msg})
+	WriteError(w, http.StatusBadRequest, "bad_request", msg)
 }
 
 func (s *Daemon) listApps(w http.ResponseWriter, r *http.Request) {
@@ -111,6 +116,7 @@ func (s *Daemon) listApps(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	s.fill(r.Context(), list)
 	api.WriteJSON(w, http.StatusOK, AppList{list})
 }
 
@@ -120,7 +126,9 @@ func (s *Daemon) getApp(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	api.WriteJSON(w, http.StatusOK, a)
+	list := []App{a}
+	s.fill(r.Context(), list)
+	api.WriteJSON(w, http.StatusOK, list[0])
 }
 
 func (s *Daemon) environment(w http.ResponseWriter, r *http.Request) (int64, bool) {

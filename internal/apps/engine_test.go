@@ -3,6 +3,7 @@ package apps
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -124,6 +125,7 @@ func (m *memStore) SaveVariables(context.Context, int64, int, []VariableChange) 
 	m.revision++
 	return m.revision, nil
 }
+func (m *memStore) AddDomain(context.Context, int64, Domain) (int64, error) { return 1, nil }
 func (m *memStore) Owner(context.Context, string) (Owner, error) {
 	return Owner{ID: "0123456789abcdef", Name: "test"}, nil
 }
@@ -229,7 +231,7 @@ func TestEngine(t *testing.T) {
 	e.Start(ctx, nil)
 
 	p, err := e.PlanNew(ctx, NewApp{Name: "shop", Host: "app-1", Source: SourceRef{Kind: SourceCompose, Compose: "services: {web: {image: x}}"},
-		Variables: []VariableChange{{Name: "TOKEN", Value: "it's $x", Secret: true}}})
+		Variables: []VariableChange{{Name: "TOKEN", Value: "it's $x", Secret: true}}}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,17 +347,17 @@ func TestEngineRefuses(t *testing.T) {
 	st := newMemStore()
 	host := &fakeHost{model: `{"services": {"web": {"image": "registry.example.com/example/kuma:2", "network_mode": "host"}}}`}
 	e := &Engine{Store: st, Runner: host, Registry: &Registry{HTTP: srv.Client(), Base: map[string]string{"registry.example.com": srv.URL}}}
-	p, err := e.PlanNew(context.Background(), NewApp{Name: "shop", Host: "app-1", Source: SourceRef{Kind: SourceCompose, Compose: "x"}})
+	p, err := e.PlanNew(context.Background(), NewApp{Name: "shop", Host: "app-1", Source: SourceRef{Kind: SourceCompose, Compose: "x"}}, true)
 	if err != nil || p.Refused == "" || p.Confirm != "" {
 		t.Fatalf("%v %+v", err, p)
 	}
 	host.model = `{"services": {"web": {"image": "registry.example.com/example/private:1"}}}`
-	p, _ = e.PlanNew(context.Background(), NewApp{Name: "shop", Host: "app-1", Source: SourceRef{Kind: SourceCompose, Compose: "x"}})
-	if p.Refused != ErrNeedsLogin.Error() {
-		t.Fatalf("private image: %q", p.Refused)
+	p, err = e.PlanNew(context.Background(), NewApp{Name: "shop", Host: "app-1", Source: SourceRef{Kind: SourceCompose, Compose: "x"}}, true)
+	if !errors.Is(err, ErrNeedsLogin) {
+		t.Fatalf("private image: %v %q", err, p.Refused)
 	}
 	host.model = `{"services": {"web": {"image": "registry.example.com/example/kuma:2", "environment": {"A": "${NEED:?}"}}}}`
-	p, _ = e.PlanNew(context.Background(), NewApp{Name: "shop", Host: "app-1", Source: SourceRef{Kind: SourceCompose, Compose: "x"}})
+	p, _ = e.PlanNew(context.Background(), NewApp{Name: "shop", Host: "app-1", Source: SourceRef{Kind: SourceCompose, Compose: "x"}}, true)
 	if !strings.Contains(p.Refused, "NEED") {
 		t.Fatalf("missing variable: %q", p.Refused)
 	}

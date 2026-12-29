@@ -34,7 +34,31 @@ type EngineStore interface {
 	Owner(ctx context.Context, name string) (Owner, error)
 	Deployments(ctx context.Context, f DeploymentFilter) ([]Deployment, error)
 	SaveVariables(ctx context.Context, environment int64, revision int, changes []VariableChange) (int, error)
+	AddDomain(ctx context.Context, environment int64, d Domain) (int64, error)
 }
+
+// Filler is a Source that asks questions (templates): Fill turns a new
+// app's answers into the first variables and gives the SourceRef to keep,
+// whose Answers hold no secret and no made-up value. A secret answer is
+// taken only when unlocked (else ErrLocked).
+type Filler interface {
+	Fill(ctx context.Context, ref SourceRef, unlocked bool) (SourceRef, []VariableChange, error)
+}
+
+// ErrLocked: a secret came from a page the dashboard password has not
+// unlocked (423).
+var ErrLocked = errors.New("Unlock the page with the dashboard password first: this sends a secret.")
+
+var errNoCaddy = errors.New("Domains need Caddy, and ferrybox has none here.")
+
+// SiteMaker makes Caddy's site file of an environment for the version
+// going live (part 5): nil content when the environment has no domain.
+type SiteMaker func(ctx context.Context, app, env string, v Version) ([]byte, error)
+
+// DomainChecker checks a new app's domains on host before the plan: names,
+// redirects, services (web is the app's web services), and DNS. An error is
+// a sentence for the plan's Refused.
+type DomainChecker func(ctx context.Context, host string, ds []Domain, web []string) ([]Domain, error)
 
 // EngineEvents is how the engine tells the rest of ferrybox: changes for
 // open pages, and a deployment's end (or loss) for the bell.
@@ -50,8 +74,16 @@ type Engine struct {
 	Store    EngineStore
 	Runner   Runner
 	Registry *Registry
-	// Sources by kind; image and compose are added when missing.
+	// Sources by kind; image and compose are added when missing. Others
+	// come with AddSource, also while the engine runs.
 	Sources map[SourceKind]Source
+	// Site makes the site file each deployment takes to the host, so Caddy
+	// serves the version that goes live (and the old one on the way back).
+	// nil: no Caddy (the helper leaves the site as it is).
+	Site SiteMaker
+	// Domains checks a new app's domains in its plan. nil: a new app with
+	// domains is refused (no Caddy).
+	Domains DomainChecker
 	Events  EngineEvents
 	// OwnerName names this installation in the owner file.
 	OwnerName string
@@ -81,6 +113,7 @@ type planned struct {
 	envID   int64
 	version Version
 	vars    []VariableChange // a new app's first variables
+	domains []Domain         // and its domains
 }
 
 func (e *Engine) now() time.Time {
@@ -97,8 +130,21 @@ func (e *Engine) log() *slog.Logger {
 	return slog.Default()
 }
 
+// AddSource adds (or replaces) the source of its kind.
+func (e *Engine) AddSource(s Source) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.Sources == nil {
+		e.Sources = map[SourceKind]Source{}
+	}
+	e.Sources[s.Kind()] = s
+}
+
 func (e *Engine) source(k SourceKind) (Source, error) {
-	if s, ok := e.Sources[k]; ok {
+	e.mu.Lock()
+	s, ok := e.Sources[k]
+	e.mu.Unlock()
+	if ok {
 		return s, nil
 	}
 	switch k {
@@ -119,13 +165,40 @@ type NewApp struct {
 	// Variables are saved with the app, as its first revision. Secret
 	// values come only from an unlocked page.
 	Variables []VariableChange `json:"variables,omitempty"`
+	// Services set kind and port per service of the source (the screens'
+	// second step); every service of the file must be there when it is
+	// given. Domains are saved with the app and checked in the plan.
+	Services []NewService `json:"services,omitempty"`
+	Domains  []NewDomain  `json:"domains,omitempty"`
+}
+
+// NewService is a service's kind and port in a new app.
+type NewService struct {
+	Name string `json:"name"`
+	Kind Kind   `json:"kind"`
+	Port int    `json:"port,omitempty"`
+}
+
+// NewDomain is a new app's domain: to a service, or a redirect to another.
+type NewDomain struct {
+	Name       string `json:"name"`
+	Service    string `json:"service,omitempty"`
+	RedirectTo string `json:"redirect_to,omitempty"`
+	HTTP       bool   `json:"http,omitempty"`
 }
 
 // PlanNew plans a new app: its production and first version on host.
-// Nothing is made; the plan's token allows exactly this.
-func (e *Engine) PlanNew(ctx context.Context, n NewApp) (Plan, error) {
+// Nothing is made; the plan's token allows exactly this. unlocked: the
+// request comes from a page the dashboard password unlocked (or the
+// socket); secret values and answers are taken only then.
+func (e *Engine) PlanNew(ctx context.Context, n NewApp, unlocked bool) (Plan, error) {
 	if n.Host == "" {
 		return Plan{}, ErrOneHost
+	}
+	for _, v := range n.Variables {
+		if v.Secret && v.Value != "" && !unlocked {
+			return Plan{}, ErrLocked
+		}
 	}
 	if err := CheckAppName(n.Name); err != nil {
 		return Plan{App: n.Name, Environment: DefaultEnvironment, Host: n.Host, Refused: err.Error()}, nil
@@ -133,8 +206,43 @@ func (e *Engine) PlanNew(ctx context.Context, n NewApp) (Plan, error) {
 	if _, err := e.Store.App(ctx, n.Name); err == nil {
 		return Plan{App: n.Name, Environment: DefaultEnvironment, Host: n.Host, Refused: fmt.Sprintf("There is an app called %s already.", n.Name)}, nil
 	}
+	vars := n.Variables
+	if src, err := e.source(n.Source.Kind); err == nil {
+		if f, ok := src.(Filler); ok {
+			ref, filled, err := f.Fill(ctx, n.Source, unlocked)
+			if errors.Is(err, ErrLocked) {
+				return Plan{}, err
+			}
+			if err != nil {
+				return Plan{App: n.Name, Environment: DefaultEnvironment, Host: n.Host, Refused: Sentence(err.Error())}, nil
+			}
+			n.Source = ref
+			vars = mergeVariables(filled, n.Variables)
+		}
+	}
 	a := App{Name: n.Name, Title: cmpStr(n.Title, n.Name), Source: n.Source}
-	return e.plan(ctx, a, Environment{Name: DefaultEnvironment, Hosts: []HostRef{{Host: n.Host}}}, 0, nil, n.Variables)
+	for _, s := range n.Services {
+		a.Services = append(a.Services, Service{Name: s.Name, Kind: s.Kind, Port: s.Port})
+	}
+	en := Environment{Name: DefaultEnvironment, Hosts: []HostRef{{Host: n.Host}}}
+	for _, d := range n.Domains {
+		en.Domains = append(en.Domains, Domain{Name: d.Name, Service: d.Service, RedirectTo: d.RedirectTo, HTTP: d.HTTP})
+	}
+	return e.plan(ctx, a, en, 0, nil, vars)
+}
+
+// mergeVariables: the template's variables, then the ones given by name.
+func mergeVariables(first, given []VariableChange) []VariableChange {
+	out := slices.Clone(first)
+	for _, g := range given {
+		i := slices.IndexFunc(out, func(x VariableChange) bool { return x.Name == g.Name })
+		if i >= 0 {
+			out[i] = g
+		} else {
+			out = append(out, g)
+		}
+	}
+	return out
 }
 
 // PlanUpdate plans a deployment of the newest version at the app's source.
@@ -184,13 +292,36 @@ func (e *Engine) plan(ctx context.Context, a App, en Environment, envID int64, c
 	in, err := src.Fetch(ctx, a.Source)
 	if err != nil {
 		if errors.Is(err, ErrNeedsLogin) {
-			return refuse("%v", ErrNeedsLogin)
+			return Plan{}, ErrNeedsLogin
 		}
 		return refuse("The source could not be read: %v", err)
 	}
 	services := a.Services
 	if len(services) == 0 {
 		services = in.Services
+	} else if envID == 0 {
+		// A new app's kinds and ports as the screens set them: every
+		// service of the source, none it does not have.
+		given := map[string]Service{}
+		for _, s := range services {
+			given[s.Name] = s
+		}
+		if len(in.Services) > 0 {
+			merged := []Service{}
+			for _, s := range in.Services {
+				g, ok := given[s.Name]
+				if !ok {
+					return refuse("Every service of the file runs: leaving %s out comes later.", s.Name)
+				}
+				s.Kind, s.Port = g.Kind, g.Port
+				merged = append(merged, s)
+				delete(given, s.Name)
+			}
+			for name := range given {
+				return refuse("The source has no service called %s.", name)
+			}
+			services = merged
+		}
 	}
 	if err := CheckComposeText(in.Compose); err != nil {
 		return refuse("%v", err)
@@ -218,7 +349,7 @@ func (e *Engine) plan(ctx context.Context, a App, en Environment, envID int64, c
 	pins, size, warnings, err := PinImages(ctx, e.Registry, []byte(model), platform)
 	if err != nil {
 		if errors.Is(err, ErrNeedsLogin) {
-			return refuse("%v", ErrNeedsLogin)
+			return Plan{}, ErrNeedsLogin
 		}
 		return refuse("%v", err)
 	}
@@ -241,6 +372,40 @@ func (e *Engine) plan(ctx context.Context, a App, en Environment, envID int64, c
 		return refuse("%s", strings.Join(c.Refused, " "))
 	}
 	p.Warnings = append(warnings, c.Warnings...)
+	if envID == 0 {
+		// Every service is new: web services may run beside their old copy
+		// unless they write to a named volume.
+		for i, s := range c.Services {
+			c.Services[i].Parallel = s.Kind == KindWeb && len(s.Volumes) == 0
+		}
+		if len(in.Services) == 0 {
+			names := map[string]bool{}
+			for _, s := range c.Services {
+				names[s.Name] = true
+			}
+			for _, s := range services {
+				if !names[s.Name] {
+					return refuse("The source has no service called %s.", s.Name)
+				}
+			}
+		}
+	}
+	if envID == 0 && len(en.Domains) > 0 {
+		if e.Domains == nil {
+			return refuse("%v", errNoCaddy)
+		}
+		var web []string
+		for _, s := range c.Services {
+			if s.Kind == KindWeb {
+				web = append(web, s.Name)
+			}
+		}
+		ds, err := e.Domains(ctx, host, en.Domains, web)
+		if err != nil {
+			return refuse("%s", Sentence(err.Error()))
+		}
+		p.Domains = ds
+	}
 	var images []ImagePin
 	for _, s := range c.Services {
 		if pin, ok := pins[s.Name]; ok {
@@ -332,7 +497,7 @@ func (e *Engine) plan(ctx context.Context, a App, en Environment, envID int64, c
 			delete(e.pending, k)
 		}
 	}
-	e.pending[tok] = &planned{plan: p, target: target, app: a, envID: envID, version: v, vars: newVars}
+	e.pending[tok] = &planned{plan: p, target: target, app: a, envID: envID, version: v, vars: newVars, domains: p.Domains}
 	e.mu.Unlock()
 	return p, nil
 }
@@ -421,7 +586,15 @@ func (e *Engine) Deploy(ctx context.Context, token string) (Deployment, error) {
 				return Deployment{}, fmt.Errorf("%w: the variables' revision is %d", ErrChanged, rev)
 			}
 		}
+		for _, dm := range p.domains {
+			if _, err := e.Store.AddDomain(ctx, envID, Domain{Name: dm.Name, Service: dm.Service, RedirectTo: dm.RedirectTo, HTTP: dm.HTTP}); err != nil {
+				return Deployment{}, err
+			}
+		}
 		e.changed("apps", 0)
+		if len(p.domains) > 0 {
+			e.changed(ChangeDomains, 0)
+		}
 	}
 	v, err := e.Store.AddVersion(ctx, envID, p.version)
 	if err != nil {
@@ -609,6 +782,13 @@ func (e *Engine) launchOf(ctx context.Context, d Deployment, back bool) (Launch,
 		return Launch{}, err
 	}
 	l.Version = &VersionFiles{Sum: v.Sum, Compose: v.Compose, Env: env}
+	if e.Site != nil {
+		// Caddy's site for the version that goes live; the helper keeps the
+		// one that serves now for the way back.
+		if l.Site, err = e.Site(ctx, d.App, d.Environment, v); err != nil {
+			return Launch{}, fmt.Errorf("Caddy's site file could not be made: %w", err)
+		}
+	}
 	if dc := dataCompose(&v); dc != "" {
 		l.Data = &DataFiles{Compose: dc, Env: env}
 	}

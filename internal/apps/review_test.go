@@ -64,12 +64,12 @@ func TestReviewNameInjection(t *testing.T) {
 	c := &capture{Runner: h}
 	e.Runner = c
 	bad := "x$(touch /tmp/pwn)"
-	p, err := e.PlanNew(ctx, NewApp{Name: bad, Host: "a", Source: SourceRef{Kind: SourceCompose, Compose: "x"}})
+	p, err := e.PlanNew(ctx, NewApp{Name: bad, Host: "a", Source: SourceRef{Kind: SourceCompose, Compose: "x"}}, true)
 	if err != nil || p.Refused == "" || p.Confirm != "" {
 		t.Fatalf("not refused: %v %+v", err, p)
 	}
 	for _, name := range []string{"Shop", "1shop", ReservedNames[0], "a b"} {
-		if p, _ := e.PlanNew(ctx, NewApp{Name: name, Host: "a", Source: SourceRef{Kind: SourceCompose, Compose: "x"}}); p.Refused == "" {
+		if p, _ := e.PlanNew(ctx, NewApp{Name: name, Host: "a", Source: SourceRef{Kind: SourceCompose, Compose: "x"}}, true); p.Refused == "" {
 			t.Errorf("the name %q was not refused", name)
 		}
 	}
