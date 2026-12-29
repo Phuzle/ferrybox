@@ -83,7 +83,7 @@ const sentence = (s: string) => {
 const codeOf = (status: number) => (status === 404 ? "not_found" : status === 400 ? "bad_request" : status === 423 ? "locked" : "failed")
 const fail = (status: number, error: string, code?: string, more: object = {}) => json(status, { error: sentence(error), code: code ?? codeOf(status), ...more })
 const askAgain = (error: string, more: object = {}) => (confirm: string, expires: string) => json(409, { error: sentence(error), code: "confirm_needed", confirm, expires, ...more })
-const locked = () => fail(423, "the dashboard is locked: type its password", "locked")
+const locked = () => fail(423, "To send passwords and keys, type your dashboard password.", "locked")
 
 // ---- what there is
 
@@ -685,14 +685,19 @@ const routes: (Omit<AppsRoute, "handle"> & { handle: (c: C) => Response | Promis
   } },
 
   // A new app.
-  { method: "POST", pattern: "/v1/apps/check", handle: async ({ w, body, confirm }) => {
+  // Planning and making one take an unlocked page, as ferrybox does.
+  { method: "POST", pattern: "/v1/apps/check", handle: async (c) => {
+    const { w, body, confirm } = c
+    if (!c.unlocked()) return locked()
     const n = await body<NewApp>()
     await sleep(700)
     const plan = newAppPlan(w, n)
     if (plan instanceof Response) return plan
     return confirm(`new:${n.name}`, (t, expires) => json(200, { ...plan, confirm: plan.refused ? undefined : t, expires }))!
   } },
-  { method: "POST", pattern: "/v1/apps", handle: async ({ w, body, confirm, changed }) => {
+  { method: "POST", pattern: "/v1/apps", handle: async (c) => {
+    const { w, body, confirm, changed } = c
+    if (!c.unlocked()) return locked()
     const n = await body<NewApp>()
     const plan = newAppPlan(w, n)
     if (plan instanceof Response) return plan

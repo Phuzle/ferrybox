@@ -309,9 +309,11 @@ export type LogPart = { text: string; offset: number; done?: boolean }
 
 export const appsApi = {
   // A secret answer (a template's secret question) goes only from an unlocked page.
-  checkNew: (a: NewApp, secret = false) => request<Plan>("POST", "/v1/apps/check", a, { headers: secret ? unlockHeaders() : {} }),
+  // A new app may carry secrets (template answers): only an unlocked page
+  // may plan or make one (423 otherwise).
+  checkNew: (a: NewApp) => request<Plan>("POST", "/v1/apps/check", a, { headers: unlockHeaders() }),
   // The plan's token makes the app and starts its first deployment.
-  create: (a: NewApp, token: string, secret = false) => request<Deployment>("POST", confirmed("/v1/apps", token), a, { headers: secret ? unlockHeaders() : {} }),
+  create: (a: NewApp, token: string) => request<Deployment>("POST", confirmed("/v1/apps", token), a, { headers: unlockHeaders() }),
   plan: (app: string, env: string) => request<Plan>("POST", `${E(app, env)}/plan`, {}),
   deploy: (app: string, env: string, token: string) => request<Deployment>("POST", confirmed(`${E(app, env)}/deployments`, token)),
   stopDeployment: (id: number) => request<Deployment>("POST", `/v1/apps/deployments/${id}/stop`),

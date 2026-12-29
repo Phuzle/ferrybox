@@ -11,6 +11,7 @@ import { Segments } from "@/components/segments"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
+import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { Field as FormField, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -19,9 +20,10 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { errorMessage, runAction } from "@/lib/actions"
 import { Link, navigate, setSearchParams, useSearchParam } from "@/lib/router"
 import { useQuery } from "@/lib/use-query"
-import { appsApi, appsKeys, deploymentPath, needsLogin, type Kind, type NewApp, type Plan, type SourceKind, type SourceRef, type Template } from "@/pages/apps/api"
+import { appsApi, appsKeys, deploymentPath, isLocked, needsLogin, type Kind, type NewApp, type Plan, type SourceKind, type SourceRef, type Template } from "@/pages/apps/api"
 import { Beta, Choice, StepBar, useApps, useAppsHosts } from "@/pages/apps/bits"
 import { PlanView } from "@/pages/apps/plan-view"
+import { UnlockRun } from "@/pages/docker/run-progress"
 import { kindWord, nameProblem, newName } from "@/pages/apps/words"
 
 const sources: { id: Exclude<SourceKind, "code">; name: string; what: string; icon: typeof BoxIcon }[] = [
@@ -88,8 +90,9 @@ export function NewAppPage() {
     if (step > 0 && rows.length === 0) setSearchParams({ step: undefined }, { replace: true })
   }, [step, rows.length])
 
-  // A typed answer to a secret question goes only from an unlocked page.
-  const secretGiven = from === "template" && (t?.questions ?? []).some((q) => q.secret && !!answers[q.name]?.trim())
+  // Planning and making a new app take an unlocked page (it may carry
+  // secrets): on 423 the unlock dialog opens, then the step runs again.
+  const [locked, setLocked] = React.useState<() => void>()
   // A question left as it was sends its default; made-up ones the daemon makes.
   const filled = () => Object.fromEntries((t?.questions ?? []).flatMap((q) => {
     const v = answers[q.name]?.trim() || q.default
@@ -108,13 +111,14 @@ export function NewAppPage() {
   })
 
   // check asks the daemon for the plan: it changes nothing.
-  const check = async (withChoices: boolean): Promise<Plan | undefined> => {
+  const check = async (withChoices: boolean, again: () => void): Promise<Plan | undefined> => {
     setBusy(true)
     setProblem(undefined)
     try {
-      return await appsApi.checkNew(request(withChoices), secretGiven)
+      return await appsApi.checkNew(request(withChoices))
     } catch (e) {
-      setProblem(needsLogin(e) ? loginLater : errorMessage(e))
+      if (isLocked(e)) setLocked(() => again)
+      else setProblem(needsLogin(e) ? loginLater : errorMessage(e))
       return undefined
     } finally {
       setBusy(false)
@@ -122,7 +126,7 @@ export function NewAppPage() {
   }
 
   const toServices = async () => {
-    const p = await check(false)
+    const p = await check(false, () => void toServices())
     if (!p) return
     const found = p.to?.services ?? []
     setRows(found.map((s) => ({ on: true, name: s.name, kind: s.kind, port: s.port ?? (from === "image" ? Number(imagePort) || undefined : undefined), image: p.to?.images.find((i) => i.service === s.name)?.ref })))
@@ -130,7 +134,7 @@ export function NewAppPage() {
     setSearchParams({ step: "services" })
   }
   const toPlan = async () => {
-    const p = await check(true)
+    const p = await check(true, () => void toPlan())
     if (!p) return
     setPlan(p)
     setSearchParams({ step: "plan" })
@@ -138,9 +142,11 @@ export function NewAppPage() {
   const deploy = async () => {
     if (!plan?.confirm) return
     setBusy(true)
-    const r = await runAction(() => appsApi.create(request(true), plan.confirm!, secretGiven), { success: (x) => `Deploying ${x.app}`, error: `Could not make ${appName}`, invalidate: ["/v1/apps"] })
+    const r = await runAction(() => appsApi.create(request(true), plan.confirm!), { success: (x) => `Deploying ${x.app}`, error: `Could not make ${appName}`, invalidate: ["/v1/apps"], quiet: true })
     setBusy(false)
     if (r.ok) navigate(deploymentPath(r.value.id))
+    else if (isLocked(r.error)) setLocked(() => () => void deploy())
+    else setProblem(errorMessage(r.error))
   }
 
   const ready = from === "template" ? !!t && (t.questions ?? []).every((q) => q.made_up || answers[q.name]?.trim() || q.default) : from === "image" ? !!image.trim() : from === "compose" ? !!compose.trim() : false
@@ -167,6 +173,22 @@ export function NewAppPage() {
 
   return (
     <Shell step={step}>
+      <Dialog open={!!locked} onOpenChange={(o) => !o && setLocked(undefined)}>
+        <DialogContent className="sm:max-w-lg">
+          {locked && (
+            <UnlockRun
+              why={{ title: "Unlock to make an app", body: "A new app can carry passwords and keys, so it is made only from an unlocked page. Type the dashboard password." }}
+              action="Unlock"
+              onBack={() => setLocked(undefined)}
+              onUnlocked={() => {
+                const again = locked
+                setLocked(undefined)
+                again()
+              }}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
       {step === 0 && (
         <>
           <Section title="What to put online" plain>
