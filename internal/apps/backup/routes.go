@@ -13,7 +13,9 @@ import (
 // Data is a data service of an app's environment, as the routes need it.
 type Data struct {
 	// Scope is whose restores these are: "app:<environment id>".
-	Scope   string
+	Scope string
+	// Env is the environment's id.
+	Env     int64
 	Service string
 	Target  Target
 }
@@ -54,11 +56,15 @@ var Patterns = []string{
 	"POST " + prefix + "/fill-from/{from}",
 }
 
+// handlers are Patterns' handlers, in their order.
+func (rt *Routes) handlers() []http.HandlerFunc {
+	return []http.HandlerFunc{rt.begin, rt.list, rt.get, rt.throwAway, rt.swap, rt.back, rt.removeOld, rt.fill}
+}
+
 // Register adds the routes to mux.
 func (rt *Routes) Register(mux *http.ServeMux) {
-	h := []http.HandlerFunc{rt.begin, rt.list, rt.get, rt.throwAway, rt.swap, rt.back, rt.removeOld, rt.fill}
-	for i, p := range Patterns {
-		mux.HandleFunc(p, h[i])
+	for i, h := range rt.handlers() {
+		mux.HandleFunc(Patterns[i], h)
 	}
 }
 
