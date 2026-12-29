@@ -18,6 +18,7 @@ import (
 
 	"github.com/Phuzle/ferrybox/internal/apps"
 	"github.com/Phuzle/ferrybox/internal/confirm"
+	"github.com/Phuzle/ferrybox/internal/remotesh"
 )
 
 // "Use this host for apps" is a plan, a yes and a job, as server setup is:
@@ -476,14 +477,22 @@ func (h *Hosts) step(ctx context.Context, j *Job, p HostPlan, id string, say fun
 	switch id {
 	case StepOwner:
 		b, _ := json.Marshal(p.owner)
-		return h.script(ctx, p.Host, ownerScript(p.owner.ID), map[string][]byte{"owner": append(b, '\n')})
+		script, err := ownerScript(p.owner.ID)
+		if err != nil {
+			return "", err
+		}
+		return h.script(ctx, p.Host, script, map[string][]byte{"owner": append(b, '\n')})
 	case StepDocker:
 		if err := h.Docker.InstallDocker(ctx, p.Host, say); err != nil {
 			return "", err
 		}
 		return "Docker is installed", nil
 	case StepCaddy, "caddyfile":
-		out, err := h.script(ctx, p.Host, caddyScript(h.image()), map[string][]byte{"Caddyfile": p.caddyfil})
+		script, err := caddyScript(h.image())
+		if err != nil {
+			return "", err
+		}
+		out, err := h.script(ctx, p.Host, script, map[string][]byte{"Caddyfile": p.caddyfil})
 		if err != nil {
 			return "", err
 		}
@@ -496,7 +505,11 @@ func (h *Hosts) step(ctx context.Context, j *Job, p HostPlan, id string, say fun
 	case StepStop:
 		return h.script(ctx, p.Host, stopScript, nil)
 	case StepForget:
-		return h.script(ctx, p.Host, forgetScript(p.owner.ID), nil)
+		script, err := forgetScript(p.owner.ID)
+		if err != nil {
+			return "", err
+		}
+		return h.script(ctx, p.Host, script, nil)
 	}
 	return "", fmt.Errorf("proxy: no step %q", id)
 }
@@ -540,27 +553,43 @@ unpack() { st=$(mktemp -d) || fail cannot make a folder; tar -x -C "$st" -f - --
 `
 
 // ownerScript writes the owner file, unless another ferrybox's is there.
-func ownerScript(id string) string {
+func ownerScript(id string) (string, error) {
+	needle, err := ownerNeedle(id)
+	if err != nil {
+		return "", err
+	}
 	return scriptHead + `umask 022
 mkdir -p ` + apps.ServerRoot + ` && chmod 0755 ` + apps.ServerRoot + ` || fail cannot make ` + apps.ServerRoot + `
 unpack
-if [ -f ` + apps.OwnerFile + ` ] && ! grep -qF '"id":"` + id + `"' ` + apps.OwnerFile + `; then
+if [ -f ` + apps.OwnerFile + ` ] && ! grep -qF ` + needle + ` ` + apps.OwnerFile + `; then
 	rm -rf "$st"; fail another ferrybox manages this host now
 fi
 install -m 0644 "$st/owner" ` + apps.OwnerFile + `.tmp && mv -f ` + apps.OwnerFile + `.tmp ` + apps.OwnerFile + ` || { rm -rf "$st"; fail cannot write the owner file; }
 rm -rf "$st"
 say ok the owner file is written
-`
+`, nil
+}
+
+// ownerNeedle is what the owner file of id holds, checked and quoted for a
+// script.
+func ownerNeedle(id string) (string, error) {
+	if !ownerPattern.MatchString(id) {
+		return "", fmt.Errorf("proxy: bad owner id")
+	}
+	return remotesh.Quote(`"id":"` + id + `"`), nil
 }
 
 // caddyScript writes Caddy's folders and Caddyfile, and starts ferrybox's
 // Caddy container, or has a running one load the Caddyfile. A stale admin
 // socket is removed at each start, so a restarted Caddy can listen again.
-func caddyScript(image string) string {
+func caddyScript(image string) (string, error) {
+	if !imagePattern.MatchString(image) {
+		return "", fmt.Errorf("proxy: bad image %q", image)
+	}
 	d := apps.CaddyDir
 	return scriptHead + `umask 077
 d=` + d + `
-img=` + image + `
+img=` + remotesh.Quote(image) + `
 mkdir -p "$d/sites" "$d/data" "$d/config" "$d/run" || fail cannot make Caddy\'s folders
 chmod 0755 "$d" && chmod 0700 "$d/sites" "$d/data" "$d/config" "$d/run" && touch "$d/.lock" && chmod 0600 "$d/.lock" || fail cannot set Caddy\'s folders
 unpack
@@ -590,7 +619,7 @@ until [ -S "$d/run/admin.sock" ] && docker exec ` + apps.CaddyName + ` wget -q -
 	sleep 0.5
 done
 say ok Caddy $(docker exec ` + apps.CaddyName + ` caddy version 2>/dev/null | cut -d ' ' -f 1)
-`
+`, nil
 }
 
 const helperScript = scriptHead + `umask 077
@@ -650,13 +679,17 @@ esac
 say ok Caddy is stopped
 `
 
-func forgetScript(id string) string {
+func forgetScript(id string) (string, error) {
+	needle, err := ownerNeedle(id)
+	if err != nil {
+		return "", err
+	}
 	return scriptHead + `if [ -f ` + apps.OwnerFile + ` ]; then
-	grep -qF '"id":"` + id + `"' ` + apps.OwnerFile + ` || fail another ferrybox manages this host now
+	grep -qF ` + needle + ` ` + apps.OwnerFile + ` || fail another ferrybox manages this host now
 	rm -f ` + apps.OwnerFile + ` || fail cannot remove the owner file
 fi
 say ok the owner file is removed
-`
+`, nil
 }
 
 // Version is Caddy's version as "v2.10.2".

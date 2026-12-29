@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/apps"
+	"github.com/Phuzle/ferrybox/internal/remotesh"
 )
 
 // Caddy is the host's Caddy as ferrybox drives it. It implements
@@ -344,7 +345,7 @@ func (c *Caddy) network(ctx context.Context, host apps.HostRef, network string, 
 	if !join {
 		verb, already = "disconnect", "is not connected"
 	}
-	script := `out=$(docker network ` + verb + ` ` + network + ` ` + apps.CaddyName + ` 2>&1) && exit 0
+	script := `out=$(docker network ` + verb + ` ` + remotesh.Quote(network) + ` ` + apps.CaddyName + ` 2>&1) && exit 0
 case "$out" in *"` + already + `"*) exit 0 ;; esac
 printf '%s\n' "$out" | tail -n 3
 exit 1
