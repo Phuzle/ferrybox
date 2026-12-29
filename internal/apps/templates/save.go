@@ -44,6 +44,9 @@ type Store interface {
 	Variables(ctx context.Context, environment int64) ([]apps.Variable, int, error)
 }
 
+// The apps store is one.
+var _ Store = (*apps.Store)(nil)
+
 // Save makes a template of app/env's live version and writes it into dir
 // (the workspace's templates folder), where LoadDir finds it.
 func Save(ctx context.Context, st Store, dir, app, env string, req SaveRequest) (Template, error) {

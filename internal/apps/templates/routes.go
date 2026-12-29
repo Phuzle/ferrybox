@@ -1,28 +1,63 @@
 package templates
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"path/filepath"
+
+	"github.com/Phuzle/ferrybox/internal/api"
+	"github.com/Phuzle/ferrybox/internal/apps"
+	"github.com/Phuzle/ferrybox/internal/daemon"
 )
 
-// Routes are part 6's routes (apps-api sections 1 and 10). The apps daemon
-// (part 3) mounts them on its mux with Register.
-type Routes struct {
+// Service is part 6 in the daemon: its routes, with the store of the apps
+// daemon (part 3) and saved templates in <workspace>/templates.
+type Service struct {
+	Apps *apps.Daemon
+	Handlers
+}
+
+// Name is the service's name in the daemon's log.
+func (s *Service) Name() string { return "apps-templates" }
+
+// Start sets the folder of saved templates and the store.
+func (s *Service) Start(_ context.Context, h daemon.Host) (func(context.Context) error, error) {
+	s.Handlers = *NewHandlers(h.Workspace().Dir, nil)
+	s.Handlers.Store = func() Store {
+		if st := s.Apps.Store(); st != nil {
+			return st
+		}
+		return nil
+	}
+	return nil, nil
+}
+
+// Routes are on HTTP, behind the dashboard session; none gives a secret.
+func (s *Service) Routes() []api.Route {
+	return []api.Route{
+		{Pattern: Patterns[0], Handler: http.HandlerFunc(s.list)},
+		{Pattern: Patterns[1], Handler: http.HandlerFunc(s.get)},
+		{Pattern: Patterns[2], Handler: http.HandlerFunc(s.save)},
+	}
+}
+
+// Handlers are part 6's routes (apps-api sections 1 and 10).
+type Handlers struct {
 	Source Source
 	// Dir is the workspace's folder of saved templates.
 	Dir string
-	// Store is the apps store; nil until the daemon has one (then saving
+	// Store gives the apps store, or nil before it is open (then saving
 	// answers 503).
-	Store Store
+	Store func() Store
 }
 
-// NewRoutes gives the routes for a workspace: saved templates live in
+// NewHandlers gives the routes for a workspace: saved templates live in
 // <workspace>/templates.
-func NewRoutes(workspace string, st Store) *Routes {
+func NewHandlers(workspace string, st Store) *Handlers {
 	dir := filepath.Join(workspace, "templates")
-	return &Routes{Dir: dir, Store: st, Source: Source{Saved: func() ([]Template, error) { return LoadDir(dir) }}}
+	return &Handlers{Dir: dir, Store: func() Store { return st }, Source: Source{Saved: func() ([]Template, error) { return LoadDir(dir) }}}
 }
 
 // Patterns are the route patterns, for apps.CheckRoutes.
@@ -33,13 +68,13 @@ var Patterns = []string{
 }
 
 // Register mounts the routes.
-func (r *Routes) Register(mux *http.ServeMux) {
+func (r *Handlers) Register(mux *http.ServeMux) {
 	mux.HandleFunc(Patterns[0], r.list)
 	mux.HandleFunc(Patterns[1], r.get)
 	mux.HandleFunc(Patterns[2], r.save)
 }
 
-func (r *Routes) list(w http.ResponseWriter, _ *http.Request) {
+func (r *Handlers) list(w http.ResponseWriter, _ *http.Request) {
 	list, err := r.Source.List()
 	if err != nil {
 		answerError(w, http.StatusInternalServerError, err)
@@ -48,7 +83,7 @@ func (r *Routes) list(w http.ResponseWriter, _ *http.Request) {
 	answer(w, http.StatusOK, map[string]any{"templates": list})
 }
 
-func (r *Routes) get(w http.ResponseWriter, req *http.Request) {
+func (r *Handlers) get(w http.ResponseWriter, req *http.Request) {
 	t, err := r.Source.Find(req.PathValue("name"))
 	if err != nil {
 		answerError(w, status(err), err)
@@ -58,8 +93,9 @@ func (r *Routes) get(w http.ResponseWriter, req *http.Request) {
 }
 
 // save never takes a secret value: see FromVersion.
-func (r *Routes) save(w http.ResponseWriter, req *http.Request) {
-	if r.Store == nil {
+func (r *Handlers) save(w http.ResponseWriter, req *http.Request) {
+	st := r.Store()
+	if st == nil {
 		answerError(w, http.StatusServiceUnavailable, errors.New("the apps store is not open yet"))
 		return
 	}
@@ -70,7 +106,7 @@ func (r *Routes) save(w http.ResponseWriter, req *http.Request) {
 		answerError(w, http.StatusBadRequest, err)
 		return
 	}
-	t, err := Save(req.Context(), r.Store, r.Dir, req.PathValue("app"), req.PathValue("env"), body)
+	t, err := Save(req.Context(), st, r.Dir, req.PathValue("app"), req.PathValue("env"), body)
 	if err != nil {
 		answerError(w, status(err), err)
 		return
@@ -79,7 +115,6 @@ func (r *Routes) save(w http.ResponseWriter, req *http.Request) {
 }
 
 // status: not found is 404; any other refusal is the request's (400).
-// Once the store is merged, its ErrNotFound joins ErrNotFound here.
 func status(err error) int {
 	if errors.Is(err, ErrNotFound) {
 		return http.StatusNotFound

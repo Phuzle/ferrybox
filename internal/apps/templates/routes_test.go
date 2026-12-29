@@ -2,15 +2,25 @@ package templates
 
 import (
 	"encoding/json"
+	"github.com/Phuzle/ferrybox/internal/apps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 )
 
+func TestRoutePatterns(t *testing.T) {
+	if err := apps.CheckRoutes(Patterns); err != nil {
+		t.Fatal(err)
+	}
+	if got := (&Service{}).Routes(); len(got) != len(Patterns) {
+		t.Fatalf("%d routes", len(got))
+	}
+}
+
 func TestRoutes(t *testing.T) {
 	mux := http.NewServeMux()
-	NewRoutes(t.TempDir(), fakeStore{version()}).Register(mux)
+	NewHandlers(t.TempDir(), fakeStore{version()}).Register(mux)
 	do := func(method, path, body string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(body)))

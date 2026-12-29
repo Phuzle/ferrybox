@@ -26,9 +26,9 @@ type Filled struct {
 	Answers map[string]string
 }
 
-// ErrNotFound: no template of that name. It becomes apps.ErrNotFound once
-// the store (part 3, T-113) is merged: the routes answer it with 404.
-var ErrNotFound = errors.New("not found")
+// ErrNotFound: no template of that name (or no such app or environment:
+// the store's own). The routes answer it with 404.
+var ErrNotFound = apps.ErrNotFound
 
 // MaxValue is the longest answer, as the longest value ferrybox writes into
 // .env.
