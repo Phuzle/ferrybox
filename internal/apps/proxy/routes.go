@@ -58,15 +58,13 @@ type Service struct {
 	caddy  *Caddy
 	tokens confirm.Tokens
 	mu     sync.Mutex
-	checks map[string]apps.DomainCheck // last check per domain; not stored (no column)
 	// Loads per environment ("app/env"): gen counts builds, applied is the
 	// newest build the host has, pending are changes under way that every
-	// build includes, failed says why the host does not have the record's
-	// site ("not loaded yet").
+	// build includes. A failed load is in the record (ProxyError: "not
+	// loaded yet").
 	gen     map[string]int
 	applied map[string]int
 	pending map[string]map[int]func(*apps.Site)
-	failed  map[string]string
 }
 
 // Record is what the service needs of the apps daemon.
@@ -134,11 +132,10 @@ func (s *Service) setup(ctx context.Context) {
 	if s.Resolver == nil {
 		s.Resolver = net.DefaultResolver
 	}
-	s.checks = map[string]apps.DomainCheck{}
-	s.gen, s.applied, s.failed = map[string]int{}, map[string]int{}, map[string]string{}
+	s.gen, s.applied = map[string]int{}, map[string]int{}
 	s.pending = map[string]map[int]func(*apps.Site){}
 	owner := func(ctx context.Context) (apps.Owner, error) { return s.Apps.Store().Owner(ctx, OwnerName) }
-	s.caddy = &Caddy{Run: s.Run, Owner: owner, Password: s.password, Addresses: s.Addresses,
+	s.caddy = &Caddy{Run: s.Run, Owner: owner, Password: s.password, Addresses: s.Addresses, Served: s.served,
 		Checker: &Checker{Resolver: s.Resolver, Dial: s.Dial}, Now: s.Now}
 	s.hosts = &Hosts{Run: s.Run, Owner: owner, Tokens: &s.tokens, Options: Options{Internal: s.Internal}, Now: s.Now,
 		Apps: s.appsOn, Done: s.jobDone, Changed: func() { s.Apps.Changed(apps.ChangeHosts, 0) }}
@@ -393,13 +390,12 @@ type DomainRow struct {
 	NotLoaded string `json:"not_loaded,omitempty"`
 }
 
-func (s *Service) withCheck(d apps.Domain) apps.Domain {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if c, ok := s.checks[d.Name]; ok {
-		d.DNS = c
-	}
-	return d
+// served: the domain's check was ok once, so Caddy keeps serving it
+// whatever a later check says (a DNS timeout, a restart); only removing it
+// ends that.
+func (s *Service) served(ctx context.Context, domain string) (bool, error) {
+	_, once, err := s.Apps.Store().DomainCheck(ctx, domain)
+	return once, err
 }
 
 func (s *Service) listDomains(w http.ResponseWriter, r *http.Request) {
@@ -411,9 +407,14 @@ func (s *Service) listDomains(w http.ResponseWriter, r *http.Request) {
 	rows := []DomainRow{}
 	for _, a := range list {
 		for _, e := range a.Environments {
+			notLoaded := ""
+			if len(e.Domains) > 0 {
+				if full, err := s.Apps.Store().Environment(r.Context(), a.Name, e.Name); err == nil {
+					notLoaded = full.ProxyError
+				}
+			}
 			for _, d := range e.Domains {
-				d = s.withCheck(d)
-				rows = append(rows, DomainRow{App: a.Name, Environment: e.Name, Host: hostOf(e), Domain: d, Advice: advice(d), NotLoaded: s.notLoaded(a.Name, e.Name)})
+				rows = append(rows, DomainRow{App: a.Name, Environment: e.Name, Host: hostOf(e), Domain: d, Advice: advice(d), NotLoaded: notLoaded})
 			}
 		}
 	}
@@ -531,6 +532,10 @@ func (s *Service) addDomain(w http.ResponseWriter, r *http.Request) {
 		s.answerErr(w, err)
 		return
 	}
+	if err := s.Apps.Store().SetDomainCheck(ctx, d.Name, dc); err != nil {
+		s.answerErr(w, err)
+		return
+	}
 	d.DNS = dc
 	s.Apps.Changed(apps.ChangeDomains, 0)
 	if err := s.reload(ctx, a.Name, e.Name, nil); err != nil {
@@ -540,15 +545,12 @@ func (s *Service) addDomain(w http.ResponseWriter, r *http.Request) {
 	api.WriteJSON(w, http.StatusCreated, DomainRow{App: a.Name, Environment: e.Name, Host: host, Domain: d, Advice: advice(d)})
 }
 
-// check runs the DNS and port check and keeps its answer.
+// check runs the DNS and port check.
 func (s *Service) check(ctx context.Context, host string, d apps.Domain) apps.DomainCheck {
 	dc, err := s.caddy.CheckDomain(ctx, apps.HostRef{Host: host}, d.Name, d.HTTP)
 	if err != nil && dc.State == "" {
 		dc = apps.DomainCheck{State: CheckUnchecked, Checked: s.now().UTC()}
 	}
-	s.mu.Lock()
-	s.checks[d.Name] = dc
-	s.mu.Unlock()
 	return dc
 }
 
@@ -559,7 +561,7 @@ func (s *Service) domainOf(r *http.Request) (apps.App, apps.Environment, apps.Do
 	}
 	for _, d := range e.Domains {
 		if d.Name == r.PathValue("name") {
-			return a, e, s.withCheck(d), nil
+			return a, e, d, nil
 		}
 	}
 	return a, e, apps.Domain{}, fmt.Errorf("%w: domain %q in this environment", apps.ErrNotFound, clean(r.PathValue("name"), 260))
@@ -572,11 +574,20 @@ func (s *Service) recheck(w http.ResponseWriter, r *http.Request) {
 		s.answerErr(w, err)
 		return
 	}
-	was := d.DNS.State
+	served, err := s.served(ctx, d.Name)
+	if err != nil {
+		s.answerErr(w, err)
+		return
+	}
 	d.DNS = s.check(ctx, hostOf(e), d)
+	if err := s.Apps.Store().SetDomainCheck(ctx, d.Name, d.DNS); err != nil {
+		s.answerErr(w, err)
+		return
+	}
 	s.Apps.Changed(apps.ChangeDomains, 0)
-	if (was == CheckOK) != (d.DNS.State == CheckOK) {
-		// It goes into Caddy's config now, or out of it.
+	if !served && !d.HTTP && d.DNS.State == CheckOK {
+		// The first ok: it goes into Caddy's config now. A domain once
+		// served never goes out of it by a check.
 		if err := s.deploying(ctx, a, e); err == nil {
 			if err := s.reload(ctx, a.Name, e.Name, nil); err != nil {
 				s.answerErr(w, err)
@@ -633,6 +644,12 @@ func (s *Service) setPassword(w http.ResponseWriter, r *http.Request) {
 		s.answerErr(w, err)
 		return
 	}
+	inst, err := s.Apps.Store().Installation(ctx)
+	if err != nil {
+		s.answerErr(w, err)
+		return
+	}
+	secretID := apps.AuthSecretID(inst, id)
 	// The secret store, never inside a transaction of the database. The
 	// record says "on" only once Caddy has the password; until then a
 	// failed load leaves it as it was.
@@ -640,11 +657,11 @@ func (s *Service) setPassword(w http.ResponseWriter, r *http.Request) {
 	on := req.Password != ""
 	if on {
 		b, _ := json.Marshal(p)
-		if err := sec.Delete(apps.AuthSecretID(id)); err != nil && !errors.Is(err, secrets.ErrNotFound) {
+		if err := sec.Delete(secretID); err != nil && !errors.Is(err, secrets.ErrNotFound) {
 			s.answerErr(w, err)
 			return
 		}
-		if err := sec.Put(apps.AuthSecretID(id), b); err != nil {
+		if err := sec.Put(secretID, b); err != nil {
 			s.answerErr(w, err)
 			return
 		}
@@ -659,7 +676,7 @@ func (s *Service) setPassword(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		if on && !d.Password {
-			sec.Delete(apps.AuthSecretID(id)) // never there without the record saying so
+			sec.Delete(secretID) // never there without the record saying so
 		}
 		s.answerErr(w, err)
 		return
@@ -669,7 +686,7 @@ func (s *Service) setPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !on {
-		if err := sec.Delete(apps.AuthSecretID(id)); err != nil && !errors.Is(err, secrets.ErrNotFound) {
+		if err := sec.Delete(secretID); err != nil && !errors.Is(err, secrets.ErrNotFound) {
 			s.answerErr(w, err)
 			return
 		}
@@ -717,9 +734,6 @@ func (s *Service) deleteDomain(w http.ResponseWriter, r *http.Request) {
 		s.answerErr(w, err)
 		return
 	}
-	s.mu.Lock()
-	delete(s.checks, d.Name)
-	s.mu.Unlock()
 	s.Apps.Changed(apps.ChangeDomains, 0)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -759,53 +773,54 @@ func (s *Service) reload(ctx context.Context, app, env string, change func(*apps
 			changes = append(changes, s.pending[key][k])
 		}
 		s.mu.Unlock()
-		err := s.loadOnce(ctx, app, env, changes)
-		s.mu.Lock()
+		envID, err := s.loadOnce(ctx, app, env, changes)
 		if err != nil {
-			s.failed[key] = clean(err.Error(), 300)
-			s.mu.Unlock()
-			s.Apps.Changed(apps.ChangeDomains, 0)
+			if envID != 0 {
+				s.Apps.Store().SetProxyError(context.WithoutCancel(ctx), envID, clean(err.Error(), 300))
+				s.Apps.Changed(apps.ChangeDomains, 0)
+			}
 			return err
 		}
+		s.mu.Lock()
 		overtaken := s.applied[key] > build
 		if !overtaken {
 			s.applied[key] = build
-			delete(s.failed, key)
 		}
 		s.mu.Unlock()
 		if !overtaken {
+			if envID != 0 {
+				if err := s.Apps.Store().SetProxyError(ctx, envID, ""); err != nil {
+					return err
+				}
+			}
 			return nil
 		}
 	}
 	return fmt.Errorf("%w: Caddy's config of %s %s changed too often at once; load it again", ErrBusy, app, env)
 }
 
-func (s *Service) loadOnce(ctx context.Context, app, env string, changes []func(*apps.Site)) error {
+// loadOnce builds and loads the site once; it gives the environment's id
+// (0 when it could not be read, or there is nothing to load yet).
+func (s *Service) loadOnce(ctx context.Context, app, env string, changes []func(*apps.Site)) (int64, error) {
 	e, err := s.Apps.Store().Environment(ctx, app, env)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if e.Current == 0 {
-		return nil
+		return 0, nil
 	}
 	site, err := s.Site(ctx, app, e)
 	if err != nil {
-		return err
+		return e.ID, err
 	}
 	for _, c := range changes {
 		c(&site)
 	}
 	name, content, err := s.caddy.SiteFile(ctx, site)
 	if err != nil {
-		return err
+		return e.ID, err
 	}
-	return s.caddy.Load(ctx, apps.HostRef{Host: hostOf(e)}, map[string][]byte{name: content})
-}
-
-func (s *Service) notLoaded(app, env string) string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.failed[app+"/"+env]
+	return e.ID, s.caddy.Load(ctx, apps.HostRef{Host: hostOf(e)}, map[string][]byte{name: content})
 }
 
 // loadAgain is POST E/domains/load: the environment's site from the record,
@@ -868,7 +883,8 @@ func (s *Service) setAddress(w http.ResponseWriter, r *http.Request) {
 }
 
 // Site is what Caddy serves for an environment now: its domains with their
-// last checks, and the web services of its current version.
+// last checks (from the record), and the web services of its current
+// version.
 func (s *Service) Site(ctx context.Context, app string, e apps.Environment) (apps.Site, error) {
 	v, err := s.Apps.Store().Version(ctx, e.ID, e.Current)
 	if err != nil {
@@ -880,9 +896,7 @@ func (s *Service) Site(ctx context.Context, app string, e apps.Environment) (app
 			site.Upstreams[svc.Name] = []string{fmt.Sprintf(apps.ContainerName, app, e.Name, svc.Name, v.Number) + ":" + strconv.Itoa(svc.Port)}
 		}
 	}
-	for _, d := range e.Domains {
-		site.Domains = append(site.Domains, s.withCheck(d))
-	}
+	site.Domains = append(site.Domains, e.Domains...)
 	return site, nil
 }
 
@@ -892,7 +906,11 @@ func (s *Service) password(ctx context.Context, domain string) (*Password, error
 	if err != nil {
 		return nil, err
 	}
-	b, err := s.Apps.Store().Secrets.Get(apps.AuthSecretID(id))
+	inst, err := s.Apps.Store().Installation(ctx)
+	if err != nil {
+		return nil, err
+	}
+	b, err := s.Apps.Store().Secrets.Get(apps.AuthSecretID(inst, id))
 	if errors.Is(err, secrets.ErrNotFound) {
 		return nil, nil
 	}

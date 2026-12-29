@@ -46,7 +46,6 @@ func add(t *testing.T, r *routeRig, E, name string) {
 }
 
 func TestReviewRestartDropsLiveDomains(t *testing.T) {
-	t.Skip("needs the stored domain check (apps_domains), next")
 	r := newRouteRig(t)
 	_, E := liveApp(t, r)
 	add(t, r, E, "shop.example.com")
@@ -63,7 +62,6 @@ func TestReviewRestartDropsLiveDomains(t *testing.T) {
 }
 
 func TestReviewDNSTimeoutDropsLiveDomain(t *testing.T) {
-	t.Skip("needs the stored domain check (apps_domains), next")
 	r := newRouteRig(t)
 	_, E := liveApp(t, r)
 	add(t, r, E, "shop.example.com")

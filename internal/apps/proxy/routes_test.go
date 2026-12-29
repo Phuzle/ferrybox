@@ -208,7 +208,8 @@ func TestRoutes(t *testing.T) {
 		t.Fatalf("site:\n%s", site)
 	}
 	id, _, _ := r.st.DomainID(ctx, "shop.example.com")
-	if b, err := r.st.Secrets.Get(apps.AuthSecretID(id)); err != nil || !strings.Contains(string(b), `"hash":"$2a$`) || strings.Contains(string(b), "long enough") {
+	inst, _ := r.st.Installation(ctx)
+	if b, err := r.st.Secrets.Get(apps.AuthSecretID(inst, id)); err != nil || !strings.Contains(string(b), `"hash":"$2a$`) || strings.Contains(string(b), "long enough") {
 		t.Fatalf("secret %q %v", b, err)
 	}
 	if code, _ := r.do("PUT", E+"/domains/www.shop.example.com/password", PasswordRequest{Password: "long enough"}); code != 400 {
@@ -217,7 +218,7 @@ func TestRoutes(t *testing.T) {
 	if code, _ := r.do("PUT", E+"/domains/shop.example.com/password", PasswordRequest{}); code != 200 {
 		t.Fatal("clear")
 	}
-	if _, err := r.st.Secrets.Get(apps.AuthSecretID(id)); err == nil {
+	if _, err := r.st.Secrets.Get(apps.AuthSecretID(inst, id)); err == nil {
 		t.Fatal("hash still stored")
 	}
 

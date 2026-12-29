@@ -107,17 +107,17 @@ func (c *Checker) Check(ctx context.Context, domain string, addrs []netip.Addr, 
 	}
 	// Every address a visitor may get must reach Caddy: an IPv6 address
 	// with its ports closed fails every visitor who has IPv6.
-	dc.Ports = true
 	seen := map[netip.Addr]bool{}
 	for _, a := range got {
 		if a = a.Unmap(); !seen[a] {
 			seen[a] = true
 			if !c.ports(ctx, a, token, http) {
-				dc.Ports = false
-				break
+				dc.Closed = append(dc.Closed, a.String())
 			}
 		}
 	}
+	slices.Sort(dc.Closed)
+	dc.Ports = len(dc.Closed) == 0
 	if dc.Ports {
 		dc.State = CheckOK
 	} else {
@@ -201,7 +201,12 @@ func Advice(dc apps.DomainCheck) string {
 	case CheckNoAddress:
 		return "ferrybox does not know this host's public address (it may be behind NAT, a jump host or a tunnel). Type it on the host's page, then look again."
 	case CheckNoPorts:
-		return "The domain leads to this host (" + strings.Join(dc.Have, ", ") + "), but ports 80 and 443 do not reach ferrybox's Caddy at every one of these addresses. Open them in the host's firewall and at your provider, for IPv6 too, or remove the record of the address that is closed."
+		closed := dc.Closed
+		if len(closed) == 0 {
+			closed = dc.Have
+		}
+		return "The domain leads to this host, but ports 80 and 443 do not reach ferrybox's Caddy at " + strings.Join(closed, ", ") +
+			". Open them in the host's firewall and at your provider, or remove the record of that address."
 	default:
 		return "DNS did not answer. Look again in a moment."
 	}

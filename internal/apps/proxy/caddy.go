@@ -25,6 +25,10 @@ type Caddy struct {
 	// Password gives the password in front of a domain from the secret
 	// store (app-auth:<domain id>); nil, nil when it has none.
 	Password func(ctx context.Context, domain string) (*Password, error)
+	// Served: the domain's check was ok once (the record keeps it). Such a
+	// domain stays in the site file whatever a later check says; nil: only
+	// the check in the site decides.
+	Served func(ctx context.Context, domain string) (bool, error)
 	// Addresses are a host's public addresses, as ferrybox reaches it (the
 	// ssh configuration's HostName when it is an address). The host's own
 	// public addresses are added to them.
@@ -59,13 +63,21 @@ func (c *Caddy) now() time.Time {
 	return time.Now()
 }
 
-// SiteFile makes the site file of one environment. A domain whose DNS check
-// has not passed stays out (HTTP domains need no check: Caddy asks no
-// authority for them).
+// SiteFile makes the site file of one environment. A domain goes in once
+// its DNS check has passed, and stays in from then on, whatever a later
+// check says: the check decides only the first time (HTTP domains need no
+// check: Caddy asks no authority for them).
 func (c *Caddy) SiteFile(ctx context.Context, s apps.Site) (string, []byte, error) {
 	site := Site{App: s.App, Environment: s.Environment, Upstreams: s.Upstreams, Updating: s.Updating, Drain: c.Drain}
 	for _, d := range s.Domains {
 		pd := Domain{Name: d.Name, Service: d.Service, RedirectTo: d.RedirectTo, HTTP: d.HTTP, Ready: d.DNS.State == CheckOK}
+		if !pd.Ready && !d.HTTP && c.Served != nil {
+			once, err := c.Served(ctx, d.Name)
+			if err != nil {
+				return "", nil, err
+			}
+			pd.Ready = once
+		}
 		if d.Password {
 			if c.Password == nil {
 				return "", nil, fmt.Errorf("proxy: no password store")

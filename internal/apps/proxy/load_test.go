@@ -3,6 +3,8 @@ package proxy
 import (
 	"context"
 	"errors"
+	"net"
+	"net/netip"
 	"strings"
 	"testing"
 )
@@ -123,6 +125,54 @@ func TestUserImportRefused(t *testing.T) {
 	for _, u := range []string{"import", "Import"} {
 		if _, err := NewPassword(u, "long enough"); !errors.Is(err, ErrBadName) {
 			t.Errorf("%q: %v", u, err)
+		}
+	}
+}
+
+// A closed address is named, in the check and in the advice.
+func TestClosedAddressNamed(t *testing.T) {
+	fh := newFakeHost(t, "tok")
+	c := &Checker{Resolver: &fakeResolver{names: map[string][]string{"shop.example.com": {hostIP, "2001:db8::10"}}},
+		Dial: func(ctx context.Context, n, a string) (net.Conn, error) {
+			if strings.HasPrefix(a, "[") {
+				return nil, errors.New("filtered")
+			}
+			return fh.dial(ctx, n, a)
+		}}
+	dc, _ := c.Check(context.Background(), "shop.example.com", []netip.Addr{netip.MustParseAddr(hostIP), netip.MustParseAddr("2001:db8::10")}, "tok", false)
+	if dc.State != CheckNoPorts || len(dc.Closed) != 1 || dc.Closed[0] != "2001:db8::10" || !strings.Contains(Advice(dc), "at 2001:db8::10.") {
+		t.Fatalf("%+v %q", dc, Advice(dc))
+	}
+}
+
+// A domain once served stays in the site file when a later check fails;
+// one never served stays out.
+func TestServedStays(t *testing.T) {
+	r := newRouteRig(t)
+	_, E := liveApp(t, r)
+	add(t, r, E, "shop.example.com")
+	if code, out := r.do("POST", E+"/domains", DomainRequest{Name: "wrong.example.com", Service: "web"}); code != 201 {
+		t.Fatalf("%d %v", code, out)
+	}
+	r.s.Resolver.(*fakeResolver).fail = true
+	for _, n := range []string{"shop.example.com", "wrong.example.com"} {
+		if code, out := r.do("POST", E+"/domains/"+n+"/check", nil); code != 200 || out["dns"].(map[string]any)["state"] != CheckUnchecked {
+			t.Fatalf("%s: %d %v", n, code, out)
+		}
+	}
+	if code, _ := r.do("POST", E+"/domains/load", nil); code != 200 {
+		t.Fatal(code)
+	}
+	site := r.lastSite()
+	if !strings.Contains(site, "\nshop.example.com {") || strings.Contains(site, "\nwrong.example.com {") {
+		t.Fatalf("site:\n%s", site)
+	}
+	// The check is in the record: a list after a restart shows it.
+	r.s.setup(context.Background())
+	_, out := r.do("GET", "/v1/apps/domains", nil)
+	for _, d := range out["domains"].([]any) {
+		if dns := d.(map[string]any)["dns"].(map[string]any); dns["state"] != CheckUnchecked {
+			t.Fatalf("%v", d)
 		}
 	}
 }
