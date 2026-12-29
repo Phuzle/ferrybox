@@ -43,6 +43,7 @@ const colls = (n) => db.getSiblingDB(n).getCollectionInfos({type: 'collection'})
 
 type mongoDriver struct {
 	r Runner
+	q Runner // swaps
 	t Target
 }
 
@@ -114,21 +115,65 @@ out(l);`, &l)
 	return l, err
 }
 
-func (m *mongoDriver) swap(ctx context.Context, in, out, _ string) error {
+// mongoJournalDB keeps the moves of a swap under way, written before each
+// is made, so that one cut off is undone (mongoUndo) before anything else.
+const mongoJournalDB = "ferrybox_restore"
+
+// mongoMoves is the code a swap and its check share: J the journal (the
+// moves, and how many are done), move one collection, undo the moves done.
+// Undo first moves back each collection whose name is free, then those the
+// app made again in the meantime: that one is moved aside into o first,
+// never dropped. What cannot be moved back keeps the journal, to be tried
+// again.
+const mongoMoves = `const J = db.getSiblingDB('` + mongoJournalDB + `').getCollection('swaps');
+const has = (ns) => { const [d, ...c] = ns.split('.'); return colls(d).includes(c.join('.')); };
+const move = (a, b) => { const r = A.runCommand({renameCollection: a, to: b}); if (!r || !r.ok) throw new Error((r && r.errmsg) || 'renameCollection failed'); };
+const undo = (j) => {
+  let n = j.done || 0;
+  if (n < j.moves.length && !has(j.moves[n][0]) && has(j.moves[n][1])) n++;
+  const later = [], errs = [];
+  for (let i = n - 1; i >= 0; i--) {
+    const [a, b] = j.moves[i];
+    if (!has(b)) continue;
+    if (has(a)) { later.push(j.moves[i]); continue; }
+    try { move(b, a); } catch (e) { errs.push(String(e.message || e)); }
+  }
+  for (const [a, b] of later) {
+    const c = a.split('.').slice(1).join('.');
+    for (let k = 0; ; k++) {
+      try {
+        if (has(a)) move(a, j.o + '.' + c + '_during_swap_' + j.key + (k ? '_' + k : ''));
+        move(b, a);
+        break;
+      } catch (e) { if (k >= 2) { errs.push(String(e.message || e)); break; } }
+    }
+  }
+  if (errs.length) throw new Error(errs.join('; '));
+  J.deleteOne({_id: j._id});
+};
+`
+
+func (m *mongoDriver) swap(ctx context.Context, in, out, key string) error {
 	live := m.t.Database
 	// MongoDB cannot rename a database: each collection moves with
-	// renameCollection. That is not one step, so a failure moves back what
+	// renameCollection, which is not one step. The app is stopped
+	// (quietRunner); the moves are written down before they are made, and
+	// a failure, or a cut off swap found later (swapped), moves back what
 	// had moved. Views do not move, so a database with any is not swapped.
-	var res struct{ Refused, Error string }
-	err := m.js(ctx, `const live = `+jsString(live)+`, inn = `+jsString(in)+`, o = `+jsString(out)+`;
+	var res struct{ Refused, Error, Stuck string }
+	m2 := &mongoDriver{r: orRun(m.q, m.r), t: m.t}
+	err := m2.js(ctx, mongoMoves+`const live = `+jsString(live)+`, inn = `+jsString(in)+`, o = `+jsString(out)+`, key = `+jsString(key)+`;
 if ([live, inn].some((n) => db.getSiblingDB(n).getCollectionInfos({type: 'view'}).length > 0)) { out({refused: 'the database has views, which a swap cannot move; swap it by hand'}); quit(0); }
 if (db.getMongo().getDBNames().includes(o)) { out({refused: o + ' is there already'}); quit(0); }
-const done = [];
+const j = {_id: key + ':' + o, key: key, o: o, moves: [], done: 0};
+for (const c of colls(live)) j.moves.push([live + '.' + c, o + '.' + c]);
+for (const c of colls(inn)) j.moves.push([inn + '.' + c, live + '.' + c]);
+J.insertOne(j);
 try {
-  for (const c of colls(live)) { const r = A.runCommand({renameCollection: live + '.' + c, to: o + '.' + c}); if (!r.ok) throw new Error(r.errmsg); done.push([live + '.' + c, o + '.' + c]); }
-  for (const c of colls(inn)) { const r = A.runCommand({renameCollection: inn + '.' + c, to: live + '.' + c}); if (!r.ok) throw new Error(r.errmsg); done.push([inn + '.' + c, live + '.' + c]); }
+  for (const [a, b] of j.moves) { move(a, b); j.done++; J.updateOne({_id: j._id}, {$set: {done: j.done}}); }
+  J.deleteOne({_id: j._id});
 } catch (e) {
-  for (const [a, b] of done.reverse()) { A.runCommand({renameCollection: b, to: a}); }
+  try { undo(j); } catch (e2) { out({stuck: String(e.message || e) + '; moving back: ' + String(e2.message || e2)}); quit(0); }
   out({error: String(e.message || e)}); quit(0);
 }
 out({});`, &res)
@@ -137,13 +182,52 @@ out({});`, &res)
 		return err
 	case res.Refused != "":
 		return refuse("%s", res.Refused)
+	case res.Stuck != "":
+		return fmt.Errorf("the swap failed and could not all be moved back (ferrybox tries again when it starts): %s", res.Stuck)
 	case res.Error != "":
 		return fmt.Errorf("the swap failed and was moved back: %s", res.Error)
 	}
 	return nil
 }
 
-func (m *mongoDriver) drop(ctx context.Context, name, _ string) error {
-	var ok any
-	return m.js(ctx, "out(db.getSiblingDB("+jsString(name)+").dropDatabase());", &ok)
+// canSwap refuses a database in use with views, which a swap cannot move.
+func (m *mongoDriver) canSwap(ctx context.Context) error {
+	var n int
+	if err := m.js(ctx, "out(db.getSiblingDB("+jsString(m.t.Database)+").getCollectionInfos({type: 'view'}).length);", &n); err != nil {
+		return err
+	}
+	if n > 0 {
+		return refuse("the database in use has views, which a swap cannot move; restore it by hand")
+	}
+	return nil
+}
+
+// swapped undoes a swap the journal says is under way (then it did not
+// happen); else in has collections when it did not happen.
+func (m *mongoDriver) swapped(ctx context.Context, in, out, key string) (bool, error) {
+	var res struct {
+		Swapped bool
+		Stuck   string
+	}
+	err := m.js(ctx, mongoMoves+`const j = J.findOne({_id: `+jsString(key+":"+out)+`});
+if (j) { try { undo(j); out({swapped: false}); } catch (e) { out({stuck: String(e.message || e)}); } quit(0); }
+out({swapped: colls(`+jsString(in)+`).length === 0});`, &res)
+	if err == nil && res.Stuck != "" {
+		err = fmt.Errorf("a swap that was cut off could not be moved back: %s", res.Stuck)
+	}
+	return res.Swapped, err
+}
+
+func (m *mongoDriver) drop(ctx context.Context, name, key string) error {
+	var res struct{ Unfinished bool }
+	// Never while a swap of this restore is unfinished: its data may be in
+	// either.
+	if err := m.js(ctx, `if (db.getSiblingDB('`+mongoJournalDB+`').getCollection('swaps').countDocuments({key: `+jsString(key)+`}) > 0) { out({unfinished: true}); quit(0); }
+db.getSiblingDB(`+jsString(name)+`).dropDatabase(); out({});`, &res); err != nil {
+		return err
+	}
+	if res.Unfinished {
+		return fmt.Errorf("%w: a swap of this restore is unfinished; ferrybox moves it back first", ErrState)
+	}
+	return nil
 }

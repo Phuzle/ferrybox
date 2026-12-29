@@ -76,8 +76,8 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 }
 
 // fail answers an error as {"code": a machine word, "error": a sentence for
-// people}: 409 confirm_needed (with the token and the plan), 409
-// confirm_stale, 409 wrong_state, 400 refused, 404 not_found, else 500
+// people}: 409 confirm_needed (with the token and the plan), 409 deploying
+// (the host is busy), 409 confirm_stale, 409 wrong_state, 400 refused, 404 not_found, else 500
 // failed.
 func fail(w http.ResponseWriter, err error) {
 	var need *ConfirmNeeded
@@ -85,6 +85,8 @@ func fail(w http.ResponseWriter, err error) {
 	case errors.As(err, &need):
 		writeJSON(w, http.StatusConflict, map[string]any{"code": "confirm_needed", "error": "This needs a yes: read the plan and send the request again with the confirm token.",
 			"confirm": need.Token, "expires": need.Expires, "plan": need.Plan, "warning": need.Warning})
+	case errors.Is(err, ErrBusy):
+		writeErr(w, http.StatusConflict, "deploying", err)
 	case errors.Is(err, confirm.ErrStale):
 		writeErr(w, http.StatusConflict, "confirm_stale", err)
 	case errors.Is(err, ErrState):
@@ -210,7 +212,7 @@ func (rt *Routes) act(w http.ResponseWriter, r *http.Request, f func(ctx context
 }
 
 func (rt *Routes) throwAway(w http.ResponseWriter, r *http.Request) {
-	rt.act(w, r, func(ctx context.Context, id int64, _ string) (Restore, error) { return rt.M.ThrowAway(ctx, id) })
+	rt.act(w, r, rt.M.ThrowAway)
 }
 func (rt *Routes) swap(w http.ResponseWriter, r *http.Request)      { rt.act(w, r, rt.M.Swap) }
 func (rt *Routes) back(w http.ResponseWriter, r *http.Request)      { rt.act(w, r, rt.M.Back) }

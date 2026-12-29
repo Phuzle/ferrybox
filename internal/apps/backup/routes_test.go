@@ -72,7 +72,11 @@ func TestRoutes(t *testing.T) {
 	call("DELETE", path, 409)
 	v = call("POST", path+"/back", 409)
 	call("POST", path+"/back?confirm="+v["confirm"].(string), 200)
-	if v = call("DELETE", path, 200); v["state"] != "thrown_away" {
+	// It was in use: throwing it away asks for a yes that says when.
+	if v = call("DELETE", path, 409); !strings.Contains(v["warning"].(string), "in use from") {
+		t.Fatal(v)
+	}
+	if v = call("DELETE", path+"?confirm="+v["confirm"].(string), 200); v["state"] != "thrown_away" {
 		t.Fatal(v)
 	}
 	if _, ok := f.dbs[r.Aside]; ok || f.dbs["shop"] != 1 {
@@ -85,7 +89,7 @@ func TestRoutes(t *testing.T) {
 	// Fill staging from production: a warning and a token first.
 	fill := "/v1/apps/shop/environments/staging/fill-from/production"
 	v = call("POST", fill, 409)
-	if v["warning"] != FillWarning {
+	if w := v["warning"].(string); !strings.HasSuffix(w, FillWarning) || !strings.Contains(w, "replaces the data in use") {
 		t.Fatal(v)
 	}
 	if len(f.changes()) == 0 {

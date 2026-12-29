@@ -28,6 +28,10 @@ CREATE TABLE apps_backup_restores (
   size INTEGER NOT NULL DEFAULT 0,
   error TEXT NOT NULL DEFAULT '',
   old_removed INTEGER NOT NULL DEFAULT 0,
+  swapped_at TEXT NOT NULL DEFAULT '',   -- when it was last put in use
+  back_at TEXT NOT NULL DEFAULT '',      -- when it last stopped being in use
+  superseded_by INTEGER NOT NULL DEFAULT 0, -- a newer restore swapped in over it
+  warning TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
   changed_at TEXT NOT NULL
 ) STRICT;
@@ -39,6 +43,7 @@ CREATE TABLE apps_backup_links (
   service TEXT NOT NULL,
   tenant TEXT NOT NULL,
   job TEXT NOT NULL,
+  database TEXT NOT NULL DEFAULT '', -- the one it backs up, as asked or picked
   created_at TEXT NOT NULL,
   PRIMARY KEY (environment_id, service),
   UNIQUE (tenant, job)

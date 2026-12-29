@@ -1,12 +1,16 @@
 package backup
 
 import (
+	"bufio"
+	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
-	"time"
 )
 
 // pgScript runs psql as the server's superuser, through the local socket.
@@ -16,8 +20,16 @@ export PGUSER
 if [ -z "${PGPASSWORD-}" ]; then first POSTGRES_PASSWORD POSTGRESQL_PASSWORD; if [ -n "$v" ]; then export PGPASSWORD="$v"; fi; fi
 case $1 in
 sql) exec psql -X -q -A -t -F "$(printf '\t')" -v ON_ERROR_STOP=1 --no-password -d "$2" ;;
-load) exec psql -X -q -v ON_ERROR_STOP=1 --single-transaction --no-password -d "$2" -o /dev/null ;;
+load) IFS= read -r p; export PGPASSWORD="$p"
+  exec psql -X -q -v ON_ERROR_STOP=1 --single-transaction --no-password -U "$3" -d "$2" -o /dev/null ;;
 tool) psql --version ;;
+swap) i=0
+  while :; do
+    if o=$(psql -X -q -A -t -v ON_ERROR_STOP=1 --no-password -d postgres -c "$2" 2>&1); then exit 0; fi
+    case $o in *"being accessed by other users"*) ;; *) echo "$o" >&2; exit 1 ;; esac
+    i=$((i + 1)); [ $i -lt 20 ] || { echo "$o" >&2; exit 1; }
+    sleep 0.5
+  done ;;
 dump) exec pg_dump --no-password --format=plain -d "$2" ;;
 free) free "${PGDATA:-/var/lib/postgresql/data}" ;;
 esac
@@ -25,12 +37,13 @@ esac
 
 type pgDriver struct {
 	r Runner
+	q Runner // swaps
 	t Target
 }
 
-func (p *pgDriver) run(ctx context.Context, op, db string, stdin io.Reader) (string, error) {
+func (p *pgDriver) run(ctx context.Context, op, db string, stdin io.Reader, more ...string) (string, error) {
 	var out strings.Builder
-	err := shell(ctx, p.r, p.t.Container, pgScript, []string{op, db}, stdin, &out)
+	err := shell(ctx, p.r, p.t.Container, pgScript, append([]string{op, db}, more...), stdin, &out)
 	return out.String(), err
 }
 
@@ -62,23 +75,144 @@ func (p *pgDriver) exists(ctx context.Context, name string) (bool, error) {
 }
 
 func (p *pgDriver) create(ctx context.Context, name, _ string) error {
-	// Owned by the owner of the one in use, so the app's user can use it
-	// once it is swapped in, with its encoding.
-	rows, err := p.sql(ctx, "postgres", "SELECT pg_get_userbyid(datdba), pg_encoding_to_char(encoding) FROM pg_database WHERE datname = "+qlit(p.t.Database)+";\n")
+	// Owned by the owner of the one in use once loaded, with its encoding
+	// and locale.
+	rows, err := p.sql(ctx, "postgres", "SELECT pg_encoding_to_char(encoding), datcollate, datctype FROM pg_database WHERE datname = "+qlit(p.t.Database)+";\n")
 	if err != nil {
 		return err
 	}
 	q := "CREATE DATABASE " + qident(name) + " WITH TEMPLATE template0"
-	if len(rows) > 0 && len(rows[0]) == 2 {
-		q += " OWNER " + qident(rows[0][0]) + " ENCODING " + qlit(rows[0][1])
+	if len(rows) > 0 && len(rows[0]) == 3 {
+		q += " ENCODING " + qlit(rows[0][0]) + " LC_COLLATE " + qlit(rows[0][1]) + " LC_CTYPE " + qlit(rows[0][2])
 	}
 	_, err = p.sql(ctx, "postgres", q+";\n")
 	return err
 }
 
-func (p *pgDriver) load(ctx context.Context, name string, _ Dump, dump io.Reader) error {
-	_, err := p.run(ctx, "load", name, dump)
+// owner is the owner of the database in use.
+func (p *pgDriver) owner(ctx context.Context) (string, error) {
+	rows, err := p.sql(ctx, "postgres", "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = "+qlit(p.t.Database)+";\n")
+	if err != nil || len(rows) == 0 || rows[0][0] == "" {
+		return "", errors.Join(fmt.Errorf("could not read the owner of %s", p.t.Database), err)
+	}
+	return rows[0][0], nil
+}
+
+// loadRole is the user a load into name runs as, made for it and removed
+// after it.
+func loadRole(name string) string { return "fbx_load_" + name[max(0, len(name)-8):] }
+
+// load runs the dump as a role made for it: no superuser, owner of the new
+// database only, in psql's restricted mode (no client commands) where psql
+// has it. The extensions the dump makes are made first, as the superuser,
+// from a short list (the scan refuses others); the dump's own OWNER TO
+// lines are left out. After the load, everything is the database owner's.
+func (p *pgDriver) load(ctx context.Context, name string, d Dump, dump io.Reader) (err error) {
+	owner, err := p.owner(ctx)
+	if err != nil {
+		return err
+	}
+	role, pw := loadRole(name), randomHex(16)
+	q := "DROP ROLE IF EXISTS " + qident(role) + ";\nCREATE ROLE " + qident(role) + " LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD " + qlit(pw) + ";\n" +
+		"ALTER DATABASE " + qident(name) + " OWNER TO " + qident(role) + ";\n"
+	if _, err := p.sql(ctx, "postgres", q); err != nil {
+		return err
+	}
+	defer func() {
+		ctx := context.WithoutCancel(ctx)
+		_, e1 := p.sql(ctx, name, "REASSIGN OWNED BY "+qident(role)+" TO "+qident(owner)+";\nDROP OWNED BY "+qident(role)+";\n")
+		_, e2 := p.sql(ctx, "postgres", "ALTER DATABASE "+qident(name)+" OWNER TO "+qident(owner)+";\nDROP ROLE "+qident(role)+";\n")
+		if err == nil {
+			err = errors.Join(e1, e2)
+		}
+	}()
+	var ext strings.Builder
+	for _, e := range d.Extensions {
+		ext.WriteString("CREATE EXTENSION IF NOT EXISTS " + qident(e) + ";\n")
+	}
+	if ext.Len() > 0 {
+		if _, err := p.sql(ctx, name, ext.String()); err != nil {
+			return err
+		}
+	}
+	src := pgLoadFilter(dump)
+	defer src.CloseWithError(errors.New("stopped"))
+	var in io.Reader = src
+	if tool, _ := p.tool(ctx); !d.Restricted && psqlRestricts(tool) {
+		in = io.MultiReader(strings.NewReader(`\restrict `+randomHex(16)+"\n"), src)
+	}
+	_, err = p.run(ctx, "load", name, io.MultiReader(strings.NewReader(pw+"\n"), in), role)
 	return err
+}
+
+// psqlRestricts says whether psql has \restrict (17.6, 16.10, 15.14, 14.19,
+// 13.22 and later).
+func psqlRestricts(tool string) bool {
+	major, minor, ok := version(tool)
+	if !ok {
+		return false
+	}
+	need := map[int]int{17: 6, 16: 10, 15: 14, 14: 19, 13: 22}
+	if n, ok := need[major]; ok {
+		return minor >= n
+	}
+	return major >= 18
+}
+
+// pgOwnerRE: lines of pg_dump's that a load's user cannot run and needs
+// not: the owner of each object, the comment of an extension.
+var pgOwnerRE = regexp.MustCompile(`(?i)^(ALTER\s+[A-Z ]+\s.*\sOWNER\s+TO\s.*|COMMENT\s+ON\s+EXTENSION\s.*);\s*$`)
+
+// pgLoadFilter passes a dump on without pgOwnerRE's lines (outside COPY
+// data). Close it when the load ends.
+func pgLoadFilter(r io.Reader) *io.PipeReader {
+	pr, pw := io.Pipe()
+	go func() {
+		br := bufio.NewReaderSize(r, 64<<10)
+		inCopy, start := false, true
+		for {
+			chunk, err := br.ReadSlice('\n')
+			if len(chunk) > 0 {
+				drop := false
+				if start {
+					line := bytes.TrimRight(chunk, "\r\n")
+					whole := chunk[len(chunk)-1] == '\n' || err == io.EOF
+					switch {
+					case inCopy:
+						inCopy = string(line) != `\.`
+					case pgCopyRE.Match(line):
+						inCopy = true
+					case whole && pgOwnerRE.Match(line):
+						drop = true
+					}
+				}
+				start = chunk[len(chunk)-1] == '\n'
+				if !drop {
+					if _, werr := pw.Write(chunk); werr != nil {
+						return
+					}
+				}
+			}
+			switch {
+			case err == nil, errors.Is(err, bufio.ErrBufferFull):
+			case err == io.EOF:
+				pw.Close()
+				return
+			default:
+				pw.CloseWithError(err)
+				return
+			}
+		}
+	}()
+	return pr
+}
+
+func randomHex(n int) string {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(b)
 }
 
 // pgLook lists the tables with their rows: counted for tables up to
@@ -121,28 +255,54 @@ func (p *pgDriver) look(ctx context.Context, name string, fresh bool) (Look, err
 
 func (p *pgDriver) swap(ctx context.Context, in, out, _ string) error {
 	live := p.t.Database
-	// Sessions on either are closed: an app reconnects to the one that is
-	// then in use. Both renames are one transaction, so either both happen
-	// or neither; a session that came back in between makes it fail, and it
-	// is tried again.
-	q := "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE datname IN (" + qlit(live) + ", " + qlit(in) + ") AND pid <> pg_backend_pid();\n" +
+	// The app is stopped (quietRunner). Another client still connected to
+	// either refuses the swap: it would write to the wrong one. Both
+	// renames are one transaction, so either both happen or neither; a
+	// session of the server's own (autovacuum) makes it fail, and it is
+	// tried again for a while.
+	who := "FROM pg_stat_activity WHERE datname IN (" + qlit(live) + ", " + qlit(in) + ") AND backend_type = 'client backend' AND pid <> pg_backend_pid()"
+	q := "DO $fbx$ BEGIN IF EXISTS (SELECT 1 " + who + ") THEN RAISE EXCEPTION 'ferrybox-clients: %', (SELECT string_agg(DISTINCT coalesce(nullif(usename, ''), '?') || ' from ' || coalesce(host(client_addr), 'this server'), ', ') " + who + "); END IF; END $fbx$;\n" +
 		"BEGIN;\nALTER DATABASE " + qident(live) + " RENAME TO " + qident(out) + ";\n" +
 		"ALTER DATABASE " + qident(in) + " RENAME TO " + qident(live) + ";\nCOMMIT;\n"
-	var err error
-	for range 10 {
-		if _, err = p.sql(ctx, "postgres", q); err == nil || !strings.Contains(err.Error(), "being accessed by other users") {
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(300 * time.Millisecond):
-		}
+	err := shell(ctx, orRun(p.q, p.r), p.t.Container, pgScript, []string{"swap", q}, nil, nil)
+	if err != nil && strings.Contains(err.Error(), "ferrybox-clients: ") {
+		_, who, _ := strings.Cut(err.Error(), "ferrybox-clients: ")
+		return refuse("other clients are connected to the database (%s); close them and swap again", clip(firstLine(who)))
 	}
-	return fmt.Errorf("sessions kept coming back to the database; stop the app and try again (%w)", err)
+	return err
+}
+
+func (p *pgDriver) swapped(ctx context.Context, in, out, _ string) (bool, error) {
+	return byNames(ctx, p, in, out)
+}
+
+// byNames says whether a swap of whole databases took place: in is gone
+// and out is there, or not.
+func byNames(ctx context.Context, d driver, in, out string) (bool, error) {
+	i, err := d.exists(ctx, in)
+	if err != nil {
+		return false, err
+	}
+	o, err := d.exists(ctx, out)
+	if err != nil {
+		return false, err
+	}
+	switch {
+	case !i && o:
+		return true, nil
+	case i && !o:
+		return false, nil
+	}
+	return false, fmt.Errorf("%s and %s are both there or both gone; look at the databases", in, out)
+}
+
+func firstLine(s string) string {
+	l, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
+	return l
 }
 
 func (p *pgDriver) drop(ctx context.Context, name, _ string) error {
-	_, err := p.sql(ctx, "postgres", "DROP DATABASE "+qident(name)+";\n")
+	// A load cut off may have left its role.
+	_, err := p.sql(ctx, "postgres", "DROP DATABASE "+qident(name)+";\nDROP ROLE IF EXISTS "+qident(loadRole(name))+";\n")
 	return err
 }

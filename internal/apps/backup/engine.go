@@ -67,6 +67,15 @@ func (e *Engine) Prepare(ctx context.Context, t Target, dump io.Reader) (Plan, e
 	if p.Server, err = drv.server(ctx); err != nil {
 		return Plan{}, err
 	}
+	if t.Kind == Postgres && t.Database == "postgres" {
+		return Plan{}, refuse("the database postgres is the server's own and cannot be swapped; load the dump into another one by hand")
+	}
+	// What a swap cannot move is refused before the load, not after it.
+	if c, ok := drv.(interface{ canSwap(context.Context) error }); ok {
+		if err := c.canSwap(ctx); err != nil {
+			return Plan{}, err
+		}
+	}
 	switch t.Kind {
 	case Postgres:
 		if newer(d.Server, p.Server, true) {
@@ -175,26 +184,40 @@ func (e *Engine) Look(ctx context.Context, t Target, name string) (Look, error) 
 
 // Swap puts in where the database in use is, and that one at out, which must
 // not be there yet. Swap(Aside, Before) swaps a restore in, Swap(Before,
-// Aside) goes back.
-func (e *Engine) Swap(ctx context.Context, t Target, in, out, key string) error {
+// Aside) goes back. For an app's database (t.App set) it runs under the
+// host's lock with the app stopped (quietRunner); ErrBusy when the host is
+// busy. Warnings are what went wrong that did not stop it.
+func (e *Engine) Swap(ctx context.Context, t Target, in, out, key string) (warnings []string, err error) {
 	if err := t.Check(); err != nil {
-		return err
+		return nil, err
 	}
 	live := t.Database
 	if t.Kind == Redis {
 		live = t.Container
 	}
 	if in == live || out == live || in == out || in == "" || out == "" {
-		return errors.New("a swap needs two other names than the one in use")
+		return nil, errors.New("a swap needs two other names than the one in use")
 	}
-	drv := e.driver(t)
+	var q Runner
+	if t.App != "" || t.Environment != "" {
+		q = quietRunner{r: e.Run, app: t.App, env: t.Environment, warn: &warnings}
+	}
+	drv := e.driverWith(t, q)
 	if ok, err := drv.exists(ctx, in); err != nil || !ok {
-		return errors.Join(fmt.Errorf("%s is not there", in), err)
+		return nil, errors.Join(fmt.Errorf("%s is not there", in), err)
 	}
-	if ok, err := drv.exists(ctx, out); err != nil || ok {
-		return errors.Join(fmt.Errorf("%s is there already", out), err)
+	if t.Kind != Redis { // the redis swap removes what is left of its own
+		if ok, err := drv.exists(ctx, out); err != nil || ok {
+			return nil, errors.Join(fmt.Errorf("%s is there already", out), err)
+		}
 	}
-	return drv.swap(ctx, in, out, key)
+	return warnings, drv.swap(ctx, in, out, key)
+}
+
+// Swapped says from what is on t's server whether Swap(in, out) took place,
+// after one that was cut off or whose answer was lost.
+func (e *Engine) Swapped(ctx context.Context, t Target, in, out, key string) (bool, error) {
+	return e.driver(t).swapped(ctx, in, out, key)
 }
 
 // Dump writes a dump of the database in use to w, made by the server's own

@@ -1,8 +1,11 @@
 package backup
 
 import (
+	"errors"
+
 	"context"
 	"fmt"
+	"github.com/Phuzle/ferrybox/internal/apps"
 	"io"
 )
 
@@ -34,6 +37,10 @@ func (r hostRunner) Run(ctx context.Context, argv []string, stdin io.Reader, std
 		in = b
 	}
 	out, err := r.h.Run(ctx, argv, in)
+	var re *apps.RunError
+	if errors.As(err, &re) {
+		err = &RunError{Argv: re.Argv, Code: re.Code, Stderr: re.Stderr}
+	}
 	if stdout != nil && len(out) > 0 {
 		if _, werr := stdout.Write(out); err == nil {
 			err = werr

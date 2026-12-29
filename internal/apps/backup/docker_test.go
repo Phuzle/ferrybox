@@ -216,19 +216,19 @@ func testReal(t *testing.T, k realKind) {
 	}
 
 	// Swap, back, and swap again.
-	if err := e.Swap(ctx, target, p.Aside, p.Before, p.Key); err != nil {
+	if _, err := e.Swap(ctx, target, p.Aside, p.Before, p.Key); err != nil {
 		t.Fatal("swap: ", err)
 	}
 	if got := count(); got != before {
 		t.Fatalf("after the swap: %s, want %s", got, before)
 	}
-	if err := e.Swap(ctx, target, p.Before, p.Aside, p.Key); err != nil {
+	if _, err := e.Swap(ctx, target, p.Before, p.Aside, p.Key); err != nil {
 		t.Fatal("back: ", err)
 	}
 	if got := count(); got != damaged {
 		t.Fatalf("after going back: %s, want %s", got, damaged)
 	}
-	if err := e.Swap(ctx, target, p.Aside, p.Before, p.Key); err != nil {
+	if _, err := e.Swap(ctx, target, p.Aside, p.Before, p.Key); err != nil {
 		t.Fatal("swap again: ", err)
 	}
 	if got := count(); got != before {

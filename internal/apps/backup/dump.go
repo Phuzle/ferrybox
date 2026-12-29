@@ -1,7 +1,6 @@
 package backup
 
 import (
-	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
@@ -28,6 +27,11 @@ type Dump struct {
 	Tool string `json:"tool,omitempty"`
 	// Databases are the databases in a MongoDB archive.
 	Databases []string `json:"databases,omitempty"`
+	// Restricted: a PostgreSQL dump that starts with pg_dump's own
+	// \restrict line (psql's restricted mode).
+	Restricted bool `json:"restricted,omitempty"`
+	// Extensions a PostgreSQL dump makes; ferrybox makes them first.
+	Extensions []string `json:"extensions,omitempty"`
 }
 
 // Inspect reads a whole dump of kind and checks it before anything is
@@ -47,7 +51,9 @@ func Inspect(kind string, r io.Reader) (Dump, error) {
 	var err error
 	switch kind {
 	case Postgres, MySQL:
-		err = scanSQL(kind, src)
+		var info sqlInfo
+		info, err = scanSQL(kind, src)
+		d.Restricted, d.Extensions = info.Restricted, info.Extensions
 	default:
 		_, err = io.Copy(io.Discard, src)
 	}
@@ -134,64 +140,8 @@ func (h *headBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// Lines of SQL dumps that reach outside the database the dump is loaded
-// into. They are checked at the start of each line; pg_dump and mysqldump
-// put every statement on lines of its own, and mysqldump writes the line
-// breaks inside values as \n. Lines of a PostgreSQL COPY's data are skipped.
-var (
-	pgBadRE = regexp.MustCompile(`(?i)^\s*(\\|(CREATE|DROP|ALTER)\s+(DATABASE|ROLE|USER|GROUP|TABLESPACE|SUBSCRIPTION)\b|ALTER\s+SYSTEM\b|(SET|RESET)\s+(SESSION\s+AUTHORIZATION|ROLE)\b|COPY\b[^\n]*\bPROGRAM\b|LOAD\b)`)
-	// The psql commands pg_dump writes itself.
-	pgOKRE      = regexp.MustCompile(`^\\(un)?restrict [A-Za-z0-9]+\s*$`)
-	pgCopyRE    = regexp.MustCompile(`(?i)^COPY\s[^\n]*\bFROM\s+stdin;\s*$`)
-	myVersionRE = regexp.MustCompile(`^/\*M?!\d+\s*`)
-	// MariaDB's dump tool starts with this; it makes the client refuse its
-	// own shell commands, which is good.
-	mySandboxRE = regexp.MustCompile(`^/\*M!999999\\- enable the sandbox mode \*/\s*$`)
-	myBadRE     = regexp.MustCompile(`(?i)^\s*(\\|(USE|CONNECT|SOURCE|SYSTEM)\b|(CREATE|DROP|ALTER)\s+(DATABASE|SCHEMA|USER|ROLE|SERVER|TABLESPACE)\b|(GRANT|REVOKE|INSTALL|UNINSTALL|SHUTDOWN|KILL|FLUSH)\b|SET\s+(PASSWORD|GLOBAL|PERSIST|@@GLOBAL)\b|LOAD\s+(DATA|XML)\b|SELECT\b[^\n]*\bINTO\s+(OUT|DUMP)FILE\b)`)
-)
-
-// scanSQL reads a whole SQL dump and refuses one with a line that reaches
-// outside its database.
-func scanSQL(kind string, r io.Reader) error {
-	br := bufio.NewReaderSize(r, 64<<10)
-	inCopy, start, n := false, true, 0
-	for {
-		chunk, err := br.ReadSlice('\n')
-		if len(chunk) > 0 {
-			if start {
-				n++
-				line := chunk
-				if len(line) > 512 {
-					line = line[:512]
-				}
-				line = bytes.TrimRight(line, "\r\n")
-				switch {
-				case kind == Postgres && inCopy:
-					inCopy = string(line) != `\.`
-				case kind == Postgres:
-					if pgCopyRE.Match(line) {
-						inCopy = true
-					} else if pgBadRE.Match(line) && !pgOKRE.Match(line) {
-						return refuse("line %d of the dump reaches outside its own database (%s); a restore loads only what pg_dump writes for one database", n, clip(string(line)))
-					}
-				default:
-					l := myVersionRE.ReplaceAll(line, nil)
-					if myBadRE.Match(l) && !mySandboxRE.Match(line) {
-						return refuse("line %d of the dump reaches outside its own database (%s); a restore loads only what mysqldump writes for one database", n, clip(string(line)))
-					}
-				}
-			}
-			start = chunk[len(chunk)-1] == '\n'
-		}
-		switch {
-		case err == nil, errors.Is(err, bufio.ErrBufferFull):
-		case err == io.EOF:
-			return nil
-		default:
-			return err
-		}
-	}
-}
+// pgCopyRE: a line that starts a COPY's data, in pg_dump's output.
+var pgCopyRE = regexp.MustCompile(`(?i)^COPY\s[^\n]*\bFROM\s+stdin;\s*$`)
 
 // mongoPrelude reads the server version and the databases from the start of
 // a mongodump archive: a magic number, a header document, then one document

@@ -13,6 +13,23 @@ import (
 const FillWarning = "The data of the other environment may be about real people: names, addresses, passwords. " +
 	"Everyone who can use this environment will see it. Fill it only if that is allowed, or with data that was made up."
 
+// fillWarning says what a fill replaces, and FillWarning; first of all when
+// it is production.
+func fillWarning(from, to Target) string {
+	what := fmt.Sprintf("The copy of %s is loaded next to %s, to look at; when you swap, it replaces the data in use there. ", envName(from), envName(to))
+	if to.Environment == "production" {
+		what = "This fills production. " + what
+	}
+	return what + FillWarning
+}
+
+func envName(t Target) string {
+	if t.Environment != "" {
+		return t.Environment + "'s " + t.Database
+	}
+	return t.Database
+}
+
 // FillFrom fills the database to (of one environment) with a dump of from
 // (the same data service of another environment), the restore way: into a
 // new database next to the one in use, to look at, then swap or throw away.
@@ -33,7 +50,7 @@ func (m *Manager) FillFrom(ctx context.Context, scope, service, label string, fr
 	target := fmt.Sprintf("fill %s %q in %q on %q from %q in %q on %q", to.Kind, to.Database, to.Container, to.Host, from.Database, from.Container, from.Host)
 	if token == "" {
 		tok, exp := m.Tokens.Issue(m.now(), target)
-		return Restore{}, &ConfirmNeeded{Token: tok, Expires: exp, Target: target, Warning: FillWarning}
+		return Restore{}, &ConfirmNeeded{Token: tok, Expires: exp, Target: target, Warning: fillWarning(from, to)}
 	}
 	if _, err := m.Tokens.Take(m.now(), token, target); err != nil {
 		return Restore{}, err
