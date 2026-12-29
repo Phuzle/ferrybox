@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/Phuzle/ferrybox/internal/confirm"
 )
@@ -74,24 +75,51 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// fail answers an error: 409 confirm_needed with the token, 409 for a stale
-// token or a wrong state, 400 for a refusal, 404, else 500.
+// fail answers an error as {"code": a machine word, "error": a sentence for
+// people}: 409 confirm_needed (with the token and the plan), 409
+// confirm_stale, 409 wrong_state, 400 refused, 404 not_found, else 500
+// failed.
 func fail(w http.ResponseWriter, err error) {
 	var need *ConfirmNeeded
 	switch {
 	case errors.As(err, &need):
-		writeJSON(w, http.StatusConflict, map[string]any{"error": "confirm_needed", "confirm": need.Token, "expires": need.Expires, "plan": need.Plan, "warning": need.Warning})
+		writeJSON(w, http.StatusConflict, map[string]any{"code": "confirm_needed", "error": "This needs a yes: read the plan and send the request again with the confirm token.",
+			"confirm": need.Token, "expires": need.Expires, "plan": need.Plan, "warning": need.Warning})
 	case errors.Is(err, confirm.ErrStale):
-		writeJSON(w, http.StatusConflict, map[string]string{"error": "confirm_stale", "message": err.Error()})
+		writeErr(w, http.StatusConflict, "confirm_stale", err)
 	case errors.Is(err, ErrState):
-		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		writeErr(w, http.StatusConflict, "wrong_state", err)
 	case errors.Is(err, ErrRefused):
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeErr(w, http.StatusBadRequest, "refused", err)
 	case errors.Is(err, ErrNotFound):
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+		writeErr(w, http.StatusNotFound, "not_found", err)
 	default:
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeErr(w, http.StatusInternalServerError, "failed", err)
 	}
+}
+
+// ErrorBody is an error answer.
+type ErrorBody struct {
+	Code  string `json:"code"`
+	Error string `json:"error"`
+}
+
+func writeErr(w http.ResponseWriter, status int, code string, err error) {
+	writeJSON(w, status, ErrorBody{Code: code, Error: sentence(err.Error())})
+}
+
+// sentence starts msg with a capital and ends it with a full stop.
+func sentence(msg string) string {
+	if msg == "" {
+		return "Something went wrong."
+	}
+	if c := msg[0]; c >= 'a' && c <= 'z' {
+		msg = string(c-32) + msg[1:]
+	}
+	if !strings.HasSuffix(msg, ".") && !strings.HasSuffix(msg, "?") && !strings.HasSuffix(msg, "!") {
+		msg += "."
+	}
+	return msg
 }
 
 func (rt *Routes) data(r *http.Request) (Data, error) {
