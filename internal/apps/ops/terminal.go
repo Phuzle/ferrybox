@@ -10,8 +10,9 @@ import (
 )
 
 // Terminals opens a terminal in the dashboard: webterm's, with its unlock,
-// its "only on this computer" rule and its limits. webterm.Service gets this
-// method with T-113's wiring (one small change there, said on the board).
+// its "only on this computer" rule and its limits. webterm.Service does not
+// have this method yet (said on the board): until it does, the terminal
+// route answers 501.
 type Terminals interface {
 	// OpenRemote opens a terminal for r's page, as POST /v1/terminals does,
 	// that logs in to host and runs remote there, and writes the answer:
@@ -80,7 +81,7 @@ func (s *Service) serveTerminal(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	h, err := s.Link(ctx, host)
+	h, err := s.link(ctx, host)
 	if err != nil {
 		return err
 	}

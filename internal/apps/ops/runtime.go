@@ -25,8 +25,9 @@ type Usage struct {
 	// use (the host's memory when it has no limit of its own).
 	Memory      int64 `json:"memory"`
 	MemoryLimit int64 `json:"memory_limit,omitempty"`
-	// CPU is the share of one processor in percent (200 = two processors).
-	CPU float64 `json:"cpu"`
+	// CPU is the share of one processor in percent (200 = two processors);
+	// left out for a container that does not run.
+	CPU float64 `json:"cpu,omitempty"`
 }
 
 // Resources is the body of GET …/resources.
@@ -42,7 +43,7 @@ func (s *Service) serveResources(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	h, err := s.Link(ctx, host)
+	h, err := s.link(ctx, host)
 	if err != nil {
 		return err
 	}
@@ -135,7 +136,7 @@ func (s *Service) serveRestart(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	h, err := s.Link(ctx, host)
+	h, err := s.link(ctx, host)
 	if err != nil {
 		return err
 	}
@@ -162,7 +163,7 @@ func (s *Service) serveRestart(w http.ResponseWriter, r *http.Request) error {
 	s.logger().Info("restarted a service", "app", e.App, "environment", e.Name, "service", service)
 	s.record(history.Event{Kind: history.Change, Object: e.App + "/" + e.Name, Result: history.Info,
 		Text: "Restarted " + service, Detail: fmt.Sprintf("on %s", host), Link: appLink(e.App, e.Name)})
-	s.changed(changeApps, 0)
+	s.changed(apps.ChangeApps, 0)
 	api.WriteJSON(w, http.StatusOK, Restarted{names})
 	return nil
 }

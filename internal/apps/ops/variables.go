@@ -134,7 +134,7 @@ func (s *Service) save(w http.ResponseWriter, r *http.Request, e apps.Environmen
 		s.logger().Info("apps: variables changed", "app", e.App, "environment", e.Name, "revision", next)
 		s.record(history.Event{Kind: history.Change, Object: e.App + "/" + e.Name, Result: history.Info,
 			Text: what, Detail: shorten(strings.Join(names, ", ")), Link: appLink(e.App, e.Name)})
-		s.changed(changeVariables, e.ID)
+		s.changed(apps.ChangeVariables, e.ID)
 	}
 	out, err := s.variables(ctx, e)
 	if err != nil {
@@ -215,7 +215,7 @@ func (s *Service) canGoBack(ctx context.Context, env int64, revs []apps.Variable
 	if !secret {
 		return true, nil
 	}
-	b, err := s.Secrets.Get(envSecretID(env, to))
+	b, err := s.Secrets.Get(apps.EnvSecretID(env, to))
 	if errors.Is(err, store.ErrNotFound) {
 		return false, nil
 	}
@@ -339,9 +339,6 @@ func (s *Service) serveReveal(w http.ResponseWriter, r *http.Request) error {
 	api.WriteJSON(w, http.StatusOK, out)
 	return nil
 }
-
-// envSecretID is apps.EnvSecretID (T-113).
-func envSecretID(env int64, revision int) string { return fmt.Sprintf("app-env:%d:%d", env, revision) }
 
 // Prune drops the secret revisions of an environment that are no longer
 // needed: it keeps the newest KeepRevisions, every revision that a version
