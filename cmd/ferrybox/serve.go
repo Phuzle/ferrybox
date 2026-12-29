@@ -15,6 +15,7 @@ import (
 
 	"github.com/Phuzle/ferrybox/internal/activity"
 	"github.com/Phuzle/ferrybox/internal/apps"
+	"github.com/Phuzle/ferrybox/internal/apps/backup"
 	"github.com/Phuzle/ferrybox/internal/apps/ops"
 	"github.com/Phuzle/ferrybox/internal/apps/proxy"
 	"github.com/Phuzle/ferrybox/internal/apps/templates"
@@ -161,6 +162,9 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	}}) // Apps part 5: Caddy, hosts and domains
 	opts.Services = append(opts.Services, &templates.Service{Apps: appsDaemon})
 	opts.Services = append(opts.Services, &ops.Service{Apps: appsDaemon, Unlocked: terminals.Unlocked}) // Apps part 8: logs, variables, commands
+	// Apps part 9: databases, their Sync jobs, restores. The engine's host
+	// login (part 4) goes in Link when it is wired.
+	opts.Services = append(opts.Services, &backup.Service{Apps: appsDaemon.Store, Pull: pulls, SyncStore: syncSvc.Store})
 	opts.Services = append(opts.Services, &activity.Registry{Sources: activitySources})
 	alerting := newAlerts(health, dockerPlaces, pulls)
 	joinMonitoring(monitoring, alerting)

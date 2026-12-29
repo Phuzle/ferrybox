@@ -16,6 +16,7 @@ import (
 
 	"github.com/Phuzle/ferrybox/internal/sync/drill/sqlitecheck"
 	"github.com/Phuzle/ferrybox/internal/sync/protocol"
+	"github.com/Phuzle/ferrybox/internal/sync/pull"
 	"github.com/Phuzle/ferrybox/internal/sync/restore"
 	"github.com/Phuzle/ferrybox/internal/sync/store"
 )
@@ -188,6 +189,7 @@ type work struct {
 	odd       map[string]bool   // by source
 	untested  map[string]string // by source: what was not tested
 	details   map[string]string // by source
+	loaded    map[string]bool   // dumps loaded by Tester.Loader, by source
 	databases map[string]int    // opened, by source
 	tables    int
 	listed    int
@@ -249,6 +251,7 @@ func (w *work) strange(src string, partly bool, o Odd) {
 func (w *work) run(ctx context.Context) error {
 	w.skip, w.failed, w.odd = map[string]bool{}, map[string]bool{}, map[string]bool{}
 	w.untested, w.details, w.databases = map[string]string{}, map[string]string{}, map[string]int{}
+	w.loaded = map[string]bool{}
 	w.kinds = kindsOf(w.snap)
 	err := w.steps(ctx)
 	if c := context.Cause(ctx); c != nil {
@@ -705,15 +708,74 @@ func (w *work) checkDumps(ctx context.Context) error {
 			w.strange(s.Name, false, Odd{Code: OddNoFiles, Text: s.Name + " has no files"})
 		}
 	}
+	loaded := 0
+	if w.r.Loader != nil && len(bad) == 0 {
+		var err error
+		if loaded, err = w.loadDumps(ctx, part); err != nil {
+			return err
+		}
+	}
 	switch {
 	case dumps == 0:
 		w.stepDone(StepDumps, StepSkipped, "There are none")
 	case len(bad) > 0:
 		w.stepDone(StepDumps, StepFailed, plural(len(bad), "dump is", "dumps are")+" damaged")
+	case loaded > 0 && loaded == dumps:
+		w.stepDone(StepDumps, StepOK, "Loaded into a database of its own")
 	default:
 		w.stepDone(StepDumps, StepOK, notTested)
 	}
 	return nil
+}
+
+// DumpLoader loads a database dump into a database of its own, that it
+// removes after, and says in a few words what was in it (internal/apps/backup's
+// Sandbox). kind is the source's (postgres, mysql, mongodb, redis), database
+// the dump's name in it ("" for redis).
+type DumpLoader interface {
+	TestDump(ctx context.Context, kind, database string, dump io.Reader) (string, error)
+}
+
+// loadDumps loads each dump with the Tester's Loader: the test restore uses
+// the restore's own step. It gives how many sources loaded whole.
+func (w *work) loadDumps(ctx context.Context, part *restore.Snapshot) (int, error) {
+	n := 0
+	for _, s := range w.snap.Manifest.Sources {
+		if opened(s.Kind) || !pull.IsDumpKind(s.Kind) {
+			continue
+		}
+		ok, found := true, false
+		var said []string
+		for _, e := range part.Manifest.Entries {
+			if e.Type != "file" || sourceOf(e.Path) != s.Name {
+				continue
+			}
+			found = true
+			db := ""
+			if s.Kind != pull.KindRedis {
+				db = strings.TrimSuffix(strings.TrimSuffix(base(e.Path), ".sql"), ".archive")
+			}
+			pr, pw := io.Pipe()
+			go func() { pw.CloseWithError(part.WriteFile(ctx, e.Path, pw)) }()
+			text, err := w.r.Loader.TestDump(ctx, s.Kind, db, pr)
+			pr.CloseWithError(errors.New("stopped"))
+			if ctx.Err() != nil {
+				return n, ctx.Err()
+			}
+			if err != nil {
+				ok = false
+				w.problem(e.Path, "It does not load: "+err.Error())
+				continue
+			}
+			said = append(said, text)
+		}
+		if ok && found {
+			n++
+			w.loaded[s.Name] = true
+			w.details[s.Name] = "Loaded: " + strings.Join(said, "; ")
+		}
+	}
+	return n, nil
 }
 
 // conclude puts the result together.
@@ -726,7 +788,7 @@ func (w *work) conclude(t *Test) {
 			p.Result = Failed
 		case w.odd[s.Name]:
 			p.Result = OddResult
-		case !opened(s.Kind):
+		case !opened(s.Kind) && !w.loaded[s.Name]:
 			p.Result, p.Detail = NotTested, notTested
 		case w.untested[s.Name] != "":
 			p.Result = Partial
