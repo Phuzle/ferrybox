@@ -705,7 +705,7 @@ func TestLogEndsWhenDaemonCloses(t *testing.T) {
 	}
 }
 
-// Restart takes the host's lock as deployments do and does not wait: a
+// Restart takes the host's lock with its one text (apps.HostLockShell): a
 // deployment there, or another owner, is a 409 and nothing restarts.
 func TestRestartLock(t *testing.T) {
 	for answer, code := range map[string]int{"ferrybox:busy": http.StatusConflict, "ferrybox:owner": http.StatusConflict,
@@ -718,8 +718,8 @@ func TestRestartLock(t *testing.T) {
 			t.Fatalf("busy: %s", w.Body)
 		}
 	}
-	if !strings.Contains(restartScript, `exec 9>"$top/apps/.lock"`) || !strings.Contains(restartScript, "flock -n 9 || ans busy") {
-		t.Fatal("the restart does not take the host's lock as deployments do")
+	if !strings.Contains(restartScript, apps.HostLockShell) {
+		t.Fatal("the restart does not take the host's lock as deployments do (apps.HostLockShell)")
 	}
 }
 

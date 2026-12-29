@@ -27,10 +27,10 @@ var ErrBusy = fmt.Errorf("%w: a deployment or another change runs on the host; w
 // hostLock is the lock's file; a test sets its own.
 var hostLock = apps.HostLock
 
-// hostLockShell is apps.HostLockShell (on claude/apps-engine) for path:
-// T-122 makes it that one.
+// hostLockShell is apps.HostLockShell, the one text of the host's lock,
+// for path (a test's own lock file; apps.HostLock on a host).
 func hostLockShell(path string) string {
-	return "exec 9>" + path + "\nflock -w 30 9 || { echo ferrybox:busy; exit 0; }\n"
+	return strings.Replace(apps.HostLockShell, apps.HostLock, path, 1)
 }
 
 // busyLine is what hostLockShell says when the host is busy.

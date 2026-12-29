@@ -129,18 +129,16 @@ type Restarted struct {
 
 // restartScript restarts containers by id under the host's lock, as the
 // engine's stop, start and delete do (envops.go) and every deployment does:
-// root, this installation's owner file, then fd 9 on apps/.lock. It does
-// not wait for the lock: a deployment there means 409. The answer is one
-// line, ferrybox:<word>.
+// root, this installation's owner file, then the host's lock
+// (apps.HostLockShell: a short wait, then ferrybox:busy, which is 409).
+// The answer is one line, ferrybox:<word>.
 const restartScript = `set -u
 ans() { printf 'ferrybox:%s\n' "$*"; exit 0; }
 [ "$(id -u)" = 0 ] || ans noroot
 top=` + apps.ServerRoot + `
 o=$1; shift
 grep -q "\"id\" *: *\"$o\"" "$top/owner" 2>/dev/null || ans owner
-exec 9>"$top/apps/.lock"
-flock -n 9 || ans busy
-docker restart "$@" >/dev/null || ans failed
+` + apps.HostLockShell + `docker restart "$@" >/dev/null || ans failed
 ans ok`
 
 // busy says whether the environment's newest deployment may still be
