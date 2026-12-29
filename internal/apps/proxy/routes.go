@@ -121,7 +121,7 @@ func (s *Service) Routes() []api.Route {
 	return []api.Route{
 		{Pattern: "GET /v1/apps/hosts", Handler: http.HandlerFunc(s.listHosts)},
 		{Pattern: "POST /v1/apps/hosts/{host}/check", Handler: http.HandlerFunc(s.checkHost)},
-		{Pattern: "POST /v1/apps/hosts/{host}", Handler: http.HandlerFunc(s.hostOn)},
+		{Pattern: "POST /v1/apps/hosts/{host}/on", Handler: http.HandlerFunc(s.hostOn)},
 		{Pattern: "DELETE /v1/apps/hosts/{host}", Handler: http.HandlerFunc(s.hostOff)},
 		{Pattern: "GET /v1/apps/domains", Handler: http.HandlerFunc(s.listDomains)},
 		{Pattern: "POST " + E + "/domains", Handler: http.HandlerFunc(s.addDomain)},

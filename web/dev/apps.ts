@@ -654,7 +654,7 @@ const routes: (Omit<AppsRoute, "handle"> & { handle: (c: C) => Response | Promis
     if (blocked) return json(200, check)
     return confirm(`host:${h.host}`, (t, expires) => json(200, { ...check, confirm: t, expires }))!
   } },
-  { method: "POST", pattern: "/v1/apps/hosts/{host}", handle: ({ w, p, url, confirm, changed }) => {
+  { method: "POST", pattern: "/v1/apps/hosts/{host}/on", handle: ({ w, p, url, confirm, changed }) => {
     const h = w.hosts.find((x) => x.host === p.host)
     if (!h) return fail(404, `${p.host} is not a host ferrybox knows`)
     if (h.blocked) return fail(409, h.blocked, "blocked")

@@ -317,7 +317,7 @@ export const appsApi = {
     return token ? request<unknown>("DELETE", confirmed(path, token)) : ask<{ confirm: string }>("DELETE", path)
   },
   checkHost: (host: string) => request<HostCheck>("POST", `/v1/apps/hosts/${encodeURIComponent(host)}/check`),
-  useHost: (host: string, token: string) => request<AppsHost>("POST", confirmed(`/v1/apps/hosts/${encodeURIComponent(host)}`, token)),
+  useHost: (host: string, token: string) => request<AppsHost>("POST", confirmed(`/v1/apps/hosts/${encodeURIComponent(host)}/on`, token)),
   restore: (app: string, env: string, service: string, snapshot: string, token?: string) => {
     const path = withSearch(`${E(app, env)}/databases/${encodeURIComponent(service)}/restore`, { snapshot })
     return token ? request<Restore>("POST", confirmed(path, token, {})) : ask<{ confirm: string }>("POST", path)

@@ -114,10 +114,10 @@ func TestRoutes(t *testing.T) {
 		t.Fatalf("check: %d %v", code, out)
 	}
 	token := out["confirm"].(string)
-	if code, out := r.do("POST", "/v1/apps/hosts/app-1?confirm=nope", nil); code != 409 || out["code"] != "confirm_needed" || out["confirm"] == nil {
+	if code, out := r.do("POST", "/v1/apps/hosts/app-1/on?confirm=nope", nil); code != 409 || out["code"] != "confirm_needed" || out["confirm"] == nil {
 		t.Fatalf("bad token: %d %v", code, out)
 	}
-	if code, out := r.do("POST", "/v1/apps/hosts/app-1?confirm="+token, nil); code != 202 || out["state"] != JobRunning {
+	if code, out := r.do("POST", "/v1/apps/hosts/app-1/on?confirm="+token, nil); code != 202 || out["state"] != JobRunning {
 		t.Fatalf("on: %d %v", code, out)
 	}
 	waitJob(t, r.s.hosts, "app-1")
