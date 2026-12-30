@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 )
 
 // KindChange is the sentence that refuses a version in which a service
@@ -65,4 +66,42 @@ func (s *Daemon) markStopped(ctx context.Context, app, env string, stopped bool)
 	if err != nil {
 		slog.Error("apps: record stop or start", "app", app, "environment", env, "err", err)
 	}
+}
+
+// variableNames are the names of an environment's variables, with those a
+// new app brings (T-116 should 11: an app of one image gets them all).
+func (e *Engine) variableNames(ctx context.Context, envID int64, newVars []VariableChange) ([]string, error) {
+	set := map[string]bool{}
+	if envID != 0 {
+		vars, _, err := e.Store.Variables(ctx, envID)
+		if err != nil {
+			return nil, err
+		}
+		for _, v := range vars {
+			set[v.Name] = true
+		}
+	}
+	for _, v := range newVars {
+		set[v.Name] = !v.Remove
+	}
+	var out []string
+	for n, ok := range set {
+		if ok {
+			out = append(out, n)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+// unusedVariables says which variables no service of the file reads: they
+// do not reach the app (T-116 should 11).
+func unusedVariables(values []EnvEntry, used []string) []string {
+	var out []string
+	for _, x := range values {
+		if !slices.Contains(used, x.Name) {
+			out = append(out, fmt.Sprintf("No service of the file uses %s: write ${%s} where it should go, or it does not reach the app.", x.Name, x.Name))
+		}
+	}
+	return out
 }

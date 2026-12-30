@@ -333,6 +333,19 @@ func (e *Engine) plan(ctx context.Context, a App, en Environment, envID int64, c
 			services = merged
 		}
 	}
+	if a.Source.Kind == SourceImage {
+		// An app of one image gets every variable (T-116 should 11).
+		names, err := e.variableNames(ctx, envID, newVars)
+		if err != nil {
+			return Plan{}, err
+		}
+		services = slices.Clone(services)
+		for i := range services {
+			if services[i].Kind != KindData {
+				services[i].Env = names
+			}
+		}
+	}
 	if err := CheckComposeText(in.Compose); err != nil {
 		return refuse("%v", err)
 	}
@@ -481,6 +494,9 @@ func (e *Engine) plan(ctx context.Context, a App, en Environment, envID int64, c
 		}
 	}
 	p.Variables = DiffVariables(old, values, oldPlain, plain)
+	if a.Source.Kind != SourceImage {
+		p.Warnings = append(p.Warnings, unusedVariables(values, c.Variables)...)
+	}
 	if why := KindChange(cur, &v); why != "" {
 		return refuse("%s", why)
 	}

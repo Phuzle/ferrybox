@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -216,4 +217,20 @@ func TestRev116WebToDataDeploy(t *testing.T) {
 		return apps.IsEnd(dep.State)
 	})
 	t.Logf("ended %s %s %s", dep.State, dep.Code, dep.Error)
+}
+
+// T-116 should 11: a variable no service of the file reads is said.
+func TestRev116UnusedVariable(t *testing.T) {
+	w := newWalk(t)
+	revShop(t, w)
+	var vars struct {
+		Revision int `json:"revision"`
+	}
+	w.call("GET", revE+"/variables", nil, nil, 200, &vars)
+	w.call("PUT", revE+"/variables", map[string]any{"revision": vars.Revision, "changes": []map[string]any{{"name": "EXTRA", "value": "x"}}}, unlocked, 200, &vars)
+	var p apps.Plan
+	w.call("POST", revE+"/plan", map[string]any{}, nil, 200, &p)
+	if !slices.ContainsFunc(p.Warnings, func(s string) bool { return strings.Contains(s, "EXTRA") }) {
+		t.Errorf("no word on EXTRA: %q", p.Warnings)
+	}
 }

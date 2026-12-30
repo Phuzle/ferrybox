@@ -522,16 +522,22 @@ func (w *walk) answer() {
 		return []byte(out.String()), nil
 	})
 	h.On([]string{"docker", "restart"}, func([]string, []byte) ([]byte, error) { return nil, nil })
+	// The image's user (backup's exec user): the official image runs as root.
+	h.On([]string{"docker", "inspect", "-f", "{{.Config.User}}"}, func([]string, []byte) ([]byte, error) { return []byte("\n"), nil })
 	h.On([]string{"docker", "exec"}, func(argv []string, stdin []byte) ([]byte, error) {
 		// docker exec [-i] C sh -c SCRIPT sh OP DB [MORE...]
 		i := slices.Index(argv, "-c")
 		op := argv[i+3]
 		q := string(stdin)
+		if op == "sqlas" { // the load role's password comes first
+			_, q, _ = strings.Cut(q, "\n")
+			op = "sql"
+		}
 		w.mu.Lock()
 		defer w.mu.Unlock()
 		switch op {
 		case "tool":
-			return []byte("psql (PostgreSQL) 17.2\n"), nil
+			return []byte("psql (PostgreSQL) 17.6\n"), nil
 		case "free":
 			return []byte("10737418240\n"), nil
 		case "load":
@@ -539,7 +545,7 @@ func (w *walk) answer() {
 		case "sql":
 			switch {
 			case strings.Contains(q, "SHOW server_version"):
-				return []byte("17.2\n"), nil
+				return []byte("17.6\n"), nil
 			case strings.Contains(q, "SELECT datname FROM pg_database"):
 				out := "app\n"
 				for n := range w.dbs {
