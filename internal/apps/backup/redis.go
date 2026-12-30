@@ -294,11 +294,17 @@ func (d *redisDriver) swapped(ctx context.Context, in, out, key string) (bool, e
 		}
 		return true, nil
 	}
-	if _, err := d.docker(ctx, "volume", "inspect", out); err != nil {
+	// Only docker's own "no such" says a volume or container is gone; any
+	// other failure (a lost answer) leaves it unknown.
+	if _, err := d.docker(ctx, "volume", "inspect", out); noSuch(err) {
 		return false, nil
+	} else if err != nil {
+		return false, err
 	}
-	if _, err := d.docker(ctx, "inspect", in); err != nil {
+	if _, err := d.docker(ctx, "inspect", in); noSuch(err) {
 		return true, nil
+	} else if err != nil {
+		return false, err
 	}
 	if _, err := d.docker(ctx, "start", in); err != nil {
 		return false, err
@@ -333,4 +339,10 @@ func (d *redisDriver) drop(ctx context.Context, name, key string) error {
 	}
 	_, err = d.docker(ctx, "volume", "rm", name)
 	return err
+}
+
+// noSuch: docker answered that the object is not there.
+func noSuch(err error) bool {
+	var re *RunError
+	return errors.As(err, &re) && strings.Contains(strings.ToLower(re.Stderr), "no such")
 }

@@ -246,6 +246,22 @@ func (m *myDriver) swapped(ctx context.Context, in, out, _ string) (bool, error)
 	if err != nil {
 		return false, err
 	}
+	// in has no tables: it ran. Going back (in is the old one) to a
+	// database that had none is told by out: it gets the restored tables
+	// when it runs; while the one in use still has them, it did not.
+	if n == 0 && strings.HasPrefix(in, m.t.Database+"_before_") {
+		o, err := count(out)
+		if err != nil {
+			return false, err
+		}
+		if o == 0 {
+			l, err := count(m.t.Database)
+			if err != nil {
+				return false, err
+			}
+			n = l
+		}
+	}
 	if n > 0 {
 		if ok, _ := m.exists(ctx, out); ok {
 			_ = m.dropEmpty(ctx, out)
