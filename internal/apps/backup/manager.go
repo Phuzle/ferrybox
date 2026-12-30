@@ -106,11 +106,14 @@ type Manager struct {
 	// Owner gives this ferrybox's id for swaps on app hosts (nil: none).
 	Owner func() string
 
-	mu     sync.Mutex
-	busy   map[string]bool
-	wg     sync.WaitGroup
-	ctx    context.Context
-	cancel context.CancelFunc
+	mu   sync.Mutex
+	busy map[string]bool
+	// settling: keys held only to ask again after a swap whose end was
+	// not seen; nothing runs for them (Busy leaves them out).
+	settling map[string]bool
+	wg       sync.WaitGroup
+	ctx      context.Context
+	cancel   context.CancelFunc
 }
 
 // engine is the Engine for t's host.
@@ -565,6 +568,17 @@ func (m *Manager) settleLater(s *settling, wait time.Duration) {
 		}
 	}
 	defer m.release(key)
+	m.mu.Lock()
+	if m.settling == nil {
+		m.settling = map[string]bool{}
+	}
+	m.settling[key] = true
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		delete(m.settling, key)
+		m.mu.Unlock()
+	}()
 	for {
 		select {
 		case <-m.ctx.Done():
@@ -731,6 +745,9 @@ func (m *Manager) Busy() []string {
 	defer m.mu.Unlock()
 	var out []string
 	for k := range m.busy {
+		if m.settling[k] {
+			continue // waits to be settled: no command of it runs (T-122 second b8)
+		}
 		if strings.HasPrefix(k, "r") && !strings.Contains(k, "\x00") {
 			out = append(out, "an app restore ("+k[1:]+")")
 		} else {
