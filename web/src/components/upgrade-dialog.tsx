@@ -37,7 +37,7 @@ import {
 } from "@/components/ui/tooltip"
 import { copyText, runAction } from "@/lib/actions"
 import type { Status } from "@/lib/api"
-import { dateTime, formatUptime } from "@/lib/format"
+import { dateTime, formatUptime, fullStop } from "@/lib/format"
 import { queryCache } from "@/lib/query"
 import {
   badgeShown,
@@ -221,7 +221,7 @@ function UpgradeBody({ onClose }: { onClose: () => void }) {
           <AlertTitle>The upgrade failed</AlertTitle>
           <AlertDescription>
             <p>
-              {job.data?.job?.error} ferrybox keeps running{" "}
+              {fullStop(job.data?.job?.error ?? "")} ferrybox keeps running{" "}
               {v(update?.current)}.
             </p>
             <p>Start again, or run this in a terminal:</p>

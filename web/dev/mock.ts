@@ -136,7 +136,8 @@ type State = Fixture & {
 }
 
 // The download of the mock's upgrade, by scenario of MOCK_UPGRADE: it takes
-// about 12 s, or with "slow" goes at 9 KB/s, or with "stalled" stops halfway.
+// about 12 s, or with "slow" goes at 9 KB/s, with "stalled" stops halfway,
+// or with "failed" ferrybox cannot download it and brew fails as it does.
 const upgradeSize = 9_603_159
 const upgradeMode = Bun.env.MOCK_UPGRADE ?? ""
 let upgradeTimer: ReturnType<typeof setInterval> | undefined
@@ -159,6 +160,19 @@ function startUpgrade(s: State) {
       job.log += `$ brew upgrade phuzle/tap/ferrybox\n==> Fetching phuzle/tap/ferrybox\n`
       u.progress = { step: "download", since: iso(Date.now()), cancellable: true, done_bytes: 0, total_bytes: upgradeSize, idle_seconds: 0 }
       moved = tick
+    } else if (p.step === "download" && upgradeMode === "failed") {
+      if (tick === 4) Object.assign(p, { connecting: true })
+      if (tick === 6) {
+        job.log += `==> ferrybox could not download it (GitHub answered 503 Service Unavailable); Homebrew downloads it now\n`
+        Object.assign(p, { note: "Homebrew downloads it: GitHub answered 503 Service Unavailable" })
+      }
+      if (tick === 9) {
+        clearInterval(upgradeTimer)
+        const error = `Error: Failed to download resource "ferrybox (${latest})"`
+        job.log += `$ brew upgrade phuzle/tap/ferrybox\n==> Downloading https://github.com/Phuzle/ferrybox/releases/download/v${latest}/ferrybox_${latest}_darwin_arm64.tar.gz\n${error}\nDownload failed: https://github.com/Phuzle/ferrybox/releases/download/v${latest}/ferrybox_${latest}_darwin_arm64.tar.gz\n`
+        Object.assign(job, { running: false, ended: iso(Date.now()), error: `${error} (brew upgrade phuzle/tap/ferrybox: exit status 1)` })
+        Object.assign(u, { upgrading: false, progress: undefined })
+      }
     } else if (p.step === "download") {
       const rate = upgradeMode === "slow" ? 9_000 : 800_000
       const stop = upgradeMode === "stalled" && (p.done_bytes ?? 0) > upgradeSize * 0.25

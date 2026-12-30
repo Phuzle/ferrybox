@@ -11,9 +11,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/api"
@@ -313,9 +315,10 @@ func (b *BrewUpgrade) upgrade(ctx context.Context, env []string, cache, url stri
 }
 
 // watchBrew cancels with errStalled when nothing moves for StallAfter:
-// neither brew's .incomplete file of url (any .incomplete when url is not
-// known) nor its output. Once the whole file is there, it stops watching:
-// brew may be installing, which must not be cut off.
+// neither brew's .incomplete file of url nor its output. Without a known
+// url it watches only while any .incomplete file is there. It stops for
+// good once the whole file is there or brew says it installs: brew must
+// not be cut off then.
 func (b *BrewUpgrade) watchBrew(ctx context.Context, cancel context.CancelCauseFunc, dir, url string, out *tailWriter) {
 	pattern := filepath.Join(dir, "*.incomplete")
 	whole := ""
@@ -323,12 +326,13 @@ func (b *BrewUpgrade) watchBrew(ctx context.Context, cancel context.CancelCauseF
 		prefix := strings.TrimSuffix(CachePath(dir, url, "x"), "x")
 		pattern, whole = prefix+"*.incomplete", prefix+"*"
 	}
-	size := func() (n int64, done bool) {
+	// size is what brew has downloaded; any says an .incomplete is there.
+	size := func() (n int64, any, done bool) {
 		if whole != "" {
 			files, _ := filepath.Glob(whole)
 			for _, f := range files {
 				if !strings.HasSuffix(f, ".incomplete") {
-					return 0, true
+					return 0, false, true
 				}
 			}
 		}
@@ -336,13 +340,14 @@ func (b *BrewUpgrade) watchBrew(ctx context.Context, cancel context.CancelCauseF
 		for _, f := range files {
 			if fi, err := os.Stat(f); err == nil {
 				n += fi.Size()
+				any = true
 			}
 		}
-		return n, false
+		return n, any, false
 	}
 	t := time.NewTicker(brewPoll)
 	defer t.Stop()
-	last, _ := size()
+	last, _, _ := size()
 	lastOut := out.written()
 	moved := time.Now()
 	for {
@@ -350,11 +355,11 @@ func (b *BrewUpgrade) watchBrew(ctx context.Context, cancel context.CancelCauseF
 		case <-ctx.Done():
 			return
 		case now := <-t.C:
-			n, done := size()
-			if done {
+			n, any, done := size()
+			if done || out.installing.Load() {
 				return
 			}
-			if o := out.written(); n != last || o != lastOut {
+			if o := out.written(); n != last || o != lastOut || url == "" && !any {
 				last, lastOut, moved = n, o, now
 			}
 			if now.Sub(moved) >= b.stall() {
@@ -364,6 +369,11 @@ func (b *BrewUpgrade) watchBrew(ctx context.Context, cancel context.CancelCauseF
 		}
 	}
 }
+
+// brewInstalls is a line brew prints when it begins to install. Older
+// versions print "==> Upgrading 1 outdated package:" before they
+// download, which is not one.
+var brewInstalls = regexp.MustCompile(`(?m)^==> (?:Upgrading [^\d\s]|Installing |Pouring )`)
 
 // BrewError is a failed brew command with what brew said.
 type BrewError struct {
@@ -411,6 +421,8 @@ type tailWriter struct {
 	mu  sync.Mutex
 	buf []byte
 	n   int64
+	// installing: brew has said it installs (brewInstalls).
+	installing atomic.Bool
 }
 
 func (t *tailWriter) Write(p []byte) (int, error) {
@@ -420,6 +432,9 @@ func (t *tailWriter) Write(p []byte) (int, error) {
 		t.buf = append([]byte(nil), t.buf[over:]...)
 	}
 	t.n += int64(len(p))
+	if !t.installing.Load() && brewInstalls.Match(t.buf) {
+		t.installing.Store(true)
+	}
 	t.mu.Unlock()
 	return t.w.Write(p)
 }

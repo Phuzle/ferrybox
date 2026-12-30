@@ -42,6 +42,7 @@ type fileServer struct {
 
 	mu       sync.Mutex
 	tries    map[int64]int
+	starts   []int64
 	token    int
 	requests int
 	forbid   int
@@ -64,7 +65,20 @@ func newFileServer(t *testing.T, size int, mod func(*fileServer)) *fileServer {
 }
 
 func (s *fileServer) count(start int64) int { s.mu.Lock(); defer s.mu.Unlock(); return s.tries[start] }
-func (s *fileServer) reqs() int             { s.mu.Lock(); defer s.mu.Unlock(); return s.requests }
+
+// resumed: a piece that began at start was asked again for its rest only.
+func (s *fileServer) resumed(start, size int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, x := range s.starts {
+		if x > start && x < start+size {
+			return s.tries[start] == 1
+		}
+	}
+	return false
+}
+
+func (s *fileServer) reqs() int { s.mu.Lock(); defer s.mu.Unlock(); return s.requests }
 
 func (s *fileServer) name() string {
 	return "ferrybox_1.1.0_" + runtime.GOOS + "_" + runtime.GOARCH + ".tar.gz"
@@ -110,6 +124,7 @@ func (s *fileServer) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	s.tries[start]++
+	s.starts = append(s.starts, start)
 	first := s.tries[start] == 1
 	s.mu.Unlock()
 	body := data[start : end+1]
@@ -217,8 +232,8 @@ func TestDownloadSlowPiece(t *testing.T) {
 	d := testDownload(t, s)
 	path, err := d.Run(context.Background())
 	checkDownloaded(t, d, s, path, err)
-	if s.count(3*64<<10) != 2 || d.dropped.Load() != 1 {
-		t.Errorf("slow piece asked %d times, %d dropped", s.count(3*64<<10), d.dropped.Load())
+	if !s.resumed(3*64<<10, 64<<10) || d.dropped.Load() != 1 {
+		t.Errorf("slow piece not resumed (%v), %d dropped", s.starts, d.dropped.Load())
 	}
 }
 
@@ -231,8 +246,8 @@ func TestDownloadSilentPiece(t *testing.T) {
 			d := testDownload(t, s)
 			path, err := d.Run(context.Background())
 			checkDownloaded(t, d, s, path, err)
-			if s.count(at) != 2 {
-				t.Errorf("silent piece asked %d times", s.count(at))
+			if !s.resumed(at, 64<<10) {
+				t.Errorf("silent piece not resumed: %v", s.starts)
 			}
 		})
 	}
@@ -620,5 +635,134 @@ func TestDownloadClientHTTP1(t *testing.T) {
 	b, _ := io.ReadAll(resp.Body)
 	if resp.Proto != "HTTP/1.1" || string(b) != "HTTP/1.1" {
 		t.Errorf("%s, server saw %s", resp.Proto, b)
+	}
+}
+
+// sharedLine is one slow line shared by every connection (a phone, a VPN):
+// each gets its share.
+type sharedLine struct {
+	http.RoundTripper
+	mu   sync.Mutex
+	next time.Time
+	rate int
+}
+
+type sharedBody struct {
+	io.ReadCloser
+	l *sharedLine
+}
+
+func (l *sharedLine) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := l.RoundTripper.RoundTrip(r)
+	if err == nil {
+		resp.Body = sharedBody{resp.Body, l}
+	}
+	return resp, err
+}
+
+func (b sharedBody) Read(p []byte) (int, error) {
+	if len(p) > 1024 {
+		p = p[:1024]
+	}
+	n, err := b.ReadCloser.Read(p)
+	b.l.mu.Lock()
+	now := time.Now()
+	if b.l.next.Before(now) {
+		b.l.next = now
+	}
+	b.l.next = b.l.next.Add(time.Duration(n) * time.Second / time.Duration(b.l.rate))
+	at := b.l.next
+	b.l.mu.Unlock()
+	time.Sleep(time.Until(at))
+	return n, err
+}
+
+// A slow line shared by all pieces (each gets a few KB/s): nothing is
+// dropped as slow, nothing is thrown away, and it takes about as long as
+// one connection would. The limits are the real ones in a tenth of the
+// time (1 s silence, 20 KB/s).
+func TestDownloadSlowLine(t *testing.T) {
+	const size = 1 << 20
+	for _, kb := range []int{400, 120, 60} {
+		t.Run(strconv.Itoa(kb), func(t *testing.T) {
+			t.Parallel()
+			s := newFileServer(t, size, nil)
+			d := testDownload(t, s)
+			d.PieceSize, d.Parallel = 128<<10, 8
+			d.Silence, d.RateOver, d.MinRate = time.Second, time.Second, 20<<10
+			c := NewDownloadClient(8)
+			c.Transport = &sharedLine{RoundTripper: c.Transport, rate: kb << 10}
+			d.Client = c
+			var mu sync.Mutex
+			var last, back int64
+			d.Progress = func(done, _ int64) {
+				mu.Lock()
+				defer mu.Unlock()
+				if done < last {
+					back += last - done
+				}
+				last = done
+			}
+			alone := time.Duration(float64(size) / float64(kb<<10) * float64(time.Second))
+			ctx, cancel := context.WithTimeout(context.Background(), 3*alone)
+			defer cancel()
+			t0 := time.Now()
+			path, err := d.Run(ctx)
+			took := time.Since(t0)
+			checkDownloaded(t, d, s, path, err)
+			t.Logf("%d KB/s: %.1f s, alone %.1f s, %d dropped", kb, took.Seconds(), alone.Seconds(), d.dropped.Load())
+			if took > alone*13/10 || back != 0 {
+				t.Errorf("%d KB/s: %.1f s (alone %.1f s), %d dropped, progress went back by %d bytes",
+					kb, took.Seconds(), alone.Seconds(), d.dropped.Load(), back)
+			}
+		})
+	}
+}
+
+// The formula cannot be read, so brew does it alone, and it installs
+// quietly for longer than the stall time: it must not be cut off.
+func TestBrewStallSparesInstall(t *testing.T) {
+	shortStall(t)
+	for _, line := range []string{"==> Upgrading phuzle/tap/ferrybox\n", "==> Pouring ferrybox--1.1.0.tar.gz\n", ""} {
+		r := newBrewRig(t, "class Ferrybox\nend\n")
+		var cut atomic.Int32
+		r.upgrade = func(ctx context.Context, n int32, out io.Writer) error {
+			io.WriteString(out, line)
+			select {
+			case <-ctx.Done():
+				cut.Add(1)
+				return errors.New("signal: interrupt")
+			case <-time.After(500 * time.Millisecond):
+				return nil
+			}
+		}
+		b := &BrewUpgrade{Run: r.exec, Brew: "/fake/brew", Out: io.Discard, StallAfter: 200 * time.Millisecond}
+		if err := b.Do(context.Background()); err != nil || cut.Load() != 0 {
+			t.Errorf("%q: err %v, cut off %d times", line, err, cut.Load())
+		}
+	}
+	// Older brew says this before it downloads: still watched.
+	if brewInstalls.MatchString("==> Upgrading 1 outdated package:\n") || !brewInstalls.MatchString("x\n==> Installing ferrybox\n") {
+		t.Error("brewInstalls")
+	}
+}
+
+// A temp file left by a daemon that died is removed after a day; a new one
+// (another download running) is not.
+func TestDownloadRemovesOldParts(t *testing.T) {
+	s := newFileServer(t, 100<<10, nil)
+	d := testDownload(t, s)
+	os.MkdirAll(d.Dir, 0o755)
+	old, fresh := filepath.Join(d.Dir, ".ferrybox-1.part"), filepath.Join(d.Dir, ".ferrybox-2.part")
+	os.WriteFile(old, []byte("x"), 0o600)
+	os.WriteFile(fresh, []byte("x"), 0o600)
+	day := time.Now().Add(-25 * time.Hour)
+	os.Chtimes(old, day, day)
+	path, err := d.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exists(old) || !exists(fresh) || !exists(path) {
+		t.Errorf("old %v, fresh %v", exists(old), exists(fresh))
 	}
 }
