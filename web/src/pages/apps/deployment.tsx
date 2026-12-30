@@ -3,7 +3,7 @@
 // the host goes on alone, and ferrybox reads how it ended when it answers.
 
 import * as React from "react"
-import { CheckIcon, CircleIcon, OctagonXIcon, SquareIcon, Undo2Icon, UnplugIcon, XIcon } from "lucide-react"
+import { CheckIcon, CircleIcon, HandIcon, OctagonXIcon, SquareIcon, Undo2Icon, UnplugIcon, XIcon } from "lucide-react"
 
 import { Facts, Failed, PageHeader, Reading, Section } from "@/components/page"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -14,8 +14,8 @@ import { clockText, timeAgo } from "@/lib/format"
 import { Link } from "@/lib/router"
 import { useQuery } from "@/lib/use-query"
 import { cn } from "@/lib/utils"
-import { appPath, appsApi, appsKeys, type Deployment, type State } from "@/pages/apps/api"
-import { Beta, CodeBox, DeployState, link } from "@/pages/apps/bits"
+import { appPath, appsApi, appsKeys, type Deployment, type FirstAnswer, type State } from "@/pages/apps/api"
+import { Ask, Beta, CodeBox, DeployState, link } from "@/pages/apps/bits"
 import { deploymentWhy, isRunning, roundSteps, stateWord, stepDoing } from "@/pages/apps/words"
 
 type Mark = "done" | "now" | "bad" | "lost" | "todo"
@@ -61,6 +61,8 @@ export function DeploymentPage({ id }: { id: string }) {
   const running = !!d && isRunning(d.state)
   const log = useLog(id, running || d?.state === "unknown")
   const box = React.useRef<HTMLPreElement>(null)
+  const [taking, setTaking] = React.useState<FirstAnswer>()
+  const [busy, setBusy] = React.useState(false)
   // A new line scrolls the log, not the page.
   React.useEffect(() => {
     if (box.current) box.current.scrollTop = box.current.scrollHeight
@@ -91,6 +93,21 @@ export function DeploymentPage({ id }: { id: string }) {
       error: bringBack ? `Could not bring version ${d.from} back` : "Could not stop the deployment",
       invalidate: ["/v1/apps"],
     })
+  // Take it as it is (T-116 should 18): Go reads what runs and says it;
+  // the dialog shows that before the yes.
+  const askTake = async () => {
+    setBusy(true)
+    const r = await runAction(() => appsApi.askTake(d.id), { error: "Could not read what runs on the host" })
+    setBusy(false)
+    if (r.ok && r.value.confirm) setTaking(r.value)
+  }
+  const take = async () => {
+    if (!taking) return
+    setBusy(true)
+    const r = await runAction(() => appsApi.take(d.id, taking.confirm), { success: "Taken as it is", error: "Could not take it", invalidate: ["/v1/apps"] })
+    setBusy(false)
+    if (r.ok) setTaking(undefined)
+  }
   const marks = stepMarks(d)
 
   return (
@@ -112,12 +129,20 @@ export function DeploymentPage({ id }: { id: string }) {
           </>
         }
         actions={
-          (beforeSwitch || bringBack) && (
-            <Button variant="outline" onClick={() => void stop()}>
-              {bringBack ? <Undo2Icon data-icon="inline-start" /> : <SquareIcon data-icon="inline-start" />}
-              {bringBack ? `Bring version ${d.from} back` : "Stop"}
-            </Button>
-          )
+          <>
+            {(beforeSwitch || bringBack) && (
+              <Button variant="outline" onClick={() => void stop()}>
+                {bringBack ? <Undo2Icon data-icon="inline-start" /> : <SquareIcon data-icon="inline-start" />}
+                {bringBack ? `Bring version ${d.from} back` : "Stop"}
+              </Button>
+            )}
+            {lost && (
+              <Button variant="outline" disabled={busy} onClick={() => void askTake()}>
+                <HandIcon data-icon="inline-start" />
+                Take it as it is
+              </Button>
+            )}
+          </>
         }
       />
       {lost && (
@@ -132,6 +157,7 @@ export function DeploymentPage({ id }: { id: string }) {
           </AlertDescription>
         </Alert>
       )}
+      <Ask open={!!taking} title="Take it as it is?" body={taking?.error ?? ""} action="Take it" busy={busy} onYes={() => void take()} onClose={() => setTaking(undefined)} />
       {(d.state === "went_back" || d.state === "stopped" || d.state === "broken") && (
         <Alert>
           {d.state === "broken" ? <OctagonXIcon /> : <Undo2Icon />}

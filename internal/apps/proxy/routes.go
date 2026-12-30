@@ -728,7 +728,7 @@ func (s *Service) setPassword(w http.ResponseWriter, r *http.Request) {
 	var p Password
 	if req.Password != "" {
 		if req.User == "" {
-			req.User = "admin"
+			req.User = a.Name // the screens say so (T-116 should 15)
 		}
 		if p, err = NewPassword(req.User, req.Password); err != nil {
 			s.answerErr(w, err)

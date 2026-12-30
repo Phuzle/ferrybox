@@ -358,6 +358,10 @@ export const appsApi = {
   plan: (app: string, env: string) => request<Plan>("POST", `${E(app, env)}/plan`, {}),
   deploy: (app: string, env: string, token: string) => request<Deployment>("POST", confirmed(`${E(app, env)}/deployments`, token)),
   stopDeployment: (id: number) => request<Deployment>("POST", `/v1/apps/deployments/${id}/stop`),
+  // take: "take it as it is" for an unknown deployment. The first call
+  // answers what runs on the host (409 with a token); the second takes it.
+  askTake: (id: number) => ask<FirstAnswer>("POST", `/v1/apps/deployments/${id}/take`),
+  take: (id: number, token: string) => request<Deployment>("POST", confirmed(`/v1/apps/deployments/${id}/take`, token)),
   log: (id: number, offset: number) => request<LogPart>("GET", withSearch(appsKeys.log(id), { offset: String(offset) })),
   addEnvironment: (app: string, name: string, host: string) => request<Environment>("POST", `${A(app)}/environments`, { name, host }),
   // PATCH A: title, and per service kind, port and parallel. Takes effect with the next version.

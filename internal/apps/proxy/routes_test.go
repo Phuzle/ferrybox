@@ -200,7 +200,8 @@ func TestRoutes(t *testing.T) {
 
 	// A password: hashed into the secret store and the site file, never
 	// the password itself.
-	if code, out := r.do("PUT", E+"/domains/shop.example.com/password", PasswordRequest{User: "admin", Password: "long enough"}); code != 200 || out["password"] != true {
+	// No user given: the app's name, as the screens say (T-116 should 15).
+	if code, out := r.do("PUT", E+"/domains/shop.example.com/password", PasswordRequest{Password: "long enough"}); code != 200 || out["password"] != true {
 		t.Fatalf("password: %d %v", code, out)
 	}
 	site := r.lastSite()
@@ -209,7 +210,7 @@ func TestRoutes(t *testing.T) {
 	}
 	id, _, _ := r.st.DomainID(ctx, "shop.example.com")
 	inst, _ := r.st.Installation(ctx)
-	if b, err := r.st.Secrets.Get(apps.AuthSecretID(inst, id)); err != nil || !strings.Contains(string(b), `"hash":"$2a$`) || strings.Contains(string(b), "long enough") {
+	if b, err := r.st.Secrets.Get(apps.AuthSecretID(inst, id)); err != nil || !strings.Contains(string(b), `"hash":"$2a$`) || !strings.Contains(string(b), `"user":"shop"`) || strings.Contains(string(b), "long enough") {
 		t.Fatalf("secret %q %v", b, err)
 	}
 	if code, _ := r.do("PUT", E+"/domains/www.shop.example.com/password", PasswordRequest{Password: "long enough"}); code != 400 {

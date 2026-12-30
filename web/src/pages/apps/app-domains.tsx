@@ -94,7 +94,7 @@ export function AppDomains({ a, e }: { a: App; e: Environment }) {
     if (!password) return
     setBusy(true)
     setProblem(undefined)
-    const r = await runAction(() => appsApi.setPassword(a.name, e.name, password.domain, password.value), { success: password.value ? `${password.domain} asks for a password now` : `${password.domain} asks for no password now`, error: "Could not set the password", invalidate: ["/v1/apps"], quiet: true })
+    const r = await runAction(() => appsApi.setPassword(a.name, e.name, password.domain, password.value), { success: password.value ? { title: `${password.domain} asks for a password now`, description: `The user name is ${a.name}.` } : `${password.domain} asks for no password now`, error: "Could not set the password", invalidate: ["/v1/apps"], quiet: true })
     setBusy(false)
     if (r.ok) setPassword(undefined)
     else if (isLocked(r.error)) setLocked(true)

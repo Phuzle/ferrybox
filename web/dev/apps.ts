@@ -617,6 +617,21 @@ const routes: (Omit<AppsRoute, "handle"> & { handle: (c: C) => Response | Promis
     const part = all.slice(offset, offset + 64 * 1024)
     return json(200, { text: part, offset: offset + part.length, done: !w.running.has(d.id) && offset + part.length >= all.length })
   } },
+  // Take it as it is, as Go: the first call says what runs, the second takes it.
+  { method: "POST", pattern: "/v1/apps/deployments/{id}/take", handle: ({ w, p, changed, confirm }) => {
+    const d = w.deployments.find((x) => String(x.id) === p.id)
+    if (!d) return fail(404, `no deployment ${p.id}`)
+    if (d.state !== "unknown") return fail(409, `deployment ${d.id} is ${d.state}, not unknown`, "ended")
+    const e = w.apps.find((x) => x.name === d.app)!.environments.find((x) => x.name === d.environment)!
+    if (hostDown(w, e)) return fail(409, hostDown(w, e)!, "no_host")
+    const no = confirm(`take:${d.id}`, askAgain(`${d.host} serves version ${d.to} of ${d.app}. Taking it as it is records version ${d.to} as live and ends this deployment as stopped`))
+    if (no) return no
+    Object.assign(d, { state: "stopped", code: "taken", error: `Taken as it is: the host serves version ${d.to}.`, ended: iso(Date.now()) })
+    e.current = d.to
+    changed("apps.deployment", d.id)
+    changed("apps")
+    return json(200, d)
+  } },
   { method: "POST", pattern: "/v1/apps/deployments/{id}/stop", handle: ({ w, p, changed, tell }) => {
     const d = w.deployments.find((x) => String(x.id) === p.id)
     if (!d) return fail(404, `no deployment ${p.id}`)
@@ -1072,7 +1087,7 @@ const routes: (Omit<AppsRoute, "handle"> & { handle: (c: C) => Response | Promis
   { method: "GET", pattern: `${E}/databases/{service}/restore`, handle: (c) => {
     const g = find(c)
     if (g instanceof Response) return g
-    return json(200, { restores: [...g.w.restores.values()].filter((r) => r.app === g.a.name && r.env === g.e.name && r.service === c.p.service).map(restoreView) })
+    return json(200, { restores: [...g.w.restores.values()].filter((r) => r.app === g.a.name && r.env === g.e.name && r.service === c.p.service).sort((a, b) => Number(b.id) - Number(a.id)).map(restoreView) })
   } },
   { method: "POST", pattern: `${E}/databases/{service}/restore/{id}/back`, handle: async (c) => {
     const g = find(c)

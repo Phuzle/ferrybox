@@ -45,7 +45,8 @@ export function RestorePage({ app }: { app: string }) {
     if (!service) return
     appsApi.restores(app, env, service).then(
       (r) => {
-        const last = [...r.restores].reverse().find(open)
+        // Go gives the newest first: after a reload, the newest open one.
+        const last = r.restores.find(open)
         if (last) setJob((j) => j ?? last)
       },
       () => {}
