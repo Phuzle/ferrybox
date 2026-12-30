@@ -203,7 +203,12 @@ export type HostCheck = {
 
 // Template (screens' own; part 6 makes them).
 export type TemplateQuestion = { name: string; label: string; secret?: boolean; default?: string; made_up?: boolean }
-export type Template = { name: string; title: string; what: string; kinds: Kind[]; questions?: TemplateQuestion[] }
+export type Template = { name: string; title: string; what: string; kinds: Kind[]; questions?: TemplateQuestion[]; kept?: Kept[] }
+// Kept is a value a saved template keeps: a variable's, or one written in a
+// service's environment. ask: it looks private, so the dialog starts it as
+// "ask for it".
+export type Kept = { name: string; value: string; service?: string; ask?: boolean }
+export type SaveTemplate = { name: string; title: string; what?: string; ask?: string[]; preview?: boolean; replace?: boolean }
 
 // Database (screens' own; part 9): a data service and its backups in Sync.
 export type Snapshot = { tag: string; made: string; size: number }
@@ -392,4 +397,7 @@ export const appsApi = {
   goBack: (app: string, env: string, service: string, id: Restore["id"], token?: string) => restoreStep(R(app, env, service, id, "back"), token),
   removeOld: (app: string, env: string, service: string, id: Restore["id"], token?: string) => restoreStep(R(app, env, service, id, "remove-old"), token),
   throwAway: (app: string, env: string, service: string, id: Restore["id"]) => request<Restore>("DELETE", R(app, env, service, id)),
+  // Save as template: preview answers what would be kept; a taken name is
+  // 409 name_taken until replace.
+  saveTemplate: (app: string, env: string, t: SaveTemplate) => request<Template>("POST", `${E(app, env)}/save-template`, t),
 }

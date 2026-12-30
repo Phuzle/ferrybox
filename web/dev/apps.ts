@@ -38,6 +38,7 @@ import type {
   SourceRef,
   State,
   Step,
+  SaveTemplate,
   Template,
   Variable,
   VariableChange,
@@ -857,6 +858,24 @@ const routes: (Omit<AppsRoute, "handle"> & { handle: (c: C) => Response | Promis
     const g = find(c)
     if (g instanceof Response) return g
     return logStream(g, c.url.searchParams.get("service") ?? "", c.req)
+  } },
+
+  // Save as template, as Go: preview lists the values kept; a taken name is 409.
+  { method: "POST", pattern: `${E}/save-template`, handle: async (c) => {
+    const g = find(c)
+    if (g instanceof Response) return g
+    const b = await c.body<SaveTemplate>()
+    if (!nameRe.test(b.name ?? "")) return fail(400, `${b.name || "(empty)"} can't be a template's name`, "bad_request")
+    if (!b.title?.trim()) return fail(400, "give the template a title", "bad_request")
+    const priv = (v: string) => /:\/\/[^/@\s:]+:[^/@\s]+@/.test(v) || v.includes(g.a.name) || g.e.domains.some((d) => v.includes(d.name))
+    const kept = vars(g.w, g.e).vars.filter((v) => !v.secret && v.value && !(b.ask ?? []).includes(v.name)).map((v) => ({ name: v.name, value: v.value!, ask: priv(v.value!) }))
+    if (b.preview) return json(200, { name: b.name, title: b.title, what: "", kinds: [], kept })
+    if (templates.some((t) => t.name === b.name) && !b.replace) return fail(409, `A template called ${b.name} is saved already: save again with replace to replace it`, "name_taken")
+    const t: Template = { name: b.name, title: b.title, what: `Saved from ${g.a.name} (${g.e.name}), version ${g.e.current}.`, kinds: g.a.services.map((s) => s.kind) }
+    const i = templates.findIndex((x) => x.name === b.name)
+    if (i >= 0) templates[i] = t
+    else templates.push(t)
+    return json(201, { ...t, kept })
   } },
 
   // Variables.

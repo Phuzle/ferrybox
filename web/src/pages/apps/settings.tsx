@@ -15,6 +15,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { runAction } from "@/lib/actions"
 import { navigate } from "@/lib/router"
 import { appPath, appsApi, askThenGo, type App, type Environment, type FirstAnswer, type Kind, type Service } from "@/pages/apps/api"
+import { SaveAsTemplate } from "@/pages/apps/save-template"
 import { Ask, AskAgain, DeployState, SourceMark, sourceText, useAppsHosts } from "@/pages/apps/bits"
 import { envState, isRunning, kindWord, namePattern } from "@/pages/apps/words"
 
@@ -181,6 +182,7 @@ export function AppSettings({ a, e }: { a: App; e: Environment }) {
       </Section>
       {/* A saved change (here or elsewhere) starts the form again. */}
       <ServicesForm key={JSON.stringify(servicesOf(a))} a={a} />
+      <SaveAsTemplate a={a} e={e} />
       <Section
         title="Environments"
         actions={
