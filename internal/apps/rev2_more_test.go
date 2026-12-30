@@ -6,9 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"time"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Phuzle/ferrybox/internal/api"
 )

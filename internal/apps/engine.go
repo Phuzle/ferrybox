@@ -1104,27 +1104,30 @@ func (e *Engine) Stop(ctx context.Context, id int64) (Deployment, error) {
 		if i := slices.IndexFunc(ds, func(x Deployment) bool { return x.ID == d.ID || launched(x) }); i < 0 || ds[i].ID != d.ID {
 			return d, errors.New("a newer deployment of this environment came after this one: only the newest can go back")
 		}
-		// Held until "switching" is saved: until then the record says broken
-		// (ended), and a site change would be answered, then undone by the
-		// way back's site.
+		// "switching" is saved before the launch goes, under the lock: until
+		// then the record says broken (ended), and a site change would be
+		// answered, then undone by the way back's site. A launch whose answer
+		// is lost may run: it stays switching, and following it asks the host
+		// how it went. Only a launch refused for sure puts the record back.
 		unlock := e.Locks.Lock(d.App, d.Environment)
 		l, err := e.launchOf(ctx, d, true)
 		if err != nil {
 			unlock()
 			return d, err
 		}
-		res, err := l.Start(ctx, e.Runner, d.Host)
-		if err != nil {
-			unlock()
-			return d, err
-		}
-		if !res.Started {
-			unlock()
-			return d, errors.New(res.Error)
-		}
+		was := d
 		d.State, d.Code, d.Error, d.Ended = StateSwitching, "", "", nil
 		e.save(ctx, d)
 		unlock()
+		res, err := l.Start(ctx, e.Runner, d.Host)
+		lost := errors.Is(err, ErrLost) || errors.Is(err, ErrNoAnswer)
+		if err != nil && !lost || err == nil && !res.Started {
+			e.save(ctx, was)
+			if err == nil {
+				err = errors.New(res.Error)
+			}
+			return was, err
+		}
 		e.queue.Running(d.Host, d.ID)
 		e.mu.Lock()
 		bctx := e.ctx
