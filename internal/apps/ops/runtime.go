@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Phuzle/ferrybox/internal/api"
 	"github.com/Phuzle/ferrybox/internal/apps"
 	"github.com/Phuzle/ferrybox/internal/history"
 )
@@ -75,7 +74,7 @@ func (s *Service) serveResources(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 	}
-	api.WriteJSON(w, http.StatusOK, out)
+	apps.WriteJSON(w, http.StatusOK, out)
 	return nil
 }
 
@@ -221,6 +220,6 @@ func (s *Service) serveRestart(w http.ResponseWriter, r *http.Request) error {
 	s.record(history.Event{Kind: history.Change, Object: e.App + "/" + e.Name, Result: history.Info,
 		Text: "Restarted " + service, Detail: fmt.Sprintf("on %s", host), Link: appLink(e.App, e.Name)})
 	s.changed(apps.ChangeApps, 0)
-	api.WriteJSON(w, http.StatusOK, Restarted{len(ids)})
+	apps.WriteJSON(w, http.StatusOK, Restarted{len(ids)})
 	return nil
 }

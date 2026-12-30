@@ -237,7 +237,7 @@ func fail(w http.ResponseWriter, code int, kind, msg string) {
 	if kind == "" {
 		kind = "failed"
 	}
-	api.WriteJSON(w, code, errorAnswer{Error: apps.Sentence(msg), Code: kind})
+	apps.WriteJSON(w, code, errorAnswer{Error: apps.Sentence(msg), Code: kind})
 }
 
 func (s *Service) answerErr(w http.ResponseWriter, err error) {
@@ -310,7 +310,7 @@ func (s *Service) listHosts(w http.ResponseWriter, r *http.Request) {
 		}
 		return 0
 	})
-	api.WriteJSON(w, http.StatusOK, struct {
+	apps.WriteJSON(w, http.StatusOK, struct {
 		Hosts []HostRow `json:"hosts"`
 	}{rows})
 }
@@ -385,7 +385,7 @@ func (s *Service) checkHost(w http.ResponseWriter, r *http.Request) {
 		s.answerErr(w, err)
 		return
 	}
-	api.WriteJSON(w, http.StatusOK, hostCheck(p))
+	apps.WriteJSON(w, http.StatusOK, hostCheck(p))
 }
 
 func (s *Service) hostOn(w http.ResponseWriter, r *http.Request) {
@@ -410,13 +410,13 @@ func (s *Service) jobAnswer(w http.ResponseWriter, j *Job, again *HostPlan, err 
 		// The token was not good for what would happen now: the plan as it
 		// is, with a new token (none when refused).
 		c := hostCheck(*again)
-		api.WriteJSON(w, http.StatusConflict, struct {
+		apps.WriteJSON(w, http.StatusConflict, struct {
 			Error string `json:"error"`
 			Code  string `json:"code"`
 			HostCheck
 		}{"Read what will be done, then confirm it.", "confirm_needed", c})
 	default:
-		api.WriteJSON(w, http.StatusAccepted, j)
+		apps.WriteJSON(w, http.StatusAccepted, j)
 	}
 }
 
@@ -482,7 +482,7 @@ func (s *Service) listDomains(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	api.WriteJSON(w, http.StatusOK, struct {
+	apps.WriteJSON(w, http.StatusOK, struct {
 		Domains []DomainRow `json:"domains"`
 	}{rows})
 }
@@ -606,7 +606,7 @@ func (s *Service) addDomain(w http.ResponseWriter, r *http.Request) {
 		s.answerErr(w, err)
 		return
 	}
-	api.WriteJSON(w, http.StatusCreated, DomainRow{App: a.Name, Environment: e.Name, Host: host, Domain: d, Advice: advice(d)})
+	apps.WriteJSON(w, http.StatusCreated, DomainRow{App: a.Name, Environment: e.Name, Host: host, Domain: d, Advice: advice(d)})
 }
 
 // check runs the DNS and port check.
@@ -659,7 +659,7 @@ func (s *Service) recheck(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	api.WriteJSON(w, http.StatusOK, DomainRow{App: a.Name, Environment: e.Name, Host: hostOf(e), Domain: d, Advice: advice(d)})
+	apps.WriteJSON(w, http.StatusOK, DomainRow{App: a.Name, Environment: e.Name, Host: hostOf(e), Domain: d, Advice: advice(d)})
 }
 
 // PasswordRequest is the body of PUT E/domains/{name}/password. An empty
@@ -758,7 +758,7 @@ func (s *Service) setPassword(w http.ResponseWriter, r *http.Request) {
 	s.Apps.Changed(apps.ChangeDomains, 0)
 	d.Password = on
 	w.Header().Set("Cache-Control", "no-store")
-	api.WriteJSON(w, http.StatusOK, DomainRow{App: a.Name, Environment: e.Name, Host: hostOf(e), Domain: d})
+	apps.WriteJSON(w, http.StatusOK, DomainRow{App: a.Name, Environment: e.Name, Host: hostOf(e), Domain: d})
 }
 
 func (s *Service) deleteDomain(w http.ResponseWriter, r *http.Request) {
@@ -775,7 +775,7 @@ func (s *Service) deleteDomain(w http.ResponseWriter, r *http.Request) {
 	target := fmt.Sprintf("apps-domain-remove %q %q %q", a.Name, e.Name, d.Name)
 	if ok, _ := s.tokens.Take(s.now(), r.URL.Query().Get("confirm"), target); !ok {
 		t, exp := s.tokens.Issue(s.now(), target)
-		api.WriteJSON(w, http.StatusConflict, errorAnswer{Error: "Remove " + d.Name + "? Caddy stops serving it.", Code: "confirm_needed", Confirm: t, Expires: &exp})
+		apps.WriteJSON(w, http.StatusConflict, errorAnswer{Error: "Remove " + d.Name + "? Caddy stops serving it.", Code: "confirm_needed", Confirm: t, Expires: &exp})
 		return
 	}
 	for _, o := range e.Domains {
@@ -904,7 +904,7 @@ func (s *Service) loadAgain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Apps.Changed(apps.ChangeDomains, 0)
-	api.WriteJSON(w, http.StatusOK, struct {
+	apps.WriteJSON(w, http.StatusOK, struct {
 		Loaded bool `json:"loaded"`
 	}{true})
 }
@@ -943,7 +943,7 @@ func (s *Service) setAddress(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Apps.Changed(apps.ChangeHosts, 0)
-	api.WriteJSON(w, http.StatusOK, req)
+	apps.WriteJSON(w, http.StatusOK, req)
 }
 
 // Site is what Caddy serves for an environment now: its domains with their

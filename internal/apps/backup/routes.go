@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Phuzle/ferrybox/internal/apps"
 	"github.com/Phuzle/ferrybox/internal/confirm"
 )
 
@@ -72,7 +73,7 @@ func (rt *Routes) Register(mux *http.ServeMux) {
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(v)
+	_ = json.NewEncoder(w).Encode(apps.Lists(v)) // [] for nil lists, as every Apps answer
 }
 
 // fail answers an error as {"code": a machine word, "error": a sentence for

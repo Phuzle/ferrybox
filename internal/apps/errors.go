@@ -6,8 +6,6 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
-
-	"github.com/Phuzle/ferrybox/internal/api"
 )
 
 // ErrorAnswer is every error answer of the Apps routes, of every part:
@@ -29,7 +27,7 @@ func WriteError(w http.ResponseWriter, status int, code, msg string) {
 	if code == "" {
 		code = "failed"
 	}
-	api.WriteJSON(w, status, ErrorAnswer{Code: code, Error: Sentence(msg)})
+	WriteJSON(w, status, ErrorAnswer{Code: code, Error: Sentence(msg)})
 }
 
 // Sentence gives msg with a capital first letter and a full stop.

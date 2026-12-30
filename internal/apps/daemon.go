@@ -124,7 +124,7 @@ func (s *Daemon) listApps(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.fill(r.Context(), list)
-	api.WriteJSON(w, http.StatusOK, AppList{list})
+	WriteJSON(w, http.StatusOK, AppList{list})
 }
 
 func (s *Daemon) getApp(w http.ResponseWriter, r *http.Request) {
@@ -135,7 +135,7 @@ func (s *Daemon) getApp(w http.ResponseWriter, r *http.Request) {
 	}
 	list := []App{a}
 	s.fill(r.Context(), list)
-	api.WriteJSON(w, http.StatusOK, list[0])
+	WriteJSON(w, http.StatusOK, list[0])
 }
 
 func (s *Daemon) environment(w http.ResponseWriter, r *http.Request) (int64, bool) {
@@ -157,7 +157,7 @@ func (s *Daemon) listVersions(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	api.WriteJSON(w, http.StatusOK, VersionList{list})
+	WriteJSON(w, http.StatusOK, VersionList{list})
 }
 
 func (s *Daemon) getVersion(w http.ResponseWriter, r *http.Request) {
@@ -175,7 +175,7 @@ func (s *Daemon) getVersion(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	api.WriteJSON(w, http.StatusOK, v)
+	WriteJSON(w, http.StatusOK, v)
 }
 
 func (s *Daemon) listDeployments(w http.ResponseWriter, r *http.Request) {
@@ -194,7 +194,7 @@ func (s *Daemon) listDeployments(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	api.WriteJSON(w, http.StatusOK, DeploymentList{list})
+	WriteJSON(w, http.StatusOK, DeploymentList{list})
 }
 
 func (s *Daemon) getDeployment(w http.ResponseWriter, r *http.Request) {
@@ -208,5 +208,5 @@ func (s *Daemon) getDeployment(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	api.WriteJSON(w, http.StatusOK, d)
+	WriteJSON(w, http.StatusOK, d)
 }

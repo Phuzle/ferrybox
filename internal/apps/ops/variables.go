@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Phuzle/ferrybox/internal/api"
 	"github.com/Phuzle/ferrybox/internal/apps"
 	"github.com/Phuzle/ferrybox/internal/history"
 	"github.com/Phuzle/ferrybox/internal/keys/store"
@@ -85,7 +84,7 @@ func (s *Service) serveVariables(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	api.WriteJSON(w, http.StatusOK, out)
+	apps.WriteJSON(w, http.StatusOK, out)
 	return nil
 }
 
@@ -143,7 +142,7 @@ func (s *Service) save(w http.ResponseWriter, r *http.Request, e apps.Environmen
 	if next != revision {
 		out.Next = NextDeployment
 	}
-	api.WriteJSON(w, http.StatusOK, out)
+	apps.WriteJSON(w, http.StatusOK, out)
 	return nil
 }
 
@@ -177,7 +176,7 @@ func (s *Service) serveHistory(w http.ResponseWriter, r *http.Request) error {
 	for _, rv := range revs {
 		out.Revisions = append(out.Revisions, Revision{rv, rv.Revision < e.Variables && canGoBack(revs, rv.Revision, kept)})
 	}
-	api.WriteJSON(w, http.StatusOK, out)
+	apps.WriteJSON(w, http.StatusOK, out)
 	return nil
 }
 
@@ -277,7 +276,7 @@ func (s *Service) serveUndo(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		api.WriteJSON(w, http.StatusOK, out)
+		apps.WriteJSON(w, http.StatusOK, out)
 		return nil
 	}
 	return s.save(w, r, e, req.Revision, changes, fmt.Sprintf("Went back to the variables of revision %d", req.To))
@@ -358,7 +357,7 @@ func (s *Service) serveReveal(w http.ResponseWriter, r *http.Request) error {
 	s.record(history.Event{Kind: history.Change, Object: e.App + "/" + e.Name, Result: history.Info,
 		Text: "Showed secret variables", Detail: shorten(strings.Join(slices.Sorted(maps.Keys(out.Values)), ", ")), Link: appLink(e.App, e.Name)})
 	w.Header().Set("Cache-Control", "no-store")
-	api.WriteJSON(w, http.StatusOK, out)
+	apps.WriteJSON(w, http.StatusOK, out)
 	return nil
 }
 

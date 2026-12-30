@@ -217,7 +217,7 @@ func (s *Daemon) checkApp(w http.ResponseWriter, r *http.Request) {
 		engineErr(w, err)
 		return
 	}
-	api.WriteJSON(w, http.StatusOK, p)
+	WriteJSON(w, http.StatusOK, p)
 }
 
 func (s *Daemon) makeApp(w http.ResponseWriter, r *http.Request) {
@@ -329,7 +329,7 @@ func (s *Daemon) patchApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Changed(ChangeApps, 0)
-	api.WriteJSON(w, http.StatusOK, a)
+	WriteJSON(w, http.StatusOK, a)
 }
 
 func (s *Daemon) planDeployment(w http.ResponseWriter, r *http.Request) {
@@ -350,7 +350,7 @@ func (s *Daemon) planDeployment(w http.ResponseWriter, r *http.Request) {
 		engineErr(w, err)
 		return
 	}
-	api.WriteJSON(w, http.StatusOK, p)
+	WriteJSON(w, http.StatusOK, p)
 }
 
 func (s *Daemon) startDeployment(w http.ResponseWriter, r *http.Request) { s.deploy(w, r) }
@@ -377,7 +377,7 @@ func (s *Daemon) deploy(w http.ResponseWriter, r *http.Request) {
 		engineErr(w, err)
 		return
 	}
-	api.WriteJSON(w, http.StatusAccepted, d)
+	WriteJSON(w, http.StatusAccepted, d)
 }
 
 func deploymentID(w http.ResponseWriter, r *http.Request) (int64, bool) {
@@ -399,7 +399,7 @@ func (s *Daemon) stopDeployment(w http.ResponseWriter, r *http.Request) {
 		engineErr(w, err)
 		return
 	}
-	api.WriteJSON(w, http.StatusOK, d)
+	WriteJSON(w, http.StatusOK, d)
 }
 
 // LogPartAnswer is a part of a deployment's log (apps-api section 10).
@@ -433,7 +433,7 @@ func (s *Daemon) deploymentLog(w http.ResponseWriter, r *http.Request) {
 		engineErr(w, err)
 		return
 	}
-	api.WriteJSON(w, http.StatusOK, part)
+	WriteJSON(w, http.StatusOK, part)
 }
 
 // envOp is an environment's host and what an EnvOp needs, refused while a
@@ -472,7 +472,7 @@ func (s *Daemon) confirmed(w http.ResponseWriter, r *http.Request, target, what 
 		return false
 	}
 	t, exp := s.tokens.Issue(time.Now(), target)
-	api.WriteJSON(w, http.StatusConflict, ErrorAnswer{Error: Sentence(what), Code: "confirm_needed", Confirm: t, Expires: &exp})
+	WriteJSON(w, http.StatusConflict, ErrorAnswer{Error: Sentence(what), Code: "confirm_needed", Confirm: t, Expires: &exp})
 	return false
 }
 
@@ -522,7 +522,7 @@ func (s *Daemon) addEnvironment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Changed(ChangeApps, 0)
-	api.WriteJSON(w, http.StatusCreated, en)
+	WriteJSON(w, http.StatusCreated, en)
 }
 
 // volumesAsked are the ?volume= names, checked.
@@ -588,7 +588,7 @@ func (s *Daemon) takeDeployment(w http.ResponseWriter, r *http.Request) {
 		engineErr(w, err)
 		return
 	}
-	api.WriteJSON(w, http.StatusOK, d)
+	WriteJSON(w, http.StatusOK, d)
 }
 
 // hostGone says whether host does not answer now (a short try).
@@ -651,12 +651,12 @@ func (s *Daemon) deleteApp(w http.ResponseWriter, r *http.Request) {
 		tok := r.URL.Query().Get("confirm")
 		if tok == "" {
 			t, exp := s.tokens.Issue(time.Now(), target)
-			api.WriteJSON(w, http.StatusConflict, ErrorAnswer{Code: "confirm_needed", Confirm: t, Expires: &exp, Forget: true, Stays: stays,
+			WriteJSON(w, http.StatusConflict, ErrorAnswer{Code: "confirm_needed", Confirm: t, Expires: &exp, Forget: true, Stays: stays,
 				Error: fmt.Sprintf("The host of %s does not answer. Forgetting the app removes only ferrybox's record of it and its secrets; on the host stay %s.", strings.Join(gone, ", "), stays[0])})
 			return
 		}
 		if ok, err := s.tokens.Take(time.Now(), tok, target); !ok || err != nil {
-			api.WriteJSON(w, http.StatusConflict, ErrorAnswer{Error: "That token is not for this, or it is used or old: ask again.", Code: "confirm_stale"})
+			WriteJSON(w, http.StatusConflict, ErrorAnswer{Error: "That token is not for this, or it is used or old: ask again.", Code: "confirm_stale"})
 			return
 		}
 		if err := s.engine.Forget(r.Context(), name); err != nil {

@@ -126,7 +126,7 @@ func status(err error) int {
 func answer(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(v)
+	_ = json.NewEncoder(w).Encode(apps.Lists(v)) // [] for nil lists, as every Apps answer
 }
 
 func answerError(w http.ResponseWriter, code int, err error) {

@@ -61,7 +61,7 @@ func TestNoAddressThenTyped(t *testing.T) {
 	}
 	code, out := r.do("POST", E+"/domains", DomainRequest{Name: "shop.example.com", Service: "web"})
 	dns := out["dns"].(map[string]any)
-	if code != 201 || dns["state"] != CheckNoAddress || dns["want"].(map[string]any)["values"] != nil || !strings.Contains(out["advice"].(string), "Type it") {
+	if code != 201 || dns["state"] != CheckNoAddress || len(dns["want"].(map[string]any)["values"].([]any)) != 0 || !strings.Contains(out["advice"].(string), "Type it") {
 		t.Fatalf("%d %v", code, out)
 	}
 	for _, bad := range []string{"10.0.0.1", "x$(touch /tmp/pwn)", "192.168.1.1", "not an address"} {
