@@ -21,6 +21,10 @@ type Engine struct {
 	// Margin is how much disk is left free after a load, on top of twice the
 	// dump's size (DefaultMargin if 0).
 	Margin int64
+	// Owner is this ferrybox's id (apps.Owner.ID): a swap on an app's host
+	// checks the host's OwnerFile names it. "" checks nothing (this machine,
+	// tests).
+	Owner string
 }
 
 // DefaultMargin is the disk a load leaves free on top of twice the dump.
@@ -200,7 +204,7 @@ func (e *Engine) Swap(ctx context.Context, t Target, in, out, key string) (warni
 	}
 	var q Runner
 	if t.App != "" || t.Environment != "" {
-		q = quietRunner{r: e.Run, app: t.App, env: t.Environment, warn: &warnings}
+		q = quietRunner{r: e.Run, app: t.App, env: t.Environment, owner: e.Owner, key: key, warn: &warnings}
 	}
 	drv := e.driverWith(t, q)
 	if ok, err := drv.exists(ctx, in); err != nil || !ok {

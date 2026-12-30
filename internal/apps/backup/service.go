@@ -51,7 +51,7 @@ func (s *Service) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 			_ = os.Remove(f)
 		}
 	}
-	s.m = &Manager{DB: h.DB().DB, Engine: &Engine{Run: Local{}}, Log: h.Logger(), Hosts: s.runner}
+	s.m = &Manager{DB: h.DB().DB, Engine: &Engine{Run: Local{}}, Log: h.Logger(), Hosts: s.runner, Owner: s.owner}
 	if err := s.m.Start(ctx); err != nil {
 		return nil, err
 	}
@@ -68,6 +68,18 @@ func (s *Service) runner(host string) Runner {
 		return failRunner{err}
 	}
 	return FromHost(l)
+}
+
+// owner is this ferrybox's id, as the engine writes it to its hosts.
+func (s *Service) owner() string {
+	if s.Apps == nil || s.Apps() == nil {
+		return ""
+	}
+	o, err := s.Apps().Owner(context.Background(), "")
+	if err != nil {
+		return ""
+	}
+	return o.ID
 }
 
 type failRunner struct{ err error }

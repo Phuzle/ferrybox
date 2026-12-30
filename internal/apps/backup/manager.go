@@ -23,6 +23,11 @@ const (
 	StateSwapped    = "swapped" // in use; the old one is kept until removed
 	StateThrownAway = "thrown_away"
 	StateFailed     = "failed"
+	// StateUnknown: a swap or the way back whose end ferrybox did not see
+	// (the link broke, ferrybox stopped), and the server can't tell yet.
+	// Ferrybox asks again until it can, also after a restart; Progress says
+	// which of the two it was. No step works on it meanwhile.
+	StateUnknown = "unknown"
 )
 
 // Restore is one dump loaded next to a database in use, and what became of
@@ -98,6 +103,8 @@ type Manager struct {
 	// screens).
 	OnChange func(Restore)
 	Log      *slog.Logger
+	// Owner gives this ferrybox's id for swaps on app hosts (nil: none).
+	Owner func() string
 
 	mu     sync.Mutex
 	busy   map[string]bool
@@ -111,7 +118,11 @@ func (m *Manager) engine(t Target) *Engine {
 	if t.Host == "" || m.Hosts == nil {
 		return m.Engine
 	}
-	return &Engine{Run: m.Hosts(t.Host), Margin: m.Engine.Margin}
+	e := &Engine{Run: m.Hosts(t.Host), Margin: m.Engine.Margin}
+	if m.Owner != nil {
+		e.Owner = m.Owner()
+	}
+	return e
 }
 
 func (m *Manager) now() time.Time {
@@ -156,24 +167,16 @@ func (m *Manager) Start(ctx context.Context) error {
 	}
 	rows.Close()
 	for _, r := range cut {
+		back := r.Progress == progressBack
+		in, out := r.Aside, r.Before
+		if back {
+			in, out = r.Before, r.Aside
+		}
+		s := &settling{r: r, back: back, in: in, out: out, cause: errors.New("ferrybox stopped during it"), began: m.now()}
 		m.wg.Add(1)
 		go func() {
 			defer m.wg.Done()
-			key := dbKey(r.Target)
-			for !m.hold(key) { // a swap asked for meanwhile waits
-				select {
-				case <-m.ctx.Done():
-					return
-				case <-time.After(time.Second):
-				}
-			}
-			defer m.release(key)
-			back := r.Progress == progressBack
-			in, out := r.Aside, r.Before
-			if back {
-				in, out = r.Before, r.Aside
-			}
-			m.settle(m.ctx, r, back, in, out, errors.New("ferrybox stopped during it"))
+			m.settleLater(s, 0)
 		}()
 	}
 	return rows.Err()
@@ -491,37 +494,150 @@ func (m *Manager) wentBack(ctx context.Context, r Restore, warn []string) {
 	m.changed(r.ID)
 }
 
+// settling is a swap (back: the way back) of in for out whose end ferrybox
+// did not see.
+type settling struct {
+	r       Restore
+	back    bool
+	in, out string
+	cause   error
+	ended   bool      // the swap's command ended on the host with a code
+	began   time.Time // when ferrybox began to look
+	marked  bool      // the state says unknown
+}
+
+// SettleQuick is how long a step waits for the answer of a swap it did not
+// see end before it answers "not known yet"; ferrybox goes on asking.
+// SettleWindow is how long a swap of a database that is not an app's (no
+// host lock to look under) may still start after its link broke: "it did
+// not take place" is believed only after it.
+var (
+	SettleQuick  = 3 * time.Second
+	SettleWindow = 2 * time.Minute
+)
+
 // settle looks at the server after a swap (back: the way back) of in for
-// out ended with cause, or was cut off: what is there says whether it took
-// place, and the state follows. Nothing changed on a busy host or a
-// refusal. When it cannot tell, the state stays with the error.
+// out ended with cause: what is there says whether it took place, and the
+// state follows. Nothing changed on a busy host or a refusal. When it can't
+// tell yet (the host is away, the swap waits for the host's lock), the
+// state is StateUnknown, and ferrybox asks again in the background.
 func (m *Manager) settle(ctx context.Context, r Restore, back bool, in, out string, cause error) error {
-	from := StateReady
-	if back {
-		from = StateSwapped
-	}
 	if errors.Is(cause, ErrBusy) || errors.Is(cause, ErrRefused) {
-		m.set(r.ID, from, "", "", nil, 0)
+		m.set(r.ID, fromState(back), "", "", nil, 0)
 		return cause
 	}
-	ok, err := m.engine(r.Target).Swapped(ctx, r.Target, in, out, r.Key)
-	switch {
-	case err != nil:
-		m.set(r.ID, from, "", sentence(cause.Error())+" Ferrybox could not tell what it did ("+err.Error()+"): look at both databases before you use them.", nil, 0)
-		return cause
-	case ok && back:
-		m.wentBack(ctx, r, []string{"the answer was lost, but going back took place (" + cause.Error() + ")"})
-		return nil
-	case ok:
-		m.swappedIn(ctx, r, []string{"the answer was lost, but the swap took place (" + cause.Error() + ")"})
-		return nil
+	var re *RunError
+	s := &settling{r: r, back: back, in: in, out: out, cause: cause, began: m.now(),
+		ended: errors.As(cause, &re) && re.Code != 255 && re.Code >= 0}
+	deadline := time.Now().Add(SettleQuick)
+	for wait := 100 * time.Millisecond; ; wait = min(2*wait, time.Second) {
+		if done, err := m.look(ctx, s); done {
+			return err
+		}
+		if time.Now().After(deadline) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return cause
+		case <-m.ctx.Done():
+			return cause
+		case <-time.After(wait):
+		}
 	}
-	what := "The swap"
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		m.settleLater(s, time.Second)
+	}()
+	return fmt.Errorf("%w; ferrybox does not know yet whether it took place, and asks the host again", cause)
+}
+
+// settleLater asks until it can tell, holding the database; first after
+// wait (0: at once).
+func (m *Manager) settleLater(s *settling, wait time.Duration) {
+	key := dbKey(s.r.Target)
+	for !m.hold(key) { // the step that began it lets go first
+		select {
+		case <-m.ctx.Done():
+			return
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	defer m.release(key)
+	for {
+		select {
+		case <-m.ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		if done, _ := m.look(m.ctx, s); done {
+			return
+		}
+		wait = min(max(2*wait, time.Second), 30*time.Second)
+	}
+}
+
+func fromState(back bool) string {
 	if back {
+		return StateSwapped
+	}
+	return StateReady
+}
+
+// look asks once. done: the state is set; err is s.cause when it did not
+// take place.
+func (m *Manager) look(ctx context.Context, s *settling) (bool, error) {
+	r, e := s.r, m.engine(s.r.Target)
+	what := "The swap"
+	if s.back {
 		what = "Going back"
 	}
-	m.set(r.ID, from, "", what+" did not take place: "+cause.Error(), nil, 0)
-	return cause
+	// Under the host's lock: a swap that waits for it is still to come; one
+	// that was cut off gets the app started again.
+	known, warn, err := e.afterCut(ctx, r.Target, r.Key)
+	var ok bool
+	if err == nil && known {
+		ok, err = e.Swapped(ctx, r.Target, s.in, s.out, r.Key)
+	}
+	locked := r.Target.App != "" || r.Target.Environment != ""
+	switch {
+	case err != nil || !known:
+		m.unknown(s, what, err)
+		return false, nil
+	case ok && s.back:
+		m.wentBack(ctx, r, append(warn, "the answer was lost, but going back took place ("+s.cause.Error()+")"))
+		return true, nil
+	case ok:
+		m.swappedIn(ctx, r, append(warn, "the answer was lost, but the swap took place ("+s.cause.Error()+")"))
+		return true, nil
+	case !s.ended && !locked && m.now().Sub(s.began) < SettleWindow:
+		m.unknown(s, what, nil)
+		return false, nil
+	}
+	text := what + " did not take place: " + s.cause.Error()
+	if len(warn) > 0 {
+		text += " (" + strings.Join(warn, "; ") + ")"
+	}
+	m.set(r.ID, fromState(s.back), "", text, nil, 0)
+	return true, s.cause
+}
+
+// unknown marks s as not known yet, once.
+func (m *Manager) unknown(s *settling, what string, err error) {
+	if s.marked {
+		return
+	}
+	s.marked = true
+	progress := progressSwapping
+	if s.back {
+		progress = progressBack
+	}
+	why := ""
+	if err != nil {
+		why = " (" + err.Error() + ")"
+	}
+	m.set(s.r.ID, StateUnknown, progress, sentence(s.cause.Error())+" Ferrybox does not know yet whether "+strings.ToLower(what[:1])+what[1:]+" took place"+why+"; it asks the host again, and nothing can be done with this restore until then.", nil, 0)
 }
 
 // Back is the way back after a swap: the old database is in use again, and

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/Phuzle/ferrybox/internal/sync/protocol"
 	"github.com/Phuzle/ferrybox/internal/sync/store"
 )
 
@@ -20,7 +21,11 @@ import (
 // else it must be a pulled app on the same host with no job but those and
 // j. The connection is named after the host and made if it is not
 // there; one of that name that leads to another host is refused.
-func (p *Puller) LinkJob(ctx context.Context, tenant, host string, j Job, t Timing, ours []string) (Schedule, error) {
+//
+// All or nothing: what can be checked is checked before anything is
+// written, and a first link that fails after that takes away what it made
+// (the tenant, the pulled app, the connection), so it can be made again.
+func (p *Puller) LinkJob(ctx context.Context, tenant, host string, j Job, t Timing, ours []string) (sc Schedule, err error) {
 	st, err := p.store()
 	if err != nil {
 		return Schedule{}, err
@@ -46,6 +51,18 @@ func (p *Puller) LinkJob(ctx context.Context, tenant, host string, j Job, t Timi
 	if err := checkApp(a); err != nil {
 		return Schedule{}, err
 	}
+	if !protocol.ValidName(tenant) {
+		return Schedule{}, invalid("%q is not a valid app name", tenant)
+	}
+	if err := j.checkFields(); err != nil {
+		return Schedule{}, err
+	}
+	if err := checkJob(a, j.Sources); err != nil {
+		return Schedule{}, err
+	}
+	if err := t.check(); err != nil {
+		return Schedule{}, err
+	}
 	old, err := st.App(ctx, tenant)
 	if errors.Is(err, ErrUnknown) {
 		ours = nil // its Sync app was removed on the Sync page: made again
@@ -62,6 +79,21 @@ func (p *Puller) LinkJob(ctx context.Context, tenant, host string, j Job, t Timi
 		} else if err != nil {
 			return Schedule{}, err
 		}
+		madeConn := !found
+		defer func() {
+			if err == nil {
+				return
+			}
+			// Background: the request may be gone, what was made must go.
+			bg := context.WithoutCancel(ctx)
+			_ = st.RemoveApp(bg, tenant)
+			if tn, e := s.Tenant(bg, tenant); e == nil {
+				_ = s.RemoveTenant(bg, tenant, tn.Created)
+			}
+			if madeConn {
+				_ = st.RemoveConnection(bg, conn)
+			}
+		}()
 	} else {
 		if old.Connection != conn || old.Runtime != RuntimeHost {
 			return Schedule{}, invalid("the Sync app %s backs up from %s, not %s", tenant, old.Host, conn)
