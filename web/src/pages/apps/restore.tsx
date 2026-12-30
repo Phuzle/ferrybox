@@ -4,7 +4,7 @@
 // kept: go back to it, or remove it. A reload picks the restore up again.
 
 import * as React from "react"
-import { ArrowLeftRightIcon, Trash2Icon, Undo2Icon } from "lucide-react"
+import { ArrowLeftRightIcon, PlayIcon, Trash2Icon, Undo2Icon } from "lucide-react"
 
 import { Failed, PageHeader, Reading, Section } from "@/components/page"
 import { State } from "@/components/state"
@@ -145,6 +145,8 @@ export function RestorePage({ app }: { app: string }) {
     took: decide.took,
     didNot: decide.didNot,
   }
+  // After a swap whose host restarted, the app may be stopped.
+  const startApp = () => runAction(() => appsApi.start(app, env), { success: `Starting ${app}`, error: `Could not start ${app}`, invalidate: ["/v1/apps"] })
   // Throw away: after a way back Go asks first; its words show before the yes.
   const throwAway = async (token?: string) => {
     setBusy(true)
@@ -236,8 +238,8 @@ export function RestorePage({ app }: { app: string }) {
                 {(job.tables ?? []).map((t) => (
                   <TableRow key={t.name}>
                     <TableCell className="font-mono text-xs">{t.name}</TableCell>
-                    <TableCell className="text-right tabular-nums">{t.backup.toLocaleString("en-US")}</TableCell>
-                    <TableCell className="text-right tabular-nums">{t.now < 0 ? <span className="text-muted-foreground">No such table</span> : `${t.now_about ? "about " : ""}${t.now.toLocaleString("en-US")}`}</TableCell>
+                    <TableCell className="text-right tabular-nums">{t.backup < 0 ? <span className="text-muted-foreground">Not known</span> : t.backup.toLocaleString("en-US")}</TableCell>
+                    <TableCell className="text-right tabular-nums">{t.now_unknown ? <span className="text-muted-foreground">Not known</span> : t.now < 0 ? <span className="text-muted-foreground">No such table</span> : `${t.now_about ? "about " : ""}${t.now.toLocaleString("en-US")}`}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -246,6 +248,17 @@ export function RestorePage({ app }: { app: string }) {
           </Section>
           {/* Why the last step did not take place, in Go's words (T-122 third). */}
           {job.error && !busyWord(job) && <p className="text-warn-text">{job.error}</p>}
+          {job.warning && (
+            <div className="flex flex-col items-start gap-2">
+              <p className="text-warn-text">{job.warning.charAt(0).toUpperCase() + job.warning.slice(1)}.</p>
+              {/start it$/.test(job.warning) && (
+                <Button variant="outline" disabled={busy} onClick={() => void startApp()}>
+                  <PlayIcon data-icon="inline-start" />
+                  Start {app}
+                </Button>
+              )}
+            </div>
+          )}
           {busyWord(job) ? (
             <State tone="ok" spin>
               {busyWord(job)}

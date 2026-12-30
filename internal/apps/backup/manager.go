@@ -73,6 +73,9 @@ type Compare struct {
 	Now    int64  `json:"now"`
 	// NowAbout: Now is the server's estimate ("about 1,200").
 	NowAbout bool `json:"now_about,omitempty"`
+	// NowUnknown: the table is there, but its rows are not known (Now is
+	// -1, as for no such table).
+	NowUnknown bool `json:"now_unknown,omitempty"`
 }
 
 // ConfirmNeeded is the answer to a first request: nothing changed, and the
@@ -293,7 +296,7 @@ func compare(backup, now Look) []Compare {
 		if !ok {
 			n = -1
 		}
-		out = append(out, Compare{Name: t.Name, Backup: t.Rows, Now: n, NowAbout: now.About && ok})
+		out = append(out, Compare{Name: t.Name, Backup: t.Rows, Now: max(n, -1), NowAbout: now.About && ok && n >= 0, NowUnknown: ok && n < 0})
 	}
 	return out
 }
@@ -636,7 +639,7 @@ func (m *Manager) Decide(ctx context.Context, id int64, took bool, token string)
 	if !took {
 		said = "did not take place"
 	}
-	target := fmt.Sprintf("restore %d decide %v: ferrybox takes it that %s %s, without asking the host again. If that is wrong, the screens show the other database than the one in use.", id, took, what, said)
+	target := fmt.Sprintf("restore %d decide %v: ferrybox asks the host once more, and if it does not answer, takes it that %s %s. If that is wrong, the screens show the other database than the one in use.", id, took, what, said)
 	if token == "" {
 		tok, exp := m.Tokens.Issue(m.now(), target)
 		return r, &ConfirmNeeded{Token: tok, Expires: exp, Target: target, Warning: confirmText(target)}
@@ -658,17 +661,44 @@ func (m *Manager) Decide(ctx context.Context, id int64, took bool, token string)
 	if r, err = m.Get(ctx, id); err != nil || r.State != StateUnknown {
 		return r, err
 	}
-	note := []string{"you said " + what + " " + said + "; the host was not asked"}
+	// The host first: if it answers, its answer counts, not the word.
+	in, out := r.Aside, r.Before
+	if back {
+		in, out = r.Before, r.Aside
+	}
+	s := &settling{r: r, back: back, in: in, out: out, cause: errors.New("its answer was lost"), began: r.Changed}
+	asked, cancel := context.WithTimeout(ctx, DecideAsk)
+	done, _ := m.look(asked, s)
+	cancel()
+	if done {
+		return m.Get(ctx, id)
+	}
+	note := []string{"you said " + what + " " + said + "; the host did not answer"}
+	if r.Target.App != "" {
+		// The host may have restarted with the app stopped for the swap,
+		// and nobody started it again.
+		note = append(note, AppMayBeStopped)
+	}
 	switch {
 	case took && back:
 		m.wentBack(ctx, r, note)
 	case took:
 		m.swappedIn(ctx, r, note)
 	default:
-		m.set(r.ID, fromState(back), "", strings.ToUpper(what[:1])+what[1:]+" did not take place, as you said; the host was not asked.", nil, 0)
+		m.set(r.ID, fromState(back), "", strings.ToUpper(what[:1])+what[1:]+" did not take place, as you said; the host did not answer.", nil, 0)
+		if _, err := m.DB.ExecContext(ctx, `UPDATE apps_backup_restores SET warning = ? WHERE id = ?`, strings.Join(note[1:], "; "), id); err != nil {
+			return r, err
+		}
 	}
 	return m.Get(ctx, id)
 }
+
+// DecideAsk is how long Decide waits for the host's own answer.
+var DecideAsk = 20 * time.Second
+
+// AppMayBeStopped is said when ferrybox could not see the app started again
+// after a swap; the restore screen shows Start beside it.
+const AppMayBeStopped = "ferrybox could not see the app started again after the swap: if it is stopped, start it"
 
 func fromState(back bool) string {
 	if back {
@@ -776,6 +806,18 @@ func (m *Manager) ThrowAway(ctx context.Context, id int64, token string) (Restor
 			if ok, _ := m.engine(r.Target).driver(r.Target).exists(ctx, r.Aside); !ok {
 				m.set(r.ID, StateThrownAway, "", "", nil, 0)
 				return nil
+			}
+		}
+		if r.State == StateReady {
+			// The host first: a swap the user said did not take place may
+			// have, and then the loaded copy is the one in use.
+			ok, err := m.engine(r.Target).Swapped(ctx, r.Target, r.Aside, r.Before, r.Key)
+			if err != nil {
+				return err
+			}
+			if ok {
+				m.swappedIn(ctx, r, []string{"the swap had taken place after all"})
+				return fmt.Errorf("%w: the swap took place after all, and the loaded copy is in use; go back from here to get the old data again", ErrState)
 			}
 		}
 		if err := m.engine(r.Target).Drop(ctx, r.Target, r.Aside, r.Key); err != nil {

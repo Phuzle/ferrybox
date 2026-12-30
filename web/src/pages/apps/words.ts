@@ -207,13 +207,15 @@ export const isWayBack = (r?: Pick<Restore, "progress">) => typeof r?.progress =
 // third): they follow what was asked, the swap or the way back after it.
 export function restoreDecide(r: Pick<Restore, "progress">, service: string): Record<"took" | "didNot", { title: string; body: string; action: string; success: string }> {
   const only = "Only when the host does not answer any more and you know"
+  // Go asks the host once more first (T-122 third b).
+  const asks = "ferrybox asks the host once more first; if it answers, its answer counts."
   return isWayBack(r)
     ? {
-        took: { title: "Say it went back?", body: `${only} ${service} has its data from before the swap again. ferrybox stops asking the host.`, action: "It went back", success: "ferrybox takes it that it went back: the data from before is in use" },
-        didNot: { title: "Say it did not go back?", body: `${only} ${service} still uses the backup. ferrybox stops asking the host.`, action: "It did not", success: "ferrybox takes it that it did not go back: the backup stays in use" },
+        took: { title: "Say it went back?", body: `${only} ${service} has its data from before the swap again. ${asks}`, action: "It went back", success: "ferrybox takes it that it went back: the data from before is in use" },
+        didNot: { title: "Say it did not go back?", body: `${only} ${service} still uses the backup. ${asks}`, action: "It did not", success: "ferrybox takes it that it did not go back: the backup stays in use" },
       }
     : {
-        took: { title: "Say the swap took place?", body: `${only} ${service} uses the backup now. ferrybox stops asking the host and takes it as done.`, action: "It took place", success: "ferrybox takes it that the swap took place: the backup is in use" },
-        didNot: { title: "Say the swap did not take place?", body: `${only} ${service} still has its data from before. ferrybox stops asking the host.`, action: "It did not", success: "ferrybox takes it that the swap did not take place: the data from before stays in use" },
+        took: { title: "Say the swap took place?", body: `${only} ${service} uses the backup now. ${asks}`, action: "It took place", success: "ferrybox takes it that the swap took place: the backup is in use" },
+        didNot: { title: "Say the swap did not take place?", body: `${only} ${service} still has its data from before. ${asks}`, action: "It did not", success: "ferrybox takes it that the swap did not take place: the data from before stays in use" },
       }
 }

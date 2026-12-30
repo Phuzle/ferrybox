@@ -1134,7 +1134,8 @@ const routes: (Omit<AppsRoute, "handle"> & { handle: (c: C) => Response | Promis
     if (no) return no
     const took = how === "took-place"
     const state = took !== back ? "swapped" : "ready"
-    Object.assign(r, { state, can_go_back: state === "swapped", progress: undefined, unknownUntil: undefined, error: took ? undefined : "It did not take place, as you said; the host was not asked." })
+    // As Go: the host did not answer, so the app may be left stopped.
+    Object.assign(r, { state, can_go_back: state === "swapped", progress: undefined, unknownUntil: undefined, error: took ? undefined : "It did not take place, as you said; the host did not answer.", warning: "ferrybox could not see the app started again after the swap: if it is stopped, start it" })
     return json(200, restoreView(r))
   } })),
   { method: "POST", pattern: `${E}/databases/{service}/restore/{id}/remove-old`, handle: (c) => {
@@ -1186,11 +1187,14 @@ function restoreView(r: Restore & { at: number }): Restore {
   return { ...out, state: "ready", progress: 100, tables: tables() }
 }
 
+// As Go: the rows of the database in use are the server's estimates, and
+// not known for a table never counted.
 const tables = () => [
-  { name: "orders", backup: 18_204, now: 18_391 },
-  { name: "customers", backup: 2_311, now: 2_315 },
-  { name: "products", backup: 412, now: 412 },
-  { name: "sessions", backup: 9_870, now: 0 },
+  { name: "orders", backup: 18_204, now: 18_391, now_about: true },
+  { name: "customers", backup: 2_311, now: 2_315, now_about: true },
+  { name: "products", backup: 412, now: 412, now_about: true },
+  { name: "sessions", backup: 9_870, now: 0, now_about: true },
+  { name: "audit_log", backup: 51_200, now: -1, now_unknown: true },
 ]
 
 // ---- logs of a service, as /v1/docker/…/logs sends them

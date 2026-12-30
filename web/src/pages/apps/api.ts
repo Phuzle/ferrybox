@@ -243,9 +243,13 @@ export type Restore = {
   // the host again in the background, and nothing can be done meanwhile.
   state: "loading" | "ready" | "swapped" | "thrown_away" | "failed" | "unknown"
   progress?: number | string
-  // now_about: now is the server's estimate, not counted.
-  tables?: { name: string; backup: number; now: number; now_about?: boolean }[]
+  // now_about: now is the server's estimate, not counted; now_unknown: the
+  // table is there, its rows are not known (now is -1). backup -1: not known.
+  tables?: { name: string; backup: number; now: number; now_about?: boolean; now_unknown?: boolean }[]
   error?: string
+  // warning: what went wrong that did not stop it ("…: if it is stopped,
+  // start it" shows Start beside it).
+  warning?: string
   confirm?: string
   can_go_back?: boolean
   old_removed?: boolean
