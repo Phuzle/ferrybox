@@ -172,7 +172,17 @@ func (s *Service) deploymentSite(ctx context.Context, app, env string, v apps.Ve
 			e.Domains[i] = d
 		}
 	}
-	_, content, err := s.caddy.SiteFile(ctx, s.siteOf(app, e, v))
+	// A change on its way to Caddy (a password being loaded) is the
+	// record's only once Caddy has it: the deployment takes it too, or its
+	// switch would undo it.
+	site := s.siteOf(app, e, v)
+	key := app + "/" + env
+	s.mu.Lock()
+	for _, k := range slices.Sorted(maps.Keys(s.pending[key])) {
+		s.pending[key][k](&site)
+	}
+	s.mu.Unlock()
+	_, content, err := s.caddy.SiteFile(ctx, site)
 	return content, err
 }
 
@@ -515,21 +525,37 @@ func (s *Service) env(r *http.Request) (apps.App, apps.Environment, error) {
 	return apps.App{}, apps.Environment{}, fmt.Errorf("%w: environment %q", apps.ErrNotFound, clean(r.PathValue("env"), 40))
 }
 
-// deploying: a deployment of the environment has not ended (unknown counts:
-// it may still run on the host).
+// deploying: a deployment of the environment has not ended, any of them,
+// not only the newest (unknown counts: it may still run on the host).
 func (s *Service) deploying(ctx context.Context, a apps.App, e apps.Environment) error {
-	list, err := s.Apps.Store().Deployments(ctx, apps.DeploymentFilter{App: a.Name, Environment: e.Name, Limit: 1})
+	list, err := s.Apps.Store().Deployments(ctx, apps.DeploymentFilter{App: a.Name, Environment: e.Name, Limit: apps.MaxLimit})
 	if err != nil {
 		return err
 	}
-	if len(list) == 1 {
-		switch list[0].State {
-		case apps.StateLive, apps.StateWentBack, apps.StateStopped, apps.StateBroken:
-		default:
-			return fmt.Errorf("%w: domains can change when it has ended", apps.ErrDeploying)
+	for _, d := range list {
+		if !apps.IsEnd(d.State) {
+			return fmt.Errorf("%w (deployment %d): domains can change when it has ended", apps.ErrDeploying, d.ID)
 		}
 	}
 	return nil
+}
+
+// quiet holds the environment (the daemon's lock, which a deployment takes
+// to be made and to build its launch) and checks that no deployment of it
+// runs; the unlock is for when the change is loaded. On an error nothing
+// is held.
+func (s *Service) quiet(ctx context.Context, a apps.App, e apps.Environment) (unlock func(), err error) {
+	unlock = func() {}
+	if l, ok := s.Apps.(interface {
+		LockEnvironment(app, env string) func()
+	}); ok {
+		unlock = l.LockEnvironment(a.Name, e.Name)
+	}
+	if err := s.deploying(ctx, a, e); err != nil {
+		unlock()
+		return nil, err
+	}
+	return unlock, nil
 }
 
 // DomainRequest is the body of POST E/domains.
@@ -588,10 +614,12 @@ func (s *Service) addDomain(w http.ResponseWriter, r *http.Request) {
 	dc := s.check(ctx, host, d)
 	// The check takes seconds: a deployment may have started meanwhile, and
 	// its switch writes the site file with what the record has.
-	if err := s.deploying(ctx, a, e); err != nil {
+	unlock, err := s.quiet(ctx, a, e)
+	if err != nil {
 		s.answerErr(w, err)
 		return
 	}
+	defer unlock()
 	if _, err := s.Apps.Store().AddDomain(ctx, e.ID, d); err != nil {
 		s.answerErr(w, err)
 		return
@@ -652,8 +680,10 @@ func (s *Service) recheck(w http.ResponseWriter, r *http.Request) {
 	if !served && !d.HTTP && d.DNS.State == CheckOK {
 		// The first ok: it goes into Caddy's config now. A domain once
 		// served never goes out of it by a check.
-		if err := s.deploying(ctx, a, e); err == nil {
-			if err := s.reload(ctx, a.Name, e.Name, nil); err != nil {
+		if unlock, err := s.quiet(ctx, a, e); err == nil {
+			err := s.reload(ctx, a.Name, e.Name, nil)
+			unlock()
+			if err != nil {
 				s.answerErr(w, err)
 				return
 			}
@@ -689,10 +719,12 @@ func (s *Service) setPassword(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "bad", "this domain sends visitors on: put the password on "+d.RedirectTo)
 		return
 	}
-	if err := s.deploying(ctx, a, e); err != nil {
+	unlock, err := s.quiet(ctx, a, e)
+	if err != nil {
 		s.answerErr(w, err)
 		return
 	}
+	defer unlock()
 	var p Password
 	if req.Password != "" {
 		if req.User == "" {
@@ -768,10 +800,12 @@ func (s *Service) deleteDomain(w http.ResponseWriter, r *http.Request) {
 		s.answerErr(w, err)
 		return
 	}
-	if err := s.deploying(ctx, a, e); err != nil {
+	unlock, err := s.quiet(ctx, a, e)
+	if err != nil {
 		s.answerErr(w, err)
 		return
 	}
+	defer unlock()
 	target := fmt.Sprintf("apps-domain-remove %q %q %q", a.Name, e.Name, d.Name)
 	if ok, _ := s.tokens.Take(s.now(), r.URL.Query().Get("confirm"), target); !ok {
 		t, exp := s.tokens.Issue(s.now(), target)
@@ -895,10 +929,12 @@ func (s *Service) loadAgain(w http.ResponseWriter, r *http.Request) {
 		s.answerErr(w, err)
 		return
 	}
-	if err := s.deploying(r.Context(), a, e); err != nil {
+	unlock, err := s.quiet(r.Context(), a, e)
+	if err != nil {
 		s.answerErr(w, err)
 		return
 	}
+	defer unlock()
 	if err := s.reload(r.Context(), a.Name, e.Name, nil); err != nil {
 		s.answerErr(w, err)
 		return

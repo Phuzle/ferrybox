@@ -348,7 +348,15 @@ func (l Launch) Script() (script string, stdin []byte, err error) {
 	if len(l.Plan) > 0 {
 		take(string(l.Plan), `"$d/plan.json"`, "600")
 	}
-	if len(l.Site) > 0 {
+	switch {
+	case l.Back:
+		// Going back in a later run: the site built from the record for
+		// FROM, or none (the site then stays as it is).
+		files.WriteString(`rm -f "$d/site.back.caddy"` + "\n")
+		if len(l.Site) > 0 {
+			take(string(l.Site), `"$d/site.back.caddy"`, "600")
+		}
+	case len(l.Site) > 0:
 		take(string(l.Site), `"$d/site.caddy"`, "600")
 	}
 	take(Readme(l.App, l.Environment), `"$e/README.txt"`, "644")

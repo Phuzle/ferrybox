@@ -40,6 +40,8 @@ type Daemon struct {
 	// answer 423 otherwise. nil: none is.
 	Unlocked func(*http.Request) bool
 
+	envLocks EnvLocks
+
 	store  *Store
 	engine *Engine
 	tokens confirm.Tokens

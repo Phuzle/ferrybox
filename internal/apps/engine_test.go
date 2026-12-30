@@ -188,8 +188,20 @@ func (f *fakeHost) Run(_ context.Context, host, script string, stdin []byte) (st
 			out += "ferrybox:state\n"
 		}
 		return out + "ferrybox:log 0\n", nil
-	case strings.Contains(script, "flock -w 30 9 || ans busy") && strings.Contains(script, "ans running"):
-		return fmt.Sprintf("ferrybox:ok %d\n", f.taken), nil // take it as it is
+	case strings.Contains(script, "ans differs"): // take it as it is
+		return "ferrybox:ok\n", nil
+	case strings.Contains(script, LabelVersion) && strings.Contains(script, `ans ok "$v"`): // what runs
+		n := f.taken
+		if n == 0 && f.state != nil {
+			// Else what the host's helper last said is current there.
+			if _, hs := f.state(0, ""); hs != nil {
+				n = hs.Current
+			}
+		}
+		if n == 0 {
+			return "ferrybox:ok\n", nil
+		}
+		return fmt.Sprintf("ferrybox:ok %d\n", n), nil
 	case strings.Contains(script, "flock -w 30 9 || ans busy"):
 		return "ferrybox:ok\n", nil
 	case strings.Contains(script, `: > "$d/stop"`):

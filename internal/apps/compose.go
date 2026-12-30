@@ -92,7 +92,10 @@ const composeEnv = "env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bi
 
 var (
 	includeRef = regexp.MustCompile(`(^|[\s{,])["']?(include|extends)["']?\s*:`)
-	aliasKey   = regexp.MustCompile(`(^|[\s{,?])\*[^\s,\[\]{}]+\s*:`)
+	// explicitKey is YAML's "? key" form, which lets a key run over lines
+	// and carry comments: no compose file needs it.
+	explicitKey = regexp.MustCompile(`(^|[\s{,\[])\?(\s|$)`)
+	aliasKey    = regexp.MustCompile(`(^|[\s{,?])\*[^\s,\[\]{}]+\s*:`)
 )
 
 // CheckComposeText refuses, before docker compose reads it as root, a file
@@ -106,6 +109,9 @@ func CheckComposeText(text string) error {
 		if m := includeRef.FindStringSubmatch(t); m != nil {
 			return fmt.Errorf("The file uses %s, which reads other files. ferrybox takes one file: put everything in it.", m[2])
 		}
+	}
+	if explicitKey.MatchString(text) {
+		return errors.New("The file uses a \"? key\" (an explicit key). Write the key out on its line, as key: value.")
 	}
 	if aliasKey.MatchString(text) {
 		return errors.New("The file uses an alias (*name) as a key. Write the key out.")

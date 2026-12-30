@@ -44,12 +44,30 @@ const stopBody = `ids=$(docker ps -q --filter label=` + LabelApp + `=@APP@ --fil
 ans ok
 `
 
-// takeBody is "take it as it is": with no helper of the deployment running,
-// it says which version the current link names.
-const takeBody = `for u in @UNITS@; do
+// runningShell sets $v to the versions of the environment that run now
+// ("2", "1 2" or ""), from the containers' labels. Docker that does not
+// answer is a failure, never "nothing runs".
+const runningShell = `ids=$(docker ps -q --filter label=` + LabelApp + `=@APP@ --filter label=` + LabelEnvironment + `=@ENV@) || ans failed
+v=$(for c in $ids; do docker inspect --format '{{index .Config.Labels "` + LabelVersion + `"}}' "$c"; done 2>/dev/null | grep -E '^[0-9]+$' | sort -un | tr '\n' ' ' | sed 's/ *$//')
+`
+
+// lookBody says which versions run (Take's question, before the yes).
+const lookBody = runningShell + `ans ok "$v"
+`
+
+// adoptBody is "take it as it is": with no helper of the deployment
+// running and the versions that run still @WANT@ (what the user was shown),
+// the current link names it.
+const adoptBody = `for u in @UNITS@; do
 	case $(systemctl is-active "$u" 2>/dev/null) in active | activating | deactivating | reloading) ans running ;; esac
 done
-ans ok "$cur"
+` + runningShell + `[ "$v" = "@WANT@" ] || ans differs "$v"
+if [ "$v" = "" ]; then rm -f "$e/current" || ans failed
+else
+	[ -f "$e/versions/$v/compose.yaml" ] || ans noversion
+	ln -sfn "versions/$v" "$e/current" || ans failed
+fi
+ans ok
 `
 
 const startBody = `[ ! -f "$e/data/compose.yaml" ] || docker compose -p @APP@_@ENV@_data -f "$e/data/compose.yaml" up -d --no-build --pull never || ans failed
@@ -66,7 +84,7 @@ const deleteBody = `ids=$(docker ps -aq --filter label=` + LabelApp + `=@APP@ --
 [ -z "$ids" ] || docker rm -f $ids >/dev/null || ans failed
 n=fbx_@APP@_@ENV@
 if docker network inspect "$n" >/dev/null 2>&1; then
-	[ "$(docker network inspect --format '{{index .Labels "` + LabelApp + `"}}/{{index .Labels "` + LabelEnvironment + `"}}' "$n")" = @APP@/@ENV@ ] && docker network rm "$n" >/dev/null
+	[ "$(docker network inspect --format '{{index .Labels "` + LabelApp + `"}}/{{index .Labels "` + LabelEnvironment + `"}}' "$n")" = @APP@/@ENV@ ] && { docker network disconnect -f "$n" ` + CaddyName + ` >/dev/null 2>&1; docker network rm "$n" >/dev/null; }
 fi
 for vol in @VOLUMES@; do
 	full=@APP@_@ENV@_$vol
@@ -90,6 +108,7 @@ type EnvOp struct {
 	Volumes []string
 	// Units are the helper units Take checks are not running.
 	Units []string
+	want  string // Adopt's versions, as lookBody says them
 }
 
 func (o EnvOp) run(ctx context.Context, r Runner, host, body string) (string, error) {
@@ -113,6 +132,11 @@ func (o EnvOp) run(ctx context.Context, r Runner, host, body string) (string, er
 	}
 	slices.Sort(vols)
 	script := strings.Replace(envOpScript, "@BODY@\n", body, 1)
+	if body == lookBody {
+		// A question only: never behind the host's lock.
+		script = strings.Replace(script, "exec 9>$top/apps/.lock\nflock -w 30 9 || ans busy\n", "", 1)
+	}
+	script = strings.ReplaceAll(script, "@WANT@", o.want)
 	script = strings.NewReplacer("@APP@", qa, "@ENV@", qe, "@OWNER@", o.Owner.ID, "@VOLUMES@", strings.Join(vols, " "), "@UNITS@", strings.Join(units, " ")).Replace(script)
 	out, err := r.Run(ctx, host, script, nil)
 	if err != nil {
@@ -133,6 +157,10 @@ func (o EnvOp) run(ctx context.Context, r Runner, host, body string) (string, er
 			return "", fmt.Errorf("%w: wait until it ends", ErrDeploying)
 		case "notours":
 			return "", fmt.Errorf("the volume %s is not ferrybox's: nothing more was removed", rest)
+		case "differs":
+			return "", fmt.Errorf("%w: what runs on the host changed (now %q): look again", ErrChanged, rest)
+		case "noversion":
+			return "", fmt.Errorf("%w: the host has no files of that version", ErrChanged)
 		case "running":
 			return "", fmt.Errorf("%w: the deployment's helper still runs on the host", ErrDeploying)
 		case "noroot":
@@ -163,16 +191,31 @@ func (o EnvOp) Delete(ctx context.Context, r Runner, host string) error {
 	return err
 }
 
-// Take says which version the environment's current link names on host,
-// under the host's lock, once no helper of Units runs (0 for none).
-func (o EnvOp) Take(ctx context.Context, r Runner, host string) (int, error) {
-	out, err := o.run(ctx, r, host, takeBody)
+// Running gives the versions of the environment that run on host now,
+// without the host's lock (a question only).
+func (o EnvOp) Running(ctx context.Context, r Runner, host string) ([]int, error) {
+	out, err := o.run(ctx, r, host, lookBody)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	n, err := strconv.Atoi(strings.TrimSpace(out))
-	if err != nil || n < 0 {
-		return 0, fmt.Errorf("%w: the host's current link makes no sense", ErrLost)
+	var vs []int
+	for _, f := range strings.Fields(out) {
+		n, err := strconv.Atoi(f)
+		if err != nil || n < 1 {
+			return nil, fmt.Errorf("%w: the host's answer makes no sense", ErrLost)
+		}
+		vs = append(vs, n)
 	}
-	return n, nil
+	return vs, nil
+}
+
+// Adopt is "take it as it is" on host: under the host's lock, with no unit
+// of Units active and exactly version want running (0: none), the current
+// link names want.
+func (o EnvOp) Adopt(ctx context.Context, r Runner, host string, want int) error {
+	if want > 0 {
+		o.want = strconv.Itoa(want)
+	}
+	_, err := o.run(ctx, r, host, adoptBody)
+	return err
 }

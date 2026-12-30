@@ -213,12 +213,25 @@ wait_healthy() {
 caddy_reload() {
 	docker exec fbx-caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile --address unix//run/caddy/admin.sock
 }
+caddy_uncut() { # under Caddy's lock: a load cut off (a ".old" folder left) is undone first, as ferrybox's own loads do
+	[ -d $top/caddy/.old ] || return 0
+	rm -rf $top/caddy/.cut
+	if [ -d $top/caddy/sites ]; then mv $top/caddy/sites $top/caddy/.cut || return 1; fi
+	mv $top/caddy/.old $top/caddy/sites && rm -rf $top/caddy/.cut
+}
 caddy_site() { # FILE: put FILE in place and load it; "" takes the site away
-	[ -d $top/caddy/sites ] || return 0
+	[ -d $top/caddy/sites ] || [ -d $top/caddy/.old ] || return 0
 	site=$top/caddy/sites/$app.$env.caddy
 	(
 		flock -w 60 8 || exit 1
-		if [ -n "$1" ]; then cp "$1" "$site.new" && chmod 600 "$site.new" && mv -f "$site.new" "$site"; else rm -f "$site"; fi
+		caddy_uncut || exit 1
+		# A file that did not arrive whole (a full disk) is a failure: the
+		# old site must not pass for the new one.
+		if [ -n "$1" ]; then
+			cp "$1" "$site.new" && chmod 600 "$site.new" && mv -f "$site.new" "$site" || { rm -f "$site.new"; exit 1; }
+		else
+			rm -f "$site" || exit 1
+		fi
 		caddy_reload
 	) 8>$top/caddy/.lock
 }
@@ -245,6 +258,14 @@ caddy_new() {
 	caddy_site "$d/site.caddy"
 }
 caddy_old() { # the kept site again; nothing when none was kept (Caddy was never changed)
+	if [ "${mode-}" = back ]; then
+		# A later run: the kept file is stale (domains and passwords may have
+		# changed since). Only the site ferrybox built from its record for
+		# FROM goes in; without one, the site stays as it is.
+		[ -f "$d/site.back.caddy" ] || return 0
+		caddy_site "$d/site.back.caddy"
+		return
+	fi
 	[ -f "$d/site.caddy" ] || return 0
 	if [ -f "$d/site.old.caddy" ]; then caddy_site "$d/site.old.caddy"; elif [ -e "$d/site.none" ]; then caddy_site ""; fi
 }

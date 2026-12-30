@@ -82,6 +82,8 @@ type Engine struct {
 	// serves the version that goes live (and the old one on the way back).
 	// nil: no Caddy (the helper leaves the site as it is).
 	Site SiteMaker
+	// Locks are the daemon's per-environment locks (nil: none).
+	Locks *EnvLocks
 	// Domains checks a new app's domains in its plan. nil: a new app with
 	// domains is refused (no Caddy).
 	Domains DomainChecker
@@ -589,6 +591,9 @@ func (e *Engine) Deploy(ctx context.Context, token string) (Deployment, error) {
 	envID := p.envID
 	host := p.plan.Host
 	if envID != 0 {
+		// A site change in the middle holds the environment: the deployment
+		// is made after it, and its launch takes the site it loaded.
+		defer e.Locks.Lock(p.plan.App, p.plan.Environment)()
 		u, err := e.unresolved(ctx, p.plan.App, p.plan.Environment, 0)
 		if err != nil {
 			return Deployment{}, err
@@ -738,7 +743,9 @@ func (e *Engine) run(ctx context.Context, id int64) {
 		e.end(ctx, d, StateStopped, CodeReplaced, "While it waited: "+msg)
 		return
 	}
+	unlock := e.Locks.Lock(d.App, d.Environment)
 	l, err := e.launchOf(ctx, d, false)
+	unlock()
 	if err != nil {
 		e.end(ctx, d, StateStopped, "", err.Error())
 		return
@@ -811,6 +818,17 @@ func (e *Engine) launchOf(ctx context.Context, d Deployment, back bool) (Launch,
 	slices.Sort(l.Volumes)
 	l.Volumes = slices.Compact(l.Volumes)
 	if back {
+		// The site of FROM as the record has it now (domains and passwords
+		// may have changed since the switch); none: the site stays.
+		if e.Site != nil && d.From > 0 {
+			fv, err := e.Store.Version(ctx, envID, d.From)
+			if err != nil {
+				return Launch{}, err
+			}
+			if l.Site, err = e.Site(ctx, d.App, d.Environment, fv); err != nil {
+				return Launch{}, fmt.Errorf("Caddy's site file could not be made: %w", err)
+			}
+		}
 		return l, nil
 	}
 	values, err := e.Store.Values(ctx, envID, v.Variables)
@@ -894,6 +912,14 @@ func (e *Engine) follow(ctx context.Context, d Deployment) {
 		}
 		lostSince = time.Time{}
 		o := Judge(d, rd)
+		// Stopped, but the host's current link is not what the record says
+		// (a launch whose answer was lost ran after all): it ends, and says
+		// so with other_writer, which Take accepts. Planning again alone
+		// would never help.
+		if o.State == StateStopped && o.Host != nil && o.Host.Current != d.From {
+			o.Code = CodeOtherWriter
+			o.Error = fmt.Sprintf("Version %d serves on the host, not %d as ferrybox's record says. Take it as it is, or look on the host.", o.Host.Current, d.From)
+		}
 		now := e.now()
 		d.Heard = &now
 		was, wasCode := d.State, d.Code
@@ -959,6 +985,15 @@ func (e *Engine) end(ctx context.Context, d Deployment, s State, code, msg strin
 		if err := e.Store.SetCurrent(ctx, envID, cur); err != nil {
 			e.log().Error("apps: set current", "id", d.ID, "err", err)
 		}
+		// The helper loaded the site of what serves now: "not loaded yet"
+		// of an earlier change is over.
+		if ps, ok := e.Store.(interface {
+			SetProxyError(ctx context.Context, environment int64, msg string) error
+		}); ok {
+			if err := ps.SetProxyError(ctx, envID, ""); err != nil {
+				e.log().Error("apps: proxy error", "id", d.ID, "err", err)
+			}
+		}
 	}
 	e.changed("apps", 0)
 	e.ended(d)
@@ -1014,7 +1049,9 @@ func (e *Engine) Stop(ctx context.Context, id int64) (Deployment, error) {
 		if i := slices.IndexFunc(ds, func(x Deployment) bool { return x.ID == d.ID || launched(x) }); i < 0 || ds[i].ID != d.ID {
 			return d, errors.New("a newer deployment of this environment came after this one: only the newest can go back")
 		}
+		unlock := e.Locks.Lock(d.App, d.Environment)
 		l, err := e.launchOf(ctx, d, true)
+		unlock()
 		if err != nil {
 			return d, err
 		}
@@ -1056,40 +1093,84 @@ func (e *Engine) Stop(ctx context.Context, id int64) (Deployment, error) {
 // running, the record takes the version the host's current link names, and
 // the deployment ends as stopped, saying so.
 func (e *Engine) Take(ctx context.Context, id int64) (Deployment, error) {
-	d, err := e.Store.Deployment(ctx, id)
+	v, err := e.TakeLook(ctx, id)
 	if err != nil {
 		return Deployment{}, err
 	}
-	if d.State != StateUnknown || d.Code != CodeOtherWriter && d.Code != CodeHelperGone {
-		return d, fmt.Errorf("%w: only a deployment that is unknown after its helper ended can be taken as it is", ErrChanged)
+	return e.TakeAs(ctx, id, v)
+}
+
+// takeable gives d and its EnvOp when d can be taken as it is.
+func (e *Engine) takeable(ctx context.Context, id int64) (Deployment, EnvOp, error) {
+	d, err := e.Store.Deployment(ctx, id)
+	if err != nil {
+		return Deployment{}, EnvOp{}, err
+	}
+	// Unknown after its helper ended, or stopped because the host serves
+	// another version than the record says.
+	if !(d.State == StateUnknown && (d.Code == CodeOtherWriter || d.Code == CodeHelperGone) || d.State == StateStopped && d.Code == CodeOtherWriter) {
+		return d, EnvOp{}, fmt.Errorf("%w: only a deployment that is unknown after its helper ended, or that found another version serving, can be taken as it is", ErrChanged)
 	}
 	if busy, ok := e.queue.Busy(d.Host); ok {
-		return d, fmt.Errorf("%w (deployment %d runs on %s)", ErrDeploying, busy, d.Host)
+		return d, EnvOp{}, fmt.Errorf("%w (deployment %d runs on %s)", ErrDeploying, busy, d.Host)
+	}
+	owner, err := e.Store.Owner(ctx, e.OwnerName)
+	if err != nil {
+		return d, EnvOp{}, err
+	}
+	return d, EnvOp{App: d.App, Environment: d.Environment, Owner: owner, Units: []string{Unit(d.ID, d.Run, false), Unit(d.ID, d.Run, true)}}, nil
+}
+
+// TakeLook says which version runs on the host for an unknown deployment:
+// what Take would record, for the user to see before the yes. Two versions
+// at once, or one ferrybox has no record of, can't be taken.
+func (e *Engine) TakeLook(ctx context.Context, id int64) (int, error) {
+	d, op, err := e.takeable(ctx, id)
+	if err != nil {
+		return 0, err
+	}
+	vs, err := op.Running(ctx, e.Runner, d.Host)
+	if err != nil {
+		return 0, err
+	}
+	if len(vs) > 1 {
+		return 0, fmt.Errorf("%w: versions %s run at once on %s: stop the environment first, then take it", ErrChanged, strings.Trim(fmt.Sprint(vs), "[]"), d.Host)
+	}
+	if len(vs) == 0 {
+		return 0, nil
+	}
+	envID, err := e.Store.EnvironmentID(ctx, d.App, d.Environment)
+	if err != nil {
+		return 0, err
+	}
+	if _, err := e.Store.Version(ctx, envID, vs[0]); err != nil {
+		return 0, fmt.Errorf("%w: the host runs version %d, which ferrybox has no record of: look on the host", ErrChanged, vs[0])
+	}
+	return vs[0], nil
+}
+
+// TakeAs is "take it as it is" once the user saw that version v runs (0:
+// none): under the host's lock, with no helper of it running and still v
+// running, the host's current link and the record name v, and the
+// deployment ends as stopped, saying so.
+func (e *Engine) TakeAs(ctx context.Context, id int64, v int) (Deployment, error) {
+	d, op, err := e.takeable(ctx, id)
+	if err != nil {
+		return d, err
 	}
 	envID, err := e.Store.EnvironmentID(ctx, d.App, d.Environment)
 	if err != nil {
 		return d, err
 	}
-	owner, err := e.Store.Owner(ctx, e.OwnerName)
-	if err != nil {
+	if err := op.Adopt(ctx, e.Runner, d.Host, v); err != nil {
 		return d, err
 	}
-	op := EnvOp{App: d.App, Environment: d.Environment, Owner: owner, Units: []string{Unit(d.ID, d.Run, false), Unit(d.ID, d.Run, true)}}
-	cur, err := op.Take(ctx, e.Runner, d.Host)
-	if err != nil {
+	if err := e.Store.SetCurrent(ctx, envID, v); err != nil {
 		return d, err
 	}
-	if cur > 0 {
-		if _, err := e.Store.Version(ctx, envID, cur); err != nil {
-			return d, fmt.Errorf("%w: the host serves version %d, which ferrybox has no record of: look on the host", ErrChanged, cur)
-		}
-	}
-	if err := e.Store.SetCurrent(ctx, envID, cur); err != nil {
-		return d, err
-	}
-	msg := fmt.Sprintf("Taken as it is: the host serves version %d.", cur)
-	if cur == 0 {
-		msg = "Taken as it is: no version of it serves on the host."
+	msg := fmt.Sprintf("Taken as it is: version %d runs on the host, and is the current one now.", v)
+	if v == 0 {
+		msg = "Taken as it is: no version of it runs on the host."
 	}
 	e.end(ctx, d, StateStopped, CodeByUser, msg)
 	return e.Store.Deployment(ctx, id)

@@ -309,7 +309,7 @@ func TestRev2BadSiteLeft(t *testing.T) {
 	_ = os.MkdirAll(d, 0o755)
 	_ = os.MkdirAll(filepath.Join(top, "caddy/sites"), 0o755)
 	_ = os.WriteFile(filepath.Join(d, "site.caddy"), []byte("bad site\n"), 0o600)
-	fns := helperFuncs(t, "say", "js", "step", "end_step", "write_state", "finish", "caddy_reload", "caddy_site", "caddy_new", "caddy_old", "set_current", "bring_back")
+	fns := helperFuncs(t, "say", "js", "step", "end_step", "write_state", "finish", "caddy_reload", "caddy_uncut", "caddy_site", "caddy_new", "caddy_old", "set_current", "bring_back")
 	out := runSh(t, "top="+top+" e="+e+" d="+d+` app=shop env=production id=1 run=run001 FROM=0 TO=1 STOP_SECONDS=1 state=x current=0 code= error= started=2026-01-02T03:04:05Z ended= unit=u helper=h step_now=
 `+macStubs+`docker() { return 1; }
 `+fns+`step switching

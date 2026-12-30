@@ -83,7 +83,7 @@ func (s *Daemon) startEngine(ctx context.Context) (func(context.Context) error, 
 		reg = &Registry{}
 	}
 	e := &Engine{Store: s.store, Runner: runner, Registry: reg, Events: daemonEvents{s},
-		OwnerName: "ferrybox on " + cmpStr(name, "this computer"), Site: s.siteFile, Domains: s.checkDomains}
+		OwnerName: "ferrybox on " + cmpStr(name, "this computer"), Site: s.siteFile, Domains: s.checkDomains, Locks: &s.envLocks}
 	s.hooks.mu.Lock()
 	for _, src := range s.hooks.sources {
 		e.AddSource(src)
@@ -595,10 +595,21 @@ func (s *Daemon) takeDeployment(w http.ResponseWriter, r *http.Request) {
 		engineErr(w, err)
 		return
 	}
-	if !s.confirmed(w, r, fmt.Sprintf("take %d run %q", d.ID, d.Run), fmt.Sprintf("This ends deployment %d as it is: ferrybox reads which version %s serves and records that. Nothing on the host changes.", d.ID, d.Host)) {
+	// What runs is read first and said before the yes; the token is for
+	// that version, and the take checks it again under the host's lock.
+	v, err := s.engine.TakeLook(r.Context(), id)
+	if err != nil {
+		engineErr(w, err)
 		return
 	}
-	d, err = s.engine.Take(r.Context(), id)
+	what := fmt.Sprintf("Version %d runs on %s: ferrybox takes it as the current one", v, d.Host)
+	if v == 0 {
+		what = fmt.Sprintf("No version of it runs on %s: ferrybox records none as current", d.Host)
+	}
+	if !s.confirmed(w, r, fmt.Sprintf("take %d run %q version %d", d.ID, d.Run, v), what+", and deployment "+strconv.FormatInt(d.ID, 10)+" ends. Nothing else on the host changes.") {
+		return
+	}
+	d, err = s.engine.TakeAs(r.Context(), id, v)
 	if err != nil {
 		engineErr(w, err)
 		return
@@ -608,10 +619,15 @@ func (s *Daemon) takeDeployment(w http.ResponseWriter, r *http.Request) {
 
 // hostGone says whether host does not answer now (a short try).
 func (s *Daemon) hostGone(ctx context.Context, op EnvOp, host string) bool {
+	// Asked without the host's lock: a deployment that holds it means the
+	// host is there (busy), never gone.
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	_, err := op.run(ctx, s.engine.Runner, host, "ans ok\n")
-	return err != nil && (errors.Is(err, ErrLost) || errors.Is(err, ErrNoAnswer) || ctx.Err() != nil)
+	out, err := s.engine.Runner.Run(ctx, host, "echo ferrybox:here\n", nil)
+	if err == nil {
+		return !strings.Contains(out, "ferrybox:here")
+	}
+	return errors.Is(err, ErrLost) || errors.Is(err, ErrNoAnswer) || ctx.Err() != nil
 }
 
 func (s *Daemon) deleteApp(w http.ResponseWriter, r *http.Request) {

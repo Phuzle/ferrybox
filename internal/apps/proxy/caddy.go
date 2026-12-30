@@ -186,7 +186,8 @@ func caddyError(out string) string {
 // loadScript runs as root on the host with a tar of site files on stdin
 // (and .remove, the names of site files to remove). Under Caddy's lock it
 // first finishes a load that was cut off (a ".old" folder left: the files
-// before it go back). It then makes the new sites folder in a stage beside
+// before it go back), and joins Caddy to the networks of the sites it gets.
+// It then makes the new sites folder in a stage beside
 // the live one, has the running Caddy validate it, swaps the folders and
 // has Caddy reload. If Caddy refuses, the old folder goes back, so the files
 // on disk are always what Caddy runs and a restart of Caddy starts from
@@ -213,6 +214,16 @@ st=$(mktemp -d "$d/.stage.XXXXXX") || { say fail cannot make a folder; exit 5; }
 tidy() { rm -rf "$st"; }
 mkdir "$st/in" "$st/sites" && chmod 0700 "$st/sites" || { tidy; say fail cannot make a folder; exit 5; }
 tar -x -C "$st/in" -f - --no-same-owner --no-same-permissions 2>/dev/null || { tidy; say fail the files did not arrive whole; exit 5; }
+# Caddy reaches each site's containers by name: it joins the environment's
+# network (fbx_<app>_<env>) first, also for a domain added to an app that
+# runs. A network not there yet is joined by the deployment that makes it.
+for f in "$st"/in/*.caddy; do
+	[ -f "$f" ] || continue
+	n=${f##*/}; net=fbx_$(printf '%s' "${n%.caddy}" | tr . _)
+	docker network inspect "$net" >/dev/null 2>&1 || continue
+	docker inspect --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' ` + apps.CaddyName + ` 2>/dev/null | tr ' ' '\n' | grep -qx "$net" && continue
+	docker network connect "$net" ` + apps.CaddyName + ` >/dev/null 2>&1 || { tidy; say fail Caddy could not join the network $net; exit 5; }
+done
 for f in "$d"/sites/*.caddy; do
 	[ -f "$f" ] || continue
 	cp -p "$f" "$st/sites/" || { tidy; say fail cannot copy the site files, is the disk full? Nothing was changed; exit 5; }

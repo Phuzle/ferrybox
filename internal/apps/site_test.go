@@ -10,7 +10,7 @@ import (
 // T-122 point 2: each deployment sends the site file for the version going
 // live, and going back puts the site that served before in place again.
 func TestHelperSiteGoesBack(t *testing.T) {
-	fns := helperFuncs(t, "caddy_reload", "caddy_site", "caddy_keep", "caddy_new", "caddy_old")
+	fns := helperFuncs(t, "caddy_reload", "caddy_uncut", "caddy_site", "caddy_keep", "caddy_new", "caddy_old")
 	stub := "flock() { :; }\ndocker() { echo \"docker $*\" >> \"$top/docker.log\"; }\n"
 	for _, c := range []struct {
 		name, before, steps, want string // before "" = no site yet; want "" = no site
@@ -59,7 +59,7 @@ func TestHelperSiteGoesBack(t *testing.T) {
 // Without a site file (no domains) or without Caddy on the host nothing is
 // touched.
 func TestHelperSiteNothingToDo(t *testing.T) {
-	fns := helperFuncs(t, "caddy_reload", "caddy_site", "caddy_keep", "caddy_new", "caddy_old", "caddy_join")
+	fns := helperFuncs(t, "caddy_reload", "caddy_uncut", "caddy_site", "caddy_keep", "caddy_new", "caddy_old", "caddy_join")
 	top := t.TempDir()
 	d := filepath.Join(top, "d")
 	if err := os.MkdirAll(d, 0o700); err != nil {
