@@ -9,6 +9,7 @@ import { Facts, Failed, Nothing, PageHeader, Reading, Section } from "@/componen
 import { State, Why } from "@/components/state"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { errorMessage, runAction } from "@/lib/actions"
@@ -249,6 +250,7 @@ export function HostForAppsPage({ name }: { name: string }) {
               </Table>
             )}
           </Section>
+          <PublicAddress host={h.host} />
           <Section title="On the host" plain>
             <ul className="flex flex-col gap-1 border-t pt-3 font-mono text-xs text-muted-foreground">
               <li>/opt/ferrybox/apps/&lt;app&gt;/&lt;environment&gt;/</li>
@@ -320,5 +322,38 @@ export function HostForAppsPage({ name }: { name: string }) {
         </>
       )}
     </>
+  )
+}
+
+// PublicAddress (T-116 should 16): the address DNS records point at, typed
+// when ferrybox can't see it (the host is behind NAT, a jump host or a
+// tunnel). Kept on the host; the domain checks use it.
+function PublicAddress({ host }: { host: string }) {
+  const [value, setValue] = React.useState("")
+  const [busy, setBusy] = React.useState(false)
+  const save = async (address: string) => {
+    setBusy(true)
+    const r = await runAction(() => appsApi.setAddress(host, address), { success: address ? `${host}'s address is ${address}` : `${host}'s typed address is forgotten`, error: "Could not keep the address", invalidate: ["/v1/apps"] })
+    setBusy(false)
+    if (r.ok) setValue("")
+  }
+  return (
+    <Section title="Public address" note="Only when ferrybox can't see it: behind NAT or a tunnel" plain>
+      <form
+        className="flex flex-wrap items-center gap-2"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void save(value.trim())
+        }}
+      >
+        <Input value={value} onChange={(e) => setValue(e.target.value)} placeholder="203.0.113.10" className="w-56 font-mono" aria-label={`Public address of ${host}`} autoComplete="off" spellCheck={false} />
+        <Button type="submit" variant="outline" disabled={busy || !value.trim()}>
+          Keep
+        </Button>
+        <Button type="button" variant="ghost" disabled={busy} onClick={() => void save("")}>
+          Forget the typed one
+        </Button>
+      </form>
+    </Section>
   )
 }

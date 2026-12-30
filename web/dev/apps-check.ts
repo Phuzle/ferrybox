@@ -99,6 +99,15 @@ await appsApi.start("shop", "production")
 const afterStart = await request<{ environments: { stopped?: boolean }[] }>("GET", "/v1/apps/shop")
 ok("start: no longer stopped", !afterStart.environments[0].stopped, afterStart.environments[0])
 
+// ---- Save as template, as save-template.tsx does: preview, then save
+
+const preview = await appsApi.saveTemplate("shop", "production", { name: "shop-copy", title: "Shop copy", preview: true })
+ok("save template: the preview lists what it keeps", Array.isArray(preview.kept) || preview.kept === undefined, preview)
+const saved = await appsApi.saveTemplate("shop", "production", { name: "shop-copy", title: "Shop copy" })
+ok("save template: saved", saved.name === "shop-copy", saved)
+const again = await fails(appsApi.saveTemplate("shop", "production", { name: "shop-copy", title: "Shop copy" }))
+ok("save template: a taken name is name_taken", again && errorCode(again) === "name_taken", again?.body)
+
 // ---- delete with a volume, as settings.tsx does: short names
 
 const full = await fails(appsApi.remove("shop", ["shop_production_db-data"]))
