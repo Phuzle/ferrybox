@@ -70,8 +70,9 @@ func TestR2BLexers(t *testing.T) {
 		"standard_conforming_strings off": "SET standard_conforming_strings = off;\nSELECT 'a\\'';\n\\! touch /tmp/owned\n-- ';\n",
 	} {
 		d := strings.Replace(pgDump, "SET statement", bad+"SET statement", 1)
-		_, err := Inspect(Postgres, strings.NewReader(d))
-		t.Logf("postgres accepted=%v  %s %v", err == nil, name, err)
+		if _, err := Inspect(Postgres, strings.NewReader(d)); err == nil {
+			t.Errorf("postgres accepted: %s", name)
+		}
 	}
 	my := "-- MySQL dump 10.13  Distrib 8.4.3, for Linux (x86_64)\n-- Server version\t8.4.3\n%s-- Dump completed\n"
 	for name, bad := range map[string]string{
@@ -79,11 +80,12 @@ func TestR2BLexers(t *testing.T) {
 		"NO_BACKSLASH_ESCAPES":                      "SET sql_mode='NO_BACKSLASH_ESCAPES';\nSELECT 'a\\';\n\\! touch /tmp/owned\n';\n",
 		"/*M! is a plain comment in MySQL's client": "/*M! ' */\n\\! touch /tmp/owned\n' */;\n",
 	} {
-		_, err := Inspect(MySQL, strings.NewReader(fmt.Sprintf(my, bad)))
-		t.Logf("mysql    accepted=%v  %s %v", err == nil, name, err)
+		if _, err := Inspect(MySQL, strings.NewReader(fmt.Sprintf(my, bad))); err == nil {
+			t.Errorf("mysql accepted: %s", name)
+		}
 	}
-	if !strings.Contains(myScript, "binary-mode") {
-		t.Log("the mysql client runs without --binary-mode: client commands are on")
+	if !strings.Contains(myScript, "--binary-mode") {
+		t.Error("the mysql client runs without --binary-mode: client commands are on")
 	}
 }
 
@@ -190,14 +192,22 @@ func TestR2BQuietCuts(t *testing.T) {
 		if _, err := exec.LookPath(sh); err != nil {
 			continue
 		}
-		for _, c := range []struct{ name, docker, env, swap string }{
-			{"plain", "", "", "echo swapped"},
-			{"stop fails", `[ "$1" != stop ] || exit 1`, "", "echo swapped"},
-			{"swap fails", "", "", "exit 7"},
-			{"docker ps fails", `[ "$1" != ps ] || exit 1`, "", "echo swapped"},
-			{"start fails", `[ "$1" != start ] || exit 1`, "", "echo swapped"},
-			{"no temp folder", "", "TMPDIR=/nonexistent", "echo swapped"},
-			{"killed in the swap", "", "", "kill -9 $PPID; sleep 0.3"},
+		// fails: the script fails; swapped: the command ran to its end;
+		// stops/starts: docker stop and start ran; left: the stopped list
+		// stays for settle to start them.
+		for _, c := range []struct {
+			name, docker, env, swap       string
+			fails, swapped, stops, starts bool
+			left                          bool
+			says                          string
+		}{
+			{"plain", "", "", "echo swapped", false, true, true, true, false, ""},
+			{"stop fails", `[ "$1" != stop ] || exit 1`, "", "echo swapped", true, false, true, true, false, "nothing was changed"},
+			{"swap fails", "", "", "exit 7", true, false, true, true, false, ""},
+			{"docker ps fails", `[ "$1" != ps ] || exit 1`, "", "echo swapped", true, false, false, false, false, "nothing was changed"},
+			{"start fails", `[ "$1" != start ] || exit 1`, "", "echo swapped", false, true, true, true, false, "did not start again"},
+			{"no temp folder", "", "TMPDIR=/nonexistent", "echo swapped", true, false, false, false, false, "no temporary folder"},
+			{"killed in the swap", "", "", "kill -9 $PPID; sleep 0.3", true, false, true, false, true, ""},
 		} {
 			dir := t.TempDir()
 			log := filepath.Join(dir, "log")
@@ -206,12 +216,18 @@ func TestR2BQuietCuts(t *testing.T) {
 			if c.name == "no temp folder" { // macOS mktemp falls back; make it fail
 				_ = os.WriteFile(filepath.Join(dir, "mktemp"), []byte("#!/bin/sh\nexit 1\n"), 0o755)
 			}
-			cmd := exec.Command(sh, "-c", quietScript(filepath.Join(dir, "lock")), "sh", "shop", "production", "--", "sh", "-c", c.swap)
+			cmd := exec.Command(sh, "-c", quietScript(filepath.Join(dir, "lock"), "", "k1"), "sh", "shop", "production", "--", "sh", "-c", c.swap)
 			cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
 			out, err := cmd.CombinedOutput()
 			time.Sleep(50 * time.Millisecond)
 			b, _ := os.ReadFile(log)
-			t.Logf("%-4s %-18s err=%v out=%q\n%s", sh, c.name, err, out, b)
+			calls := string(b)
+			_, statErr := os.Stat(filepath.Join(dir, ".swap-k1.stopped"))
+			got := struct{ fails, swapped, stops, starts, left bool }{err != nil, strings.Contains(string(out), "swapped\n"), strings.Contains(calls, "stop id1"), strings.Contains(calls, "start id1"), statErr == nil}
+			want := struct{ fails, swapped, stops, starts, left bool }{c.fails, c.swapped, c.stops, c.starts, c.left}
+			if got != want || !strings.Contains(string(out), c.says) {
+				t.Errorf("%s %s: got %+v, want %+v; err=%v out=%q\n%s", sh, c.name, got, want, err, out, calls)
+			}
 		}
 	}
 }

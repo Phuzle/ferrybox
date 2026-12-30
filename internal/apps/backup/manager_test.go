@@ -200,7 +200,7 @@ func TestManagerFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	r = waitState(t, m, r.ID)
-	if r.State != StateReady || len(r.Tables) != 1 || r.Tables[0] != (Compare{Name: "public.items", Backup: 2, Now: 1}) {
+	if r.State != StateReady || len(r.Tables) != 1 || r.Tables[0] != (Compare{Name: "public.items", Backup: 2, Now: 1, NowAbout: true}) {
 		t.Fatalf("after the load: %+v", r)
 	}
 

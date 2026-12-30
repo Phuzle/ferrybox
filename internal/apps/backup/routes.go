@@ -56,11 +56,15 @@ var Patterns = []string{
 	"POST " + prefix + "/databases/{service}/restore/{id}/back",
 	"POST " + prefix + "/databases/{service}/restore/{id}/remove-old",
 	"POST " + prefix + "/fill-from/{from}",
+	// A swap whose end is not known, on a host that does not answer: the
+	// user says how it ended (a yes, as every step).
+	"POST " + prefix + "/databases/{service}/restore/{id}/took-place",
+	"POST " + prefix + "/databases/{service}/restore/{id}/did-not-take-place",
 }
 
 // handlers are Patterns' handlers, in their order.
 func (rt *Routes) handlers() []http.HandlerFunc {
-	return []http.HandlerFunc{rt.begin, rt.list, rt.get, rt.throwAway, rt.swap, rt.back, rt.removeOld, rt.fill}
+	return []http.HandlerFunc{rt.begin, rt.list, rt.get, rt.throwAway, rt.swap, rt.back, rt.removeOld, rt.fill, rt.tookPlace, rt.didNot}
 }
 
 // Register adds the routes to mux.
@@ -84,8 +88,12 @@ func fail(w http.ResponseWriter, err error) {
 	var need *ConfirmNeeded
 	switch {
 	case errors.As(err, &need):
-		writeJSON(w, http.StatusConflict, map[string]any{"code": "confirm_needed", "error": "This needs a yes: read the plan and send the request again with the confirm token.",
-			"confirm": need.Token, "expires": need.Expires, "plan": need.Plan, "warning": need.Warning})
+		body := map[string]any{"code": "confirm_needed", "error": "This needs a yes: read the plan and send the request again with the confirm token.",
+			"confirm": need.Token, "expires": need.Expires, "plan": need.Plan, "warning": need.Warning}
+		if need.Plan != nil && len(need.Plan.Warnings) > 0 {
+			body["warnings"] = need.Plan.Warnings // the screens show them before the yes
+		}
+		writeJSON(w, http.StatusConflict, body)
 	case errors.Is(err, ErrBusy):
 		writeErr(w, http.StatusConflict, "deploying", err)
 	case errors.Is(err, confirm.ErrStale):
@@ -218,6 +226,16 @@ func (rt *Routes) throwAway(w http.ResponseWriter, r *http.Request) {
 func (rt *Routes) swap(w http.ResponseWriter, r *http.Request)      { rt.act(w, r, rt.M.Swap) }
 func (rt *Routes) back(w http.ResponseWriter, r *http.Request)      { rt.act(w, r, rt.M.Back) }
 func (rt *Routes) removeOld(w http.ResponseWriter, r *http.Request) { rt.act(w, r, rt.M.RemoveOld) }
+func (rt *Routes) tookPlace(w http.ResponseWriter, r *http.Request) {
+	rt.act(w, r, func(ctx context.Context, id int64, token string) (Restore, error) {
+		return rt.M.Decide(ctx, id, true, token)
+	})
+}
+func (rt *Routes) didNot(w http.ResponseWriter, r *http.Request) {
+	rt.act(w, r, func(ctx context.Context, id int64, token string) (Restore, error) {
+		return rt.M.Decide(ctx, id, false, token)
+	})
+}
 
 // fill fills one data service of the environment from the same service of
 // environment {from}. ?service= names it; it may be left out when there is

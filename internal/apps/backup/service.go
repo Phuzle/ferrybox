@@ -51,7 +51,7 @@ func (s *Service) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 			_ = os.Remove(f)
 		}
 	}
-	s.m = &Manager{DB: h.DB().DB, Engine: &Engine{Run: Local{}}, Log: h.Logger(), Hosts: s.runner, Owner: s.owner}
+	s.m = &Manager{DB: h.DB().DB, Engine: &Engine{Run: Local{}}, Log: h.Logger(), Hosts: s.runner, Owner: s.owner, Gone: s.gone}
 	if err := s.m.Start(ctx); err != nil {
 		return nil, err
 	}
@@ -68,6 +68,26 @@ func (s *Service) runner(host string) Runner {
 		return failRunner{err}
 	}
 	return FromHost(l)
+}
+
+// gone says whether t's environment or host was forgotten (only a sure
+// "not found" counts).
+func (s *Service) gone(ctx context.Context, t Target) bool {
+	if s.Apps == nil || s.Apps() == nil {
+		return false
+	}
+	st := s.Apps()
+	if t.App != "" {
+		if _, err := st.Environment(ctx, t.App, t.Environment); errors.Is(err, apps.ErrNotFound) {
+			return true
+		}
+	}
+	if t.Host != "" {
+		if _, err := st.Host(ctx, t.Host); errors.Is(err, apps.ErrNotFound) {
+			return true
+		}
+	}
+	return false
 }
 
 // owner is this ferrybox's id, as the engine writes it to its hosts.

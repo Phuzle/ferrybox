@@ -243,7 +243,8 @@ export type Restore = {
   // the host again in the background, and nothing can be done meanwhile.
   state: "loading" | "ready" | "swapped" | "thrown_away" | "failed" | "unknown"
   progress?: number | string
-  tables?: { name: string; backup: number; now: number }[]
+  // now_about: now is the server's estimate, not counted.
+  tables?: { name: string; backup: number; now: number; now_about?: boolean }[]
   error?: string
   confirm?: string
   can_go_back?: boolean
@@ -414,6 +415,10 @@ export const appsApi = {
   swap: (app: string, env: string, service: string, id: Restore["id"], token?: string) => restoreStep(R(app, env, service, id, "swap"), token),
   goBack: (app: string, env: string, service: string, id: Restore["id"], token?: string) => restoreStep(R(app, env, service, id, "back"), token),
   removeOld: (app: string, env: string, service: string, id: Restore["id"], token?: string) => restoreStep(R(app, env, service, id, "remove-old"), token),
+  // A swap whose end is not known, on a host that does not answer: the
+  // user says how it ended.
+  tookPlace: (app: string, env: string, service: string, id: Restore["id"], token?: string) => restoreStep(R(app, env, service, id, "took-place"), token),
+  didNotTakePlace: (app: string, env: string, service: string, id: Restore["id"], token?: string) => restoreStep(R(app, env, service, id, "did-not-take-place"), token),
   throwAway: (app: string, env: string, service: string, id: Restore["id"]) => request<Restore>("DELETE", R(app, env, service, id)),
   // Save as template: preview answers what would be kept; a taken name is
   // 409 name_taken until replace.

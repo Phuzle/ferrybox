@@ -1115,6 +1115,22 @@ const routes: (Omit<AppsRoute, "handle"> & { handle: (c: C) => Response | Promis
     Object.assign(r, { state: "ready", can_go_back: false })
     return json(200, restoreView(r))
   } },
+  // A swap whose end is not known: the user says how it ended (as Go's
+  // Decide).
+  ...(["took-place", "did-not-take-place"] as const).map((how) => ({ method: "POST", pattern: `${E}/databases/{service}/restore/{id}/${how}`, handle: (c: C) => {
+    const g = find(c)
+    if (g instanceof Response) return g
+    const r = g.w.restores.get(Number(c.p.id))
+    if (!r) return fail(404, `no restore ${c.p.id}`)
+    if (r.state !== "unknown") return fail(409, `the restore is ${r.state}`, "wrong_state")
+    const back = typeof r.progress === "string" && /back/i.test(r.progress)
+    const no = c.confirm(`${how}:${r.id}`, askAgain("ferrybox takes your word for it and stops asking the host."))
+    if (no) return no
+    const took = how === "took-place"
+    const state = took !== back ? "swapped" : "ready"
+    Object.assign(r, { state, can_go_back: state === "swapped", progress: undefined, unknownUntil: undefined, error: took ? undefined : "It did not take place, as you said; the host was not asked." })
+    return json(200, restoreView(r))
+  } })),
   { method: "POST", pattern: `${E}/databases/{service}/restore/{id}/remove-old`, handle: (c) => {
     const g = find(c)
     if (g instanceof Response) return g

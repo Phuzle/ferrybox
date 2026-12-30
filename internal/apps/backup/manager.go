@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Phuzle/ferrybox/internal/apps"
 	"github.com/Phuzle/ferrybox/internal/confirm"
 )
 
@@ -70,6 +71,8 @@ type Compare struct {
 	Name   string `json:"name"`
 	Backup int64  `json:"backup"`
 	Now    int64  `json:"now"`
+	// NowAbout: Now is the server's estimate ("about 1,200").
+	NowAbout bool `json:"now_about,omitempty"`
 }
 
 // ConfirmNeeded is the answer to a first request: nothing changed, and the
@@ -105,12 +108,16 @@ type Manager struct {
 	Log      *slog.Logger
 	// Owner gives this ferrybox's id for swaps on app hosts (nil: none).
 	Owner func() string
+	// Gone says whether t's app, environment or host was forgotten (nil:
+	// never): a swap that waits to be settled there ends.
+	Gone func(ctx context.Context, t Target) bool
 
 	mu   sync.Mutex
 	busy map[string]bool
-	// settling: keys held only to ask again after a swap whose end was
-	// not seen; nothing runs for them (Busy leaves them out).
+	// settling: databases held by a swap that waits to be settled (no
+	// command of it runs; Busy leaves them out), and how to stop each.
 	settling map[string]bool
+	settlers map[int64]context.CancelFunc
 	wg       sync.WaitGroup
 	ctx      context.Context
 	cancel   context.CancelFunc
@@ -286,7 +293,7 @@ func compare(backup, now Look) []Compare {
 		if !ok {
 			n = -1
 		}
-		out = append(out, Compare{Name: t.Name, Backup: t.Rows, Now: n})
+		out = append(out, Compare{Name: t.Name, Backup: t.Rows, Now: n, NowAbout: now.About && ok})
 	}
 	return out
 }
@@ -529,6 +536,10 @@ func (m *Manager) settle(ctx context.Context, r Restore, back bool, in, out stri
 		m.set(r.ID, fromState(back), "", "", nil, 0)
 		return cause
 	}
+	if errors.Is(cause, apps.ErrOtherOwner) { // said before anything ran
+		m.set(r.ID, fromState(back), "", "Nothing was changed: "+cause.Error()+".", nil, 0)
+		return cause
+	}
 	var re *RunError
 	s := &settling{r: r, back: back, in: in, out: out, cause: cause, began: m.now(),
 		ended: errors.As(cause, &re) && re.Code != 255 && re.Code >= 0}
@@ -553,43 +564,110 @@ func (m *Manager) settle(ctx context.Context, r Restore, back bool, in, out stri
 		defer m.wg.Done()
 		m.settleLater(s, time.Second)
 	}()
-	return fmt.Errorf("%w; ferrybox does not know yet whether it took place, and asks the host again", cause)
+	// The answer is the restore, unknown: the screen shows it so.
+	return nil
 }
 
 // settleLater asks until it can tell, holding the database; first after
 // wait (0: at once).
 func (m *Manager) settleLater(s *settling, wait time.Duration) {
+	ctx, cancel := context.WithCancel(m.ctx)
+	defer cancel()
 	key := dbKey(s.r.Target)
+	m.mu.Lock()
+	if m.settlers == nil {
+		m.settlers, m.settling = map[int64]context.CancelFunc{}, map[string]bool{}
+	}
+	m.settlers[s.r.ID] = cancel
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		delete(m.settlers, s.r.ID)
+		m.mu.Unlock()
+	}()
 	for !m.hold(key) { // the step that began it lets go first
 		select {
-		case <-m.ctx.Done():
+		case <-ctx.Done():
 			return
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
-	defer m.release(key)
 	m.mu.Lock()
-	if m.settling == nil {
-		m.settling = map[string]bool{}
-	}
 	m.settling[key] = true
 	m.mu.Unlock()
 	defer func() {
 		m.mu.Lock()
 		delete(m.settling, key)
 		m.mu.Unlock()
+		m.release(key)
 	}()
 	for {
 		select {
-		case <-m.ctx.Done():
+		case <-ctx.Done():
 			return
 		case <-time.After(wait):
 		}
-		if done, _ := m.look(m.ctx, s); done {
+		if m.Gone != nil && m.Gone(ctx, s.r.Target) {
+			m.set(s.r.ID, StateFailed, "", "The app or its host was forgotten before ferrybox could tell whether the swap took place.", nil, 0)
+			return
+		}
+		if done, _ := m.look(ctx, s); done {
 			return
 		}
 		wait = min(max(2*wait, time.Second), 30*time.Second)
 	}
+}
+
+// Decide ends an unknown swap with what the user says (took: it took place,
+// else not), for a host that does not answer any more. It needs a yes.
+func (m *Manager) Decide(ctx context.Context, id int64, took bool, token string) (Restore, error) {
+	r, err := m.Get(ctx, id)
+	if err != nil {
+		return r, err
+	}
+	if r.State != StateUnknown {
+		return r, fmt.Errorf("%w: the restore is %s", ErrState, r.State)
+	}
+	back := r.Progress == progressBack
+	what, said := "the swap", "took place"
+	if back {
+		what = "going back"
+	}
+	if !took {
+		said = "did not take place"
+	}
+	target := fmt.Sprintf("restore %d decide %v: ferrybox takes it that %s %s, without asking the host again. If that is wrong, the screens show the other database than the one in use.", id, took, what, said)
+	if token == "" {
+		tok, exp := m.Tokens.Issue(m.now(), target)
+		return r, &ConfirmNeeded{Token: tok, Expires: exp, Target: target, Warning: confirmText(target)}
+	}
+	if _, err := m.Tokens.Take(m.now(), token, target); err != nil {
+		return r, err
+	}
+	m.mu.Lock()
+	stop := m.settlers[id]
+	m.mu.Unlock()
+	if stop != nil {
+		stop()
+	}
+	key := dbKey(r.Target)
+	if err := wait(ctx, 10*time.Second, 50*time.Millisecond, func() (bool, error) { return m.hold(key), nil }); err != nil {
+		return r, fmt.Errorf("%w: something else is being done with this database", ErrState)
+	}
+	defer m.release(key)
+	if r, err = m.Get(ctx, id); err != nil || r.State != StateUnknown {
+		return r, err
+	}
+	note := []string{"you said " + what + " " + said + "; the host was not asked"}
+	switch {
+	case took && back:
+		m.wentBack(ctx, r, note)
+	case took:
+		m.swappedIn(ctx, r, note)
+	default:
+		m.set(r.ID, fromState(back), "", strings.ToUpper(what[:1])+what[1:]+" did not take place, as you said; the host was not asked.", nil, 0)
+	}
+	return m.Get(ctx, id)
 }
 
 func fromState(back bool) string {

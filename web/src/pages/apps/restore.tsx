@@ -23,7 +23,7 @@ import { Ask, Beta, link, StepBar } from "@/pages/apps/bits"
 
 const stages = ["Pick a backup", "Load into a new database", "Look", "Swap"]
 
-type Step = "load" | "swap" | "back" | "old"
+type Step = "load" | "swap" | "back" | "old" | "took" | "didNot"
 
 // open is a restore to pick up again after a reload: one that loads, waits
 // to be looked at, or was swapped and can still go back.
@@ -107,7 +107,7 @@ export function RestorePage({ app }: { app: string }) {
   // call is one step: without a token it asks (and gets one), with it it goes.
   const call = (what: Step, token?: string) => {
     if (what === "load") return appsApi.restore(app, env, b.service, pick!, token)
-    const f = what === "swap" ? appsApi.swap : what === "back" ? appsApi.goBack : appsApi.removeOld
+    const f = { swap: appsApi.swap, back: appsApi.goBack, old: appsApi.removeOld, took: appsApi.tookPlace, didNot: appsApi.didNotTakePlace }[what]
     return f(app, env, b.service, job!.id, token)
   }
   const words: Record<Step, { error: string; success: string }> = {
@@ -115,6 +115,8 @@ export function RestorePage({ app }: { app: string }) {
     swap: { error: "Could not swap", success: `${b.service} now has the backup from ${snap ? timeAgo(snap.made) : "before"}` },
     back: { error: "Could not go back", success: `${b.service} has its data from before the swap again` },
     old: { error: "Could not remove the old database", success: "Removed the old database. There is no way back now." },
+    took: { error: "Could not say so", success: "ferrybox takes it that it took place" },
+    didNot: { error: "Could not say so", success: "ferrybox takes it that it did not take place" },
   }
   const askFor = async (what: Step) => {
     setBusy(true)
@@ -126,7 +128,8 @@ export function RestorePage({ app }: { app: string }) {
     if (!asking) return
     setBusy(true)
     const w = words[asking.what]
-    const r = await runAction(() => call(asking.what, asking.confirm) as Promise<Restore>, { success: w.success, error: w.error, invalidate: asking.what === "load" ? undefined : ["/v1/apps"] })
+    // An answer that is still unknown shows so on the screen, not in a toast.
+    const r = await runAction(() => call(asking.what, asking.confirm) as Promise<Restore>, { success: (v: Restore) => (v.state === "unknown" ? undefined : w.success), error: w.error, invalidate: asking.what === "load" ? undefined : ["/v1/apps"] })
     setBusy(false)
     setAsking(undefined)
     if (r.ok) setJob(r.value)
@@ -136,6 +139,8 @@ export function RestorePage({ app }: { app: string }) {
     swap: { title: `Swap ${b.service}?`, body: "The app stops for a few seconds while the databases swap. Rows written since the backup are lost.", action: "Swap" },
     back: { title: "Go back to before the swap?", body: `The app stops for a few seconds, and ${b.service} gets the database it had before. The loaded backup stays beside it.`, action: "Go back" },
     old: { title: "Remove the old database?", body: "The database from before the swap is deleted. After this there is no way back.", action: "Remove" },
+    took: { title: "Say it took place?", body: "Only when the host does not answer any more and you know the new data is in use. ferrybox stops asking the host and takes it as done.", action: "It took place" },
+    didNot: { title: "Say it did not take place?", body: "Only when the host does not answer any more and you know the old data is still in use. ferrybox stops asking the host.", action: "It did not" },
   }
   const throwAway = async () => {
     const r = await runAction(() => appsApi.throwAway(app, env, b.service, job!.id), { success: "Threw the loaded copy away. Nothing changed.", error: "Could not throw it away" })
@@ -195,6 +200,15 @@ export function RestorePage({ app }: { app: string }) {
             Still finding out
           </State>
           <p className="text-muted-foreground">{restoreFinding(job)!.body}</p>
+          {/* For a host that does not answer any more: the user says how it ended. */}
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" disabled={busy} onClick={() => void askFor("took")}>
+              It took place
+            </Button>
+            <Button variant="outline" disabled={busy} onClick={() => void askFor("didNot")}>
+              It did not
+            </Button>
+          </div>
         </Section>
       )}
       {job?.state === "failed" && <Failed title="The backup could not be loaded" error={new Error(job.error ?? "It stopped.")} />}
@@ -214,7 +228,7 @@ export function RestorePage({ app }: { app: string }) {
                   <TableRow key={t.name}>
                     <TableCell className="font-mono text-xs">{t.name}</TableCell>
                     <TableCell className="text-right tabular-nums">{t.backup.toLocaleString("en-US")}</TableCell>
-                    <TableCell className="text-right tabular-nums">{t.now < 0 ? <span className="text-muted-foreground">No such table</span> : t.now.toLocaleString("en-US")}</TableCell>
+                    <TableCell className="text-right tabular-nums">{t.now < 0 ? <span className="text-muted-foreground">No such table</span> : `${t.now_about ? "about " : ""}${t.now.toLocaleString("en-US")}`}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>
