@@ -115,18 +115,30 @@ func TestRev116Delete(t *testing.T) {
 	w := newWalk(t)
 	revShop(t, w)
 	var e apps.ErrorAnswer
-	path := "/v1/apps/shop?volume=shop_production_db-data"
+	// The full name is not a volume of the app: 400, not skipped.
+	w.call("DELETE", "/v1/apps/shop?volume=shop_production_db-data", nil, unlocked, 400, &e)
+	if !strings.Contains(e.Error, "db-data") {
+		t.Errorf("the 400 does not name the short name: %q", e.Error)
+	}
+	path := "/v1/apps/shop?volume=db-data"
 	w.call("DELETE", path, nil, unlocked, 409, &e)
 	n := len(w.host.Calls())
 	w.call("DELETE", path+"&confirm="+e.Confirm, nil, unlocked, 204, nil)
+	removed := false
 	for _, c := range w.host.Calls()[n:] {
 		if len(c) > 2 {
 			for l := range strings.Lines(c[2]) {
 				if strings.Contains(l, "db-data") || strings.Contains(l, "docker volume") {
 					t.Log(strings.TrimSpace(l))
 				}
+				if strings.Contains(l, "db-data") {
+					removed = true
+				}
 			}
 		}
+	}
+	if !removed {
+		t.Error("the delete's script does not name the volume")
 	}
 }
 
@@ -134,9 +146,13 @@ func TestRev116DeleteDown(t *testing.T) {
 	w := newWalk(t)
 	revShop(t, w)
 	w.host.SetDown(true)
-	c, b := w.raw("DELETE", "/v1/apps/shop?volume=shop_production_db-data", nil)
+	c, b := w.raw("DELETE", "/v1/apps/shop?volume=db-data", nil)
 	t.Logf("%d %s", c, b)
-	_ = http.StatusOK
+	var e apps.ErrorAnswer
+	_ = json.Unmarshal([]byte(b), &e)
+	if c != http.StatusConflict || !e.Forget || len(e.Stays) == 0 || e.Confirm == "" {
+		t.Fatalf("host away: the answer must say forget and what stays: %d %s", c, b)
+	}
 }
 
 func TestRev116Stop(t *testing.T) {

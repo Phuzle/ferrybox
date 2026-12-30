@@ -526,15 +526,30 @@ func (s *Daemon) addEnvironment(w http.ResponseWriter, r *http.Request) {
 }
 
 // volumesAsked are the ?volume= names, checked.
-func volumesAsked(w http.ResponseWriter, r *http.Request) ([]string, bool) {
-	v := slices.Sorted(slices.Values(r.URL.Query()["volume"]))
+// volumesAsked are the ?volume= of a delete, by their short name as the
+// app's services name them (db-data, not shop_production_db-data). One the
+// app does not have is a 400, never skipped (T-116 must 4).
+func (s *Daemon) volumesAsked(w http.ResponseWriter, r *http.Request, app string) ([]string, bool) {
+	v := slices.Compact(slices.Sorted(slices.Values(r.URL.Query()["volume"])))
+	if len(v) == 0 {
+		return nil, true
+	}
+	a, err := s.store.App(r.Context(), app)
+	if err != nil {
+		engineErr(w, err)
+		return nil, false
+	}
+	var known []string
+	for _, sv := range a.Services {
+		known = append(known, sv.Volumes...)
+	}
 	for _, n := range v {
-		if !serviceNamePattern.MatchString(n) {
-			badRequest(w, fmt.Sprintf("%q can't be a volume's name", n))
+		if !slices.Contains(known, n) {
+			badRequest(w, fmt.Sprintf("%s has no volume called %q: give a volume by its short name (%s).", app, n, cmpStr(strings.Join(slices.Compact(slices.Sorted(slices.Values(known))), ", "), "it has none")))
 			return nil, false
 		}
 	}
-	return slices.Compact(v), true
+	return v, true
 }
 
 // removeEnvironment removes env from its host, then from the record.
@@ -547,7 +562,7 @@ func (s *Daemon) removeEnvironment(ctx context.Context, op EnvOp, host string) e
 
 func (s *Daemon) deleteEnvironment(w http.ResponseWriter, r *http.Request) {
 	app, env := r.PathValue("app"), r.PathValue("env")
-	vols, ok := volumesAsked(w, r)
+	vols, ok := s.volumesAsked(w, r, app)
 	if !ok {
 		return
 	}
@@ -601,7 +616,7 @@ func (s *Daemon) hostGone(ctx context.Context, op EnvOp, host string) bool {
 
 func (s *Daemon) deleteApp(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("app")
-	vols, ok := volumesAsked(w, r)
+	vols, ok := s.volumesAsked(w, r, name)
 	if !ok {
 		return
 	}
