@@ -830,8 +830,10 @@ func (e *Engine) run(ctx context.Context, id int64) {
 			e.ended(d)
 		}
 		sleep(ctx, cmpDur(e.Retry, 30*time.Second))
-		// Stopped (or forgotten) meanwhile: no more launches.
-		if x, err := e.Store.Deployment(ctx, id); err != nil && ctx.Err() == nil || err == nil && IsEnd(x.State) {
+		// Stopped (or forgotten) meanwhile: no more launches, and the host's
+		// queue is let go. A stopped lost launch stays unknown, but is
+		// stopped all the same.
+		if x, err := e.Store.Deployment(ctx, id); err != nil && ctx.Err() == nil || err == nil && (IsEnd(x.State) || stoppedLost(x)) {
 			return
 		}
 	}
