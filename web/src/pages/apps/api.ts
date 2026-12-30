@@ -419,7 +419,16 @@ export const appsApi = {
   // user says how it ended.
   tookPlace: (app: string, env: string, service: string, id: Restore["id"], token?: string) => restoreStep(R(app, env, service, id, "took-place"), token),
   didNotTakePlace: (app: string, env: string, service: string, id: Restore["id"], token?: string) => restoreStep(R(app, env, service, id, "did-not-take-place"), token),
-  throwAway: (app: string, env: string, service: string, id: Restore["id"]) => request<Restore>("DELETE", R(app, env, service, id)),
+  // throwAway: a copy that was in use (after a way back) Go throws away only
+  // after a yes: its 409 comes back as asked, to be shown (T-122 third).
+  throwAway: async (app: string, env: string, service: string, id: Restore["id"], token?: string): Promise<Stepped<Restore>> => {
+    try {
+      return { done: await request<Restore>("DELETE", token ? confirmed(R(app, env, service, id), token) : R(app, env, service, id)) }
+    } catch (e) {
+      if (errorCode(e) === "confirm_needed") return { asked: (e as ApiError).body as FirstAnswer }
+      throw e
+    }
+  },
   // Save as template: preview answers what would be kept; a taken name is
   // 409 name_taken until replace.
   saveTemplate: (app: string, env: string, t: SaveTemplate) => request<Template>("POST", `${E(app, env)}/save-template`, t),

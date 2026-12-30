@@ -18,8 +18,8 @@ import { Link, navigate, useSearchParam } from "@/lib/router"
 import { formatBytes } from "@/lib/sync"
 import { useQuery } from "@/lib/use-query"
 import { appPath, appsApi, appsKeys, type Database, type FirstAnswer, type Restore } from "@/pages/apps/api"
-import { restoreFinding } from "@/pages/apps/words"
-import { Ask, Beta, link, StepBar } from "@/pages/apps/bits"
+import { restoreDecide, restoreFinding } from "@/pages/apps/words"
+import { Ask, AskAgain, Beta, link, StepBar } from "@/pages/apps/bits"
 
 const stages = ["Pick a backup", "Load into a new database", "Look", "Swap"]
 
@@ -37,6 +37,7 @@ export function RestorePage({ app }: { app: string }) {
   const [pick, setPick] = React.useState<string>()
   const [job, setJob] = React.useState<Restore>()
   const [busy, setBusy] = React.useState(false)
+  const [throwing, setThrowing] = React.useState<FirstAnswer>()
   const [asking, setAsking] = React.useState<{ what: Step; confirm: string; said?: FirstAnswer }>()
   const b = q.data?.databases.find((x) => x.service === db) ?? q.data?.databases[0]
   const service = b?.service
@@ -105,6 +106,7 @@ export function RestorePage({ app }: { app: string }) {
   const snap = b.snapshots.find((s) => s.tag === (job?.snapshot ?? pick))
 
   // call is one step: without a token it asks (and gets one), with it it goes.
+  const decide = restoreDecide(job ?? {}, b.service)
   const call = (what: Step, token?: string) => {
     if (what === "load") return appsApi.restore(app, env, b.service, pick!, token)
     const f = { swap: appsApi.swap, back: appsApi.goBack, old: appsApi.removeOld, took: appsApi.tookPlace, didNot: appsApi.didNotTakePlace }[what]
@@ -115,8 +117,8 @@ export function RestorePage({ app }: { app: string }) {
     swap: { error: "Could not swap", success: `${b.service} now has the backup from ${snap ? timeAgo(snap.made) : "before"}` },
     back: { error: "Could not go back", success: `${b.service} has its data from before the swap again` },
     old: { error: "Could not remove the old database", success: "Removed the old database. There is no way back now." },
-    took: { error: "Could not say so", success: "ferrybox takes it that it took place" },
-    didNot: { error: "Could not say so", success: "ferrybox takes it that it did not take place" },
+    took: { error: "Could not say so", success: decide.took.success },
+    didNot: { error: "Could not say so", success: decide.didNot.success },
   }
   const askFor = async (what: Step) => {
     setBusy(true)
@@ -139,12 +141,19 @@ export function RestorePage({ app }: { app: string }) {
     swap: { title: `Swap ${b.service}?`, body: "The app stops for a few seconds while the databases swap. Rows written since the backup are lost.", action: "Swap" },
     back: { title: "Go back to before the swap?", body: `The app stops for a few seconds, and ${b.service} gets the database it had before. The loaded backup stays beside it.`, action: "Go back" },
     old: { title: "Remove the old database?", body: "The database from before the swap is deleted. After this there is no way back.", action: "Remove" },
-    took: { title: "Say it took place?", body: "Only when the host does not answer any more and you know the new data is in use. ferrybox stops asking the host and takes it as done.", action: "It took place" },
-    didNot: { title: "Say it did not take place?", body: "Only when the host does not answer any more and you know the old data is still in use. ferrybox stops asking the host.", action: "It did not" },
+    // The words follow what was asked: the swap, or the way back after it.
+    took: decide.took,
+    didNot: decide.didNot,
   }
-  const throwAway = async () => {
-    const r = await runAction(() => appsApi.throwAway(app, env, b.service, job!.id), { success: "Threw the loaded copy away. Nothing changed.", error: "Could not throw it away" })
-    if (r.ok) navigate(back)
+  // Throw away: after a way back Go asks first; its words show before the yes.
+  const throwAway = async (token?: string) => {
+    setBusy(true)
+    const r = await runAction(() => appsApi.throwAway(app, env, b.service, job!.id, token), { success: (v: { done?: Restore }) => (v.done ? "Threw the loaded copy away. Nothing changed." : undefined), error: "Could not throw it away" })
+    setBusy(false)
+    if (!r.ok) return
+    if (r.value.asked) return setThrowing(r.value.asked)
+    setThrowing(undefined)
+    navigate(back)
   }
 
   return (
@@ -203,7 +212,7 @@ export function RestorePage({ app }: { app: string }) {
           {/* For a host that does not answer any more: the user says how it ended. */}
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" disabled={busy} onClick={() => void askFor("took")}>
-              It took place
+              {decide.took.action}
             </Button>
             <Button variant="outline" disabled={busy} onClick={() => void askFor("didNot")}>
               It did not
@@ -235,6 +244,8 @@ export function RestorePage({ app }: { app: string }) {
             </Table>
             <p className="text-muted-foreground">Rows written since the backup are lost after the swap. ferrybox keeps the database of now beside it, stopped, so nothing is deleted.</p>
           </Section>
+          {/* Why the last step did not take place, in Go's words (T-122 third). */}
+          {job.error && !busyWord(job) && <p className="text-warn-text">{job.error}</p>}
           {busyWord(job) ? (
             <State tone="ok" spin>
               {busyWord(job)}
@@ -274,6 +285,7 @@ export function RestorePage({ app }: { app: string }) {
           )}
         </>
       )}
+      <AskAgain asked={throwing} title="Throw away the loaded copy?" action="Throw away" busy={busy} onYes={() => void throwAway(throwing?.confirm)} onClose={() => setThrowing(undefined)} />
       <Ask
         open={!!asking}
         title={asking ? ask[asking.what].title : ""}

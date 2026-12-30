@@ -99,7 +99,7 @@ type World = {
   deployments: Deployment[]
   versions: Map<number, Version[]>
   vars: Map<number, Vars>
-  restores: Map<number, Restore & { at: number; app: string; env: string }>
+  restores: Map<number, Restore & { at: number; app: string; env: string; in_use_from?: string; in_use_to?: string }>
   running: Map<number, Running>
   added: Map<string, number>
   ids: { env: number; app: number; dep: number; ver: number; restore: number }
@@ -1075,6 +1075,12 @@ const routes: (Omit<AppsRoute, "handle"> & { handle: (c: C) => Response | Promis
     const r = g.w.restores.get(Number(c.p.id))
     if (!r) return fail(404, `no restore ${c.p.id}`)
     if (r.state === "swapped") return fail(409, "it is swapped in already", "swapped")
+    // As Go: a copy that was in use (swapped in, then a way back) is thrown
+    // away only after a yes, since what was written to it goes with it.
+    if (r.in_use_from) {
+      const no = c.confirm(`throw:${r.id}`, askAgain(`The loaded copy was in use from ${r.in_use_from} to ${r.in_use_to}, and what was written to it then is lost with it.`))
+      if (no) return no
+    }
     r.state = "thrown_away"
     return json(200, restoreView(r))
   } },
@@ -1112,7 +1118,7 @@ const routes: (Omit<AppsRoute, "handle"> & { handle: (c: C) => Response | Promis
     const no = c.confirm(`back:${r.id}`, askAgain(`${r.service} gets the database it had before the swap.`))
     if (no) return no
     await sleep(1_500)
-    Object.assign(r, { state: "ready", can_go_back: false })
+    Object.assign(r, { state: "ready", can_go_back: false, in_use_from: r.in_use_from ?? new Date(Date.now() - 60_000).toISOString(), in_use_to: new Date().toISOString() })
     return json(200, restoreView(r))
   } },
   // A swap whose end is not known: the user says how it ended (as Go's
