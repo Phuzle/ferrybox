@@ -237,7 +237,9 @@ export type Restore = {
   id: number
   service: string
   snapshot: string
-  state: "loading" | "ready" | "swapped" | "thrown_away" | "failed"
+  // unknown: a swap or the way back whose end ferrybox did not see; it asks
+  // the host again in the background, and nothing can be done meanwhile.
+  state: "loading" | "ready" | "swapped" | "thrown_away" | "failed" | "unknown"
   progress?: number | string
   tables?: { name: string; backup: number; now: number }[]
   error?: string

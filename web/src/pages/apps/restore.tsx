@@ -18,6 +18,7 @@ import { Link, navigate, useSearchParam } from "@/lib/router"
 import { formatBytes } from "@/lib/sync"
 import { useQuery } from "@/lib/use-query"
 import { appPath, appsApi, appsKeys, type Database, type FirstAnswer, type Restore } from "@/pages/apps/api"
+import { restoreFinding } from "@/pages/apps/words"
 import { Ask, Beta, link, StepBar } from "@/pages/apps/bits"
 
 const stages = ["Pick a backup", "Load into a new database", "Look", "Swap"]
@@ -26,7 +27,7 @@ type Step = "load" | "swap" | "back" | "old"
 
 // open is a restore to pick up again after a reload: one that loads, waits
 // to be looked at, or was swapped and can still go back.
-const open = (r: Restore) => r.state === "loading" || r.state === "ready" || (r.state === "swapped" && !!r.can_go_back && !r.old_removed)
+const open = (r: Restore) => r.state === "loading" || r.state === "ready" || r.state === "unknown" || (r.state === "swapped" && !!r.can_go_back && !r.old_removed)
 const busyWord = (r: Restore) => (typeof r.progress === "string" && r.progress ? r.progress : undefined)
 
 export function RestorePage({ app }: { app: string }) {
@@ -55,7 +56,7 @@ export function RestorePage({ app }: { app: string }) {
 
   // While it loads, swaps or goes back, ask how far it is.
   React.useEffect(() => {
-    if (!job || (job.state !== "loading" && !busyWord(job)) || !b) return
+    if (!job || (job.state !== "loading" && job.state !== "unknown" && !busyWord(job)) || !b) return
     const t = window.setInterval(() => {
       appsApi.restoreState(app, env, b.service, job.id).then(setJob, () => {})
     }, 1_500)
@@ -186,6 +187,14 @@ export function RestorePage({ app }: { app: string }) {
         <Section title="Loading into a new database" plain>
           {typeof job.progress === "number" ? <Progress value={job.progress} aria-label="Loaded" /> : <State tone="ok" spin>{job.progress || "Loading"}</State>}
           <p className="text-muted-foreground">A new, empty database beside the real one. The real one keeps working.</p>
+        </Section>
+      )}
+      {job && restoreFinding(job) && (
+        <Section title={restoreFinding(job)!.title} plain>
+          <State tone="warn" spin>
+            Still finding out
+          </State>
+          <p className="text-muted-foreground">{restoreFinding(job)!.body}</p>
         </Section>
       )}
       {job?.state === "failed" && <Failed title="The backup could not be loaded" error={new Error(job.error ?? "It stopped.")} />}

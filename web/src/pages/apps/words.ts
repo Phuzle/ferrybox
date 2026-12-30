@@ -3,7 +3,7 @@
 
 import type { Tone } from "@/lib/tone"
 import { byTone } from "@/lib/tone"
-import type { App, AppsHost, Deployment, Domain, Environment, Kind, State } from "@/pages/apps/api"
+import type { App, AppsHost, Deployment, Domain, Environment, Kind, Restore, State } from "@/pages/apps/api"
 
 export const stateWord: Record<State, string> = {
   waiting: "Waiting",
@@ -183,4 +183,16 @@ export function nameProblem(name: string, apps: Pick<App, "name">[]): string | u
   if (reservedNames.includes(name)) return "That name is taken by a page of ferrybox."
   if (apps.some((a) => a.name === name)) return `There is an app called ${name} already.`
   return undefined
+}
+
+// restoreFinding is what the restore screen says while a restore's state is
+// unknown (T-122 must 6): ferrybox is still finding out whether the swap or
+// the way back took place. Go's sentence, when it sent one, says why.
+export function restoreFinding(r: Pick<Restore, "state" | "error" | "progress">): { title: string; body: string } | undefined {
+  if (r.state !== "unknown") return undefined
+  const what = typeof r.progress === "string" && /back/i.test(r.progress) ? "the way back" : "the swap"
+  return {
+    title: `Finding out whether ${what} took place`,
+    body: r.error || `The host did not answer at the end of ${what}. ferrybox asks it again by itself; nothing can be done with this restore until it knows.`,
+  }
 }

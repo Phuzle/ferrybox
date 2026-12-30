@@ -1087,6 +1087,12 @@ const routes: (Omit<AppsRoute, "handle"> & { handle: (c: C) => Response | Promis
     const no = c.confirm(`swap:${r.id}`, askAgain(`${r.service} stops for a few seconds, and the loaded copy takes its place. The old data is kept for 7 days.`))
     if (no) return no
     await sleep(1_500)
+    // As Go when the host stops answering mid-swap (T-122 must 6): a restore
+    // with an odd id is unknown for a few seconds, then swapped.
+    if (r.id % 2 === 1) {
+      Object.assign(r, { state: "unknown", progress: "Swapping", unknownUntil: Date.now() + 6 * sec, error: "The host did not answer. Ferrybox does not know yet whether the swap took place; it asks the host again, and nothing can be done with this restore until then." })
+      return json(200, restoreView(r))
+    }
     Object.assign(r, { state: "swapped", can_go_back: true })
     return json(200, restoreView(r))
   } },
@@ -1144,6 +1150,13 @@ function restoreView(r: Restore & { at: number }): Restore {
   const { at, ...out } = r as Restore & { at: number; app?: string; env?: string }
   delete (out as { app?: string }).app
   delete (out as { env?: string }).env
+  delete (out as { unknownUntil?: number }).unknownUntil
+  const u = r as Restore & { unknownUntil?: number }
+  if (u.state === "unknown") {
+    if (Date.now() < (u.unknownUntil ?? 0)) return { ...out, tables: undefined }
+    Object.assign(u, { state: "swapped", can_go_back: true, error: undefined, progress: undefined, unknownUntil: undefined })
+    return restoreView(r)
+  }
   if (out.state !== "loading") return { ...out, ...(out.state !== "thrown_away" && { tables: tables() }) }
   const p = Math.min(100, Math.round(((Date.now() - at) / (8 * sec)) * 100))
   if (p < 100) return { ...out, progress: p }
