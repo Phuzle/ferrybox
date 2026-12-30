@@ -1,6 +1,9 @@
 package apps
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
 // Domain variables (T-116 should 12): a file may write ${FERRYBOX_DOMAIN}
 // and ${FERRYBOX_URL} where an app needs its public address (n8n's webhook
@@ -27,10 +30,13 @@ func FillDomain(compose string, services []Service, domains []Domain) string {
 			continue
 		}
 		for _, d := range domains {
-			if d.RedirectTo == "" && (d.Service == s.Name || d.Service == "") {
-				name, url = d.Name, "https://"+d.Name
+			// As checked (T-122 second a10): lower case, a plain host name;
+			// one as typed never goes into the file.
+			n := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(d.Name), "."))
+			if d.RedirectTo == "" && (d.Service == s.Name || d.Service == "") && domainName.MatchString(n) {
+				name, url = n, "https://"+n
 				if d.HTTP {
-					url = "http://" + d.Name
+					url = "http://" + n
 				}
 				break
 			}
@@ -39,3 +45,6 @@ func FillDomain(compose string, services []Service, domains []Domain) string {
 	}
 	return strings.NewReplacer("${"+VarDomain+"}", name, "${"+VarURL+"}", url).Replace(compose)
 }
+
+// domainName is a host name as a domain check takes it.
+var domainName = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)

@@ -46,7 +46,7 @@ func (s *Daemon) logPart(ctx context.Context, d Deployment, off int64) (LogPartA
 	if !done {
 		if i := strings.LastIndexByte(text, '\n'); i >= 0 {
 			shown, to = text[:i+1], i+1
-		} else if full && from == 0 {
+		} else if full && from <= 1 { // the part began at a line start (T-122 second c1)
 			shown = Hidden + " (a line too long to show)\n"
 		} else {
 			shown, to = "", 0

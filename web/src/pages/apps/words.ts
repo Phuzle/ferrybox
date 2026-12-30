@@ -80,6 +80,9 @@ export function envState(e: Environment): State {
   const d = e.deployment
   // Stopped by Stop, unless a deployment runs now (it starts a version).
   if (e.stopped && !(d && isRunning(d.state))) return "stopped"
+  // A deployment that ended before the switch left the live version as it
+  // was: Go's stopped says whether the app was stopped (T-122 second c2).
+  if (d?.state === "stopped") return e.current ? "live" : "stopped"
   if (d) return d.state
   return e.current ? "live" : "stopped"
 }
