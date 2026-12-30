@@ -298,7 +298,11 @@ func newWalk(t *testing.T) *walk {
 	w.answer()
 	reg := fakeRegistry(t)
 
-	isUnlocked := func(r *http.Request) bool { return r.Header.Get("X-Walk-Unlocked") == "yes" }
+	// The screens' own calls (TestScreensCalls) send the page's key as a page
+	// that typed the password does.
+	isUnlocked := func(r *http.Request) bool {
+		return r.Header.Get("X-Walk-Unlocked") == "yes" || r.Header.Get("Ferrybox-Terminal-Key") == "walk-key"
+	}
 	w.d = &apps.Daemon{
 		OpenSecrets: func(string) (store.Store, error) { return store.NewMemory(), nil },
 		Links:       func(string) apps.HostLink { return host },

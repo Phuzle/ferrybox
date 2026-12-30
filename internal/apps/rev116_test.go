@@ -95,6 +95,9 @@ func TestRev116RefusedPlan(t *testing.T) {
 			sv = fmt.Sprintf("%+v", p.To.Services)
 		}
 		t.Logf("%v: %d refused=%q %s", n["services"], c, p.Refused, sv)
+		if p.Refused == "" {
+			t.Errorf("%v is not refused", n["services"])
+		}
 	}
 	n["name"], n["title"] = "shop", ""
 	c, b = w.raw("POST", "/v1/apps/check", n)

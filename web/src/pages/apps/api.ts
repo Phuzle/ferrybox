@@ -67,10 +67,11 @@ export type Deployment = {
 }
 
 export type DomainCheck = {
-  state: "ok" | "missing" | "wrong" | "unchecked"
+  state: "ok" | "missing" | "wrong" | "unchecked" | "no_ports" | "no_address"
   want: { name: string; type: string; values: string[]; ttl: number }
   have?: string[]
   ports: boolean
+  closed?: string[]
   checked: string
 }
 
@@ -84,6 +85,8 @@ export type Domain = {
   password?: boolean
   dns: DomainCheck
   certificate?: Certificate
+  // In GET /v1/apps/domains and a new domain's answer: what to do, in Go's words.
+  advice?: string
 }
 
 export type Environment = {
@@ -96,6 +99,11 @@ export type Environment = {
   variables_revision: number
   updates: "tell" | "deploy"
   deployment?: Deployment
+  // proxy_error: the last load of its sites into Caddy failed (why); the host
+  // serves the older site until a load works.
+  proxy_error?: string
+  // stopped: Stop stopped it; Start brings the version back.
+  stopped?: boolean
   created: string
 }
 
@@ -298,6 +306,34 @@ async function ask<T>(method: string, path: string, body?: unknown): Promise<T> 
 export const confirmed = (path: string, token: string, more: Record<string, string | undefined> = {}) => {
   const [base, query = ""] = path.split("?")
   return withSearch(base, { ...more, confirm: token }, query)
+}
+
+// FirstAnswer is what the first call of a confirmed action answers: the
+// token, Go's sentence, and what must be read before the yes.
+export type FirstAnswer = { confirm: string; error?: string; code?: string; forget?: boolean; stays?: string[]; warnings?: string[]; warning?: string }
+// saysMore: the first answer says more than "sure?" (a warning, a forget,
+// what stays on the host): the screen shows it and asks again before it
+// sends the token (T-116 must 5).
+export const saysMore = (a: FirstAnswer) => !!(a.forget || a.stays?.length || a.warnings?.length || a.warning)
+// Stepped is a confirmed action's outcome: done, or asked (show it, then go
+// again with its token).
+export type Stepped<T> = { done: T; asked?: undefined } | { asked: FirstAnswer; done?: undefined }
+// askThenGo asks for a token and goes with it at once, unless the answer
+// says more, or the call with the token asks a second yes: then it gives
+// that answer back to be shown. With a token (the user read it) it goes.
+export async function askThenGo<T>(ask: () => Promise<unknown>, go: (token: string) => Promise<T>, token?: string): Promise<Stepped<T>> {
+  let t = token
+  if (!t) {
+    const a = (await ask()) as FirstAnswer
+    if (!a.confirm || saysMore(a)) return { asked: a }
+    t = a.confirm
+  }
+  try {
+    return { done: await go(t) }
+  } catch (e) {
+    if (errorCode(e) === "confirm_needed") return { asked: (e as ApiError).body as FirstAnswer }
+    throw e
+  }
 }
 
 // LogPart is the next part of a helper's log; offset is the one to ask for next.

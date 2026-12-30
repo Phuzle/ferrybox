@@ -3,11 +3,12 @@
 // for a certificate (Let's Encrypt allows few failures).
 
 import * as React from "react"
-import { ArrowUpRightIcon, KeyRoundIcon, PlusIcon, RefreshCwIcon, Trash2Icon } from "lucide-react"
+import { ArrowUpRightIcon, CircleAlertIcon, KeyRoundIcon, PlusIcon, RefreshCwIcon, Trash2Icon } from "lucide-react"
 
 import { Nothing, Section } from "@/components/page"
 import { Segments } from "@/components/segments"
 import { State } from "@/components/state"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Field as FormField, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field"
@@ -17,12 +18,14 @@ import { Spinner } from "@/components/ui/spinner"
 import { errorMessage, runAction } from "@/lib/actions"
 import { dayText } from "@/lib/format"
 import { Link } from "@/lib/router"
-import { appsApi, domainHref, isLocked, type App, type Domain, type Environment } from "@/pages/apps/api"
-import { Ask, link } from "@/pages/apps/bits"
+import { useQuery } from "@/lib/use-query"
+import { appsApi, appsKeys, askThenGo, domainHref, isLocked, type App, type Domain, type Environment, type FirstAnswer } from "@/pages/apps/api"
+import { Ask, AskAgain, link } from "@/pages/apps/bits"
+import type { AppDomain } from "@/pages/apps/domains"
 import { UnlockRun } from "@/pages/docker/run-progress"
 import { daysLeft, domainTone, domainWord, record } from "@/pages/apps/words"
 
-function DomainRow({ a, e, d, onPassword, onRemove }: { a: App; e: Environment; d: Domain; onPassword: () => void; onRemove: () => void }) {
+function DomainRow({ a, e, d, advice, onPassword, onRemove }: { a: App; e: Environment; d: Domain; advice?: string; onPassword: () => void; onRemove: () => void }) {
   const tone = domainTone(d)
   const check = () => runAction(() => appsApi.checkDomain(a.name, e.name, d.name), { success: `Looked at ${d.name} again`, error: `Could not check ${d.name}`, invalidate: ["/v1/apps"] })
   return (
@@ -61,7 +64,7 @@ function DomainRow({ a, e, d, onPassword, onRemove }: { a: App; e: Environment; 
           {d.certificate.renew_error} The certificate ends in {daysLeft(d.certificate.not_after)} days; Caddy tries again by itself.
         </p>
       )}
-      {d.dns.state === "ok" && !d.dns.ports && <p className="text-muted-foreground">The DNS is right, but ports 80 and 443 do not reach the host. Look at its firewall.</p>}
+      {(d.dns.state === "no_ports" || d.dns.state === "no_address" || (d.dns.state === "ok" && !d.dns.ports)) && <p className="text-muted-foreground">{advice ?? "The DNS is right, but ports 80 and 443 do not reach the host. Look at its firewall."}</p>}
     </div>
   )
 }
@@ -74,6 +77,9 @@ export function AppDomains({ a, e }: { a: App; e: Environment }) {
   const [busy, setBusy] = React.useState(false)
   const [problem, setProblem] = React.useState<string>()
   const taken = !!adding && e.domains.some((d) => d.name === adding.name)
+  // Go's advice for each domain is in the list of all domains.
+  const rows = useQuery<{ domains: AppDomain[] }>(appsKeys.domains)
+  const adviceOf = (name: string) => rows.data?.domains.find((x) => x.app === a.name && x.environment === e.name && x.name === name)?.advice
 
   const add = async () => {
     if (!adding) return
@@ -95,24 +101,32 @@ export function AppDomains({ a, e }: { a: App; e: Environment }) {
     else setProblem(errorMessage(r.error))
   }
   const [removing, setRemoving] = React.useState<Domain>()
-  const remove = async () => {
+  const [again, setAgain] = React.useState<FirstAnswer>()
+  const remove = async (token?: string) => {
     if (!removing) return
     const name = removing.name
     setBusy(true)
-    const r = await runAction(
-      async () => {
-        const t = (await appsApi.removeDomain(a.name, e.name, name)) as { confirm: string }
-        return appsApi.removeDomain(a.name, e.name, name, t.confirm)
-      },
-      { success: `Removed ${name}`, error: `Could not remove ${name}`, invalidate: ["/v1/apps"] }
-    )
+    const r = await runAction(() => askThenGo(() => appsApi.removeDomain(a.name, e.name, name), (t) => appsApi.removeDomain(a.name, e.name, name, t), token), {
+      success: (x) => (x.asked ? undefined : `Removed ${name}`),
+      error: `Could not remove ${name}`,
+      invalidate: ["/v1/apps"],
+    })
     setBusy(false)
+    if (r.ok && r.value.asked) return setAgain(r.value.asked)
+    setAgain(undefined)
     if (r.ok) setRemoving(undefined)
   }
 
   if (web.length === 0) return <Nothing>No web service, so no domain.</Nothing>
   return (
     <>
+      {e.proxy_error && (
+        <Alert variant="destructive">
+          <CircleAlertIcon />
+          <AlertTitle>Not loaded into Caddy yet</AlertTitle>
+          <AlertDescription>{e.proxy_error} The host serves the site it had before; the next change or deployment loads it again.</AlertDescription>
+        </Alert>
+      )}
       {web.map((s) => {
         const list = e.domains.filter((d) => d.service === s.name || (!d.service && s === web[0]))
         return (
@@ -133,7 +147,7 @@ export function AppDomains({ a, e }: { a: App; e: Environment }) {
             ) : (
               <div className="flex flex-col">
                 {list.map((d) => (
-                  <DomainRow key={d.name} a={a} e={e} d={d} onPassword={() => setPassword({ domain: d.name, value: "" })} onRemove={() => setRemoving(d)} />
+                  <DomainRow key={d.name} a={a} e={e} d={d} advice={adviceOf(d.name)} onPassword={() => setPassword({ domain: d.name, value: "" })} onRemove={() => setRemoving(d)} />
                 ))}
               </div>
             )}
@@ -146,7 +160,18 @@ export function AppDomains({ a, e }: { a: App; e: Environment }) {
           Domains
         </Link>
       </p>
-      <Ask open={!!removing} title={`Remove ${removing?.name ?? ""}?`} body="Visitors of it reach nothing after this. Its certificate goes too." action="Remove" destructive busy={busy} onYes={() => void remove()} onClose={() => setRemoving(undefined)} />
+      <Ask open={!!removing && !again} title={`Remove ${removing?.name ?? ""}?`} body="Visitors of it reach nothing after this. Its certificate goes too." action="Remove" destructive busy={busy} onYes={() => void remove()} onClose={() => setRemoving(undefined)} />
+      <AskAgain
+        asked={again}
+        title={`Remove ${removing?.name ?? ""}?`}
+        action="Remove"
+        busy={busy}
+        onYes={() => void remove(again?.confirm)}
+        onClose={() => {
+          setAgain(undefined)
+          setRemoving(undefined)
+        }}
+      />
       <Dialog open={!!adding} onOpenChange={(o) => !o && (setAdding(undefined), setProblem(undefined))}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>

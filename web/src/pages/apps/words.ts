@@ -78,6 +78,8 @@ export const deploymentWhy = (d: Pick<Deployment, "why" | "code" | "error">) => 
 // state; live when it has a version and nothing else is known.
 export function envState(e: Environment): State {
   const d = e.deployment
+  // Stopped by Stop, unless a deployment runs now (it starts a version).
+  if (e.stopped && !(d && isRunning(d.state))) return "stopped"
   if (d) return d.state
   return e.current ? "live" : "stopped"
 }
@@ -89,7 +91,7 @@ const ended = (d: Domain, now: number) => !!d.certificate && !d.http && Date.par
 export function domainTone(d: Domain, now = Date.now()): Tone {
   if (ended(d, now)) return "bad"
   if (d.certificate?.renew_error && !d.http) return "warn"
-  if (d.dns.state === "wrong" || d.dns.state === "missing") return "warn"
+  if (d.dns.state === "wrong" || d.dns.state === "missing" || d.dns.state === "no_ports" || d.dns.state === "no_address") return "warn"
   if (d.certificate && !d.http && Date.parse(d.certificate.not_after) - now < 14 * 86_400_000) return "warn"
   return "ok"
 }
@@ -101,6 +103,8 @@ export function domainWord(d: Domain, now = Date.now()): string {
   if (d.certificate?.renew_error && !d.http) return "Renewal failed"
   if (d.dns.state === "wrong") return "DNS points elsewhere"
   if (d.dns.state === "missing") return "No DNS record"
+  if (d.dns.state === "no_ports") return "Ports 80 and 443 closed"
+  if (d.dns.state === "no_address") return "Host address unknown"
   if (d.dns.state === "unchecked") return "Not checked yet"
   if (d.http) return "Works, HTTP only"
   if (!d.certificate) return "No certificate yet"

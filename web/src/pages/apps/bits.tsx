@@ -12,7 +12,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { Link } from "@/lib/router"
 import { useQuery } from "@/lib/use-query"
 import { cn } from "@/lib/utils"
-import { appPath, appsKeys, type App, type AppsHost, type Environment, type SourceRef, type State as DeployState, type Version } from "@/pages/apps/api"
+import { appPath, appsKeys, type App, type FirstAnswer, type AppsHost, type Environment, type SourceRef, type State as DeployState, type Version } from "@/pages/apps/api"
 import { isRunning, stateTone, stateWord } from "@/pages/apps/words"
 
 export const link = "rounded-xs underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
@@ -142,6 +142,32 @@ export function Ask({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  )
+}
+
+// AskAgain shows a first answer that says more than "sure?" (saysMore):
+// Go's sentence, its warnings and what stays on the host, and asks again.
+// When the daemon can only forget, the button says Forget.
+export function AskAgain({ asked, title, action, busy, onYes, onClose }: { asked?: FirstAnswer; title: string; action: string; busy?: boolean; onYes: () => void; onClose: () => void }) {
+  const warnings = [...(asked?.warnings ?? []), ...(asked?.warning ? [asked.warning] : [])]
+  return (
+    <Ask open={!!asked} title={title} body={asked?.error ?? ""} action={asked?.forget ? "Forget" : action} destructive busy={busy} onYes={onYes} onClose={onClose}>
+      {!!asked?.stays?.length && (
+        <div className="text-sm">
+          <p className="font-medium">Stays on the host</p>
+          <ul className="list-disc pl-5 text-muted-foreground">
+            {asked.stays.map((x) => (
+              <li key={x}>{x}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {warnings.map((w) => (
+        <p key={w} className="text-sm">
+          {w}
+        </p>
+      ))}
+    </Ask>
   )
 }
 

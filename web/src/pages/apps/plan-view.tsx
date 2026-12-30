@@ -15,17 +15,19 @@ import { kindWord, record } from "@/pages/apps/words"
 
 type Step = { icon: typeof PlayIcon; text: React.ReactNode; note?: React.ReactNode; warn?: boolean }
 
-const changeWord = (c: PlanChange) => (c.change === "new" ? "new" : c.change === "removed" ? "goes" : c.change === "same" ? "the same" : "a new image")
+const changeWord = (c: PlanChange) => (c.change === "new" ? "new" : c.change === "removed" ? "goes" : c.change === "same" ? "the same" : c.change === "config" ? "new settings" : c.change === "kept" ? "left as it is" : "a new image")
 
 export function planSteps(p: Plan): Step[] {
   const first = !p.from
   const dir = `/opt/ferrybox/apps/${p.app}/${p.environment}`
   const images = p.to?.images ?? []
-  const data = p.services.filter((s) => s.kind === "data")
-  const jobs = p.services.filter((s) => s.kind === "job" && s.change !== "removed")
-  const run = p.services.filter((s) => (s.kind === "web" || s.kind === "worker") && s.change !== "removed")
-  const gone = p.services.filter((s) => s.change === "removed")
-  const room = p.room.memory_needed > 0 ? `about ${formatBytes(p.room.memory_needed)} of memory and ${formatBytes(p.room.disk_needed)} of disk` : undefined
+  // A refused plan may come with null lists from an older daemon.
+  const services = p.services ?? []
+  const data = services.filter((s) => s.kind === "data")
+  const jobs = services.filter((s) => s.kind === "job" && s.change !== "removed")
+  const run = services.filter((s) => (s.kind === "web" || s.kind === "worker") && s.change !== "removed")
+  const gone = services.filter((s) => s.change === "removed")
+  const room = p.room && p.room.memory_needed > 0 ? `about ${formatBytes(p.room.memory_needed)} of memory and ${formatBytes(p.room.disk_needed)} of disk` : undefined
   return [
     { icon: LockIcon, text: <>Take the lock on {p.host}</>, note: "One deployment at a time on a host." },
     ...(room ? [{ icon: PackageIcon, text: <>Check room: one more copy needs {room}</>, note: `${p.host} has ${formatBytes(p.room.memory_free)} of memory and ${formatBytes(p.room.disk_free)} of disk free.` }] : []),
@@ -48,9 +50,10 @@ export function planSteps(p: Plan): Step[] {
     ...jobs.map((s) => ({ icon: PlayIcon, text: <>Run the job {s.service} once</>, note: "If it fails, nothing else changes." })),
     ...run.map((s) => ({
       icon: ArrowRightIcon,
-      text: first ? <>Start {s.service}</> : s.change === "same" ? <>{s.service} stays as it is</> : <>{s.service}: stop the old one, start the new one</>,
-      warn: !first && s.change !== "same" && s.kind === "web",
-      note: first ? `${kindWord[s.kind]}, ${changeWord(s)}` : s.change === "same" ? undefined : s.kind === "web" ? "A short gap: visitors see an “Updating” page for a few seconds." : "A short pause in background work.",
+      // gap: the old copy stops before the new one starts, also when nothing in it changed.
+      text: first ? <>Start {s.service}</> : s.change === "same" && !s.gap ? <>{s.service} stays as it is</> : <>{s.service}: stop the old one, start the new one</>,
+      warn: !first && (s.change !== "same" || !!s.gap) && s.kind === "web",
+      note: first ? `${kindWord[s.kind]}, ${changeWord(s)}` : s.change === "same" && !s.gap ? undefined : s.kind === "web" ? "A short gap: visitors see an “Updating” page for a few seconds." : "A short pause in background work.",
     })),
     ...gone.map((s) => ({ icon: XIcon, text: <>Stop {s.service}: it is not in this version</> })),
     ...(p.domains ?? []).map(domainStep),

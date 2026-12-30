@@ -128,6 +128,8 @@ export function NewAppPage() {
   const toServices = async () => {
     const p = await check(false, () => void toServices())
     if (!p) return
+    // Refused at the first look (a name in use, a file it can't take): say why and stay.
+    if (p.refused) return setProblem(p.refused)
     const found = p.to?.services ?? []
     setRows(found.map((s) => ({ on: true, name: s.name, kind: s.kind, port: s.port ?? (from === "image" ? Number(imagePort) || undefined : undefined), image: p.to?.images.find((i) => i.service === s.name)?.ref })))
     setDomains(Object.fromEntries(found.filter((s) => s.kind === "web").map((s, i) => [s.name, i === 0 ? [{ name: "", http: false }] : []])))

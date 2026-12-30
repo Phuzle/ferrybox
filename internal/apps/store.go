@@ -516,14 +516,14 @@ func (s *Store) EnvironmentID(ctx context.Context, app, env string) (int64, erro
 func (s *Store) Environment(ctx context.Context, app, env string) (Environment, error) {
 	var e Environment
 	var updates, rehearsal, created string
-	var proxyErr sql.NullString
-	err := s.DB.QueryRowContext(ctx, `SELECT e.id, a.name, e.name, e.current, e.variables_revision, e.updates, e.rehearsal, e.proxy_error, e.created_at
+	var proxyErr, stopped sql.NullString
+	err := s.DB.QueryRowContext(ctx, `SELECT e.id, a.name, e.name, e.current, e.variables_revision, e.updates, e.rehearsal, e.proxy_error, e.stopped_at, e.created_at
 		FROM apps_environments e JOIN apps_apps a ON a.id = e.app_id WHERE a.name = ? AND e.name = ?`, app, env).
-		Scan(&e.ID, &e.App, &e.Name, &e.Current, &e.Variables, &updates, &rehearsal, &proxyErr, &created)
+		Scan(&e.ID, &e.App, &e.Name, &e.Current, &e.Variables, &updates, &rehearsal, &proxyErr, &stopped, &created)
 	if err != nil {
 		return Environment{}, notFound(fmt.Sprintf("environment %q of %q", env, app), err)
 	}
-	e.Updates, e.ProxyError = UpdateMode(updates), proxyErr.String
+	e.Updates, e.ProxyError, e.Stopped = UpdateMode(updates), proxyErr.String, stopped.Valid
 	json.Unmarshal([]byte(rehearsal), &e.Rehearsal)
 	e.Created = pt(created)
 	hosts, err := strings1(ctx, s.DB, `SELECT host FROM apps_environment_hosts WHERE environment_id = ? ORDER BY position, host`, e.ID)
@@ -607,8 +607,21 @@ func (s *Store) SetProxyError(ctx context.Context, environment int64, msg string
 }
 
 // SetCurrent records the version that is live on an environment.
+// Something runs then (went live, went back, taken): it is no longer
+// stopped.
 func (s *Store) SetCurrent(ctx context.Context, environment int64, number int) error {
-	res, err := s.DB.ExecContext(ctx, `UPDATE apps_environments SET current = ? WHERE id = ?`, number, environment)
+	res, err := s.DB.ExecContext(ctx, `UPDATE apps_environments SET current = ?, stopped_at = NULL WHERE id = ?`, number, environment)
+	return rowsOrNotFound(res, err, "environment")
+}
+
+// SetStopped records that Stop stopped an environment (true), or that
+// Start started it again (false).
+func (s *Store) SetStopped(ctx context.Context, environment int64, stopped bool) error {
+	var v any
+	if stopped {
+		v = time.Now().UTC().Format(time.RFC3339Nano)
+	}
+	res, err := s.DB.ExecContext(ctx, `UPDATE apps_environments SET stopped_at = ? WHERE id = ?`, v, environment)
 	return rowsOrNotFound(res, err, "environment")
 }
 

@@ -14,8 +14,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { runAction } from "@/lib/actions"
 import { navigate } from "@/lib/router"
-import { appPath, appsApi, type App, type Environment, type Kind, type Service } from "@/pages/apps/api"
-import { Ask, DeployState, SourceMark, sourceText, useAppsHosts } from "@/pages/apps/bits"
+import { appPath, appsApi, askThenGo, type App, type Environment, type FirstAnswer, type Kind, type Service } from "@/pages/apps/api"
+import { Ask, AskAgain, DeployState, SourceMark, sourceText, useAppsHosts } from "@/pages/apps/bits"
 import { envState, isRunning, kindWord, namePattern } from "@/pages/apps/words"
 
 type ServiceDraft = Pick<Service, "name" | "kind" | "port" | "parallel">
@@ -30,6 +30,13 @@ function ServicesForm({ a }: { a: App }) {
   const [busy, setBusy] = React.useState(false)
   const changed = JSON.stringify(draft) !== JSON.stringify(saved)
   const badPort = draft.services.some((s) => s.kind === "web" && s.port !== undefined && (!Number.isInteger(s.port) || s.port < 1 || s.port > 65535))
+  // After the first deployment no service turns into data or out of it
+  // (T-116 must 2): the data project keeps its copy on the volume.
+  const deployed = a.environments.some((x) => x.current > 0 || !!x.deployment)
+  const fixed = (name: string, k: Kind) => {
+    const was = a.services.find((x) => x.name === name)?.kind
+    return deployed && !!was && (was === "data") !== (k === "data")
+  }
   const set = (i: number, x: Partial<ServiceDraft>) => setDraft({ ...draft, services: draft.services.map((s, j) => (j === i ? { ...s, ...x } : s)) })
   const save = async () => {
     setBusy(true)
@@ -65,7 +72,7 @@ function ServicesForm({ a }: { a: App }) {
                     </SelectTrigger>
                     <SelectContent>
                       {(Object.keys(kindWord) as Kind[]).map((k) => (
-                        <SelectItem key={k} value={k}>
+                        <SelectItem key={k} value={k} disabled={fixed(s.name, k)}>
                           {kindWord[k]}
                         </SelectItem>
                       ))}
@@ -80,7 +87,7 @@ function ServicesForm({ a }: { a: App }) {
                   )}
                 </TableCell>
                 <TableCell>
-                  <Checkbox aria-label={`${s.name}: old and new copies at once`} disabled={s.kind === "data" || s.kind === "job"} checked={s.parallel} onCheckedChange={(c) => set(i, { parallel: c === true })} />
+                  <Checkbox aria-label={`${s.name}: old and new copies at once`} disabled={s.kind === "data" || s.kind === "job" || !!a.services.find((x) => x.name === s.name)?.volumes?.length} checked={s.parallel} onCheckedChange={(c) => set(i, { parallel: c === true })} />
                 </TableCell>
               </TableRow>
             ))}
@@ -91,7 +98,7 @@ function ServicesForm({ a }: { a: App }) {
         <Button variant="outline" disabled={!changed || badPort || busy} onClick={() => void save()}>
           Save
         </Button>
-        <span className="text-sm text-muted-foreground">A service that writes to a volume should not run twice at once. Changes take effect with the next deployment.</span>
+        <span className="text-sm text-muted-foreground">A service that writes to a volume can't run twice at once. After the first deployment a service does not turn into data or out of it. Changes take effect with the next deployment.</span>
       </div>
     </Section>
   )
@@ -104,7 +111,10 @@ export function AppSettings({ a, e }: { a: App; e: Environment }) {
   const [stopping, setStopping] = React.useState(false)
   const [removing, setRemoving] = React.useState<{ typed: string; volumes: string[] }>()
   const [busy, setBusy] = React.useState(false)
-  const volumes = a.services.filter((s) => s.kind === "data").flatMap((s) => (s.volumes ?? []).map((v) => `${a.name}_${e.name}_${v}`))
+  // Every volume of the app, of web services too (n8n, Uptime Kuma): the API
+  // takes the short name, the dialog shows the full ones (T-116 must 4).
+  const volumes = [...new Set(a.services.flatMap((s) => s.volumes ?? []))].map((v) => ({ short: v, full: a.environments.map((x) => `${a.name}_${x.name}_${v}`) }))
+  const [again, setAgain] = React.useState<{ what: "stop" | "remove"; asked: FirstAnswer }>()
   const stopped = !e.current || envState(e) === "stopped"
   const running = a.services.filter((s) => s.kind === "web" || s.kind === "worker")
 
@@ -120,17 +130,16 @@ export function AppSettings({ a, e }: { a: App; e: Environment }) {
   }
   // The dialog is the yes: the first call gets the token for exactly this,
   // the second sends it.
-  const stop = async () => {
+  const stop = async (token?: string) => {
     setBusy(true)
-    const r = await runAction(
-      async () => {
-        const t = (await appsApi.stop(a.name, e.name)) as { confirm: string }
-        return appsApi.stop(a.name, e.name, t.confirm)
-      },
-      { success: `Stopped ${a.name}. Its data and domains stay.`, error: `Could not stop ${a.name}`, invalidate: ["/v1/apps"] }
-    )
+    const r = await runAction(() => askThenGo(() => appsApi.stop(a.name, e.name), (t) => appsApi.stop(a.name, e.name, t) as Promise<unknown>, token), {
+      success: (x) => (x.asked ? undefined : `Stopped ${a.name}. Its data and domains stay.`),
+      error: `Could not stop ${a.name}`,
+      invalidate: ["/v1/apps"],
+    })
     setBusy(false)
-    if (r.ok) setStopping(false)
+    setStopping(false)
+    setAgain(r.ok && r.value.asked ? { what: "stop", asked: r.value.asked } : undefined)
   }
   const start = () => runAction(() => appsApi.start(a.name, e.name), { success: `Starting version ${e.current} of ${a.name}`, error: `Could not start ${a.name}`, invalidate: ["/v1/apps"] })
   const restart = () =>
@@ -140,18 +149,21 @@ export function AppSettings({ a, e }: { a: App; e: Environment }) {
       },
       { success: `Restarted ${running.map((s) => s.name).join(", ")}`, error: `Could not restart ${a.name}`, invalidate: ["/v1/apps"] }
     )
-  const remove = async () => {
-    if (!removing) return
-    const { volumes: vs } = removing
+  const remove = async (token?: string) => {
+    const vs = removing?.volumes ?? []
     setBusy(true)
-    const r = await runAction(
-      async () => {
-        const t = (await appsApi.remove(a.name, vs)) as { confirm: string }
-        return appsApi.remove(a.name, vs, t.confirm)
-      },
-      { success: vs.length ? `Deleted ${a.name} and ${vs.length === 1 ? "its volume" : "its volumes"}` : `Deleted ${a.name}. Its volumes stay on ${host}.`, error: `Could not delete ${a.name}`, invalidate: ["/v1/apps"] }
-    )
+    const r = await runAction(() => askThenGo(() => appsApi.remove(a.name, vs), (t) => appsApi.remove(a.name, vs, t), token), {
+      success: (x) =>
+        x.asked ? undefined : token && again?.asked.forget ? `Forgot ${a.name}. What stays on the host is still there.` : vs.length ? `Deleted ${a.name} and ${vs.length === 1 ? "its volume" : "its volumes"}` : `Deleted ${a.name}. Its volumes stay on ${host}.`,
+      error: `Could not delete ${a.name}`,
+      invalidate: ["/v1/apps"],
+    })
     setBusy(false)
+    if (r.ok && r.value.asked) {
+      setAgain({ what: "remove", asked: r.value.asked })
+      return
+    }
+    setAgain(undefined)
     if (r.ok) navigate("/apps")
   }
 
@@ -251,8 +263,19 @@ export function AppSettings({ a, e }: { a: App; e: Environment }) {
         )}
       </Ask>
       <Ask open={stopping} title={`Stop ${a.name}?`} body="Its containers stop. Data, domains and versions stay; Start brings it back." action="Stop" busy={busy} onYes={() => void stop()} onClose={() => setStopping(false)} />
+      <AskAgain
+        asked={again?.asked}
+        title={again?.asked.forget ? `Forget ${a.name}?` : again?.what === "stop" ? `Stop ${a.name}?` : `Delete ${a.name}?`}
+        action={again?.what === "stop" ? "Stop" : "Delete"}
+        busy={busy}
+        onYes={() => void (again?.what === "stop" ? stop(again.asked.confirm) : remove(again?.asked.confirm))}
+        onClose={() => {
+          setAgain(undefined)
+          setRemoving(undefined)
+        }}
+      />
       <Ask
-        open={!!removing}
+        open={!!removing && !again}
         title={`Delete ${a.name}?`}
         body={`Its containers, network, Caddy site and folder on ${host} go, in every environment. Its data stays unless you tick a volume.`}
         action="Delete"
@@ -265,10 +288,14 @@ export function AppSettings({ a, e }: { a: App; e: Environment }) {
         {removing && (
           <FieldGroup>
             {volumes.map((v) => (
-              <div key={v} className="flex items-center gap-2">
-                <Checkbox id={v} checked={removing.volumes.includes(v)} onCheckedChange={(c) => setRemoving({ ...removing, volumes: c === true ? [...removing.volumes, v] : removing.volumes.filter((x) => x !== v) })} />
-                <Label htmlFor={v}>
-                  Also delete the volume <code className="font-mono wrap-anywhere">{v}</code>
+              <div key={v.short} className="flex items-center gap-2">
+                <Checkbox
+                  id={`vol-${v.short}`}
+                  checked={removing.volumes.includes(v.short)}
+                  onCheckedChange={(c) => setRemoving({ ...removing, volumes: c === true ? [...removing.volumes, v.short] : removing.volumes.filter((x) => x !== v.short) })}
+                />
+                <Label htmlFor={`vol-${v.short}`} className="flex-wrap">
+                  Also delete the volume <code className="font-mono wrap-anywhere">{v.full.join(", ")}</code>
                 </Label>
               </div>
             ))}

@@ -490,6 +490,7 @@ func (s *Daemon) stopEnvironment(w http.ResponseWriter, r *http.Request) {
 		engineErr(w, err)
 		return
 	}
+	s.markStopped(r.Context(), app, env, true)
 	s.Changed(ChangeApps, 0)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -504,6 +505,7 @@ func (s *Daemon) startEnvironment(w http.ResponseWriter, r *http.Request) {
 		engineErr(w, err)
 		return
 	}
+	s.markStopped(r.Context(), r.PathValue("app"), r.PathValue("env"), false)
 	s.Changed(ChangeApps, 0)
 	w.WriteHeader(http.StatusNoContent)
 }

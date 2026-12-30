@@ -17,7 +17,7 @@ import { dateTime, timeAgo } from "@/lib/format"
 import { Link, navigate, useSearchParam } from "@/lib/router"
 import { formatBytes } from "@/lib/sync"
 import { useQuery } from "@/lib/use-query"
-import { appPath, appsApi, appsKeys, type Database, type Restore } from "@/pages/apps/api"
+import { appPath, appsApi, appsKeys, type Database, type FirstAnswer, type Restore } from "@/pages/apps/api"
 import { Ask, Beta, link, StepBar } from "@/pages/apps/bits"
 
 const stages = ["Pick a backup", "Load into a new database", "Look", "Swap"]
@@ -36,7 +36,7 @@ export function RestorePage({ app }: { app: string }) {
   const [pick, setPick] = React.useState<string>()
   const [job, setJob] = React.useState<Restore>()
   const [busy, setBusy] = React.useState(false)
-  const [asking, setAsking] = React.useState<{ what: Step; confirm: string }>()
+  const [asking, setAsking] = React.useState<{ what: Step; confirm: string; said?: FirstAnswer }>()
   const b = q.data?.databases.find((x) => x.service === db) ?? q.data?.databases[0]
   const service = b?.service
 
@@ -118,7 +118,7 @@ export function RestorePage({ app }: { app: string }) {
     setBusy(true)
     const r = await runAction(() => call(what) as Promise<{ confirm: string }>, { error: words[what].error })
     setBusy(false)
-    if (r.ok && r.value.confirm) setAsking({ what, confirm: r.value.confirm })
+    if (r.ok && r.value.confirm) setAsking({ what, confirm: r.value.confirm, said: r.value as FirstAnswer })
   }
   const yes = async () => {
     if (!asking) return
@@ -259,7 +259,14 @@ export function RestorePage({ app }: { app: string }) {
         busy={busy}
         onYes={() => void yes()}
         onClose={() => setAsking(undefined)}
-      />
+      >
+        {/* What the daemon says before this yes: its sentence and warnings. */}
+        {asking?.said && [asking.said.error, asking.said.warning, ...(asking.said.warnings ?? []), ...(asking.said.stays ?? [])].filter((x): x is string => !!x).map((x) => (
+          <p key={x} className="text-sm text-muted-foreground">
+            {x}
+          </p>
+        ))}
+      </Ask>
     </>
   )
 }

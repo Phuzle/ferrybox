@@ -231,6 +231,7 @@ function makeApp(w: World, spec: AppSpec): App {
       if (d.state !== "live" && d.state !== "unknown") addVersion(w, a, e, d.to, iso(started))
     }
     containers(a, e, es.stopped ? "exited" : "running", ago(es.since ?? 3 * day))
+    if (es.stopped) e.stopped = true
   }
   w.apps.push(a)
   return a
@@ -729,6 +730,10 @@ const routes: (Omit<AppsRoute, "handle"> & { handle: (c: C) => Response | Promis
     for (const s of b.services ?? []) {
       const have = g.a.services.find((x) => x.name === s.name)
       if (!have) return fail(400, `${g.a.name} has no service ${s.name}`)
+      // As Go: after the first deployment no service turns into data or out of it.
+      const deployed = g.a.environments.some((e) => e.current > 0 || !!e.deployment)
+      if (s.kind !== undefined && deployed && (have.kind === "data") !== (s.kind === "data"))
+        return fail(409, `${have.name} was a ${have.kind} service and is now ${s.kind}: a service does not turn into a data service or stop being one after the first version. Give the new kind a service of its own name`, "kind_fixed")
       if (s.kind !== undefined) have.kind = s.kind
       if (s.port !== undefined) have.port = s.port
       if (s.parallel !== undefined) have.parallel = s.parallel
@@ -742,7 +747,14 @@ const routes: (Omit<AppsRoute, "handle"> & { handle: (c: C) => Response | Promis
     const g = find(c)
     if (g instanceof Response) return g
     const vols = c.url.searchParams.getAll("volume")
-    const no = c.confirm(`delete:${g.a.name}:${vols.join(",")}`, askAgain(`this stops and removes ${g.a.name} on every host${vols.length ? `, and deletes the volumes ${vols.join(", ")}` : "; its volumes stay"}. Send it again with ?confirm=<token>.`))
+    // As Go: volumes by their short name; one the app does not have is a 400.
+    const known = [...new Set(g.a.services.flatMap((s) => s.volumes ?? []))]
+    const unknown = vols.find((v) => !known.includes(v))
+    if (unknown) return fail(400, `${g.a.name} has no volume called "${unknown}": give a volume by its short name (${known.join(", ") || "it has none"})`, "bad_request")
+    const gone = g.a.environments.filter((e) => hostDown(g.w, e)).map((e) => e.hosts[0].host)
+    const no = gone.length
+      ? c.confirm(`forget:${g.a.name}`, askAgain(`The host of ${gone.join(", ")} does not answer. Forgetting the app removes only ferrybox's record of it and its secrets; on the host stay its containers, volumes, files and site on ${gone.join(", ")}`, { forget: true, stays: [`its containers, volumes, files and site on ${gone.join(", ")}`] }))
+      : c.confirm(`delete:${g.a.name}:${vols.join(",")}`, askAgain(`this stops and removes ${g.a.name} on every host${vols.length ? `, and deletes the volumes ${vols.join(", ")}` : "; its volumes stay"}. Send it again with ?confirm=<token>.`))
     if (no) return no
     g.w.apps = g.w.apps.filter((x) => x !== g.a)
     count(g.w)
@@ -813,14 +825,16 @@ const routes: (Omit<AppsRoute, "handle"> & { handle: (c: C) => Response | Promis
     const no = c.confirm(`stop:${g.a.name}:${g.e.name}`, askAgain(`this stops every container of ${g.a.name} ${g.e.name}; data stays. Send it again with ?confirm=<token>.`))
     if (no) return no
     containers(g.a, g.e, "exited", iso(Date.now()))
+    g.e.stopped = true
     c.changed("apps")
-    return json(200, g.e)
+    return new Response(null, { status: 204 })
   } },
   { method: "POST", pattern: `${E}/start`, handle: (c) => {
     const g = find(c)
     if (g instanceof Response) return g
     if (hostDown(g.w, g.e)) return fail(409, hostDown(g.w, g.e)!, "no_host")
     containers(g.a, g.e, "running", iso(Date.now()))
+    delete g.e.stopped
     c.changed("apps")
     return json(200, g.e)
   } },

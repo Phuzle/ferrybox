@@ -3,6 +3,7 @@ package apps
 import (
 	"context"
 	"fmt"
+	"log/slog"
 )
 
 // KindChange is the sentence that refuses a version in which a service
@@ -38,4 +39,30 @@ func kindChangeText(name string, from, to Kind) string {
 func (s *Daemon) deployedOnce(ctx context.Context, app string) (bool, error) {
 	ds, err := s.store.Deployments(ctx, DeploymentFilter{App: app, Limit: 1})
 	return len(ds) > 0, err
+}
+
+// badService says what is wrong with a service as New app sends it: a kind
+// that is not one, a port out of range (T-116, small).
+func badService(s Service) string {
+	switch s.Kind {
+	case KindWeb, KindWorker, KindJob, KindData:
+	default:
+		return fmt.Sprintf("%q is not a kind of service: web, worker, job or data.", s.Kind)
+	}
+	if s.Port < 0 || s.Port > 65535 {
+		return fmt.Sprintf("%s: a port is a number from 1 to 65535.", s.Name)
+	}
+	return ""
+}
+
+// markStopped records Stop and Start (T-116 should 17). The host did it
+// already: a record that can't be written is logged, not answered.
+func (s *Daemon) markStopped(ctx context.Context, app, env string, stopped bool) {
+	id, err := s.store.EnvironmentID(ctx, app, env)
+	if err == nil {
+		err = s.store.SetStopped(context.WithoutCancel(ctx), id, stopped)
+	}
+	if err != nil {
+		slog.Error("apps: record stop or start", "app", app, "environment", env, "err", err)
+	}
 }

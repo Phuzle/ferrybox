@@ -225,6 +225,9 @@ func (e *Engine) PlanNew(ctx context.Context, n NewApp, unlocked bool) (Plan, er
 	}
 	a := App{Name: n.Name, Title: cmpStr(n.Title, n.Name), Source: n.Source}
 	for _, s := range n.Services {
+		if why := badService(Service{Name: s.Name, Kind: s.Kind, Port: s.Port}); why != "" {
+			return Plan{App: n.Name, Environment: DefaultEnvironment, Host: n.Host, Refused: why}, nil
+		}
 		a.Services = append(a.Services, Service{Name: s.Name, Kind: s.Kind, Port: s.Port})
 	}
 	en := Environment{Name: DefaultEnvironment, Hosts: []HostRef{{Host: n.Host}}}

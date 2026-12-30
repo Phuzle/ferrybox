@@ -11,11 +11,11 @@ import { Beta, link } from "@/pages/apps/bits"
 import { daysLeft, domainTone, domainWord, record } from "@/pages/apps/words"
 
 // AppDomain is one line of GET /v1/apps/domains: a domain and whose it is.
-export type AppDomain = Domain & { app: string; environment: string; host: string }
+export type AppDomain = Domain & { app: string; environment: string; host: string; not_loaded?: string }
 
 export function DomainsPage() {
   const q = useQuery<{ domains: AppDomain[] }>(appsKeys.domains, { pollMs: 60_000 })
-  const rows = (q.data?.domains ?? []).map((d) => ({ d, t: domainTone(d) })).sort((x, y) => byTone(x.t, y.t) || x.d.name.localeCompare(y.d.name))
+  const rows = (q.data?.domains ?? []).map((d) => ({ d, t: d.not_loaded && domainTone(d) === "ok" ? ("warn" as const) : domainTone(d) })).sort((x, y) => byTone(x.t, y.t) || x.d.name.localeCompare(y.d.name))
   const multi = new Set((q.data?.domains ?? []).filter((d) => d.environment !== "production").map((d) => d.app))
   return (
     <>
@@ -41,13 +41,13 @@ export function DomainsPage() {
             {rows.map(({ d, t }) => (
               <TableRow key={`${d.app}/${d.environment}/${d.name}`} {...rowLink(appPath(d.app, "domains", d.environment))}>
                 <TableCell className="align-top">
-                  <State tone={t}>{t === "ok" ? "Works" : domainWord(d)}</State>
+                  <State tone={t}>{t === "ok" ? "Works" : d.not_loaded && domainTone(d) === "ok" ? "Not loaded yet" : domainWord(d)}</State>
                 </TableCell>
                 <TableCell className="align-top">
                   <Link href={appPath(d.app, "domains", d.environment)} className={`font-medium wrap-anywhere ${link}`}>
                     {d.name}
                   </Link>
-                  <Why text={d.dns.state === "wrong" || d.dns.state === "missing" ? `Add ${record(d)}` : d.certificate?.renew_error} />
+                  <Why text={d.not_loaded ? `Not loaded into Caddy yet: ${d.not_loaded}` : t !== "ok" ? (d.advice ?? (d.dns.state === "wrong" || d.dns.state === "missing" ? `Add ${record(d)}` : d.certificate?.renew_error)) : undefined} />
                 </TableCell>
                 <TableCell className="hidden align-top sm:table-cell">
                   {d.app}

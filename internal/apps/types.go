@@ -190,8 +190,10 @@ type Environment struct {
 	Deployment *Deployment `json:"deployment,omitempty"`
 	// ProxyError is the last failed load of its sites into Caddy, in words;
 	// "" when Caddy has what the record says.
-	ProxyError string    `json:"proxy_error,omitempty"`
-	Created    time.Time `json:"created"`
+	ProxyError string `json:"proxy_error,omitempty"`
+	// Stopped: Stop stopped it; Start, or a version that runs, ends that.
+	Stopped bool      `json:"stopped,omitempty"`
+	Created time.Time `json:"created"`
 }
 
 // UpdateMode: what happens when the source has something new.
