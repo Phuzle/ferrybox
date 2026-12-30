@@ -415,38 +415,12 @@ func (s *Daemon) deploymentLog(w http.ResponseWriter, r *http.Request) {
 		engineErr(w, err)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), readTimeout)
-	defer cancel()
-	rd, err := Read(ctx, s.engine.Runner, d.Host, d.App, d.Environment, d.ID, d.Run, off)
+	part, err := s.logPart(r.Context(), d, off)
 	if err != nil {
 		engineErr(w, err)
 		return
 	}
-	// The log ends with the failed app's last lines: its secrets are hidden.
-	h, err := s.deploymentHider(r.Context(), d)
-	if err != nil {
-		engineErr(w, err)
-		return
-	}
-	next := off + int64(len(rd.Log))
-	api.WriteJSON(w, http.StatusOK, LogPartAnswer{Text: h.Hide(strings.ToValidUTF8(rd.Log, "\uFFFD")), Offset: next, Done: IsEnd(d.State) && next >= rd.LogSize})
-}
-
-// deploymentHider hides the secrets of d's version and of now. A value cut
-// in two by a log part's edge is not hidden: parts end at a line's end
-// where they can.
-func (s *Daemon) deploymentHider(ctx context.Context, d Deployment) (Hider, error) {
-	envID, err := s.store.EnvironmentID(ctx, d.App, d.Environment)
-	if err != nil {
-		return Hider{}, err
-	}
-	var revs []int
-	for _, n := range []int{d.To, d.From} {
-		if v, err := s.store.Version(ctx, envID, n); err == nil {
-			revs = append(revs, v.Variables)
-		}
-	}
-	return SecretHider(ctx, s.store, envID, revs...)
+	api.WriteJSON(w, http.StatusOK, part)
 }
 
 // envOp is an environment's host and what an EnvOp needs, refused while a

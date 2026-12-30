@@ -184,20 +184,7 @@ func (s *Service) serveHistory(w http.ResponseWriter, r *http.Request) error {
 // at gives which variables there are at revision to, and whether each is a
 // secret, from the history (newest first).
 func at(revs []apps.VariableRevision, to int) map[string]bool {
-	out := map[string]bool{}
-	for i := len(revs) - 1; i >= 0; i-- {
-		if revs[i].Revision > to {
-			break
-		}
-		for _, d := range revs[i].Changes {
-			if d.Change == "removed" {
-				delete(out, d.Name)
-			} else {
-				out[d.Name] = d.Secret
-			}
-		}
-	}
-	return out
+	return apps.SecretsAt(revs, to)
 }
 
 // envSecretPrefix is what every secret id of env's revisions starts with:
