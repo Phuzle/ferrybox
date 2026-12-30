@@ -108,13 +108,13 @@ var (
 // and explicit keys; an alias used as a key is refused, as it could be
 // anything. A value that only looks like one is refused too; that is rare.
 func CheckComposeText(text string) error {
-	// A byte order mark at the start is nothing to YAML; anywhere else it
-	// and YAML's other line ends are refused outside strings.
-	text = strings.TrimPrefix(text, "\ufeff")
-	bare := yamlBare(text)
-	if strings.ContainsAny(bare, "\ufeff\u2028\u2029\u0085") {
-		return errors.New("The file has a byte order mark or an unusual line end (U+2028, U+2029 or U+0085) outside quotes. Save it as plain UTF-8 with ordinary line ends.")
+	// YAML's other line ends, a byte order mark, a lone CR or another
+	// control character, anywhere (strings too): each reads differently in
+	// one YAML reader or another, and none is needed.
+	if err := oddCharacter(text); err != nil {
+		return err
 	}
+	bare := yamlBare(text)
 	for _, t := range []string{text, unquoteYAML(text)} {
 		if m := includeRef.FindStringSubmatch(t); m != nil {
 			return fmt.Errorf("The file uses %s, which reads other files. ferrybox takes one file: put everything in it.", m[2])
@@ -125,6 +125,38 @@ func CheckComposeText(text string) error {
 	}
 	if aliasKey.MatchString(text) {
 		return errors.New("The file uses an alias (*name) as a key. Write the key out.")
+	}
+	return nil
+}
+
+// oddCharacter refuses what lets a file read one way here and another in
+// compose: line ends other than LF and CRLF, a byte order mark, and control
+// characters but tab. It says the line.
+func oddCharacter(text string) error {
+	line := 1
+	for i, r := range text {
+		var what string
+		switch {
+		case r == '\n':
+			line++
+			continue
+		case r == '\t':
+			continue
+		case r == '\r':
+			if strings.HasPrefix(text[i+1:], "\n") {
+				continue
+			}
+			what = "a carriage return without a line feed"
+		case r == '\ufeff':
+			what = "a byte order mark"
+		case r == '\u2028' || r == '\u2029' || r == '\u0085':
+			what = fmt.Sprintf("an unusual line end (U+%04X)", r)
+		case r < 0x20 || r >= 0x7f && r <= 0x9f:
+			what = fmt.Sprintf("a control character (U+%04X)", r)
+		default:
+			continue
+		}
+		return fmt.Errorf("Line %d of the file has %s. Save it as plain UTF-8 with ordinary line ends.", line, what)
 	}
 	return nil
 }
@@ -171,7 +203,7 @@ func yamlBare(text string) string {
 					blank(k)
 				}
 				continue
-			case (c == '"' || c == '\'') && strings.IndexByte(" \t\n[{,:", prev) >= 0:
+			case (c == '"' || c == '\'') && valueStart(b[i:k]):
 				for k++; k < n; k++ {
 					if c == '"' && b[k] == '\\' && k+1 < n {
 						blank(k)
@@ -196,6 +228,22 @@ func yamlBare(text string) string {
 		i = k + 1
 	}
 	return string(b)
+}
+
+// valueStart says whether a value begins after before (the line up to
+// here): at the line's start, after "key:", "- ", "? " or a flow's [ { ,.
+func valueStart(before []byte) bool {
+	t := strings.TrimRight(string(before), " \t")
+	if strings.TrimSpace(t) == "" {
+		return true
+	}
+	switch t[len(t)-1] {
+	case ':', '[', '{', ',':
+		return true
+	case '-', '?':
+		return len(t) < len(before) // followed by a space
+	}
+	return false
 }
 
 // unquoteYAML undoes the escapes of every double-quoted string in text (as
