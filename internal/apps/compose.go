@@ -274,7 +274,7 @@ func Copy(in ComposeInput) (*ComposeCopy, error) {
 		}
 	}
 	if len(app) == 0 && len(c.Refused) == 0 {
-		c.refuse("The file has only data services. An app needs at least one web, worker or job service.")
+		c.change("The file has only data services: a deployment starts them and waits for their health check.")
 	}
 	topVolumes := map[string]any{}
 	for _, v := range slices.Sorted(maps.Keys(volumes)) {
@@ -312,9 +312,9 @@ func Copy(in ComposeInput) (*ComposeCopy, error) {
 		_ = enc.Encode(f)
 		return b.String()
 	}
-	if len(app) > 0 {
-		c.Version = file(app, fmt.Sprintf(ProjectName, in.App, in.Environment, in.Version))
-	}
+	// Always a version file, also one with no services (an app of only
+	// data services): the helper then starts no version (onlyData).
+	c.Version = file(app, fmt.Sprintf(ProjectName, in.App, in.Environment, in.Version))
 	if len(data) > 0 {
 		c.Data = file(data, fmt.Sprintf(DataProject, in.App, in.Environment))
 	}

@@ -158,7 +158,10 @@ end_cmd() { # PID: TERM, then KILL after 10 seconds
 	wait "$1" 2>/dev/null
 }
 UP_SECONDS=$((HEALTH_SECONDS + STOP_SECONDS + 300))
-up_version() { watch "$UP_SECONDS" docker compose -p "${app}_${env}_v$1" -f "$e/versions/$1/compose.yaml" up -d --no-build --pull never; }
+# only_data V: version V has no services (an app of only data services, whose
+# version file Go writes with "services": {}); nothing of it starts.
+only_data() { grep -q '"services": {}' "$e/versions/$1/compose.yaml"; }
+up_version() { only_data "$1" && return 0; watch "$UP_SECONDS" docker compose -p "${app}_${env}_v$1" -f "$e/versions/$1/compose.yaml" up -d --no-build --pull never; }
 
 # wait_healthy PROJECT SECONDS: 0 when all its containers are healthy, or
 # running with no health check (both for 3 seconds in a row), or jobs that
@@ -287,7 +290,7 @@ bring_back() { # CODE WHY
 		[ -z "$problem" ] || finish broken back_failed "$2; $problem"
 		finish stopped "$1" "$2"
 	fi
-	if up_version "$FROM" && wait_healthy "$old" "$HEALTH_SECONDS"; then
+	if up_version "$FROM" && { only_data "$FROM" || wait_healthy "$old" "$HEALTH_SECONDS"; }; then
 		set_current "$FROM"
 		[ -z "$problem" ] || finish broken back_failed "$2; version $FROM runs again, but $problem"
 		finish went_back "$1" "$2"
@@ -404,8 +407,11 @@ done
 say "start version $TO"
 up_version "$TO"
 case $? in 0) ;; 2) bring_back by_user "stopped by the user" ;; *) bring_back health "version $TO did not start: $why" ;; esac
-wait_healthy "$new" "$HEALTH_SECONDS"
-r=$?
+r=0
+only_data "$TO" || {
+	wait_healthy "$new" "$HEALTH_SECONDS"
+	r=$?
+}
 if [ $r != 0 ]; then
 	dc_version "$TO" logs --no-color --tail 40 2>&1 | sed 's/^/  | /'
 	if [ $r = 2 ]; then bring_back by_user "stopped by the user"; fi
