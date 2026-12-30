@@ -86,6 +86,11 @@ export function DeploymentPage({ id }: { id: string }) {
   const why = deploymentWhy(d)
   const lost = d.state === "unknown"
   const bringBack = d.state === "broken" || (lost && d.code === "helper_gone")
+  // A lost launch the user stopped: it may have run, so it stays unknown.
+  const stoppedLost = lost && d.code === "no_answer" && d.known === "stopped"
+  // What Go takes as it is: unknown after the helper ended, a stopped lost
+  // launch, or stopped because another version serves (other_writer).
+  const takeable = (lost && (d.code === "helper_gone" || d.code === "other_writer" || stoppedLost)) || (d.state === "stopped" && d.code === "other_writer")
   const beforeSwitch = running && !d.steps.some((s) => s.state === "switching")
   const stop = () =>
     runAction(() => appsApi.stopDeployment(d.id), {
@@ -136,7 +141,7 @@ export function DeploymentPage({ id }: { id: string }) {
                 {bringBack ? `Bring version ${d.from} back` : "Stop"}
               </Button>
             )}
-            {lost && (
+            {takeable && (
               <Button variant="outline" disabled={busy} onClick={() => void askTake()}>
                 <HandIcon data-icon="inline-start" />
                 Take it as it is
@@ -152,7 +157,9 @@ export function DeploymentPage({ id }: { id: string }) {
           <AlertDescription>
             {d.code === "helper_gone"
               ? `The helper on ${d.host} stopped before it ended. Bring version ${d.from} back, or look at the host.`
-              : `The host goes on alone and writes how it ended. ferrybox reads it when ${d.host} answers again. The lost connection broke nothing.`}
+              : d.code === "other_writer" || stoppedLost
+                ? (d.error ?? "")
+                : `The host goes on alone and writes how it ended. ferrybox reads it when ${d.host} answers again. The lost connection broke nothing.`}
             {d.heard && ` Last heard ${timeAgo(d.heard)}.`}
           </AlertDescription>
         </Alert>
