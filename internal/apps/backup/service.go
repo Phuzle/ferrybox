@@ -394,3 +394,6 @@ func (s *Service) link(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, s.database(ctx, d))
 }
+
+// Busy: restores and swaps hold a restart into a new version back.
+func (s *Service) Busy() []string { return s.m.Busy() }

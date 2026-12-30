@@ -720,3 +720,23 @@ func live(t Target) string {
 	}
 	return t.Database
 }
+
+// Busy says what holds a restart into a new version back
+// (selfupdate.Busy): restores that load, and swaps (T-116 small item).
+func (m *Manager) Busy() []string {
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []string
+	for k := range m.busy {
+		if strings.HasPrefix(k, "r") && !strings.Contains(k, "\x00") {
+			out = append(out, "an app restore ("+k[1:]+")")
+		} else {
+			out = append(out, "a database swap on an app host")
+		}
+	}
+	slices.Sort(out)
+	return out
+}

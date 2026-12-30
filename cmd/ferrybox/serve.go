@@ -175,12 +175,14 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	opts.Services = append(opts.Services, &ops.Service{Apps: appsDaemon, Unlocked: terminals.Unlocked, Terminals: terminals}) // Apps part 8: logs, variables, commands
 	// Apps part 9: databases, their Sync jobs, restores, on the engine's
 	// host login (part 4).
-	opts.Services = append(opts.Services, &backup.Service{Apps: appsDaemon.Store, Pull: pulls, SyncStore: syncSvc.Store, Link: func(host string) (apps.HostLink, error) {
+	appsBackup := &backup.Service{Apps: appsDaemon.Store, Pull: pulls, SyncStore: syncSvc.Store, Link: func(host string) (apps.HostLink, error) {
 		if l := appsDaemon.HostLink(host); l != nil {
 			return l, nil
 		}
 		return nil, errors.New("ferrybox can't reach hosts for apps yet")
-	}})
+	}}
+	opts.Services = append(opts.Services, appsBackup)
+	updater.Busy = append(updater.Busy, appsBackup) // an app restore holds a restart back
 	opts.Services = append(opts.Services, &activity.Registry{Sources: activitySources})
 	alerting := newAlerts(health, dockerPlaces, pulls)
 	joinMonitoring(monitoring, alerting)
