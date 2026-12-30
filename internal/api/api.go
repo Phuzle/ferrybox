@@ -105,6 +105,11 @@ type UpdateProgress struct {
 	IdleSeconds int64 `json:"idle_seconds,omitempty"`
 	// Cancellable: stopping now leaves everything as it was.
 	Cancellable bool `json:"cancellable,omitempty"`
+	// Connecting: the download has asked GitHub and no byte has come yet.
+	Connecting bool `json:"connecting,omitempty"`
+	// Note says how it is downloaded when that is not the usual way
+	// ("Homebrew downloads it: …").
+	Note string `json:"note,omitempty"`
 }
 
 // UpdateJob is the running or last upgrade: the tap's newest formula, then

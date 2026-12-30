@@ -20,6 +20,9 @@ export const updateApi = {
 
 export const releasesURL = "https://github.com/Phuzle/ferrybox/releases"
 
+// terminalCommand is the upgrade to run in a terminal instead.
+export const terminalCommand = "brew upgrade phuzle/tap/ferrybox"
+
 export const brewSteps = [
   'git -C "$(brew --repository phuzle/tap)" pull --ff-only',
   "brew upgrade phuzle/tap/ferrybox",
@@ -141,8 +144,10 @@ export function downloadPercent(p: UpdateProgress | undefined): number | undefin
   return Math.min(100, Math.floor(((p.done_bytes ?? 0) / p.total_bytes) * 100))
 }
 
-// downloadText is "2.4 of 9.2 MB · 41 KB/s".
+// downloadText is "2.4 of 9.2 MB · 41 KB/s", or "Connecting to GitHub"
+// before the first byte.
 export function downloadText(p: UpdateProgress): string | undefined {
+  if (p.connecting) return "Connecting to GitHub"
   if (!p.done_bytes && !p.total_bytes) return undefined
   const done = mb(p.done_bytes ?? 0)
   const size = p.total_bytes ? `${done} of ${mb(p.total_bytes)} MB` : `${done} MB so far`
