@@ -26,7 +26,8 @@ import (
 //
 //   - group a: a Caddy load that was cut off is undone first; a domain added
 //     to a running app joins Caddy to its network; a site file that can't be
-//     copied fails the deployment (the cp check); Take adopts what runs; a
+//     copied fails the deployment (the cp check); Take adopts what runs and
+//     loads its site itself; back from a first deployment its site goes; a
 //     later way back takes site.back.caddy; delete disconnects Caddy;
 //
 //   - group b: a swap cut off in the middle is "unknown", then the state the
@@ -120,7 +121,8 @@ func TestRealWalkFinal(t *testing.T) {
 	}
 	r.waitUntil("the old site", time.Minute, func() bool { return strings.Contains(r.site(), "Name: hello") })
 
-	// ---- Take adopts what runs: the helper is killed while Caddy hangs,
+	// ---- Take adopts what runs, and loads its site itself (the helper's
+	// reload was killed too: T-122 second a3). The helper is killed while Caddy hangs,
 	// after the new containers started, before the current link moved.
 	v3 := r.stalled(E, "three")
 	var ask apps.ErrorAnswer
@@ -147,6 +149,43 @@ func TestRealWalkFinal(t *testing.T) {
 	// ---- A swap cut off: the swap script is frozen and its ssh dropped.
 	r.cutSwap(t, E)
 
+	// ---- Back from a first deployment (T-122 second a4): a new app with a
+	// domain, its first deployment stalled after its site was put in place,
+	// then Stop: nothing serves, so its site goes.
+	first := map[string]any{"name": "first", "host": "walk-1",
+		"source":   map[string]any{"kind": "template", "template": "walkshop", "answers": map[string]string{"GREETING": "first"}},
+		"services": []map[string]any{{"name": "web", "kind": "web", "port": 80}, {"name": "db", "kind": "data"}},
+		"domains":  []map[string]any{{"name": "first.walk.test", "service": "web", "http": true}},
+	}
+	f1 := r.stall("first", func() apps.Deployment {
+		var p apps.Plan
+		r.call("POST", "/v1/apps/check", first, unlocked, 200, &p)
+		var d apps.Deployment
+		r.call("POST", "/v1/apps?confirm="+p.Confirm, first, unlocked, 202, &d)
+		d.To = 1
+		return d
+	})
+	var fb apps.Deployment
+	r.call("POST", fmt.Sprintf("/v1/apps/deployments/%d/stop", f1.ID), nil, nil, 200, &fb)
+	r.waitUntil("the first deployment's way back", 5*time.Minute, func() bool {
+		g := r.get(f1.ID)
+		return apps.IsEnd(g.State) && (g.State != f1.State || g.Code != f1.Code)
+	})
+	g := r.get(f1.ID)
+	t.Logf("back from a first deployment: %s %s %s", g.State, g.Code, g.Error)
+	if files := r.exec("ls /opt/ferrybox/caddy/sites/"); strings.Contains(files, "first.production.caddy") {
+		t.Errorf("the site of a first deployment that went back stays: %s", files)
+	}
+	if got := r.siteOf("first.walk.test"); strings.Contains(got, "Name:") {
+		t.Errorf("first.walk.test still serves: %q", got)
+	}
+	r.call("DELETE", "/v1/apps/first?volume=db-data", nil, nil, 409, &ask)
+	r.call("DELETE", "/v1/apps/first?volume=db-data&confirm="+ask.Confirm, nil, nil, 204, nil)
+
+	// ---- Delete with a cut load's .old that holds the app's site (T-122
+	// second a6): the site goes from both, so no later load brings it back.
+	r.exec("cd /opt/ferrybox/caddy && cp -a sites .old")
+
 	// ---- Delete: Caddy leaves the network, and the network goes.
 	r.call("DELETE", "/v1/apps/shop?volume=db-data", nil, nil, 409, &ask)
 	r.call("DELETE", "/v1/apps/shop?volume=db-data&confirm="+ask.Confirm, nil, nil, 204, nil)
@@ -155,6 +194,9 @@ func TestRealWalkFinal(t *testing.T) {
 	}
 	if nets := r.exec("docker network ls --format '{{.Name}}'"); strings.Contains(nets, net) {
 		t.Errorf("the network is left: %s", nets)
+	}
+	if left := r.exec("ls /opt/ferrybox/caddy/sites /opt/ferrybox/caddy/.old 2>/dev/null; true"); strings.Contains(left, "shop.production.caddy") {
+		t.Errorf("the deleted app's site is left (sites or .old): %s", left)
 	}
 
 	r.call("DELETE", "/v1/apps/hosts/walk-1", nil, nil, 409, &ask)
@@ -222,16 +264,27 @@ func (r *realWalk) deploy(E, greeting string) apps.Deployment {
 // is killed and Caddy goes on. The deployment is unknown (helper_gone).
 func (r *realWalk) stalled(E, greeting string) apps.Deployment {
 	r.t.Helper()
+	return r.stall("shop", func() apps.Deployment { return r.deploy(E, greeting) })
+}
+
+// stall runs start with Caddy's process stopped, so the helper hangs in its
+// reload once the new containers run; then it kills the helper's unit and
+// the reload, so the new site is never loaded by the helper, and lets Caddy
+// go on. The deployment is unknown (helper_gone).
+func (r *realWalk) stall(app string, start func() apps.Deployment) apps.Deployment {
+	r.t.Helper()
 	// From the server, not inside Caddy's container: there it is PID 1,
 	// which takes no SIGSTOP from its own namespace.
 	r.exec("kill -STOP $(docker inspect -f '{{.State.Pid}}' " + apps.CaddyName + ")")
-	d := r.deploy(E, greeting)
+	d := start()
 	r.waitUntil("the new version to run", 3*time.Minute, func() bool {
-		out := r.exec(fmt.Sprintf("docker ps -q --filter label=%s=shop --filter label=com.phuzle.ferrybox.version=%d", apps.LabelApp, d.To))
+		out := r.exec(fmt.Sprintf("docker ps -q --filter label=%s=%s --filter label=com.phuzle.ferrybox.version=%d", apps.LabelApp, app, d.To))
 		return strings.TrimSpace(out) != ""
 	})
 	time.Sleep(3 * time.Second) // into caddy_new's reload
 	r.exec("for u in $(systemctl list-units --plain --no-legend 'ferrybox-app-*' | awk '{print $1}'); do systemctl kill -s KILL \"$u\" || true; done")
+	// The reload it started inside Caddy's container goes too.
+	r.exec(`for p in $(ps -eo pid=,args= | awk '/caddy reload/ && !/awk/ {print $1}'); do kill -9 "$p"; done; true`)
 	r.exec("kill -CONT $(docker inspect -f '{{.State.Pid}}' " + apps.CaddyName + ")")
 	r.waitUntil(fmt.Sprintf("deployment %d to be unknown", d.ID), 2*time.Minute, func() bool { return r.get(d.ID).State == apps.StateUnknown })
 	got := r.get(d.ID)
