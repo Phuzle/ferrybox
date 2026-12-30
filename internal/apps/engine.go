@@ -1043,6 +1043,7 @@ func (e *Engine) end(ctx context.Context, d Deployment, s State, code, msg strin
 		// for went_back: the site put back may be from before that change.
 		if s == StateLive {
 			e.proxyError(ctx, envID, "")
+			e.endOlderUnknown(ctx, d)
 		}
 	}
 	e.changed("apps", 0)
@@ -1277,6 +1278,23 @@ func (e *Engine) Forget(ctx context.Context, app string) error {
 		}
 	}
 	return e.Store.DeleteApp(ctx, app)
+}
+
+// endOlderUnknown ends the environment's unknown deployments older than d,
+// which went live: the helper refuses a launch of theirs once d began, and
+// what they did on the host came before d. So nothing stays blocked.
+func (e *Engine) endOlderUnknown(ctx context.Context, d Deployment) {
+	ds, err := e.Store.Deployments(ctx, DeploymentFilter{App: d.App, Environment: d.Environment, Limit: MaxLimit})
+	if err != nil {
+		e.log().Error("apps: older deployments", "id", d.ID, "err", err)
+		return
+	}
+	for _, x := range ds {
+		if x.ID < d.ID && x.State == StateUnknown {
+			e.queue.Remove(x.ID)
+			e.end(ctx, x, StateStopped, CodeReplaced, fmt.Sprintf("Deployment %d went live after this one: whatever this one did on the host came before it, and it ends here.", d.ID))
+		}
+	}
 }
 
 // proxyError sets the environment's "not loaded yet" ("" clears it), when

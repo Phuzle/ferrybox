@@ -351,6 +351,15 @@ if [ "$mode" = back ]; then
 	step switching
 	bring_back by_user "brought back by the user"
 fi
+# A launch that comes late (its answer lost, then stopped by the user) after
+# a newer deployment of the environment began does nothing: whatever that
+# one did, live or gone back, came after this plan.
+for o in $(ls "$e/deployments" 2>/dev/null | grep -E '^[0-9]+$'); do
+	if [ "$o" -gt "$id" ] && [ -s "$e/deployments/$o/steps" ]; then
+		step checking
+		finish stopped replaced "deployment $o began after this one on this host: plan again"
+	fi
+done
 # A deployment planned from another version than the one live now is not
 # what was planned.
 if [ "$current" != "$FROM" ]; then

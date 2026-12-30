@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"time"
 	"sync"
 	"testing"
 
@@ -132,6 +133,32 @@ func TestRev2Locked(t *testing.T) {
 		h.ServeHTTP(w, httptest.NewRequest("POST", p, strings.NewReader("{}")))
 		if w.Code != http.StatusLocked {
 			t.Fatalf("%s: %d %s", p, w.Code, w.Body)
+		}
+	}
+}
+
+// A newer deployment that goes live ends the older unknown ones (a stopped
+// lost launch among them): nothing stays blocked (T-122 third, late launch).
+func TestRev2LiveEndsOlderUnknown(t *testing.T) {
+	e, st, h, ctx := reviewEngine(t)
+	withShop(st)
+	st.versions = append(st.versions, Version{ID: 2, Number: 2})
+	now := time.Now()
+	st.deps[4] = dep(4, 1, 2, StateUnknown, CodeHelperGone)
+	lost := dep(5, 1, 2, StateUnknown, CodeNoAnswer)
+	lost.Known, lost.Ended = StateStopped, &now
+	st.deps[5] = lost
+	st.nextDep = 5
+	h.state = func(id int64, run string) (bool, *HostState) {
+		return false, hostState(Deployment{ID: id, Run: run}, StateLive)
+	}
+	e.Start(ctx, nil)
+	d := dep(6, 1, 2, StateSwitching, "")
+	st.deps[6] = d
+	e.end(ctx, d, StateLive, "", "")
+	for _, id := range []int64{4, 5} {
+		if x, _ := st.Deployment(ctx, id); x.State != StateStopped || x.Code != CodeReplaced {
+			t.Errorf("%d: %s %s %q", id, x.State, x.Code, x.Error)
 		}
 	}
 }
