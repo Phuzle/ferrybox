@@ -261,9 +261,10 @@ caddy_old() { # the kept site again; nothing when none was kept (Caddy was never
 	if [ "${mode-}" = back ]; then
 		# A later run: the kept file is stale (domains and passwords may have
 		# changed since). Only the site ferrybox built from its record for
-		# FROM goes in; without one, the site stays as it is.
-		[ -f "$d/site.back.caddy" ] || return 0
-		caddy_site "$d/site.back.caddy"
+		# FROM goes in; without one, the site stays as it is. Back from a
+		# first deployment nothing serves: its site goes.
+		if [ -f "$d/site.back.caddy" ]; then caddy_site "$d/site.back.caddy"; return; fi
+		if [ "$FROM" = 0 ] && { [ -f "$top/caddy/sites/$app.$env.caddy" ] || [ -f "$top/caddy/.old/$app.$env.caddy" ]; }; then caddy_site ""; fi
 		return
 	fi
 	[ -f "$d/site.caddy" ] || return 0

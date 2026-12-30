@@ -547,9 +547,14 @@ func (s *Service) deploying(ctx context.Context, a apps.App, e apps.Environment)
 func (s *Service) quiet(ctx context.Context, a apps.App, e apps.Environment) (unlock func(), err error) {
 	unlock = func() {}
 	if l, ok := s.Apps.(interface {
-		LockEnvironment(app, env string) func()
+		LockEnvironment(app, env string, wait time.Duration) (func(), bool)
 	}); ok {
-		unlock = l.LockEnvironment(a.Name, e.Name)
+		// A deployment being made or launched holds it: that is "deploying"
+		// too (and its launch may call back here, so never wait for long).
+		var got bool
+		if unlock, got = l.LockEnvironment(a.Name, e.Name, 3*time.Second); !got {
+			return nil, fmt.Errorf("%w: a deployment of it is starting; domains can change when it has ended", apps.ErrDeploying)
+		}
 	}
 	if err := s.deploying(ctx, a, e); err != nil {
 		unlock()
@@ -827,6 +832,15 @@ func (s *Service) deleteDomain(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.answerErr(w, err)
 		return
+	}
+	// Nothing serves (no current version), but a site file may be on the
+	// host: a first deployment that went back, a take with nothing running.
+	// Then the record has no site to build, and the file goes.
+	if e.Current == 0 && len(e.Hosts) > 0 {
+		if err := s.caddy.Load(ctx, apps.HostRef{Host: hostOf(e)}, map[string][]byte{a.Name + "." + e.Name + ".caddy": nil}); err != nil && !errors.Is(err, ErrNoProxy) {
+			s.answerErr(w, err)
+			return
+		}
 	}
 	if err := s.Apps.Store().DeleteDomain(ctx, d.Name); err != nil {
 		s.answerErr(w, err)

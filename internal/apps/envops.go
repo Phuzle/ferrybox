@@ -2,6 +2,7 @@ package apps
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"slices"
@@ -67,6 +68,26 @@ else
 	[ -f "$e/versions/$v/compose.yaml" ] || ans noversion
 	ln -sfn "versions/$v" "$e/current" || ans failed
 fi
+# Caddy's site of what runs now (@SITE@: none when nothing runs), under
+# Caddy's lock, a cut load undone first. Taken but not loaded: "ok nosite".
+if [ "@SITE@" != keep ] && { [ -d $top/caddy/sites ] || [ -d $top/caddy/.old ]; }; then
+	site=$top/caddy/sites/@APP@.@ENV@.caddy
+	(
+		flock -w 60 8 || exit 1
+		if [ -d $top/caddy/.old ]; then
+			rm -rf $top/caddy/.cut
+			if [ -d $top/caddy/sites ]; then mv $top/caddy/sites $top/caddy/.cut || exit 1; fi
+			mv $top/caddy/.old $top/caddy/sites && rm -rf $top/caddy/.cut || exit 1
+		fi
+		if [ "@SITE@" = none ]; then
+			[ -f "$site" ] || exit 0
+			rm -f "$site" || exit 1
+		else
+			printf '%s' '@SITE@' | base64 -d >"$site.new" && chmod 600 "$site.new" && mv -f "$site.new" "$site" || { rm -f "$site.new"; exit 1; }
+		fi
+		docker exec ` + CaddyName + ` caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile --address unix//run/caddy/admin.sock
+	) 8>$top/caddy/.lock >/dev/null 2>&1 || ans ok nosite
+fi
 ans ok
 `
 
@@ -92,8 +113,9 @@ for vol in @VOLUMES@; do
 	[ "$(docker volume inspect --format '{{index .Labels "` + LabelApp + `"}}/{{index .Labels "` + LabelEnvironment + `"}}' "$full")" = @APP@/@ENV@ ] || ans notours "$full"
 	docker volume rm "$full" >/dev/null || ans failed
 done
-if [ -f $top/caddy/sites/@APP@.@ENV@.caddy ]; then
-	( flock -w 60 8 && rm -f $top/caddy/sites/@APP@.@ENV@.caddy && docker exec ` + CaddyName + ` caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile --address unix//run/caddy/admin.sock ) 8>$top/caddy/.lock >/dev/null 2>&1
+if [ -f $top/caddy/sites/@APP@.@ENV@.caddy ] || [ -f $top/caddy/.old/@APP@.@ENV@.caddy ]; then
+	# Also from what a cut load left (.old): its undo would bring it back.
+	( flock -w 60 8 && rm -f $top/caddy/sites/@APP@.@ENV@.caddy $top/caddy/.old/@APP@.@ENV@.caddy && docker exec ` + CaddyName + ` caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile --address unix//run/caddy/admin.sock ) 8>$top/caddy/.lock >/dev/null 2>&1
 fi
 rm -rf "$e"
 rmdir $top/apps/@APP@ 2>/dev/null
@@ -109,6 +131,7 @@ type EnvOp struct {
 	// Units are the helper units Take checks are not running.
 	Units []string
 	want  string // Adopt's versions, as lookBody says them
+	site  string // Adopt's site: base64, "none" or "keep"
 }
 
 func (o EnvOp) run(ctx context.Context, r Runner, host, body string) (string, error) {
@@ -137,6 +160,7 @@ func (o EnvOp) run(ctx context.Context, r Runner, host, body string) (string, er
 		script = strings.Replace(script, "exec 9>$top/apps/.lock\nflock -w 30 9 || ans busy\n", "", 1)
 	}
 	script = strings.ReplaceAll(script, "@WANT@", o.want)
+	script = strings.ReplaceAll(script, "@SITE@", cmpStr(o.site, "keep"))
 	script = strings.NewReplacer("@APP@", qa, "@ENV@", qe, "@OWNER@", o.Owner.ID, "@VOLUMES@", strings.Join(vols, " "), "@UNITS@", strings.Join(units, " ")).Replace(script)
 	out, err := r.Run(ctx, host, script, nil)
 	if err != nil {
@@ -211,11 +235,20 @@ func (o EnvOp) Running(ctx context.Context, r Runner, host string) ([]int, error
 
 // Adopt is "take it as it is" on host: under the host's lock, with no unit
 // of Units active and exactly version want running (0: none), the current
-// link names want.
-func (o EnvOp) Adopt(ctx context.Context, r Runner, host string, want int) error {
+// link names want, and with setSite Caddy's site of the environment is site
+// (nil: none). loaded false: taken, but Caddy did not take the site.
+func (o EnvOp) Adopt(ctx context.Context, r Runner, host string, want int, site []byte, setSite bool) (loaded bool, err error) {
 	if want > 0 {
 		o.want = strconv.Itoa(want)
 	}
-	_, err := o.run(ctx, r, host, adoptBody)
-	return err
+	switch {
+	case !setSite:
+		o.site = "keep"
+	case len(site) == 0:
+		o.site = "none"
+	default:
+		o.site = base64.StdEncoding.EncodeToString(site)
+	}
+	out, err := o.run(ctx, r, host, adoptBody)
+	return err == nil && out != "nosite", err
 }

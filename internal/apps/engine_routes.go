@@ -446,12 +446,16 @@ func (s *Daemon) envOp(ctx context.Context, app, env string, volumes []string) (
 	if len(en.Hosts) != 1 {
 		return EnvOp{}, "", ErrOneHost
 	}
-	ds, err := s.store.Deployments(ctx, DeploymentFilter{App: app, Environment: env, Limit: 1})
+	// Any deployment not ended, not only the newest: an unknown one behind
+	// a stopped one may run on the host.
+	ds, err := s.store.Deployments(ctx, DeploymentFilter{App: app, Environment: env, Limit: MaxLimit})
 	if err != nil {
 		return EnvOp{}, "", err
 	}
-	if len(ds) > 0 && !IsEnd(ds[0].State) {
-		return EnvOp{}, "", fmt.Errorf("%w (deployment %d is %s)", ErrDeploying, ds[0].ID, ds[0].State)
+	for _, d := range ds {
+		if !IsEnd(d.State) {
+			return EnvOp{}, "", fmt.Errorf("%w (deployment %d is %s)", ErrDeploying, d.ID, d.State)
+		}
 	}
 	owner, err := s.store.Owner(ctx, s.engine.OwnerName)
 	if err != nil {

@@ -553,7 +553,7 @@ func (e *Engine) unresolved(ctx context.Context, app, env string, before int64) 
 		return nil, err
 	}
 	for _, d := range ds {
-		if before > 0 && d.ID >= before || d.State == StateWaiting || d.State == StateStopped {
+		if before > 0 && d.ID >= before || d.State == StateWaiting || d.State == StateStopped || stoppedLost(d) {
 			continue
 		}
 		if d.State == StateUnknown || d.State == StateBroken {
@@ -584,6 +584,15 @@ func launched(d Deployment) bool {
 
 // lostLaunch says whether d is a launch that never got an answer: nothing
 // of it was ever read from the host.
+// stoppedLost: a lost launch the user stopped (Stop): unknown, as it may
+// have run, until it is taken as it is.
+func stoppedLost(d Deployment) bool {
+	return d.State == StateUnknown && d.Code == CodeNoAnswer && d.Known == StateStopped && d.Ended != nil
+}
+
+// stoppedLostUntil is when no launch of a stopped lost one can run any more.
+func stoppedLostUntil(d Deployment) time.Time { return d.Ended.Add(LaunchTimeout + LateMargin) }
+
 func lostLaunch(d Deployment) bool {
 	return d.State == StateUnknown && d.Code == CodeNoAnswer && d.Heard == nil && len(d.Steps) == 0 &&
 		(d.Known == StateWaiting || d.Known == "")
@@ -1027,14 +1036,11 @@ func (e *Engine) end(ctx context.Context, d Deployment, s State, code, msg strin
 		if err := e.Store.SetCurrent(ctx, envID, cur); err != nil {
 			e.log().Error("apps: set current", "id", d.ID, "err", err)
 		}
-		// The helper loaded the site of what serves now: "not loaded yet"
-		// of an earlier change is over.
-		if ps, ok := e.Store.(interface {
-			SetProxyError(ctx context.Context, environment int64, msg string) error
-		}); ok {
-			if err := ps.SetProxyError(ctx, envID, ""); err != nil {
-				e.log().Error("apps: proxy error", "id", d.ID, "err", err)
-			}
+		// Live: the helper loaded the site of what serves now, built from
+		// the record, so "not loaded yet" of an earlier change is over. Not
+		// for went_back: the site put back may be from before that change.
+		if s == StateLive {
+			e.proxyError(ctx, envID, "")
 		}
 	}
 	e.changed("apps", 0)
@@ -1066,14 +1072,18 @@ func (e *Engine) Stop(ctx context.Context, id int64) (Deployment, error) {
 		e.endWaiting(ctx, id, CodeByUser, "Stopped by the user.")
 	case lostLaunch(d):
 		// Its launch never got an answer; one still on its way is refused by
-		// the host after its end time, and ferrybox sends no more.
+		// the host after its end time, and ferrybox sends no more. It may
+		// have run: it stays unknown (no site change, no start), but a plan
+		// may go on; once no launch can come, it can be taken as it is.
 		e.queue.Remove(id)
 		now := e.now()
-		d.State, d.Code, d.Ended = StateStopped, CodeByUser, &now
-		d.Error = fmt.Sprintf("Stopped by the user. A launch sent before may still reach the host until %s UTC; it is refused after that.",
-			now.Add(LaunchTimeout+LateMargin).UTC().Format("15:04"))
+		d.Known, d.Ended = StateStopped, &now
+		d.Error = fmt.Sprintf("Stopped by the user: ferrybox sends it no more. A launch sent before may still reach the host until %s UTC; after that, take it as it is.",
+			stoppedLostUntil(d).UTC().Format("15:04"))
 		e.save(ctx, d)
-		e.ended(d)
+		e.changed("apps", 0)
+	case stoppedLost(d):
+		return d, nil
 	case d.State == StateBroken || d.State == StateUnknown && (d.Code == CodeHelperGone || d.Code == CodeOtherWriter):
 		if d.Code == CodeOtherWriter {
 			return d, errors.New("another deployment wrote on the host: look there first")
@@ -1091,21 +1101,27 @@ func (e *Engine) Stop(ctx context.Context, id int64) (Deployment, error) {
 		if i := slices.IndexFunc(ds, func(x Deployment) bool { return x.ID == d.ID || launched(x) }); i < 0 || ds[i].ID != d.ID {
 			return d, errors.New("a newer deployment of this environment came after this one: only the newest can go back")
 		}
+		// Held until "switching" is saved: until then the record says broken
+		// (ended), and a site change would be answered, then undone by the
+		// way back's site.
 		unlock := e.Locks.Lock(d.App, d.Environment)
 		l, err := e.launchOf(ctx, d, true)
-		unlock()
 		if err != nil {
+			unlock()
 			return d, err
 		}
 		res, err := l.Start(ctx, e.Runner, d.Host)
 		if err != nil {
+			unlock()
 			return d, err
 		}
 		if !res.Started {
+			unlock()
 			return d, errors.New(res.Error)
 		}
 		d.State, d.Code, d.Error, d.Ended = StateSwitching, "", "", nil
 		e.save(ctx, d)
+		unlock()
 		e.queue.Running(d.Host, d.ID)
 		e.mu.Lock()
 		bctx := e.ctx
@@ -1148,10 +1164,13 @@ func (e *Engine) takeable(ctx context.Context, id int64) (Deployment, EnvOp, err
 	if err != nil {
 		return Deployment{}, EnvOp{}, err
 	}
-	// Unknown after its helper ended, or stopped because the host serves
-	// another version than the record says.
-	if !(d.State == StateUnknown && (d.Code == CodeOtherWriter || d.Code == CodeHelperGone) || d.State == StateStopped && d.Code == CodeOtherWriter) {
+	// Unknown after its helper ended, a lost launch the user stopped, or
+	// stopped because the host serves another version than the record says.
+	if !(d.State == StateUnknown && (d.Code == CodeOtherWriter || d.Code == CodeHelperGone) || stoppedLost(d) || d.State == StateStopped && d.Code == CodeOtherWriter) {
 		return d, EnvOp{}, fmt.Errorf("%w: only a deployment that is unknown after its helper ended, or that found another version serving, can be taken as it is", ErrChanged)
+	}
+	if stoppedLost(d) && e.now().Before(stoppedLostUntil(d)) {
+		return d, EnvOp{}, fmt.Errorf("%w: a launch sent before may still reach the host until %s UTC; take it after that", ErrDeploying, stoppedLostUntil(d).UTC().Format("15:04"))
 	}
 	if busy, ok := e.queue.Busy(d.Host); ok {
 		return d, EnvOp{}, fmt.Errorf("%w (deployment %d runs on %s)", ErrDeploying, busy, d.Host)
@@ -1204,7 +1223,21 @@ func (e *Engine) TakeAs(ctx context.Context, id int64, v int) (Deployment, error
 	if err != nil {
 		return d, err
 	}
-	if err := op.Adopt(ctx, e.Runner, d.Host, v); err != nil {
+	// Caddy's site goes with it: the one of the version that runs, from the
+	// record; none when nothing runs (or no site can be made).
+	unlock := e.Locks.Lock(d.App, d.Environment)
+	defer unlock()
+	var site []byte
+	var siteErr error
+	if v > 0 && e.Site != nil {
+		fv, err := e.Store.Version(ctx, envID, v)
+		if err != nil {
+			return d, err
+		}
+		site, siteErr = e.Site(ctx, d.App, d.Environment, fv)
+	}
+	loaded, err := op.Adopt(ctx, e.Runner, d.Host, v, site, siteErr == nil)
+	if err != nil {
 		return d, err
 	}
 	if err := e.Store.SetCurrent(ctx, envID, v); err != nil {
@@ -1213,6 +1246,16 @@ func (e *Engine) TakeAs(ctx context.Context, id int64, v int) (Deployment, error
 	msg := fmt.Sprintf("Taken as it is: version %d runs on the host, and is the current one now.", v)
 	if v == 0 {
 		msg = "Taken as it is: no version of it runs on the host."
+	}
+	switch {
+	case siteErr != nil:
+		e.proxyError(ctx, envID, "Caddy's site could not be made after the take: "+siteErr.Error())
+		msg += " Caddy's site was not loaded: load it again."
+	case !loaded:
+		e.proxyError(ctx, envID, "Caddy did not take the site after the take. Load it again.")
+		msg += " Caddy's site was not loaded: load it again."
+	default:
+		e.proxyError(ctx, envID, "")
 	}
 	e.end(ctx, d, StateStopped, CodeByUser, msg)
 	return e.Store.Deployment(ctx, id)
@@ -1232,6 +1275,18 @@ func (e *Engine) Forget(ctx context.Context, app string) error {
 		}
 	}
 	return e.Store.DeleteApp(ctx, app)
+}
+
+// proxyError sets the environment's "not loaded yet" ("" clears it), when
+// the store keeps one.
+func (e *Engine) proxyError(ctx context.Context, envID int64, msg string) {
+	if ps, ok := e.Store.(interface {
+		SetProxyError(ctx context.Context, environment int64, msg string) error
+	}); ok {
+		if err := ps.SetProxyError(context.WithoutCancel(ctx), envID, msg); err != nil {
+			e.log().Error("apps: proxy error", "environment", envID, "err", err)
+		}
+	}
 }
 
 func (e *Engine) changed(kind string, id int64) {

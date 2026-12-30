@@ -2,6 +2,7 @@ package apps
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -87,7 +88,8 @@ func TestRev2BellOnce(t *testing.T) {
 	}
 }
 
-// Stop on a launch that never got an answer ends it; no launch follows.
+// Stop on a launch that never got an answer: no launch follows, and as it
+// may have run it stays unknown, to be taken as it is (T-122 second a5).
 func TestRev2StopLostLaunch(t *testing.T) {
 	e, st, h, ctx := reviewEngine(t)
 	withShop(st)
@@ -96,8 +98,14 @@ func TestRev2StopLostLaunch(t *testing.T) {
 	h.down = true
 	e.Start(ctx, []Deployment{st.deps[6]})
 	d, err := e.Stop(ctx, 6)
-	if err != nil || d.State != StateStopped || !strings.Contains(d.Error, "refused after") {
+	if err != nil || !stoppedLost(d) || !strings.Contains(d.Error, "take it as it is") {
 		t.Fatalf("%v %s %q", err, d.State, d.Error)
+	}
+	if _, err := e.Take(ctx, 6); !errors.Is(err, ErrDeploying) {
+		t.Fatal("taken while a launch may still come:", err)
+	}
+	if u, err := e.unresolved(ctx, "shop", "production", 0); err != nil || u != nil {
+		t.Fatal("it holds plans back:", u, err)
 	}
 }
 
