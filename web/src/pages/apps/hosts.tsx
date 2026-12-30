@@ -219,7 +219,7 @@ export function HostForAppsPage({ name }: { name: string }) {
           <Facts
             items={[
               ["Used since", h.since ? timeAgo(h.since) : "Not known"],
-              ["Proxy", h.proxy ? `Caddy ${h.proxy}, in a container` : "Caddy, in a container"],
+              ["Proxy", h.proxy ? `Caddy ${h.proxy.replace(/^caddy\s+/i, "")}, in a container` : "Caddy, in a container"],
               ["Processor", h.platform?.replace("linux/", "") ?? "Not known"],
             ]}
           />

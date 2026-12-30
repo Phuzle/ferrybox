@@ -4,7 +4,7 @@
 // Back works; a reload starts over at the first step.
 
 import * as React from "react"
-import { BoxIcon, FileCodeIcon, LayoutTemplateIcon, LockIcon, PlayIcon, PlusIcon, Trash2Icon } from "lucide-react"
+import { BoxIcon, CircleAlertIcon, FileCodeIcon, LayoutTemplateIcon, LockIcon, PlayIcon, PlusIcon, Trash2Icon } from "lucide-react"
 
 import { Failed, Nothing, PageHeader, Reading, Section } from "@/components/page"
 import { Segments } from "@/components/segments"
@@ -78,7 +78,8 @@ export function NewAppPage() {
   const [busy, setBusy] = React.useState(false)
   const [problem, setProblem] = React.useState<string>()
 
-  const templates = useQuery<{ templates: Template[] }>(from === "template" ? appsKeys.templates : null)
+  // broken: saved templates that can't be read, as Go names them (T-122 second c5).
+  const templates = useQuery<{ templates: Template[]; broken?: string[] }>(from === "template" ? appsKeys.templates : null)
   const t = templates.data?.templates.find((x) => x.name === template)
   const onHost = host && hosts.some((h) => h.host === host) ? host : (hosts[0]?.host ?? "")
   const taken = (n: string) => !!nameProblem(n, apps.data?.apps ?? [])
@@ -135,7 +136,7 @@ export function NewAppPage() {
     // why and stay. Variables it needs are asked for on the next step.
     if (p.refused && !p.missing?.length) return setProblem(p.refused)
     const asked = new Set((t?.questions ?? []).map((q) => q.name))
-    setVars((p.reads ?? []).filter((n) => !asked.has(n)).map((n) => ({ name: n, value: "", secret: /PASSWORD|SECRET|TOKEN|KEY/.test(n), needed: !!p.missing?.includes(n) })))
+    setVars((p.reads ?? []).filter((n) => !asked.has(n)).map((n) => ({ name: n, value: "", secret: /PASSWORD|SECRET|TOKEN|KEY/i.test(n), needed: !!p.missing?.includes(n) })))
     const found = p.to?.services ?? []
     setRows(found.map((s) => ({ on: true, name: s.name, kind: s.kind, // A typed port wins over the one the image names (T-116, small).
         port: (from === "image" ? Number(imagePort) || undefined : undefined) ?? s.port ?? (from === "image" ? 3000 : undefined), image: p.to?.images.find((i) => i.service === s.name)?.ref })))
@@ -232,6 +233,15 @@ export function NewAppPage() {
                     </Choice>
                   ))}
                 </div>
+              )}
+              {(templates.data?.broken ?? []).length > 0 && (
+                <Alert>
+                  <CircleAlertIcon />
+                  <AlertTitle>Saved templates that can't be read</AlertTitle>
+                  <AlertDescription>
+                    {templates.data!.broken!.join("; ")}. Fix or remove their folders under templates in ferrybox's workspace; the others are listed above.
+                  </AlertDescription>
+                </Alert>
               )}
               {t && (t.questions ?? []).length > 0 && (
                 <FieldGroup className="max-w-xl pt-2">

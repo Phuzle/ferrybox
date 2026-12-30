@@ -432,7 +432,7 @@ function logOf(w: World, d: Deployment): string {
     if (s.state === "checking") out.push(`${t} check: ${d.host} has 2.1 GB of memory and 14 GB of disk free`, `${t} check: the compose file of version ${d.to} is valid`)
     if (s.state === "fetching") for (const i of images.length ? images : ["(no image)"]) out.push(`${t} fetch: ${i}: pulled`)
     if (s.state === "switching") out.push(`${t} switch: starting version ${d.to}`, `${t} switch: web is healthy`, `${t} switch: Caddy sends the domains to version ${d.to}`)
-    if (s.state === "live") out.push(`${t} live: version ${d.to} is live; version ${d.from} is kept to go back to`)
+    if (s.state === "live") out.push(`${t} live: version ${d.to} is live${d.from ? `; version ${d.from} is kept to go back to` : ""}`)
     if (s.state === "went_back") out.push(`${t} error: web: GET / answered 502 (3 of 3)`, `${t} back: version ${d.from} runs again; version ${d.to} is stopped`)
     if (s.state === "stopped") out.push(`${t} stop: stopped before the switch; nothing changed`)
   }

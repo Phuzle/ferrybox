@@ -571,7 +571,8 @@ export function UpgradeButton({
           ) : (
             <ArrowUpCircleIcon data-icon="inline-start" />
           )}
-          <span className="hidden tabular-nums sm:inline">{label}</span>
+          {/* Words only on a wide bar: at 1200 px they covered the app's name in the crumbs. */}
+          <span className="hidden tabular-nums xl:inline">{label}</span>
         </Button>
       </TooltipTrigger>
       <TooltipContent>{label}</TooltipContent>
