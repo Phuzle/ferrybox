@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/apps"
@@ -249,22 +250,34 @@ func (s *Service) Fill(ctx context.Context, list []apps.App) error {
 			}
 		}
 	}
-	var errs []error
-	l := newLooked(s.Record)
-	byApp := map[string][]Owned{}
+	// Every host at once: one that does not answer only leaves its own apps
+	// without containers.
+	var (
+		mu    sync.Mutex
+		wg    sync.WaitGroup
+		errs  []error
+		byApp = map[string][]Owned{}
+	)
 	for _, host := range slices.Sorted(maps.Keys(hosts)) {
-		h, err := s.link(ctx, host)
-		if err == nil {
+		wg.Go(func() {
+			h, err := s.link(ctx, host)
 			var cs []Owned
-			if cs, err = containers(ctx, h, l); err == nil {
-				for _, c := range cs {
-					byApp[c.App] = append(byApp[c.App], c)
-				}
-				continue
+			if err == nil {
+				cs, err = containers(ctx, h, newLooked(s.Record))
 			}
-		}
-		errs = append(errs, fmt.Errorf("%s: %w", host, err))
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", host, err))
+				return
+			}
+			for _, c := range cs {
+				byApp[c.App] = append(byApp[c.App], c)
+			}
+		})
 	}
+	wg.Wait()
+	slices.SortFunc(errs, func(a, b error) int { return strings.Compare(a.Error(), b.Error()) })
 	for i := range list {
 		for j := range list[i].Services {
 			sv := &list[i].Services[j]

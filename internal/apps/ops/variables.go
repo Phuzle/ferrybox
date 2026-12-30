@@ -284,8 +284,9 @@ func (s *Service) serveUndo(w http.ResponseWriter, r *http.Request) error {
 }
 
 // undoChanges are the changes from the current revision to revision to. A
-// variable that is secret now stays secret, with the old value: undo never
-// turns a secret into a plain variable, whose value every page shows.
+// name that was a secret in any revision after to comes back as a secret,
+// with the old value: undo never turns a secret into a plain variable, whose
+// value every page shows, also not one removed since (T-122 must 7).
 func (s *Service) undoChanges(ctx context.Context, e apps.Environment, revs []apps.VariableRevision, to int) ([]apps.VariableChange, error) {
 	want := map[string]string{}
 	if to > 0 {
@@ -307,6 +308,14 @@ func (s *Service) undoChanges(ctx context.Context, e apps.Environment, revs []ap
 		have[v.Name] = v.Value
 	}
 	haveSecret := at(revs, e.Variables)
+	laterSecret := map[string]bool{}
+	for _, r := range revs {
+		for _, d := range r.Changes {
+			if r.Revision > to && d.Secret {
+				laterSecret[d.Name] = true
+			}
+		}
+	}
 	var changes []apps.VariableChange
 	for _, n := range slices.Sorted(maps.Keys(have)) {
 		if _, ok := want[n]; !ok {
@@ -315,7 +324,7 @@ func (s *Service) undoChanges(ctx context.Context, e apps.Environment, revs []ap
 	}
 	for _, n := range slices.Sorted(maps.Keys(want)) {
 		v, ok := have[n]
-		secret := wantSecret[n] || haveSecret[n]
+		secret := wantSecret[n] || haveSecret[n] || laterSecret[n]
 		if !ok || v != want[n] || haveSecret[n] != secret {
 			changes = append(changes, apps.VariableChange{Name: n, Value: want[n], Secret: secret})
 		}
