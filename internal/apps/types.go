@@ -574,6 +574,12 @@ type Plan struct {
 	// that is not Parallel). The services are marked in Services.
 	Gap      bool     `json:"gap"`
 	Warnings []string `json:"warnings,omitempty"`
+	// Reads are the variables the version's file reads (\${NAME}): New app
+	// lists them (T-116 should 13).
+	Reads []string `json:"reads,omitempty"`
+	// Missing: the variables the file needs that have no value; the plan
+	// is refused until they have one.
+	Missing []string `json:"missing,omitempty"`
 	// Domains are a new app's domains with their DNS check (section 10).
 	Domains []Domain `json:"domains,omitempty"`
 	// Refused says why it cannot be done; Confirm is then empty.

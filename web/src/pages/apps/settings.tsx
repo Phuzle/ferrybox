@@ -99,7 +99,7 @@ function ServicesForm({ a }: { a: App }) {
         <Button variant="outline" disabled={!changed || badPort || busy} onClick={() => void save()}>
           Save
         </Button>
-        <span className="text-sm text-muted-foreground">A service that writes to a volume can't run twice at once. After the first deployment a service does not turn into data or out of it. Changes take effect with the next deployment.</span>
+        <span className="text-sm text-muted-foreground">A web service's port is where Caddy sends visitors; it does not change what the app listens on. A service that writes to a volume can't run twice at once. After the first deployment a service does not turn into data or out of it. Changes take effect with the next deployment.</span>
       </div>
     </Section>
   )

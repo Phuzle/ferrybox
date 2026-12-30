@@ -137,7 +137,8 @@ export type Version = {
 export type Variable = { name: string; secret: boolean; value?: string; set?: boolean; revision: number; changed: string }
 export type VariableChange = { name: string; value?: string; secret?: boolean; remove?: boolean }
 export type VariableDiff = { name: string; change: "added" | "changed" | "removed"; secret: boolean; old?: string; new?: string }
-export type VariableRevision = { revision: number; made: string; changes: VariableDiff[] }
+// undo: undo can go back to it (its secrets are still kept).
+export type VariableRevision = { revision: number; made: string; changes: VariableDiff[]; undo?: boolean }
 export type Variables = { revision: number; variables: Variable[] }
 
 export type PlanChange = { service: string; kind: Kind; change: string; old?: string; new?: string; gap?: boolean }
@@ -160,6 +161,10 @@ export type Plan = {
   expires?: string
   // Screens' own: the domains of a new app, with their DNS check.
   domains?: Domain[]
+  // reads: the variables the file reads; missing: those it needs that have
+  // no value (the plan is refused until they have one).
+  reads?: string[]
+  missing?: string[]
 }
 
 export type AppsHost = {
@@ -253,6 +258,8 @@ export type NewApp = {
   source: SourceRef
   services?: Pick<Service, "name" | "kind" | "port">[]
   domains?: { name: string; service: string; http?: boolean }[]
+  // variables: saved with the app as its first revision.
+  variables?: VariableChange[]
 }
 
 // Paths of the dashboard.

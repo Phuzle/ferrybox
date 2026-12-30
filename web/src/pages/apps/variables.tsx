@@ -168,7 +168,8 @@ export function AppVariables({ a, e }: { a: App; e: Environment }) {
                   </TableCell>
                   <TableCell className="hidden text-muted-foreground sm:table-cell">{timeAgo(h.made)}</TableCell>
                   <TableCell className="text-right">
-                    {h.revision > 1 && (
+                    {/* Undo goes back to the revision before; Go says whether it can (undo: false: its secrets are gone). */}
+                    {h.revision > 1 && revisions.find((x) => x.revision === h.revision - 1)?.undo !== false && (
                       <Button variant="ghost" size="sm" aria-label={`Undo revision ${h.revision}`} onClick={() => void undo(h.revision - 1)}>
                         <Undo2Icon data-icon="inline-start" />
                         Undo

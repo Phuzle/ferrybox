@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -386,5 +387,14 @@ func TestEngineRefuses(t *testing.T) {
 	p, _ = e.PlanNew(context.Background(), NewApp{Name: "shop", Host: "app-1", Source: SourceRef{Kind: SourceCompose, Compose: "x"}}, true)
 	if !strings.Contains(p.Refused, "NEED") {
 		t.Fatalf("missing variable: %q", p.Refused)
+	}
+	// New app asks for it (T-116 should 13): what it reads and misses, with
+	// the services it would have; given, the plan is not refused.
+	if !slices.Equal(p.Missing, []string{"NEED"}) || !slices.Contains(p.Reads, "NEED") || p.To == nil || len(p.To.Services) != 1 || p.Confirm != "" {
+		t.Fatalf("missing: %+v", p)
+	}
+	p, _ = e.PlanNew(context.Background(), NewApp{Name: "shop", Host: "app-1", Source: SourceRef{Kind: SourceCompose, Compose: "x"}, Variables: []VariableChange{{Name: "NEED", Value: "x"}}}, true)
+	if p.Refused != "" || len(p.Missing) != 0 {
+		t.Fatalf("given: %q %v", p.Refused, p.Missing)
 	}
 }

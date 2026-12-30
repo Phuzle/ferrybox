@@ -489,12 +489,14 @@ func (e *Engine) plan(ctx context.Context, a App, en Environment, envID int64, c
 			return refuse("The value of %s can't be sent: %v.", x.Name, err)
 		}
 	}
+	var missing []string
 	for _, r := range c.Required {
 		if !have[r] {
-			return refuse("The file needs the variable %s, and it has no value.", r)
+			missing = append(missing, r)
 		}
 	}
 	p.Variables = DiffVariables(old, values, oldPlain, plain)
+	p.Reads = c.Variables
 	if a.Source.Kind != SourceImage {
 		p.Warnings = append(p.Warnings, unusedVariables(values, c.Variables)...)
 	}
@@ -515,6 +517,12 @@ func (e *Engine) plan(ctx context.Context, a App, en Environment, envID int64, c
 	sum, _ := VersionSums(v)
 	v.Sum = sum
 	p.To = &v
+	if len(missing) > 0 {
+		// Refused with what it would be, so that New app can ask for them
+		// (T-116 should 13).
+		p.Missing = missing
+		return refuse("The file needs the variable %s, and it has no value.", strings.Join(missing, ", "))
+	}
 	target := fmt.Sprintf("deploy %q %q host %q from %d to %d sum %q", a.Name, en.Name, host, en.Current, number, sum)
 	if envID == 0 {
 		target = "new app " + target

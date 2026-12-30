@@ -66,12 +66,14 @@ export function NewAppPage() {
   const [template, setTemplate] = React.useState(useSearchParam("template") ?? "")
   const [answers, setAnswers] = React.useState<Record<string, string>>({})
   const [image, setImage] = React.useState("")
-  const [imagePort, setImagePort] = React.useState("3000")
+  const [imagePort, setImagePort] = React.useState("")
   const [compose, setCompose] = React.useState(sampleCompose)
   const [name, setName] = React.useState("")
   const [host, setHost] = React.useState(useSearchParam("host") ?? "")
   const [rows, setRows] = React.useState<Row[]>([])
   const [domains, setDomains] = React.useState<Record<string, DomainDraft[]>>({})
+  // The variables the file reads that no template question answers (T-116 should 13).
+  const [vars, setVars] = React.useState<{ name: string; value: string; secret: boolean; needed: boolean }[]>([])
   const [plan, setPlan] = React.useState<Plan>()
   const [busy, setBusy] = React.useState(false)
   const [problem, setProblem] = React.useState<string>()
@@ -107,6 +109,7 @@ export function NewAppPage() {
     ...(withChoices && {
       services: rows.filter((r) => r.on).map((r) => ({ name: r.name, kind: r.kind, port: r.kind === "web" ? r.port : undefined })),
       domains: Object.entries(domains).flatMap(([service, list]) => list.filter((d) => d.name.trim()).map((d) => ({ name: d.name.trim(), service, http: d.http || undefined }))),
+      variables: vars.filter((v) => v.value !== "").map((v) => ({ name: v.name, value: v.value, secret: v.secret || undefined })),
     }),
   })
 
@@ -128,10 +131,14 @@ export function NewAppPage() {
   const toServices = async () => {
     const p = await check(false, () => void toServices())
     if (!p) return
-    // Refused at the first look (a name in use, a file it can't take): say why and stay.
-    if (p.refused) return setProblem(p.refused)
+    // Refused at the first look (a name in use, a file it can't take): say
+    // why and stay. Variables it needs are asked for on the next step.
+    if (p.refused && !p.missing?.length) return setProblem(p.refused)
+    const asked = new Set((t?.questions ?? []).map((q) => q.name))
+    setVars((p.reads ?? []).filter((n) => !asked.has(n)).map((n) => ({ name: n, value: "", secret: /PASSWORD|SECRET|TOKEN|KEY/.test(n), needed: !!p.missing?.includes(n) })))
     const found = p.to?.services ?? []
-    setRows(found.map((s) => ({ on: true, name: s.name, kind: s.kind, port: s.port ?? (from === "image" ? Number(imagePort) || undefined : undefined), image: p.to?.images.find((i) => i.service === s.name)?.ref })))
+    setRows(found.map((s) => ({ on: true, name: s.name, kind: s.kind, // A typed port wins over the one the image names (T-116, small).
+        port: (from === "image" ? Number(imagePort) || undefined : undefined) ?? s.port ?? (from === "image" ? 3000 : undefined), image: p.to?.images.find((i) => i.service === s.name)?.ref })))
     setDomains(Object.fromEntries(found.filter((s) => s.kind === "web").map((s, i) => [s.name, i === 0 ? [{ name: "", http: false }] : []])))
     setSearchParams({ step: "services" })
   }
@@ -257,7 +264,8 @@ export function NewAppPage() {
               </FormField>
               <FormField>
                 <FieldLabel htmlFor="port">Port inside the container</FieldLabel>
-                <Input id="port" value={imagePort} onChange={(e) => setImagePort(e.target.value.replace(/\D/g, ""))} inputMode="numeric" className="w-28" />
+                <Input id="port" value={imagePort} onChange={(e) => setImagePort(e.target.value.replace(/\D/g, ""))} inputMode="numeric" className="w-28" placeholder="3000" />
+                <FieldDescription>Leave it empty for the port the image names; a port typed here wins.</FieldDescription>
               </FormField>
             </FieldGroup>
           )}
@@ -372,12 +380,32 @@ export function NewAppPage() {
               </TableBody>
             </Table>
           </Section>
+          {vars.length > 0 && (
+            <Section title="Variables" note="Saved with the app. Secrets never show again." plain>
+              <div className="flex flex-col gap-3">
+                {vars.map((v, i) => {
+                  const set = (x: Partial<(typeof vars)[number]>) => setVars(vars.map((y, j) => (j === i ? { ...y, ...x } : y)))
+                  return (
+                    <div key={v.name} className="flex flex-wrap items-center gap-3">
+                      <code className="w-48 font-mono text-sm wrap-anywhere">{v.name}</code>
+                      <Input value={v.value} type={v.secret ? "password" : "text"} onChange={(e) => set({ value: e.target.value })} className="w-64" aria-label={`Value of ${v.name}`} autoComplete="off" />
+                      <span className="flex items-center gap-2 text-sm">
+                        <Checkbox id={`secret-${v.name}`} checked={v.secret} onCheckedChange={(c) => set({ secret: c === true })} />
+                        <label htmlFor={`secret-${v.name}`}>Secret</label>
+                      </span>
+                      {!v.value && <span className={v.needed ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>{v.needed ? "Needed: empty" : "Empty"}</span>}
+                    </div>
+                  )
+                })}
+              </div>
+            </Section>
+          )}
           {failed}
           <Buttons>
             <Button variant="outline" onClick={() => setSearchParams({ step: undefined })}>
               Back
             </Button>
-            <Button disabled={!!badName || !onHost || !rows.some((r) => r.on) || web.some((r) => !r.port) || busy} onClick={() => (web.length ? setSearchParams({ step: "domains" }) : void toPlan())}>
+            <Button disabled={!!badName || !onHost || !rows.some((r) => r.on) || web.some((r) => !r.port) || vars.some((v) => v.needed && !v.value) || busy} onClick={() => (web.length ? setSearchParams({ step: "domains" }) : void toPlan())}>
               {busy && <Spinner data-icon="inline-start" />}
               {web.length ? "Next" : "See the plan"}
             </Button>
