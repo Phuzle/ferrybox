@@ -229,7 +229,11 @@ func (r *realWalk) start() {
 		t.Fatal(err)
 	}
 	r.dbh = dbh
-	isUnlocked := func(q *http.Request) bool { return q.Header.Get("X-Walk-Unlocked") == "yes" }
+	// Unlocked as the walk says it, or as the screens do (their check
+	// script sends the terminal key, TestRealWalkFinal).
+	isUnlocked := func(q *http.Request) bool {
+		return q.Header.Get("X-Walk-Unlocked") == "yes" || q.Header.Get("Ferrybox-Terminal-Key") == "walk-key"
+	}
 	remote := r.remote
 	d := &apps.Daemon{OpenSecrets: func(string) (store.Store, error) { return r.sec, nil }, Remote: &remote, Unlocked: isUnlocked}
 	dump := []byte(pgDump)
@@ -356,8 +360,10 @@ func (r *realWalk) waitHost(on bool) {
 }
 
 // site asks Caddy on the host for the domain, over plain HTTP.
-func (r *realWalk) site() string {
-	out, _ := exec.Command("docker", "exec", r.name, "curl", "-s", "-m", "5", "-H", "Host: shop.walk.test", "http://127.0.0.1/").CombinedOutput()
+func (r *realWalk) site() string { return r.siteOf("shop.walk.test") }
+
+func (r *realWalk) siteOf(domain string) string {
+	out, _ := exec.Command("docker", "exec", r.name, "curl", "-s", "-m", "5", "-H", "Host: "+domain, "http://127.0.0.1/").CombinedOutput()
 	return string(out)
 }
 
