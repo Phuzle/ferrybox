@@ -202,6 +202,7 @@ export function AppVariables({ a, e }: { a: App; e: Environment }) {
                 <FormField>
                   <FieldLabel htmlFor="vkey">Name</FieldLabel>
                   <Input id="vkey" value={editing.name} onChange={(ev) => setEditing({ ...editing, name: ev.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, "") })} className="font-mono" autoComplete="off" />
+                  {filledName(editing.name) && <FieldDescription className="text-destructive">{editing.name} can't be a variable: ferrybox fills it from the app's domain.</FieldDescription>}
                 </FormField>
               )}
               <FormField>
@@ -220,7 +221,7 @@ export function AppVariables({ a, e }: { a: App; e: Environment }) {
             <Button variant="outline" onClick={() => setEditing(undefined)}>
               Cancel
             </Button>
-            <Button variant={editing?.remove ? "destructive" : "default"} onClick={() => void save()} disabled={busy || !editing?.name || (!editing.remove && editing.secret && !editing.value)}>
+            <Button variant={editing?.remove ? "destructive" : "default"} onClick={() => void save()} disabled={busy || !editing?.name || (!editing.remove && ((editing.secret && !editing.value) || filledName(editing.name)))}>
               {busy && <Spinner data-icon="inline-start" />}
               {editing?.remove ? "Remove" : "Save"}
             </Button>
@@ -246,3 +247,7 @@ export function AppVariables({ a, e }: { a: App; e: Environment }) {
     </>
   )
 }
+
+// filledName: a name ferrybox fills from the app's domain, never a variable
+// (T-122 third; Go refuses it too).
+const filledName = (n: string) => n === "FERRYBOX_DOMAIN" || n === "FERRYBOX_URL"

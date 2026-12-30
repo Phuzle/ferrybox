@@ -101,6 +101,16 @@ func (s *Service) serveSaveVariables(w http.ResponseWriter, r *http.Request) err
 	if len(req.Changes) == 0 || len(req.Changes) > maxChanges {
 		return refuse(http.StatusBadRequest, "bad_request", "Send 1 to %d changes.", maxChanges)
 	}
+	// A name the plan would refuse is refused when saved; removing one is
+	// always allowed, so an app that has it can go on (T-122 third).
+	for _, c := range req.Changes {
+		if c.Remove {
+			continue
+		}
+		if err := apps.CheckVariableName(c.Name); err != nil {
+			return refuse(http.StatusBadRequest, "bad_request", "%s", sentenceOf(err))
+		}
+	}
 	if slices.ContainsFunc(req.Changes, func(c apps.VariableChange) bool { return c.Secret && c.Value != "" }) && !s.unlocked(r) {
 		return errLocked
 	}
@@ -420,4 +430,17 @@ func (s *Service) Prune(ctx context.Context, app, env string) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// sentenceOf is err's text as a sentence: a capital first, a stop last.
+func sentenceOf(err error) string {
+	t := strings.TrimSpace(err.Error())
+	if t == "" {
+		return "The name can't be a variable."
+	}
+	t = strings.ToUpper(t[:1]) + t[1:]
+	if !strings.HasSuffix(t, ".") {
+		t += "."
+	}
+	return t
 }
