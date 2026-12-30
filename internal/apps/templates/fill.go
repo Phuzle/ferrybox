@@ -232,7 +232,8 @@ func (s Source) Find(name string) (Template, error) {
 	}
 	if s.Saved != nil {
 		saved, err := s.Saved()
-		if err != nil {
+		var broken *BrokenError
+		if err != nil && !errors.As(err, &broken) {
 			return Template{}, err
 		}
 		for _, t := range saved {
@@ -245,22 +246,27 @@ func (s Source) Find(name string) (Template, error) {
 }
 
 // List gives every template, without compose files: ferrybox's own, then
-// the saved ones.
+// the saved ones. Saved ones that can't be read are a *BrokenError, given
+// with the others.
 func (s Source) List() ([]Template, error) {
 	var out []Template
 	for _, t := range All() {
 		out = append(out, t.Summary())
 	}
+	var bad error
 	if s.Saved != nil {
 		saved, err := s.Saved()
-		if err != nil {
+		var broken *BrokenError
+		if errors.As(err, &broken) {
+			bad = err
+		} else if err != nil {
 			return nil, err
 		}
 		for _, t := range saved {
 			out = append(out, t.Summary())
 		}
 	}
-	return out, nil
+	return out, bad
 }
 
 // Fetch gives a version's inputs: the template as this ferrybox has it,

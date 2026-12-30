@@ -185,9 +185,15 @@ func TestRev116HalfMade(t *testing.T) {
 	c, b := w.raw("POST", "/v1/apps?confirm="+p.Confirm, n)
 	t.Logf("create: %d %s", c, b)
 	w.d.Store().Secrets = old
+	// All or nothing: the name is free again, and nothing of it is left.
+	w.call("GET", "/v1/apps/shop", nil, nil, 404, nil)
 	c, b = w.raw("POST", "/v1/apps/check", n)
-	w.call("GET", "/v1/apps/shop", nil, nil, 200, nil)
 	t.Logf("again: %d %s", c, b)
+	_ = json.Unmarshal([]byte(b), &p)
+	if c != 200 || p.Refused != "" {
+		t.Fatalf("the name is not free again: %d %s", c, b)
+	}
+	w.call("POST", "/v1/apps?confirm="+p.Confirm, n, unlocked, 202, nil)
 	c, b = w.raw("GET", revE+"/variables", nil)
 	t.Logf("variables: %d %s", c, b)
 	c, b = w.raw("POST", revE+"/plan", map[string]any{})

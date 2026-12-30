@@ -77,6 +77,11 @@ func (r *Handlers) Register(mux *http.ServeMux) {
 
 func (r *Handlers) list(w http.ResponseWriter, _ *http.Request) {
 	list, err := r.Source.List()
+	var broken *BrokenError
+	if errors.As(err, &broken) {
+		answer(w, http.StatusOK, map[string]any{"templates": list, "broken": broken.Broken})
+		return
+	}
 	if err != nil {
 		answerError(w, http.StatusInternalServerError, err)
 		return
@@ -107,9 +112,32 @@ func (r *Handlers) save(w http.ResponseWriter, req *http.Request) {
 		answerError(w, http.StatusBadRequest, err)
 		return
 	}
+	// The secrets ferrybox made up for the app, from its template: only
+	// those are made up anew in the saved one.
+	if as, ok := st.(interface {
+		App(context.Context, string) (apps.App, error)
+	}); ok {
+		if a, err := as.App(req.Context(), req.PathValue("app")); err == nil && a.Source.Kind == apps.SourceTemplate {
+			if from, err := r.Source.Find(a.Source.Template); err == nil {
+				for _, q := range from.Questions {
+					if q.MadeUp {
+						body.madeUp = append(body.madeUp, q.Name)
+					}
+				}
+			}
+		}
+	}
 	t, err := Save(req.Context(), st, r.Dir, req.PathValue("app"), req.PathValue("env"), body)
+	if errors.As(err, new(TakenError)) {
+		answer(w, http.StatusConflict, map[string]string{"error": err.Error(), "code": "name_taken"})
+		return
+	}
 	if err != nil {
 		answerError(w, status(err), err)
+		return
+	}
+	if body.Preview {
+		answer(w, http.StatusOK, t)
 		return
 	}
 	answer(w, http.StatusCreated, t.Summary())

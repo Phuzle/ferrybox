@@ -605,12 +605,25 @@ func (e *Engine) Deploy(ctx context.Context, token string) (Deployment, error) {
 			return Deployment{}, fmt.Errorf("%w: %s", ErrChanged, unresolvedText(*u))
 		}
 	}
+	// A new app is all or nothing (T-116 should 6): if its variables, a
+	// domain, the version or the deployment can't be saved, the record and
+	// its secrets go again, and the name is free.
+	made, done := false, false
+	defer func() {
+		if made && !done {
+			if err := e.Store.DeleteApp(context.WithoutCancel(ctx), p.app.Name); err != nil {
+				e.log().Error("apps: remove a half-made app", "app", p.app.Name, "err", err)
+			}
+			e.changed("apps", 0)
+		}
+	}()
 	if envID == 0 {
 		a := p.app
 		a.Services = p.version.Services
 		if _, err := e.Store.CreateApp(ctx, a, host); err != nil {
 			return Deployment{}, err
 		}
+		made = true
 		id, err := e.Store.EnvironmentID(ctx, a.Name, DefaultEnvironment)
 		if err != nil {
 			return Deployment{}, err
@@ -649,6 +662,7 @@ func (e *Engine) Deploy(ctx context.Context, token string) (Deployment, error) {
 	for _, old := range e.queue.Add(host, Queued{ID: d.ID, App: d.App, Environment: d.Environment}) {
 		e.endWaiting(ctx, old, CodeReplaced, "A newer deployment took its place.")
 	}
+	done = true
 	e.changed("apps.deployment", d.ID)
 	e.kick(host)
 	return d, nil

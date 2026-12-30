@@ -2,6 +2,7 @@ package templates
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -65,6 +66,27 @@ func TestRev116SaveKeeps(t *testing.T) {
 	}
 	_, err = tp.Fill(map[string]string{"STRIPE": "sk_live_abcdefghijklmnop"}, nil)
 	t.Logf("a real key for STRIPE: %v", err)
+	if err != nil {
+		t.Errorf("STRIPE was not made up: any key is an answer: %v", err)
+	}
+	// Every kept value is listed; the private ones start as "ask for it".
+	ask := map[string]bool{}
+	for _, k := range f.Kept {
+		ask[k.Name] = k.Ask
+	}
+	for name, want := range map[string]bool{"DATABASE_URL": true, "SMTP": true, "P": false} {
+		if a, ok := ask[name]; !ok || a != want {
+			t.Errorf("%s: kept %v, ask %v (want ask %v); kept %+v", name, ok, a, want, f.Kept)
+		}
+	}
+	// Asked for: no default, and the address with a password is not in the file.
+	f, err = FromVersion(v, []apps.Variable{{Name: "DATABASE_URL", Value: "postgres://u:plain-pw@db/x"}}, SaveRequest{Name: "kit", Title: "Kit", Ask: []string{"DATABASE_URL", "SMTP"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(f.Compose)+string(f.Spec), "plain-pw") || strings.Contains(string(f.Compose)+string(f.Spec), "literal-pw") {
+		t.Errorf("asked-for values are kept:\n%s\n%s", f.Compose, f.Spec)
+	}
 }
 
 func TestRev116BrokenSaved(t *testing.T) {
@@ -75,4 +97,8 @@ func TestRev116BrokenSaved(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(dir, "half", "template.json"), []byte("{"), 0o600)
 	l, err := Source{Saved: func() ([]Template, error) { return LoadDir(dir) }}.List()
 	t.Logf("%d templates, %v", len(l), err)
+	var broken *BrokenError
+	if len(l) != len(All()) || !errors.As(err, &broken) || len(broken.Broken) != 1 || !strings.HasPrefix(broken.Broken[0], "half:") {
+		t.Errorf("one broken saved template: %d templates, %v", len(l), err)
+	}
 }

@@ -1,6 +1,7 @@
 package templates
 
 import (
+	"errors"
 	"context"
 	"os"
 	"path/filepath"
@@ -70,7 +71,8 @@ func variables() []apps.Variable {
 }
 
 func TestFromVersion(t *testing.T) {
-	f, err := FromVersion(version(), variables(), SaveRequest{Name: "my-shop", Title: "My shop"})
+	// DB_PASSWORD was made up by the app's template: it is made up anew.
+	f, err := FromVersion(version(), variables(), SaveRequest{Name: "my-shop", Title: "My shop", madeUp: []string{"DB_PASSWORD"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,8 +168,12 @@ func TestSaveAndLoad(t *testing.T) {
 	if !strings.Contains(tp.What, "version 3") {
 		t.Errorf("what: %q", tp.What)
 	}
-	// Saved again: replaced, nothing left behind.
-	if _, err := Save(context.Background(), fakeStore{version()}, dir, "shop", "production", SaveRequest{Name: "my-shop", Title: "My shop 2"}); err != nil {
+	// Saved again: refused without replace (T-116 should 9), then replaced,
+	// nothing left behind.
+	if _, err := Save(context.Background(), fakeStore{version()}, dir, "shop", "production", SaveRequest{Name: "my-shop", Title: "My shop 2"}); !errors.As(err, new(TakenError)) {
+		t.Fatalf("a taken name: %v", err)
+	}
+	if _, err := Save(context.Background(), fakeStore{version()}, dir, "shop", "production", SaveRequest{Name: "my-shop", Title: "My shop 2", Replace: true}); err != nil {
 		t.Fatal(err)
 	}
 	entries, _ := os.ReadDir(dir)

@@ -31,6 +31,10 @@ import (
 // Template is one template as the API shows it (GET /v1/apps/templates).
 // Name, Title, What, Kinds and Questions are the shape the screens use.
 type Template struct {
+	// Kept: in the answer of Save as template only, the values the saved
+	// files keep (preview: would keep).
+	Kept []Kept `json:"kept,omitempty"`
+
 	Name      string      `json:"name"`
 	Title     string      `json:"title"`
 	What      string      `json:"what"`
@@ -177,32 +181,63 @@ func loadFS(fsys fs.FS, saved bool) ([]Template, error) {
 		return nil, err
 	}
 	var out []Template
+	var broken []string
 	for _, e := range entries {
 		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") || strings.HasSuffix(e.Name(), ".old") {
 			continue // not a template, or one being written
 		}
-		spec, err := fs.ReadFile(fsys, e.Name()+"/template.json")
-		if errors.Is(err, fs.ErrNotExist) {
+		t, err := loadOne(fsys, e.Name(), saved)
+		if errors.Is(err, errNoSpec) {
 			continue
 		}
 		if err != nil {
-			return nil, err
-		}
-		compose, err := fs.ReadFile(fsys, e.Name()+"/compose.yaml")
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", e.Name(), err)
-		}
-		t, err := Parse(e.Name(), compose, spec)
-		if err != nil {
-			return nil, err
-		}
-		if t.Saved != saved {
-			return nil, fmt.Errorf("%s: saved is %v here", e.Name(), t.Saved)
+			// One saved template that can't be read leaves the others
+			// (T-116 should 10); ferrybox's own must all read.
+			if !saved {
+				return nil, err
+			}
+			broken = append(broken, fmt.Sprintf("%s: %v", e.Name(), err))
+			continue
 		}
 		out = append(out, t)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	if len(broken) > 0 {
+		return out, &BrokenError{Broken: broken}
+	}
 	return out, nil
+}
+
+// BrokenError names the saved templates that can't be read; the others
+// are given with it.
+type BrokenError struct{ Broken []string }
+
+func (b *BrokenError) Error() string {
+	return "these saved templates can't be read: " + strings.Join(b.Broken, "; ")
+}
+
+var errNoSpec = fmt.Errorf("no template.json: %w", fs.ErrNotExist)
+
+func loadOne(fsys fs.FS, name string, saved bool) (Template, error) {
+	spec, err := fs.ReadFile(fsys, name+"/template.json")
+	if errors.Is(err, fs.ErrNotExist) {
+		return Template{}, errNoSpec
+	}
+	if err != nil {
+		return Template{}, err
+	}
+	compose, err := fs.ReadFile(fsys, name+"/compose.yaml")
+	if err != nil {
+		return Template{}, fmt.Errorf("%s: %w", name, err)
+	}
+	t, err := Parse(name, compose, spec)
+	if err != nil {
+		return Template{}, err
+	}
+	if t.Saved != saved {
+		return Template{}, fmt.Errorf("%s: saved is %v here", name, t.Saved)
+	}
+	return t, nil
 }
 
 // Parse reads a template from its two files and checks what any template

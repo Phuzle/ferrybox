@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/Phuzle/ferrybox/internal/apps"
@@ -27,12 +28,67 @@ type SaveRequest struct {
 	Name  string `json:"name"`
 	Title string `json:"title"`
 	What  string `json:"what,omitempty"`
+	// Ask names values that become questions with no answer kept: a
+	// variable's value, or a value written in the file (an environment
+	// key). The rest are kept as the questions' defaults (T-116 should 7).
+	Ask []string `json:"ask,omitempty"`
+	// Preview: answer what would be kept, and write nothing.
+	Preview bool `json:"preview,omitempty"`
+	// Replace: a saved template of this name is replaced; without it a
+	// taken name is refused (T-116 should 9).
+	Replace bool `json:"replace,omitempty"`
+
+	// madeUp are the secrets ferrybox made up for the app (its template's
+	// made-up questions): only those are made up anew (T-116 should 8).
+	madeUp []string
+	// private are texts that should not travel: the app's name and its
+	// domains. A value with one, or with a password in an address, starts
+	// as "ask for it".
+	private []string
 }
 
-// Files are a template's two files.
+// Kept is a value a saved template would keep.
+type Kept struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+	// Service: the value is written in this service's environment in the
+	// file; empty for a variable.
+	Service string `json:"service,omitempty"`
+	// Ask: it looks private (a password in an address, a domain, the app's
+	// name): the dialog starts it as "ask for it".
+	Ask bool `json:"ask,omitempty"`
+}
+
+// varName is a name a question can have.
+var varName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// TakenError: a saved template has the name already (409 name_taken).
+type TakenError struct{ Name string }
+
+func (e TakenError) Error() string {
+	return "A template called " + e.Name + " is saved already: save again with replace to replace it."
+}
+
+// passwordInAddress is user:password@ in an address.
+var passwordInAddress = regexp.MustCompile(`://[^/@\s:]+:[^/@\s]+@`)
+
+func (r SaveRequest) looksPrivate(v string) bool {
+	if passwordInAddress.MatchString(v) {
+		return true
+	}
+	for _, p := range r.private {
+		if p != "" && strings.Contains(strings.ToLower(v), strings.ToLower(p)) {
+			return true
+		}
+	}
+	return false
+}
+
+// Files are a template's two files, and the values they keep.
 type Files struct {
 	Compose []byte
 	Spec    []byte
+	Kept    []Kept
 }
 
 // Store is what saving needs from the apps store (part 3, T-113): the
@@ -69,11 +125,25 @@ func Save(ctx context.Context, st Store, dir, app, env string, req SaveRequest) 
 	if err != nil {
 		return Template{}, err
 	}
+	req.private = []string{app}
+	for _, d := range e.Domains {
+		req.private = append(req.private, d.Name)
+	}
 	f, err := FromVersion(v, vars, req)
 	if err != nil {
 		return Template{}, err
 	}
-	return SaveDir(dir, req.Name, f)
+	if req.Preview {
+		return Template{Name: req.Name, Kept: f.Kept}, nil
+	}
+	if !req.Replace {
+		if _, err := os.Stat(filepath.Join(dir, req.Name)); err == nil {
+			return Template{}, TakenError{Name: req.Name}
+		}
+	}
+	t, err := SaveDir(dir, req.Name, f)
+	t.Kept = f.Kept
+	return t, err
 }
 
 // varPattern is ${NAME}, ${NAME:-default}, ${NAME-default}, ${NAME:?why}
@@ -136,7 +206,9 @@ func FromVersion(v apps.Version, vars []apps.Variable, req SaveRequest) (Files, 
 	for _, p := range v.Images {
 		pins[p.Service] = p
 	}
-	for name, svc := range services {
+	var kept []Kept
+	for _, name := range slices.Sorted(maps.Keys(services)) {
+		svc := services[name]
 		for _, k := range ferryboxKeys {
 			delete(svc, k)
 		}
@@ -148,6 +220,21 @@ func FromVersion(v apps.Version, vars []apps.Variable, req SaveRequest) (Files, 
 			}
 			if len(labels) == 0 {
 				delete(svc, "labels")
+			}
+		}
+		// Values written in the file: kept, unless asked for (then a
+		// question of the key's name).
+		if env, ok := svc["environment"].(map[string]any); ok {
+			for _, k := range slices.Sorted(maps.Keys(env)) {
+				val, ok := env[k].(string)
+				if !ok || val == "" || strings.Contains(val, "${") {
+					continue
+				}
+				if slices.Contains(req.Ask, k) && varName.MatchString(k) {
+					env[k] = "${" + k + "}"
+					continue
+				}
+				kept = append(kept, Kept{Name: k, Value: val, Service: name, Ask: req.looksPrivate(val)})
 			}
 		}
 		// The version is pinned for one processor: the template keeps the
@@ -193,7 +280,9 @@ func FromVersion(v apps.Version, vars []apps.Variable, req SaveRequest) (Files, 
 			x, ok := byName[name]
 			switch {
 			case ok && x.Secret:
-				q.Secret, q.MadeUp = true, true
+				// Made up anew only where ferrybox made it up before;
+				// other secrets are asked for, of any form.
+				q.Secret, q.MadeUp = true, slices.Contains(req.madeUp, name)
 			case ok && x.Value != "":
 				q.Default = x.Value
 			case op == "-" || op == ":-":
@@ -201,6 +290,12 @@ func FromVersion(v apps.Version, vars []apps.Variable, req SaveRequest) (Files, 
 			}
 			if q.Default != "" && checkValue(q.Default) != nil {
 				q.Default = ""
+			}
+			if slices.Contains(req.Ask, name) {
+				q.Default = ""
+			}
+			if q.Default != "" {
+				kept = append(kept, Kept{Name: name, Value: q.Default, Ask: req.looksPrivate(q.Default)})
 			}
 			asked[name] = q
 			order = append(order, name)
@@ -252,7 +347,8 @@ func FromVersion(v apps.Version, vars []apps.Variable, req SaveRequest) (Files, 
 	if _, err := Parse(req.Name, compose, specJSON); err != nil {
 		return Files{}, fmt.Errorf("this app can't be a template: %w", err)
 	}
-	return Files{Compose: compose, Spec: specJSON}, nil
+	slices.SortFunc(kept, func(a, b Kept) int { return strings.Compare(a.Service+"/"+a.Name, b.Service+"/"+b.Name) })
+	return Files{Compose: compose, Spec: specJSON, Kept: kept}, nil
 }
 
 func marshal(v any) ([]byte, error) {
