@@ -268,6 +268,11 @@ func (s *Daemon) patchApp(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(p.Services) > 0 {
+		deployed, err := s.deployedOnce(ctx, a.Name)
+		if err != nil {
+			engineErr(w, err)
+			return
+		}
 		services := slices.Clone(a.Services)
 		for _, sp := range p.Services {
 			i := slices.IndexFunc(services, func(x Service) bool { return x.Name == sp.Name })
@@ -283,6 +288,10 @@ func (s *Daemon) patchApp(w http.ResponseWriter, r *http.Request) {
 					WriteError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("%q is not a kind: web, worker, job or data.", *sp.Kind))
 					return
 				}
+				if deployed && (svc.Kind == KindData) != (*sp.Kind == KindData) {
+					WriteError(w, http.StatusConflict, "kind_fixed", kindChangeText(svc.Name, svc.Kind, *sp.Kind))
+					return
+				}
 				svc.Kind = *sp.Kind
 			}
 			if sp.Port != nil {
@@ -294,6 +303,10 @@ func (s *Daemon) patchApp(w http.ResponseWriter, r *http.Request) {
 			}
 			if sp.Parallel != nil {
 				svc.Parallel = *sp.Parallel
+			}
+			if svc.Parallel && len(svc.Volumes) > 0 {
+				badRequest(w, fmt.Sprintf("%s writes to a volume: two copies of it can't run side by side.", svc.Name))
+				return
 			}
 			if svc.Kind != KindWeb {
 				svc.Port = 0

@@ -476,6 +476,9 @@ func (e *Engine) plan(ctx context.Context, a App, en Environment, envID int64, c
 		}
 	}
 	p.Variables = DiffVariables(old, values, oldPlain, plain)
+	if why := KindChange(cur, &v); why != "" {
+		return refuse("%s", why)
+	}
 	p.Services, p.Gap = CompareVersions(cur, &v)
 	for _, s := range p.Services {
 		if s.Kind == KindData && s.Change != "same" && s.Change != "new" {
