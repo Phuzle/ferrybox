@@ -40,7 +40,7 @@ Open an app from [Apps](dashboard:/apps). Its tabs:
 - **Variables**: the settings the app reads. A secret is hidden; **Show** asks for the dashboard password. A change is a new revision and runs after the next deployment. **Undo** takes a change back.
 - **Domains**: see [Domains](domains.md).
 - **Backups**: see [Backups of an app](backups.md).
-- **Settings**: environments, **Stop**, **Start**, **Restart** and **Delete app**.
+- **Settings**: environments, **Stop**, **Start**, **Restart** and **Delete app**. A web service's port is where Caddy sends visitors: change it when the app listens on another one. The image of a template app is the template's; picking another image there comes later. Until then, make a new app from **Image** or a compose file.
 
 ## Delete an app
 

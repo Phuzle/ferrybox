@@ -5,7 +5,7 @@
   "services": { "db": { "kind": "data" } },
   "questions": [
     { "name": "MYSQL_DATABASE", "label": "Database name", "default": "app" },
-    { "name": "MYSQL_USER", "label": "User name", "default": "app", "help": "Not root: the image makes root by itself, with the root password." },
+    { "name": "MYSQL_USER", "label": "User name", "default": "app", "not": ["root"], "help": "Not root: the image makes root by itself, with the root password." },
     { "name": "MYSQL_PASSWORD", "label": "Password", "secret": true, "made_up": true },
     { "name": "MYSQL_ROOT_PASSWORD", "label": "Root password", "secret": true, "made_up": true }
   ],

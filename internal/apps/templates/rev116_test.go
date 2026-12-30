@@ -102,3 +102,20 @@ func TestRev116BrokenSaved(t *testing.T) {
 		t.Errorf("one broken saved template: %d templates, %v", len(l), err)
 	}
 }
+
+// T-116 small: MySQL's user can't be root.
+func TestRev116MySQLNotRoot(t *testing.T) {
+	for _, tp := range All() {
+		if tp.Name != "mysql" {
+			continue
+		}
+		if _, err := tp.Fill(map[string]string{"MYSQL_USER": "Root"}, nil); err == nil || !strings.Contains(err.Error(), "can't be") {
+			t.Fatalf("root taken: %v", err)
+		}
+		if _, err := tp.Fill(map[string]string{"MYSQL_USER": "shop"}, nil); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	t.Fatal("no mysql template")
+}

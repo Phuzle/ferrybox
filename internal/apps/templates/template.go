@@ -75,6 +75,9 @@ type Question struct {
 	// Type is "" for a variable. TypeImage, TypePort and TypePath are
 	// written into the compose file, after a strict check.
 	Type string `json:"type,omitempty"`
+	// Not lists answers the image refuses (MySQL's MYSQL_USER is not root),
+	// case ignored.
+	Not []string `json:"not,omitempty"`
 }
 
 // The question types that are written into the compose file. None of them

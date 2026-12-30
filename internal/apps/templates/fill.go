@@ -124,6 +124,11 @@ func (t Template) Fill(answers map[string]string, random io.Reader) (Filled, err
 		if err != nil {
 			return Filled{}, fmt.Errorf("%s: %w", q.Label, err)
 		}
+		for _, no := range q.Not {
+			if strings.EqualFold(v, no) {
+				return Filled{}, fmt.Errorf("%s can't be %s", q.Label, v)
+			}
+		}
 		if q.Type != "" {
 			typed[q.Name] = v
 		} else {
