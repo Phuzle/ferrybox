@@ -682,19 +682,38 @@ func (s *Service) recheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Apps.Changed(apps.ChangeDomains, 0)
-	if !served && !d.HTTP && d.DNS.State == CheckOK {
-		// The first ok: it goes into Caddy's config now. A domain once
-		// served never goes out of it by a check.
-		if unlock, err := s.quiet(ctx, a, e); err == nil {
+	row := DomainRow{App: a.Name, Environment: e.Name, Host: hostOf(e), Domain: d, Advice: advice(d)}
+	full, err := s.Apps.Store().Environment(ctx, a.Name, e.Name)
+	if err != nil {
+		s.answerErr(w, err)
+		return
+	}
+	row.NotLoaded = full.ProxyError
+	// The first ok goes into Caddy's config now (a domain once served never
+	// goes out of it by a check); so does one still not loaded.
+	if !d.HTTP && d.DNS.State == CheckOK && (!served || full.ProxyError != "") {
+		unlock, err := s.quiet(ctx, a, e)
+		if err != nil {
+			// A deployment is starting: it stays "not loaded", and the next
+			// check (or "load again") loads it.
+			msg := d.Name + " checks out, but was not loaded yet: " + err.Error() + ". Check it again, or load again."
+			if err := s.Apps.Store().SetProxyError(ctx, full.ID, clean(msg, 300)); err != nil {
+				s.answerErr(w, err)
+				return
+			}
+			s.Apps.Changed(apps.ChangeDomains, 0)
+			row.NotLoaded = msg
+		} else {
 			err := s.reload(ctx, a.Name, e.Name, nil)
 			unlock()
 			if err != nil {
 				s.answerErr(w, err)
 				return
 			}
+			row.NotLoaded = ""
 		}
 	}
-	apps.WriteJSON(w, http.StatusOK, DomainRow{App: a.Name, Environment: e.Name, Host: hostOf(e), Domain: d, Advice: advice(d)})
+	apps.WriteJSON(w, http.StatusOK, row)
 }
 
 // PasswordRequest is the body of PUT E/domains/{name}/password. An empty
