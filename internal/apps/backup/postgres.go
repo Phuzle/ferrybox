@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -179,6 +180,7 @@ func (p *pgDriver) load(ctx context.Context, name string, d Dump, dump io.Reader
 		return err
 	}
 	var ext strings.Builder
+	var made []string // schemas of the dump's own that extensions go into
 	for _, e := range d.Extensions {
 		// In the schema the dump names, else public: the session's
 		// search_path is pg_catalog, where it would land otherwise.
@@ -189,6 +191,12 @@ func (p *pgDriver) load(ctx context.Context, name string, d Dump, dump io.Reader
 				schema = "pg_catalog"
 			}
 		}
+		if schema != "public" && schema != "pg_catalog" && !slices.Contains(made, schema) {
+			// Made here first, as the role's (the dump's CREATE SCHEMA is
+			// left out of the load).
+			made = append(made, schema)
+			ext.WriteString("CREATE SCHEMA " + qident(schema) + " AUTHORIZATION " + qident(role) + ";\n")
+		}
 		ext.WriteString("CREATE EXTENSION IF NOT EXISTS " + qident(e) + " WITH SCHEMA " + qident(schema) + ";\n")
 	}
 	if ext.Len() > 0 { // the database is empty yet
@@ -196,7 +204,7 @@ func (p *pgDriver) load(ctx context.Context, name string, d Dump, dump io.Reader
 			return err
 		}
 	}
-	src := pgLoadFilter(dump)
+	src := pgLoadFilter(dump, made...)
 	defer src.CloseWithError(errors.New("stopped"))
 	in := io.MultiReader(strings.NewReader(pw+"\n\\restrict "+randomHex(16)+"\n"), src)
 	_, err = p.run(ctx, "load", name, in, role)
@@ -265,11 +273,15 @@ var pgOwnerRE = regexp.MustCompile(`^(ALTER [A-Z ]+ .* OWNER TO ("([^"]|"")+"|[^
 // statements (whole) and without pg_dump's own \restrict and \unrestrict
 // lines: the load puts ferrybox's own key first. What psql gets is what the
 // scan checked. A dump the scan refuses ends the reader with the error.
-// Close it when the load ends.
-func pgLoadFilter(r io.Reader) *io.PipeReader {
+// Close it when the load ends. made are schemas the load made already:
+// their CREATE SCHEMA is left out too.
+func pgLoadFilter(r io.Reader, made ...string) *io.PipeReader {
 	pr, pw := io.Pipe()
+	drop := func(s string) bool {
+		return pgOwnerRE.MatchString(s) || slices.Contains(made, pgMadeSchema(s))
+	}
 	go func() {
-		l := &sqlLexer{kind: Postgres, r: bufio.NewReaderSize(r, 64<<10), line: 1, atStart: true, out: pw, drop: pgOwnerRE.MatchString}
+		l := &sqlLexer{kind: Postgres, r: bufio.NewReaderSize(r, 64<<10), line: 1, atStart: true, out: pw, drop: drop}
 		pw.CloseWithError(l.run())
 	}()
 	return pr
@@ -308,7 +320,8 @@ SELECT pg_catalog.regexp_replace(n.nspname OPERATOR(pg_catalog.||) '.' OPERATOR(
 // are the sums of its leaves.
 const pgLookFrom = `FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace,
 LATERAL (SELECT pg_catalog.sum(pg_catalog.pg_relation_size(x.oid))::pg_catalog.int8 AS size,
-    pg_catalog.sum(CASE WHEN x.reltuples OPERATOR(pg_catalog.<) 0 THEN 0 ELSE x.reltuples END)::pg_catalog.int8 AS rows,
+    -- reltuples -1: never counted (not known, not 0).
+    COALESCE(CASE WHEN pg_catalog.bool_or(x.reltuples OPERATOR(pg_catalog.<) 0) THEN -1 ELSE pg_catalog.sum(x.reltuples) END, 0)::pg_catalog.int8 AS rows,
     pg_catalog.sum(pg_catalog.pg_total_relation_size(x.oid))::pg_catalog.int8 AS total
   FROM pg_catalog.pg_class x
   WHERE x.oid OPERATOR(pg_catalog.=) c.oid AND c.relkind OPERATOR(pg_catalog.=) 'r'

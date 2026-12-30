@@ -53,7 +53,9 @@ INSERT INTO events VALUES (1, '2025-05-01'), (2, '2026-05-01'), (3, '2026-06-01'
 CREATE TABLE notes (id int PRIMARY KEY, owner text);
 INSERT INTO notes VALUES (1, 'app'), (2, 'app');
 ALTER TABLE notes ENABLE ROW LEVEL SECURITY; ALTER TABLE notes FORCE ROW LEVEL SECURITY;
-CREATE POLICY mine ON notes USING (owner = current_user);`)
+CREATE POLICY mine ON notes USING (owner = current_user);
+CREATE SCHEMA extensions; CREATE EXTENSION btree_gin WITH SCHEMA extensions;
+CREATE INDEX events_gin ON events_2026 USING gin (id);`)
 
 	var raw, dump bytes.Buffer
 	if err := (Local{}).Run(ctx, []string{"docker", "exec", box, "pg_dump", "-U", "app", "--format=plain", "shop"}, nil, &raw); err != nil {
@@ -104,6 +106,11 @@ CREATE OR REPLACE FUNCTION fbx_mark(int) RETURNS int LANGUAGE plpgsql IMMUTABLE 
 	if !live.About {
 		t.Error("the look at the one in use is not marked as estimates")
 	}
+	for _, tb := range live.Tables { // never counted there: not known, not 0
+		if tb.Name == "public.events" && tb.Rows != -1 {
+			t.Errorf("events in use, never counted: %d rows, want -1 (not known)", tb.Rows)
+		}
+	}
 
 	if _, err := e.Swap(ctx, target, p.Aside, p.Before, p.Key); err != nil {
 		t.Fatal("swap: ", err)
@@ -112,11 +119,14 @@ CREATE OR REPLACE FUNCTION fbx_mark(int) RETURNS int LANGUAGE plpgsql IMMUTABLE 
 	if got := run("SELECT (SELECT count(*) FROM people) || ' ' || (SELECT count(*) FROM events) || ' ' || (SELECT count(*) FROM ONLY events_2026) || ' ' || (SELECT count(*) FROM notes)"); got != "3 3 2 2" {
 		t.Errorf("after the swap: %s, want 3 3 2 2", got)
 	}
-	if got := run("SELECT string_agg(extname || '=' || nspname, ' ' ORDER BY extname) FROM pg_extension JOIN pg_namespace n ON n.oid = extnamespace"); got != "citext=public hstore=public pg_trgm=public pgcrypto=public plpgsql=pg_catalog uuid-ossp=public" {
+	if got := run("SELECT string_agg(extname || '=' || nspname, ' ' ORDER BY extname) FROM pg_extension JOIN pg_namespace n ON n.oid = extnamespace"); got != "btree_gin=extensions citext=public hstore=public pg_trgm=public pgcrypto=public plpgsql=pg_catalog uuid-ossp=public" {
 		t.Errorf("extensions after the swap: %s", got)
 	}
 	if got := run("SELECT uuid_generate_v4() IS NOT NULL AND 'P1@EXAMPLE.COM'::citext = 'p1@example.com' AND length(encode(digest('x', 'sha256'), 'hex')) = 64 AND similarity('abc', 'abd') > 0 AND ('a=>1'::hstore -> 'a') = '1'"); got != "t" {
 		t.Errorf("the extensions do not work after the swap: %s", got)
+	}
+	if got := run("SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = 'extensions'"); got != "app" {
+		t.Errorf("the dump's schema extensions after the swap is %s's, want app's", got)
 	}
 	if got := run("SELECT relforcerowsecurity FROM pg_class WHERE relname = 'notes'"); got != "t" {
 		t.Errorf("notes lost FORCE ROW LEVEL SECURITY: %s", got)

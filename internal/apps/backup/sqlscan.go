@@ -67,9 +67,11 @@ type sqlInfo struct {
 // sqlLexer reads a dump byte by byte, as psql or mysql would.
 type sqlLexer struct {
 	kind string
-	r    *bufio.Reader
-	line int
-	stmt strings.Builder // the statement so far, without comments and string contents
+	// schemas: the ones the dump made so far (CREATE SCHEMA).
+	schemas []string
+	r       *bufio.Reader
+	line    int
+	stmt    strings.Builder // the statement so far, without comments and string contents
 	// atStart: nothing but blanks since the last statement ended.
 	atStart bool
 	info    sqlInfo
@@ -584,13 +586,35 @@ func (l *sqlLexer) statement(s string, semi bool, strs []string) error {
 	return l.myStatement(s)
 }
 
-var pgCodeRE = regexp.MustCompile(`(?i)^CREATE\s+(OR\s+REPLACE\s+)?(CONSTRAINT\s+)?(FUNCTION|PROCEDURE|TRIGGER|AGGREGATE|OPERATOR|RULE)\b`)
+var (
+	pgCodeRE = regexp.MustCompile(`(?i)^CREATE\s+(OR\s+REPLACE\s+)?(CONSTRAINT\s+)?(FUNCTION|PROCEDURE|TRIGGER|AGGREGATE|OPERATOR|RULE)\b`)
+	// pgWritesRE: a column default (or anything else of a table) that
+	// calls a function which writes outside the row.
+	pgWritesRE = regexp.MustCompile(`(?i)^(CREATE|ALTER)\s+(UNLOGGED\s+)?TABLE\b.*\b(lo_export|lo_import|lo_unlink|lo_put|lo_create|lo_creat|lo_from_bytea|pg_file_write|pg_file_rename|pg_file_unlink|pg_file_sync|dblink\w*|pg_logical_emit_message|pg_notify|set_config|setval|pg_terminate_backend|pg_cancel_backend|pg_reload_conf|pg_switch_wal|pg_create_restore_point|pg_advisory\w*)\s*\(`)
+	// pgNeverRE: statements pg_dump never writes, which run code.
+	pgNeverRE  = regexp.MustCompile(`(?i)^(DO|PREPARE|EXECUTE|CALL)\b`)
+	pgSchemaRE = regexp.MustCompile(`(?i)^CREATE\s+SCHEMA\s+("?)([a-z0-9_]+)("?)\s*;$`)
+)
+
+// pgMadeSchema gives the schema a CREATE SCHEMA statement makes ("" for
+// another statement).
+func pgMadeSchema(s string) string {
+	if m := pgSchemaRE.FindStringSubmatch(s); m != nil && m[1] == m[3] {
+		return m[2]
+	}
+	return ""
+}
 
 func (l *sqlLexer) pgStatement(s string) error {
-	if pgCodeRE.MatchString(s) {
+	if pgCodeRE.MatchString(s) || pgWritesRE.MatchString(s) {
 		l.info.Code = true
 	}
+	if n := pgMadeSchema(s); n != "" {
+		l.schemas = append(l.schemas, n)
+	}
 	switch {
+	case pgNeverRE.MatchString(s):
+		return l.bad("has a statement pg_dump never writes, which runs code (%s)", clip(s))
 	case pgStmtBadRE.MatchString(s):
 		return l.bad("reaches outside its own database (%s)", clip(s))
 	case pgGrantRE.MatchString(s) && !pgOnRE.MatchString(s):
@@ -602,7 +626,7 @@ func (l *sqlLexer) pgStatement(s string) error {
 		return l.copyData()
 	case strings.HasPrefix(strings.ToUpper(s), "CREATE EXTENSION"):
 		m := pgExtRE.FindStringSubmatch(s)
-		if m == nil || !slices.Contains(pgExtensions, m[3]) || m[8] != "" && m[8] != "public" && m[8] != "pg_catalog" {
+		if m == nil || !slices.Contains(pgExtensions, m[3]) || m[8] != "" && m[8] != "public" && m[8] != "pg_catalog" && !slices.Contains(l.schemas, m[8]) {
 			return l.bad("makes an extension a restore does not make (%s); restore it by hand", clip(s))
 		}
 		if !slices.Contains(l.info.Extensions, m[3]) {
