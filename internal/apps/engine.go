@@ -496,7 +496,7 @@ func (e *Engine) plan(ctx context.Context, a App, en Environment, envID int64, c
 		}
 	}
 	p.Variables = DiffVariables(old, values, oldPlain, plain)
-	p.Reads = c.Variables
+	p.Reads = slices.DeleteFunc(slices.Clone(c.Variables), IsDomainVariable)
 	if a.Source.Kind != SourceImage {
 		p.Warnings = append(p.Warnings, unusedVariables(values, c.Variables)...)
 	}

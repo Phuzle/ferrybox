@@ -29,7 +29,7 @@ export function SaveAsTemplate({ a, e }: { a: App; e: Environment }) {
     try {
       const t = await appsApi.saveTemplate(a.name, e.name, { name: step.name, title: step.title, preview: true })
       const kept = t.kept ?? []
-      setStep({ ...step, kept, ask: kept.filter((k) => k.ask).map((k) => k.name), problem: undefined })
+      setStep({ ...step, kept, ask: kept.filter((k) => k.ask && !k.cant_ask).map((k) => k.name), problem: undefined })
     } catch (err) {
       setStep({ ...step, problem: errorMessage(err) })
     } finally {
@@ -84,7 +84,19 @@ export function SaveAsTemplate({ a, e }: { a: App; e: Environment }) {
               <Input id="ttitle" value={step.title} onChange={(ev) => setStep({ ...step, title: ev.target.value, kept: undefined })} autoComplete="off" />
             </FormField>
             {step.kept && step.kept.length === 0 && <FieldDescription>It keeps no values: every variable is asked for.</FieldDescription>}
-            {step.kept?.map((k) => (
+            {step.kept?.map((k) =>
+              // What can't be asked for (a command, a label, a value that reads other variables) says why.
+              k.cant_ask ? (
+                <div key={`${k.service ?? ""}/${k.name}`} className="flex min-w-0 flex-col text-sm">
+                  <span>
+                    Keeps <code className="font-mono">{k.name}</code>
+                    {k.service && <span className="text-muted-foreground"> (written in {k.service})</span>}
+                    {k.ask && <span className="text-warn-text"> It looks private.</span>}
+                  </span>
+                  <code className="font-mono text-xs text-muted-foreground wrap-anywhere">{k.value}</code>
+                  <span className="text-xs text-muted-foreground">{k.cant_ask}</span>
+                </div>
+              ) : (
               <div key={`${k.service ?? ""}/${k.name}`} className="flex items-start gap-2">
                 <Checkbox id={`ask-${k.service ?? ""}-${k.name}`} checked={step.ask.includes(k.name)} onCheckedChange={(c) => askFor(k.name, c === true)} />
                 <label htmlFor={`ask-${k.service ?? ""}-${k.name}`} className="flex min-w-0 flex-col text-sm">
@@ -95,7 +107,8 @@ export function SaveAsTemplate({ a, e }: { a: App; e: Environment }) {
                   <code className="font-mono text-xs text-muted-foreground wrap-anywhere">{k.value}</code>
                 </label>
               </div>
-            ))}
+              )
+            )}
             {step.problem && <FieldDescription className="text-destructive">{step.problem}</FieldDescription>}
           </FieldGroup>
         )}

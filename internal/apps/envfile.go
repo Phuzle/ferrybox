@@ -20,6 +20,9 @@ func CheckVariableName(name string) error {
 		return fmt.Errorf("%q can't be the name of a variable: letters, digits and _ only, not a digit first", name)
 	}
 	up := strings.ToUpper(name)
+	if IsDomainVariable(up) {
+		return fmt.Errorf("%s can't be a variable: ferrybox fills it from the app's domain", name)
+	}
 	if up == "PATH" || up == "LC_ALL" {
 		return fmt.Errorf("%s can't be a variable: it steers the programs on the host", name)
 	}

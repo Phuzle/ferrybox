@@ -212,7 +212,9 @@ export type Template = { name: string; title: string; what: string; kinds: Kind[
 // Kept is a value a saved template keeps: a variable's, or one written in a
 // service's environment. ask: it looks private, so the dialog starts it as
 // "ask for it".
-export type Kept = { name: string; value: string; service?: string; ask?: boolean }
+// cant_ask: why it can't be asked for (a command, a label, a value that
+// reads other variables): it stays as it is.
+export type Kept = { name: string; value: string; service?: string; ask?: boolean; cant_ask?: string }
 export type SaveTemplate = { name: string; title: string; what?: string; ask?: string[]; preview?: boolean; replace?: boolean }
 
 // Database (screens' own; part 9): a data service and its backups in Sync.

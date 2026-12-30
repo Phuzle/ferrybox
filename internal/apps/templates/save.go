@@ -57,6 +57,49 @@ type Kept struct {
 	// Ask: it looks private (a password in an address, a domain, the app's
 	// name): the dialog starts it as "ask for it".
 	Ask bool `json:"ask,omitempty"`
+	// CantAsk says why it can't be asked for (it is in the command or a
+	// label, or it reads other variables): it stays as it is.
+	CantAsk string `json:"cant_ask,omitempty"`
+}
+
+// onlyRef is a value that is one ${…} and nothing else: nothing of the app
+// is written in it.
+var onlyRef = regexp.MustCompile(`^\$\{[^}]*\}$`)
+
+// questionName is the question for an environment key: the key, or one made
+// of it when it can't be a variable's name (spring.datasource.url is
+// SPRING_DATASOURCE_URL).
+func questionName(k string) string {
+	if varName.MatchString(k) {
+		return k
+	}
+	b := []byte(strings.ToUpper(k))
+	for i, c := range b {
+		if !(c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_') {
+			b[i] = '_'
+		}
+	}
+	if len(b) == 0 || b[0] >= '0' && b[0] <= '9' {
+		b = append([]byte{'_'}, b...)
+	}
+	return string(b)
+}
+
+// words joins a command or a label's list as it reads.
+func words(v any) string {
+	switch x := v.(type) {
+	case string:
+		return x
+	case []any:
+		var w []string
+		for _, e := range x {
+			if s, ok := e.(string); ok {
+				w = append(w, s)
+			}
+		}
+		return strings.Join(w, " ")
+	}
+	return ""
 }
 
 // varName is a name a question can have.
@@ -221,17 +264,32 @@ func FromVersion(v apps.Version, vars []apps.Variable, req SaveRequest) (Files, 
 			if len(labels) == 0 {
 				delete(svc, "labels")
 			}
+			// What a label says is kept as it is (T-122 second c3).
+			for _, l := range slices.Sorted(maps.Keys(labels)) {
+				if v := words(labels[l]); v != "" {
+					kept = append(kept, Kept{Name: "labels." + l, Value: v, Service: name, Ask: req.looksPrivate(v), CantAsk: "It is a label: it stays as it is."})
+				}
+			}
+		} else if v := words(svc["labels"]); v != "" {
+			kept = append(kept, Kept{Name: "labels", Value: v, Service: name, Ask: req.looksPrivate(v), CantAsk: "It is a label: it stays as it is."})
+		}
+		if v := words(svc["command"]); v != "" {
+			kept = append(kept, Kept{Name: "command", Value: v, Service: name, Ask: req.looksPrivate(v), CantAsk: "It is in the service's command: it stays as it is."})
 		}
 		// Values written in the file: kept, unless asked for (then a
-		// question of the key's name).
+		// question of the key's name, or one made of it).
 		if env, ok := svc["environment"].(map[string]any); ok {
 			for _, k := range slices.Sorted(maps.Keys(env)) {
 				val, ok := env[k].(string)
-				if !ok || val == "" || strings.Contains(val, "${") {
+				if !ok || val == "" || onlyRef.MatchString(val) {
 					continue
 				}
-				if slices.Contains(req.Ask, k) && varName.MatchString(k) {
-					env[k] = "${" + k + "}"
+				if strings.Contains(val, "${") {
+					kept = append(kept, Kept{Name: k, Value: val, Service: name, Ask: req.looksPrivate(val), CantAsk: "It reads other variables: it stays as it is."})
+					continue
+				}
+				if slices.Contains(req.Ask, k) {
+					env[k] = "${" + questionName(k) + "}"
 					continue
 				}
 				kept = append(kept, Kept{Name: k, Value: val, Service: name, Ask: req.looksPrivate(val)})
@@ -271,6 +329,14 @@ func FromVersion(v apps.Version, vars []apps.Variable, req SaveRequest) (Files, 
 		var op, def string
 		if ix[4] >= 0 {
 			op, def = string(compose[ix[4]:ix[5]]), string(compose[ix[6]:ix[7]])
+		}
+		if apps.IsDomainVariable(name) {
+			// The domain of the app it was saved from: the new app's own
+			// goes in (T-122 second c4).
+			out.Write(compose[last:ix[0]])
+			out.WriteString("${" + name + "}")
+			last = ix[1]
+			continue
 		}
 		if op == "+" || op == ":+" {
 			return Files{}, fmt.Errorf("${%s%s…} can't be in a template: write ${%s}", name, op, name)

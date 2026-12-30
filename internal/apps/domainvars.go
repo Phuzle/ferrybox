@@ -43,7 +43,10 @@ func FillDomain(compose string, services []Service, domains []Domain) string {
 		}
 		break
 	}
-	return strings.NewReplacer("${"+VarDomain+"}", name, "${"+VarURL+"}", url).Replace(compose)
+	// The word stays, with the value as its default (no variable has the
+	// name): compose reads the value, the version changes with the domain,
+	// and a template saved from it keeps the word (T-122 second c4).
+	return strings.NewReplacer("${"+VarDomain+"}", "${"+VarDomain+":-"+name+"}", "${"+VarURL+"}", "${"+VarURL+":-"+url+"}").Replace(compose)
 }
 
 // domainName is a host name as a domain check takes it.

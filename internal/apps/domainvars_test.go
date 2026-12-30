@@ -10,9 +10,9 @@ func TestFillDomain(t *testing.T) {
 		domains []Domain
 		want    string
 	}{
-		{nil, `{"N8N_HOST":"","WEBHOOK_URL":""}`},
-		{[]Domain{{Name: "old.example.com", RedirectTo: "n8n.example.com"}, {Name: "n8n.example.com", Service: "web"}}, `{"N8N_HOST":"n8n.example.com","WEBHOOK_URL":"https://n8n.example.com"}`},
-		{[]Domain{{Name: "n8n.lan", HTTP: true}}, `{"N8N_HOST":"n8n.lan","WEBHOOK_URL":"http://n8n.lan"}`},
+		{nil, `{"N8N_HOST":"${FERRYBOX_DOMAIN:-}","WEBHOOK_URL":"${FERRYBOX_URL:-}"}`},
+		{[]Domain{{Name: "old.example.com", RedirectTo: "n8n.example.com"}, {Name: "n8n.example.com", Service: "web"}}, `{"N8N_HOST":"${FERRYBOX_DOMAIN:-n8n.example.com}","WEBHOOK_URL":"${FERRYBOX_URL:-https://n8n.example.com}"}`},
+		{[]Domain{{Name: "n8n.lan", HTTP: true}}, `{"N8N_HOST":"${FERRYBOX_DOMAIN:-n8n.lan}","WEBHOOK_URL":"${FERRYBOX_URL:-http://n8n.lan}"}`},
 	} {
 		if got := FillDomain(in, svc, c.domains); got != c.want {
 			t.Errorf("%v: %s", c.domains, got)
