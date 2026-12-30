@@ -85,6 +85,43 @@ func questionName(k string) string {
 	return string(b)
 }
 
+// plainKeys are a service's settings whose strings say nothing of the app's
+// own (names, sizes, times): everything else is listed as kept.
+var plainKeys = map[string]bool{"image": true, "expose": true, "volumes": true, "healthcheck_disabled": true, "init": true, "read_only": true,
+	"stop_signal": true, "stop_grace_period": true, "pull_policy": true, "platform": true, "mem_limit": true, "memswap_limit": true, "cpus": true,
+	"shm_size": true, "tty": true, "stdin_open": true, "ulimits": true, "cap_drop": true, "security_opt": true, "logging": true, "deploy": true}
+
+// allStrings are the strings in a decoded JSON value, keys of maps included.
+func allStrings(v any) []string {
+	switch x := v.(type) {
+	case string:
+		return []string{x}
+	case []any:
+		var out []string
+		for _, e := range x {
+			out = append(out, allStrings(e)...)
+		}
+		return out
+	case map[string]any:
+		var out []string
+		for _, k := range slices.Sorted(maps.Keys(x)) {
+			out = append(out, k)
+			out = append(out, allStrings(x[k])...)
+		}
+		return out
+	}
+	return nil
+}
+
+// domainDefault is ${FERRYBOX_DOMAIN:-…} or ${FERRYBOX_URL:-…} as FillDomain
+// writes it.
+var domainDefault = regexp.MustCompile(`\$\{(FERRYBOX_DOMAIN|FERRYBOX_URL)(:?[-?][^}]*)?\}`)
+
+// plainDomain writes the domain words back without the old app's domain.
+func plainDomain(v string) string {
+	return domainDefault.ReplaceAllString(v, "$${$1}")
+}
+
 // words joins a command or a label's list as it reads.
 func words(v any) string {
 	switch x := v.(type) {
@@ -250,6 +287,11 @@ func FromVersion(v apps.Version, vars []apps.Variable, req SaveRequest) (Files, 
 		pins[p.Service] = p
 	}
 	var kept []Kept
+	// Question names in use: the variables', and those made of keys.
+	usedQ, questionOf := map[string]bool{}, map[string]string{}
+	for _, x := range vars {
+		usedQ[x.Name] = true
+	}
 	for _, name := range slices.Sorted(maps.Keys(services)) {
 		svc := services[name]
 		for _, k := range ferryboxKeys {
@@ -266,22 +308,32 @@ func FromVersion(v apps.Version, vars []apps.Variable, req SaveRequest) (Files, 
 			}
 			// What a label says is kept as it is (T-122 second c3).
 			for _, l := range slices.Sorted(maps.Keys(labels)) {
-				if v := words(labels[l]); v != "" {
+				if v := plainDomain(words(labels[l])); v != "" {
 					kept = append(kept, Kept{Name: "labels." + l, Value: v, Service: name, Ask: req.looksPrivate(v), CantAsk: "It is a label: it stays as it is."})
 				}
 			}
-		} else if v := words(svc["labels"]); v != "" {
-			kept = append(kept, Kept{Name: "labels", Value: v, Service: name, Ask: req.looksPrivate(v), CantAsk: "It is a label: it stays as it is."})
 		}
-		if v := words(svc["command"]); v != "" {
-			kept = append(kept, Kept{Name: "command", Value: v, Service: name, Ask: req.looksPrivate(v), CantAsk: "It is in the service's command: it stays as it is."})
+		// Every other string of the service that is not a plain setting
+		// ferrybox knows is listed (T-122 third): no field is forgotten.
+		for _, key := range slices.Sorted(maps.Keys(svc)) {
+			if _, isMap := svc["labels"].(map[string]any); plainKeys[key] || key == "environment" || key == "labels" && isMap {
+				continue
+			}
+			if v := plainDomain(strings.Join(allStrings(svc[key]), " ")); v != "" {
+				kept = append(kept, Kept{Name: key, Value: v, Service: name, Ask: req.looksPrivate(v), CantAsk: "It is in the service's " + key + ": it stays as it is."})
+			}
 		}
 		// Values written in the file: kept, unless asked for (then a
 		// question of the key's name, or one made of it).
 		if env, ok := svc["environment"].(map[string]any); ok {
 			for _, k := range slices.Sorted(maps.Keys(env)) {
 				val, ok := env[k].(string)
-				if !ok || val == "" || onlyRef.MatchString(val) {
+				if !ok {
+					continue
+				}
+				// The domain of the app it came from is not kept: the word is.
+				val = plainDomain(val)
+				if val == "" || onlyRef.MatchString(val) {
 					continue
 				}
 				if strings.Contains(val, "${") {
@@ -289,7 +341,13 @@ func FromVersion(v apps.Version, vars []apps.Variable, req SaveRequest) (Files, 
 					continue
 				}
 				if slices.Contains(req.Ask, k) {
-					env[k] = "${" + questionName(k) + "}"
+					// One question for each key: a.b and a-b stay two.
+					q := questionName(k)
+					for i := 2; usedQ[q] && questionOf[q] != k; i++ {
+						q = fmt.Sprintf("%s_%d", questionName(k), i)
+					}
+					usedQ[q], questionOf[q] = true, k
+					env[k] = "${" + q + "}"
 					continue
 				}
 				kept = append(kept, Kept{Name: k, Value: val, Service: name, Ask: req.looksPrivate(val)})
