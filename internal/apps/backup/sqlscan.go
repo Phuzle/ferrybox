@@ -2,6 +2,7 @@ package backup
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -31,6 +32,11 @@ var (
 	pgOnRE       = regexp.MustCompile(`(?is)\sON\s`)
 	pgExtRE      = regexp.MustCompile(`(?is)^CREATE\s+EXTENSION\s+(IF\s+NOT\s+EXISTS\s+)?("?)([a-z0-9_-]+)("?)(\s+WITH)?(\s+SCHEMA\s+("?)([a-z0-9_]+)("?))?(\s+VERSION\s+'')?\s*;$`)
 	pgRestrictRE = regexp.MustCompile(`^\\(un)?restrict ([A-Za-z0-9]+)\s*$`)
+	// pgStdStringsRE: how psql reads strings depends on it; pg_dump only
+	// ever sets it on.
+	pgStdStringsRE = regexp.MustCompile(`(?i)\bstandard_conforming_strings\b`)
+	pgStdOnRE      = regexp.MustCompile(`(?i)^SET\s+(SESSION\s+)?standard_conforming_strings\s*(=|TO)\s*(on|true)\s*;$`)
+	pgStdQuotedRE  = regexp.MustCompile(`(?i)^SET\s+(SESSION\s+)?standard_conforming_strings\s*(=|TO)\s*''\s*;$`)
 
 	myStmtBadRE  = regexp.MustCompile(`(?i)^((USE|CONNECT|SOURCE|SYSTEM|DELIMITER)\b|(CREATE|DROP|ALTER)\s+(DATABASE|SCHEMA|USER|ROLE|SERVER|TABLESPACE|LOGFILE)\b|(GRANT|REVOKE|INSTALL|UNINSTALL|SHUTDOWN|KILL|FLUSH|RESET|PURGE|CHANGE\s+(MASTER|REPLICATION)|START\s+(SLAVE|REPLICA)|STOP\s+(SLAVE|REPLICA))\b|SET\s+(PASSWORD|GLOBAL|PERSIST|PERSIST_ONLY|DEFAULT\s+ROLE|ROLE)\b|SET\s+@@(GLOBAL|PERSIST)|LOAD\s+(DATA|XML|INDEX)\b|HANDLER\b|CALL\b)`)
 	myIntoFileRE = regexp.MustCompile(`(?i)\bINTO\s+(OUT|DUMP)FILE\b|\bLOAD_FILE\s*\(`)
@@ -66,6 +72,23 @@ type sqlLexer struct {
 	info    sqlInfo
 	key     string // pg's \restrict key
 	stmts   int
+
+	// psql ends a statement at a semicolon only outside parentheses and
+	// outside a CREATE FUNCTION's BEGIN ATOMIC ... END (psqlscan.l).
+	paren, begin int
+	word         strings.Builder // the word being read
+	words        int             // words read in the statement
+	first        [4]byte         // the first letters of its first words
+	strs         []string        // its strings (their start)
+	// strStar: a string read in a MySQL comment the server runs had */.
+	strStar bool
+
+	// With out, the lexer passes the dump on as it reads it, without the
+	// statements drop says (whole, as the lexer splits them) and without
+	// pg_dump's own \restrict and \unrestrict lines: pgLoadFilter.
+	out  io.Writer
+	pend bytes.Buffer
+	drop func(stmt string) bool
 }
 
 func scanSQL(kind string, r io.Reader) (sqlInfo, error) {
@@ -76,10 +99,39 @@ func scanSQL(kind string, r io.Reader) (sqlInfo, error) {
 
 func (l *sqlLexer) next() (byte, error) {
 	b, err := l.r.ReadByte()
+	if err != nil {
+		return b, err
+	}
 	if b == '\n' {
 		l.line++
 	}
-	return b, err
+	if l.out != nil {
+		l.pend.WriteByte(b)
+		if l.pend.Len() > 1<<20 && !l.mayDrop() {
+			return b, l.flush()
+		}
+	}
+	return b, nil
+}
+
+// mayDrop: the statement being read may be one drop takes out (they start
+// with ALTER or COMMENT), so it is kept until its end.
+func (l *sqlLexer) mayDrop() bool {
+	if l.drop == nil {
+		return false
+	}
+	s := strings.ToUpper(strings.TrimSpace(l.stmt.String()))
+	return s == "" || strings.HasPrefix(s, "ALTER") || strings.HasPrefix(s, "COMMENT") || len(s) < 7
+}
+
+// flush passes on what was read.
+func (l *sqlLexer) flush() error {
+	if l.out == nil || l.pend.Len() == 0 {
+		return nil
+	}
+	_, err := l.out.Write(l.pend.Bytes())
+	l.pend.Reset()
+	return err
 }
 
 func (l *sqlLexer) peek() byte {
@@ -110,6 +162,9 @@ func (l *sqlLexer) restOfLine() (string, error) {
 	if strings.HasSuffix(s, "\n") {
 		l.line++
 	}
+	if l.out != nil {
+		l.pend.WriteString(s)
+	}
 	if errors.Is(err, io.EOF) {
 		err = nil
 	}
@@ -120,13 +175,17 @@ func (l *sqlLexer) run() error {
 	for {
 		b, err := l.next()
 		if err == io.EOF {
+			l.endWord()
 			if strings.TrimSpace(l.stmt.String()) != "" {
 				return l.end(false)
 			}
-			return nil
+			return l.flush()
 		}
 		if err != nil {
 			return err
+		}
+		if !isWord(b) || b == '$' {
+			l.endWord()
 		}
 		switch {
 		case b == '\\':
@@ -174,6 +233,10 @@ func (l *sqlLexer) run() error {
 			err = l.dollar()
 		case b == ';':
 			l.keep(";")
+			if l.kind == Postgres && (l.paren > 0 || l.begin > 0) {
+				l.atStart = false
+				continue
+			}
 			if err := l.end(true); err != nil {
 				return err
 			}
@@ -184,6 +247,14 @@ func (l *sqlLexer) run() error {
 			}
 			l.atStart = false
 			l.keep(string(b))
+			switch {
+			case isWord(b) && b != '$':
+				l.word.WriteByte(b)
+			case b == '(' && l.kind == Postgres:
+				l.paren++
+			case b == ')' && l.paren > 0:
+				l.paren--
+			}
 			continue
 		}
 		l.atStart = false
@@ -199,6 +270,32 @@ func (l *sqlLexer) escapeString() bool {
 	return len(s) > 0 && (s[len(s)-1] == 'E' || s[len(s)-1] == 'e') && (len(s) == 1 || !isWord(s[len(s)-2]))
 }
 
+// endWord ends the word being read: psql counts BEGIN (and CASE) in a
+// CREATE [OR REPLACE] FUNCTION or PROCEDURE, and the END of each.
+func (l *sqlLexer) endWord() {
+	if l.word.Len() == 0 {
+		return
+	}
+	w := strings.ToLower(l.word.String())
+	l.word.Reset()
+	if w[0] >= '0' && w[0] <= '9' {
+		return
+	}
+	if l.words < len(l.first) {
+		l.first[l.words] = w[0]
+	}
+	l.words++
+	f := l.first
+	switch {
+	case w == "begin" || w == "case":
+		if f[0] == 'c' && (f[1] == 'f' || f[1] == 'p' || f[1] == 'o' && f[2] == 'r' && (f[3] == 'f' || f[3] == 'p')) {
+			l.begin++
+		}
+	case w == "end" && l.begin > 0:
+		l.begin--
+	}
+}
+
 func (l *sqlLexer) afterWord() bool {
 	s := l.stmt.String()
 	return len(s) > 0 && isWord(s[len(s)-1])
@@ -211,16 +308,32 @@ func isWord(b byte) bool {
 // quoted skips a string to its closing q (doubled q is one; with esc, a
 // backslash escapes the next byte).
 func (l *sqlLexer) quoted(q byte, esc bool) error {
+	var sb strings.Builder
+	var prev byte
+	defer func() {
+		if q == '\'' {
+			l.strs = append(l.strs, strings.TrimSuffix(sb.String(), "'"))
+		}
+	}()
 	for {
 		b, err := l.next()
 		if err != nil {
 			return l.cut(err, "a string")
 		}
+		if sb.Len() < 256 {
+			sb.WriteByte(b)
+		}
+		if prev == '*' && b == '/' {
+			l.strStar = true
+		}
+		prev = b
 		switch {
 		case esc && b == '\\':
-			if _, err := l.next(); err != nil {
+			c, err := l.next()
+			if err != nil {
 				return l.cut(err, "a string")
 			}
+			prev = c
 		case b == q && l.peek() == q:
 			l.next()
 		case b == q:
@@ -239,6 +352,14 @@ func (l *sqlLexer) ident(q byte) error {
 			return l.cut(err, "a quoted name")
 		}
 		sb.WriteByte(b)
+		if b == '\\' && q == '`' {
+			// The mariadb client takes it as an escape, the server not:
+			// they would split the dump otherwise.
+			return l.bad("has a backslash in a quoted name")
+		}
+		if b == '/' && strings.HasSuffix(sb.String(), "*/") {
+			l.strStar = true
+		}
 		if b == q {
 			if l.peek() == q {
 				c, _ := l.next()
@@ -311,9 +432,11 @@ func (l *sqlLexer) versioned() error {
 		case b == '\\':
 			return l.bad("has a client command inside a comment the server runs")
 		case b == '\'' || b == '"':
+			l.strStar = false
 			e = l.quoted(b, true)
 			l.keep("''")
 		case b == '`':
+			l.strStar = false
 			e = l.ident('`')
 		case b == ';':
 			l.keep(";")
@@ -321,6 +444,11 @@ func (l *sqlLexer) versioned() error {
 		default:
 			l.atStart = false
 			l.keep(string(b))
+		}
+		if e == nil && l.strStar {
+			// MySQL's own client ends a /*M! comment at the first */, the
+			// server and MariaDB's client not.
+			e = l.bad("has */ in a string inside a comment the server runs")
 		}
 		if e != nil {
 			return e
@@ -377,9 +505,11 @@ func (l *sqlLexer) command() error {
 			switch {
 			case m[1] == "" && l.stmts == 0 && l.key == "":
 				l.key, l.info.Restricted = m[2], true
+				l.pend.Reset() // the load puts its own key
 				return nil
 			case m[1] == "un" && l.key != "" && m[2] == l.key:
 				l.key = "-" // nothing may follow but blanks and comments
+				l.pend.Reset()
 				return nil
 			}
 		}
@@ -396,12 +526,25 @@ func (l *sqlLexer) cut(err error, what string) error {
 
 // end checks the statement that ended (semi: at a semicolon).
 func (l *sqlLexer) end(semi bool) error {
+	l.endWord()
 	s := strings.Join(strings.Fields(l.stmt.String()), " ")
+	strs := l.strs
 	l.stmt.Reset()
-	l.atStart = true
+	l.atStart, l.paren, l.begin, l.words, l.first, l.strs = true, 0, 0, 0, [4]byte{}, nil
 	if s == "" || s == ";" {
 		return nil
 	}
+	if err := l.statement(s, semi, strs); err != nil {
+		return err
+	}
+	if l.drop != nil && l.drop(s) {
+		l.pend.Reset()
+		return nil
+	}
+	return l.flush()
+}
+
+func (l *sqlLexer) statement(s string, semi bool, strs []string) error {
 	l.stmts++
 	if l.key == "-" {
 		return l.bad("has more after pg_dump's end (%s)", clip(s))
@@ -409,8 +552,23 @@ func (l *sqlLexer) end(semi bool) error {
 	if !semi {
 		return l.bad("ends inside a statement (%s)", clip(s))
 	}
+	for _, str := range strs {
+		str = strings.ToLower(str)
+		switch {
+		case l.kind == MySQL && strings.Contains(str, "no_backslash_escapes"):
+			return l.bad("turns off backslash escapes (NO_BACKSLASH_ESCAPES), which changes how the rest is read")
+		case l.kind == Postgres && strings.Contains(str, "standard_conforming_strings"):
+			return l.bad("changes how strings are read (standard_conforming_strings)")
+		}
+	}
 	if l.kind == Postgres {
+		if pgStdStringsRE.MatchString(s) && !pgStdOnRE.MatchString(s) && !(pgStdQuotedRE.MatchString(s) && len(strs) == 1 && strings.EqualFold(strs[0], "on")) {
+			return l.bad("changes how strings are read (standard_conforming_strings)")
+		}
 		return l.pgStatement(s)
+	}
+	if strings.Contains(strings.ToLower(s), "no_backslash_escapes") {
+		return l.bad("turns off backslash escapes (NO_BACKSLASH_ESCAPES), which changes how the rest is read")
 	}
 	return l.myStatement(s)
 }
@@ -448,6 +606,9 @@ func (l *sqlLexer) copyData() error {
 	if strings.TrimSpace(rest) != "" {
 		return l.bad("has more on the line of a COPY")
 	}
+	if err := l.flush(); err != nil {
+		return err
+	}
 	for {
 		line, err := l.r.ReadString('\n')
 		if err != nil && err != io.EOF {
@@ -455,6 +616,11 @@ func (l *sqlLexer) copyData() error {
 		}
 		if strings.HasSuffix(line, "\n") {
 			l.line++
+		}
+		if l.out != nil {
+			if _, werr := io.WriteString(l.out, line); werr != nil {
+				return werr
+			}
 		}
 		if strings.TrimRight(line, "\r\n") == `\.` {
 			return nil

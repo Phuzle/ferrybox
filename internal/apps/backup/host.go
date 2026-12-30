@@ -20,6 +20,28 @@ type HostRunner interface {
 // engine's ssh one) has no such limit.
 const MaxHostStdin = 512 << 20
 
+// MaxHostOutput is the most a command on a host may send back, but a dump
+// (dumpWriter): a host that sends more ends the command with an error, so a
+// broken or hostile one can't fill ferrybox's memory.
+var MaxHostOutput int64 = 64 << 20
+
+// dumpWriter marks the writer of a dump, which has no limit (Engine.Dump).
+type dumpWriter struct{ io.Writer }
+
+// limitWriter fails once more than n bytes were written.
+type limitWriter struct {
+	w io.Writer
+	n int64
+}
+
+func (l *limitWriter) Write(b []byte) (int, error) {
+	if int64(len(b)) > l.n {
+		return 0, fmt.Errorf("the host sent more than %s for one answer", bytesText(MaxHostOutput))
+	}
+	l.n -= int64(len(b))
+	return l.w.Write(b)
+}
+
 // FromHost makes a Runner of an app host's login.
 func FromHost(h HostRunner) Runner { return hostRunner{h} }
 
@@ -32,8 +54,15 @@ func (r hostRunner) Run(ctx context.Context, argv []string, stdin io.Reader, std
 		Stream(ctx context.Context, argv []string, w io.Writer) error
 	})
 	if canStream && stdin == nil && stdout != nil {
-		// A dump comes out as it is made, never whole in memory.
-		err = streams.Stream(ctx, argv, stdout)
+		// A dump comes out as it is made, never whole in memory; any other
+		// answer has a limit.
+		w := stdout
+		if d, ok := stdout.(dumpWriter); ok {
+			w = d.Writer
+		} else {
+			w = &limitWriter{w: stdout, n: MaxHostOutput}
+		}
+		err = streams.Stream(ctx, argv, w)
 	} else if hs, ok := r.h.(apps.HostStdin); ok && stdin != nil {
 		out, err = hs.RunFrom(ctx, argv, stdin)
 	} else {
@@ -55,6 +84,9 @@ func (r hostRunner) Run(ctx context.Context, argv []string, stdin io.Reader, std
 	var re *apps.RunError
 	if errors.As(err, &re) {
 		err = &RunError{Argv: re.Argv, Code: re.Code, Stderr: re.Stderr}
+	}
+	if _, ok := stdout.(dumpWriter); !ok && int64(len(out)) > MaxHostOutput && err == nil {
+		return fmt.Errorf("the host sent more than %s for one answer", bytesText(MaxHostOutput))
 	}
 	if stdout != nil && len(out) > 0 {
 		if _, werr := stdout.Write(out); err == nil {

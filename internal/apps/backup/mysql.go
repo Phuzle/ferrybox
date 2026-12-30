@@ -9,7 +9,10 @@ import (
 	"strings"
 )
 
-// myScript runs the mysql or mariadb client as root, through the local socket.
+// myScript runs the mysql or mariadb client as the server's root, through
+// the local socket; load as a restore's own user, with client commands off
+// (--binary-mode, and --sandbox or --system-command=OFF where the client has
+// them).
 const myScript = prelude + `first MYSQL_ROOT_PASSWORD MARIADB_ROOT_PASSWORD
 if [ -n "$v" ]; then export MYSQL_PWD="$v"
 elif [ -z "${MYSQL_PWD-}${MYSQL_ALLOW_EMPTY_PASSWORD-}${MARIADB_ALLOW_EMPTY_ROOT_PASSWORD-}" ]; then
@@ -22,8 +25,11 @@ case $1 in
 sql) exec "$c" --user=root --batch --skip-column-names --default-character-set=utf8mb4 ;;
 load) IFS= read -r p; export MYSQL_PWD="$p"
   db=$2 u=$3
-  set -- "--user=$u" --default-character-set=utf8mb4 "--database=$db"
-  if "$c" --help 2>/dev/null | grep -q -E '^ +--sandbox'; then set -- "$@" --sandbox; fi
+  set -- "--user=$u" --default-character-set=utf8mb4 "--database=$db" --binary-mode
+  h=$("$c" --help 2>/dev/null) || true
+  case $h in *--binary-mode*) ;; *) fail "the $c client here has no --binary-mode, which keeps a dump from running commands; use a newer image" ;; esac
+  if printf '%s\n' "$h" | grep -q -E '^ +--sandbox'; then set -- "$@" --sandbox; fi
+  if printf '%s\n' "$h" | grep -q -E '^ +--system-command'; then set -- "$@" --system-command=OFF; fi
   exec "$c" "$@" ;;
 swap) n=$("$c" --user=root --batch --skip-column-names -e "$2") || exit 1
   [ "$n" = 0 ] || fail "$n other clients are connected to the database; close them and swap again"
@@ -39,14 +45,26 @@ esac
 `
 
 type myDriver struct {
-	r Runner
-	q Runner // swaps
-	t Target
+	r    Runner
+	q    Runner // swaps
+	t    Target
+	user string // in the container (execUser)
 }
 
 func (m *myDriver) run(ctx context.Context, op, db string, stdin io.Reader, more ...string) (string, error) {
+	return m.runWith(ctx, m.r, op, db, stdin, more...)
+}
+
+func (m *myDriver) runWith(ctx context.Context, r Runner, op, db string, stdin io.Reader, more ...string) (string, error) {
+	if m.user == "" {
+		u, err := execUser(ctx, m.r, m.t.Container, "mysql")
+		if err != nil {
+			return "", err
+		}
+		m.user = u
+	}
 	var out strings.Builder
-	err := shell(ctx, m.r, m.t.Container, myScript, append([]string{op, db}, more...), stdin, &out)
+	err := shellAs(ctx, r, m.user, m.t.Container, myScript, append([]string{op, db}, more...), stdin, &out)
 	return out.String(), err
 }
 
@@ -182,7 +200,7 @@ func (m *myDriver) swap(ctx context.Context, in, out, _ string) error {
 		// The app is stopped (quietRunner); another client still connected
 		// refuses it.
 		check := "SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE DB IN (" + list + ") AND ID <> CONNECTION_ID()"
-		err := shell(ctx, orRun(m.q, m.r), m.t.Container, myScript, []string{"swap", check, "SET SESSION lock_wait_timeout = 30; RENAME TABLE " + strings.Join(moves, ", ") + ";"}, nil, nil)
+		_, err := m.runWith(ctx, orRun(m.q, m.r), "swap", check, nil, "SET SESSION lock_wait_timeout = 30; RENAME TABLE "+strings.Join(moves, ", ")+";")
 		if err != nil {
 			_ = m.dropEmpty(ctx, out)
 			if strings.Contains(err.Error(), "other clients are connected") {

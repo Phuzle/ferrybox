@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"regexp"
 	"strings"
 )
 
@@ -87,13 +88,43 @@ func output(ctx context.Context, r Runner, argv []string, stdin io.Reader) (stri
 // script sh args... The script gets args as $1...; nothing is put into its
 // text.
 func shell(ctx context.Context, r Runner, container, script string, args []string, stdin io.Reader, stdout io.Writer) error {
+	return shellAs(ctx, r, "", container, script, args, stdin, stdout)
+}
+
+// shellAs is shell as user in the container ("" the image's own user).
+func shellAs(ctx context.Context, r Runner, user, container, script string, args []string, stdin io.Reader, stdout io.Writer) error {
 	argv := []string{"docker", "exec"}
+	if user != "" {
+		argv = append(argv, "--user", user)
+	}
 	if stdin != nil {
 		argv = append(argv, "-i")
 	}
 	argv = append(argv, container, "sh", "-c", script, "sh")
 	return r.Run(ctx, append(argv, args...), stdin, stdout)
 }
+
+// execUser is the user the server's own tools run as in container: the
+// image's user when it is not root, else def (the database's user in the
+// official images: postgres, mysql). Never root: what a dump might make the
+// client run, it runs as that user.
+func execUser(ctx context.Context, r Runner, container, def string) (string, error) {
+	var out strings.Builder
+	if err := r.Run(ctx, []string{"docker", "inspect", "-f", "{{.Config.User}}", container}, nil, &out); err != nil {
+		return "", err
+	}
+	u := strings.TrimSpace(out.String())
+	switch name, _, _ := strings.Cut(u, ":"); name {
+	case "", "root", "0":
+		return def, nil
+	}
+	if !userRE.MatchString(u) {
+		return "", fmt.Errorf("the container's user %q is not one ferrybox runs as", clip(u))
+	}
+	return u, nil
+}
+
+var userRE = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,31})?$`)
 
 // prelude is put before every script: how passwords are read from variables
 // where the tool runs, as Sync's dumps read them.

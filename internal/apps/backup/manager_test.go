@@ -25,6 +25,7 @@ type fakePG struct {
 	free    int64
 	calls   []string // ops and statements that change something
 	failSQL string   // a statement that fails
+	others  string   // roles that own tables, not the database's owner
 }
 
 var (
@@ -43,6 +44,9 @@ func (f *fakePG) Run(_ context.Context, argv []string, stdin io.Reader, stdout i
 		}
 		_, err := io.WriteString(stdout, s)
 		return err
+	}
+	if len(argv) > 3 && argv[0] == "docker" && argv[1] == "inspect" && argv[3] == "{{.Config.User}}" {
+		return say("")
 	}
 	if len(argv) > 2 && argv[0] == "docker" && argv[1] == "inspect" {
 		return say("PATH=/usr/bin\nPOSTGRES_DB=shop\n")
@@ -64,12 +68,15 @@ func (f *fakePG) Run(_ context.Context, argv []string, stdin io.Reader, stdout i
 	if op == "swap" {
 		op, in = "sql", name
 	}
+	if op == "sqlas" {
+		_, in, _ = strings.Cut(in, "\n") // the password
+	}
 	if f.failSQL != "" && strings.Contains(in, f.failSQL) {
 		return &RunError{Code: 3, Stderr: "ERROR: " + f.failSQL}
 	}
 	switch op {
 	case "tool":
-		return say("psql (PostgreSQL) 17.2\n")
+		return say("psql (PostgreSQL) 17.6\n")
 	case "free":
 		return say(fmt.Sprint(f.free))
 	case "dump":
@@ -83,13 +90,17 @@ func (f *fakePG) Run(_ context.Context, argv []string, stdin io.Reader, stdout i
 		return nil
 	}
 	switch {
+	case strings.Contains(in, "relowner"):
+		return say(f.others)
 	case strings.Contains(in, "SHOW server_version"):
 		return say("17.2\n")
 	case strings.Contains(in, "pg_get_userbyid"):
 		return say("app\n")
 	case strings.Contains(in, "pg_encoding_to_char"):
 		return say("UTF8\ten_US.utf8\ten_US.utf8\n")
-	case strings.Contains(in, "CREATE ROLE"), strings.Contains(in, "REASSIGN OWNED"), strings.Contains(in, "DROP ROLE") && !strings.Contains(in, "DROP DATABASE"):
+	case strings.Contains(in, "CREATE ROLE"), strings.Contains(in, "REASSIGN OWNED"), strings.Contains(in, "ALTER ROLE"), strings.Contains(in, "DROP ROLE") && !strings.Contains(in, "DROP DATABASE"):
+	case strings.Contains(in, "FROM pg_roles"):
+		return say("1\n")
 	case strings.Contains(in, "NOT datistemplate"):
 		var l []string
 		for n := range f.dbs {

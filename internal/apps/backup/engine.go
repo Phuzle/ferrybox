@@ -89,8 +89,16 @@ func (e *Engine) Prepare(ctx context.Context, t Target, dump io.Reader) (Plan, e
 		if err != nil {
 			return Plan{}, err
 		}
+		if !psqlRestricts(psql) {
+			return Plan{}, errNoRestrict(psql)
+		}
 		if newer(d.Tool, psql, false) {
 			return Plan{}, refuse("the dump was made by pg_dump %s, newer than the psql here (%s), which may not read it; update the server's image first", d.Tool, psql)
+		}
+		if others, owner, err := drv.(*pgDriver).otherOwners(ctx); err != nil {
+			return Plan{}, err
+		} else if len(others) > 0 {
+			p.Warnings = append(p.Warnings, fmt.Sprintf("in %s, %s own tables, not the database's owner %s; after the swap everything restored is %s's, so they may get \"permission denied\" until you give them their rights again", t.Database, strings.Join(others, ", "), owner, owner))
 		}
 	case MySQL:
 		dumpMaria, serverMaria := strings.Contains(strings.ToLower(d.Server), "mariadb"), strings.Contains(strings.ToLower(p.Server), "mariadb")
@@ -240,7 +248,7 @@ func (e *Engine) Dump(ctx context.Context, t Target, w io.Writer) error {
 	pr, pw := io.Pipe()
 	done := make(chan error, 1)
 	go func() {
-		err := shell(ctx, e.Run, t.Container, script, args, nil, pw)
+		err := shell(ctx, e.Run, t.Container, script, args, nil, dumpWriter{pw})
 		pw.CloseWithError(err)
 		done <- err
 	}()
