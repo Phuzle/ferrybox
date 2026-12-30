@@ -1,6 +1,7 @@
 package apps
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -24,6 +25,7 @@ type sim struct {
 	root    string // for /opt/ferrybox
 	bin, dk string
 	args    []string
+	in      []byte // stdin of the next script (Run)
 }
 
 const simDocker = `#!/bin/sh
@@ -136,6 +138,9 @@ func (s *sim) sh(script string) string {
 	s.write(f, script)
 	c := exec.Command("/bin/dash", append([]string{f}, s.args...)...)
 	c.Env = append(os.Environ(), "PATH="+s.bin+":"+os.Getenv("PATH"))
+	if s.in != nil {
+		c.Stdin = bytes.NewReader(s.in)
+	}
 	b, _ := c.CombinedOutput()
 	return string(b)
 }
@@ -160,7 +165,9 @@ func (s *sim) helper(mode string, id int64, from, to int, site string) string {
 }
 
 // Run makes sim a Runner: scripts of the engine run in it.
-func (s *sim) Run(_ context.Context, _, script string, _ []byte) (string, error) {
+func (s *sim) Run(_ context.Context, _, script string, in []byte) (string, error) {
+	s.in = in
+	defer func() { s.in = nil }()
 	return s.sh(script), nil
 }
 

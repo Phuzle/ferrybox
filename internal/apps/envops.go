@@ -2,7 +2,6 @@ package apps
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"slices"
@@ -68,8 +67,10 @@ else
 	[ -f "$e/versions/$v/compose.yaml" ] || ans noversion
 	ln -sfn "versions/$v" "$e/current" || ans failed
 fi
-# Caddy's site of what runs now (@SITE@: none when nothing runs), under
-# Caddy's lock, a cut load undone first. Taken but not loaded: "ok nosite".
+# Caddy's site of what runs now (@SITE@ is file: on stdin; none: no site;
+# keep: not touched), under Caddy's lock, a cut load undone first. A site
+# Caddy refuses does not stay (it would break every later load): the one
+# from before goes back. Taken but not loaded: "ok nosite".
 if [ "@SITE@" != keep ] && { [ -d $top/caddy/sites ] || [ -d $top/caddy/.old ]; }; then
 	site=$top/caddy/sites/@APP@.@ENV@.caddy
 	(
@@ -79,13 +80,22 @@ if [ "@SITE@" != keep ] && { [ -d $top/caddy/sites ] || [ -d $top/caddy/.old ]; 
 			if [ -d $top/caddy/sites ]; then mv $top/caddy/sites $top/caddy/.cut || exit 1; fi
 			mv $top/caddy/.old $top/caddy/sites && rm -rf $top/caddy/.cut || exit 1
 		fi
+		rm -f "$site.was"
+		had=""
+		if [ -f "$site" ]; then cp -p "$site" "$site.was" || exit 1; had=1; fi
 		if [ "@SITE@" = none ]; then
-			[ -f "$site" ] || exit 0
+			[ -n "$had" ] || exit 0
 			rm -f "$site" || exit 1
 		else
-			printf '%s' '@SITE@' | base64 -d >"$site.new" && chmod 600 "$site.new" && mv -f "$site.new" "$site" || { rm -f "$site.new"; exit 1; }
+			cat >"$site.new" && chmod 600 "$site.new" && mv -f "$site.new" "$site" || { rm -f "$site.new" "$site.was"; exit 1; }
 		fi
+		if docker exec ` + CaddyName + ` caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile --address unix//run/caddy/admin.sock; then
+			rm -f "$site.was"
+			exit 0
+		fi
+		if [ -n "$had" ]; then mv -f "$site.was" "$site"; else rm -f "$site"; fi
 		docker exec ` + CaddyName + ` caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile --address unix//run/caddy/admin.sock
+		exit 1
 	) 8>$top/caddy/.lock >/dev/null 2>&1 || ans ok nosite
 fi
 ans ok
@@ -131,7 +141,8 @@ type EnvOp struct {
 	// Units are the helper units Take checks are not running.
 	Units []string
 	want  string // Adopt's versions, as lookBody says them
-	site  string // Adopt's site: base64, "none" or "keep"
+	site  string // Adopt's site: "file" (stdin), "none" or "keep"
+	in    []byte // the script's stdin
 }
 
 func (o EnvOp) run(ctx context.Context, r Runner, host, body string) (string, error) {
@@ -162,7 +173,7 @@ func (o EnvOp) run(ctx context.Context, r Runner, host, body string) (string, er
 	script = strings.ReplaceAll(script, "@WANT@", o.want)
 	script = strings.ReplaceAll(script, "@SITE@", cmpStr(o.site, "keep"))
 	script = strings.NewReplacer("@APP@", qa, "@ENV@", qe, "@OWNER@", o.Owner.ID, "@VOLUMES@", strings.Join(vols, " "), "@UNITS@", strings.Join(units, " ")).Replace(script)
-	out, err := r.Run(ctx, host, script, nil)
+	out, err := r.Run(ctx, host, script, o.in)
 	if err != nil {
 		return "", err
 	}
@@ -247,7 +258,9 @@ func (o EnvOp) Adopt(ctx context.Context, r Runner, host string, want int, site 
 	case len(site) == 0:
 		o.site = "none"
 	default:
-		o.site = base64.StdEncoding.EncodeToString(site)
+		// By stdin, never in the script's text: a password's hash would
+		// show in the host's process list.
+		o.site, o.in = "file", site
 	}
 	out, err := o.run(ctx, r, host, adoptBody)
 	return err == nil && out != "nosite", err
