@@ -139,6 +139,9 @@ type Table struct {
 type Look struct {
 	Tables []Table `json:"tables"`
 	Size   int64   `json:"size"`
+	// About: the rows are the server's estimates, not counted (PostgreSQL's
+	// database in use: a count could run its code).
+	About bool `json:"about,omitempty"`
 }
 
 // Rows is the sum of the tables' known rows.

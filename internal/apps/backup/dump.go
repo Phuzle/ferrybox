@@ -30,8 +30,13 @@ type Dump struct {
 	// Restricted: a PostgreSQL dump that starts with pg_dump's own
 	// \restrict line (psql's restricted mode).
 	Restricted bool `json:"restricted,omitempty"`
-	// Extensions a PostgreSQL dump makes; ferrybox makes them first.
-	Extensions []string `json:"extensions,omitempty"`
+	// Extensions a PostgreSQL dump makes; ferrybox makes them first, in
+	// the schema the dump names (ExtensionSchemas), else public.
+	Extensions       []string          `json:"extensions,omitempty"`
+	ExtensionSchemas map[string]string `json:"extension_schemas,omitempty"`
+	// Code: a PostgreSQL dump has functions, procedures or triggers of its
+	// own, which run with the rights of whoever uses the database.
+	Code bool `json:"code,omitempty"`
 }
 
 // Inspect reads a whole dump of kind and checks it before anything is
@@ -53,7 +58,7 @@ func Inspect(kind string, r io.Reader) (Dump, error) {
 	case Postgres, MySQL:
 		var info sqlInfo
 		info, err = scanSQL(kind, src)
-		d.Restricted, d.Extensions = info.Restricted, info.Extensions
+		d.Restricted, d.Extensions, d.ExtensionSchemas, d.Code = info.Restricted, info.Extensions, info.Schemas, info.Code
 	default:
 		_, err = io.Copy(io.Discard, src)
 	}

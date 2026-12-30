@@ -136,7 +136,12 @@ func escapePG(t *testing.T, pw string) {
 		if err == nil {
 			_, err = d.look(ctx, name, true)
 			if err == nil {
-				err = d.handOver(ctx, name)
+				var hoIn, hoPG string
+				if hoIn, hoPG, err = d.handOver(ctx, name); err == nil && hoIn != "" {
+					if _, err = d.sql(ctx, name, hoIn); err == nil {
+						_, err = d.sql(ctx, "postgres", hoPG)
+					}
+				}
 			}
 			if err == nil {
 				_, err = d.look(ctx, name, false)

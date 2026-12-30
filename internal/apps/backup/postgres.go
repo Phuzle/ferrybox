@@ -29,7 +29,11 @@ sqlas) IFS= read -r p; export PGPASSWORD="$p"
 load) IFS= read -r p; export PGPASSWORD="$p"
   exec psql -X -q -v ON_ERROR_STOP=1 --single-transaction --no-password -U "$3" -d "$2" -o /dev/null ;;
 tool) psql --version ;;
-swap) i=0
+swap) if [ -n "${3-}" ]; then
+    psql -X -q -v ON_ERROR_STOP=1 --no-password -d "$4" -c "$3" >/dev/null || exit 1
+    psql -X -q -v ON_ERROR_STOP=1 --no-password -d postgres -c "$5" >/dev/null || exit 1
+  fi
+  i=0
   while :; do
     if o=$(psql -X -q -A -t -v ON_ERROR_STOP=1 --no-password -d postgres -c "$2" 2>&1); then exit 0; fi
     case $o in *"being accessed by other users"*) ;; *) echo "$o" >&2; exit 1 ;; esac
@@ -169,14 +173,23 @@ func (p *pgDriver) load(ctx context.Context, name string, d Dump, dump io.Reader
 		return errNoRestrict(tool)
 	}
 	role, pw := loadRole(name), randomHex(16)
-	q := "DROP ROLE IF EXISTS " + qident(role) + ";\nCREATE ROLE " + qident(role) + " LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD " + qlit(pw) + ";\n" +
+	q := "DROP ROLE IF EXISTS " + qident(role) + ";\nCREATE ROLE " + qident(role) + " LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION BYPASSRLS PASSWORD " + qlit(pw) + ";\n" +
 		"ALTER DATABASE " + qident(name) + " OWNER TO " + qident(role) + ";\n"
 	if _, err := p.sql(ctx, "postgres", q); err != nil {
 		return err
 	}
 	var ext strings.Builder
 	for _, e := range d.Extensions {
-		ext.WriteString("CREATE EXTENSION IF NOT EXISTS " + qident(e) + ";\n")
+		// In the schema the dump names, else public: the session's
+		// search_path is pg_catalog, where it would land otherwise.
+		schema := d.ExtensionSchemas[e]
+		if schema == "" {
+			schema = "public"
+			if e == "plpgsql" {
+				schema = "pg_catalog"
+			}
+		}
+		ext.WriteString("CREATE EXTENSION IF NOT EXISTS " + qident(e) + " WITH SCHEMA " + qident(schema) + ";\n")
 	}
 	if ext.Len() > 0 { // the database is empty yet
 		if _, err := p.sql(ctx, name, ext.String()); err != nil {
@@ -187,7 +200,8 @@ func (p *pgDriver) load(ctx context.Context, name string, d Dump, dump io.Reader
 	defer src.CloseWithError(errors.New("stopped"))
 	in := io.MultiReader(strings.NewReader(pw+"\n\\restrict "+randomHex(16)+"\n"), src)
 	_, err = p.run(ctx, "load", name, in, role)
-	return err
+	_, err2 := p.sql(context.WithoutCancel(ctx), "postgres", "ALTER ROLE "+qident(role)+" NOLOGIN PASSWORD NULL;\n")
+	return errors.Join(err, err2)
 }
 
 // errNoRestrict: a psql without \restrict runs what a dump's client
@@ -200,30 +214,31 @@ func errNoRestrict(tool string) error {
 // set by the superuser, which runs nothing of name for it).
 func (p *pgDriver) asRole(ctx context.Context, name, query string) ([][]string, error) {
 	role, pw := loadRole(name), randomHex(16)
-	if _, err := p.sql(ctx, "postgres", "ALTER ROLE "+qident(role)+" PASSWORD "+qlit(pw)+";\n"); err != nil {
+	if _, err := p.sql(ctx, "postgres", "ALTER ROLE "+qident(role)+" LOGIN PASSWORD "+qlit(pw)+";\n"); err != nil {
 		return nil, err
 	}
 	out, err := p.run(ctx, "sqlas", name, strings.NewReader(pw+"\n"+query), role)
-	return tsv(out), err
+	// Nobody logs in as it until it is used again.
+	_, err2 := p.sql(context.WithoutCancel(ctx), "postgres", "ALTER ROLE "+qident(role)+" NOLOGIN PASSWORD NULL;\n")
+	return tsv(out), errors.Join(err, err2)
 }
 
-// handOver gives what name's load role made to the owner of the one in use,
-// and removes the role (a database swapped before has none).
-func (p *pgDriver) handOver(ctx context.Context, name string) error {
+// handOver is what gives name's load role's objects to the owner of the one
+// in use and removes the role: SQL in name, then SQL in postgres; both ""
+// when there is no such role (a database swapped before). The swap command
+// runs them, under the host's lock after its owner check.
+func (p *pgDriver) handOver(ctx context.Context, name string) (inName, inPostgres string, err error) {
 	role := loadRole(name)
 	rows, err := p.sql(ctx, "postgres", "SELECT 1 FROM pg_roles WHERE rolname = "+qlit(role)+";\n")
 	if err != nil || len(rows) == 0 {
-		return err
+		return "", "", err
 	}
 	owner, err := p.owner(ctx)
 	if err != nil {
-		return err
+		return "", "", err
 	}
-	if _, err := p.sql(ctx, name, "REASSIGN OWNED BY "+qident(role)+" TO "+qident(owner)+";\nDROP OWNED BY "+qident(role)+";\n"); err != nil {
-		return err
-	}
-	_, err = p.sql(ctx, "postgres", "ALTER DATABASE "+qident(name)+" OWNER TO "+qident(owner)+";\nDROP ROLE "+qident(role)+";\n")
-	return err
+	return "REASSIGN OWNED BY " + qident(role) + " TO " + qident(owner) + ";\nDROP OWNED BY " + qident(role) + ";\n",
+		"ALTER DATABASE " + qident(name) + " OWNER TO " + qident(owner) + ";\nDROP ROLE " + qident(role) + ";\n", nil
 }
 
 // psqlRestricts says whether psql has \restrict (17.6, 16.10, 15.14, 14.19,
@@ -244,7 +259,7 @@ func psqlRestricts(tool string) bool {
 // needs not: the owner of each object, the comment of an extension. They are
 // matched as the scan writes a statement (one line, string contents left
 // out), in pg_dump's own capitals.
-var pgOwnerRE = regexp.MustCompile(`^(ALTER [A-Z ]+ .* OWNER TO [^ ;]+|COMMENT ON EXTENSION .*);$`)
+var pgOwnerRE = regexp.MustCompile(`^(ALTER [A-Z ]+ .* OWNER TO ("([^"]|"")+"|[^ ;"]+)|COMMENT ON EXTENSION .*);$`)
 
 // pgLoadFilter passes a dump on as the scan reads it, without pgOwnerRE's
 // statements (whole) and without pg_dump's own \restrict and \unrestrict
@@ -268,16 +283,36 @@ func randomHex(n int) string {
 	return hex.EncodeToString(b)
 }
 
-// pgLook lists the tables with their rows: counted for tables up to
-// exactUpTo, else the planner's estimate. Every name is pg_catalog's, and a
-// count reads ONLY the table (no child that is a foreign table).
+// pgLook lists a new restore's tables with their rows, run as its own role:
+// counted for tables up to exactUpTo, else the planner's estimate. A
+// partitioned table is counted with its parts (which are not listed); a
+// table of the old kind of inheritance without its children. Every name is
+// pg_catalog's.
 const pgLook = `SET search_path = pg_catalog, pg_temp;
 SELECT pg_catalog.regexp_replace(n.nspname OPERATOR(pg_catalog.||) '.' OPERATOR(pg_catalog.||) c.relname, '[\t\r\n]', ' ', 'g'),
-  CASE WHEN pg_catalog.pg_relation_size(c.oid) OPERATOR(pg_catalog.<=) %d
-    THEN (pg_catalog.xpath('/row/c/text()', pg_catalog.query_to_xml(pg_catalog.format('SELECT pg_catalog.count(*) AS c FROM ONLY %%I.%%I', n.nspname, c.relname), false, true, '')))[1]::pg_catalog.text::pg_catalog.int8
-    ELSE c.reltuples::pg_catalog.int8 END,
-  pg_catalog.pg_total_relation_size(c.oid)
-FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace
+  CASE WHEN t.size OPERATOR(pg_catalog.<=) %d
+    THEN (pg_catalog.xpath('/row/c/text()', pg_catalog.query_to_xml(pg_catalog.format('SELECT pg_catalog.count(*) AS c FROM %%I.%%I%%s', n.nspname, c.relname,
+      CASE WHEN c.relkind OPERATOR(pg_catalog.=) 'r' THEN ' WHERE tableoid OPERATOR(pg_catalog.=) ' OPERATOR(pg_catalog.||) c.oid::pg_catalog.text ELSE '' END), false, true, '')))[1]::pg_catalog.text::pg_catalog.int8
+    ELSE t.rows END,
+  t.total
+` + pgLookFrom
+
+// pgLookLive is the look at the database in use: the planner's estimates
+// only. A count would run what an index or a policy of an earlier restore
+// calls, as the superuser.
+const pgLookLive = `SET search_path = pg_catalog, pg_temp;
+SELECT pg_catalog.regexp_replace(n.nspname OPERATOR(pg_catalog.||) '.' OPERATOR(pg_catalog.||) c.relname, '[\t\r\n]', ' ', 'g'), t.rows, t.total
+` + pgLookFrom
+
+// pgLookFrom: a table's size, estimate and total size; a partitioned one's
+// are the sums of its leaves.
+const pgLookFrom = `FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid OPERATOR(pg_catalog.=) c.relnamespace,
+LATERAL (SELECT pg_catalog.sum(pg_catalog.pg_relation_size(x.oid))::pg_catalog.int8 AS size,
+    pg_catalog.sum(CASE WHEN x.reltuples OPERATOR(pg_catalog.<) 0 THEN 0 ELSE x.reltuples END)::pg_catalog.int8 AS rows,
+    pg_catalog.sum(pg_catalog.pg_total_relation_size(x.oid))::pg_catalog.int8 AS total
+  FROM pg_catalog.pg_class x
+  WHERE x.oid OPERATOR(pg_catalog.=) c.oid AND c.relkind OPERATOR(pg_catalog.=) 'r'
+     OR x.oid IN (SELECT relid FROM pg_catalog.pg_partition_tree(c.oid) WHERE isleaf) AND c.relkind OPERATOR(pg_catalog.<>) 'r') t
 WHERE c.relkind IN ('r', 'p') AND NOT c.relispartition
   AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg\_toast%%'
 ORDER BY 1;
@@ -291,13 +326,13 @@ func (p *pgDriver) look(ctx context.Context, name string, fresh bool) (Look, err
 		// A new restore: as its own role, which is all that runs there.
 		rows, err = p.asRole(ctx, name, "SET search_path = pg_catalog, pg_temp;\nSET statement_timeout = '10min';\nANALYZE;\n"+fmt.Sprintf(pgLook, exactUpTo))
 	} else {
-		// The one in use is only read.
-		rows, err = p.sql(ctx, name, "SET default_transaction_read_only = on;\nSET statement_timeout = '60s';\n"+fmt.Sprintf(pgLook, exactUpTo))
+		// The one in use is only read, and nothing of it runs.
+		rows, err = p.sql(ctx, name, "SET default_transaction_read_only = on;\nSET statement_timeout = '60s';\n"+pgLookLive)
 	}
 	if err != nil {
 		return Look{}, err
 	}
-	var l Look
+	l := Look{About: !fresh}
 	for _, r := range rows {
 		switch {
 		case len(r) == 2 && r[0] == "size":
@@ -312,8 +347,9 @@ func (p *pgDriver) look(ctx context.Context, name string, fresh bool) (Look, err
 func (p *pgDriver) swap(ctx context.Context, in, out, _ string) error {
 	live := p.t.Database
 	// A restore's own role gives it to the owner first (only now: nothing
-	// of it ran as anyone more before).
-	if err := p.handOver(ctx, in); err != nil {
+	// of it ran as anyone more before), in the swap's own command.
+	hoIn, hoPG, err := p.handOver(ctx, in)
+	if err != nil {
 		return err
 	}
 	// The app is stopped (quietRunner). Another client still connected to
@@ -325,7 +361,7 @@ func (p *pgDriver) swap(ctx context.Context, in, out, _ string) error {
 	q := "DO $fbx$ BEGIN IF EXISTS (SELECT 1 " + who + ") THEN RAISE EXCEPTION 'ferrybox-clients: %', (SELECT string_agg(DISTINCT coalesce(nullif(usename, ''), '?') || ' from ' || coalesce(host(client_addr), 'this server'), ', ') " + who + "); END IF; END $fbx$;\n" +
 		"BEGIN;\nALTER DATABASE " + qident(live) + " RENAME TO " + qident(out) + ";\n" +
 		"ALTER DATABASE " + qident(in) + " RENAME TO " + qident(live) + ";\nCOMMIT;\n"
-	_, err := p.runWith(ctx, orRun(p.q, p.r), "swap", q, nil)
+	_, err = p.runWith(ctx, orRun(p.q, p.r), "swap", q, nil, hoIn, in, hoPG)
 	if err != nil && strings.Contains(err.Error(), "ferrybox-clients: ") {
 		_, who, _ := strings.Cut(err.Error(), "ferrybox-clients: ")
 		return refuse("other clients are connected to the database (%s); close them and swap again", clip(firstLine(who)))

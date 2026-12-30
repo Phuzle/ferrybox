@@ -27,6 +27,11 @@ type Engine struct {
 	Owner string
 }
 
+// CodeWarning is said before the yes of a PostgreSQL restore whose dump has
+// functions, procedures or triggers: in the official image the app's user
+// is a superuser, and they run with its rights once the app uses them.
+const CodeWarning = "This backup has its own functions. They will run as the database's superuser; restore it only if you trust where it comes from."
+
 // DefaultMargin is the disk a load leaves free on top of twice the dump.
 const DefaultMargin = 256 << 20
 
@@ -94,6 +99,9 @@ func (e *Engine) Prepare(ctx context.Context, t Target, dump io.Reader) (Plan, e
 		}
 		if newer(d.Tool, psql, false) {
 			return Plan{}, refuse("the dump was made by pg_dump %s, newer than the psql here (%s), which may not read it; update the server's image first", d.Tool, psql)
+		}
+		if d.Code {
+			p.Warnings = append(p.Warnings, CodeWarning)
 		}
 		if others, owner, err := drv.(*pgDriver).otherOwners(ctx); err != nil {
 			return Plan{}, err

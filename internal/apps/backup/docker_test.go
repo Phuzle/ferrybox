@@ -93,7 +93,7 @@ func testReal(t *testing.T, k realKind) {
 	_, _ = rand.Read(b)
 	name := "t119-" + k.kind + "-" + hex.EncodeToString(b)
 	net := name + "-net"
-	docker(t, nil, "network", "create", "--label", "t119=1", net)
+	docker(t, nil, "network", "create", "--internal", "--label", "t119=1", net)
 	t.Cleanup(func() {
 		// Everything this test made: its container, and the restores'
 		// containers and volumes (named after it).

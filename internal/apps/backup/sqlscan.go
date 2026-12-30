@@ -57,8 +57,11 @@ var pgExtensions = []string{"plpgsql", "pgcrypto", "uuid-ossp", "citext", "hstor
 type sqlInfo struct {
 	// Restricted: the dump starts with pg_dump's own \restrict line.
 	Restricted bool
-	// Extensions the dump makes (in schema public).
+	// Extensions the dump makes, and the schema each is made in.
 	Extensions []string
+	Schemas    map[string]string
+	// Code: it makes functions, procedures or triggers.
+	Code bool
 }
 
 // sqlLexer reads a dump byte by byte, as psql or mysql would.
@@ -270,8 +273,10 @@ func (l *sqlLexer) escapeString() bool {
 	return len(s) > 0 && (s[len(s)-1] == 'E' || s[len(s)-1] == 'e') && (len(s) == 1 || !isWord(s[len(s)-2]))
 }
 
-// endWord ends the word being read: psql counts BEGIN (and CASE) in a
-// CREATE [OR REPLACE] FUNCTION or PROCEDURE, and the END of each.
+// endWord ends the word being read, as psqlscan.l does: in a statement
+// that starts CREATE [OR REPLACE] FUNCTION or PROCEDURE, and outside
+// parentheses only, BEGIN opens a body that a semicolon does not end, CASE
+// inside one opens one more, and END closes one.
 func (l *sqlLexer) endWord() {
 	if l.word.Len() == 0 {
 		return
@@ -281,16 +286,22 @@ func (l *sqlLexer) endWord() {
 	if w[0] >= '0' && w[0] <= '9' {
 		return
 	}
-	if l.words < len(l.first) {
-		l.first[l.words] = w[0]
+	switch w {
+	case "create", "function", "procedure", "or", "replace":
+		if l.words < len(l.first) {
+			l.first[l.words] = w[0]
+		}
 	}
 	l.words++
 	f := l.first
+	if f[0] != 'c' || !(f[1] == 'f' || f[1] == 'p' || f[1] == 'o' && f[2] == 'r' && (f[3] == 'f' || f[3] == 'p')) || l.paren > 0 {
+		return
+	}
 	switch {
-	case w == "begin" || w == "case":
-		if f[0] == 'c' && (f[1] == 'f' || f[1] == 'p' || f[1] == 'o' && f[2] == 'r' && (f[3] == 'f' || f[3] == 'p')) {
-			l.begin++
-		}
+	case w == "begin":
+		l.begin++
+	case w == "case" && l.begin >= 1:
+		l.begin++
 	case w == "end" && l.begin > 0:
 		l.begin--
 	}
@@ -573,7 +584,12 @@ func (l *sqlLexer) statement(s string, semi bool, strs []string) error {
 	return l.myStatement(s)
 }
 
+var pgCodeRE = regexp.MustCompile(`(?i)^CREATE\s+(OR\s+REPLACE\s+)?(CONSTRAINT\s+)?(FUNCTION|PROCEDURE|TRIGGER|AGGREGATE|OPERATOR|RULE)\b`)
+
 func (l *sqlLexer) pgStatement(s string) error {
+	if pgCodeRE.MatchString(s) {
+		l.info.Code = true
+	}
 	switch {
 	case pgStmtBadRE.MatchString(s):
 		return l.bad("reaches outside its own database (%s)", clip(s))
@@ -591,6 +607,12 @@ func (l *sqlLexer) pgStatement(s string) error {
 		}
 		if !slices.Contains(l.info.Extensions, m[3]) {
 			l.info.Extensions = append(l.info.Extensions, m[3])
+			if m[8] != "" {
+				if l.info.Schemas == nil {
+					l.info.Schemas = map[string]string{}
+				}
+				l.info.Schemas[m[3]] = m[8]
+			}
 		}
 	}
 	return nil
