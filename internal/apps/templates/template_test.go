@@ -50,7 +50,7 @@ func TestEveryTemplate(t *testing.T) {
 				if m[0] > 0 && f.Inputs.Compose[m[0]-1] == '$' {
 					continue
 				}
-				if name := f.Inputs.Compose[m[2]:m[3]]; !vars[name] {
+				if name := f.Inputs.Compose[m[2]:m[3]]; !vars[name] && !apps.IsDomainVariable(name) {
 					t.Errorf("the file still reads ${%s}, which is no variable", name)
 				}
 			}

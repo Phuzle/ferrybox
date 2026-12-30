@@ -346,6 +346,7 @@ func (e *Engine) plan(ctx context.Context, a App, en Environment, envID int64, c
 			}
 		}
 	}
+	in.Compose = FillDomain(in.Compose, services, en.Domains)
 	if err := CheckComposeText(in.Compose); err != nil {
 		return refuse("%v", err)
 	}

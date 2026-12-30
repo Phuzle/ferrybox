@@ -7,6 +7,9 @@
         "GENERIC_TIMEZONE": "${TZ}",
         "TZ": "${TZ}",
         "N8N_PROXY_HOPS": "1",
+        "N8N_HOST": "${FERRYBOX_DOMAIN}",
+        "N8N_EDITOR_BASE_URL": "${FERRYBOX_URL}",
+        "WEBHOOK_URL": "${FERRYBOX_URL}",
         "N8N_DIAGNOSTICS_ENABLED": "false"
       },
       "volumes": ["data:/home/node/.n8n"],

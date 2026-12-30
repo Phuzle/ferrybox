@@ -327,6 +327,9 @@ func Parse(name string, compose, specJSON []byte) (Template, error) {
 			continue // $${…}: a $ for the container's shell
 		}
 		v := string(compose[match[2]:match[3]])
+		if apps.IsDomainVariable(v) {
+			continue // ferrybox fills it from the domain at each plan
+		}
 		if _, ok := questions[v]; !ok {
 			return fail("compose.yaml reads ${%s}, which no question asks", v)
 		}
