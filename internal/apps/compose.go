@@ -93,8 +93,11 @@ const composeEnv = "env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bi
 var (
 	includeRef = regexp.MustCompile(`(^|[\s{,])["']?(include|extends)["']?\s*:`)
 	// explicitKey is YAML's "? key" form, which lets a key run over lines
-	// and carry comments: no compose file needs it.
-	explicitKey = regexp.MustCompile(`(^|[\s{,\[])\?(\s|$)`)
+	// and carry comments: no compose file needs it. It is looked for in the
+	// file without comments, strings and block text (yamlBare): there "?"
+	// starts a key only at a line's start (after "- ") or after { [ ,.
+	explicitKey = regexp.MustCompile(`(?m)(^[ \t]*(-[ \t]+)*|[{,\[][ \t]*)\?([ \t]|$)`)
+	blockStart  = regexp.MustCompile(`(^|[ \t])[|>][-+1-9]{0,2}$`)
 	aliasKey    = regexp.MustCompile(`(^|[\s{,?])\*[^\s,\[\]{}]+\s*:`)
 )
 
@@ -105,18 +108,94 @@ var (
 // and explicit keys; an alias used as a key is refused, as it could be
 // anything. A value that only looks like one is refused too; that is rare.
 func CheckComposeText(text string) error {
+	// A byte order mark at the start is nothing to YAML; anywhere else it
+	// and YAML's other line ends are refused outside strings.
+	text = strings.TrimPrefix(text, "\ufeff")
+	bare := yamlBare(text)
+	if strings.ContainsAny(bare, "\ufeff\u2028\u2029\u0085") {
+		return errors.New("The file has a byte order mark or an unusual line end (U+2028, U+2029 or U+0085) outside quotes. Save it as plain UTF-8 with ordinary line ends.")
+	}
 	for _, t := range []string{text, unquoteYAML(text)} {
 		if m := includeRef.FindStringSubmatch(t); m != nil {
 			return fmt.Errorf("The file uses %s, which reads other files. ferrybox takes one file: put everything in it.", m[2])
 		}
 	}
-	if explicitKey.MatchString(text) {
+	if explicitKey.MatchString(bare) {
 		return errors.New("The file uses a \"? key\" (an explicit key). Write the key out on its line, as key: value.")
 	}
 	if aliasKey.MatchString(text) {
 		return errors.New("The file uses an alias (*name) as a key. Write the key out.")
 	}
 	return nil
+}
+
+// yamlBare is text with what YAML reads as data or as nothing blanked out
+// (comments, quoted strings and the text of block scalars, | and >), so
+// only the file's structure is left. Line ends stay where they are.
+func yamlBare(text string) string {
+	b := []byte(text)
+	blank := func(i int) {
+		if b[i] != '\n' {
+			b[i] = ' '
+		}
+	}
+	n, block := len(b), -1 // block: indent of the line that opened a block scalar
+	for i := 0; i < n; {
+		j := i
+		for j < n && b[j] == ' ' {
+			j++
+		}
+		end := j
+		for end < n && b[end] != '\n' {
+			end++
+		}
+		if block >= 0 {
+			if strings.TrimSpace(string(b[i:end])) == "" || j-i > block {
+				for k := i; k < end; k++ {
+					blank(k)
+				}
+				i = end + 1
+				continue
+			}
+			block = -1
+		}
+		k := j
+		for k < n && b[k] != '\n' {
+			c, prev := b[k], byte('\n')
+			if k > 0 {
+				prev = text[k-1]
+			}
+			switch {
+			case c == '#' && (prev == ' ' || prev == '\t' || prev == '\n'):
+				for ; k < n && b[k] != '\n'; k++ {
+					blank(k)
+				}
+				continue
+			case (c == '"' || c == '\'') && strings.IndexByte(" \t\n[{,:", prev) >= 0:
+				for k++; k < n; k++ {
+					if c == '"' && b[k] == '\\' && k+1 < n {
+						blank(k)
+						k++
+					} else if b[k] == c && !(c == '\'' && k+1 < n && b[k+1] == '\'') {
+						break
+					} else if c == '\'' && b[k] == '\'' {
+						blank(k)
+						k++
+					}
+					blank(k)
+				}
+			}
+			k++
+		}
+		if k > n {
+			k = n
+		}
+		if blockStart.MatchString(strings.TrimRight(string(b[i:k]), " \t")) {
+			block = j - i
+		}
+		i = k + 1
+	}
+	return string(b)
 }
 
 // unquoteYAML undoes the escapes of every double-quoted string in text (as
