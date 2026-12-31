@@ -738,6 +738,10 @@ func countText(n int, one string) string {
 	return strconv.Itoa(n) + " " + one + "s"
 }
 
+// silentLooks is how often in a row the machine must run without an answer of
+// Docker's before that is believed.
+const silentLooks = 3
+
 // recover ends a job that a ferrybox that was killed left behind: it waits
 // until nothing moves any more, looks what runs, and says what is missing. It
 // starts nothing: the user may have done something about it since.
@@ -752,7 +756,7 @@ func (x *Colima) recover(r *colimaRecord) {
 	}
 	p := x.profiles()[at]
 	up, here := false, false
-	for {
+	for silent := 0; ; {
 		moving := r.PID > 1 && !r.done(StepStop) && s.isColima(ctx, r.PID)
 		if r.Label != "" && !moving {
 			is, err := s.launchState(ctx, r.Label)
@@ -762,7 +766,11 @@ func (x *Colima) recover(r *colimaRecord) {
 		var since time.Time
 		up, since, _ = s.vmUp(ctx, p)
 		here = up && answers(ctx, p.socket) == nil
-		if !moving && (!up || here || x.now().Sub(since) > startTime) || !pauseFor(ctx, x.wait.poll) {
+		// It can have gone off just before Docker was asked.
+		if silent++; !up || here {
+			silent = 0
+		}
+		if !moving && (!up || here || silent >= silentLooks && x.now().Sub(since) > startTime) || !pauseFor(ctx, x.wait.poll) {
 			break
 		}
 	}
