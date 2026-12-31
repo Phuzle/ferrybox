@@ -440,8 +440,11 @@ func (m *Manager) step(ctx context.Context, id int64, token string, confirmed bo
 	m.wg.Add(1)
 	go func() {
 		defer m.wg.Done()
-		defer m.release(key)
-		done <- f(context.WithoutCancel(m.ctx), r)
+		// Free before the answer: the next step may come right after it.
+		done <- func() error {
+			defer m.release(key)
+			return f(context.WithoutCancel(m.ctx), r)
+		}()
 	}()
 	select {
 	case err = <-done:
