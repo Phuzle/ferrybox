@@ -94,6 +94,8 @@ type call struct {
 	args    []string
 	// hide are strings (tokens) never logged or returned.
 	hide []string
+	// env is added to aws's environment.
+	env []string
 }
 
 // runAWS runs c. aws runs in its own process group: when the time is up (or
@@ -118,6 +120,7 @@ func (a *CLI) runAWS(ctx context.Context, c call) (stdout []byte, stderr string,
 	if err != nil {
 		return nil, "", err
 	}
+	cmd.Env = append(cmd.Env, c.env...)
 	ownGroup(cmd)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
