@@ -83,7 +83,7 @@ func (s *Daemon) startEngine(ctx context.Context) (func(context.Context) error, 
 		reg = &Registry{}
 	}
 	e := &Engine{Store: s.store, Runner: runner, Registry: reg, Events: daemonEvents{s},
-		OwnerName: "ferrybox on " + cmpStr(name, "this computer"), Site: s.siteFile, Domains: s.checkDomains, Locks: &s.envLocks}
+		OwnerName: "ferrybox on " + cmpStr(name, "this computer"), Site: s.siteFile, Domains: s.checkDomains, Left: s.versionsLeft, Locks: &s.envLocks}
 	s.hooks.mu.Lock()
 	for _, src := range s.hooks.sources {
 		e.AddSource(src)

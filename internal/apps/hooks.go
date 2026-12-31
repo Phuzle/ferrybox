@@ -88,7 +88,7 @@ func (s *Daemon) found(ctx context.Context, host string) ([]Found, error) {
 
 var errNoFound = errors.New("nothing reads the hosts' containers yet")
 
-// RemoveVersion records that a version left host, then drops the secret
+// RemoveVersion records that a version left host (versionsLeft), then drops the secret
 // revisions the environment no longer needs.
 func (s *Daemon) RemoveVersion(ctx context.Context, app, env string, version int64, host string) error {
 	if err := s.store.RemoveVersion(ctx, version, host); err != nil {

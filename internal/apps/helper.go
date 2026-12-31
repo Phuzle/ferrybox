@@ -463,6 +463,9 @@ type Reading struct {
 	// Steps: the helper of this deployment got the host's lock and began
 	// (its steps file is not empty).
 	Steps bool
+	// Versions are the numbers of the version folders on the host, as they
+	// are when the last helper has ended (it removes old ones last of all).
+	Versions []int
 	// State is state.json, nil when there is none. Raw is its text.
 	State *HostState
 	Raw   string
@@ -476,7 +479,8 @@ d=$e/deployments/@ID@
 a=$(systemctl is-active @UNIT@ 2>/dev/null)
 b=$(systemctl is-active @UNIT@-back 2>/dev/null)
 s=nosteps; [ ! -s "$d/steps" ] || s=steps
-printf 'ferrybox:units %s %s %s\n' "${a:-unknown}" "${b:-unknown}" "$s"
+v=$(ls "$e/versions" 2>/dev/null | grep -E '^[1-9][0-9]*$' | tr '\n' ',')
+printf 'ferrybox:units %s %s %s versions:%s\n' "${a:-unknown}" "${b:-unknown}" "$s" "$v"
 f=$e/` + StateFile + `
 [ ! -f "$d/end.json" ] || f=$d/end.json
 if [ -f "$f" ]; then printf 'ferrybox:state '; head -c 262144 "$f" | tr -d '\n'; echo; else echo ferrybox:state; fi
@@ -516,6 +520,13 @@ func parseReading(out string) (Reading, error) {
 		}
 		if u == "steps" {
 			rd.Steps = true
+		}
+		if vs, ok := strings.CutPrefix(u, "versions:"); ok {
+			for n := range strings.SplitSeq(strings.Trim(vs, ","), ",") {
+				if v, err := strconv.Atoi(n); err == nil {
+					rd.Versions = append(rd.Versions, v)
+				}
+			}
 		}
 	}
 	state, rest, ok := strings.Cut(rest, "\n")
