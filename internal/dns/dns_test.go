@@ -312,8 +312,8 @@ func TestChangedAtTheLastMoment(t *testing.T) {
 func TestAnswerLost(t *testing.T) {
 	both(t, func(t *testing.T, r *rig, zone, dom string) {
 		path := "/v1/dns/zones/" + zone + "/changes"
-		for i, how := range []string{"lost", "500"} {
-			if how == "500" && dom == "example.org" {
+		for i, how := range []string{"lost", "500", "408"} {
+			if how != "lost" && dom == "example.org" {
 				continue
 			}
 			r.how(how)

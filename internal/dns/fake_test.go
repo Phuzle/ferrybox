@@ -158,8 +158,9 @@ func (f *fakeCF) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		switch f.how {
 		case "lost":
 			panic(http.ErrAbortHandler)
-		case "500":
-			refuse(500, "internal")
+		case "500", "408":
+			code, _ := strconv.Atoi(f.how)
+			refuse(code, "internal")
 			return
 		}
 		say(200, map[string]any{"success": true, "result": map[string]any{}})

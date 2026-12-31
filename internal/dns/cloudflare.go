@@ -111,7 +111,7 @@ func (c *cloudflare) do(ctx context.Context, method, path string, body, result a
 	}
 	text := strings.Join(said, "; ")
 	switch {
-	case resp.StatusCode >= 500:
+	case resp.StatusCode >= 500 || resp.StatusCode == http.StatusRequestTimeout:
 		return cfInfo{}, errMaybe{c.clean(fmt.Sprintf("Cloudflare answered %d", resp.StatusCode), text)}
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		return cfInfo{}, fmt.Errorf("%w (is it for this zone, with Zone Read and DNS Edit?): %w", ErrToken, c.clean("Cloudflare says", text))
