@@ -112,6 +112,8 @@ type Updater struct {
 	BinaryVersion func(context.Context, string) (string, error)
 	Checker       *Checker
 	RunBrew       Exec                       // RunExec
+	Client        *http.Client               // for the download; NewDownloadClient
+	Download      func(*Download)            // changes each Download before it runs
 	FindBrew      func(stable string) string // FindBrew with exec.LookPath
 	Interval      time.Duration              // DefaultInterval
 	CheckEvery    time.Duration              // DefaultCheckEvery
@@ -529,11 +531,20 @@ func (u *Updater) Upgrade() error {
 		defer cancel()
 		u.log.Info("upgrading with brew", "brew", brew)
 		u.wg.Go(func() { u.follow(bctx, brew) })
-		err := RunBrew(bctx, u.RunBrew, brew, jobWriter{u}, func(step string) {
+		locked := func(f func(p *progress, now time.Time)) {
 			u.mu.Lock()
 			defer u.mu.Unlock()
-			u.progress.start(step, u.now())
-		})
+			f(u.progress, u.now())
+		}
+		b := &BrewUpgrade{Run: u.RunBrew, Brew: brew, Out: jobWriter{u}, Current: u.Version, Log: u.log, Client: u.Client,
+			Hooks: Hooks{
+				Step:       func(step string) { locked(func(p *progress, now time.Time) { p.start(step, now) }) },
+				Archive:    func(a FormulaArchive) { locked(func(p *progress, _ time.Time) { p.formulaArchive(a) }) },
+				Downloaded: func(done, total int64) { locked(func(p *progress, now time.Time) { p.downloaded(now, done, total) }) },
+				ByBrew:     func(reason string) { locked(func(p *progress, _ time.Time) { p.byBrew(reason) }) },
+			}}
+		b.Download = u.Download
+		err := b.Do(bctx)
 		cancel()
 		u.watch(ctx) // what brew installed, now
 		u.mu.Lock()
@@ -551,10 +562,15 @@ func (u *Updater) Upgrade() error {
 		}
 		u.mu.Unlock()
 		if err != nil {
-			u.log.Warn("upgrade failed", "err", err)
-			u.record(history.Failed, "Upgrade failed", "")
+			var be *BrewError
+			if errors.As(err, &be) {
+				u.log.Warn("upgrade failed", "err", err, "last_lines", strings.Join(be.Tail, "\n"))
+			} else {
+				u.log.Warn("upgrade failed", "err", err)
+			}
+			u.record(history.Failed, "Upgrade failed", err.Error())
 			u.post(ctx, notify.Event{Kind: notify.Update, Severity: notify.Error, Key: "ferrybox:update",
-				Title: "ferrybox upgrade failed", Body: err.Error()})
+				Title: "ferrybox upgrade failed", Body: err.Error() + ". Start again, or run in a terminal: " + TerminalCommand + "."})
 		}
 		u.Kick()
 	})
@@ -638,14 +654,21 @@ func (u *Updater) serveCancel(w http.ResponseWriter, r *http.Request) {
 
 func exists(p string) bool { _, err := os.Stat(p); return err == nil }
 
+// TerminalCommand is the upgrade to run in a terminal instead.
+const TerminalCommand = "brew upgrade " + Formula
+
 // UpgradeDirect runs the upgrade without a daemon (fbx upgrade when none is
-// running), printing brew's output to out. exe is os.Executable.
-func UpgradeDirect(ctx context.Context, exe string, run Exec, out io.Writer) error {
+// running), printing brew's output to out. exe is os.Executable, current
+// the running version; downloaded, when set, is told how far ferrybox's own
+// download is (total 0 while not known).
+func UpgradeDirect(ctx context.Context, exe, current string, run Exec, out io.Writer, downloaded func(done, total int64)) error {
 	stable, ok := HomebrewStable(exe)
 	if !ok {
 		return ErrNotBrew
 	}
-	return RunBrew(ctx, run, FindBrew(stable, execLookPath, exists), out, nil)
+	b := &BrewUpgrade{Run: run, Brew: FindBrew(stable, execLookPath, exists), Out: out, Current: current,
+		Hooks: Hooks{Downloaded: downloaded}}
+	return b.Do(ctx)
 }
 
 // Describe is one line about st for ferrybox status, or "" when there is

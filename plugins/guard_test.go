@@ -165,18 +165,21 @@ func TestGuardReboot(t *testing.T) {
 				if out := s.sh("journalctl -b --no-pager | grep -i 'ordering cycle' || :"); out != "" {
 					t.Fatalf("the boot unit makes a cycle: %s", out)
 				}
-				// Before sshd and ufw started, not after.
-				log := s.sh("journalctl --no-pager -o cat") // docker's "boots" all have one id
-				last := func(what string) int {
-					all := regexp.MustCompile(`(?m)^`+what).FindAllStringIndex(log, -1)
-					if len(all) == 0 {
+				// Before sshd and ufw started, not after. Docker's "boots" all have
+				// one id, so this one begins where the journal last started. The
+				// journal can lose a line this early: a unit's end will do then.
+				log := s.sh("journalctl --no-pager -o cat")
+				log = log[max(strings.LastIndex(log, "Journal started"), 0):]
+				first := func(what string) int {
+					at := regexp.MustCompile(`(?m)^` + what).FindStringIndex(log)
+					if at == nil {
 						t.Fatalf("the journal has no %q:\n%s", what, log)
 					}
-					return all[len(all)-1][0]
+					return at[0]
 				}
-				undone := last("Finished .*ferrybox: undo a change that was not kept")
-				for _, unit := range []string{"Starting .*Uncomplicated firewall", "(Starting|Listening on) .*OpenBSD Secure Shell server"} {
-					if last(unit) < undone {
+				undone := first("Finished .*ferrybox: undo a change that was not kept")
+				for _, unit := range []string{"(Starting|Finished) .*Uncomplicated firewall", "(Starting|Started|Listening on) .*OpenBSD Secure Shell server"} {
+					if first(unit) < undone {
 						t.Fatalf("%s before the undoing:\n%s", unit, log)
 					}
 				}

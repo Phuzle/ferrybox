@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
@@ -13,8 +14,6 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
-
-	sqlite3 "modernc.org/sqlite/lib"
 )
 
 func TestMain(m *testing.M) {
@@ -80,7 +79,7 @@ func eat(how string) int {
 	var n int64
 	err = c.QueryRowContext(ctx, q).Scan(&n)
 	fmt.Fprintln(os.Stderr, n, err)
-	if code(err) == sqlite3.SQLITE_NOMEM {
+	if tooMuch(err) { // as Main has it
 		return exitMemory
 	}
 	return exitBad
@@ -310,10 +309,98 @@ func TestRunsOutOfMemory(t *testing.T) {
 			k.Program = exe
 			said := &bytes.Buffer{}
 			k.Stderr = said
-			if r, err := k.Run(t.Context(), p, time.Minute); !errors.Is(err, ErrTooBig) {
+			// SQLite fills 900 MB with chance: seconds, on a busy Mac a minute.
+			if r, err := k.Run(t.Context(), p, 5*time.Minute); !errors.Is(err, ErrTooBig) {
 				t.Errorf("%+v %v; it said: %s", r, err, brief(said.String()))
 			}
 		})
+	}
+}
+
+// huge makes a database with one value of n bytes in a column with an index,
+// as an app can whose own SQLite allows more than this one. The value is a
+// hole in the file: only what links its pages is written.
+func huge(t *testing.T, n int) string {
+	t.Helper()
+	const page = 64 << 10
+	p := made(t, fmt.Sprintf(`PRAGMA page_size = %d`, page), `CREATE TABLE a (x)`, `CREATE INDEX i ON a (x)`, `INSERT INTO a VALUES (1)`)
+	f, err := os.OpenFile(p, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	write := func(at int64, b []byte) {
+		if _, err := f.WriteAt(b, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	number := func(n int) []byte { return binary.BigEndian.AppendUint32(nil, uint32(n)) }
+	varint := func(n int) []byte { // SQLite's: 7 bits a byte, the high ones first
+		b := []byte{byte(n & 0x7f)}
+		for n >>= 7; n > 0; n >>= 7 {
+			b = append([]byte{byte(n&0x7f) | 0x80}, b...)
+		}
+		return b
+	}
+	st, err := f.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := int(st.Size()/page) + 1
+
+	// The row: a blob, whose start is in the table's page (see "B-tree Cell
+	// Format" in sqlite.org/fileformat2.html).
+	kind := varint(2*n + 12)
+	head := append(varint(len(kind)+1), kind...)
+	payload := len(head) + n
+	least := (page-12)*32/255 - 23
+	local := least + (payload-least)%(page-4)
+	if local > page-35 {
+		local = least
+	}
+	cell := append(varint(payload), 1)
+	cell = append(cell, head...)
+	cell = append(cell, make([]byte, local-len(head))...)
+	cell = append(cell, number(first)...)
+	start := page - len(cell)
+	leaf := append([]byte{0x0d, 0, 0, 0, 1, byte(start >> 8), byte(start), 0, byte(start >> 8), byte(start)}, make([]byte, start-10)...)
+	write(page, append(leaf, cell...))
+
+	// The rest of it: pages that each name the next one.
+	pages := (payload - local + page - 5) / (page - 4)
+	for i := range pages - 1 {
+		write(int64(first-1+i)*page, number(first+i+1))
+	}
+	if err := f.Truncate(int64(first-1+pages) * page); err != nil {
+		t.Fatal(err)
+	}
+	write(28, number(first-1+pages))
+	return p
+}
+
+// A value that is larger than SQLite here can take: that is about memory, and
+// not about what only its app has.
+func TestHugeValue(t *testing.T) {
+	p := huge(t, 1_010_000_000)
+	if r, err := checker(t).Run(t.Context(), p, time.Minute); !errors.Is(err, ErrTooBig) {
+		t.Errorf("%+v %v", r, err)
+	}
+	// Damage that was found before is told all the same.
+	f, err := os.OpenFile(p, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteAt(make([]byte, 4), 3*64<<10) // the value's second page is its last
+	if err = errors.Join(err, f.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if r := run(t, p); r.Status != Damaged || len(r.Problems) == 0 {
+		t.Errorf("%+v", r)
+	}
+	// The same with less is fine but for the index, which has another value.
+	r := run(t, huge(t, 10_000_000))
+	if r.Status != Damaged || !strings.Contains(strings.Join(r.Problems, " "), "missing from index i") {
+		t.Errorf("%+v", r)
 	}
 }
 

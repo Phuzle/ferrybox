@@ -63,7 +63,7 @@ func TestUpdaterActivity(t *testing.T) {
 	}
 	waitFor(t, func() bool {
 		items := r.u.Activity()
-		return len(items) == 1 && items[0].State == activity.Running && items[0].Detail == "Downloading"
+		return len(items) == 1 && items[0].State == activity.Running && items[0].Detail == "Connecting to GitHub"
 	})
 	close(release)
 	waitFor(t, func() bool {
