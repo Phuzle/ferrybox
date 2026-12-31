@@ -309,7 +309,8 @@ func TestRunsOutOfMemory(t *testing.T) {
 			k.Program = exe
 			said := &bytes.Buffer{}
 			k.Stderr = said
-			if r, err := k.Run(t.Context(), p, time.Minute); !errors.Is(err, ErrTooBig) {
+			// SQLite fills 900 MB with chance: seconds, on a busy Mac a minute.
+			if r, err := k.Run(t.Context(), p, 5*time.Minute); !errors.Is(err, ErrTooBig) {
 				t.Errorf("%+v %v; it said: %s", r, err, brief(said.String()))
 			}
 		})
