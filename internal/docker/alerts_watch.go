@@ -81,6 +81,10 @@ type watching struct {
 	// were looked at for it.
 	past  map[string][]time.Time
 	known map[string]bool
+	// looked is until when Docker was watched, also by the ferrybox before, and
+	// seen what looked was when Docker last began to answer: what ended for
+	// memory until then was told, or is from before ferrybox.
+	looked, seen time.Time
 }
 
 func newWatching() watching {
@@ -167,6 +171,10 @@ func (x *Alerts) judge(at time.Time, snap Snapshot) (opened, over []*alert) {
 		clear(x.busy)
 		clear(x.loops)
 		x.away, x.live = time.Time{}, at
+		if x.looked.IsZero() && x.Engine.server == nil {
+			x.looked = at // the first start: this is where it begins
+		}
+		x.seen = x.looked
 		for _, c := range snap.Containers {
 			x.count(at, c)
 		}
@@ -216,6 +224,7 @@ func (x *Alerts) judge(at time.Time, snap Snapshot) (opened, over []*alert) {
 	maps.DeleteFunc(x.busy, func(n string, _ float64) bool { return gone(n) })
 	maps.DeleteFunc(x.well, func(n string, _ time.Time) bool { return gone(n) })
 	maps.DeleteFunc(x.since, func(k alertKey, _ time.Time) bool { return k.object != "" && gone(k.object) })
+	x.looked = at
 	return opened, over
 }
 
