@@ -48,10 +48,26 @@ const (
 	ServerRecovered Kind = "server.recovered" // and it is over
 )
 
+// The kinds of Apps (internal/apps). The deploy kinds fold by key
+// "app:<app>:<env>" and link the deployment.
+const (
+	AppsDeployLive     Kind = "apps.deploy.live"      // a deployment ended live
+	AppsDeployWentBack Kind = "apps.deploy.went_back" // it failed after the switch and went back
+	AppsDeployStopped  Kind = "apps.deploy.stopped"   // it stopped before the switch (in-app only when by_user or replaced: the caller posts it NoAlert)
+	AppsDeployBroken   Kind = "apps.deploy.broken"    // going back failed too: a person must look
+	AppsDeployUnknown  Kind = "apps.deploy.unknown"   // the host has not answered for 10 min, or the helper is gone
+	AppsVersionNew     Kind = "apps.version.new"      // the source has something new ("tell me")
+	AppsCertRenewFail  Kind = "apps.cert.renew_failed"
+	AppsCertExpiring   Kind = "apps.cert.expiring"  // a certificate ends in less than 14 days
+	AppsLoginExpiring  Kind = "apps.login.expiring" // an image login ends in less than 14 days
+)
+
 // Kinds lists every kind, in the order settings show them.
 var Kinds = []Kind{PromptWaiting, HostDown, HostUp, ForwardDropped, ForwardBack, AWSSessionExpiring,
 	AWSSessionExpired, KeyInstalled, KeyInstallFailed, SyncBackupFailed, SyncBackupLate, SyncBackupRecovered, SyncTestFailed,
-	SetupFailed, SetupDone, DockerAlert, DockerRecovered, DockerRule, ServerAlert, ServerRecovered, Update}
+	SetupFailed, SetupDone, DockerAlert, DockerRecovered, DockerRule, ServerAlert, ServerRecovered,
+	AppsDeployLive, AppsDeployWentBack, AppsDeployStopped, AppsDeployBroken, AppsDeployUnknown, AppsVersionNew,
+	AppsCertRenewFail, AppsCertExpiring, AppsLoginExpiring, Update}
 
 // Severity is how much an event matters.
 type Severity string
@@ -81,6 +97,9 @@ var DefaultModes = map[Kind]Mode{
 	SyncTestFailed: Alert, SetupFailed: Alert, SetupDone: InApp,
 	DockerAlert: Alert, DockerRecovered: InApp, DockerRule: Alert,
 	ServerAlert: Alert, ServerRecovered: InApp,
+	AppsDeployLive: InApp, AppsDeployWentBack: Alert, AppsDeployStopped: Alert, AppsDeployBroken: Alert,
+	AppsDeployUnknown: Alert, AppsVersionNew: InApp, AppsCertRenewFail: Alert, AppsCertExpiring: Alert,
+	AppsLoginExpiring: Alert,
 }
 
 // Event is what a caller posts.

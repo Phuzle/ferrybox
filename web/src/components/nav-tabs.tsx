@@ -10,6 +10,9 @@ export type NavTab = {
   label: string
   href: string
   icon?: LucideIcon
+  // end: current only on its own address, not under it (an Overview tab
+  // whose href is the parent of the other tabs).
+  end?: boolean
 }
 
 // NavTabs is a page's tab group made of links (Settings' General,
@@ -67,7 +70,8 @@ export function NavTabs({
       >
         {tabs.map((t) => {
           // A tab's href may keep a filter (?profile=): its path decides.
-          const active = isActivePath(t.href.split("?")[0], path)
+          const href = t.href.split("?")[0]
+          const active = t.end ? href === path : isActivePath(href, path)
           const Icon = t.icon
           return (
             <Link

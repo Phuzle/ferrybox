@@ -1,7 +1,7 @@
 // The side panel's areas: an icon each on the rail, and for an area with
 // more than one page a panel that lists them.
 
-import { BellRingIcon, CloudIcon, ContainerIcon, DatabaseBackupIcon, KeyRoundIcon, LayoutDashboardIcon, ScrollTextIcon, SlidersHorizontalIcon, TerminalIcon, type LucideIcon } from "lucide-react"
+import { AppWindowIcon, BellRingIcon, CloudIcon, ContainerIcon, DatabaseBackupIcon, KeyRoundIcon, LayoutDashboardIcon, ScrollTextIcon, SlidersHorizontalIcon, TerminalIcon, type LucideIcon } from "lucide-react"
 
 import { alertsPage, allPages, homePage, isActivePath, redirectFor, routeFor, sections, settingsPage, settingsTabs, timelinePage, type Page } from "@/lib/nav"
 
@@ -27,6 +27,7 @@ export const areas: Area[] = [
   { id: "alerts", title: alertsPage.title, icon: BellRingIcon, groups: [{ pages: pages("/alerts/now", "/alerts/earlier") }, { label: "Set up", pages: pages("/alerts/rules", "/alerts/channels") }] },
   { id: "keys", title: "Keys", icon: KeyRoundIcon, groups: [{ pages: section("Keys") }] },
   { id: "ssh", title: "SSH", icon: TerminalIcon, groups: [{ pages: [...section("SSH"), ...section("Tunnels")] }], hosts: true },
+  { id: "apps", title: "Apps", icon: AppWindowIcon, groups: [{ pages: section("Apps") }] },
   {
     id: "sync",
     title: "Sync",
@@ -61,11 +62,13 @@ export function areaOf(path: string): Area | undefined {
 }
 
 // currentPage is the path of the area's page that is marked at path: the
-// page itself, or the one it is under.
+// page itself, or the one it is under. The longest path that fits wins, so
+// /apps/hosts marks Hosts, not Apps.
 export function currentPage(a: Area, path: string): string | undefined {
   const all = pagesOf(a)
   const p = routeFor(path)?.page
-  return (all.find((x) => isActivePath(x.path, path)) ?? all.find((x) => x.path === p?.path || x.path === p?.parent))?.path
+  const fits = all.filter((x) => isActivePath(x.path, path)).sort((x, y) => y.path.length - x.path.length)
+  return (fits[0] ?? all.find((x) => x.path === p?.path || x.path === p?.parent))?.path
 }
 
 // Where one was last in each area, kept in this browser: an area's icon goes

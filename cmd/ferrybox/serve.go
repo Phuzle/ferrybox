@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/activity"
+	"github.com/Phuzle/ferrybox/internal/apps"
 	"github.com/Phuzle/ferrybox/internal/cli"
 	"github.com/Phuzle/ferrybox/internal/cloud/aws"
 	"github.com/Phuzle/ferrybox/internal/daemon"
@@ -142,6 +143,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	opts.Services = append(opts.Services, dockerPlaces) // after terminals, whose unlock it asks for, and the ssh settings
 	opts.Services = append(opts.Services, monitoring)   // after askpass and the ssh settings
 	opts.Services = append(opts.Services, updater)
+	opts.Services = append(opts.Services, &apps.Daemon{}) // Apps: the record and its routes (parts add theirs after it)
 	opts.Services = append(opts.Services, &activity.Registry{Sources: activitySources})
 	alerting := newAlerts(health, dockerPlaces, pulls)
 	joinMonitoring(monitoring, alerting)

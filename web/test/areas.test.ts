@@ -40,6 +40,13 @@ describe("areas", () => {
     expect(at("/sync/new")).toEqual(["sync", "/sync/apps"])
     expect(at("/aws/contexts")).toEqual(["aws", "/aws/clusters"])
     expect(at("/settings/about")).toEqual(["settings", "/settings/about"])
+    // Apps: the longest path that fits wins.
+    expect(at("/apps")).toEqual(["apps", "/apps"])
+    expect(at("/apps/domains")).toEqual(["apps", "/apps/domains"])
+    expect(at("/apps/hosts")).toEqual(["apps", "/apps/hosts"])
+    expect(at("/apps/hosts/x")).toEqual(["apps", "/apps/hosts"])
+    expect(at("/apps/shop")).toEqual(["apps", "/apps"])
+    expect(at("/apps/new")).toEqual(["apps", "/apps"])
     // Not in the panel: its area shows, and nothing is marked.
     expect(at("/aws/history")).toEqual(["aws", undefined])
   })

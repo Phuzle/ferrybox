@@ -1,7 +1,7 @@
 {
   "comment": "Where a notification opens: notify.Page (internal/notify/link.go) and notificationPage (web/src/lib/links.ts) both run these cases, so the desktop alerts and the dashboard's bell agree. pages are the dashboard's pages (web/src/lib/nav.ts) and details the paths its detail pages sit under (detailRoutes); both sides check they match.",
-  "pages": ["/", "/activity", "/alerts/channels", "/alerts/earlier", "/alerts/now", "/alerts/rules", "/aws/clusters", "/aws/contexts", "/aws/databases", "/aws/history", "/aws/profiles", "/aws/sessions", "/aws/sso", "/docker/alerts", "/docker/cleanup", "/docker/colima", "/docker/containers", "/docker/overview", "/docker/rules", "/keys", "/settings", "/settings/about", "/settings/general", "/settings/notifications", "/settings/shortcuts", "/settings/updates", "/ssh/hosts", "/sync/apps", "/sync/connections", "/sync/integrity", "/sync/new", "/sync/runs", "/sync/snapshots", "/sync/storage", "/sync/tasks", "/sync/tests", "/timeline", "/tunnels"],
-  "details": ["/alerts/", "/aws/clusters/", "/aws/databases/", "/aws/profiles/", "/aws/sessions/", "/aws/sso/", "/docker/alerts/", "/docker/containers/", "/docker/rules/", "/keys/", "/ssh/hosts/", "/sync/apps/", "/sync/connections/", "/sync/runs/", "/sync/snapshots/", "/sync/tasks/", "/sync/tests/", "/tunnels/"],
+  "pages": ["/", "/activity", "/alerts/channels", "/alerts/earlier", "/alerts/now", "/alerts/rules", "/apps", "/apps/domains", "/apps/hosts", "/apps/new", "/aws/clusters", "/aws/contexts", "/aws/databases", "/aws/history", "/aws/profiles", "/aws/sessions", "/aws/sso", "/docker/alerts", "/docker/cleanup", "/docker/colima", "/docker/containers", "/docker/overview", "/docker/rules", "/keys", "/settings", "/settings/about", "/settings/general", "/settings/notifications", "/settings/shortcuts", "/settings/updates", "/ssh/hosts", "/sync/apps", "/sync/connections", "/sync/integrity", "/sync/new", "/sync/runs", "/sync/snapshots", "/sync/storage", "/sync/tasks", "/sync/tests", "/timeline", "/tunnels"],
+  "details": ["/alerts/", "/apps/", "/apps/deployments/", "/apps/hosts/", "/aws/clusters/", "/aws/databases/", "/aws/profiles/", "/aws/sessions/", "/aws/sso/", "/docker/alerts/", "/docker/containers/", "/docker/rules/", "/keys/", "/ssh/hosts/", "/sync/apps/", "/sync/connections/", "/sync/runs/", "/sync/snapshots/", "/sync/tasks/", "/sync/tests/", "/tunnels/"],
   "cases": [
     { "kind": "server.alert", "link": "/alerts/probe%3Aweb%3Adisk-1", "want": "/alerts/probe%3Aweb%3Adisk-1" },
     { "kind": "server.alert", "link": "", "want": "/alerts/now" },
@@ -78,6 +78,16 @@
     { "kind": "docker.recovered", "link": "", "want": "/docker/alerts" },
     { "kind": "docker.rule", "link": "/docker/rules/3", "want": "/docker/rules/3" },
     { "kind": "docker.rule", "link": "", "want": "/docker/rules" },
+    { "kind": "apps.deploy.live", "link": "/apps/deployments/12", "want": "/apps/deployments/12" },
+    { "kind": "apps.deploy.went_back", "link": "", "want": "/apps" },
+    { "kind": "apps.deploy.unknown", "link": "/apps/deployments/12/log", "want": "/apps" },
+    { "kind": "apps.version.new", "link": "/apps/shop", "want": "/apps/shop" },
+    { "kind": "apps.version.new", "link": "/apps/shop?env=staging", "want": "/apps/shop?env=staging" },
+    { "kind": "apps.cert.expiring", "link": "", "want": "/apps/domains" },
+    { "kind": "apps.cert.renew_failed", "link": "/apps/domains", "want": "/apps/domains" },
+    { "kind": "apps.login.expiring", "link": "", "want": "/apps" },
+    { "kind": "something.new", "link": "/apps/hosts/app-1", "want": "/apps/hosts/app-1" },
+    { "kind": "something.new", "link": "/apps/shop/domains", "want": "/" },
     { "kind": "something.new", "link": "/sync/apps/acme/nightly", "want": "/" }
   ]
 }

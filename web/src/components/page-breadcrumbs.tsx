@@ -29,8 +29,9 @@ export function crumbsFor(route: Route | undefined, search = ""): Crumb[] {
   if (!route) return [{ label: "Not found" }]
   const { page, detail, params } = route
   const out: Crumb[] = []
-  if (page.section && page.section !== page.title) out.push({ label: page.section })
   const parent = page.parent ? pageFor(page.parent) : undefined
+  // A parent named as the section (Apps > New app) stands for both.
+  if (page.section && page.section !== page.title && page.section !== parent?.title) out.push({ label: page.section })
   if (parent) out.push({ label: parent.title, href: parent.path })
   if (detail) {
     // A detail page's filters (the AWS profile) are the list's too.

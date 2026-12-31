@@ -49,7 +49,7 @@ export function SyncStoragePage() {
           steps={["The same data is stored once, however many backups have it.", "Each job says how many snapshots to keep.", `Backups stop at ${formatBytes(s.now.floorBytes)} free, so that this disk never fills up.`]}
           action={
             <Button asChild>
-              <Link href={appsPath}>Open Apps</Link>
+              <Link href={appsPath}>Open Backups</Link>
             </Button>
           }
           guide="sync/storage"

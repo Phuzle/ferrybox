@@ -52,7 +52,7 @@ export function SyncTasksPage() {
           ]}
           action={
             <Button asChild>
-              <Link href={nothingSaved ? appsPath : snapshotsPath}>{nothingSaved ? "Open Apps" : "Open Snapshots"}</Link>
+              <Link href={nothingSaved ? appsPath : snapshotsPath}>{nothingSaved ? "Open Backups" : "Open Snapshots"}</Link>
             </Button>
           }
           guide={{ slug: "sync/restore", anchor: "restores-and-checks" }}

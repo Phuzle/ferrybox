@@ -161,6 +161,15 @@ export type NotificationKind =
   | "server.alert"
   | "server.recovered"
   | "ferrybox.update"
+  | "apps.deploy.live"
+  | "apps.deploy.went_back"
+  | "apps.deploy.stopped"
+  | "apps.deploy.broken"
+  | "apps.deploy.unknown"
+  | "apps.version.new"
+  | "apps.cert.renew_failed"
+  | "apps.cert.expiring"
+  | "apps.login.expiring"
 
 export type Severity = "info" | "success" | "warning" | "error"
 
