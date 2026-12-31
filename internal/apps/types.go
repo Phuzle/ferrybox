@@ -188,7 +188,10 @@ type Environment struct {
 	Rehearsal Rehearsal `json:"rehearsal"`
 	// Deployment is the running or last deployment, if any.
 	Deployment *Deployment `json:"deployment,omitempty"`
-	Created    time.Time   `json:"created"`
+	// ProxyError is the last failed load of its sites into Caddy, in words;
+	// "" when Caddy has what the record says.
+	ProxyError string    `json:"proxy_error,omitempty"`
+	Created    time.Time `json:"created"`
 }
 
 // UpdateMode: what happens when the source has something new.
@@ -621,9 +624,11 @@ type DomainCheck struct {
 	// State: ok, missing, wrong, unchecked.
 	State string `json:"state"`
 	// Want is the record that should be there; Have what DNS answers.
-	Want    Record    `json:"want"`
-	Have    []string  `json:"have,omitempty"`
-	Ports   bool      `json:"ports"` // 80 and 443 (80 only for HTTP) reach Caddy
+	Want  Record   `json:"want"`
+	Have  []string `json:"have,omitempty"`
+	Ports bool     `json:"ports"` // 80 and 443 (80 only for HTTP) reach Caddy
+	// Closed are the addresses whose port 80 or 443 did not reach Caddy.
+	Closed  []string  `json:"closed,omitempty"`
 	Checked time.Time `json:"checked"`
 }
 
