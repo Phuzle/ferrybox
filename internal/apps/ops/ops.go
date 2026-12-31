@@ -135,7 +135,7 @@ func (s *Service) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 				return nil, refuse(http.StatusServiceUnavailable, "no_link", "ferrybox can't reach hosts for apps yet.")
 			}
 		}
-		s.Apps.UseFill(s.Fill)
+		s.Apps.UseFound(s.Found)
 		s.Apps.UsePrune(s.Prune)
 	}
 	if s.Record == nil {

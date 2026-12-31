@@ -192,8 +192,11 @@ type Environment struct {
 	// "" when Caddy has what the record says.
 	ProxyError string `json:"proxy_error,omitempty"`
 	// Stopped: Stop stopped it; Start, or a version that runs, ends that.
-	Stopped bool      `json:"stopped,omitempty"`
-	Created time.Time `json:"created"`
+	Stopped bool `json:"stopped,omitempty"`
+	// Seen is when its host last said which containers run
+	// (Service.Containers); nil: not yet. Never stored.
+	Seen    *time.Time `json:"seen,omitempty"`
+	Created time.Time  `json:"created"`
 }
 
 // UpdateMode: what happens when the source has something new.
@@ -269,8 +272,8 @@ type Service struct {
 	// code services. A service of the user's compose file gets what its
 	// file asks for with ${NAME}, nothing more. No service gets them all.
 	Env []string `json:"env,omitempty"`
-	// Containers are the ones running now, per environment. Read from the
-	// host when asked for, never stored, never in a Version.
+	// Containers are the ones last seen, per environment (Environment.Seen
+	// says when). Never stored, never in a Version.
 	Containers []Container `json:"containers,omitempty"`
 }
 

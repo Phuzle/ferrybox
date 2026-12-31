@@ -46,6 +46,7 @@ type Daemon struct {
 	engine *Engine
 	tokens confirm.Tokens
 	hooks  hooks
+	looks  Looks
 }
 
 // Name is the service's name in the daemon's log.
@@ -71,6 +72,14 @@ func (s *Daemon) Store() *Store { return s.store }
 
 // Changed tells open dashboards that kind (a Change* constant) id changed.
 func (s *Daemon) Changed(kind string, id int64) {
+	if kind == ChangeApps {
+		// A deployment ended, a stop, a start, a restart: other containers.
+		s.looks.Stale()
+	}
+	s.tell(kind, id)
+}
+
+func (s *Daemon) tell(kind string, id int64) {
 	if s.Changes != nil {
 		s.Changes.Changed(notify.Change{Kind: kind, ID: id})
 	}
@@ -125,7 +134,7 @@ func (s *Daemon) listApps(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	s.fill(r.Context(), list)
+	s.looks.Fill(list)
 	WriteJSON(w, http.StatusOK, AppList{list})
 }
 
@@ -136,7 +145,7 @@ func (s *Daemon) getApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	list := []App{a}
-	s.fill(r.Context(), list)
+	s.looks.Fill(list)
 	WriteJSON(w, http.StatusOK, list[0])
 }
 

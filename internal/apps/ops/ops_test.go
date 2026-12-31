@@ -268,20 +268,13 @@ func TestCopiedLabelRefused(t *testing.T) {
 		t.Fatal("AppOf refused ferrybox's own container")
 	}
 
-	// Fill puts only the owned ones into the app's services.
-	a, _ := r.st.App(ctx, "shop")
-	list := []apps.App{a}
-	if err := r.s.Fill(ctx, list); err != nil {
+	// Found, for the apps' list, has only the owned ones.
+	found, err := r.s.Found(ctx, "app-1")
+	if err != nil {
 		t.Fatal(err)
 	}
-	filled := map[string][]string{}
-	for _, sv := range list[0].Services {
-		for _, c := range sv.Containers {
-			filled[sv.Name] = append(filled[sv.Name], c.Name)
-		}
-	}
-	if !slices.Equal(filled["web"], []string{"shop_production_web_v1"}) || !slices.Equal(filled["db"], []string{"shop_production_db"}) || len(filled) != 2 {
-		t.Fatalf("filled %+v", list[0].Services)
+	if len(found) != 2 || found[0].Service != "db" || found[1].App != "shop" || found[1].Service != "web" || found[1].Name != "shop_production_web_v1" || found[1].Environment != "production" {
+		t.Fatalf("found %+v", found)
 	}
 
 	// A restart touches only what is owned; a service with only copies is

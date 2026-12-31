@@ -576,6 +576,8 @@ function view(w: World, a: App): App {
       advance(w, last)
       e.deployment = last
     }
+    // A host that is away said it last when it still answered.
+    e.seen = hostDown(w, e) ? ago(6 * min) : iso(Date.now())
   }
   return a
 }

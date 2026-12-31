@@ -104,6 +104,8 @@ export type Environment = {
   proxy_error?: string
   // stopped: Stop stopped it; Start brings the version back.
   stopped?: boolean
+  // seen: when its host last said which containers run; not there: not yet.
+  seen?: string
   created: string
 }
 

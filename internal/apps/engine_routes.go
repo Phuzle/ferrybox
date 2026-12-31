@@ -71,7 +71,7 @@ func (r LinkRunner) Run(ctx context.Context, host, script string, stdin []byte) 
 func (s *Daemon) Engine() *Engine { return s.engine }
 
 // startEngine makes the engine and has it read every deployment that did
-// not end. Its stop waits for its workers.
+// not end, and lets the looks at hosts run. Its stop waits for both.
 func (s *Daemon) startEngine(ctx context.Context) (func(context.Context) error, error) {
 	name, _ := os.Hostname()
 	var runner Runner = SSHRunner{Remote: s.remote()}
@@ -98,8 +98,12 @@ func (s *Daemon) startEngine(ctx context.Context) (func(context.Context) error, 
 	slices.Reverse(open) // oldest first: the queue keeps their order
 	ectx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	s.engine.Start(ectx, open)
+	s.looks.Read = s.found
+	s.looks.Changed = func() { s.tell(ChangeApps, 0) }
+	s.looks.Start(ectx)
 	return func(context.Context) error {
 		cancel()
+		s.looks.Stop()
 		s.engine.Wait()
 		return nil
 	}, nil

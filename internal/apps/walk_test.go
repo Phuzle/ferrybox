@@ -116,8 +116,12 @@ func TestWalk(t *testing.T) {
 	}
 	// The list has the containers (ops.Fill).
 	var list apps.AppList
-	w.call("GET", "/v1/apps", nil, nil, 200, &list)
-	if len(list.Apps) != 1 || !hasContainer(list.Apps[0], "web") {
+	// The list answers at once; its containers come with a look behind it.
+	waitFor(t, "the list's containers", func() bool {
+		w.call("GET", "/v1/apps", nil, nil, 200, &list)
+		return len(list.Apps) == 1 && list.Apps[0].Environments[0].Seen != nil
+	})
+	if !hasContainer(list.Apps[0], "web") {
 		t.Errorf("list without containers: %+v", list.Apps)
 	}
 	// The log of the deployment.

@@ -5,11 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/Phuzle/ferrybox/internal/apps"
@@ -237,59 +235,17 @@ func (s *Service) AppOf(ctx context.Context, host, name string, labels Labels) (
 	return newLooked(s.Record).owned(ctx, host, name, labels)
 }
 
-// Fill puts the containers that run now into the services of list, from each
-// host of their environments (Service.Containers is "read from the host when
-// asked for"). A host that does not answer leaves its apps without
-// containers; its name is in the error, and the rest are filled.
-func (s *Service) Fill(ctx context.Context, list []apps.App) error {
-	hosts := map[string]bool{}
-	for _, a := range list {
-		for _, e := range a.Environments {
-			for _, h := range e.Hosts {
-				hosts[h.Host] = true
-			}
-		}
+// Found is Containers as apps.Looks keeps them.
+func (s *Service) Found(ctx context.Context, host string) ([]apps.Found, error) {
+	cs, err := s.Containers(ctx, host)
+	if err != nil {
+		return nil, err
 	}
-	// Every host at once: one that does not answer only leaves its own apps
-	// without containers.
-	var (
-		mu    sync.Mutex
-		wg    sync.WaitGroup
-		errs  []error
-		byApp = map[string][]Owned{}
-	)
-	for _, host := range slices.Sorted(maps.Keys(hosts)) {
-		wg.Go(func() {
-			h, err := s.link(ctx, host)
-			var cs []Owned
-			if err == nil {
-				cs, err = containers(ctx, h, newLooked(s.Record))
-			}
-			mu.Lock()
-			defer mu.Unlock()
-			if err != nil {
-				errs = append(errs, fmt.Errorf("%s: %w", host, err))
-				return
-			}
-			for _, c := range cs {
-				byApp[c.App] = append(byApp[c.App], c)
-			}
-		})
+	out := make([]apps.Found, len(cs))
+	for i, c := range cs {
+		out[i] = apps.Found{App: c.App, Service: c.Service, Container: c.Container}
 	}
-	wg.Wait()
-	slices.SortFunc(errs, func(a, b error) int { return strings.Compare(a.Error(), b.Error()) })
-	for i := range list {
-		for j := range list[i].Services {
-			sv := &list[i].Services[j]
-			sv.Containers = nil
-			for _, c := range byApp[list[i].Name] {
-				if c.Service == sv.Name {
-					sv.Containers = append(sv.Containers, c.Container)
-				}
-			}
-		}
-	}
-	return errors.Join(errs...)
+	return out, nil
 }
 
 // ofService gives the environment's containers of one service on host,
