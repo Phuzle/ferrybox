@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -163,6 +164,29 @@ func TestReviewTwoRestores(t *testing.T) {
 	var need *ConfirmNeeded
 	if _, err := m.ThrowAway(ctx, b.ID, ""); !errors.As(err, &need) || !strings.Contains(need.Warning, "in use from") {
 		t.Fatalf("no yes asked: %v", err)
+	}
+}
+
+// The answer of a step comes when the database is free again: the next step
+// right after it is not refused. To free it takes the manager's lock, which
+// the step's own work keeps here for a moment longer.
+func TestReviewFreeWithTheAnswer(t *testing.T) {
+	m := testManager(t, &fakePG{dbs: map[string]int64{"shop": 1}, free: 10 << 30})
+	r := beginPG(t, m, "a", pgDump)
+	var open atomic.Bool
+	_, err := m.step(context.Background(), r.ID, "", false, nil, []string{StateReady}, func(context.Context, Restore) error {
+		m.mu.Lock()
+		time.AfterFunc(200*time.Millisecond, func() {
+			open.Store(true)
+			m.mu.Unlock()
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !open.Load() {
+		t.Error("the answer came while the database was still held")
 	}
 }
 
