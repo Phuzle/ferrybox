@@ -117,7 +117,7 @@ func TestR3aPasswordWhileGoingBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.call("POST", fmt.Sprintf("/v1/apps/deployments/%d/stop", d.ID), nil, unlocked, 200, nil)
+	w.stop(d.ID)
 	mu.Lock()
 	defer mu.Unlock()
 	site := w.launchSite(1)
@@ -185,6 +185,19 @@ func TestR3aPasswordAfterStopOfLostLaunch(t *testing.T) {
 	if code == 200 {
 		t.Fatalf("after Stop it is %s (%s), and a password is taken: %d; Caddy got a site for version 1: %v", out.State, out.Error, code, strings.Contains(strings.Join(c.in, ""), "web_v1:8080"))
 	}
+}
+
+// stop asks a deployment to stop. The host counts as busy for a moment after
+// the deployment before it ended.
+func (w *walk) stop(id int64) {
+	w.t.Helper()
+	waitFor(w.t, fmt.Sprintf("the stop of deployment %d", id), func() bool {
+		code := w.try("POST", fmt.Sprintf("/v1/apps/deployments/%d/stop", id), "")
+		if code != 200 && code != 409 {
+			w.t.Fatalf("stop: %d", code)
+		}
+		return code == 200
+	})
 }
 
 // try is call without a wanted answer.

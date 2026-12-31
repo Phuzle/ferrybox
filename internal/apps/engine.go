@@ -1089,10 +1089,10 @@ func (e *Engine) Stop(ctx context.Context, id int64) (Deployment, error) {
 		return d, nil
 	case d.State == StateBroken || d.State == StateUnknown && (d.Code == CodeHelperGone || d.Code == CodeOtherWriter):
 		if d.Code == CodeOtherWriter {
-			return d, errors.New("another deployment wrote on the host: look there first")
+			return d, fmt.Errorf("%w: another deployment wrote on the host", ErrChanged)
 		}
 		if busy, ok := e.queue.Busy(d.Host); ok && busy != id {
-			return d, fmt.Errorf("deployment %d runs on %s; try again when it ends", busy, d.Host)
+			return d, fmt.Errorf("%w (deployment %d runs on %s): try again when it ends", ErrDeploying, busy, d.Host)
 		}
 		// Going back from an older deployment would undo what came after.
 		// Only those that may have changed the host count, as the helper
@@ -1102,7 +1102,7 @@ func (e *Engine) Stop(ctx context.Context, id int64) (Deployment, error) {
 			return d, err
 		}
 		if i := slices.IndexFunc(ds, func(x Deployment) bool { return x.ID == d.ID || launched(x) }); i < 0 || ds[i].ID != d.ID {
-			return d, errors.New("a newer deployment of this environment came after this one: only the newest can go back")
+			return d, fmt.Errorf("%w: a newer deployment of this environment came after this one, and only the newest can go back", ErrChanged)
 		}
 		// "switching" is saved before the launch goes, under the lock: until
 		// then the record says broken (ended), and a site change would be
