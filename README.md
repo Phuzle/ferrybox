@@ -353,7 +353,7 @@ flowchart LR
 
 ## Status
 
-What v0.7.0 has. `main` may be ahead of it: see the [releases](https://github.com/Phuzle/ferrybox/releases).
+What v0.7.1 has. `main` may be ahead of it: see the [releases](https://github.com/Phuzle/ferrybox/releases).
 
 | Area | Today | Next |
 | --- | --- | --- |
@@ -366,7 +366,7 @@ What v0.7.0 has. `main` may be ahead of it: see the [releases](https://github.co
 | Notifications | In the dashboard and as system alerts, set per event in Settings. Alerts of servers, hosts, Docker and backups in one list, with rules, and channels: Relay, Slack, Discord, ntfy, email, a webhook | Menu bar app |
 | Sync | Store, push API, signed receipts, retention, scrub, restore, TypeScript client, pull over SSH on demand and on schedules, alerts for failed and late backups, test restores; Sync screens. The dashboard only fills in a new backup: `ferrybox approve` sets it up | |
 | Dashboard | Sign-in, Home, Alerts, Timeline, Keys, Hosts, Tunnels, Sync (Apps, Connections, Runs, Snapshots, Restores and checks, Integrity, Test restores, Storage), Docker (Overview, Containers, Automation, Cleanup, Colima), AWS (SSO, Profiles, Databases, Clusters, History), Activity, Settings, a terminal, guides, keyboard shortcuts; `https://ferrybox.localhost` through alm proxy | HTTPS without alm |
-| Releases | v0.7.0: Homebrew tap, macOS and Linux binaries (signed ad hoc), shell completions, npm client, container image | Developer ID signing and notarization |
+| Releases | v0.7.1: Homebrew tap, macOS and Linux binaries (signed ad hoc), shell completions, npm client, container image | Developer ID signing and notarization |
 
 ## Documentation
 
