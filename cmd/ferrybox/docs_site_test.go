@@ -47,6 +47,7 @@ var sitePages = map[string][]string{
 	"apps/overview":    {"first-app", "the-apps-page"},
 	"apps/deployments": nil,
 	"apps/domains":     nil,
+	"apps/code":        {"code"},
 	"apps/hosts":       {"use-this-host-for-apps"},
 	"apps/backups":     {"restore-with-a-button"},
 	"alerts":           {"where-alerts-go", "connect-relay", "what-a-server-gets", "webhooks", "rules", "quiet-hours"},

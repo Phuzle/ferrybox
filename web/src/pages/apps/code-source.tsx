@@ -73,7 +73,7 @@ export function CodePicker({ d, onChange }: { d: CodeDraft; onChange: (d: CodeDr
           {d.via === "folder" && (
             <Field>
               <FieldLabel htmlFor="cfolder">Folder</FieldLabel>
-              <Input id="cfolder" value={d.folder} onChange={(ev) => set({ folder: ev.target.value })} placeholder="/Users/you/code/shop" className="font-mono" autoComplete="off" spellCheck={false} />
+              <Input id="cfolder" value={d.folder} onChange={(ev) => set({ folder: ev.target.value })} placeholder="/code/shop" className="font-mono" autoComplete="off" spellCheck={false} />
               <FieldDescription>The whole path of the repo's top folder.</FieldDescription>
             </Field>
           )}
