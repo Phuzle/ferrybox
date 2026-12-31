@@ -43,6 +43,7 @@ func runSSH(args []string, stdout, stderr io.Writer) int {
 	keyRef := fs.String("key", "", "log in with this ferrybox `key` (by name, ID or fingerprint), through the ferrybox agent: it is offered first and no other agent key is; IdentityFile lines of your ssh config for the host still follow it")
 	keepAlive := fs.Bool("keepalive", false, "send a keep-alive every 60s, give up after 3 missed (for this connection)")
 	plain := fs.Bool("plain", false, "skip the host's container and login commands: just ssh")
+	tty := fs.Bool("t", false, "give the command a terminal, as ssh -t (for an interactive command)")
 	open := fs.Bool("open", false, "open in a new window of your terminal app (the \"terminal\" setting in config.json)")
 	in := fs.String("in", "", "open in a new window of this terminal `app`: "+terminalNames())
 	printOnly := fs.Bool("print", false, "print the ssh command instead of running it")
@@ -104,6 +105,9 @@ func runSSH(args []string, stdout, stderr io.Writer) int {
 		if *plain {
 			argv = append(argv, "-plain")
 		}
+		if *tty {
+			argv = append(argv, "-t")
+		}
 		argv = append(argv, "--", host)
 		if len(command) > 0 {
 			argv = append(append(argv, "--"), command...)
@@ -112,7 +116,7 @@ func runSSH(args []string, stdout, stderr io.Writer) int {
 	}
 
 	ctx := context.Background()
-	conn := sshm.Connect{Host: host, Command: command}
+	conn := sshm.Connect{Host: host, Command: command, TTY: *tty}
 	if *keyRef != "" {
 		opts, err := keyIdentity(ctx, ws, *keyRef, true)
 		if err != nil {

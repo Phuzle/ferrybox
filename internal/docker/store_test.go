@@ -32,6 +32,28 @@ func TestPack(t *testing.T) {
 	}
 }
 
+func TestLastReading(t *testing.T) {
+	c := &clock{time.Date(2026, 6, 1, 6, 0, 25, 0, time.UTC)}
+	st := testStore(t, c.now)
+	is := func(want time.Time) {
+		t.Helper()
+		if got, err := lastReading(context.Background(), st.conn); err != nil || !got.Equal(want) {
+			t.Errorf("%s %v, want %s", got, err, want)
+		}
+	}
+	is(time.Time{})
+	st.add("web", c.at, sample{memory: 1})
+	st.add("db", c.at.Add(12*time.Second), sample{memory: 1})
+	if err := st.flush(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	is(c.at.Add(5 * time.Second))
+	if _, err := st.conn.Exec(`DELETE FROM docker_detail`); err != nil {
+		t.Fatal(err)
+	}
+	is(c.at.Truncate(time.Hour))
+}
+
 type clock struct{ at time.Time }
 
 func (c *clock) now() time.Time { return c.at }

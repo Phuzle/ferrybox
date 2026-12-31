@@ -1,0 +1,22 @@
+{
+  "services": {
+    "cache": {
+      "image": "redis:8.6.10-alpine@sha256:5624857f9a20b7d187dcf8d14b2aa7a5e4bf853ffb8658ceb83b6dfa74d6ab22",
+      "command": ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD}"],
+      "environment": {
+        "REDIS_PASSWORD": "${REDIS_PASSWORD}"
+      },
+      "volumes": ["data:/data"],
+      "healthcheck": {
+        "test": ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli -h 127.0.0.1 ping | grep -q PONG"],
+        "interval": "5s",
+        "timeout": "5s",
+        "retries": 12,
+        "start_period": "20s"
+      }
+    }
+  },
+  "volumes": {
+    "data": {}
+  }
+}

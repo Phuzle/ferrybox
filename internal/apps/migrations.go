@@ -204,6 +204,9 @@ BEGIN
 	SELECT RAISE(ABORT, 'apps: there is one owner');
 END;
 `},
+	// T-116 should 17: Stop is in the record until something runs again
+	// (Start, or a version that went live, went back or was taken).
+	{Version: 2, Name: "environment stopped", SQL: `ALTER TABLE apps_environments ADD COLUMN stopped_at TEXT;`},
 }
 
 func init() { db.Register(MigrationDomain, migrations...) }

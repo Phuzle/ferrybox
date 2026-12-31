@@ -60,6 +60,10 @@ export type UpdateProgress = {
   /** How long the download has brought nothing. */
   idle_seconds?: number
   cancellable?: boolean
+  /** The download has asked GitHub and no byte has come yet. */
+  connecting?: boolean
+  /** How it is downloaded when not the usual way ("Homebrew downloads it: …"). */
+  note?: string
 }
 
 // UpdateJob is an upgrade started from the dashboard (GET /v1/update).
@@ -157,6 +161,15 @@ export type NotificationKind =
   | "server.alert"
   | "server.recovered"
   | "ferrybox.update"
+  | "apps.deploy.live"
+  | "apps.deploy.went_back"
+  | "apps.deploy.stopped"
+  | "apps.deploy.broken"
+  | "apps.deploy.unknown"
+  | "apps.version.new"
+  | "apps.cert.renew_failed"
+  | "apps.cert.expiring"
+  | "apps.login.expiring"
 
 export type Severity = "info" | "success" | "warning" | "error"
 

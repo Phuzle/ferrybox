@@ -37,6 +37,7 @@ var pages = map[string]bool{
 	"/docker/alerts": true, "/docker/rules": true, "/docker/cleanup": true,
 	"/alerts/now": true, "/alerts/earlier": true, "/alerts/rules": true, "/alerts/channels": true,
 	"/aws/sessions": true, // the address of /aws/profiles before: the dashboard leads on
+	"/apps":         true, "/apps/new": true, "/apps/domains": true, "/apps/hosts": true,
 }
 
 // details are the dashboard's detail pages (detailRoutes in
@@ -49,10 +50,13 @@ var pages = map[string]bool{
 // "/sync/tasks/<id>" a restore's or backup check's, "/sync/tests/<id>" a
 // test restore's and "/docker/containers/<name>" a container's, "/docker/alerts/<id>" an
 // alert's, "/docker/rules/<id>" a rule's and "/alerts/<id>" one alert of any kind. "/ssh/hosts/<name>/setup?run=<id>" is a host's setup.
+// "/apps/<app>" is an app's page, "/apps/deployments/<id>" a deployment's and
+// "/apps/hosts/<name>" a host's place for apps.
 var details = []string{
 	"/keys/", "/ssh/hosts/", "/tunnels/", "/aws/sso/", "/aws/profiles/", "/aws/sessions/", "/aws/databases/", "/aws/clusters/",
 	"/sync/apps/", "/sync/connections/", "/sync/runs/", "/sync/snapshots/", "/sync/tasks/", "/sync/tests/",
 	"/docker/containers/", "/docker/alerts/", "/docker/rules/", "/alerts/",
+	"/apps/", "/apps/deployments/", "/apps/hosts/",
 }
 
 // detailSegment matches one escaped path segment (url.PathEscape's output).
@@ -108,6 +112,14 @@ func Page(e Event) string {
 		return "/alerts/now"
 	case Update:
 		return "/settings/updates"
+	}
+	// Apps (apps-api section 2): certificates open Domains, the rest the
+	// Apps list.
+	switch k := string(e.Kind); {
+	case strings.HasPrefix(k, "apps.cert."):
+		return "/apps/domains"
+	case strings.HasPrefix(k, "apps."):
+		return "/apps"
 	}
 	return "/" // PromptWaiting: home lists waiting prompts
 }

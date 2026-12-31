@@ -1,0 +1,29 @@
+{
+  "services": {
+    "web": {
+      "image": "n8nio/n8n:3.7.6@sha256:159f0a34add1ebc16dfc788997f2c2d7efafc505527ce735564245520df7d7b4",
+      "environment": {
+        "N8N_ENCRYPTION_KEY": "${N8N_ENCRYPTION_KEY}",
+        "GENERIC_TIMEZONE": "${TZ}",
+        "TZ": "${TZ}",
+        "N8N_PROXY_HOPS": "1",
+        "N8N_HOST": "${FERRYBOX_DOMAIN}",
+        "N8N_EDITOR_BASE_URL": "${FERRYBOX_URL}",
+        "WEBHOOK_URL": "${FERRYBOX_URL}",
+        "N8N_DIAGNOSTICS_ENABLED": "false"
+      },
+      "volumes": ["data:/home/node/.n8n"],
+      "expose": ["5678"],
+      "healthcheck": {
+        "test": ["CMD", "node", "-e", "fetch('http://127.0.0.1:5678/healthz').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"],
+        "interval": "10s",
+        "timeout": "10s",
+        "retries": 12,
+        "start_period": "120s"
+      }
+    }
+  },
+  "volumes": {
+    "data": {}
+  }
+}

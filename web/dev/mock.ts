@@ -35,6 +35,7 @@
 // the production build or the Go embed.
 
 import { alertsRoutes } from "./alerts"
+import { appsRoutes } from "./apps"
 import { cancelCleanup, cancelCompose, cancelDockerRun, dockerActivity, dockerRoutes } from "./docker"
 import { hostsHistory, isRange, storageHistory, timeline, tunnelsHistory } from "./history"
 import type {
@@ -136,7 +137,8 @@ type State = Fixture & {
 }
 
 // The download of the mock's upgrade, by scenario of MOCK_UPGRADE: it takes
-// about 12 s, or with "slow" goes at 9 KB/s, or with "stalled" stops halfway.
+// about 12 s, or with "slow" goes at 9 KB/s, with "stalled" stops halfway,
+// or with "failed" ferrybox cannot download it and brew fails as it does.
 const upgradeSize = 9_603_159
 const upgradeMode = Bun.env.MOCK_UPGRADE ?? ""
 let upgradeTimer: ReturnType<typeof setInterval> | undefined
@@ -159,6 +161,19 @@ function startUpgrade(s: State) {
       job.log += `$ brew upgrade phuzle/tap/ferrybox\n==> Fetching phuzle/tap/ferrybox\n`
       u.progress = { step: "download", since: iso(Date.now()), cancellable: true, done_bytes: 0, total_bytes: upgradeSize, idle_seconds: 0 }
       moved = tick
+    } else if (p.step === "download" && upgradeMode === "failed") {
+      if (tick === 4) Object.assign(p, { connecting: true })
+      if (tick === 6) {
+        job.log += `==> ferrybox could not download it (GitHub answered 503 Service Unavailable); Homebrew downloads it now\n`
+        Object.assign(p, { note: "Homebrew downloads it: GitHub answered 503 Service Unavailable" })
+      }
+      if (tick === 9) {
+        clearInterval(upgradeTimer)
+        const error = `Error: Failed to download resource "ferrybox (${latest})"`
+        job.log += `$ brew upgrade phuzle/tap/ferrybox\n==> Downloading https://github.com/Phuzle/ferrybox/releases/download/v${latest}/ferrybox_${latest}_darwin_arm64.tar.gz\n${error}\nDownload failed: https://github.com/Phuzle/ferrybox/releases/download/v${latest}/ferrybox_${latest}_darwin_arm64.tar.gz\n`
+        Object.assign(job, { running: false, ended: iso(Date.now()), error: `${error} (brew upgrade phuzle/tap/ferrybox: exit status 1)` })
+        Object.assign(u, { upgrading: false, progress: undefined })
+      }
     } else if (p.step === "download") {
       const rate = upgradeMode === "slow" ? 9_000 : 800_000
       const stop = upgradeMode === "stalled" && (p.done_bytes ?? 0) > upgradeSize * 0.25
@@ -2503,6 +2518,24 @@ for (const r of [...monitorRoutes, ...alertsRoutes])
             tell: (n) => void notify(c.s, n),
           })
         : new Response("404 page not found\n", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } }),
+  })
+
+// Apps (dev/apps.ts): ?apps=<world> picks what there is.
+for (const r of appsRoutes)
+  routes.push({
+    method: r.method,
+    pattern: r.pattern,
+    handle: (c) =>
+      r.handle({
+        ...c,
+        confirm: (target, ask) => confirmed(c, target, ask, { code: "confirm_stale" }),
+        unlocked: () => (c.s.terminals?.keys.get(c.req.headers.get("Ferrybox-Terminal-Key") ?? "")?.until ?? 0) > Date.now(),
+        tell: (n) => void notify(c.s, n),
+        changed: (kind, id) => {
+          const data = `event: change\ndata: ${JSON.stringify(id === undefined ? { kind } : { kind, id })}\n\n`
+          for (const cl of c.s.clients) if (!cl.send(data)) c.s.clients.delete(cl)
+        },
+      }),
   })
 
 // Docker (dev/docker.ts).

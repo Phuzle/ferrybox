@@ -33,7 +33,9 @@ func jsonOf(v any) string {
 // ends waits for a run's end.
 func (g *ctlRig) ends(id string) Run {
 	g.t.Helper()
-	return g.until(id, func(r Run) bool { return r.Ended != nil })
+	r := g.until(id, func(r Run) bool { return r.Ended != nil })
+	g.wg.Wait() // the timeline is written right after that
+	return r
 }
 
 func (g *ctlRig) until(id string, ok func(Run) bool) Run {

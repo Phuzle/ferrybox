@@ -43,6 +43,7 @@ import { useQuery } from "@/lib/use-query"
 import { HostDialog, useHostConfirms } from "@/pages/hosts"
 import { UsageTab } from "@/pages/monitor/usage"
 import { HostForwards } from "@/pages/ssh-forwards"
+import { HostApps } from "@/pages/apps/host-apps"
 
 // HostPage is one host's own page (/ssh/hosts/:name, convention 2): how
 // ssh reaches it, the key it logs in with, its last checks, its
@@ -259,6 +260,7 @@ export function HostPage({ name }: { name: string }) {
       {canSetUp(h) && <ServerSetupCard name={h.name} />}
       {canSetUp(h) && <HostMonitoring name={h.name} />}
       {canSetUp(h) && <HostDocker name={h.name} />}
+      {canSetUp(h) && <HostApps host={h.name} />}
 
       {/* A host behind another is not checked itself, so it has no times. */}
       {!h.proxy_jump && !h.proxy_command && <AnswerChart host={h.name} slow={health.state === "slow"} />}

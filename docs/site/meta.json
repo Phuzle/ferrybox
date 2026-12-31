@@ -10,6 +10,7 @@
     "keys",
     "ssh",
     "sync",
+    "apps",
     "aws",
     "alerts",
     "docker-dashboard",

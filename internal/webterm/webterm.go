@@ -75,6 +75,10 @@ type Service struct {
 	HasHost func(host string) (bool, error)
 	// SSH is the command that logs in to host, one that HasHost knows.
 	SSH func(ws daemon.Workspace, host string) (Command, error)
+	// SSHRemote is the command that logs in to host and runs remote there
+	// with a terminal (OpenRemote: a shell in an app's container). nil:
+	// OpenRemote answers 501.
+	SSHRemote func(ws daemon.Workspace, host, remote string) (Command, error)
 	// History gets a line when a terminal opens and when it closes.
 	History history.Recorder
 	// Now is the clock for the lock; tests set it.
@@ -379,6 +383,12 @@ func (s *Service) use(ref web.SessionRef, key, id string, pressed bool) (*termin
 
 // open starts a terminal for ref.
 func (s *Service) open(ref web.SessionRef, key, host string, size winsize) (Terminal, error) {
+	return s.openWith(ref, key, host, size, func() (Command, error) { return s.SSH(s.ws, host) })
+}
+
+// openWith opens a terminal that runs what mk gives, under the same unlock,
+// limits and session as every other.
+func (s *Service) openWith(ref web.SessionRef, key, host string, size winsize, mk func() (Command, error)) (Terminal, error) {
 	s.mu.Lock()
 	if s.stopped {
 		s.mu.Unlock()
@@ -397,7 +407,7 @@ func (s *Service) open(ref web.SessionRef, key, host string, size winsize) (Term
 	s.ends.Add(1)
 	s.mu.Unlock()
 
-	t, err := s.start(host, size)
+	t, err := s.start(host, size, mk)
 	if err != nil {
 		s.mu.Lock()
 		s.running--
@@ -426,8 +436,8 @@ func (s *Service) open(ref web.SessionRef, key, host string, size winsize) (Term
 }
 
 // start runs ssh. The caller has counted it in running and ends.
-func (s *Service) start(host string, size winsize) (*terminal, error) {
-	cmd, err := s.SSH(s.ws, host)
+func (s *Service) start(host string, size winsize, mk func() (Command, error)) (*terminal, error) {
+	cmd, err := mk()
 	if err != nil {
 		return nil, err
 	}

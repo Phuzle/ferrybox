@@ -1,7 +1,8 @@
 // Package drill tests backups by restoring them: a snapshot goes into a
 // private temporary folder, its files are checked, its SQLite databases are
 // opened in a process of their own (sqlitecheck) and their rows counted,
-// and the folder is deleted. Dumps of other databases are not loaded, and
+// and the folder is deleted. Dumps of other databases are loaded only when the
+// Tester has a Loader (a database server of their own); without one they are
 // never called tested.
 //
 // Everything in a backup is hostile here: names are cleaned before they are
@@ -276,6 +277,10 @@ type Tester struct {
 	Checker *sqlitecheck.Checker
 	Notify  notify.Poster
 	Changes notify.Changer
+	// Loader, when set, loads each database dump into a database of its
+	// own (internal/apps/backup's Sandbox) instead of only checking its
+	// bytes.
+	Loader DumpLoader
 	// OnEnd, when set, hears of every test that ended.
 	OnEnd func(Test)
 	// MinFree is how much disk space backups leave (pull.DefaultMinFree); a

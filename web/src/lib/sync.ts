@@ -468,7 +468,7 @@ export function syncCommands(cache: QueryCache): CommandItem[] {
     for (const a of data.tenants)
       items.push({
         id: `sync-app:${a.name}`,
-        group: "Apps",
+        group: "Backups",
         label: a.name,
         hint: a.disabled ? "disabled" : plural(a.snapshots, "snapshot"),
         keywords: ["app", "tenant", "backup"],

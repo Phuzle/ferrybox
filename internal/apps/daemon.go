@@ -8,6 +8,7 @@ import (
 	"strconv"
 
 	"github.com/Phuzle/ferrybox/internal/api"
+	"github.com/Phuzle/ferrybox/internal/confirm"
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	"github.com/Phuzle/ferrybox/internal/keys"
 	"github.com/Phuzle/ferrybox/internal/keys/store"
@@ -24,14 +25,34 @@ type Daemon struct {
 	// OpenSecrets opens the secret store for the workspace; nil is
 	// keys.OpenStore.
 	OpenSecrets func(dir string) (store.Store, error)
+	// Remote is the ssh for hosts; nil is the system ssh with BatchMode
+	// (part 4's engine and HostLinks).
+	Remote *keys.Remote
+	// Links gives the login on a host; nil is ssh (SSHHost over Remote).
+	// The engine runs its scripts through it too (LinkRunner). Tests give
+	// appstest hosts.
+	Links func(host string) HostLink
+	// Registry is where images are looked up and pinned; nil is the
+	// registries themselves.
+	Registry *Registry
+	// Unlocked says whether a request from the dashboard comes from a page
+	// the password unlocked (webterm's); routes that take secret values
+	// answer 423 otherwise. nil: none is.
+	Unlocked func(*http.Request) bool
 
-	store *Store
+	envLocks EnvLocks
+
+	store  *Store
+	engine *Engine
+	tokens confirm.Tokens
+	hooks  hooks
 }
 
 // Name is the service's name in the daemon's log.
 func (s *Daemon) Name() string { return "apps" }
 
-// Start opens the store.
+// Start opens the store and starts the engine, which first reads every
+// deployment that did not end.
 func (s *Daemon) Start(ctx context.Context, h daemon.Host) (func(context.Context) error, error) {
 	open := s.OpenSecrets
 	if open == nil {
@@ -42,7 +63,7 @@ func (s *Daemon) Start(ctx context.Context, h daemon.Host) (func(context.Context
 		return nil, fmt.Errorf("apps: secret store: %w", err)
 	}
 	s.store = &Store{DB: h.DB().DB, Secrets: sec}
-	return nil, nil
+	return s.startEngine(ctx)
 }
 
 // Store is the apps record; nil before Start.
@@ -71,14 +92,14 @@ type (
 // Routes are those that only read. All are on HTTP (behind the dashboard
 // session); none gives a secret value.
 func (s *Daemon) Routes() []api.Route {
-	return []api.Route{
+	return append([]api.Route{
 		{Pattern: "GET /v1/apps", Handler: http.HandlerFunc(s.listApps)},
 		{Pattern: "GET /v1/apps/{app}", Handler: http.HandlerFunc(s.getApp)},
 		{Pattern: "GET /v1/apps/{app}/environments/{env}/versions", Handler: http.HandlerFunc(s.listVersions)},
 		{Pattern: "GET /v1/apps/{app}/environments/{env}/versions/{n}", Handler: http.HandlerFunc(s.getVersion)},
 		{Pattern: "GET /v1/apps/deployments", Handler: http.HandlerFunc(s.listDeployments)},
 		{Pattern: "GET /v1/apps/deployments/{id}", Handler: http.HandlerFunc(s.getDeployment)},
-	}
+	}, s.engineRoutes()...)
 }
 
 // writeErr answers err: 404 for ErrNotFound, 400 for a bad name or number,
@@ -91,11 +112,11 @@ func writeErr(w http.ResponseWriter, err error) {
 	case errors.Is(err, ErrBadName):
 		code = http.StatusBadRequest
 	}
-	api.WriteJSON(w, code, api.Error{Error: err.Error()})
+	WriteError(w, code, map[int]string{404: "not_found", 400: "bad_name"}[code], err.Error())
 }
 
 func badRequest(w http.ResponseWriter, msg string) {
-	api.WriteJSON(w, http.StatusBadRequest, api.Error{Error: msg})
+	WriteError(w, http.StatusBadRequest, "bad_request", msg)
 }
 
 func (s *Daemon) listApps(w http.ResponseWriter, r *http.Request) {
@@ -104,7 +125,8 @@ func (s *Daemon) listApps(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	api.WriteJSON(w, http.StatusOK, AppList{list})
+	s.fill(r.Context(), list)
+	WriteJSON(w, http.StatusOK, AppList{list})
 }
 
 func (s *Daemon) getApp(w http.ResponseWriter, r *http.Request) {
@@ -113,7 +135,9 @@ func (s *Daemon) getApp(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	api.WriteJSON(w, http.StatusOK, a)
+	list := []App{a}
+	s.fill(r.Context(), list)
+	WriteJSON(w, http.StatusOK, list[0])
 }
 
 func (s *Daemon) environment(w http.ResponseWriter, r *http.Request) (int64, bool) {
@@ -135,7 +159,7 @@ func (s *Daemon) listVersions(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	api.WriteJSON(w, http.StatusOK, VersionList{list})
+	WriteJSON(w, http.StatusOK, VersionList{list})
 }
 
 func (s *Daemon) getVersion(w http.ResponseWriter, r *http.Request) {
@@ -153,7 +177,7 @@ func (s *Daemon) getVersion(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	api.WriteJSON(w, http.StatusOK, v)
+	WriteJSON(w, http.StatusOK, v)
 }
 
 func (s *Daemon) listDeployments(w http.ResponseWriter, r *http.Request) {
@@ -172,7 +196,7 @@ func (s *Daemon) listDeployments(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	api.WriteJSON(w, http.StatusOK, DeploymentList{list})
+	WriteJSON(w, http.StatusOK, DeploymentList{list})
 }
 
 func (s *Daemon) getDeployment(w http.ResponseWriter, r *http.Request) {
@@ -186,5 +210,5 @@ func (s *Daemon) getDeployment(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	api.WriteJSON(w, http.StatusOK, d)
+	WriteJSON(w, http.StatusOK, d)
 }

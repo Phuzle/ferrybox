@@ -1,0 +1,25 @@
+{
+  "title": "n8n",
+  "what": "Workflow automation: small jobs that run on a schedule or when something happens. You make its first user on its own page.",
+  "icon": "workflow",
+  "services": { "web": { "kind": "web", "port": 5678 } },
+  "questions": [
+    { "name": "TZ", "label": "Time zone", "default": "UTC", "help": "Like Europe/Berlin or Asia/Kolkata. Schedules run in it." },
+    { "name": "N8N_ENCRYPTION_KEY", "label": "Encryption key", "secret": true, "made_up": true, "length": 40, "help": "n8n locks saved logins with it. Keep it: without it they can't be read." }
+  ],
+  "backup": [{ "service": "web", "engine": "volume", "volume": "data" }],
+  "memory_mb": 1024,
+  "platforms": {
+    "web": {
+      "linux/amd64": "sha256:ff18419c60e40a4c4d74b17118d767619678f3f7b273ed99e66fc2b4307f1e1d",
+      "linux/arm64": "sha256:2286ee087456bfec5921c6836645f8d9c7dff310780dee8bfa26e6dadada98e6"
+    }
+  },
+  "about": {
+    "docs": "https://docs.n8n.io/hosting/",
+    "image": "https://hub.docker.com/r/n8nio/n8n",
+    "source": "https://github.com/n8n-io/n8n",
+    "license": "Sustainable Use License (fair-code: free to run for your own work; not open source)",
+    "logo": "none: n8n's logo is a trademark of n8n GmbH, so ferrybox shows a plain icon"
+  }
+}

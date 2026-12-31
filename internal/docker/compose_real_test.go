@@ -68,6 +68,7 @@ func TestRealCompose(t *testing.T) {
 				last = now
 			}
 			if j.Ended != nil {
+				g.x.wg.Wait() // the timeline is written right after that
 				t.Logf("%s %s: %s %v, made %v", j.Kind, j.State, j.Error, j.Notes, j.Made)
 				return j
 			}

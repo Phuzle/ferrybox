@@ -497,6 +497,40 @@ func (s *store) peaks(ctx context.Context) (map[string]int64, error) {
 	return out, detail.Err()
 }
 
+// lastReading is when Docker was last measured: to 10 seconds, or the hour if
+// that is long ago. It is zero if it never was.
+func lastReading(ctx context.Context, conn *sql.DB) (time.Time, error) {
+	rows, err := conn.QueryContext(ctx, `SELECT minute, points FROM docker_detail WHERE minute = (SELECT MAX(minute) FROM docker_detail)`)
+	if err != nil {
+		return time.Time{}, err
+	}
+	defer rows.Close()
+	last := int64(0)
+	for rows.Next() {
+		var minute int64
+		var b []byte
+		if err := rows.Scan(&minute, &b); err != nil {
+			return time.Time{}, err
+		}
+		for i, p := range unpack(b, slotsPerMinute, false) {
+			if p.ok {
+				last = max(last, minute*60+int64(i)*int64(slotLength/time.Second))
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return time.Time{}, err
+	}
+	if last == 0 {
+		var hour sql.NullInt64
+		if err := conn.QueryRowContext(ctx, `SELECT MAX(seen) FROM docker_series`).Scan(&hour); err != nil || !hour.Valid {
+			return time.Time{}, err
+		}
+		last = hour.Int64 * 3600
+	}
+	return time.Unix(last, 0).UTC(), nil
+}
+
 // size is how much of the database the history takes. It reads all of it.
 func (s *store) size(ctx context.Context) (int64, error) {
 	var sum int64

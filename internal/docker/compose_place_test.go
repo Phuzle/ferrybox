@@ -390,6 +390,7 @@ func TestPlacesCompose(t *testing.T) {
 			t.Fatal("it does not end")
 		}
 	}
+	x.wg.Wait() // the timeline is written right after that
 	if j.State != ComposeRunning {
 		t.Fatalf("%+v", j)
 	}

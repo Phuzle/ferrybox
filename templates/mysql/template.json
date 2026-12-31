@@ -1,0 +1,27 @@
+{
+  "title": "MySQL",
+  "what": "A MySQL database (8.4, long-term support), with its data in a volume and a daily backup.",
+  "icon": "database",
+  "services": { "db": { "kind": "data" } },
+  "questions": [
+    { "name": "MYSQL_DATABASE", "label": "Database name", "default": "app" },
+    { "name": "MYSQL_USER", "label": "User name", "default": "app", "not": ["root"], "help": "Not root: the image makes root by itself, with the root password." },
+    { "name": "MYSQL_PASSWORD", "label": "Password", "secret": true, "made_up": true },
+    { "name": "MYSQL_ROOT_PASSWORD", "label": "Root password", "secret": true, "made_up": true }
+  ],
+  "backup": [{ "service": "db", "engine": "mysql" }],
+  "memory_mb": 512,
+  "platforms": {
+    "db": {
+      "linux/amd64": "sha256:5f6879400661ce93f2d9080c9855cb8b3e2a65b1a509986abb21e78f44268b00",
+      "linux/arm64": "sha256:9383fe8488eed253a405b250b4bd621c7e9ad868b62002d71a310ee94feac17f"
+    }
+  },
+  "about": {
+    "docs": "https://dev.mysql.com/doc/refman/8.4/en/",
+    "image": "https://hub.docker.com/_/mysql",
+    "source": "https://github.com/mysql/mysql-server",
+    "license": "GPL-2.0 (with Oracle's exceptions)",
+    "logo": "none: MySQL and its dolphin are Oracle's trademarks, so ferrybox shows a plain icon"
+  }
+}

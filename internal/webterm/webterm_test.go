@@ -977,3 +977,50 @@ func TestLength(t *testing.T) {
 		}
 	}
 }
+
+// OpenRemote (apps part 8): the same unlock, host check and session as POST
+// /v1/terminals, with the command the caller gives.
+func TestOpenRemote(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, echo)
+	remoteCmd := `docker exec --interactive --tty 'shop-production-web-3' 'sh'`
+	var got []string
+	g.SSHRemote = func(_ daemon.Workspace, host, remote string) (Command, error) {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		got = append(got, host+" | "+remote)
+		return Command{Argv: []string{"/bin/sh", "-c", g.script, "ssh", host}, Env: append(os.Environ(), "TERM=xterm-256color")}, nil
+	}
+	routes := append(g.Routes(), api.Route{Pattern: "POST /v1/remote-test/{host}", Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		g.OpenRemote(w, r, r.PathValue("host"), remoteCmd, 0, 0)
+	})})
+	old := g.srv
+	t.Cleanup(old.Close)
+	g.srv = httptest.NewServer(api.ForHTTP(web.Handler(api.NewHTTPHandler(backend{}, routes...), g.auth, nil), []string{"ferrybox.localhost", remote}))
+
+	b := g.browser()
+	if e := b.do("POST", "/v1/remote-test/web", "", 423); !strings.Contains(e, `"locked"`) {
+		t.Error(e)
+	}
+	b.unlock()
+	b.do("POST", "/v1/remote-test/nope", "", 404)
+	var term Terminal
+	if err := json.Unmarshal([]byte(b.do("POST", "/v1/remote-test/web", "", 201)), &term); err != nil || term.ID == "" {
+		t.Fatal(term, err)
+	}
+	b.stream(term.ID, 0).until("host web size 24 80 pid ")
+	g.mu.Lock()
+	if len(got) != 1 || got[0] != "web | "+remoteCmd {
+		t.Errorf("ssh got %q", got)
+	}
+	g.mu.Unlock()
+	if l := b.list().Terminals; len(l) != 1 || l[0].ID != term.ID {
+		t.Errorf("list = %+v", l)
+	}
+
+	// Not offered without SSHRemote.
+	g.mu.Lock()
+	g.SSHRemote = nil
+	g.mu.Unlock()
+	b.do("POST", "/v1/remote-test/web", "", 501)
+}

@@ -177,6 +177,11 @@ jobs:
           FERRYBOX_EXPECT_CLIENT: "1"
         run: go test -count=1 -run '^TestDashboardFeatures$' ./cmd/ferrybox
 
+      # The Apps screens' own calls (api.ts) against a walked daemon.
+      - name: the Apps screens' calls against a daemon
+        working-directory: .
+        run: go test -count=1 -run '^TestScreensCalls$' ./internal/apps
+
   web:
     name: Dashboard
     runs-on: ubuntu-latest

@@ -190,8 +190,10 @@ type Environment struct {
 	Deployment *Deployment `json:"deployment,omitempty"`
 	// ProxyError is the last failed load of its sites into Caddy, in words;
 	// "" when Caddy has what the record says.
-	ProxyError string    `json:"proxy_error,omitempty"`
-	Created    time.Time `json:"created"`
+	ProxyError string `json:"proxy_error,omitempty"`
+	// Stopped: Stop stopped it; Start, or a version that runs, ends that.
+	Stopped bool      `json:"stopped,omitempty"`
+	Created time.Time `json:"created"`
 }
 
 // UpdateMode: what happens when the source has something new.
@@ -572,6 +574,14 @@ type Plan struct {
 	// that is not Parallel). The services are marked in Services.
 	Gap      bool     `json:"gap"`
 	Warnings []string `json:"warnings,omitempty"`
+	// Reads are the variables the version's file reads (\${NAME}): New app
+	// lists them (T-116 should 13).
+	Reads []string `json:"reads,omitempty"`
+	// Missing: the variables the file needs that have no value; the plan
+	// is refused until they have one.
+	Missing []string `json:"missing,omitempty"`
+	// Domains are a new app's domains with their DNS check (section 10).
+	Domains []Domain `json:"domains,omitempty"`
 	// Refused says why it cannot be done; Confirm is then empty.
 	Refused string     `json:"refused,omitempty"`
 	Confirm string     `json:"confirm,omitempty"`
