@@ -1,0 +1,19 @@
+{
+  "services": {
+    "web": {
+      "image": "nginx:1.30.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce",
+      "volumes": ["site:/usr/share/nginx/html:ro"],
+      "expose": ["80"],
+      "healthcheck": {
+        "test": ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/ || exit 1"],
+        "interval": "5s",
+        "timeout": "5s",
+        "retries": 12,
+        "start_period": "10s"
+      }
+    }
+  },
+  "volumes": {
+    "site": {}
+  }
+}

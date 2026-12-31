@@ -1,0 +1,19 @@
+{
+  "title": "Redis",
+  "what": "A Redis store with a password, saved to a volume as it goes.",
+  "icon": "database-zap",
+  "services": { "cache": { "kind": "data" } },
+  "questions": [
+    { "name": "REDIS_PASSWORD", "label": "Password", "secret": true, "made_up": true }
+  ],
+  "backup": [{ "service": "cache", "engine": "redis" }],
+  "memory_mb": 128,
+  "platforms": { "cache": { "linux/amd64": "sha256:551bb7499873269d07c133c9f1b24820fdb9f5b08e5feade1bd3ed36abee3f07", "linux/arm64": "sha256:aecbf70f03da1cad9e3f7d49e7ec2dc51eea99267dba34f2c422049ca863e2cd" } },
+  "about": {
+    "docs": "https://redis.io/docs/latest/operate/oss_and_stack/",
+    "image": "https://hub.docker.com/_/redis",
+    "source": "https://github.com/redis/redis",
+    "license": "AGPL-3.0, RSALv2 or SSPLv1, as you choose (Redis 8 and later)",
+    "logo": "none: Redis and its logo are trademarks of Redis Ltd., so ferrybox shows a plain icon"
+  }
+}
