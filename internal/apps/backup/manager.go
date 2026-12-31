@@ -61,7 +61,7 @@ type Restore struct {
 	// Warning is what went wrong that did not stop it.
 	Warning string `json:"warning,omitempty"`
 	// NotCopied is what the database in use has that the restored one has
-	// not (Engine.NotCopied), as sentences.
+	// not (Engine.NotCopied), as a sentence.
 	NotCopied string    `json:"not_copied,omitempty"`
 	CanGoBack bool      `json:"can_go_back"`
 	Made      time.Time `json:"made"`
@@ -290,7 +290,7 @@ func (m *Manager) load(id int64, p Plan, open Opener) {
 		if m.Log != nil {
 			m.Log.Warn("restore: could not read what is not copied", "id", id, "err", err)
 		}
-		not = "ferrybox could not read whether the database has settings of its own or lets only some users connect: a restore does not copy those, so look before you swap."
+		not = "ferrybox could not read whether the database has settings of its own: a restore does not copy those, so look before you swap."
 	}
 	if _, err := m.DB.ExecContext(context.WithoutCancel(ctx), `UPDATE apps_backup_restores SET not_copied = ? WHERE id = ?`, not, id); err != nil && m.Log != nil {
 		m.Log.Error("restore: could not save what is not copied", "id", id, "err", err)

@@ -26,7 +26,7 @@ type fakePG struct {
 	calls   []string // ops and statements that change something
 	failSQL string   // a statement that fails
 	others  string   // roles that own tables, not the database's owner
-	beside  string   // settings and connect rights (notCopied's rows)
+	beside  string   // its settings (notCopied's rows)
 }
 
 var (
@@ -91,6 +91,15 @@ func (f *fakePG) Run(_ context.Context, argv []string, stdin io.Reader, stdout i
 		return nil
 	}
 	switch {
+	case strings.Contains(in, "RENAME TO"):
+		m := pgRenameRE.FindAllStringSubmatch(in, -1)
+		f.calls = append(f.calls, fmt.Sprintf("swap %s>%s %s>%s", m[0][1], m[0][2], m[1][1], m[1][2]))
+		a, b := f.dbs[m[0][1]], f.dbs[m[1][1]]
+		delete(f.dbs, m[0][1])
+		delete(f.dbs, m[1][1])
+		f.dbs[m[0][2]], f.dbs[m[1][2]] = a, b
+	case strings.HasPrefix(in, "REVOKE CONNECT, TEMPORARY ON DATABASE"):
+		f.calls = append(f.calls, "close")
 	case strings.Contains(in, "pg_db_role_setting"):
 		return say(f.beside)
 	case strings.Contains(in, "relowner"):
@@ -118,13 +127,6 @@ func (f *fakePG) Run(_ context.Context, argv []string, stdin io.Reader, stdout i
 		n := pgDropRE.FindStringSubmatch(in)[1]
 		f.calls = append(f.calls, "drop "+n)
 		delete(f.dbs, n)
-	case strings.Contains(in, "RENAME TO"):
-		m := pgRenameRE.FindAllStringSubmatch(in, -1)
-		f.calls = append(f.calls, fmt.Sprintf("swap %s>%s %s>%s", m[0][1], m[0][2], m[1][1], m[1][2]))
-		a, b := f.dbs[m[0][1]], f.dbs[m[1][1]]
-		delete(f.dbs, m[0][1])
-		delete(f.dbs, m[1][1])
-		f.dbs[m[0][2]], f.dbs[m[1][2]] = a, b
 	case strings.Contains(in, "pg_relation_size"):
 		return say(fmt.Sprintf("public.items\t%d\t8192\nsize\t9000\n", f.dbs[name]))
 	case strings.Contains(in, "FROM pg_database WHERE datname"):

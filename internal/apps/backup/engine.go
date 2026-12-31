@@ -226,7 +226,7 @@ func (e *Engine) Look(ctx context.Context, t Target, name string) (Look, error) 
 
 // NotCopied says what the database in use has that a restore does not bring
 // along ("" for nothing), for the user to see before the swap: PostgreSQL
-// keeps some settings and rights beside the database, not in its dump.
+// keeps a database's settings beside it, not in its dump.
 func (e *Engine) NotCopied(ctx context.Context, t Target) (string, error) {
 	if t.Kind != Postgres {
 		return "", nil

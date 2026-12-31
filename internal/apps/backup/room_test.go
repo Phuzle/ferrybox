@@ -94,7 +94,7 @@ func TestRedisMemory(t *testing.T) {
 // the swap, and stays said after it.
 func TestNotCopied(t *testing.T) {
 	ctx := context.Background()
-	f := &fakePG{dbs: map[string]int64{"shop": 1}, free: 10 << 30, beside: "setting\tsearch_path\nsetting\twork_mem for shop_read\nconnect\tapp\nconnect\tshop_read\nclosed\t\n"}
+	f := &fakePG{dbs: map[string]int64{"shop": 1}, free: 10 << 30, beside: "search_path\nwork_mem for shop_read\n"}
 	m := testManager(t, f)
 	tg := Target{Kind: Postgres, Container: "db", Database: "shop"}
 	_, err := m.Begin(ctx, "s", "db", "x", tg, opener(pgDump), "")
@@ -107,8 +107,7 @@ func TestNotCopied(t *testing.T) {
 		t.Fatal(err)
 	}
 	r = waitState(t, m, r.ID)
-	want := "The settings of shop are not in a backup: after the swap, set them again (search_path, work_mem for shop_read). " +
-		"Only some users may connect to shop now. After the swap every user of this server may, until you take that away again and let only these in: app, shop_read."
+	want := "The settings of shop are not in a backup: after the swap, set them again (search_path, work_mem for shop_read)."
 	if r.State != StateReady || r.NotCopied != want {
 		t.Fatalf("%s %q", r.State, r.NotCopied)
 	}
@@ -174,5 +173,59 @@ func TestEmptyDump(t *testing.T) {
 	s := &Service{Snapshots: func(context.Context, Data, string) (Opener, error) { return nil, ErrNotFound }}
 	if s.emptyDump(ctx, Data{}, Link{}, "t1") {
 		t.Error("a snapshot that can't be read is said to be empty")
+	}
+}
+
+// swapSQL keeps what the swap's own transaction runs.
+type swapSQL struct {
+	*fakePG
+	got string
+}
+
+func (s *swapSQL) Run(ctx context.Context, argv []string, in io.Reader, out io.Writer) error {
+	for _, a := range argv {
+		if strings.Contains(a, "RENAME TO") {
+			s.got = a
+		}
+	}
+	return s.fakePG.Run(ctx, argv, in, out)
+}
+
+// The new database is closed before anything is loaded; the rights go in
+// between the two renames, and only into a restore, not on the way back.
+func TestRightsCarriedOver(t *testing.T) {
+	ctx := context.Background()
+	f := &swapSQL{fakePG: &fakePG{dbs: map[string]int64{"shop": 1}, free: 10 << 30}}
+	e := &Engine{Run: f}
+	tg := Target{Kind: Postgres, Container: "db", Database: "shop"}
+	p, err := e.Prepare(ctx, tg, strings.NewReader(pgDump))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Load(ctx, p, strings.NewReader(pgDump)); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(f.changes(), ", "); got != "create "+p.Aside+", close, load "+p.Aside {
+		t.Fatalf("the load: %s", got)
+	}
+	if _, err := e.Swap(ctx, tg, p.Aside, p.Before, p.Key); err != nil {
+		t.Fatal(err)
+	}
+	_, tx, _ := strings.Cut(f.got, "BEGIN;\n")
+	first, rights, last := strings.Index(tx, `RENAME TO "`+p.Before), strings.Index(tx, pgRights(p.Before, p.Aside)), strings.Index(tx, `RENAME TO "shop"`)
+	if first < 0 || rights < first || last < rights || !strings.HasSuffix(tx, "COMMIT;\n") {
+		t.Fatalf("not one transaction with the rights between the renames:\n%s", f.got)
+	}
+	if _, err := e.Swap(ctx, tg, p.Before, p.Aside, p.Key); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(f.got, "GRANT") {
+		t.Fatalf("the way back changes rights:\n%s", f.got)
+	}
+
+	// Not closed: the new database goes again, nothing is loaded.
+	f.fakePG = &fakePG{dbs: map[string]int64{"shop": 1}, free: 10 << 30, failSQL: "REVOKE CONNECT, TEMPORARY"}
+	if _, err := e.Load(ctx, p, strings.NewReader(pgDump)); err == nil || len(f.dbs) != 1 {
+		t.Fatalf("loaded into an open database: %v %v", err, f.dbs)
 	}
 }

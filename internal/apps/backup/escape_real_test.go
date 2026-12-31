@@ -30,11 +30,15 @@ func TestRealEscape(t *testing.T) {
 	t.Run(MySQL, func(t *testing.T) { escapeMy(t, pw) })
 }
 
-// escapeBox starts image without a network and gives its name.
+// escapeBox starts image without a network and gives its name
+// (FERRYBOX_DB_NAME, if set).
 func escapeBox(t *testing.T, image string, env ...string) string {
 	b := make([]byte, 3)
 	_, _ = rand.Read(b)
-	name := "t119-esc-" + hex.EncodeToString(b)
+	name := os.Getenv("FERRYBOX_DB_NAME")
+	if name == "" {
+		name = "t119-esc-" + hex.EncodeToString(b)
+	}
 	args := []string{"run", "-d", "--name", name, "--network", "none", "--memory", "768m", "--label", "t119=1"}
 	for _, e := range env {
 		args = append(args, "-e", e)

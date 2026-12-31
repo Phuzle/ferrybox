@@ -117,9 +117,8 @@ CREATE OR REPLACE FUNCTION fbx_mark(int) RETURNS int LANGUAGE plpgsql IMMUTABLE 
 		t.Errorf("a plain database: %q %v", s, err)
 	}
 	run("CREATE ROLE reader; ALTER DATABASE shop SET app.key TO 'marker-value'; ALTER ROLE reader IN DATABASE shop SET work_mem TO '8MB'")
-	run("REVOKE CONNECT ON DATABASE shop FROM PUBLIC; GRANT CONNECT ON DATABASE shop TO reader")
-	if s, err := e.NotCopied(ctx, target); err != nil || !strings.Contains(s, "(app.key, work_mem for reader)") || !strings.Contains(s, "only these in: app, reader") || strings.Contains(s, "marker-value") {
-		t.Errorf("settings and connect rights: %q %v", s, err)
+	if s, err := e.NotCopied(ctx, target); err != nil || !strings.Contains(s, "(app.key, work_mem for reader)") || strings.Contains(s, "marker-value") {
+		t.Errorf("settings: %q %v", s, err)
 	}
 
 	if _, err := e.Swap(ctx, target, p.Aside, p.Before, p.Key); err != nil {

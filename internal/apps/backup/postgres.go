@@ -116,8 +116,17 @@ func (p *pgDriver) create(ctx context.Context, name, _ string) error {
 	if len(rows) > 0 && len(rows[0]) == 3 {
 		q += " ENCODING " + qlit(rows[0][0]) + " LC_COLLATE " + qlit(rows[0][1]) + " LC_CTYPE " + qlit(rows[0][2])
 	}
-	_, err = p.sql(ctx, "postgres", q+";\n")
-	return err
+	// Closed from the start: nobody but its owner (the load's role) and the
+	// server's superusers get in before the swap gives it the rights of the
+	// one in use. No connections at all until that is done.
+	if _, err = p.sql(ctx, "postgres", q+" ALLOW_CONNECTIONS false;\n"); err != nil {
+		return err
+	}
+	_, err = p.sql(ctx, "postgres", "REVOKE CONNECT, TEMPORARY ON DATABASE "+qident(name)+" FROM PUBLIC;\nALTER DATABASE "+qident(name)+" ALLOW_CONNECTIONS true;\n")
+	if err != nil {
+		return errors.Join(err, p.drop(context.WithoutCancel(ctx), name, ""))
+	}
+	return nil
 }
 
 // owner is the owner of the database in use.
@@ -153,46 +162,48 @@ ORDER BY 1;
 	return l, owner, err
 }
 
-// notCopied names the settings (ALTER DATABASE SET) of the database in use
-// and who may connect to it when not everyone may. Never a setting's value:
-// some apps keep a secret in one.
+// notCopied names the settings (ALTER DATABASE SET) of the database in use.
+// Never a setting's value: some apps keep a secret in one.
 func (p *pgDriver) notCopied(ctx context.Context) (string, error) {
-	db := "(SELECT oid FROM pg_database WHERE datname = " + qlit(p.t.Database) + ")"
 	rows, err := p.sql(ctx, "postgres", `SET default_transaction_read_only = on;
-SELECT DISTINCT 'setting', split_part(c, '=', 1) || CASE WHEN s.setrole = 0 THEN '' ELSE ' for ' || pg_get_userbyid(s.setrole)::text END
-FROM pg_db_role_setting s, unnest(s.setconfig) c WHERE s.setdatabase = `+db+` ORDER BY 2;
-SELECT DISTINCT 'connect', CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee)::text END
-FROM pg_database d, aclexplode(d.datacl) a WHERE d.oid = `+db+` AND a.privilege_type = 'CONNECT' ORDER BY 2;
-SELECT 'closed', '' FROM pg_database d WHERE d.oid = `+db+` AND d.datacl IS NOT NULL
-  AND NOT EXISTS (SELECT 1 FROM aclexplode(d.datacl) a WHERE a.grantee = 0 AND a.privilege_type = 'CONNECT');
+SELECT DISTINCT split_part(c, '=', 1) || CASE WHEN s.setrole = 0 THEN '' ELSE ' for ' || pg_get_userbyid(s.setrole)::text END
+FROM pg_db_role_setting s, unnest(s.setconfig) c WHERE s.setdatabase = (SELECT oid FROM pg_database WHERE datname = `+qlit(p.t.Database)+`) ORDER BY 1;
 `)
-	if err != nil {
+	if err != nil || len(rows) == 0 {
 		return "", err
 	}
-	var settings, who []string
-	closed := false
+	var names []string
 	for _, r := range rows {
-		switch {
-		case r[0] == "closed":
-			closed = true
-		case len(r) == 2 && r[0] == "setting":
-			settings = append(settings, clip(r[1]))
-		case len(r) == 2 && r[0] == "connect":
-			who = append(who, clip(r[1]))
-		}
+		names = append(names, clip(r[0]))
 	}
-	var out []string
-	if len(settings) > 0 {
-		out = append(out, "The settings of "+p.t.Database+" are not in a backup: after the swap, set them again ("+strings.Join(settings, ", ")+").")
-	}
-	if closed {
-		s := "Only some users may connect to " + p.t.Database + " now. After the swap every user of this server may, until you take that away again"
-		if len(who) > 0 {
-			s += " and let only these in: " + strings.Join(who, ", ")
-		}
-		out = append(out, s+".")
-	}
-	return strings.Join(out, " "), nil
+	return "The settings of " + p.t.Database + " are not in a backup: after the swap, set them again (" + strings.Join(names, ", ") + ").", nil
+}
+
+// pgRights gives database to the owner and the rights (CONNECT, CREATE,
+// TEMPORARY) of database from, as SQL for the swap's own transaction. No
+// rights kept in from means the server's defaults. Who has a right and who
+// may pass it on is the same after it; all of it is granted by the owner,
+// whoever granted it before. It ends with an error, so with no swap, when
+// the two are not the same at the end.
+func pgRights(from, to string) string {
+	return "DO $fbx$ DECLARE was text := " + qlit(from) + "; new text := " + qlit(to) + `; r record; own oid; acl aclitem[];
+BEGIN
+  SELECT datdba, coalesce(datacl, acldefault('d', datdba)) INTO STRICT own, acl FROM pg_database WHERE datname = was;
+  EXECUTE format('ALTER DATABASE %I OWNER TO %I', new, pg_get_userbyid(own));
+  FOR r IN SELECT DISTINCT a.grantee FROM pg_database d, aclexplode(coalesce(d.datacl, acldefault('d', d.datdba))) a WHERE d.datname = new LOOP
+    EXECUTE format('REVOKE ALL ON DATABASE %I FROM %s CASCADE', new, CASE WHEN r.grantee = 0 THEN 'PUBLIC' ELSE quote_ident(pg_get_userbyid(r.grantee)) END);
+  END LOOP;
+  FOR r IN SELECT a.grantee, a.privilege_type, bool_or(a.is_grantable) AND a.grantee <> own AS more FROM aclexplode(acl) a GROUP BY a.grantee, a.privilege_type LOOP
+    EXECUTE format('GRANT %s ON DATABASE %I TO %s', r.privilege_type, new, CASE WHEN r.grantee = 0 THEN 'PUBLIC' ELSE quote_ident(pg_get_userbyid(r.grantee)) END)
+      || CASE WHEN r.more THEN ' WITH GRANT OPTION' ELSE '' END;
+  END LOOP;
+  IF EXISTS (SELECT 1 FROM (SELECT a.grantee, a.privilege_type, bool_or(a.is_grantable) AND a.grantee <> own AS more FROM aclexplode(acl) a GROUP BY 1, 2) x
+    FULL JOIN (SELECT a.grantee, a.privilege_type, bool_or(a.is_grantable) AND a.grantee <> own AS more FROM pg_database d, aclexplode(d.datacl) a WHERE d.datname = new GROUP BY 1, 2) y
+    USING (grantee, privilege_type) WHERE x.more IS DISTINCT FROM y.more) THEN
+    RAISE EXCEPTION 'who may use the database could not be carried over';
+  END IF;
+END $fbx$;
+`
 }
 
 // loadRole is the user a load into name runs as, made for it and removed
@@ -413,8 +424,15 @@ func (p *pgDriver) swap(ctx context.Context, in, out, _ string) error {
 	// session of the server's own (autovacuum) makes it fail, and it is
 	// tried again for a while.
 	who := "FROM pg_stat_activity WHERE datname IN (" + qlit(live) + ", " + qlit(in) + ") AND backend_type = 'client backend' AND pid <> pg_backend_pid()"
+	// A restore gets the rights of the one in use, read once the rename has
+	// locked it, so that a closed database stays closed. The way back keeps
+	// the old one's own: it is the same database under its name again.
+	rights := ""
+	if !strings.HasPrefix(in, live+"_before_") {
+		rights = pgRights(out, in)
+	}
 	q := "DO $fbx$ BEGIN IF EXISTS (SELECT 1 " + who + ") THEN RAISE EXCEPTION 'ferrybox-clients: %', (SELECT string_agg(DISTINCT coalesce(nullif(usename, ''), '?') || ' from ' || coalesce(host(client_addr), 'this server'), ', ') " + who + "); END IF; END $fbx$;\n" +
-		"BEGIN;\nALTER DATABASE " + qident(live) + " RENAME TO " + qident(out) + ";\n" +
+		"BEGIN;\nALTER DATABASE " + qident(live) + " RENAME TO " + qident(out) + ";\n" + rights +
 		"ALTER DATABASE " + qident(in) + " RENAME TO " + qident(live) + ";\nCOMMIT;\n"
 	_, err = p.runWith(ctx, orRun(p.q, p.r), "swap", q, nil, hoIn, in, hoPG)
 	if err != nil && strings.Contains(err.Error(), "ferrybox-clients: ") {

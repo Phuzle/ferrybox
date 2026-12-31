@@ -17,4 +17,4 @@ After a swap, the database from before is kept beside it, so you can go back.
 
 ferrybox checks first that the disk has room for both. Redis keeps its data in memory, so for Redis it checks the memory too. If there is not enough, it says so and changes nothing.
 
-A PostgreSQL backup does not hold the database's own settings (`ALTER DATABASE … SET`), nor who may connect to it. If your database has some, the page names them before you swap, so you can set them again.
+A PostgreSQL backup does not hold the database's own settings (`ALTER DATABASE … SET`). If your database has some, the page names them before you swap, so you can set them again. Who may connect to the database stays the same: until the swap, no app can connect to the loaded copy.
