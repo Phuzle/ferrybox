@@ -168,7 +168,6 @@ func escapePG(t *testing.T, pw string) {
 }
 
 func escapeMy(t *testing.T, pw string) {
-	ctx := context.Background()
 	box := escapeBox(t, "mariadb:11.8", "MARIADB_ROOT_PASSWORD="+pw, "MARIADB_DATABASE=shop")
 	sql := []string{"sh", "-c", `MYSQL_PWD="$MARIADB_ROOT_PASSWORD" mariadb -uroot -N -B shop -e "$1"`, "sh"}
 	ready(t, box, append(sql, "CREATE TABLE IF NOT EXISTS items (id int PRIMARY KEY); INSERT IGNORE INTO items VALUES (1)")...)
@@ -184,6 +183,13 @@ func escapeMy(t *testing.T, pw string) {
 	if l, rest, ok := strings.Cut(base, "\n"); ok && strings.HasPrefix(l, "/*M!999999") {
 		base = rest
 	}
+	escapeMyWays(t, box, base)
+}
+
+// escapeMyWays tries each way against the server in box, put into base, a
+// dump of its database shop.
+func escapeMyWays(t *testing.T, box, base string) {
+	ctx := context.Background()
 	ways := []evil{
 		{"client command", "\\! touch /tmp/fbx-marker-m1\n"},
 		{"system", "system touch /tmp/fbx-marker-m2\n"},
