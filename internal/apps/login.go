@@ -26,7 +26,8 @@ func (l Login) pair() string {
 	return base64.StdEncoding.EncodeToString([]byte(l.Username + ":" + l.Password))
 }
 
-func (l Login) basic() string { return "Basic " + l.pair() }
+// Basic is the Authorization header for l.
+func (l Login) Basic() string { return "Basic " + l.pair() }
 
 // ErrNeedsLogin is a private image that ferrybox has no login for, or one
 // whose login does not open it. NeedsLoginError says which registry.

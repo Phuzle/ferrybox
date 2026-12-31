@@ -332,7 +332,7 @@ func (s *registrySession) signIn(ctx context.Context, challenge string, try int)
 func (s *registrySession) token(ctx context.Context, l *Login) error {
 	scheme, rest, _ := strings.Cut(s.challenge, " ")
 	if strings.EqualFold(scheme, "Basic") && l != nil {
-		s.auth = l.basic()
+		s.auth = l.Basic()
 		return nil
 	}
 	if !strings.EqualFold(scheme, "Bearer") {
@@ -359,7 +359,7 @@ func (s *registrySession) token(ctx context.Context, l *Login) error {
 		return err
 	}
 	if l != nil {
-		req.Header.Set("Authorization", l.basic())
+		req.Header.Set("Authorization", l.Basic())
 	}
 	resp, err := s.r.client().Do(req)
 	if err != nil {

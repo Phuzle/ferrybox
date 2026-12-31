@@ -71,7 +71,7 @@ func newRig(t *testing.T) *rig {
 		Registry:    &apps.Registry{HTTP: reg.Client(), Base: map[string]string{"registry.example.test": reg.URL}},
 		Links:       func(string) apps.HostLink { return nil },
 	}
-	r.svc = New(r.apps)
+	r.svc = New(r.apps, nil)
 	r.svc.quiet = true // the test looks at the end dates itself
 	r.svc.Unlocked = func(*http.Request) bool { return r.open }
 	h := host{dir, d, slog.New(slog.NewTextHandler(r.log, &slog.HandlerOptions{Level: slog.LevelDebug}))}

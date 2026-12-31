@@ -1,9 +1,33 @@
 ---
 title: Code and images
-description: Logins for private images, how ferrybox keeps them, and what a host gets.
+description: Put an app online from a repo or a folder, and add logins for private images.
 ---
 
-[Code and images](dashboard:/apps/code) lists what ferrybox signs in with to fetch what your apps are made from.
+An app's compose file can come from a repo. [Code and images](dashboard:/apps/code) lists what ferrybox signs in with to fetch it and private images.
+
+## Code
+
+In **New app**, pick **Code**, then where it is:
+
+| Way | For | It uses |
+| --- | --- | --- |
+| **GitHub, with gh** | Your repos on github.com | The GitHub CLI's sign-in on this Mac |
+| **A folder on this Mac** | A repo you have here | What is committed there, never unsaved changes |
+| **Git address** | GitLab, Gitea, your own server | Your ssh keys, or nothing for a public repo over https |
+
+The repo needs a `compose.yaml` (or `compose.yml`, `docker-compose.yaml`, `docker-compose.yml`) at its top, whose services use ready images. Building an app from its code comes later: until then, a service with only `build:` stops the plan and says so.
+
+To change where an app's compose file comes from, open the app's **Settings** and choose **Change**. What runs stays until the next deployment.
+
+### What ferrybox does with a repo
+
+- It fetches one branch's newest commit, reads the compose file, and deletes its copy. Nothing in the repo runs on this Mac: no hooks, no filters, no submodules, no Git LFS.
+- It goes only over https or ssh. A server that sends it to another kind of address is not followed.
+- It refuses a repo with a link that leads out of it, one larger than 500 MB, and one that takes longer than 10 minutes.
+- Forks and pull requests are never deployed. With a git address ferrybox can't see whether a repo is a fork, so check whose repo it is.
+- A server ferrybox reaches over ssh must be known to this Mac: connect to it once in a terminal and check its key.
+
+Picking code asks for the dashboard password, because ferrybox reads it with your keys and logins.
 
 ## Image logins
 

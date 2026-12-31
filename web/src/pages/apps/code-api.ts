@@ -2,7 +2,7 @@
 // apps-api sections 1 and 7, internal/apps/code.
 
 import { request } from "@/lib/api"
-import { ask, confirmed, type FirstAnswer } from "@/pages/apps/api"
+import { ask, confirmed, type App, type FirstAnswer, type SourceRef } from "@/pages/apps/api"
 
 // Login is a registry's login as the daemon tells of it: never its token.
 export type Login = {
@@ -16,12 +16,17 @@ export type Login = {
 
 export type NewLogin = { registry: string; username: string; token: string; expires?: string; replace?: boolean }
 
-export const codeKeys = { logins: "/v1/apps/registry-logins" }
+// Repo is one to pick from; a fork can't be.
+export type Repo = { repo: string; branch: string; private?: boolean; fork?: boolean }
+
+export const codeKeys = { logins: "/v1/apps/registry-logins", ghRepos: "/v1/apps/code/gh/repos" }
 
 export const codeApi = {
   addLogin: (l: NewLogin) => request<Login>("POST", codeKeys.logins, l),
   removeLogin: (id: number) => ask<FirstAnswer>("DELETE", `${codeKeys.logins}/${id}`),
   removeLoginYes: (id: number, token: string) => request<void>("DELETE", confirmed(`${codeKeys.logins}/${id}`, token)),
+  // The daemon reads it first: a source it can't read is not kept.
+  setSource: (app: string, s: SourceRef) => request<App>("PUT", `/v1/apps/${encodeURIComponent(app)}/source`, s),
 }
 
 // tokenHelp says how to make the token for a registry, and which rights it

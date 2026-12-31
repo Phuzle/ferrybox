@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os/exec"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"time"
@@ -29,23 +31,32 @@ type Service struct {
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
 
+	src    *Source
 	tokens confirm.Tokens
 	quiet  bool // tests: Start starts no loop
 }
 
-// New gives the service, and gives d's engine the image logins: before the
-// engine starts, for it goes on at once with what a restart cut off.
-func New(d *apps.Daemon) *Service {
-	s := &Service{Apps: d}
+// New gives the service, and gives d's engine the image logins and the code:
+// before the engine starts, for it goes on at once with what a restart cut
+// off. tool finds a program (git, gh, ssh); nil looks on the PATH.
+func New(d *apps.Daemon, tool func(name string) (string, error)) *Service {
+	if tool == nil {
+		tool = exec.LookPath
+	}
+	s := &Service{Apps: d, src: &Source{git: &git{tool: tool}}}
 	d.UseLogins(s.Login)
+	d.AddSource(s.src)
 	return s
 }
 
 // Name is the service's name in the daemon's log.
 func (s *Service) Name() string { return "apps-code" }
 
-// Start starts the look at the logins' end dates.
+// Start clears what a killed ferrybox left, and starts the look at the
+// logins' end dates.
 func (s *Service) Start(ctx context.Context, h daemon.Host) (func(context.Context) error, error) {
+	s.src.git.tmp = filepath.Join(h.Workspace().Dir, "tmp", "apps-code")
+	s.src.git.sweep()
 	if s.quiet {
 		return nil, nil
 	}
@@ -76,6 +87,9 @@ func (s *Service) Routes() []api.Route {
 		{Pattern: "GET /v1/apps/registry-logins", Handler: http.HandlerFunc(s.listLogins)},
 		{Pattern: "POST /v1/apps/registry-logins", Handler: http.HandlerFunc(s.addLogin)},
 		{Pattern: "DELETE /v1/apps/registry-logins/{id}", Handler: http.HandlerFunc(s.removeLogin)},
+		{Pattern: "GET /v1/apps/code/gh/repos", Handler: http.HandlerFunc(s.listGHRepos)},
+		{Pattern: "POST /v1/apps/code/check", Handler: http.HandlerFunc(s.checkCode)},
+		{Pattern: "PUT /v1/apps/{app}/source", Handler: http.HandlerFunc(s.setSource)},
 	}
 }
 

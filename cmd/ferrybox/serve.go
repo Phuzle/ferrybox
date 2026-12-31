@@ -150,7 +150,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	opts.Services = append(opts.Services, monitoring)   // after askpass and the ssh settings
 	opts.Services = append(opts.Services, updater)
 	appsDaemon := &apps.Daemon{Unlocked: terminals.Unlocked}
-	appsCode := code.New(appsDaemon) // Apps part 12: image logins; before the engine starts
+	appsCode := code.New(appsDaemon, aws.LookTool) // Apps part 12: image logins and code; before the engine starts
 	appsCode.Unlocked = terminals.Unlocked
 	opts.Services = append(opts.Services, appsDaemon) // Apps: the record and its routes (parts add theirs after it)
 	opts.Services = append(opts.Services, &proxy.Service{Apps: appsDaemon, Setup: setups, Unlocked: terminals.Unlocked, SSHHosts: func() []string {

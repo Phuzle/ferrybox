@@ -1,8 +1,11 @@
-// The mock's image logins (part 12), for /apps/code and New app. They stay
+// The mock's image logins and code (part 12), for /apps/code, New app and an
+// app's Settings. A repo, folder or address with "missing" in it is not
+// there, and one with "build" has no compose file. The logins stay
 // in memory until the mock restarts. A token with "wrong" in it is refused
 // by its registry; one is there already and ends soon.
 
-import type { Login, NewLogin } from "../src/pages/apps/code-api"
+import type { SourceRef } from "../src/pages/apps/api"
+import type { Login, NewLogin, Repo } from "../src/pages/apps/code-api"
 import type { AppsRoute } from "./apps"
 import { iso } from "./fixtures/types"
 import { json, sleep } from "./monitor"
@@ -22,9 +25,31 @@ export function needsLogin(image: string): Response | undefined {
   return fail(400, "image_login", `The image ${image} needs a login for ${registry}.`, { registry })
 }
 
+const repos: Repo[] = [
+  { repo: "example/shop", branch: "main", private: true },
+  { repo: "example/wiki", branch: "main" },
+  { repo: "ana/shop-fork", branch: "main", fork: true },
+  { repo: "ana/build-me", branch: "develop", private: true },
+  ...Array.from({ length: 24 }, (_, i) => ({ repo: `example/service-${i + 1}`, branch: "main", private: i % 3 === 0 })),
+]
+
+export const codeCompose = "services:\n  web:\n    image: ghcr.io/example/shop:1.4\n  worker:\n    image: ghcr.io/example/shop:1.4\n  db:\n    image: postgres:17\n"
+
+// codeProblem is what ferrybox says of code it can't take.
+export function codeProblem(s: SourceRef): string | undefined {
+  const at = s.repo ?? s.folder ?? s.url ?? ""
+  if (s.via === "git" && !/^(https:\/\/[^@?#\s-][^@?#\s]*\/|ssh:\/\/|[\w.-]+@[\w.-]+:)[^\s]+$/.test(at)) return "Write the address as https://host/owner/repo, ssh://git@host/repo or git@host:owner/repo."
+  if (s.via === "folder" && !at.startsWith("/")) return "Give the folder's whole path, from /."
+  if (repos.find((r) => r.repo === at)?.fork) return "It is a fork. ferrybox deploys no forks: pick the repo it came from, or your own copy of it that is no fork."
+  if (at.includes("missing")) return "There is no such repo, or it is private."
+  if (at.includes("build")) return "It has no compose.yaml at its top. ferrybox runs ready images for now; building an app from its code comes later."
+  return undefined
+}
+
 const stateFor = (expires?: string): Login["state"] => (!expires ? "ok" : Date.parse(expires) < Date.now() ? "ended" : Date.parse(expires) < Date.now() + 14 * day ? "soon" : "ok")
 
 export const codeRoutes: AppsRoute[] = [
+  { method: "GET", pattern: "/v1/apps/code/gh/repos", handle: () => json(200, { repos }) },
   { method: "GET", pattern: "/v1/apps/registry-logins", handle: () => json(200, { logins }) },
   { method: "POST", pattern: "/v1/apps/registry-logins", handle: async (c) => {
     if (!c.unlocked()) return fail(423, "locked", "To save a token, type your dashboard password.")

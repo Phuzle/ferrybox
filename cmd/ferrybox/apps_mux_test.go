@@ -21,6 +21,7 @@ func TestAppsRoutesInOneMux(t *testing.T) {
 	var all []string
 	for _, s := range []interface{ Routes() []api.Route }{d, &proxy.Service{Apps: d}, &templates.Service{Apps: d}, &ops.Service{Apps: d}, &backup.Service{Apps: d.Store}, &dns.Service{Apps: d}} {
 	for _, s := range []interface{ Routes() []api.Route }{d, &proxy.Service{Apps: d}, &templates.Service{Apps: d}, &ops.Service{Apps: d}, &backup.Service{Apps: d.Store}, code.New(d)} {
+	for _, s := range []interface{ Routes() []api.Route }{d, &proxy.Service{Apps: d}, &templates.Service{Apps: d}, &ops.Service{Apps: d}, &backup.Service{Apps: d.Store}, code.New(d, nil)} {
 		for _, r := range s.Routes() {
 			all = append(all, r.Pattern)
 			if r.SocketOnly {
