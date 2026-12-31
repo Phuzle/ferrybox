@@ -1312,7 +1312,8 @@ func (s *Store) Reveal(ctx context.Context, environment int64, names []string) (
 var domainRE = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$`)
 
 // AddDomain adds d (Name, and Service or RedirectTo, HTTP) to an
-// environment and gives its id. The checks are part 5's.
+// environment and gives its id. A check it already had (DNS.Checked set) is
+// kept with it, as SetDomainCheck would. The checks are part 5's.
 func (s *Store) AddDomain(ctx context.Context, environment int64, d Domain) (int64, error) {
 	if !domainRE.MatchString(d.Name) || len(d.Name) > 253 {
 		return 0, fmt.Errorf("%w: domain %q", ErrBadName, d.Name)
@@ -1320,13 +1321,17 @@ func (s *Store) AddDomain(ctx context.Context, environment int64, d Domain) (int
 	if (d.Service == "") == (d.RedirectTo == "") {
 		return 0, errors.New("apps: a domain leads to a service or redirects, one of the two")
 	}
+	check := DomainCheck{State: "unchecked"}
+	if !d.DNS.Checked.IsZero() {
+		check = d.DNS
+	}
 	var id int64
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		if err := tx.QueryRowContext(ctx, `SELECT 1 FROM apps_domains WHERE name = ?`, d.Name).Scan(new(int)); err == nil {
 			return fmt.Errorf("%w: domain %q", ErrTaken, d.Name)
 		}
-		res, err := tx.ExecContext(ctx, `INSERT INTO apps_domains (environment_id, name, service, redirect_to, http, password, created_at)
-			VALUES (?, ?, ?, ?, ?, 0, ?)`, environment, d.Name, d.Service, d.RedirectTo, b2i(d.HTTP), ts(s.now()))
+		res, err := tx.ExecContext(ctx, `INSERT INTO apps_domains (environment_id, name, service, redirect_to, http, password, dns_check, ok_once, created_at)
+			VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)`, environment, d.Name, d.Service, d.RedirectTo, b2i(d.HTTP), js(check), b2i(check.State == "ok"), ts(s.now()))
 		if err != nil {
 			return notFound("environment", err)
 		}

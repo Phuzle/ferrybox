@@ -711,6 +711,16 @@ func TestDomainCheckKept(t *testing.T) {
 	if _, once, _ := st.DomainCheck(ctx, "shop.example.com"); once {
 		t.Error("ok once outlived the domain")
 	}
+	// Added with the check of a new app's plan: kept with it.
+	for _, state := range []string{"ok", "missing"} {
+		want := apps.DomainCheck{State: state, Ports: true, Checked: at}
+		if _, err := st.AddDomain(ctx, env, apps.Domain{Name: state + ".example.com", Service: "web", DNS: want}); err != nil {
+			t.Fatal(err)
+		}
+		if c, once, err := st.DomainCheck(ctx, state+".example.com"); err != nil || !reflect.DeepEqual(c, want) || once != (state == "ok") {
+			t.Errorf("added with %s: %+v ok once %v, %v", state, c, once, err)
+		}
+	}
 	if err := st.SetDomainCheck(ctx, "nope.example.com", apps.DomainCheck{State: "ok"}); !errors.Is(err, apps.ErrNotFound) {
 		t.Errorf("missing domain: %v", err)
 	}

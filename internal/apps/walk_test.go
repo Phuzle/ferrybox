@@ -121,6 +121,10 @@ func TestWalk(t *testing.T) {
 		w.call("GET", "/v1/apps", nil, nil, 200, &list)
 		return len(list.Apps) == 1 && list.Apps[0].Environments[0].Seen != nil
 	})
+	// The domain has the plan's check from the start.
+	if d := list.Apps[0].Environments[0].Domains; len(d) != 1 || d[0].DNS.Checked.IsZero() || d[0].DNS.State != plan.Domains[0].DNS.State {
+		t.Errorf("the domain's check: %+v, the plan's %+v", d, plan.Domains[0].DNS)
+	}
 	if !hasContainer(list.Apps[0], "web") {
 		t.Errorf("list without containers: %+v", list.Apps)
 	}

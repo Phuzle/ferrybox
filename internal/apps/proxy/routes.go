@@ -162,9 +162,10 @@ func (s *Service) deploymentSite(ctx context.Context, app, env string, v apps.Ve
 	}
 	host := hostOf(e)
 	for i, d := range e.Domains {
-		// A domain never checked (a new app's) is checked now, and the
-		// check kept, so it serves from its first version.
-		if !d.HTTP && d.DNS.Checked.IsZero() {
+		// A domain never checked is checked now, and so is one whose check
+		// was not good in a new app's plan (the record may be there by now).
+		// The check is kept, so it serves from its first version.
+		if !d.HTTP && (d.DNS.Checked.IsZero() || e.Current == 0 && d.DNS.State != CheckOK) {
 			d.DNS = s.check(ctx, host, d)
 			if err := s.Apps.Store().SetDomainCheck(ctx, d.Name, d.DNS); err != nil {
 				return nil, err
@@ -187,8 +188,8 @@ func (s *Service) deploymentSite(ctx context.Context, app, env string, v apps.Ve
 }
 
 // planDomains checks a new app's domains for its plan: the host takes apps,
-// names, redirects and services, then DNS for the plan to show (the first
-// deployment checks again and keeps that check).
+// names, redirects and services, then DNS for the plan to show. The app keeps
+// that check; the first deployment checks again what was not good.
 func (s *Service) planDomains(ctx context.Context, host string, ds []apps.Domain, web []string) ([]apps.Domain, error) {
 	if h, err := s.Apps.Store().Host(ctx, host); err != nil || !h.On {
 		return nil, ErrNoProxy
@@ -649,7 +650,7 @@ func (s *Service) addDomain(w http.ResponseWriter, r *http.Request) {
 	}
 	nd := checked[len(checked)-1]
 	d := apps.Domain{Name: nd.Name, Service: nd.Service, RedirectTo: nd.RedirectTo, HTTP: nd.HTTP}
-	dc := s.check(ctx, host, d)
+	d.DNS = s.check(ctx, host, d)
 	// The check takes seconds: a deployment may have started meanwhile, and
 	// its switch writes the site file with what the record has.
 	unlock, err := s.quiet(ctx, a, e)
@@ -662,11 +663,6 @@ func (s *Service) addDomain(w http.ResponseWriter, r *http.Request) {
 		s.answerErr(w, err)
 		return
 	}
-	if err := s.Apps.Store().SetDomainCheck(ctx, d.Name, dc); err != nil {
-		s.answerErr(w, err)
-		return
-	}
-	d.DNS = dc
 	s.Apps.Changed(apps.ChangeDomains, 0)
 	if err := s.reload(ctx, a.Name, e.Name, nil); err != nil {
 		s.answerErr(w, err)

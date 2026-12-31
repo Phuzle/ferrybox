@@ -673,7 +673,7 @@ func (e *Engine) Deploy(ctx context.Context, token string) (Deployment, error) {
 			}
 		}
 		for _, dm := range p.domains {
-			if _, err := e.Store.AddDomain(ctx, envID, Domain{Name: dm.Name, Service: dm.Service, RedirectTo: dm.RedirectTo, HTTP: dm.HTTP}); err != nil {
+			if _, err := e.Store.AddDomain(ctx, envID, Domain{Name: dm.Name, Service: dm.Service, RedirectTo: dm.RedirectTo, HTTP: dm.HTTP, DNS: dm.DNS}); err != nil {
 				return Deployment{}, err
 			}
 		}
