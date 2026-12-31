@@ -284,6 +284,17 @@ func (s *Store) UpdateApp(ctx context.Context, a App) error {
 	return rowsOrNotFound(res, err, "app "+strconv.Quote(a.Name))
 }
 
+// SetSource changes where an app's next versions come from. Those there are
+// keep what they were made from.
+func (s *Store) SetSource(ctx context.Context, app string, ref SourceRef) error {
+	b, err := json.Marshal(ref)
+	if err != nil {
+		return fmt.Errorf("apps: %w", err)
+	}
+	res, err := s.DB.ExecContext(ctx, `UPDATE apps_apps SET source = ? WHERE name = ?`, string(b), app)
+	return rowsOrNotFound(res, err, "app "+strconv.Quote(app))
+}
+
 func rowsOrNotFound(res sql.Result, err error, what string) error {
 	if err != nil {
 		return fmt.Errorf("apps: %w", err)

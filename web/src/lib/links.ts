@@ -97,10 +97,11 @@ const kindPages: Record<string, string> = {
   "ferrybox.update": "/settings/updates",
   "apps.cert.renew_failed": "/apps/domains",
   "apps.cert.expiring": "/apps/domains",
+  "apps.login.expiring": "/apps/code",
   // prompt.waiting: Home lists waiting prompts.
 }
 
-// The other apps.* kinds (deployments, a new version, image logins) open
+// The other apps.* kinds (deployments, a new version) open
 // the Apps list when their link is not known.
 
 // linkPages are the dashboard's pages, and detailPrefixes the paths its

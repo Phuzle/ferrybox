@@ -181,9 +181,11 @@ func sessionCookie(r *http.Request, value string, maxAge int) *http.Cookie {
 }
 
 // csp lets the app load only its own files. Inline styles are allowed for
-// the positions Radix sets on popovers and tooltips.
+// the positions Radix sets on popovers and tooltips. A form may go to the two
+// pages of GitHub where an App is made from a manifest (Apps, Code and
+// images), and nowhere else.
 const csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
-	"font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+	"font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self' https://github.com/settings/apps/new https://github.com/organizations/; frame-ancestors 'none'"
 
 func securityHeaders(h http.Header) {
 	h.Set("Content-Security-Policy", csp)

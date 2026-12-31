@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -94,6 +95,106 @@ func CompareVersions(old, new *Version) (changes []PlanChange, gap bool) {
 		changes = append(changes, c)
 	}
 	return changes, gap
+}
+
+// OnlyImages says why going from old to new is more than newer images of
+// the same repositories, "" when it is nothing more. Only such a version may
+// be deployed without a person who looked at it (UpdateDeploy): whoever can
+// push to the repo can write anything in its compose file. So everything
+// else the file says has to be as it is in the live version, also what
+// ferrybox left out of its copy (Changed) and what a plan would only warn of.
+func OnlyImages(old, new *Version) string {
+	if old == nil || new == nil {
+		return "there is no live version to compare it with"
+	}
+	if !reflect.DeepEqual(old.From.Source, new.From.Source) {
+		return "the live version came from elsewhere"
+	}
+	was, is := map[string]Service{}, map[string]Service{}
+	for _, s := range old.Services {
+		was[s.Name] = s
+	}
+	for _, s := range new.Services {
+		is[s.Name] = s
+	}
+	for _, n := range slices.Sorted(maps.Keys(is)) {
+		if _, ok := was[n]; !ok {
+			return "it adds the service " + n
+		}
+	}
+	for _, n := range slices.Sorted(maps.Keys(was)) {
+		s, ok := is[n]
+		if !ok {
+			return "it takes away the service " + n
+		}
+		if bare(was[n]) != bare(s) {
+			return "it changes the port, volumes or kind of " + n
+		}
+	}
+	repos := func(v *Version) map[string]string {
+		m := map[string]string{}
+		for _, p := range v.Images {
+			reg, repo, _, _, err := ParseRef(p.Ref)
+			if err != nil {
+				reg = "?" + p.Ref
+			}
+			m[p.Service] = reg + "/" + repo
+		}
+		return m
+	}
+	oldR, newR := repos(old), repos(new)
+	for _, n := range slices.Sorted(maps.Keys(newR)) {
+		if oldR[n] != newR[n] {
+			return n + " gets an image of another repository"
+		}
+	}
+	if len(oldR) != len(newR) || !slices.Equal(old.Written, new.Written) {
+		return "it changes a data service"
+	}
+	a, b := withoutImages(old), withoutImages(new)
+	if a == nil || b == nil || !reflect.DeepEqual(a, b) {
+		return "it changes more in the compose file than the images"
+	}
+	if !slices.Equal(old.Changed, new.Changed) {
+		return "it changes what ferrybox leaves out of the compose file, such as ports on the host"
+	}
+	if old.Variables != new.Variables {
+		return "the app's variables changed since the last deployment"
+	}
+	return ""
+}
+
+func bare(s Service) string {
+	s.Containers = nil
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
+// withoutImages is a version's whole compose file without the images and
+// what changes with each version number; nil when it can't be read.
+func withoutImages(v *Version) map[string]any {
+	var f map[string]any
+	if json.Unmarshal([]byte(v.Compose), &f) != nil {
+		return nil
+	}
+	if f["name"] == fmt.Sprintf(ProjectName, v.App, v.Environment, v.Number) {
+		delete(f, "name")
+	}
+	svcs, _ := f["services"].(map[string]any)
+	for name, x := range svcs {
+		s, ok := x.(map[string]any)
+		if !ok {
+			return nil
+		}
+		delete(s, "image")
+		if s["container_name"] == fmt.Sprintf(ContainerName, v.App, v.Environment, name, v.Number) {
+			delete(s, "container_name")
+		}
+		if l, ok := s["labels"].(map[string]any); ok {
+			delete(l, LabelVersion)
+		}
+	}
+	return f
 }
 
 func shortPin(p ImagePin) string {

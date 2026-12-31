@@ -37,7 +37,7 @@ var pages = map[string]bool{
 	"/docker/alerts": true, "/docker/rules": true, "/docker/cleanup": true,
 	"/alerts/now": true, "/alerts/earlier": true, "/alerts/rules": true, "/alerts/channels": true,
 	"/aws/sessions": true, // the address of /aws/profiles before: the dashboard leads on
-	"/apps":         true, "/apps/new": true, "/apps/domains": true, "/apps/hosts": true,
+	"/apps":         true, "/apps/new": true, "/apps/domains": true, "/apps/hosts": true, "/apps/code": true,
 }
 
 // details are the dashboard's detail pages (detailRoutes in
@@ -111,11 +111,13 @@ func Page(e Event) string {
 		return "/docker/rules"
 	case ServerAlert, ServerRecovered:
 		return "/alerts/now"
+	case AppsLoginExpiring:
+		return "/apps/code"
 	case Update:
 		return "/settings/updates"
 	}
-	// Apps (apps-api section 2): certificates open Domains, the rest the
-	// Apps list.
+	// Apps (apps-api section 2): certificates open Domains, the rest (but
+	// for image logins) the Apps list.
 	switch k := string(e.Kind); {
 	case strings.HasPrefix(k, "apps.cert."):
 		return "/apps/domains"

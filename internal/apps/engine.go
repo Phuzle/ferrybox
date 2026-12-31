@@ -305,7 +305,7 @@ func (e *Engine) plan(ctx context.Context, a App, en Environment, envID int64, c
 	in, err := src.Fetch(ctx, a.Source)
 	if err != nil {
 		if errors.Is(err, ErrNeedsLogin) {
-			return Plan{}, ErrNeedsLogin
+			return Plan{}, err
 		}
 		return refuse("The source could not be read: %v", err)
 	}
@@ -376,7 +376,7 @@ func (e *Engine) plan(ctx context.Context, a App, en Environment, envID int64, c
 	pins, size, warnings, err := PinImages(ctx, e.Registry, []byte(model), platform)
 	if err != nil {
 		if errors.Is(err, ErrNeedsLogin) {
-			return Plan{}, ErrNeedsLogin
+			return Plan{}, err
 		}
 		return refuse("%v", err)
 	}
@@ -618,6 +618,11 @@ var ErrNoPlan = errors.New("the plan is gone: plan again")
 // Deploy starts the deployment a plan's token allows: for a new app, it
 // makes the app first. It answers at once with the deployment, waiting.
 func (e *Engine) Deploy(ctx context.Context, token string) (Deployment, error) {
+	return e.DeployAs(ctx, token, "user")
+}
+
+// DeployAs is Deploy, saying why (Deployment.Why).
+func (e *Engine) DeployAs(ctx context.Context, token, why string) (Deployment, error) {
 	e.mu.Lock()
 	p := e.pending[token]
 	delete(e.pending, token)
@@ -692,7 +697,7 @@ func (e *Engine) Deploy(ctx context.Context, token string) (Deployment, error) {
 	if v.Number != p.version.Number {
 		return Deployment{}, fmt.Errorf("%w: another version was made since the plan", ErrChanged)
 	}
-	d, err := e.Store.AddDeployment(ctx, envID, Deployment{Host: host, From: p.plan.From, To: v.Number, Why: "user"})
+	d, err := e.Store.AddDeployment(ctx, envID, Deployment{Host: host, From: p.plan.From, To: v.Number, Why: why})
 	if err != nil {
 		return Deployment{}, err
 	}
@@ -896,6 +901,9 @@ func (e *Engine) launchOf(ctx context.Context, d Deployment, back bool) (Launch,
 		return Launch{}, err
 	}
 	l.Version = &VersionFiles{Sum: v.Sum, Compose: v.Compose, Env: env}
+	if l.Login, err = e.Registry.dockerLogins(ctx, v.Images); err != nil {
+		return Launch{}, err
+	}
 	if e.Site != nil {
 		// Caddy's site for the version that goes live; the helper keeps the
 		// one that serves now for the way back. The mark first: one that

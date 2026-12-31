@@ -1,10 +1,10 @@
-// A new app (/apps/new): what to put online (a template, an image or a
-// compose file), its services as the daemon reads them, their domains, then
-// the plan. Nothing is made until Deploy. The step is in the address, so
-// Back works; a reload starts over at the first step.
+// A new app (/apps/new): what to put online (a template, an image, a
+// compose file or code), its services as the daemon reads them, their
+// domains, then the plan. Nothing is made until Deploy. The step is in the
+// address, so Back works; a reload starts over at the first step.
 
 import * as React from "react"
-import { BoxIcon, CircleAlertIcon, FileCodeIcon, LayoutTemplateIcon, LockIcon, PlayIcon, PlusIcon, Trash2Icon } from "lucide-react"
+import { BoxIcon, CircleAlertIcon, FileCodeIcon, GitBranchIcon, LayoutTemplateIcon, LockIcon, PlayIcon, PlusIcon, Trash2Icon } from "lucide-react"
 
 import { Failed, Nothing, PageHeader, Reading, Section } from "@/components/page"
 import { Segments } from "@/components/segments"
@@ -22,14 +22,17 @@ import { Link, navigate, setSearchParams, useSearchParam } from "@/lib/router"
 import { useQuery } from "@/lib/use-query"
 import { appsApi, appsKeys, deploymentPath, isLocked, needsLogin, type Kind, type NewApp, type Plan, type SourceKind, type SourceRef, type Template } from "@/pages/apps/api"
 import { Beta, Choice, StepBar, useApps, useAppsHosts } from "@/pages/apps/bits"
+import { CodePicker, codeName, codeReady, codeRef, noCode, type CodeDraft } from "@/pages/apps/code-source"
+import { NeedsLogin } from "@/pages/apps/image-logins"
 import { PlanView } from "@/pages/apps/plan-view"
 import { UnlockRun } from "@/pages/docker/run-progress"
 import { kindWord, nameProblem, newName } from "@/pages/apps/words"
 
-const sources: { id: Exclude<SourceKind, "code">; name: string; what: string; icon: typeof BoxIcon }[] = [
+const sources: { id: SourceKind; name: string; what: string; icon: typeof BoxIcon }[] = [
   { id: "template", name: "Template", what: "A ready app, such as a wiki or a status page, with its database.", icon: LayoutTemplateIcon },
   { id: "image", name: "Image", what: "One Docker image from a registry.", icon: BoxIcon },
   { id: "compose", name: "Compose file", what: "Your own compose.yaml with several services.", icon: FileCodeIcon },
+  { id: "code", name: "Code", what: "A repo or a folder with a compose.yaml at its top.", icon: GitBranchIcon },
 ]
 
 const stepNames = ["What", "Services", "Domains", "Plan"]
@@ -37,8 +40,6 @@ const steps = ["", "services", "domains", "plan"]
 
 type Row = { on: boolean; name: string; kind: Kind; port?: number; image?: string }
 type DomainDraft = { name: string; http: boolean }
-
-export const loginLater = "This image needs a login. That comes later."
 
 const sampleCompose = `services:
   web:
@@ -59,7 +60,7 @@ volumes:
 export function NewAppPage() {
   const apps = useApps()
   const hostsQ = useAppsHosts()
-  const from = useSearchParam("from") as Exclude<SourceKind, "code"> | undefined
+  const from = useSearchParam("from") as SourceKind | undefined
   const step = Math.max(0, steps.indexOf(useSearchParam("step") ?? ""))
   const hosts = (hostsQ.data?.hosts ?? []).filter((h) => h.on && !h.unreachable)
 
@@ -68,6 +69,7 @@ export function NewAppPage() {
   const [image, setImage] = React.useState("")
   const [imagePort, setImagePort] = React.useState("")
   const [compose, setCompose] = React.useState(sampleCompose)
+  const [code, setCode] = React.useState<CodeDraft>(noCode)
   const [name, setName] = React.useState("")
   const [host, setHost] = React.useState(useSearchParam("host") ?? "")
   const [rows, setRows] = React.useState<Row[]>([])
@@ -77,13 +79,16 @@ export function NewAppPage() {
   const [plan, setPlan] = React.useState<Plan>()
   const [busy, setBusy] = React.useState(false)
   const [problem, setProblem] = React.useState<string>()
+  // An image that needs a registry's login: what was refused, and what to do
+  // again once there is one.
+  const [login, setLogin] = React.useState<{ error: unknown; again: () => void }>()
 
   // broken: saved templates that can't be read, as Go names them (T-122 second c5).
   const templates = useQuery<{ templates: Template[]; broken?: string[] }>(from === "template" ? appsKeys.templates : null)
   const t = templates.data?.templates.find((x) => x.name === template)
   const onHost = host && hosts.some((h) => h.host === host) ? host : (hosts[0]?.host ?? "")
   const taken = (n: string) => !!nameProblem(n, apps.data?.apps ?? [])
-  const base = from === "template" ? (t?.name ?? "app") : from === "image" ? (image.split("/").pop()?.split(/[:@]/)[0] ?? "app") : "app"
+  const base = from === "template" ? (t?.name ?? "app") : from === "image" ? (image.split("/").pop()?.split(/[:@]/)[0] ?? "app") : from === "code" ? codeName(code) : "app"
   const appName = name || newName(base, taken)
   const badName = nameProblem(appName, apps.data?.apps ?? [])
   const web = rows.filter((r) => r.on && r.kind === "web")
@@ -102,7 +107,7 @@ export function NewAppPage() {
     return v && !(q.made_up && !answers[q.name]?.trim()) ? [[q.name, v]] : []
   }))
   const source = (): SourceRef =>
-    from === "template" ? { kind: "template", template, answers: filled() } : from === "image" ? { kind: "image", image: image.trim() } : { kind: "compose", compose }
+    from === "template" ? { kind: "template", template, answers: filled() } : from === "image" ? { kind: "image", image: image.trim() } : from === "code" ? codeRef(code) : { kind: "compose", compose }
   const request = (withChoices: boolean): NewApp => ({
     name: appName,
     host: onHost,
@@ -118,11 +123,13 @@ export function NewAppPage() {
   const check = async (withChoices: boolean, again: () => void): Promise<Plan | undefined> => {
     setBusy(true)
     setProblem(undefined)
+    setLogin(undefined)
     try {
       return await appsApi.checkNew(request(withChoices))
     } catch (e) {
       if (isLocked(e)) setLocked(() => again)
-      else setProblem(needsLogin(e) ? loginLater : errorMessage(e))
+      else if (needsLogin(e)) setLogin({ error: e, again })
+      else setProblem(errorMessage(e))
       return undefined
     } finally {
       setBusy(false)
@@ -159,7 +166,7 @@ export function NewAppPage() {
     else setProblem(errorMessage(r.error))
   }
 
-  const ready = from === "template" ? !!t && (t.questions ?? []).every((q) => q.made_up || answers[q.name]?.trim() || q.default) : from === "image" ? !!image.trim() : from === "compose" ? !!compose.trim() : false
+  const ready = from === "template" ? !!t && (t.questions ?? []).every((q) => q.made_up || answers[q.name]?.trim() || q.default) : from === "image" ? !!image.trim() : from === "compose" ? !!compose.trim() : from === "code" ? codeReady(code) : false
 
   if (hostsQ.loading) return <Shell step={step}><Reading what="the hosts" rows={2} /></Shell>
   if (hostsQ.error && !hostsQ.data) return <Shell step={step}><Failed title="Could not read the hosts" error={hostsQ.error} onRetry={() => void hostsQ.refresh()} /></Shell>
@@ -173,10 +180,12 @@ export function NewAppPage() {
       </Shell>
     )
 
-  const failed = problem && (
+  const failed = login ? (
+    <NeedsLogin error={login.error} onSaved={login.again} />
+  ) : problem && (
     <Alert>
-      <LockIcon />
-      <AlertTitle>{problem === loginLater ? "Private image" : "ferrybox could not read it"}</AlertTitle>
+      <CircleAlertIcon />
+      <AlertTitle>ferrybox could not read it</AlertTitle>
       <AlertDescription>{problem}</AlertDescription>
     </Alert>
   )
@@ -202,7 +211,7 @@ export function NewAppPage() {
       {step === 0 && (
         <>
           <Section title="What to put online" plain>
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               {sources.map((s) => (
                 <Choice key={s.id} on={from === s.id} onPick={() => setSearchParams({ from: s.id }, { replace: true })}>
                   <s.icon className="mt-0.5 size-5 shrink-0 text-muted-foreground" aria-hidden />
@@ -293,6 +302,7 @@ export function NewAppPage() {
               <FieldDescription>ferrybox leaves out container_name and host ports in its copy. The plan shows what it writes.</FieldDescription>
             </FormField>
           )}
+          {from === "code" && <CodePicker d={code} onChange={setCode} />}
           {failed}
           <Buttons>
             <Button variant="outline" asChild>

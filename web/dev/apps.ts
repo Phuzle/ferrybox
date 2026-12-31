@@ -15,7 +15,7 @@
 //	failed        every Apps route answers 500
 //
 // Each world keeps its changes in memory until the mock restarts. In New
-// app, an image with "private" in it needs a login, "missing" is not
+// app, an image with "private" in it needs a login (apps-code.ts), "missing" is not
 // found, and "fail" deploys but goes back at the health check. pi can be
 // switched on for apps; db-prod is refused (another program holds 80/443).
 
@@ -48,6 +48,7 @@ import type {
 } from "../src/pages/apps/api"
 import type { LogLine } from "../src/lib/docker-api"
 import { dnsLeads } from "./dns"
+import { codeCompose, codeProblem, codeRoutes, needsLogin } from "./apps-code"
 import { iso } from "./fixtures/types"
 import { asked, json, sleep } from "./monitor"
 
@@ -296,7 +297,7 @@ function little(w: World, down = false) {
   })
   const blog = makeApp(w, {
     name: "blog",
-    source: { kind: "image", image: "ghcr.io/example/blog:2" },
+    source: { kind: "code", via: "gh", repo: "example/blog", branch: "main" },
     services: [svc("web", "web", { port: 2368 }), svc("db", "data", { volumes: ["blog-db"] })],
     envs: [{ name: "production", host: "web-prod", current: 1, domains: [domain("blog.example.com", "web-prod", "web", "ok", { certificate: { domain: "blog.example.com", issuer: "Let's Encrypt R11", not_before: ago(80 * day), not_after: ahead(9 * day) } })] }],
   })
@@ -444,6 +445,7 @@ function logOf(w: World, d: Deployment): string {
 // ---- plans
 
 function foundServices(src: SourceRef, w: World, port?: number): Service[] {
+  if (src.kind === "code") return foundServices({ kind: "compose", compose: codeCompose }, w)
   if (src.kind === "image") return [svc("web", "web", { port: port ?? 3000 })]
   if (src.kind === "template") return templates.find((t) => t.name === src.template)?.kinds.map((k, i) => svc(k === "data" ? "db" : i === 0 ? "web" : k, k)) ?? []
   void w
@@ -523,7 +525,8 @@ function badName(w: World, name: string): Response | undefined {
 }
 
 function checkImage(image: string): Response | undefined {
-  if (image.includes("private")) return fail(400, `${image} needs a login to fetch`, "image_login")
+  const login = image.includes("private") && needsLogin(image)
+  if (login) return login
   if (image.includes("missing")) return fail(400, `${image}: no such image`, "pull")
   return undefined
 }
@@ -537,9 +540,11 @@ function newAppPlan(w: World, n: NewApp): Plan | Response {
   const image = n.source.kind === "image" ? n.source.image ?? "" : n.source.kind === "template" ? n.source.answers?.image ?? "" : ""
   const no = image && checkImage(image)
   if (no) return no
+  const odd = n.source.kind === "code" && codeProblem(n.source)
+  if (odd) return planOf(w, n.host, n.name, "production", 0, [], [], { refused: `The source could not be read: ${odd}` })
   if (n.source.kind === "compose" && foundServices(n.source, w).length === 0) return fail(400, "the compose file has no services", "bad_compose")
   const services = n.services?.length ? n.services.map((s) => svc(s.name, s.kind, s.port ? { port: s.port } : {})) : foundServices(n.source, w)
-  const fromCompose = n.source.kind === "compose" ? Object.fromEntries(composeServices(n.source.compose ?? "")) : {}
+  const fromCompose = n.source.kind === "compose" || n.source.kind === "code" ? Object.fromEntries(composeServices(n.source.kind === "code" ? codeCompose : n.source.compose ?? "")) : {}
   const images = services.map((s) => fromCompose[s.name] || (s.kind === "data" ? "postgres:17" : image || `ghcr.io/example/${n.name}-${s.name}:latest`))
   const taken = (d: string) => w.apps.some((a) => a.environments.some((e) => e.domains.some((x) => x.name === d)))
   const doms = (n.domains ?? []).map((d) => domain(d.name, n.host, d.service, d.name.endsWith(".example.net") ? "ok" : "missing", { http: d.http, certificate: undefined }))
@@ -765,6 +770,39 @@ const routes: (Omit<AppsRoute, "handle"> & { handle: (c: C) => Response | Promis
       if (have.kind !== "web") delete have.port
       if (have.kind === "data" || have.kind === "job") have.parallel = false
     }
+    c.changed("apps")
+    return json(200, g.a)
+  } },
+  { method: "GET", pattern: `${E}/source`, handle: (c) => {
+    const g = find(c)
+    if (g instanceof Response) return g
+    const old = g.e.current > 0 && g.e.current % 2 === 0
+    return json(200, { updates: g.e.updates, live: g.e.current ? "3f9a1c7d".repeat(5) : undefined, new: old ? "b81e02d4".repeat(5) : undefined, problem: old && g.e.updates === "deploy" ? "Not deployed by itself: it adds the service miner." : undefined, at: iso(Date.now() - 40_000) })
+  } },
+  { method: "PATCH", pattern: E, handle: async (c) => {
+    const g = find(c)
+    if (g instanceof Response) return g
+    const b = await c.body<{ updates: "tell" | "deploy" }>()
+    if (b.updates === "deploy") {
+      if (!c.unlocked()) return locked()
+      if (g.a.source.kind !== "code") return fail(409, `${g.a.name} does not come from code, so there are no new commits to deploy.`, "wrong_kind")
+      const from = g.a.source.repo ?? g.a.source.folder ?? g.a.source.url
+      const no = c.confirm(`updates:${g.e.id}`, askAgain(`Deploy each new commit on ${g.a.source.branch} of ${from} to ${g.a.name} ${g.e.name} without asking? Everyone who can push there can then change which version of its images runs. A commit that changes anything else in the compose file still waits for you.`))
+      if (no) return no
+    }
+    g.e.updates = b.updates
+    c.changed("apps")
+    return json(200, g.e)
+  } },
+  { method: "PUT", pattern: `${A}/source`, handle: async (c) => {
+    if (!c.unlocked()) return locked()
+    const g = find(c)
+    if (g instanceof Response) return g
+    const s = await c.body<SourceRef>()
+    await sleep(700)
+    const odd = codeProblem(s)
+    if (odd) return fail(400, odd, "source")
+    g.a.source = { ...s, branch: s.branch || "main" }
     c.changed("apps")
     return json(200, g.a)
   } },
@@ -1259,7 +1297,7 @@ function logStream(g: Got, service: string, req: Request): Response {
 // The world stays until another one is given (?apps=little is the first).
 let picked = Bun.env.MOCK_APPS ?? ""
 
-export const appsRoutes: AppsRoute[] = routes.map((r) => ({
+export const appsRoutes: AppsRoute[] = [...codeRoutes, ...routes].map((r) => ({
   method: r.method,
   pattern: r.pattern,
   handle: async (c) => {

@@ -37,6 +37,7 @@ export const pageGuides: [pattern: string, slug: string, anchor?: string][] = [
   ["/apps/new", "apps/overview", "first-app"],
   ["/apps/domains", "apps/domains"],
   ["/apps/domains/:zone", "apps/domains", "dns-records"],
+  ["/apps/code", "apps/code"],
   ["/apps/hosts", "apps/hosts"],
   ["/apps/hosts/:name", "apps/hosts", "use-this-host-for-apps"],
   ["/apps/deployments/:id", "apps/deployments"],

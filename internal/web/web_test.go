@@ -324,6 +324,11 @@ func TestHandlerApp(t *testing.T) {
 			t.Errorf("GET %s: security headers missing: %v", tc.path, resp.Header)
 		}
 	}
+	// A form goes nowhere but here and to where GitHub makes an App.
+	resp, _ := do(t, c, "GET", srv.URL+"/", "")
+	if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "form-action 'self' https://github.com/settings/apps/new https://github.com/organizations/;") {
+		t.Errorf("form-action: %s", csp)
+	}
 	if resp, _ := do(t, c, "POST", srv.URL+"/", ""); resp.StatusCode != http.StatusMethodNotAllowed {
 		t.Errorf("POST /: %d", resp.StatusCode)
 	}

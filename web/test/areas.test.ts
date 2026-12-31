@@ -44,6 +44,7 @@ describe("areas", () => {
     expect(at("/apps")).toEqual(["apps", "/apps"])
     expect(at("/apps/domains")).toEqual(["apps", "/apps/domains"])
     expect(at("/apps/hosts")).toEqual(["apps", "/apps/hosts"])
+    expect(at("/apps/code")).toEqual(["apps", "/apps/code"])
     expect(at("/apps/hosts/x")).toEqual(["apps", "/apps/hosts"])
     expect(at("/apps/shop")).toEqual(["apps", "/apps"])
     expect(at("/apps/new")).toEqual(["apps", "/apps"])

@@ -20,13 +20,18 @@ import (
 
 // Registry reads images' manifests from their registries over HTTPS, with
 // the anonymous token a registry gives for public images. It never pulls a
-// layer and never sends a login: a private image ends in ErrNeedsLogin.
+// layer. A login goes to a registry only when it was saved for that registry
+// and the image can't be read without one; else a private image ends in
+// ErrNeedsLogin.
 type Registry struct {
 	// HTTP is the client; nil is one with a 30 s timeout.
 	HTTP *http.Client
 	// Base maps a registry's name to its address, for tests ("" is
 	// https://<name>, and registry-1.docker.io for Docker Hub).
 	Base map[string]string
+	// Logins gives the login saved for a registry (NormalRegistry's name);
+	// nil: there are none.
+	Logins func(ctx context.Context, registry string) (Login, bool, error)
 
 	mu    sync.Mutex
 	cache map[string]cached
@@ -43,6 +48,8 @@ type ImageInfo struct {
 	// when the image has one, so any processor finds its own.
 	Ref    string
 	Digest string
+	// Login: it could be read only with the login of its registry.
+	Login bool
 	// Platforms are the processors it is made for, with what the image of
 	// each needs and says.
 	Platforms map[Platform]PlatformInfo
@@ -58,9 +65,6 @@ type PlatformInfo struct {
 	Volumes []string
 	Health  bool
 }
-
-// ErrNeedsLogin is a private image. Image logins come later.
-var ErrNeedsLogin = errors.New("This image needs a login. That comes later.")
 
 // ErrNoImage is an image or tag the registry does not have.
 var ErrNoImage = errors.New("the registry has no such image")
@@ -145,7 +149,7 @@ func (r *Registry) Inspect(ctx context.Context, ref string) (ImageInfo, error) {
 	if err != nil {
 		return ImageInfo{}, err
 	}
-	s := &registrySession{r: r, base: r.base(registry), repo: repo}
+	s := &registrySession{r: r, image: ref, registry: strings.ToLower(registry), base: r.base(registry), repo: repo}
 	m, d, err := s.manifest(ctx, cmpStr(digest, tag))
 	if err != nil {
 		return ImageInfo{}, fmt.Errorf("%s: %w", ref, err)
@@ -185,6 +189,7 @@ func (r *Registry) Inspect(ctx context.Context, ref string) (ImageInfo, error) {
 	if len(info.Platforms) == 0 {
 		return ImageInfo{}, fmt.Errorf("%s is made for no processor ferrybox knows (linux/amd64, linux/arm64)", ref)
 	}
+	info.Login = s.login != nil
 	r.mu.Lock()
 	if r.cache == nil {
 		r.cache = map[string]cached{}
@@ -216,7 +221,8 @@ func (r *Registry) client() *http.Client {
 
 // noDowngrade follows a registry's redirects (blobs often move to a CDN)
 // only to https, or to http when the registry itself was asked over http (a
-// registry at home set so in Base). At most 10.
+// registry at home set so in Base). At most 10. What signs in to the registry
+// never goes along to another address (another port is another one too).
 func noDowngrade(req *http.Request, via []*http.Request) error {
 	if len(via) >= 10 {
 		return errors.New("the registry sent more than 10 redirects")
@@ -224,14 +230,23 @@ func noDowngrade(req *http.Request, via []*http.Request) error {
 	if req.URL.Scheme != "https" && (req.URL.Scheme != "http" || via[0].URL.Scheme != "http") {
 		return fmt.Errorf("the registry sent ferrybox to %s://%s, which is not https", req.URL.Scheme, req.URL.Host)
 	}
+	if req.URL.Host != via[0].URL.Host {
+		req.Header.Del("Authorization")
+	}
 	return nil
 }
 
 type registrySession struct {
-	r     *Registry
-	base  string
-	repo  string
-	token string
+	r        *Registry
+	image    string // as written, for errors
+	registry string
+	base     string
+	repo     string
+	// auth is the Authorization header: a token, or the login itself where
+	// the registry takes it so (Basic). challenge is how the registry asked.
+	auth, challenge string
+	// login is the registry's login, once it was needed.
+	login *Login
 }
 
 func (s *registrySession) get(ctx context.Context, path string, accept ...string) (*http.Response, []byte, error) {
@@ -243,8 +258,8 @@ func (s *registrySession) get(ctx context.Context, path string, accept ...string
 		if len(accept) > 0 {
 			req.Header.Set("Accept", strings.Join(accept, ", "))
 		}
-		if s.token != "" {
-			req.Header.Set("Authorization", "Bearer "+s.token)
+		if s.auth != "" {
+			req.Header.Set("Authorization", s.auth)
 		}
 		resp, err := s.r.client().Do(req)
 		if err != nil {
@@ -259,13 +274,11 @@ func (s *registrySession) get(ctx context.Context, path string, accept ...string
 			return nil, nil, errors.New("the registry's answer is too long")
 		}
 		switch {
-		case resp.StatusCode == http.StatusUnauthorized && try == 0 && s.token == "":
-			if err := s.login(ctx, resp.Header.Get("WWW-Authenticate")); err != nil {
+		case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
+			if err := s.signIn(ctx, resp.Header.Get("WWW-Authenticate"), try); err != nil {
 				return nil, nil, err
 			}
 			continue
-		case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
-			return nil, nil, ErrNeedsLogin
 		case resp.StatusCode == http.StatusNotFound:
 			return nil, nil, ErrNoImage
 		case resp.StatusCode != http.StatusOK:
@@ -277,10 +290,51 @@ func (s *registrySession) get(ctx context.Context, path string, accept ...string
 
 var authParam = regexp.MustCompile(`([a-zA-Z]+)="([^"]*)"`)
 
-// login gets the anonymous token a registry gives for pulling a public
-// image. It sends no login of any kind.
-func (s *registrySession) login(ctx context.Context, header string) error {
-	scheme, rest, _ := strings.Cut(header, " ")
+func (s *registrySession) needsLogin(refused bool) error {
+	return &NeedsLoginError{Registry: s.registry, Image: s.image, Refused: refused}
+}
+
+// signIn answers a registry that refused a request: first with the anonymous
+// token it gives for a public image, then, when that is refused too, with the
+// login saved for it.
+func (s *registrySession) signIn(ctx context.Context, challenge string, try int) error {
+	if challenge != "" {
+		s.challenge = challenge
+	}
+	if try == 0 && s.auth == "" {
+		if err := s.token(ctx, nil); err == nil || !errors.Is(err, ErrNeedsLogin) {
+			return err
+		}
+	}
+	if s.login != nil {
+		return s.needsLogin(true)
+	}
+	if s.r.Logins == nil {
+		return s.needsLogin(false)
+	}
+	l, ok, err := s.r.Logins(ctx, s.registry)
+	if err != nil {
+		return fmt.Errorf("the login for %s could not be read: %w", s.registry, err)
+	}
+	if !ok {
+		return s.needsLogin(false)
+	}
+	s.login = &l
+	if err := s.token(ctx, &l); errors.Is(err, ErrNeedsLogin) {
+		return s.needsLogin(true)
+	} else {
+		return err
+	}
+}
+
+// token sets auth for the way the registry asked: a bearer token, for l or
+// (nil) anonymous, or l itself where it asks for a password (Basic).
+func (s *registrySession) token(ctx context.Context, l *Login) error {
+	scheme, rest, _ := strings.Cut(s.challenge, " ")
+	if strings.EqualFold(scheme, "Basic") && l != nil {
+		s.auth = l.Basic()
+		return nil
+	}
 	if !strings.EqualFold(scheme, "Bearer") {
 		return ErrNeedsLogin
 	}
@@ -296,17 +350,25 @@ func (s *registrySession) login(ctx context.Context, header string) error {
 	if v := params["service"]; v != "" {
 		q.Set("service", v)
 	}
-	q.Set("scope", "repository:"+s.repo+":pull")
+	if s.repo != "" {
+		q.Set("scope", "repository:"+s.repo+":pull")
+	}
 	realm.RawQuery = q.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, realm.String(), nil)
 	if err != nil {
 		return err
+	}
+	if l != nil {
+		req.Header.Set("Authorization", l.Basic())
 	}
 	resp, err := s.r.client().Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests {
+		return fmt.Errorf("the registry answered %s", resp.Status)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return ErrNeedsLogin
 	}
@@ -317,9 +379,11 @@ func (s *registrySession) login(ctx context.Context, header string) error {
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&t); err != nil {
 		return fmt.Errorf("the registry's token makes no sense: %w", err)
 	}
-	if s.token = cmpStr(t.Token, t.AccessToken); s.token == "" {
+	tok := cmpStr(t.Token, t.AccessToken)
+	if tok == "" {
 		return ErrNeedsLogin
 	}
+	s.auth = "Bearer " + tok
 	return nil
 }
 

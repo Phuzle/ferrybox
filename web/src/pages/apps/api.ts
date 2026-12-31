@@ -11,13 +11,19 @@ export type Kind = "web" | "worker" | "job" | "data"
 export type Platform = "linux/amd64" | "linux/arm64"
 export type SourceKind = "template" | "image" | "compose" | "code"
 
+// How ferrybox reaches code: gh's sign-in, a folder on this Mac, its own
+// GitHub App or any git address (part 12).
+export type CodeVia = "gh" | "folder" | "app" | "git"
 export type SourceRef = {
   kind: SourceKind
   template?: string
   answers?: Record<string, string>
   image?: string
   compose?: string
+  via?: CodeVia
   repo?: string
+  folder?: string
+  url?: string
   branch?: string
 }
 
@@ -315,9 +321,9 @@ export const isLocked = (e: unknown) => e instanceof ApiError && e.status === 42
 
 // ask is the first call of a confirmed action: it changes nothing and
 // answers the plan (or 409 confirm_needed) with a token.
-async function ask<T>(method: string, path: string, body?: unknown): Promise<T> {
+export async function ask<T>(method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<T> {
   try {
-    return await request<T>(method, path, body)
+    return await request<T>(method, path, body, { headers })
   } catch (e) {
     if (errorCode(e) === "confirm_needed") return (e as ApiError).body as T
     throw e

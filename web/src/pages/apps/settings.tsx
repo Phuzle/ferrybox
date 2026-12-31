@@ -15,6 +15,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { runAction } from "@/lib/actions"
 import { navigate } from "@/lib/router"
 import { appPath, appsApi, askThenGo, type App, type Environment, type FirstAnswer, type Kind, type Service } from "@/pages/apps/api"
+import { ChangeSource } from "@/pages/apps/code-source"
+import { NewCommits } from "@/pages/apps/new-commits"
 import { SaveAsTemplate } from "@/pages/apps/save-template"
 import { Ask, AskAgain, DeployState, SourceMark, sourceText, useAppsHosts } from "@/pages/apps/bits"
 import { envState, isRunning, kindWord, namePattern } from "@/pages/apps/words"
@@ -109,6 +111,7 @@ export function AppSettings({ a, e }: { a: App; e: Environment }) {
   const hosts = (useAppsHosts().data?.hosts ?? []).filter((h) => h.on)
   const host = e.hosts[0]?.host ?? ""
   const [adding, setAdding] = React.useState<{ name: string; host: string }>()
+  const [moving, setMoving] = React.useState(false)
   const [stopping, setStopping] = React.useState(false)
   const [removing, setRemoving] = React.useState<{ typed: string; volumes: string[] }>()
   const [busy, setBusy] = React.useState(false)
@@ -173,13 +176,20 @@ export function AppSettings({ a, e }: { a: App; e: Environment }) {
     <>
       <Section title="Source">
         <Field label="From">
-          <span className="inline-flex items-center gap-2">
+          <span className="inline-flex flex-wrap items-center gap-2">
             <SourceMark source={a.source} />
             <span className="wrap-anywhere">{sourceText(a.source)}</span>
+            {(a.source.kind === "code" || a.source.kind === "compose") && (
+              <Button variant="outline" size="sm" onClick={() => setMoving(true)}>
+                {a.source.kind === "code" ? "Change" : "Take it from code"}
+              </Button>
+            )}
           </span>
+          {moving && <ChangeSource a={a} onClose={() => setMoving(false)} />}
         </Field>
         <Field label="Services">{a.services.map((s) => s.name).join(", ") || "None"}</Field>
       </Section>
+      <NewCommits a={a} />
       {/* A saved change (here or elsewhere) starts the form again. */}
       <ServicesForm key={JSON.stringify(servicesOf(a))} a={a} />
       <SaveAsTemplate a={a} e={e} />

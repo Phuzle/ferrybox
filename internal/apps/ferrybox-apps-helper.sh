@@ -49,6 +49,14 @@ data=${app}_${env}_data
 L_APP=com.phuzle.ferrybox.app
 L_ENV=com.phuzle.ferrybox.environment
 
+# The image logins of this deployment, when it needs any (LOGIN=1): docker's
+# config file in this unit's own folder in /run (memory), where the launch
+# puts it once this runs. Only the pulls get it, and it goes after them and at
+# every end; systemd removes it too, when this is killed.
+login=/run/ferrybox-login-$id-$run
+drop_login() { unset DOCKER_CONFIG; rm -rf "$login"; }
+trap drop_login EXIT
+
 say() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 
 # JSON text of $1: quotes and backslashes escaped, control characters out.
@@ -395,12 +403,23 @@ fi
 end_step
 
 step fetching
+if [ "${LOGIN:-}" = 1 ]; then
+	n=0
+	until [ -f "$login/config.json" ]; do
+		asked_to_stop && finish stopped by_user "stopped by the user"
+		n=$((n + 1))
+		[ "$n" -le 30 ] || finish stopped pull "the image login did not reach this host: deploy again"
+		sleep 1
+	done
+	export DOCKER_CONFIG="$login"
+fi
 for img in $IMAGES; do
 	asked_to_stop && finish stopped by_user "stopped by the user"
 	say "pull $img"
 	watch 1800 docker pull -q "$img"
 	case $? in 0) ;; 2) finish stopped by_user "stopped by the user" ;; *) finish stopped pull "could not fetch $img: $why" ;; esac
 done
+drop_login
 docker network inspect "$net" >/dev/null 2>&1 || docker network create --label "$L_APP=$app" --label "$L_ENV=$env" "$net" >/dev/null ||
 	finish stopped "" "could not make the network $net"
 caddy_join || finish stopped "" "Caddy could not join the network $net"

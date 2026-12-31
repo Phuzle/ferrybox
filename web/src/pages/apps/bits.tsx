@@ -1,7 +1,7 @@
 // Small parts the Apps pages share.
 
 import * as React from "react"
-import { BoxIcon, CheckIcon, FileCodeIcon, LayoutTemplateIcon, PlayIcon } from "lucide-react"
+import { BoxIcon, CheckIcon, FileCodeIcon, GitBranchIcon, LayoutTemplateIcon, PlayIcon } from "lucide-react"
 
 import { State } from "@/components/state"
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -42,7 +42,7 @@ export const useAppsHosts = () => useQuery<{ hosts: AppsHost[] }>(appsKeys.hosts
 
 // SourceMark: what an app was made from. Plain icons: no product's mark.
 export function SourceMark({ source, className }: { source: Pick<SourceRef, "kind">; className?: string }) {
-  const Icon = source.kind === "template" ? LayoutTemplateIcon : source.kind === "compose" ? FileCodeIcon : BoxIcon
+  const Icon = source.kind === "template" ? LayoutTemplateIcon : source.kind === "compose" ? FileCodeIcon : source.kind === "code" ? GitBranchIcon : BoxIcon
   return <Icon className={cn("size-4 shrink-0 text-muted-foreground", className)} aria-hidden />
 }
 
@@ -55,7 +55,7 @@ export function sourceText(s: SourceRef): string {
     case "compose":
       return "Compose file"
     default:
-      return s.repo ?? "Code"
+      return `${s.repo || s.folder || s.url || "Code"}${s.branch ? `, branch ${s.branch}` : ""}`
   }
 }
 

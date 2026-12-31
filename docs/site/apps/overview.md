@@ -3,7 +3,7 @@ title: Apps, put an app online
 description: Put an app on your own host with a domain and HTTPS, without a terminal.
 ---
 
-Apps puts an app online on one of your hosts: from a template, an image or a compose file. It gets a domain and HTTPS. What runs on the host is plain Docker and Caddy, so it keeps working without ferrybox.
+Apps puts an app online on one of your hosts: from a template, an image, a compose file or a repo. It gets a domain and HTTPS. What runs on the host is plain Docker and Caddy, so it keeps working without ferrybox.
 
 Apps is new. Every page says **Beta**. An update can have a short gap of a few seconds.
 
@@ -25,7 +25,7 @@ A service has a kind: **Web** gets visitors through a domain, **Worker** works i
 
 1. Under [Hosts](dashboard:/apps/hosts), pick a host and choose **Use this host for apps**. See [Hosts for apps](hosts.md).
 2. Open [Apps](dashboard:/apps) and choose **New app**.
-3. Pick **Template**, **Image** or **Compose file**. A private image needs a login; that comes later.
+3. Pick **Template**, **Image**, **Compose file** or **Code**. Code is a repo or a folder with a compose file: see [Code and images](code.md#code). A private image needs a login: see [Code and images](code.md).
 4. ferrybox reads the services. Check their kind and port, and give the app a name.
 5. Give each web service a domain. See [Domains](domains.md).
 6. Look at the plan, then choose **Deploy**. Nothing changes on the host before that.
@@ -40,7 +40,7 @@ Open an app from [Apps](dashboard:/apps). Its tabs:
 - **Variables**: the settings the app reads. A secret is hidden; **Show** asks for the dashboard password. A change is a new revision and runs after the next deployment. **Undo** takes a change back.
 - **Domains**: see [Domains](domains.md).
 - **Backups**: see [Backups of an app](backups.md).
-- **Settings**: environments, **Stop**, **Start**, **Restart** and **Delete app**. A web service's port is where Caddy sends visitors: change it when the app listens on another one. The image of a template app is the template's; picking another image there comes later. Until then, make a new app from **Image** or a compose file.
+- **Settings**: where its compose file comes from, environments, **Stop**, **Start**, **Restart** and **Delete app**. A web service's port is where Caddy sends visitors: change it when the app listens on another one. The image of a template app is the template's; picking another image there comes later. Until then, make a new app from **Image** or a compose file.
 
 ## Delete an app
 

@@ -20,6 +20,8 @@ type ErrorAnswer struct {
 	// not answer); Stays lists what stays on the host.
 	Forget bool     `json:"forget,omitempty"`
 	Stays  []string `json:"stays,omitempty"`
+	// Registry is the registry an image needs a login for (image_login).
+	Registry string `json:"registry,omitempty"`
 }
 
 // WriteError answers status with code and msg made a sentence.

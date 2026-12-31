@@ -15,6 +15,7 @@ import type { Tone } from "@/lib/tone"
 import { useQuery } from "@/lib/use-query"
 import { appPath, appsKeys, deploymentPath, domainHref, type App, type Container, type Deployment, type Environment, type Service } from "@/pages/apps/api"
 import { DeployState, link, NotRunning, sourceText } from "@/pages/apps/bits"
+import { NewCommit } from "@/pages/apps/new-commits"
 import { isRunning, kindWhat, kindWord } from "@/pages/apps/words"
 
 export const containerHref = (name: string, host: string) => withSearch(buildPath("/docker/containers/:name", { name }), { at: host })
@@ -38,6 +39,7 @@ export function Overview({ a, e }: { a: App; e: Environment }) {
   const domains = e.domains.filter((d) => !d.redirect_to)
   return (
     <>
+      <NewCommit a={a} e={e} />
       <NotRunning a={a} e={e} />
       <Facts
         items={[

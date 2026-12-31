@@ -27,12 +27,14 @@ import (
 	"github.com/Phuzle/ferrybox/internal/apps"
 	"github.com/Phuzle/ferrybox/internal/apps/appstest"
 	"github.com/Phuzle/ferrybox/internal/apps/backup"
+	"github.com/Phuzle/ferrybox/internal/apps/code"
 	"github.com/Phuzle/ferrybox/internal/apps/ops"
 	"github.com/Phuzle/ferrybox/internal/apps/proxy"
 	"github.com/Phuzle/ferrybox/internal/apps/templates"
 	"github.com/Phuzle/ferrybox/internal/daemon"
 	"github.com/Phuzle/ferrybox/internal/db"
 	"github.com/Phuzle/ferrybox/internal/keys/store"
+	"github.com/Phuzle/ferrybox/internal/notify"
 )
 
 // The walk of T-122: every part in the daemon, its real routes on the
@@ -273,6 +275,7 @@ type walk struct {
 	h    http.Handler
 	host *appstest.Host
 	d    *apps.Daemon
+	code *code.Service
 
 	mu        sync.Mutex
 	launches  [][]byte // stdin of each launch
@@ -281,6 +284,7 @@ type walk struct {
 	live      int      // the version whose containers run
 	restarted []string // container ids the restart script got
 	made      string
+	told      []notify.Event // of code
 	dbs       map[string]bool
 }
 
@@ -310,8 +314,17 @@ func newWalk(t *testing.T) *walk {
 		Unlocked:    isUnlocked,
 	}
 	dumpBytes := []byte(pgDump)
+	w.code = code.New(w.d, nil)
+	w.code.Unlocked = isUnlocked
+	w.code.Notify = notify.PostFunc(func(_ context.Context, e notify.Event) error {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		w.told = append(w.told, e)
+		return nil
+	})
 	parts := []daemon.Service{
 		w.d,
+		w.code,
 		&proxy.Service{Apps: w.d, Unlocked: isUnlocked, Run: noRun{}, Resolver: fakeResolver{}, Dial: noDial, CertEvery: -1},
 		&templates.Service{Apps: w.d},
 		&ops.Service{Apps: w.d, Unlocked: isUnlocked},
