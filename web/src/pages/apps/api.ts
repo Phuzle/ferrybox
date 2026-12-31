@@ -177,7 +177,7 @@ export type AppsHost = {
   proxy?: string
   blocked?: string
   apps: number
-  // Screens' own: the host did not answer the last look.
+  // The host did not answer the last look, as a sentence.
   unreachable?: string
   // The running or last job (switch on or off) since ferrybox started.
   job?: HostJob
@@ -406,6 +406,8 @@ export const appsApi = {
     return token ? request<unknown>("DELETE", confirmed(path, token)) : ask<{ confirm: string }>("DELETE", path)
   },
   checkHost: (host: string) => request<HostCheck>("POST", `/v1/apps/hosts/${encodeURIComponent(host)}/check`),
+  // lookHost: "Try again", waits for one look at the host.
+  lookHost: (host: string) => request<AppsHost>("POST", `/v1/apps/hosts/${encodeURIComponent(host)}/look`),
   // setAddress: the host's public address when ferrybox can't see it
   // (behind NAT or a tunnel); "" forgets it. Domain checks and records use it.
   setAddress: (host: string, address: string) => request<{ address: string }>("PUT", `/v1/apps/hosts/${encodeURIComponent(host)}/address`, { address }),

@@ -117,7 +117,7 @@ var agreedRoutes = []string{
 	"POST /v1/apps/{app}/environments/{env}/plan", "POST /v1/apps/{app}/environments/{env}/deployments",
 	"GET /v1/apps/deployments", "GET /v1/apps/deployments/{id}", "GET /v1/apps/deployments/{id}/log",
 	"POST /v1/apps/deployments/{id}/stop", "POST /v1/apps/deployments/{id}/take",
-	"GET /v1/apps/hosts", "POST /v1/apps/hosts/{host}/check", "POST /v1/apps/hosts/{host}", "DELETE /v1/apps/hosts/{host}",
+	"GET /v1/apps/hosts", "POST /v1/apps/hosts/{host}/check", "POST /v1/apps/hosts/{host}/look", "POST /v1/apps/hosts/{host}/on", "DELETE /v1/apps/hosts/{host}",
 	"GET /v1/apps/domains", "GET /v1/apps/templates", "GET /v1/apps/templates/{name}",
 	"GET /v1/apps/code/gh/repos", "POST /v1/apps/code/folder/check",
 	"GET /v1/apps/github", "POST /v1/apps/github/manifest", "GET /v1/apps/github/callback", "GET /v1/apps/github/repos",

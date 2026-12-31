@@ -3,6 +3,7 @@ package apps_test
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -143,4 +144,37 @@ func TestLooksAgainWhenStale(t *testing.T) {
 		l.Fill(list)
 		return hasContainer(list[0], "web") && list[0].Services[0].Containers[0].Version == 2
 	})
+}
+
+// GET /v1/apps/hosts says that a host does not answer, and "Try again"
+// looks at once. A host not in use is never looked at.
+func TestHostUnreachable(t *testing.T) {
+	w := newWalk(t)
+	type row struct {
+		Host        string `json:"host"`
+		Unreachable string `json:"unreachable"`
+	}
+	var got struct {
+		Hosts []row `json:"hosts"`
+	}
+	w.host.SetDown(true)
+	waitFor(t, "app-1 not answering", func() bool {
+		w.call("GET", "/v1/apps/hosts", nil, nil, 200, &got)
+		return len(got.Hosts) > 0 && got.Hosts[0].Host == "app-1" && got.Hosts[0].Unreachable != ""
+	})
+	if why := got.Hosts[0].Unreachable; !isSentence("A"+why) || !strings.HasPrefix(why, "app-1 ") {
+		t.Errorf("unreachable: %q", why)
+	}
+	var one row
+	w.call("POST", "/v1/apps/hosts/app-1/look", nil, nil, 200, &one)
+	if one.Unreachable == "" {
+		t.Error("it answers while it is down")
+	}
+	w.host.SetDown(false)
+	one = row{}
+	w.call("POST", "/v1/apps/hosts/app-1/look", nil, nil, 200, &one)
+	if one.Unreachable != "" {
+		t.Errorf("up again: %q", one.Unreachable)
+	}
+	w.call("POST", "/v1/apps/hosts/other/look", nil, nil, 404, nil)
 }

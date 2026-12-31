@@ -681,6 +681,13 @@ const routes: (Omit<AppsRoute, "handle"> & { handle: (c: C) => Response | Promis
     if (blocked) return json(200, check)
     return confirm(`host:${h.host}`, (t, expires) => json(200, { ...check, confirm: t, expires }))!
   } },
+  { method: "POST", pattern: "/v1/apps/hosts/{host}/look", handle: async ({ w, p }) => {
+    const h = w.hosts.find((x) => x.host === p.host)
+    if (!h) return fail(404, `${p.host} is not a host ferrybox knows`)
+    if (!h.on) return fail(409, "Caddy is not running on this host: use it for apps first.", "no_proxy")
+    await sleep(1_200)
+    return json(200, h)
+  } },
   { method: "PUT", pattern: "/v1/apps/hosts/{host}/address", handle: ({ w, p, body, changed }) => {
     const h = w.hosts.find((x) => x.host === p.host)
     if (!h?.on) return fail(409, "Caddy is not running on this host: use it for apps first.", "no_proxy")

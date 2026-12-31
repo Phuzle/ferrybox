@@ -7,7 +7,7 @@ import { CheckIcon, CircleAlertIcon, PlusIcon, UnplugIcon, XIcon } from "lucide-
 
 import { Facts, Failed, Nothing, PageHeader, Reading, Section } from "@/components/page"
 import { State, Why } from "@/components/state"
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
@@ -18,7 +18,7 @@ import { buildPath, Link, rowLink } from "@/lib/router"
 import { byTone } from "@/lib/tone"
 import type { Tone } from "@/lib/tone"
 import { appPath, appsApi, hostForAppsPath, newAppPath, type HostCheck, type HostJob, type HostJobStep } from "@/pages/apps/api"
-import { Beta, DeployState, link, useApps, useAppsHosts } from "@/pages/apps/bits"
+import { Beta, DeployState, link, TryAgain, useApps, useAppsHosts } from "@/pages/apps/bits"
 import { appsOn, envState, hostWord } from "@/pages/apps/words"
 
 export function HostsForAppsPage() {
@@ -61,6 +61,11 @@ export function HostsForAppsPage() {
                     {h.host}
                   </Link>
                   <Why text={h.unreachable ?? h.blocked} />
+                  {h.unreachable && (
+                    <div className="mt-1.5">
+                      <TryAgain host={h.host} />
+                    </div>
+                  )}
                 </TableCell>
                 <TableCell className="hidden text-right align-top tabular-nums sm:table-cell">{apps.data ? appsOn(apps.data.apps, h.host).length || "" : h.apps || ""}</TableCell>
                 <TableCell className="hidden align-top text-muted-foreground md:table-cell">{h.platform?.replace("linux/", "") ?? ""}</TableCell>
@@ -210,6 +215,9 @@ export function HostForAppsPage({ name }: { name: string }) {
           <UnplugIcon />
           <AlertTitle>{h.host} does not answer</AlertTitle>
           <AlertDescription>{h.unreachable} Its apps go on running; ferrybox reads their state when it answers again.</AlertDescription>
+          <AlertAction>
+            <TryAgain host={h.host} />
+          </AlertAction>
         </Alert>
       )}
       {problem && <Failed title={`Could not look at ${h.host}`} error={new Error(problem)} onRetry={() => void look()} />}
