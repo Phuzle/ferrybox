@@ -124,6 +124,7 @@ func (f *composeFake) end(id string) ComposeJob {
 		var j ComposeJob
 		f.g.ask(f.g.page, "GET", "/v1/docker/compose/jobs/"+id, "", 200, &j)
 		if j.Ended != nil {
+			f.g.x.wg.Wait() // the timeline is written right after that
 			return j
 		}
 		time.Sleep(5 * time.Millisecond)
