@@ -38,7 +38,7 @@ function newWorld(name: string): World {
   const aw = { provider: 2, provider_name: "Work AWS", kind: "route53" as const }
   w.zones = [
     { id: "1-0a1b2c", name: "example.com", ...cf },
-    { id: "1-3d4e5f", name: "example.net", ...cf, note: "Not active at Cloudflare yet (pending): the domain's name servers are others." },
+    { id: "1-3d4e5f", name: "example.net", ...cf, note: "Not active at Cloudflare yet (pending): the domain still uses other name servers." },
     { id: "2-Z0EXAMPLE", name: "example.org", ...aw },
   ]
   w.records = {

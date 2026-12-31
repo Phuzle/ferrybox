@@ -194,7 +194,7 @@ func (c *cloudflare) Zones(ctx context.Context) ([]apps.Zone, error) {
 		zone := apps.Zone{ID: z.ID, Name: strings.ToLower(z.Name), Provider: KindCloudflare}
 		switch {
 		case z.Status != "active":
-			zone.Note = "Not active at Cloudflare yet (" + clip(z.Status, 20) + "): the domain's name servers are others."
+			zone.Note = "Not active at Cloudflare yet (" + clip(z.Status, 20) + "): the domain still uses other name servers."
 		case z.Type != "" && z.Type != "full":
 			zone.Note = "Cloudflare does not serve this zone by itself (" + clip(z.Type, 20) + ")."
 		}
