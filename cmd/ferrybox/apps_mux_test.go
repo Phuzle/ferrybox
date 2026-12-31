@@ -11,13 +11,14 @@ import (
 	"github.com/Phuzle/ferrybox/internal/apps/ops"
 	"github.com/Phuzle/ferrybox/internal/apps/proxy"
 	"github.com/Phuzle/ferrybox/internal/apps/templates"
+	"github.com/Phuzle/ferrybox/internal/dns"
 )
 
 // Every part's routes go in one ServeMux, as the daemon does it.
 func TestAppsRoutesInOneMux(t *testing.T) {
 	d := &apps.Daemon{}
 	var all []string
-	for _, s := range []interface{ Routes() []api.Route }{d, &proxy.Service{Apps: d}, &templates.Service{Apps: d}, &ops.Service{Apps: d}, &backup.Service{Apps: d.Store}} {
+	for _, s := range []interface{ Routes() []api.Route }{d, &proxy.Service{Apps: d}, &templates.Service{Apps: d}, &ops.Service{Apps: d}, &backup.Service{Apps: d.Store}, &dns.Service{Apps: d}} {
 		for _, r := range s.Routes() {
 			all = append(all, r.Pattern)
 			if r.SocketOnly {

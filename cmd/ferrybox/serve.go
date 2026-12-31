@@ -22,6 +22,7 @@ import (
 	"github.com/Phuzle/ferrybox/internal/cli"
 	"github.com/Phuzle/ferrybox/internal/cloud/aws"
 	"github.com/Phuzle/ferrybox/internal/daemon"
+	"github.com/Phuzle/ferrybox/internal/dns"
 	"github.com/Phuzle/ferrybox/internal/docker"
 	keysagent "github.com/Phuzle/ferrybox/internal/keys/agent"
 	"github.com/Phuzle/ferrybox/internal/keys/keysapi"
@@ -171,6 +172,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		}
 		return "", "", ""
 	}, nil)}) // Apps part 5: Caddy, hosts and domains
+	opts.Services = append(opts.Services, &dns.Service{Apps: appsDaemon, Unlocked: terminals.Unlocked}) // Apps part 11: DNS records
 	opts.Services = append(opts.Services, &templates.Service{Apps: appsDaemon})
 	opts.Services = append(opts.Services, &ops.Service{Apps: appsDaemon, Unlocked: terminals.Unlocked, Terminals: terminals}) // Apps part 8: logs, variables, commands
 	// Apps part 9: databases, their Sync jobs, restores, on the engine's
