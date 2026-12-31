@@ -17,6 +17,7 @@ package apps
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"time"
@@ -810,6 +811,9 @@ type Zone struct {
 	ID       string `json:"id"` // the provider's id
 	Name     string `json:"name"`
 	Provider string `json:"provider"`
+	// Note says why the internet does not ask this zone (private, not active
+	// yet); "" when it does.
+	Note string `json:"note,omitempty"`
 }
 
 // Record is one DNS record set: one name and type with all its values.
@@ -817,9 +821,20 @@ type Record struct {
 	Name   string   `json:"name"` // full name: shop.example.com
 	Type   string   `json:"type"` // A, AAAA, CNAME, TXT, MX...
 	Values []string `json:"values"`
-	TTL    int      `json:"ttl"`
+	TTL    int      `json:"ttl"` // seconds; 1 is Cloudflare's "automatic"
 	// Ours: ferrybox made it and has it in its own record.
 	Ours bool `json:"ours,omitempty"`
+	// Proxied: Cloudflare answers with its own addresses and sends visitors
+	// on.
+	Proxied bool `json:"proxied,omitempty"`
+	// ReadOnly says why ferrybox does not change it: it could not be
+	// written back exactly.
+	ReadOnly string `json:"read_only,omitempty"`
+	// Sum is of everything the provider said about it: the same sum is the
+	// same record.
+	Sum string `json:"sum,omitempty"`
+	// Raw is what the provider said, for an exact way back.
+	Raw json.RawMessage `json:"-"`
 }
 
 // Errors of the interfaces and the engine. Implementations wrap them; test

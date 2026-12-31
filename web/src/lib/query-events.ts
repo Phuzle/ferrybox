@@ -54,6 +54,8 @@ export function changeInvalidations(c: DaemonChange): KeyMatch {
       return ["/v1/apps/domains", "/v1/apps"]
     case "apps.hosts":
       return ["/v1/apps/hosts", "/v1/hosts"]
+    case "dns":
+      return ["/v1/dns"]
     case "monitor":
       return ["/v1/monitor", "/v1/activity"]
     case "alerts":

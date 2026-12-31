@@ -104,8 +104,11 @@ type Engine struct {
 	mu      sync.Mutex
 	pending map[string]*planned
 	workers map[string]bool
-	ctx     context.Context
-	wg      sync.WaitGroup
+	// marks is, per deployment, the environment's "not loaded yet" when its
+	// site was first made: its live end takes away only that one.
+	marks map[int64]string
+	ctx   context.Context
+	wg    sync.WaitGroup
 }
 
 // planned is a plan with what its deployment needs, kept for its token.
@@ -895,7 +898,9 @@ func (e *Engine) launchOf(ctx context.Context, d Deployment, back bool) (Launch,
 	l.Version = &VersionFiles{Sum: v.Sum, Compose: v.Compose, Env: env}
 	if e.Site != nil {
 		// Caddy's site for the version that goes live; the helper keeps the
-		// one that serves now for the way back.
+		// one that serves now for the way back. The mark first: one that
+		// comes later is of a change this site may lack.
+		e.keepMark(ctx, d)
 		if l.Site, err = e.Site(ctx, d.App, d.Environment, v); err != nil {
 			return Launch{}, fmt.Errorf("Caddy's site file could not be made: %w", err)
 		}
@@ -1025,6 +1030,7 @@ func (e *Engine) end(ctx context.Context, d Deployment, s State, code, msg strin
 		d.Code, d.Error = "", ""
 	}
 	e.save(ctx, d)
+	defer e.dropMark(d.ID)
 	// Only live and went_back say which version serves; stopped never
 	// touched it, and broken is for a person to look at.
 	if envID, err := e.Store.EnvironmentID(ctx, d.App, d.Environment); err == nil && (s == StateLive || s == StateWentBack) {
@@ -1041,8 +1047,13 @@ func (e *Engine) end(ctx context.Context, d Deployment, s State, code, msg strin
 		// Live: the helper loaded the site of what serves now, built from
 		// the record, so "not loaded yet" of an earlier change is over. Not
 		// for went_back: the site put back may be from before that change.
+		// A mark that came after the site was made stays (a domain checked
+		// as ok during the launch), and so does one from before a restart
+		// of ferrybox: the next check or "load again" loads it.
 		if s == StateLive {
-			e.proxyError(ctx, envID, "")
+			if e.markIsOld(ctx, d) {
+				e.proxyError(ctx, envID, "")
+			}
 			e.endOlderUnknown(ctx, d)
 		}
 	}
@@ -1235,6 +1246,7 @@ func (e *Engine) TakeAs(ctx context.Context, id int64, v int) (Deployment, error
 	defer unlock()
 	var site []byte
 	var siteErr error
+	before, _ := e.Store.Environment(ctx, d.App, d.Environment) // its mark, as in keepMark
 	if v > 0 && e.Site != nil {
 		fv, err := e.Store.Version(ctx, envID, v)
 		if err != nil {
@@ -1261,7 +1273,9 @@ func (e *Engine) TakeAs(ctx context.Context, id int64, v int) (Deployment, error
 		e.proxyError(ctx, envID, "Caddy did not take the site after the take. Load it again.")
 		msg += " Caddy's site was not loaded: load it again."
 	default:
-		e.proxyError(ctx, envID, "")
+		if now, err := e.Store.Environment(ctx, d.App, d.Environment); err == nil && now.ProxyError == before.ProxyError {
+			e.proxyError(ctx, envID, "")
+		}
 	}
 	e.end(ctx, d, StateStopped, CodeByUser, msg)
 	return e.Store.Deployment(ctx, id)
@@ -1298,6 +1312,42 @@ func (e *Engine) endOlderUnknown(ctx context.Context, d Deployment) {
 			e.end(ctx, x, StateStopped, CodeReplaced, fmt.Sprintf("Deployment %d went live after this one: whatever this one did on the host came before it, and it ends here.", d.ID))
 		}
 	}
+}
+
+// keepMark remembers the environment's "not loaded yet" as it is before d's
+// site is made. Only the first of a launch that is sent again: the host may
+// have taken that one.
+func (e *Engine) keepMark(ctx context.Context, d Deployment) {
+	env, err := e.Store.Environment(ctx, d.App, d.Environment)
+	if err != nil {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.marks == nil {
+		e.marks = map[int64]string{}
+	}
+	if _, ok := e.marks[d.ID]; !ok {
+		e.marks[d.ID] = env.ProxyError
+	}
+}
+
+// markIsOld: the environment's mark is the one from before d's site was made.
+func (e *Engine) markIsOld(ctx context.Context, d Deployment) bool {
+	env, err := e.Store.Environment(ctx, d.App, d.Environment)
+	if err != nil {
+		return false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	m, ok := e.marks[d.ID]
+	return ok && m == env.ProxyError
+}
+
+func (e *Engine) dropMark(id int64) {
+	e.mu.Lock()
+	delete(e.marks, id)
+	e.mu.Unlock()
 }
 
 // proxyError sets the environment's "not loaded yet" ("" clears it), when

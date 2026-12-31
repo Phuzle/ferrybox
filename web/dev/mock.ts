@@ -36,6 +36,7 @@
 
 import { alertsRoutes } from "./alerts"
 import { appsRoutes } from "./apps"
+import { dnsRoutes } from "./dns"
 import { cancelCleanup, cancelCompose, cancelDockerRun, dockerActivity, dockerRoutes } from "./docker"
 import { hostsHistory, isRange, storageHistory, timeline, tunnelsHistory } from "./history"
 import type {
@@ -2520,8 +2521,8 @@ for (const r of [...monitorRoutes, ...alertsRoutes])
         : new Response("404 page not found\n", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } }),
   })
 
-// Apps (dev/apps.ts): ?apps=<world> picks what there is.
-for (const r of appsRoutes)
+// Apps (dev/apps.ts): ?apps=<world> picks what there is. DNS (dev/dns.ts): ?dns=<world>.
+for (const r of [...appsRoutes, ...dnsRoutes])
   routes.push({
     method: r.method,
     pattern: r.pattern,
