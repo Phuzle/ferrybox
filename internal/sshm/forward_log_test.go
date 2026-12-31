@@ -311,19 +311,24 @@ func TestSSMForwardLogAndHistory(t *testing.T) {
 	if eventList(h) != "starting connected" || h[0].Profile != "acme-dev" || h[0].LocalPort != port || h[1].LocalPort != port {
 		t.Errorf("history %+v", h)
 	}
-	// noteID adds the history entry before the log line: wait for the line.
-	connected := fmt.Sprintf("ferrybox: Connected: listening on localhost:%d", port)
-	slowly(t, "the connected log line", func() bool { return strings.Contains(logText(t, svc, id), connected) })
-	log := logText(t, svc, id)
-	for _, want := range []string{
+	// noteID adds the history entry before the log line, and the program's two
+	// outputs are read side by side: wait for all lines.
+	wants := []string{
 		fmt.Sprintf("ferrybox: Starting localhost:%d to db.internal:5432 through i-0123456789abcdef0 as AWS profile acme-dev", port),
 		"stdout: Starting session with SessionId: fake-0123456789",
 		"stdout: Waiting for connections...",
 		fmt.Sprintf("ferrybox: Connected: listening on localhost:%d", port),
 		"TokenValue",
-	} {
-		if !strings.Contains(log, want) {
-			t.Errorf("log lacks %q:\n%s", want, log)
+	}
+	log := ""
+	for end := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		log = logText(t, svc, id)
+		lacks := slices.DeleteFunc(slices.Clone(wants), func(want string) bool { return strings.Contains(log, want) })
+		if len(lacks) == 0 {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("log lacks %q:\n%s", lacks, log)
 		}
 	}
 	if strings.Contains(log, "AAEAAfakeToken0123") {

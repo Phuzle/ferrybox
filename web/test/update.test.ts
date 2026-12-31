@@ -135,6 +135,9 @@ describe("how far the download is", () => {
     expect(downloadText(p({ total_bytes: undefined }))).toBe("2.5 MB so far · 256 KB/s")
     expect(leftText(p({ bytes_per_second: undefined }))).toBeUndefined()
   })
+  test("before the first byte, never a bare 0 of the size", () => {
+    expect(downloadText(p({ done_bytes: 0, bytes_per_second: undefined, connecting: true }))).toBe("Connecting to GitHub")
+  })
   test("slow and stalled", () => {
     expect(connection(p())).toBe("ok")
     expect(connection(p({ bytes_per_second: 8 * 1024 }))).toBe("slow")

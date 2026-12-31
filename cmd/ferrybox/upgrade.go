@@ -109,7 +109,9 @@ func runUpgrade(args []string, stdout, stderr io.Writer) int {
 		return fail(err)
 	}
 	if res.Job != nil && res.Job.Error != "" {
-		return fail(errors.New(res.Job.Error))
+		fmt.Fprintf(stderr, prog+" upgrade: %s\n", res.Job.Error)
+		fmt.Fprintf(stderr, "Start again with %s upgrade, or run in a terminal: %s\n", prog, selfupdate.TerminalCommand)
+		return exitError
 	}
 	u := res.Update
 	switch {
@@ -239,9 +241,34 @@ func upgradeWithoutDaemon(ctx context.Context, check, yes bool, stdout, stderr i
 		fmt.Fprintln(stdout, "Nothing was changed.")
 		return exitOK
 	}
-	if err := selfupdate.UpgradeDirect(ctx, exe, upgradeExec, stdout); err != nil {
-		return fail(err)
+	var shown func(done, total int64)
+	out := stdout
+	if stdoutIsTTY(stdout) {
+		out = clearLine{stdout}
+		const clear = "\r\x1b[K"
+		shown = func(done, total int64) {
+			p := api.UpdateProgress{Step: api.UpdateStepDownload, Done: done, Total: total, Connecting: done == 0}
+			io.WriteString(stdout, clear+"  "+selfupdate.ProgressText(p))
+			if total > 0 && done == total {
+				io.WriteString(stdout, clear)
+			}
+		}
+	}
+	if err := selfupdate.UpgradeDirect(ctx, exe, version, upgradeExec, out, shown); err != nil {
+		fmt.Fprintf(stderr, prog+" upgrade: %v\n", err)
+		fmt.Fprintf(stderr, "Start again with %s upgrade, or run in a terminal: %s\n", prog, selfupdate.TerminalCommand)
+		return exitError
 	}
 	fmt.Fprintf(stdout, "Upgraded. Start the daemon with: %s setup\n", prog)
 	return exitOK
+}
+
+// clearLine clears the progress line before each write.
+type clearLine struct{ w io.Writer }
+
+func (c clearLine) Write(p []byte) (int, error) {
+	if _, err := io.WriteString(c.w, "\r\x1b[K"); err != nil {
+		return 0, err
+	}
+	return c.w.Write(p)
 }

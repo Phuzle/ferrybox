@@ -126,7 +126,7 @@ func Main(stdin io.Reader, stdout io.Writer) int {
 	}
 	r, err := look(context.Background(), req.Path)
 	if err != nil {
-		if code(err) == sqlite3.SQLITE_NOMEM {
+		if tooMuch(err) {
 			return exitMemory
 		}
 		return exitBad
@@ -268,6 +268,14 @@ func broken(err error) bool {
 	return false
 }
 
+// tooMuch says that err is about memory: there was none, or a value is larger
+// than the 1 GB that SQLite here can take, which is more than the process may
+// use. An app's own SQLite can allow such values. SQLite can also get there
+// with many small ones, before the process sees that it is over its limit.
+func tooMuch(err error) bool {
+	return code(err) == sqlite3.SQLITE_NOMEM || code(err) == sqlite3.SQLITE_TOOBIG
+}
+
 func problem(err error) string {
 	switch code(err) {
 	case sqlite3.SQLITE_NOTADB:
@@ -292,7 +300,7 @@ func look(ctx context.Context, path string) (*Report, error) {
 
 	r.Status, r.Check = OK, Full
 	found, err := check(ctx, c, "integrity_check")
-	if err != nil && !broken(err) && code(err) != sqlite3.SQLITE_NOMEM {
+	if err != nil && !broken(err) && !tooMuch(err) {
 		// An index that needs a function or a sort order this SQLite does
 		// not have. The shorter check does without.
 		r.Check = Quick
@@ -301,8 +309,10 @@ func look(ctx context.Context, path string) (*Report, error) {
 	switch {
 	case broken(err):
 		found = append(found, problem(err))
-	case code(err) == sqlite3.SQLITE_NOMEM:
-		return nil, err
+	case tooMuch(err):
+		if len(found) == 0 {
+			return nil, err
+		} // else it is damaged, whatever else
 	case err != nil:
 		r.Status, r.Check = Unchecked, "" // its tables can still be counted
 	}
@@ -392,7 +402,7 @@ func count(ctx context.Context, c *sql.Conn, r *Report) error {
 			switch {
 			case err == nil:
 				out.Rows = &n
-			case broken(err) || code(err) == sqlite3.SQLITE_NOMEM:
+			case broken(err) || tooMuch(err):
 				return err
 			}
 		}

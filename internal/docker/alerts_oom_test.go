@@ -242,6 +242,113 @@ func TestAlertOOMUnread(t *testing.T) {
 	}
 }
 
+// forMemory adds a stopped container that ended for memory so long ago, as
+// Docker still has it.
+func (g *alertRig) forMemory(name string, ago time.Duration) {
+	c := g.box(name)
+	code := 137
+	c.State, c.Restart, c.Usage, c.OOMKilled, c.Exit, c.Since = StateStopped, "no", nil, true, &code, g.at.Add(-ago)
+	g.recalls(name, ago)
+}
+
+// recalls has Docker remember such an end.
+func (g *alertRig) recalls(name string, ago time.Duration) {
+	g.event(Event{At: g.at.Add(-ago), Action: "oom", ID: g.box(name).ID, Name: name, Past: true})
+}
+
+// measured writes that Docker was measured now, as each round does, and
+// ferrybox does when it ends.
+func (g *alertRig) measured() {
+	g.t.Helper()
+	g.Engine.store.add(machineName, g.at, sample{memory: gb})
+	if err := g.Engine.store.flush(context.Background(), true); err != nil {
+		g.t.Fatal(err)
+	}
+}
+
+// What ended for memory before ferrybox first saw this Docker is where it
+// starts from. What ended while ferrybox did not run is told, once.
+func TestAlertOOMWhileAway(t *testing.T) {
+	g := newAlertRig(t)
+	g.start() // nothing was ever measured
+	for _, n := range []string{"old-1", "old-2", "old-3"} {
+		g.forMemory(n, 20*time.Hour)
+	}
+	g.box("web")
+	g.recalls("web", time.Hour)
+	g.run(5 * time.Minute)
+	g.said()
+	g.none()
+
+	// From then on it is told.
+	g.event(Event{At: g.at, Action: "oom", ID: g.box("web").ID, Name: "web"})
+	g.readKernel()
+	g.said("alert: web ran out of memory")
+	g.run(11 * time.Minute)
+	g.said("recovered: web runs normally again")
+	g.measured()
+
+	// ferrybox is off for three hours.
+	g.at = g.at.Add(3 * time.Hour)
+	g.start()
+	for _, n := range []string{"old-1", "old-2", "old-3"} {
+		g.recalls(n, 23*time.Hour+20*time.Minute)
+	}
+	g.recalls("web", 3*time.Hour+11*time.Minute)
+	g.forMemory("job", time.Hour)
+	g.run(5 * time.Minute)
+	g.said("alert: job ran out of memory")
+	g.measured()
+	g.start()
+	g.recalls("job", time.Hour+5*time.Minute)
+	g.run(5 * time.Minute)
+	g.said()
+
+	// And for days: Docker is asked for the last one.
+	g.measured()
+	g.at = g.at.Add(72 * time.Hour)
+	g.start()
+	g.forMemory("long-ago", 30*time.Hour)
+	g.forMemory("lately", 20*time.Hour)
+	g.run(5 * time.Minute)
+	g.said("alert: lately ran out of memory", "recovered: job is still stopped")
+}
+
+// This computer slept, or a server could not be reached, and Docker tells once
+// more what it remembers.
+func TestAlertOOMAfterSleep(t *testing.T) {
+	g := newAlertRig(t)
+	for _, n := range []string{"db", "web", "api"} {
+		g.box(n)
+	}
+	g.run(time.Minute)
+	// All of Docker was full: one alert, which is not about web alone.
+	g.kernel = kernelText(9000, globalKill(8990, "/docker/"+g.box("web").ID, "node", 7, 1000))
+	g.event(Event{At: g.at, Action: "oom", ID: g.box("web").ID, Name: "web"})
+	g.readKernel()
+	g.said("alert: Docker ran out of memory")
+	g.run(10 * time.Minute)
+	g.said("recovered: Docker has memory again")
+
+	g.at = g.at.Add(3 * time.Hour)
+	g.run(10 * time.Second)
+	// The connection is lost again at once, before anything was looked at.
+	g.at = g.at.Add(time.Hour)
+	g.run(10 * time.Second)
+	g.recalls("web", 4*time.Hour+10*time.Minute)
+	g.recalls("api", 2*time.Hour)
+	g.run(time.Minute)
+	g.said("alert: api ran out of memory")
+	g.run(20 * time.Minute)
+	g.said("recovered: api runs normally again")
+
+	// It was told.
+	g.at = g.at.Add(time.Hour)
+	g.recalls("api", 3*time.Hour+21*time.Minute)
+	g.run(5 * time.Minute)
+	g.said()
+}
+
 func TestKernelLog(t *testing.T) {
 	mac := newFakeMac(t, "default")
 	var asked string

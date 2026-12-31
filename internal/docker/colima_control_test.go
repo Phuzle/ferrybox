@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1137,6 +1138,43 @@ func TestColimaInterrupted(t *testing.T) {
 			}
 		})
 	}
+	// The machine goes off after it was looked at, and before Docker is asked.
+	t.Run("between the two looks", func(t *testing.T) {
+		g := newColimaRig(t)
+		g.quit()
+		r := g.newJob(g.profiles()[0], ColimaRestart, "", []string{StepStop, StepStart}, []ColimaContainer{{ID: id64(1), Name: "web"}})
+		r.Stopping, r.Steps[0].State, r.Containers[0].State = true, stepRunning, BoxStopped
+		if err := g.save(r); err != nil {
+			t.Fatal(err)
+		}
+		var looks atomic.Int32
+		run := g.sys.run
+		g.sys.run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+			out, err := run(ctx, name, args...)
+			if name == "ps" && looks.Add(1) == 1 {
+				g.off()
+			}
+			return out, err
+		}
+		g.boot()
+		if j := g.over(r.ColimaJob, ColimaInterrupted); !strings.Contains(j.Error, "The virtual machine is off. Start it to have web run again") || looks.Load() != 1 {
+			t.Errorf("%q after %d looks", j.Error, looks.Load())
+		}
+	})
+	t.Run("it stays without Docker", func(t *testing.T) {
+		g := newColimaRig(t)
+		g.quit()
+		r := g.newJob(g.profiles()[0], ColimaRestart, "", []string{StepStop, StepStart}, []ColimaContainer{{ID: id64(1), Name: "web"}})
+		r.Stopping = true
+		if err := g.save(r); err != nil {
+			t.Fatal(err)
+		}
+		g.serve(false)
+		g.boot()
+		if j := g.over(r.ColimaJob, ColimaInterrupted); !strings.Contains(j.Error, "The virtual machine runs, but Docker does not answer here") {
+			t.Errorf("%q", j.Error)
+		}
+	})
 	t.Run("before anything stopped", func(t *testing.T) {
 		g := newColimaRig(t)
 		g.quit()

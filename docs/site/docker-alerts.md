@@ -60,6 +60,8 @@ The page keeps apart what is certain and what is not. **Ended by the kernel** co
 
 ferrybox reads the kernel's log only after a container ended this way. In Colima it can. If Docker runs on this computer itself, that works only where every user may read the log. Without it, the alert says what Docker told and no more.
 
+What happened before ferrybox first saw the Docker on this computer is not told. If ferrybox did not run for a while, or could not reach Docker, it tells afterwards which containers ran out of memory in that time: for the last day, and as far as Docker still remembers. For a server that you just added, see [Docker on servers](docker-servers.md#alerts-and-rules).
+
 > [!TIP]
 > The best help against it is a limit for each large container. The page of the alert suggests one for those without.
 
