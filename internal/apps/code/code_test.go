@@ -615,12 +615,24 @@ exit 1
 
 type web struct {
 	*httptest.Server
-	h     *home
-	login string // the Authorization a repo wants; "" is public
-	to    string // send every request there
+	h *home
 
-	mu   sync.Mutex
-	logs []string // "METHOD host path auth"
+	mu    sync.Mutex
+	login string   // the Authorization a repo wants; "" is public
+	to    string   // send every request there
+	logs  []string // "METHOD host path auth"
+}
+
+func (w *web) wants(login string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.login = login
+}
+
+func (w *web) sends(to string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.to = to
 }
 
 func (w *web) log(l string) {
@@ -651,11 +663,14 @@ func newWeb(t *testing.T, h *home) *web {
 	w := &web{h: h}
 	w.Server = httptest.NewUnstartedServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		w.log(r.Method + " " + r.Host + " " + r.URL.Path + " " + r.Header.Get("Authorization"))
-		if w.to != "" {
-			http.Redirect(rw, r, w.to+r.URL.RequestURI(), http.StatusFound)
+		w.mu.Lock()
+		login, to := w.login, w.to
+		w.mu.Unlock()
+		if to != "" {
+			http.Redirect(rw, r, to+r.URL.RequestURI(), http.StatusFound)
 			return
 		}
-		if w.login != "" && r.Header.Get("Authorization") != w.login {
+		if login != "" && r.Header.Get("Authorization") != login {
 			rw.Header().Set("WWW-Authenticate", `Basic realm="git"`)
 			http.Error(rw, "no", http.StatusUnauthorized)
 			return
@@ -729,15 +744,15 @@ func TestHTTPS(t *testing.T) {
 	}
 
 	// A private repo: no login is asked of anyone, or made up.
-	w.login = "Basic x"
+	w.wants("Basic x")
 	if _, err := s.Fetch(context.Background(), ref); err == nil || !strings.Contains(err.Error(), "asks for a login") {
 		t.Errorf("a private repo: %v", err)
 	}
-	w.login = ""
+	w.wants("")
 
 	// Sent to another way than https: git does not follow.
 	for _, to := range []string{"http://git.example.test", "file://" + filepath.Join(h.dir, "served"), "ext::sh -c touch% " + h.mark + "%20#", "ftp://git.example.test"} {
-		w.to = to
+		w.sends(to)
 		w.since()
 		if _, err := s.Fetch(context.Background(), ref); err == nil {
 			t.Errorf("sent to %s it was fetched", to)
@@ -807,7 +822,7 @@ func TestGH(t *testing.T) {
 	t.Setenv("GH_TOKEN", "gho_from_the_environment")
 	dir := h.repo("shop", map[string]string{"compose.yaml": composeText})
 	w.serve(dir, "ana/shop.git")
-	w.login = basic("ana", ghToken)
+	w.wants(basic("ana", ghToken))
 	h.fakeGH(false, "ana/shop")
 	// Every git command line is kept, to look for the token in it.
 	real, _ := exec.LookPath("git")
@@ -840,7 +855,7 @@ exec `+real+` "$@"
 
 	// GitHub sends git elsewhere (a repo with a new name): it does not go
 	// along, and the login goes nowhere.
-	w.to = "https://other.example.test"
+	w.sends("https://other.example.test")
 	w.since()
 	if _, err := s.Fetch(ctx, ref); err == nil {
 		t.Error("a redirect was followed")
@@ -849,7 +864,7 @@ exec `+real+` "$@"
 		slices.ContainsFunc(l, func(l string) bool { return strings.Contains(l, "other.example.test") }) {
 		t.Errorf("git went there: %v", l)
 	}
-	w.to = ""
+	w.sends("")
 
 	// Another host never gets gh's login.
 	w.since()
@@ -905,7 +920,7 @@ func TestApp(t *testing.T) {
 	h := newHome(t)
 	w := newWeb(t, h)
 	w.serve(h.repo("shop", map[string]string{"compose.yaml": composeText}), "ana/shop.git")
-	w.login = basic("x-access-token", "ghs_made_up")
+	w.wants(basic("x-access-token", "ghs_made_up"))
 	real, _ := exec.LookPath("git")
 	h.program("git", `echo "$*" >> `+h.dir+`/git.log
 exec `+real+` "$@"
@@ -927,7 +942,7 @@ exec `+real+` "$@"
 	if b, _ := os.ReadFile(filepath.Join(h.dir, "git.log")); strings.Contains(string(b), "ghs_") || strings.Contains(string(b), w.login) || !strings.Contains(string(b), "fetch") {
 		t.Errorf("git's arguments: %s", b)
 	}
-	w.to = "https://other.example.test"
+	w.sends("https://other.example.test")
 	w.since()
 	if _, err := s.Fetch(ctx, ref); err == nil {
 		t.Error("a redirect was followed")
@@ -935,7 +950,7 @@ exec `+real+` "$@"
 	if l := w.since(); slices.ContainsFunc(l, func(l string) bool { return strings.Contains(l, "other.example.test") }) {
 		t.Errorf("git went there: %v", l)
 	}
-	w.to = ""
+	w.sends("")
 	s.app = fakeApp{errFork}
 	if _, err := s.Fetch(ctx, ref); !errors.Is(err, errFork) {
 		t.Errorf("a fork: %v", err)
