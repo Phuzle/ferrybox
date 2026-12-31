@@ -50,13 +50,14 @@ var pages = map[string]bool{
 // "/sync/tasks/<id>" a restore's or backup check's, "/sync/tests/<id>" a
 // test restore's and "/docker/containers/<name>" a container's, "/docker/alerts/<id>" an
 // alert's, "/docker/rules/<id>" a rule's and "/alerts/<id>" one alert of any kind. "/ssh/hosts/<name>/setup?run=<id>" is a host's setup.
-// "/apps/<app>" is an app's page, "/apps/deployments/<id>" a deployment's and
-// "/apps/hosts/<name>" a host's place for apps.
+// "/apps/<app>" is an app's page, "/apps/deployments/<id>" a deployment's,
+// "/apps/domains/<zone>" a DNS zone's and "/apps/hosts/<name>" a host's place
+// for apps.
 var details = []string{
 	"/keys/", "/ssh/hosts/", "/tunnels/", "/aws/sso/", "/aws/profiles/", "/aws/sessions/", "/aws/databases/", "/aws/clusters/",
 	"/sync/apps/", "/sync/connections/", "/sync/runs/", "/sync/snapshots/", "/sync/tasks/", "/sync/tests/",
 	"/docker/containers/", "/docker/alerts/", "/docker/rules/", "/alerts/",
-	"/apps/", "/apps/deployments/", "/apps/hosts/",
+	"/apps/", "/apps/deployments/", "/apps/domains/", "/apps/hosts/",
 }
 
 // detailSegment matches one escaped path segment (url.PathEscape's output).

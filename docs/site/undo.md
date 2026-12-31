@@ -60,6 +60,13 @@ Words in capitals are for you to fill in. `ferrybox forwards ls` shows the ID of
 | Set how long snapshots are kept | The job, **Retention**. What is gone stays gone | `ferrybox snapshots keep APP/JOB -days 30 -last 7` |
 | Turned test restores on | [Test restores](dashboard:/sync/tests), **Never** | `ferrybox sync tests schedule APP off` |
 
+### Apps
+
+| Change | In the dashboard | Command |
+| --- | --- | --- |
+| Made, changed or deleted a DNS record | The zone on [Domains](dashboard:/apps/domains), **Undo** | At the provider |
+| Connected a DNS provider | [Domains](dashboard:/apps/domains), the bin of the provider. Delete the token at Cloudflare too | |
+
 ### AWS and Kubernetes
 
 | Change | In the dashboard | Command |

@@ -47,6 +47,7 @@ import type {
   Version,
 } from "../src/pages/apps/api"
 import type { LogLine } from "../src/lib/docker-api"
+import { dnsLeads } from "./dns"
 import { iso } from "./fixtures/types"
 import { asked, json, sleep } from "./monitor"
 
@@ -1011,7 +1012,8 @@ const routes: (Omit<AppsRoute, "handle"> & { handle: (c: C) => Response | Promis
     await sleep(900)
     // A record added in the mock "arrives" 20 s after the domain was.
     const since = g.w.added.get(d.name)
-    if (d.dns.state !== "ok" && since && Date.now() - since > 20 * sec) {
+    // So does one that the mock's DNS (dev/dns.ts) has now.
+    if (d.dns.state !== "ok" && ((since && Date.now() - since > 20 * sec) || dnsLeads(d.name, d.dns.want.values))) {
       Object.assign(d, domain(d.name, g.e.hosts[0].host, d.service ?? "web", "ok", { http: d.http, password: d.password, redirect_to: d.redirect_to }))
       if (d.redirect_to) d.service = undefined
     }

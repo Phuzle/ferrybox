@@ -120,7 +120,7 @@ export const sections: { label: string; pages: Page[] }[] = [
     label: "Apps",
     pages: [
       { title: "Apps", path: "/apps", icon: AppWindowIcon, section: "Apps", keywords: ["deploy", "deployment", "put online", "caddy", "compose", "versions", "n8n", "uptime kuma"] },
-      { title: "Domains", path: "/apps/domains", icon: GlobeIcon, section: "Apps", keywords: ["dns", "certificate", "https", "let's encrypt"] },
+      { title: "Domains", path: "/apps/domains", icon: GlobeIcon, section: "Apps", keywords: ["dns", "certificate", "https", "let's encrypt", "cloudflare", "route 53", "records", "zones"] },
       { title: "Hosts", path: "/apps/hosts", icon: ServerIcon, section: "Apps", keywords: ["use this host for apps", "caddy", "docker"] },
     ],
   },
@@ -466,7 +466,8 @@ export type DetailRoute = {
 const appTabTitle: Record<string, string> = { versions: "Versions", logs: "Logs", variables: "Variables", domains: "Domains", backups: "Backups", settings: "Settings", plan: "Plan" }
 
 export const detailRoutes: DetailRoute[] = [
-  // Apps: /apps/hosts/:name and /apps/deployments/:id before /apps/:app/:tab.
+  // Apps: /apps/domains/:zone, /apps/hosts/:name and /apps/deployments/:id before /apps/:app/:tab.
+  { pattern: "/apps/domains/:zone", parent: "/apps/domains", title: () => "DNS zone", listParams: [] },
   { pattern: "/apps/hosts/:name", parent: "/apps/hosts", title: (p) => p.name },
   { pattern: "/apps/deployments/:id", parent: "/apps", title: (p) => `Deployment ${p.id}`, listParams: [] },
   { pattern: "/apps/:app/backups/restore", parent: "/apps", title: () => "Restore", listParams: [], under: (p) => ({ label: p.app, href: buildPath("/apps/:app", p) }) },

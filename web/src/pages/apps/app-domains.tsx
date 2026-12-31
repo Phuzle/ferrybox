@@ -22,6 +22,7 @@ import { useQuery } from "@/lib/use-query"
 import { appsApi, appsKeys, askThenGo, domainHref, isLocked, type App, type Domain, type Environment, type FirstAnswer } from "@/pages/apps/api"
 import { Ask, AskAgain, link } from "@/pages/apps/bits"
 import type { AppDomain } from "@/pages/apps/domains"
+import { AddRecord, wantsRecord } from "@/pages/domains/add-record"
 import { UnlockRun } from "@/pages/docker/run-progress"
 import { daysLeft, domainTone, domainWord, record } from "@/pages/apps/words"
 
@@ -54,10 +55,13 @@ function DomainRow({ a, e, d, advice, onPassword, onRemove }: { a: App; e: Envir
         {d.certificate && !d.http && !d.certificate.renew_error && <span className="text-muted-foreground">Certificate until {dayText(d.certificate.not_after)}</span>}
         {d.password && <span className="text-muted-foreground">Password in front</span>}
       </div>
-      {(d.dns.state === "wrong" || d.dns.state === "missing") && (
-        <p className="text-muted-foreground">
-          Add <code className="font-mono wrap-anywhere text-foreground">{record(d)}</code> at your DNS provider.{d.dns.have?.length ? ` Now it points to ${d.dns.have.join(", ")}.` : ""}
-        </p>
+      {wantsRecord(d) && (
+        <>
+          <p className="text-muted-foreground">
+            Add <code className="font-mono wrap-anywhere text-foreground">{record(d)}</code> at your DNS provider.{d.dns.have?.length ? ` Now it points to ${d.dns.have.join(", ")}.` : ""}
+          </p>
+          <AddRecord app={a.name} env={e.name} domain={d.name} />
+        </>
       )}
       {d.certificate?.renew_error && !d.http && (
         <p className="text-muted-foreground">

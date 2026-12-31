@@ -1,4 +1,5 @@
-// Domains (/apps/domains): every app's domains on every host, trouble first.
+// Domains (/apps/domains): every app's domains on every host, trouble first,
+// and the DNS zones ferrybox may change.
 
 import { Failed, Nothing, PageHeader, Reading } from "@/components/page"
 import { State, Why } from "@/components/state"
@@ -8,6 +9,8 @@ import { byTone } from "@/lib/tone"
 import { useQuery } from "@/lib/use-query"
 import { appPath, appsKeys, type Domain } from "@/pages/apps/api"
 import { Beta, link } from "@/pages/apps/bits"
+import { AddRecord, wantsRecord } from "@/pages/domains/add-record"
+import { Zones } from "@/pages/domains/zones"
 import { daysLeft, domainTone, domainWord, record } from "@/pages/apps/words"
 
 // AppDomain is one line of GET /v1/apps/domains: a domain and whose it is.
@@ -48,6 +51,11 @@ export function DomainsPage() {
                     {d.name}
                   </Link>
                   <Why text={d.not_loaded ? `Not loaded into Caddy yet: ${d.not_loaded}` : t !== "ok" ? (d.advice ?? (d.dns.state === "wrong" || d.dns.state === "missing" ? `Add ${record(d)}` : d.certificate?.renew_error)) : undefined} />
+                  {wantsRecord(d) && (
+                    <div className="mt-2">
+                      <AddRecord app={d.app} env={d.environment} domain={d.name} />
+                    </div>
+                  )}
                 </TableCell>
                 <TableCell className="hidden align-top sm:table-cell">
                   {d.app}
@@ -60,6 +68,7 @@ export function DomainsPage() {
           </TableBody>
         </Table>
       )}
+      <Zones />
     </>
   )
 }

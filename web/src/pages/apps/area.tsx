@@ -9,6 +9,7 @@ import { AppsListPage } from "@/pages/apps/list"
 import { NewAppPage } from "@/pages/apps/new"
 import { PlanPage } from "@/pages/apps/plan"
 import { RestorePage } from "@/pages/apps/restore"
+import { ZonePage } from "@/pages/domains/zone"
 
 export const isAppsRoute = (r: Route | undefined) => !!r && (r.page.path === "/apps" || r.page.path.startsWith("/apps/"))
 
@@ -17,6 +18,8 @@ export function AppsArea({ route }: { route: Route }) {
   switch (route.detail?.pattern) {
     case "/apps/hosts/:name":
       return <HostForAppsPage key={p.name} name={p.name} />
+    case "/apps/domains/:zone":
+      return <ZonePage key={p.zone} id={p.zone} />
     case "/apps/deployments/:id":
       return <DeploymentPage key={p.id} id={p.id} />
     case "/apps/:app/backups/restore":
