@@ -1171,7 +1171,7 @@ function databases(g: Got): Database[] {
         engine: s.name.includes("redis") ? "Redis 7.4" : "PostgreSQL 17",
         ...(linked && { sync_app: `${g.a.name}-${g.e.name}-${s.name}`, schedule: "every day at 03:00" }),
         state: !linked ? "off" : bad ? "failed" : "ok",
-        ...(bad && linked && { why: "pg_dump: connection refused" }),
+        ...(bad && linked && { why: g.a.id % 4 === 0 ? "The newest backup has no tables, so there is nothing in it to restore. Look at the database before you need a backup" : "pg_dump: connection refused" }),
         ...(linked && { last: ago((bad ? 30 : 5) * hour), size: (84 + i * 20) * MB }),
         snapshots: linked ? Array.from({ length: 6 }, (_, k) => ({ tag: `snap-${g.a.id}-${k + 1}`, made: ago((k * 24 + 5) * hour), size: (84 - k * 2) * MB })) : [],
       }
@@ -1189,12 +1189,16 @@ function restoreView(r: Restore & { at: number }): Restore {
     Object.assign(u, { state: "swapped", can_go_back: true, error: undefined, progress: undefined, unknownUntil: undefined })
     return restoreView(r)
   }
-  if (out.state !== "loading") return { ...out, ...(out.state !== "thrown_away" && { tables: tables() }) }
+  if (out.state !== "loading") return { ...out, ...(out.state !== "thrown_away" && { tables: tables(), ...beside(out.service) }) }
   const p = Math.min(100, Math.round(((Date.now() - at) / (8 * sec)) * 100))
   if (p < 100) return { ...out, progress: p }
   r.state = "ready"
-  return { ...out, state: "ready", progress: 100, tables: tables() }
+  return { ...out, state: "ready", progress: 100, tables: tables(), ...beside(out.service) }
 }
+
+// What a PostgreSQL restore does not bring along, in Go's words.
+const beside = (service: string) =>
+  service.includes("redis") ? {} : { not_copied: `The settings of ${service} are not in a backup: after the swap, set them again (search_path, work_mem).` }
 
 // As Go: the rows of the database in use are the server's estimates, and
 // not known for a table never counted.

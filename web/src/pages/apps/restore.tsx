@@ -245,6 +245,7 @@ export function RestorePage({ app }: { app: string }) {
               </TableBody>
             </Table>
             <p className="text-muted-foreground">Rows written since the backup are lost after the swap. ferrybox keeps the database of now beside it, stopped, so nothing is deleted.</p>
+            {job.not_copied && <p className="text-warn-text">{job.not_copied}</p>}
           </Section>
           {/* Why the last step did not take place, in Go's words (T-122 third). */}
           {job.error && !busyWord(job) && <p className="text-warn-text">{job.error}</p>}

@@ -153,6 +153,48 @@ ORDER BY 1;
 	return l, owner, err
 }
 
+// notCopied names the settings (ALTER DATABASE SET) of the database in use
+// and who may connect to it when not everyone may. Never a setting's value:
+// some apps keep a secret in one.
+func (p *pgDriver) notCopied(ctx context.Context) (string, error) {
+	db := "(SELECT oid FROM pg_database WHERE datname = " + qlit(p.t.Database) + ")"
+	rows, err := p.sql(ctx, "postgres", `SET default_transaction_read_only = on;
+SELECT DISTINCT 'setting', split_part(c, '=', 1) || CASE WHEN s.setrole = 0 THEN '' ELSE ' for ' || pg_get_userbyid(s.setrole)::text END
+FROM pg_db_role_setting s, unnest(s.setconfig) c WHERE s.setdatabase = `+db+` ORDER BY 2;
+SELECT DISTINCT 'connect', CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee)::text END
+FROM pg_database d, aclexplode(d.datacl) a WHERE d.oid = `+db+` AND a.privilege_type = 'CONNECT' ORDER BY 2;
+SELECT 'closed', '' FROM pg_database d WHERE d.oid = `+db+` AND d.datacl IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM aclexplode(d.datacl) a WHERE a.grantee = 0 AND a.privilege_type = 'CONNECT');
+`)
+	if err != nil {
+		return "", err
+	}
+	var settings, who []string
+	closed := false
+	for _, r := range rows {
+		switch {
+		case r[0] == "closed":
+			closed = true
+		case len(r) == 2 && r[0] == "setting":
+			settings = append(settings, clip(r[1]))
+		case len(r) == 2 && r[0] == "connect":
+			who = append(who, clip(r[1]))
+		}
+	}
+	var out []string
+	if len(settings) > 0 {
+		out = append(out, "The settings of "+p.t.Database+" are not in a backup: after the swap, set them again ("+strings.Join(settings, ", ")+").")
+	}
+	if closed {
+		s := "Only some users may connect to " + p.t.Database + " now. After the swap every user of this server may, until you take that away again"
+		if len(who) > 0 {
+			s += " and let only these in: " + strings.Join(who, ", ")
+		}
+		out = append(out, s+".")
+	}
+	return strings.Join(out, " "), nil
+}
+
 // loadRole is the user a load into name runs as, made for it and removed
 // after it.
 func loadRole(name string) string { return "fbx_load_" + name[max(0, len(name)-8):] }

@@ -37,6 +37,7 @@ if a[0] == 'exec':
     x = a[i+5:]
     if x[0] in ('rdb', 'rdbfile'): out('RDB%d' % c['n'])
     elif x[0] == 'free': out(str(10 << 30))
+    elif x[0] == 'mem': out(str(S.get('mem', 4 << 30)))
     elif x[1:3] == ['CLIENT', 'LIST']: out('id=1 cmd=client|list flags=N\n')
     elif x[1] == 'INFO':
         s = x[2]
@@ -95,7 +96,9 @@ elif a[0] == 'volume':
         out(V[last]['key'] + '\n')
     elif a[1] == 'rm': log('volume rm ' + last); V.pop(last, None); save()
 elif a[0] == 'run':
-    if a[1] == '-d':
+    if 'head -c' in last: sys.stdout.buffer.write(b'30\nREDIS0011' + bytes(S.get('head', [])))
+    elif a[1] == '-d':
+        log('run ' + ' '.join(a[a.index('--memory'):a.index('--memory') + 4]))
         n = a[a.index('--name') + 1]; create_c(n, a[a.index('--label') + 1][len(LAB):]); save()
     else:
         lk.close(); b = sys.stdin.read()

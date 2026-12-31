@@ -26,6 +26,7 @@ type fakePG struct {
 	calls   []string // ops and statements that change something
 	failSQL string   // a statement that fails
 	others  string   // roles that own tables, not the database's owner
+	beside  string   // settings and connect rights (notCopied's rows)
 }
 
 var (
@@ -90,6 +91,8 @@ func (f *fakePG) Run(_ context.Context, argv []string, stdin io.Reader, stdout i
 		return nil
 	}
 	switch {
+	case strings.Contains(in, "pg_db_role_setting"):
+		return say(f.beside)
 	case strings.Contains(in, "relowner"):
 		return say(f.others)
 	case strings.Contains(in, "SHOW server_version"):

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -29,6 +30,7 @@ rdbfile) f=$(mktemp); trap 'rm -f "$f"' EXIT
   # Into a file, which redis-cli ends where the data ends (to stdout it
   # leaves the end mark of a diskless copy).
   redis-cli --no-auth-warning --rdb "$f" >/dev/null && cat "$f" ;;
+mem) awk '/^MemAvailable:/ { print $2 * 1024 }' /proc/meminfo ;;
 free) d=$(redis-cli --no-auth-warning CONFIG GET dir 2>/dev/null | tail -n 1); free "${d:-/data}" ;;
 esac
 `
@@ -76,6 +78,58 @@ func (d *redisDriver) free(ctx context.Context) (int64, error) {
 	var out strings.Builder
 	err := shell(ctx, d.r, d.t.Container, redisScript, []string{"free"}, nil, &out)
 	return freeOf(out.String(), err)
+}
+
+// A Redis holds all its data in memory, so a restore's own container gets a
+// limit: what the dump's server used and half of that again, and at least
+// redisBase. memoryLeft is what stays free for the rest of the host.
+const (
+	redisBase  = 64 << 20
+	memoryLeft = 128 << 20
+)
+
+// redisLimit is the memory limit for a dump of size whose server used
+// memory (0 if it does not say: an RDB file is packed, so four times it).
+func redisLimit(size, memory int64) int64 {
+	if memory == 0 {
+		memory = 4 * size
+	}
+	memory = min(max(memory, size), 1<<50) // the dump's word, so within reason
+	return memory + memory/2 + redisBase
+}
+
+// room refuses when less than need is free of the host's memory, which every
+// container sees in /proc/meminfo.
+func (d *redisDriver) room(ctx context.Context, need int64) error {
+	var out strings.Builder
+	err := shell(ctx, d.r, d.t.Container, redisScript, []string{"mem"}, nil, &out)
+	if err != nil {
+		return err
+	}
+	free := atoi(out.String())
+	if free < 0 {
+		return fmt.Errorf("could not read the free memory (%q)", clip(strings.TrimSpace(out.String())))
+	}
+	if free < need+memoryLeft {
+		return refuse("too little memory: redis keeps its data in memory, so this needs %s free and there is %s", bytesText(need+memoryLeft), bytesText(free))
+	}
+	return nil
+}
+
+// used is the memory container's redis uses now.
+func (d *redisDriver) used(ctx context.Context, container string) (int64, error) {
+	m, err := d.info(ctx, container, "memory")
+	return max(atoi(m["used_memory"]), 0), err
+}
+
+// canHold refuses a dump there is no memory for: the restore's own
+// container, and what the one in use grows by when it copies it.
+func (d *redisDriver) canHold(ctx context.Context, dump Dump) error {
+	now, err := d.used(ctx, d.t.Container)
+	if err != nil {
+		return err
+	}
+	return d.room(ctx, redisLimit(dump.Size, dump.Memory)+max(dump.Memory-now, 0))
 }
 
 // docker runs a docker command and gives its output.
@@ -149,11 +203,22 @@ func (d *redisDriver) up(ctx context.Context, name string) error {
 	if err != nil || key == "" {
 		return errors.Join(fmt.Errorf("%s is not a volume a restore made", name), err)
 	}
+	var limit int64
 	state, err := d.docker(ctx, "inspect", "-f", "{{.State.Running}}", name)
+	missing := err != nil
+	if missing || state != "true" {
+		if limit, err = d.limitOf(ctx, name); err != nil {
+			return err
+		}
+		if err := d.room(ctx, limit); err != nil {
+			return err
+		}
+	}
 	switch {
-	case err != nil:
-		_, err = d.docker(ctx, "run", "-d", "--name", name, "--label", LabelRestore+"="+key, "--network", d.net, "-v", name+":/data",
-			d.image, "redis-server", "--appendonly", "no", "--save", "")
+	case missing:
+		mem := strconv.FormatInt(limit, 10)
+		_, err = d.docker(ctx, "run", "-d", "--name", name, "--label", LabelRestore+"="+key, "--network", d.net, "--memory", mem, "--memory-swap", mem,
+			"-v", name+":/data", d.image, "redis-server", "--appendonly", "no", "--save", "")
 	case state != "true":
 		_, err = d.docker(ctx, "start", name)
 	}
@@ -162,12 +227,28 @@ func (d *redisDriver) up(ctx context.Context, name string) error {
 	}
 	return wait(ctx, 2*time.Minute, 300*time.Millisecond, func() (bool, error) {
 		if run, _ := d.docker(ctx, "inspect", "-f", "{{.State.Running}}", name); run != "true" {
+			if oom, _ := d.docker(ctx, "inspect", "-f", "{{.State.OOMKilled}}", name); oom == "true" {
+				return false, errors.New("redis needs more memory for this dump than the dump says")
+			}
 			logs, _ := output(ctx, d.r, []string{"docker", "logs", "--tail", "5", name}, nil)
 			return false, fmt.Errorf("redis did not start with the dump: %s", clip(strings.TrimSpace(logs)))
 		}
 		m, err := d.info(ctx, name, "persistence")
 		return err == nil && m["loading"] == "0", nil
 	})
+}
+
+// limitOf is the memory limit for the RDB file in volume name.
+func (d *redisDriver) limitOf(ctx context.Context, name string) (int64, error) {
+	var head strings.Builder
+	err := d.r.Run(ctx, []string{"docker", "run", "--rm", "--network", "none", "-v", name + ":/data:ro", "--entrypoint", "sh", d.image,
+		"-c", `wc -c </data/dump.rdb && head -c 4096 /data/dump.rdb`}, nil, &head)
+	if err != nil {
+		return 0, err
+	}
+	size, rdb, _ := strings.Cut(head.String(), "\n")
+	_, memory := redisHead([]byte(rdb))
+	return redisLimit(max(atoi(size), 0), memory), nil
 }
 
 func (d *redisDriver) look(ctx context.Context, name string, _ bool) (Look, error) {
@@ -271,6 +352,20 @@ func (d *redisDriver) swap(ctx context.Context, in, out, key string) error {
 	}
 	if err := d.up(ctx, in); err != nil {
 		return err
+	}
+	// The one in use holds in's data after the copy.
+	want, err := d.used(ctx, in)
+	if err != nil {
+		return err
+	}
+	now, err := d.used(ctx, d.t.Container)
+	if err != nil {
+		return err
+	}
+	if want > now {
+		if err := d.room(ctx, want-now); err != nil {
+			return err
+		}
 	}
 	return orRun(d.q, d.r).Run(ctx, []string{"sh", "-c", redisSwapScript, "sh", redisScript, d.t.Container, in, out, key, d.image, d.net, LabelRestore}, nil, nil)
 }

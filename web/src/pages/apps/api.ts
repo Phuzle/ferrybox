@@ -252,6 +252,9 @@ export type Restore = {
   // warning: what went wrong that did not stop it ("…: if it is stopped,
   // start it" shows Start beside it).
   warning?: string
+  // not_copied: what the database in use has beside its tables that the
+  // restored one has not (settings, who may connect), as sentences.
+  not_copied?: string
   confirm?: string
   can_go_back?: boolean
   old_removed?: boolean
