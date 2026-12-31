@@ -78,10 +78,8 @@ func (s *Daemon) startEngine(ctx context.Context) (func(context.Context) error, 
 	if s.Links != nil {
 		runner = LinkRunner{Links: s.Links}
 	}
-	reg := s.Registry
-	if reg == nil {
-		reg = &Registry{}
-	}
+	reg := s.Images()
+	reg.Logins = s.imageLogin
 	e := &Engine{Store: s.store, Runner: runner, Registry: reg, Events: daemonEvents{s},
 		OwnerName: "ferrybox on " + cmpStr(name, "this computer"), Site: s.siteFile, Domains: s.checkDomains, Locks: &s.envLocks}
 	s.hooks.mu.Lock()
@@ -167,7 +165,11 @@ func (s *Daemon) unlocked(w http.ResponseWriter, r *http.Request) bool {
 
 func engineErr(w http.ResponseWriter, err error) {
 	status, code := http.StatusInternalServerError, "failed"
+	var nl *NeedsLoginError
 	switch {
+	case errors.As(err, &nl):
+		WriteJSON(w, http.StatusBadRequest, ErrorAnswer{Code: "image_login", Error: Sentence(nl.Error()), Registry: nl.Registry})
+		return
 	case errors.Is(err, ErrNotFound):
 		status, code = http.StatusNotFound, "not_found"
 	case errors.Is(err, ErrBadName):

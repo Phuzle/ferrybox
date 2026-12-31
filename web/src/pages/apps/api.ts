@@ -315,7 +315,7 @@ export const isLocked = (e: unknown) => e instanceof ApiError && e.status === 42
 
 // ask is the first call of a confirmed action: it changes nothing and
 // answers the plan (or 409 confirm_needed) with a token.
-async function ask<T>(method: string, path: string, body?: unknown): Promise<T> {
+export async function ask<T>(method: string, path: string, body?: unknown): Promise<T> {
   try {
     return await request<T>(method, path, body)
   } catch (e) {

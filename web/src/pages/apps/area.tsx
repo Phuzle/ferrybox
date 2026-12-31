@@ -2,6 +2,7 @@
 
 import type { Route } from "@/lib/nav"
 import { AppPage } from "@/pages/apps/app"
+import { CodePage } from "@/pages/apps/code-page"
 import { DeploymentPage } from "@/pages/apps/deployment"
 import { DomainsPage } from "@/pages/apps/domains"
 import { HostForAppsPage, HostsForAppsPage } from "@/pages/apps/hosts"
@@ -34,6 +35,8 @@ export function AppsArea({ route }: { route: Route }) {
       return <NewAppPage />
     case "/apps/domains":
       return <DomainsPage />
+    case "/apps/code":
+      return <CodePage />
     case "/apps/hosts":
       return <HostsForAppsPage />
     default:

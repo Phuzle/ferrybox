@@ -16,6 +16,7 @@ import (
 	"github.com/Phuzle/ferrybox/internal/activity"
 	"github.com/Phuzle/ferrybox/internal/apps"
 	"github.com/Phuzle/ferrybox/internal/apps/backup"
+	"github.com/Phuzle/ferrybox/internal/apps/code"
 	"github.com/Phuzle/ferrybox/internal/apps/ops"
 	"github.com/Phuzle/ferrybox/internal/apps/proxy"
 	"github.com/Phuzle/ferrybox/internal/apps/templates"
@@ -149,6 +150,8 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	opts.Services = append(opts.Services, monitoring)   // after askpass and the ssh settings
 	opts.Services = append(opts.Services, updater)
 	appsDaemon := &apps.Daemon{Unlocked: terminals.Unlocked}
+	appsCode := code.New(appsDaemon) // Apps part 12: image logins; before the engine starts
+	appsCode.Unlocked = terminals.Unlocked
 	opts.Services = append(opts.Services, appsDaemon) // Apps: the record and its routes (parts add theirs after it)
 	opts.Services = append(opts.Services, &proxy.Service{Apps: appsDaemon, Setup: setups, Unlocked: terminals.Unlocked, SSHHosts: func() []string {
 		c, err := sshConfig.Config()
@@ -174,6 +177,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	}, nil)}) // Apps part 5: Caddy, hosts and domains
 	opts.Services = append(opts.Services, &dns.Service{Apps: appsDaemon, Unlocked: terminals.Unlocked}) // Apps part 11: DNS records
 	opts.Services = append(opts.Services, &templates.Service{Apps: appsDaemon})
+	opts.Services = append(opts.Services, appsCode)
 	opts.Services = append(opts.Services, &ops.Service{Apps: appsDaemon, Unlocked: terminals.Unlocked, Terminals: terminals}) // Apps part 8: logs, variables, commands
 	// Apps part 9: databases, their Sync jobs, restores, on the engine's
 	// host login (part 4).

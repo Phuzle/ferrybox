@@ -121,6 +121,7 @@ export const sections: { label: string; pages: Page[] }[] = [
     pages: [
       { title: "Apps", path: "/apps", icon: AppWindowIcon, section: "Apps", keywords: ["deploy", "deployment", "put online", "caddy", "compose", "versions", "n8n", "uptime kuma"] },
       { title: "Domains", path: "/apps/domains", icon: GlobeIcon, section: "Apps", keywords: ["dns", "certificate", "https", "let's encrypt", "cloudflare", "route 53", "records", "zones"] },
+      { title: "Code and images", path: "/apps/code", icon: KeyRoundIcon, section: "Apps", keywords: ["registry", "login", "ghcr", "docker hub", "token", "private image"] },
       { title: "Hosts", path: "/apps/hosts", icon: ServerIcon, section: "Apps", keywords: ["use this host for apps", "caddy", "docker"] },
     ],
   },

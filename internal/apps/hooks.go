@@ -20,6 +20,35 @@ type hooks struct {
 	sources []Source
 	fill    func(ctx context.Context, list []App) error
 	prune   func(ctx context.Context, app, env string) error
+	logins  func(ctx context.Context, registry string) (Login, bool, error)
+}
+
+// UseLogins gives the engine the image logins (part 12).
+func (s *Daemon) UseLogins(f func(ctx context.Context, registry string) (Login, bool, error)) {
+	s.hooks.mu.Lock()
+	defer s.hooks.mu.Unlock()
+	s.hooks.logins = f
+}
+
+func (s *Daemon) imageLogin(ctx context.Context, registry string) (Login, bool, error) {
+	s.hooks.mu.Lock()
+	f := s.hooks.logins
+	s.hooks.mu.Unlock()
+	if f == nil {
+		return Login{}, false, nil
+	}
+	return f(ctx, registry)
+}
+
+// Images is where the engine looks up images; made at the first call when
+// the daemon was given none.
+func (s *Daemon) Images() *Registry {
+	s.hooks.mu.Lock()
+	defer s.hooks.mu.Unlock()
+	if s.Registry == nil {
+		s.Registry = &Registry{}
+	}
+	return s.Registry
 }
 
 // UseCaddy gives the engine Caddy's site files and domain checks.

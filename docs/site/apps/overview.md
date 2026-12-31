@@ -25,7 +25,7 @@ A service has a kind: **Web** gets visitors through a domain, **Worker** works i
 
 1. Under [Hosts](dashboard:/apps/hosts), pick a host and choose **Use this host for apps**. See [Hosts for apps](hosts.md).
 2. Open [Apps](dashboard:/apps) and choose **New app**.
-3. Pick **Template**, **Image** or **Compose file**. A private image needs a login; that comes later.
+3. Pick **Template**, **Image** or **Compose file**. A private image needs a login: see [Code and images](code.md).
 4. ferrybox reads the services. Check their kind and port, and give the app a name.
 5. Give each web service a domain. See [Domains](domains.md).
 6. Look at the plan, then choose **Deploy**. Nothing changes on the host before that.

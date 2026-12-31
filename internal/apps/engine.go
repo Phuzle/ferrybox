@@ -305,7 +305,7 @@ func (e *Engine) plan(ctx context.Context, a App, en Environment, envID int64, c
 	in, err := src.Fetch(ctx, a.Source)
 	if err != nil {
 		if errors.Is(err, ErrNeedsLogin) {
-			return Plan{}, ErrNeedsLogin
+			return Plan{}, err
 		}
 		return refuse("The source could not be read: %v", err)
 	}
@@ -376,7 +376,7 @@ func (e *Engine) plan(ctx context.Context, a App, en Environment, envID int64, c
 	pins, size, warnings, err := PinImages(ctx, e.Registry, []byte(model), platform)
 	if err != nil {
 		if errors.Is(err, ErrNeedsLogin) {
-			return Plan{}, ErrNeedsLogin
+			return Plan{}, err
 		}
 		return refuse("%v", err)
 	}
@@ -896,6 +896,9 @@ func (e *Engine) launchOf(ctx context.Context, d Deployment, back bool) (Launch,
 		return Launch{}, err
 	}
 	l.Version = &VersionFiles{Sum: v.Sum, Compose: v.Compose, Env: env}
+	if l.Login, err = e.Registry.dockerLogins(ctx, v.Images); err != nil {
+		return Launch{}, err
+	}
 	if e.Site != nil {
 		// Caddy's site for the version that goes live; the helper keeps the
 		// one that serves now for the way back. The mark first: one that

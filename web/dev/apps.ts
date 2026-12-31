@@ -15,7 +15,7 @@
 //	failed        every Apps route answers 500
 //
 // Each world keeps its changes in memory until the mock restarts. In New
-// app, an image with "private" in it needs a login, "missing" is not
+// app, an image with "private" in it needs a login (apps-code.ts), "missing" is not
 // found, and "fail" deploys but goes back at the health check. pi can be
 // switched on for apps; db-prod is refused (another program holds 80/443).
 
@@ -48,6 +48,7 @@ import type {
 } from "../src/pages/apps/api"
 import type { LogLine } from "../src/lib/docker-api"
 import { dnsLeads } from "./dns"
+import { codeRoutes, needsLogin } from "./apps-code"
 import { iso } from "./fixtures/types"
 import { asked, json, sleep } from "./monitor"
 
@@ -523,7 +524,8 @@ function badName(w: World, name: string): Response | undefined {
 }
 
 function checkImage(image: string): Response | undefined {
-  if (image.includes("private")) return fail(400, `${image} needs a login to fetch`, "image_login")
+  const login = image.includes("private") && needsLogin(image)
+  if (login) return login
   if (image.includes("missing")) return fail(400, `${image}: no such image`, "pull")
   return undefined
 }
@@ -1259,7 +1261,7 @@ function logStream(g: Got, service: string, req: Request): Response {
 // The world stays until another one is given (?apps=little is the first).
 let picked = Bun.env.MOCK_APPS ?? ""
 
-export const appsRoutes: AppsRoute[] = routes.map((r) => ({
+export const appsRoutes: AppsRoute[] = [...codeRoutes, ...routes].map((r) => ({
   method: r.method,
   pattern: r.pattern,
   handle: async (c) => {

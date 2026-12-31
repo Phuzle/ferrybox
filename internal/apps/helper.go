@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -141,7 +142,16 @@ type Launch struct {
 	// as JSON (no secrets), kept beside the log.
 	Site []byte
 	Plan []byte
+	// Login is docker's config file with the image logins the pulls need, on
+	// one line; empty when none is needed. It is on the host only in memory
+	// (loginDir), and only until the images are there.
+	Login []byte
 }
+
+// loginDir is the folder in /run (memory) with the image logins of a
+// deployment. Its unit has it as RuntimeDirectory: systemd removes it when
+// the unit ends, however it ends.
+func loginDir(id int64, run string) string { return fmt.Sprintf("ferrybox-login-%d-%s", id, run) }
 
 // VersionFiles are a version's folder.
 type VersionFiles struct {
@@ -194,6 +204,8 @@ func (l Launch) check() error {
 		return fmt.Errorf("bad owner id")
 	case l.Version != nil && !sumPattern.MatchString(l.Version.Sum):
 		return fmt.Errorf("bad version sum")
+	case len(l.Login) > 0 && (l.Back || bytes.ContainsAny(l.Login, "\n\x00")):
+		return fmt.Errorf("bad image login")
 	}
 	for _, i := range l.Images {
 		if !imagePattern.MatchString(i) {
@@ -237,6 +249,9 @@ func (l Launch) PlanEnv() string {
 	w("STOP_SECONDS", strconv.Itoa(cmpOr(l.StopSeconds, 30)))
 	w("KEEP_VERSIONS", strconv.Itoa(KeepVersions))
 	w("KEEP_DEPLOYMENTS", strconv.Itoa(KeepDeployments))
+	if len(l.Login) > 0 {
+		w("LOGIN", "1") // wait for it before the pulls
+	}
 	return b.String()
 }
 
@@ -286,6 +301,7 @@ case $(systemctl is-active @UNIT@ 2>/dev/null) in active|activating|deactivating
 mkdir -p $top/bin $top/apps "$d" "$e/versions" || ans nowrite
 chmod 700 $top/apps "$d" || ans nowrite
 in=$d/.in
+@LOGIN@
 cat > "$in" || ans nowrite
 [ "$(($(wc -c < "$in")))" -eq @TOTAL@ ] || { rm -f "$in"; ans nowrite; }
 take() { # OFFSET SIZE FILE MODE
@@ -295,13 +311,29 @@ take() { # OFFSET SIZE FILE MODE
 rm -f "$in"
 : > "$d/@LAUNCHED@"
 sync 2>/dev/null
-systemd-run --quiet --collect --unit=@UNIT@ --description="ferrybox app @APP@ @ENV@, deployment @ID@" --property=Type=exec /bin/sh ` + HelperPath + ` @MODE@ @APP@ @ENV@ @ID@ @RUN@ >/dev/null 2>&1 || {
-	case $(systemctl is-active @UNIT@ 2>/dev/null) in active|activating|deactivating) ans started ;; esac
+@GIVELOGIN@
+systemd-run --quiet --collect --unit=@UNIT@@LOGINDIR@ --description="ferrybox app @APP@ @ENV@, deployment @ID@" --property=Type=exec /bin/sh ` + HelperPath + ` @MODE@ @APP@ @ENV@ @ID@ @RUN@ >/dev/null 2>&1 || {
+	case $(systemctl is-active @UNIT@ 2>/dev/null) in active|activating|deactivating) @LOGIN2@ans started ;; esac
 	rm -f "$d/@LAUNCHED@"
 	ans nostart
 }
-ans started
+@LOGIN2@ans started
 `
+
+// The image logins come first on stdin, on a line of their own: read is the
+// shell's, and takes that line and no more. printf is the shell's too, so
+// they are in no command line; and /run is memory, so on no disk. The folder
+// is the unit's before anything is in it, and the launch does not make it:
+// however this script ends, systemd removes the logins with the unit.
+const (
+	loginRead = `IFS= read -r login || ans nowrite`
+	loginGive = `give_login() {
+	l=/run/@DIR@
+	[ ! -d "$l" ] || (umask 077 && printf '%s\n' "$login" > "$l/.new" && mv -f "$l/.new" "$l/config.json") 2>/dev/null
+	login=
+}`
+	loginProps = ` --property=RuntimeDirectory=@DIR@ --property=RuntimeDirectoryMode=0700`
+)
 
 // Script is the launch script and its stdin.
 func (l Launch) Script() (script string, stdin []byte, err error) {
@@ -365,16 +397,26 @@ func (l Launch) Script() (script string, stdin []byte, err error) {
 		mode, launched = "back", "launched-back-"+l.Run
 	}
 	qa, qe, _ := scriptNames(l.App, l.Environment)
+	script = launchScript
+	stdin = in.Bytes()
+	if len(l.Login) > 0 {
+		dir := loginDir(l.Deployment, l.Run)
+		script = strings.NewReplacer("@LOGIN@", loginRead, "@GIVELOGIN@", strings.ReplaceAll(loginGive, "@DIR@", dir),
+			"@LOGINDIR@", strings.ReplaceAll(loginProps, "@DIR@", dir), "@LOGIN2@", "give_login; ").Replace(script)
+		stdin = append(append(slices.Clone(l.Login), '\n'), stdin...)
+	} else {
+		script = strings.NewReplacer("@LOGIN@\n", "", "@GIVELOGIN@\n", "", "@LOGINDIR@", "", "@LOGIN2@", "").Replace(script)
+	}
 	script = strings.NewReplacer("@OWNER@", l.Owner.ID, "@APP@", qa, "@ENV@", qe, "@ID@", strconv.FormatInt(l.Deployment, 10),
 		"@RUN@", l.Run, "@UNIT@", Unit(l.Deployment, l.Run, l.Back), "@MODE@", mode, "@LAUNCHED@", launched,
-		"@TOTAL@", strconv.Itoa(in.Len()), "@UNTIL@", strconv.FormatInt(until(l.Until), 10)).Replace(launchScript)
+		"@TOTAL@", strconv.Itoa(in.Len()), "@UNTIL@", strconv.FormatInt(until(l.Until), 10)).Replace(script)
 	script = strings.Replace(script, "@FILES@\n", files.String(), 1)
 	if l.Back {
 		// A second Stop after a helper that brought nothing back starts
 		// another: the old "launched" mark goes first.
 		script = strings.Replace(script, `[ ! -e "$d/`+launched+`" ] || ans started`, `rm -f "$d/`+launched+`" "$d/stop" "$d/end.json"`, 1)
 	}
-	return script, in.Bytes(), nil
+	return script, stdin, nil
 }
 
 // Start launches the helper on host.

@@ -12,7 +12,7 @@ import { runAction } from "@/lib/actions"
 import { Link, navigate, useSearchParam } from "@/lib/router"
 import { appPath, appsApi, deploymentPath, needsLogin, type Plan } from "@/pages/apps/api"
 import { Beta, link } from "@/pages/apps/bits"
-import { loginLater } from "@/pages/apps/new"
+import { NeedsLogin } from "@/pages/apps/image-logins"
 import { PlanView } from "@/pages/apps/plan-view"
 
 export function PlanPage({ app }: { app: string }) {
@@ -51,8 +51,10 @@ export function PlanPage({ app }: { app: string }) {
           </>
         }
       />
-      {error ? (
-        <Failed title="Could not make the plan" error={needsLogin(error) ? new Error(loginLater) : error} onRetry={load} />
+      {needsLogin(error) ? (
+        <NeedsLogin error={error} onSaved={load} />
+      ) : error ? (
+        <Failed title="Could not make the plan" error={error} onRetry={load} />
       ) : !plan ? (
         <Reading what="the plan" />
       ) : (

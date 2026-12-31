@@ -22,6 +22,7 @@ import { Link, navigate, setSearchParams, useSearchParam } from "@/lib/router"
 import { useQuery } from "@/lib/use-query"
 import { appsApi, appsKeys, deploymentPath, isLocked, needsLogin, type Kind, type NewApp, type Plan, type SourceKind, type SourceRef, type Template } from "@/pages/apps/api"
 import { Beta, Choice, StepBar, useApps, useAppsHosts } from "@/pages/apps/bits"
+import { NeedsLogin } from "@/pages/apps/image-logins"
 import { PlanView } from "@/pages/apps/plan-view"
 import { UnlockRun } from "@/pages/docker/run-progress"
 import { kindWord, nameProblem, newName } from "@/pages/apps/words"
@@ -37,8 +38,6 @@ const steps = ["", "services", "domains", "plan"]
 
 type Row = { on: boolean; name: string; kind: Kind; port?: number; image?: string }
 type DomainDraft = { name: string; http: boolean }
-
-export const loginLater = "This image needs a login. That comes later."
 
 const sampleCompose = `services:
   web:
@@ -77,6 +76,9 @@ export function NewAppPage() {
   const [plan, setPlan] = React.useState<Plan>()
   const [busy, setBusy] = React.useState(false)
   const [problem, setProblem] = React.useState<string>()
+  // An image that needs a registry's login: what was refused, and what to do
+  // again once there is one.
+  const [login, setLogin] = React.useState<{ error: unknown; again: () => void }>()
 
   // broken: saved templates that can't be read, as Go names them (T-122 second c5).
   const templates = useQuery<{ templates: Template[]; broken?: string[] }>(from === "template" ? appsKeys.templates : null)
@@ -118,11 +120,13 @@ export function NewAppPage() {
   const check = async (withChoices: boolean, again: () => void): Promise<Plan | undefined> => {
     setBusy(true)
     setProblem(undefined)
+    setLogin(undefined)
     try {
       return await appsApi.checkNew(request(withChoices))
     } catch (e) {
       if (isLocked(e)) setLocked(() => again)
-      else setProblem(needsLogin(e) ? loginLater : errorMessage(e))
+      else if (needsLogin(e)) setLogin({ error: e, again })
+      else setProblem(errorMessage(e))
       return undefined
     } finally {
       setBusy(false)
@@ -173,10 +177,12 @@ export function NewAppPage() {
       </Shell>
     )
 
-  const failed = problem && (
+  const failed = login ? (
+    <NeedsLogin error={login.error} onSaved={login.again} />
+  ) : problem && (
     <Alert>
-      <LockIcon />
-      <AlertTitle>{problem === loginLater ? "Private image" : "ferrybox could not read it"}</AlertTitle>
+      <CircleAlertIcon />
+      <AlertTitle>ferrybox could not read it</AlertTitle>
       <AlertDescription>{problem}</AlertDescription>
     </Alert>
   )

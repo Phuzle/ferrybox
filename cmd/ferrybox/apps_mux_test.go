@@ -8,6 +8,7 @@ import (
 	"github.com/Phuzle/ferrybox/internal/api"
 	"github.com/Phuzle/ferrybox/internal/apps"
 	"github.com/Phuzle/ferrybox/internal/apps/backup"
+	"github.com/Phuzle/ferrybox/internal/apps/code"
 	"github.com/Phuzle/ferrybox/internal/apps/ops"
 	"github.com/Phuzle/ferrybox/internal/apps/proxy"
 	"github.com/Phuzle/ferrybox/internal/apps/templates"
@@ -19,6 +20,7 @@ func TestAppsRoutesInOneMux(t *testing.T) {
 	d := &apps.Daemon{}
 	var all []string
 	for _, s := range []interface{ Routes() []api.Route }{d, &proxy.Service{Apps: d}, &templates.Service{Apps: d}, &ops.Service{Apps: d}, &backup.Service{Apps: d.Store}, &dns.Service{Apps: d}} {
+	for _, s := range []interface{ Routes() []api.Route }{d, &proxy.Service{Apps: d}, &templates.Service{Apps: d}, &ops.Service{Apps: d}, &backup.Service{Apps: d.Store}, code.New(d)} {
 		for _, r := range s.Routes() {
 			all = append(all, r.Pattern)
 			if r.SocketOnly {
