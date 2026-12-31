@@ -109,6 +109,12 @@ type daemonEvents struct{ s *Daemon }
 func (e daemonEvents) Changed(kind string, id int64) { e.s.Changed(kind, id) }
 
 func (e daemonEvents) Ended(d Deployment) {
+	e.s.hooks.mu.Lock()
+	f := e.s.hooks.ended
+	e.s.hooks.mu.Unlock()
+	if f != nil {
+		f(d)
+	}
 	if e.s.Notify == nil {
 		return
 	}

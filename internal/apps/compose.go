@@ -456,6 +456,30 @@ func Copy(in ComposeInput) (*ComposeCopy, error) {
 	return c, nil
 }
 
+// hostPorts names a service's published ports, so that a new one shows.
+func hostPorts(v any) string {
+	var out []string
+	for _, p := range anySlice(v) {
+		m, _ := p.(map[string]any)
+		s := asWritten(p)
+		if m != nil {
+			s = strings.TrimPrefix(fmt.Sprintf("%s:%s:%s", text(m["host_ip"]), text(m["published"]), text(m["target"])), ":")
+			if proto := text(m["protocol"]); proto != "" && proto != "tcp" {
+				s += "/" + proto
+			}
+		}
+		out = append(out, s)
+	}
+	return strings.Join(out, ", ")
+}
+
+func text(v any) string {
+	if v == nil {
+		return ""
+	}
+	return fmt.Sprint(v)
+}
+
 func (c *ComposeCopy) refuse(format string, a ...any) {
 	c.Refused = append(c.Refused, fmt.Sprintf(format, a...))
 }
@@ -571,7 +595,7 @@ func (c *ComposeCopy) service(in ComposeInput, name string, svc map[string]any, 
 			c.change("%s: container_name %s is left out; ferrybox names containers by app, service and version.", name, str(key))
 			continue
 		case "ports":
-			c.change("%s: its ports on the host are left out; visitors come through Caddy, and services reach each other on the environment's network.", name)
+			c.change("%s: its ports on the host (%s) are left out; visitors come through Caddy, and services reach each other on the environment's network.", name, hostPorts(v))
 			continue
 		case "env_file":
 			c.refuse("%s: env_file reads a file that ferrybox does not have. Put the values in the app's variables and write them as ${NAME}.", name)

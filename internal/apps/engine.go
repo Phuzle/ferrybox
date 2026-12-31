@@ -618,6 +618,11 @@ var ErrNoPlan = errors.New("the plan is gone: plan again")
 // Deploy starts the deployment a plan's token allows: for a new app, it
 // makes the app first. It answers at once with the deployment, waiting.
 func (e *Engine) Deploy(ctx context.Context, token string) (Deployment, error) {
+	return e.DeployAs(ctx, token, "user")
+}
+
+// DeployAs is Deploy, saying why (Deployment.Why).
+func (e *Engine) DeployAs(ctx context.Context, token, why string) (Deployment, error) {
 	e.mu.Lock()
 	p := e.pending[token]
 	delete(e.pending, token)
@@ -692,7 +697,7 @@ func (e *Engine) Deploy(ctx context.Context, token string) (Deployment, error) {
 	if v.Number != p.version.Number {
 		return Deployment{}, fmt.Errorf("%w: another version was made since the plan", ErrChanged)
 	}
-	d, err := e.Store.AddDeployment(ctx, envID, Deployment{Host: host, From: p.plan.From, To: v.Number, Why: "user"})
+	d, err := e.Store.AddDeployment(ctx, envID, Deployment{Host: host, From: p.plan.From, To: v.Number, Why: why})
 	if err != nil {
 		return Deployment{}, err
 	}

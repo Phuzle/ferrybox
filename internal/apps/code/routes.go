@@ -89,10 +89,20 @@ func (s *Service) setSource(w http.ResponseWriter, r *http.Request) {
 	defer f.done()
 	ref, _ = Clean(ref)
 	ref.Branch = f.branch
+	// "Deploy by itself" was a yes to the old source: it ends first.
+	for _, e := range a.Environments {
+		if e.Updates == apps.UpdateDeploy {
+			if err := st.UpdateEnvironment(r.Context(), e.ID, apps.UpdateTell, e.Rehearsal); err != nil {
+				writeErr(w, err)
+				return
+			}
+		}
+	}
 	if err := st.SetSource(r.Context(), a.Name, ref); err != nil {
 		writeErr(w, err)
 		return
 	}
+	s.lookNow()
 	s.Apps.Changed(apps.ChangeApps, 0)
 	if a, err = st.App(r.Context(), a.Name); err != nil {
 		writeErr(w, err)

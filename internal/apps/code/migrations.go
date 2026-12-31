@@ -22,6 +22,21 @@ CREATE TABLE apps_registry_logins (
   added_at TEXT NOT NULL
 ) STRICT;
 `,
+	}, {
+		Version: 2,
+		Name:    "new commits",
+		SQL: `
+-- What the look for new commits found, for each environment of an app from
+-- code. A commit is told of once and deployed by itself once.
+CREATE TABLE apps_code_seen (
+  environment_id INTEGER PRIMARY KEY REFERENCES apps_environments(id) ON DELETE CASCADE,
+  revision TEXT NOT NULL DEFAULT '',  -- the branch's newest commit
+  told TEXT NOT NULL DEFAULT '',      -- the commit last told of
+  tried TEXT NOT NULL DEFAULT '',     -- the commit last deployed, or tried, by itself
+  problem TEXT NOT NULL DEFAULT '',   -- why the last look or try failed, in words
+  seen_at TEXT NOT NULL
+) STRICT;
+`,
 	}}
 }
 

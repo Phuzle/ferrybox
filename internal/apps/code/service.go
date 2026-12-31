@@ -34,6 +34,9 @@ type Service struct {
 	src    *Source
 	tokens confirm.Tokens
 	quiet  bool // tests: Start starts no loop
+	lookMu sync.Mutex
+	looks  map[string]*wait // by app; under lookMu
+	kick   chan struct{}
 }
 
 // New gives the service, and gives d's engine the image logins and the code:
@@ -43,17 +46,20 @@ func New(d *apps.Daemon, tool func(name string) (string, error)) *Service {
 	if tool == nil {
 		tool = exec.LookPath
 	}
-	s := &Service{Apps: d, src: &Source{git: &git{tool: tool}}}
+	s := &Service{Apps: d, src: &Source{git: &git{tool: tool}}, looks: map[string]*wait{}, kick: make(chan struct{}, 1)}
 	d.UseLogins(s.Login)
 	d.AddSource(s.src)
 	return s
 }
 
+// UseApp gives the sources ferrybox's own GitHub App, before Start.
+func (s *Service) UseApp(a App) { s.src.app = a }
+
 // Name is the service's name in the daemon's log.
 func (s *Service) Name() string { return "apps-code" }
 
-// Start clears what a killed ferrybox left, and starts the look at the
-// logins' end dates.
+// Start clears what a killed ferrybox left, and starts the looks at the
+// logins' end dates and for new commits.
 func (s *Service) Start(ctx context.Context, h daemon.Host) (func(context.Context) error, error) {
 	s.src.git.tmp = filepath.Join(h.Workspace().Dir, "tmp", "apps-code")
 	s.src.git.sweep()
@@ -74,6 +80,19 @@ func (s *Service) Start(ctx context.Context, h daemon.Host) (func(context.Contex
 			}
 		}
 	})
+	wg.Go(func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-s.kick:
+			case <-time.After(lookEvery):
+			}
+			if err := s.Look(ctx); err != nil && ctx.Err() == nil {
+				h.Logger().Warn("apps: look for new commits", "error", err)
+			}
+		}
+	})
 	return func(context.Context) error {
 		cancel()
 		wg.Wait()
@@ -90,6 +109,8 @@ func (s *Service) Routes() []api.Route {
 		{Pattern: "GET /v1/apps/code/gh/repos", Handler: http.HandlerFunc(s.listGHRepos)},
 		{Pattern: "POST /v1/apps/code/check", Handler: http.HandlerFunc(s.checkCode)},
 		{Pattern: "PUT /v1/apps/{app}/source", Handler: http.HandlerFunc(s.setSource)},
+		{Pattern: "GET /v1/apps/{app}/environments/{env}/source", Handler: http.HandlerFunc(s.getSeen)},
+		{Pattern: "PATCH /v1/apps/{app}/environments/{env}", Handler: http.HandlerFunc(s.setUpdates)},
 	}
 }
 

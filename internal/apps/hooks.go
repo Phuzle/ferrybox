@@ -21,6 +21,15 @@ type hooks struct {
 	fill    func(ctx context.Context, list []App) error
 	prune   func(ctx context.Context, app, env string) error
 	logins  func(ctx context.Context, registry string) (Login, bool, error)
+	ended   func(Deployment)
+}
+
+// UseEnded tells f of each deployment that ended (part 12's commit
+// statuses). f returns at once.
+func (s *Daemon) UseEnded(f func(Deployment)) {
+	s.hooks.mu.Lock()
+	defer s.hooks.mu.Unlock()
+	s.hooks.ended = f
 }
 
 // UseLogins gives the engine the image logins (part 12).
