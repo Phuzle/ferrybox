@@ -6,7 +6,7 @@ import { routeFor } from "../src/lib/nav"
 import { changeInvalidations, invalidationsFor } from "../src/lib/query-events"
 import { ApiError } from "../src/lib/api"
 import { appPath, confirmed, deploymentPath, errorCode, domainHref, newAppPath, restorePath, type App, type Deployment, type Domain, type Environment } from "../src/pages/apps/api"
-import { appTone, appWhy, daysLeft, deploymentWhy, domainTone, domainWord, envState, hostWord, isRunning, nameProblem, newName, sortApps, worst } from "../src/pages/apps/words"
+import { appTone, appWhy, daysLeft, deploymentWhy, domainTone, domainWord, envState, hostWord, isRunning, nameProblem, newName, seenNote, sortApps, worst } from "../src/pages/apps/words"
 
 const now = new Date(2026, 11, 29, 12, 0).getTime()
 const day = 86_400_000
@@ -33,6 +33,11 @@ describe("states", () => {
     expect(envState(env("production"))).toBe("live")
     expect(envState(env("production", { current: 0 }))).toBe("stopped")
     expect(envState(env("production", { deployment: dep("went_back") }))).toBe("went_back")
+  })
+  test("an old look at the host says how old it is", () => {
+    expect(seenNote(env("production"), now)).toBeUndefined()
+    expect(seenNote(env("production", { seen: at(-60_000) }), now)).toBeUndefined()
+    expect(seenNote(env("production", { seen: at(-6 * 60_000) }), now)).toBe("As app-1 said 6 min ago")
   })
   test("why: the error, then the code in words, then why", () => {
     expect(deploymentWhy(dep("went_back", { code: "health", error: "GET / 502" }))).toBe("GET / 502")

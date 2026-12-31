@@ -6,14 +6,14 @@ import { CircleAlertIcon, ExternalLinkIcon, UnplugIcon } from "lucide-react"
 import { Failed, PageHeader, Reading } from "@/components/page"
 import { NavTabs } from "@/components/nav-tabs"
 import { Segments } from "@/components/segments"
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { ApiError } from "@/lib/api"
 import { Link, setSearchParams, usePath, useSearchParam } from "@/lib/router"
 import { useQuery } from "@/lib/use-query"
 import { appPath, appsKeys, deploymentPath, domainHref, hostForAppsPath, type App, type Environment } from "@/pages/apps/api"
 import { AppBackups } from "@/pages/apps/backups"
-import { Beta, DeployState, link, useAppsHosts } from "@/pages/apps/bits"
+import { Beta, DeployState, link, TryAgain, useAppsHosts } from "@/pages/apps/bits"
 import { AppDomains } from "@/pages/apps/app-domains"
 import { AppLogs } from "@/pages/apps/logs"
 import { Overview } from "@/pages/apps/overview"
@@ -111,6 +111,9 @@ export function AppPage({ app, tab = "" }: { app: string; tab?: string }) {
           <UnplugIcon />
           <AlertTitle>{host} does not answer</AlertTitle>
           <AlertDescription>{away} The app goes on running there; ferrybox reads its state when the host answers again.</AlertDescription>
+          <AlertAction>
+            <TryAgain host={host} />
+          </AlertAction>
         </Alert>
       )}
       {dep && (dep.state === "unknown" || dep.state === "broken" || dep.state === "went_back") && (

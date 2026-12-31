@@ -9,10 +9,11 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Spinner } from "@/components/ui/spinner"
+import { runAction } from "@/lib/actions"
 import { Link } from "@/lib/router"
 import { useQuery } from "@/lib/use-query"
 import { cn } from "@/lib/utils"
-import { appPath, appsKeys, type App, type FirstAnswer, type AppsHost, type Environment, type SourceRef, type State as DeployState, type Version } from "@/pages/apps/api"
+import { appPath, appsApi, appsKeys, type App, type FirstAnswer, type AppsHost, type Environment, type SourceRef, type State as DeployState, type Version } from "@/pages/apps/api"
 import { isRunning, stateTone, stateWord } from "@/pages/apps/words"
 
 export const link = "rounded-xs underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
@@ -39,6 +40,28 @@ export function DeployState({ state }: { state: DeployState }) {
 // The Apps data the pages read: the list polls slowly; events ask again.
 export const useApps = () => useQuery<{ apps: App[] }>(appsKeys.list, { pollMs: 60_000 })
 export const useAppsHosts = () => useQuery<{ hosts: AppsHost[] }>(appsKeys.hosts, { pollMs: 60_000 })
+
+// TryAgain asks a host that did not answer once more, now.
+export function TryAgain({ host }: { host: string }) {
+  const [busy, setBusy] = React.useState(false)
+  const look = async () => {
+    setBusy(true)
+    await runAction(
+      async () => {
+        const h = await appsApi.lookHost(host)
+        if (h.unreachable) throw new Error("ferrybox goes on asking.")
+      },
+      { success: `${host} answers again`, error: `${host} still does not answer`, invalidate: ["/v1/apps"] }
+    )
+    setBusy(false)
+  }
+  return (
+    <Button size="sm" variant="outline" disabled={busy} onClick={() => void look()}>
+      {busy && <Spinner data-icon="inline-start" />}
+      Try again
+    </Button>
+  )
+}
 
 // SourceMark: what an app was made from. Plain icons: no product's mark.
 export function SourceMark({ source, className }: { source: Pick<SourceRef, "kind">; className?: string }) {

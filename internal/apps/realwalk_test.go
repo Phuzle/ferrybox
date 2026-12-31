@@ -75,10 +75,10 @@ func TestRealWalk(t *testing.T) {
 		t.Fatalf("the domain serves %q", got)
 	}
 	var list apps.AppList
-	r.call("GET", "/v1/apps", nil, nil, 200, &list)
-	if len(list.Apps) != 1 || !hasContainer(list.Apps[0], "web") {
-		t.Errorf("list without containers: %+v", list.Apps)
-	}
+	waitFor(t, "the list's containers", func() bool {
+		r.call("GET", "/v1/apps", nil, nil, 200, &list)
+		return len(list.Apps) == 1 && hasContainer(list.Apps[0], "web")
+	})
 
 	// A variable changed, deployed, and the daemon stopped in the middle.
 	const E = "/v1/apps/shop/environments/production"

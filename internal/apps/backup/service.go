@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/Phuzle/ferrybox/internal/api"
 	"github.com/Phuzle/ferrybox/internal/apps"
@@ -37,6 +38,9 @@ type Service struct {
 
 	m   *Manager
 	dir string
+	// empty: whether a snapshot's dump has no tables, by its sync app, job
+	// and tag (a snapshot never changes).
+	empty sync.Map
 }
 
 // Name is the service's name in the daemon's log.
@@ -328,9 +332,39 @@ func (s *Service) database(ctx context.Context, d Data) Database {
 			for _, sn := range list {
 				db.Snapshots = append(db.Snapshots, Snapshot{Tag: sn.Tag, Made: sn.Committed})
 			}
+			if len(list) > 0 && db.State != "failed" && s.emptyDump(ctx, d, l, list[0].Tag) {
+				db.State, db.Why = "failed", "The newest backup has no tables, so there is nothing in it to restore. Look at the database before you need a backup"
+			}
 		}
 	}
 	return db
+}
+
+// emptyDump says whether the dump in a snapshot of d has no tables. Only a
+// small one is read: a dump of more than a megabyte has some.
+func (s *Service) emptyDump(ctx context.Context, d Data, l Link, tag string) bool {
+	key := l.Tenant + "/" + l.Job + "@" + tag
+	if v, ok := s.empty.Load(key); ok {
+		return v.(bool)
+	}
+	d.Target.Database = l.Database
+	open, err := s.Snapshot(ctx, d, tag)
+	if err != nil {
+		return false
+	}
+	r, err := open(ctx)
+	if err != nil {
+		return false
+	}
+	defer r.Close()
+	const small = 1 << 20
+	b, err := io.ReadAll(io.LimitReader(r, small+1))
+	if err != nil {
+		return false
+	}
+	empty := len(b) <= small && noTables(d.Target.Kind, b)
+	s.empty.Store(key, empty)
+	return empty
 }
 
 func timingText(t pull.Timing) string {

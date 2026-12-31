@@ -162,9 +162,10 @@ func (s *Service) deploymentSite(ctx context.Context, app, env string, v apps.Ve
 	}
 	host := hostOf(e)
 	for i, d := range e.Domains {
-		// A domain never checked (a new app's) is checked now, and the
-		// check kept, so it serves from its first version.
-		if !d.HTTP && d.DNS.Checked.IsZero() {
+		// A domain never checked is checked now, and so is one whose check
+		// was not good in a new app's plan (the record may be there by now).
+		// The check is kept, so it serves from its first version.
+		if !d.HTTP && (d.DNS.Checked.IsZero() || e.Current == 0 && d.DNS.State != CheckOK) {
 			d.DNS = s.check(ctx, host, d)
 			if err := s.Apps.Store().SetDomainCheck(ctx, d.Name, d.DNS); err != nil {
 				return nil, err
@@ -187,8 +188,8 @@ func (s *Service) deploymentSite(ctx context.Context, app, env string, v apps.Ve
 }
 
 // planDomains checks a new app's domains for its plan: the host takes apps,
-// names, redirects and services, then DNS for the plan to show (the first
-// deployment checks again and keeps that check).
+// names, redirects and services, then DNS for the plan to show. The app keeps
+// that check; the first deployment checks again what was not good.
 func (s *Service) planDomains(ctx context.Context, host string, ds []apps.Domain, web []string) ([]apps.Domain, error) {
 	if h, err := s.Apps.Store().Host(ctx, host); err != nil || !h.On {
 		return nil, ErrNoProxy
@@ -220,6 +221,7 @@ func (s *Service) Routes() []api.Route {
 	return []api.Route{
 		{Pattern: "GET /v1/apps/hosts", Handler: http.HandlerFunc(s.listHosts)},
 		{Pattern: "POST /v1/apps/hosts/{host}/check", Handler: http.HandlerFunc(s.checkHost)},
+		{Pattern: "POST /v1/apps/hosts/{host}/look", Handler: http.HandlerFunc(s.lookHost)},
 		{Pattern: "POST /v1/apps/hosts/{host}/on", Handler: http.HandlerFunc(s.hostOn)},
 		{Pattern: "DELETE /v1/apps/hosts/{host}", Handler: http.HandlerFunc(s.hostOff)},
 		{Pattern: "PUT /v1/apps/hosts/{host}/address", Handler: http.HandlerFunc(s.setAddress)},
@@ -288,7 +290,34 @@ func readBody(r *http.Request, v any) error {
 // last job since ferrybox started.
 type HostRow struct {
 	apps.Host
-	Job *Job `json:"job,omitempty"`
+	// Unreachable says, as a sentence, that a host in use for apps did not
+	// answer the last look; "" when it did, or none has ended yet.
+	Unreachable string `json:"unreachable,omitempty"`
+	Job         *Job   `json:"job,omitempty"`
+}
+
+// looker is what *apps.Daemon knows of whether hosts answer.
+type looker interface {
+	HostAway(host string) string
+	LookAt(ctx context.Context, host string) string
+}
+
+// lookHost is "Try again": it looks at the host now and answers its row.
+func (s *Service) lookHost(w http.ResponseWriter, r *http.Request) {
+	h, err := s.Apps.Store().Host(r.Context(), r.PathValue("host"))
+	if err != nil {
+		s.answerErr(w, err)
+		return
+	}
+	if !h.On {
+		fail(w, http.StatusConflict, "no_proxy", ErrNoProxy.Error())
+		return
+	}
+	row := HostRow{Host: h, Job: s.hosts.JobOf(h.Host)}
+	if l, ok := s.Apps.(looker); ok {
+		row.Unreachable = l.LookAt(r.Context(), h.Host)
+	}
+	apps.WriteJSON(w, http.StatusOK, row)
 }
 
 func (s *Service) listHosts(w http.ResponseWriter, r *http.Request) {
@@ -301,7 +330,12 @@ func (s *Service) listHosts(w http.ResponseWriter, r *http.Request) {
 	seen := map[string]bool{}
 	for _, h := range list {
 		seen[h.Host] = true
-		rows = append(rows, HostRow{Host: h, Job: s.hosts.JobOf(h.Host)})
+		row := HostRow{Host: h, Job: s.hosts.JobOf(h.Host)}
+		// Only hosts in use: ferrybox leaves the others alone.
+		if l, ok := s.Apps.(looker); ok && h.On {
+			row.Unreachable = l.HostAway(h.Host)
+		}
+		rows = append(rows, row)
 	}
 	if s.SSHHosts != nil {
 		for _, name := range s.SSHHosts() {
@@ -616,7 +650,7 @@ func (s *Service) addDomain(w http.ResponseWriter, r *http.Request) {
 	}
 	nd := checked[len(checked)-1]
 	d := apps.Domain{Name: nd.Name, Service: nd.Service, RedirectTo: nd.RedirectTo, HTTP: nd.HTTP}
-	dc := s.check(ctx, host, d)
+	d.DNS = s.check(ctx, host, d)
 	// The check takes seconds: a deployment may have started meanwhile, and
 	// its switch writes the site file with what the record has.
 	unlock, err := s.quiet(ctx, a, e)
@@ -629,11 +663,6 @@ func (s *Service) addDomain(w http.ResponseWriter, r *http.Request) {
 		s.answerErr(w, err)
 		return
 	}
-	if err := s.Apps.Store().SetDomainCheck(ctx, d.Name, dc); err != nil {
-		s.answerErr(w, err)
-		return
-	}
-	d.DNS = dc
 	s.Apps.Changed(apps.ChangeDomains, 0)
 	if err := s.reload(ctx, a.Name, e.Name, nil); err != nil {
 		s.answerErr(w, err)

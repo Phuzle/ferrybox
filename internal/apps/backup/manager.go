@@ -59,7 +59,10 @@ type Restore struct {
 	// this one: only the newest swap has a way back.
 	SupersededBy int64 `json:"superseded_by,omitempty"`
 	// Warning is what went wrong that did not stop it.
-	Warning   string    `json:"warning,omitempty"`
+	Warning string `json:"warning,omitempty"`
+	// NotCopied is what the database in use has that the restored one has
+	// not (Engine.NotCopied), as a sentence.
+	NotCopied string    `json:"not_copied,omitempty"`
 	CanGoBack bool      `json:"can_go_back"`
 	Made      time.Time `json:"made"`
 	Changed   time.Time `json:"changed"`
@@ -282,6 +285,16 @@ func (m *Manager) load(id int64, p Plan, open Opener) {
 	if lerr != nil && m.Log != nil {
 		m.Log.Warn("restore: could not look at the database in use", "id", id, "err", lerr)
 	}
+	not, err := m.engine(p.Target).NotCopied(ctx, p.Target)
+	if err != nil {
+		if m.Log != nil {
+			m.Log.Warn("restore: could not read what is not copied", "id", id, "err", err)
+		}
+		not = "ferrybox could not read whether the database has settings of its own: a restore does not copy those, so look before you swap."
+	}
+	if _, err := m.DB.ExecContext(context.WithoutCancel(ctx), `UPDATE apps_backup_restores SET not_copied = ? WHERE id = ?`, not, id); err != nil && m.Log != nil {
+		m.Log.Error("restore: could not save what is not copied", "id", id, "err", err)
+	}
 	m.set(id, StateReady, "", "", compare(l, live), l.Size)
 }
 
@@ -352,13 +365,13 @@ func dbKey(t Target) string {
 
 func loadKey(id int64) string { return fmt.Sprintf("r%d", id) }
 
-const restoreCols = `id, scope, service, snapshot, target, key, aside, before, dump_sum, dump_size, state, progress, tables, size, error, old_removed, swapped_at, back_at, superseded_by, warning, created_at, changed_at`
+const restoreCols = `id, scope, service, snapshot, target, key, aside, before, dump_sum, dump_size, state, progress, tables, size, error, old_removed, swapped_at, back_at, superseded_by, warning, not_copied, created_at, changed_at`
 
 func scanRestore(row interface{ Scan(...any) error }) (Restore, error) {
 	var r Restore
 	var target, tables, made, changed string
 	err := row.Scan(&r.ID, &r.Scope, &r.Service, &r.Snapshot, &target, &r.Key, &r.Aside, &r.Before, &r.DumpSum, &r.DumpSize,
-		&r.State, &r.Progress, &tables, &r.Size, &r.Error, &r.OldRemoved, &r.InUseFrom, &r.InUseTo, &r.SupersededBy, &r.Warning, &made, &changed)
+		&r.State, &r.Progress, &tables, &r.Size, &r.Error, &r.OldRemoved, &r.InUseFrom, &r.InUseTo, &r.SupersededBy, &r.Warning, &r.NotCopied, &made, &changed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, ErrNotFound
 	}

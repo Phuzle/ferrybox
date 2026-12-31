@@ -130,6 +130,9 @@ func (e *Engine) Prepare(ctx context.Context, t Target, dump io.Reader) (Plan, e
 		if newer(d.Server, p.Server, false) {
 			return Plan{}, refuse("the dump is from Redis %s, newer than this server (%s), which cannot read it", d.Server, p.Server)
 		}
+		if err := drv.(*redisDriver).canHold(ctx, d); err != nil {
+			return Plan{}, err
+		}
 	}
 	if p.Free, err = drv.free(ctx); err != nil {
 		return Plan{}, err
@@ -138,8 +141,12 @@ func (e *Engine) Prepare(ctx context.Context, t Target, dump io.Reader) (Plan, e
 	if margin == 0 {
 		margin = DefaultMargin
 	}
-	if p.Need = 2*d.Size + margin; p.Free < p.Need {
-		return Plan{}, refuse("too little disk: loading this dump needs %s free and there is %s", bytesText(p.Need), bytesText(p.Free))
+	before, err := beforeSize(ctx, drv, t)
+	if err != nil {
+		return Plan{}, err
+	}
+	if p.Need = 2*d.Size + before + margin; p.Free < p.Need {
+		return Plan{}, refuse("too little disk: loading this dump and keeping what is there now needs %s free and there is %s", bytesText(p.Need), bytesText(p.Free))
 	}
 	if t.Kind != MongoDB && t.Kind != Redis {
 		ok, err := drv.exists(ctx, t.Database)
@@ -160,6 +167,21 @@ func (e *Engine) Prepare(ctx context.Context, t Target, dump io.Reader) (Plan, e
 		}
 	}
 	return p, nil
+}
+
+// beforeSize is the disk a swap needs to keep the database in use. The SQL
+// servers rename it. MongoDB copies each collection to its new name before
+// it removes the old one. Redis saves it in the container, then in a volume
+// (its file is smaller than the memory it uses).
+func beforeSize(ctx context.Context, drv driver, t Target) (int64, error) {
+	if t.Kind != MongoDB && t.Kind != Redis {
+		return 0, nil
+	}
+	l, err := drv.look(ctx, t.Database, false)
+	if t.Kind == Redis {
+		l.Size *= 2
+	}
+	return max(l.Size, 0), err
 }
 
 // Load loads the dump of p into a new database (p.Aside) and looks at it.
@@ -200,6 +222,16 @@ func (e *Engine) Look(ctx context.Context, t Target, name string) (Look, error) 
 		name = t.Database
 	}
 	return e.driver(t).look(ctx, name, false)
+}
+
+// NotCopied says what the database in use has that a restore does not bring
+// along ("" for nothing), for the user to see before the swap: PostgreSQL
+// keeps a database's settings beside it, not in its dump.
+func (e *Engine) NotCopied(ctx context.Context, t Target) (string, error) {
+	if t.Kind != Postgres {
+		return "", nil
+	}
+	return e.driver(t).(*pgDriver).notCopied(ctx)
 }
 
 // Swap puts in where the database in use is, and that one at out, which must

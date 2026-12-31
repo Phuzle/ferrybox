@@ -252,3 +252,39 @@ func TestRoutes(t *testing.T) {
 		t.Fatalf("no app: %d", code)
 	}
 }
+
+// The plan's check of a new app's domain is kept with it. The first
+// deployment asks again only for one that was not good: its record may be
+// there by now.
+func TestFirstDeploymentUsesPlanCheck(t *testing.T) {
+	r := newRouteRig(t)
+	ctx := context.Background()
+	env, _ := liveApp(t, r)
+	if err := r.st.SetCurrent(ctx, env, 0); err != nil {
+		t.Fatal(err)
+	}
+	res := r.s.Resolver.(*fakeResolver)
+	plan, err := r.s.planDomains(ctx, "app-1", []apps.Domain{{Name: "shop.example.com", Service: "web"}, {Name: "late.example.com", Service: "web"}}, []string{"web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range plan {
+		if _, err := r.st.AddDomain(ctx, env, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e, _ := r.st.Environment(ctx, "shop", "production")
+	if e.Domains[0].DNS.State != CheckMissing || e.Domains[1].DNS.State != CheckOK {
+		t.Fatalf("from the plan: %+v", e.Domains)
+	}
+	v, err := r.st.Version(ctx, env, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.names["late.example.com"] = []string{hostIP}
+	delete(res.names, "shop.example.com") // not asked for again
+	site, err := r.s.deploymentSite(ctx, "shop", "production", v)
+	if err != nil || !strings.Contains(string(site), "\nshop.example.com {") || !strings.Contains(string(site), "\nlate.example.com {") {
+		t.Fatalf("site: %v\n%s", err, site)
+	}
+}

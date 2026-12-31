@@ -21,7 +21,8 @@ import (
 // when its holder exits, however it ends; nothing is written in it. Only
 // the helper waits for it; the rest wait a little and answer busy.
 // HostLockShell takes HostLock on fd 9 for the rest of a root script, or
-// says "ferrybox:busy" and ends: put it before the work.
+// says "ferrybox:busy" and ends: put it before the work. It is the one text
+// of the lock: envOpScript, part 8's restart and part 9's swap have it.
 const HostLockShell = "exec 9>" + HostLock + "\nflock -w 30 9 || { echo ferrybox:busy; exit 0; }\n"
 
 const envOpScript = `set -u
@@ -30,9 +31,7 @@ ans() { printf 'ferrybox:%s\n' "$*"; exit 0; }
 top=` + ServerRoot + `
 grep -q '"id" *: *"@OWNER@"' $top/owner 2>/dev/null || ans owner
 e=$top/apps/@APP@/@ENV@
-exec 9>$top/apps/.lock
-flock -w 30 9 || ans busy
-cur=0; [ ! -L "$e/current" ] || cur=$(readlink "$e/current" | sed 's|.*/||')
+@LOCK@cur=0; [ ! -L "$e/current" ] || cur=$(readlink "$e/current" | sed 's|.*/||')
 case $cur in '' | *[!0-9]*) cur=0 ;; esac
 @BODY@
 `
@@ -165,11 +164,12 @@ func (o EnvOp) run(ctx context.Context, r Runner, host, body string) (string, er
 		vols = append(vols, remotesh.Quote(v))
 	}
 	slices.Sort(vols)
-	script := strings.Replace(envOpScript, "@BODY@\n", body, 1)
+	lock := HostLockShell
 	if body == lookBody {
-		// A question only: never behind the host's lock.
-		script = strings.Replace(script, "exec 9>$top/apps/.lock\nflock -w 30 9 || ans busy\n", "", 1)
+		lock = "" // a question only: never behind the host's lock
 	}
+	script := strings.Replace(envOpScript, "@LOCK@", lock, 1)
+	script = strings.Replace(script, "@BODY@\n", body, 1)
 	script = strings.ReplaceAll(script, "@WANT@", o.want)
 	script = strings.ReplaceAll(script, "@SITE@", cmpStr(o.site, "keep"))
 	script = strings.NewReplacer("@APP@", qa, "@ENV@", qe, "@OWNER@", o.Owner.ID, "@VOLUMES@", strings.Join(vols, " "), "@UNITS@", strings.Join(units, " ")).Replace(script)

@@ -116,8 +116,16 @@ func TestWalk(t *testing.T) {
 	}
 	// The list has the containers (ops.Fill).
 	var list apps.AppList
-	w.call("GET", "/v1/apps", nil, nil, 200, &list)
-	if len(list.Apps) != 1 || !hasContainer(list.Apps[0], "web") {
+	// The list answers at once; its containers come with a look behind it.
+	waitFor(t, "the list's containers", func() bool {
+		w.call("GET", "/v1/apps", nil, nil, 200, &list)
+		return len(list.Apps) == 1 && list.Apps[0].Environments[0].Seen != nil
+	})
+	// The domain has the plan's check from the start.
+	if d := list.Apps[0].Environments[0].Domains; len(d) != 1 || d[0].DNS.Checked.IsZero() || d[0].DNS.State != plan.Domains[0].DNS.State {
+		t.Errorf("the domain's check: %+v, the plan's %+v", d, plan.Domains[0].DNS)
+	}
+	if !hasContainer(list.Apps[0], "web") {
 		t.Errorf("list without containers: %+v", list.Apps)
 	}
 	// The log of the deployment.
@@ -486,7 +494,7 @@ func (w *walk) answer() {
 			w.restarted = append(w.restarted, argv[5:]...) // after sh -c SCRIPT sh OWNER
 			w.mu.Unlock()
 			return []byte("ferrybox:ok\n"), nil
-		case strings.Contains(script, "flock -w 30 9 || ans busy"), strings.Contains(script, `: > "$d/stop"`):
+		case strings.Contains(script, apps.HostLockShell), strings.Contains(script, `: > "$d/stop"`):
 			return []byte("ferrybox:ok\n"), nil
 		}
 		return nil, &apps.RunError{Argv: argv[:2], Code: 127, Stderr: "no answer for this script"}

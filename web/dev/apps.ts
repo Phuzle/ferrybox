@@ -576,6 +576,8 @@ function view(w: World, a: App): App {
       advance(w, last)
       e.deployment = last
     }
+    // A host that is away said it last when it still answered.
+    e.seen = hostDown(w, e) ? ago(6 * min) : iso(Date.now())
   }
   return a
 }
@@ -678,6 +680,13 @@ const routes: (Omit<AppsRoute, "handle"> & { handle: (c: C) => Response | Promis
     }
     if (blocked) return json(200, check)
     return confirm(`host:${h.host}`, (t, expires) => json(200, { ...check, confirm: t, expires }))!
+  } },
+  { method: "POST", pattern: "/v1/apps/hosts/{host}/look", handle: async ({ w, p }) => {
+    const h = w.hosts.find((x) => x.host === p.host)
+    if (!h) return fail(404, `${p.host} is not a host ferrybox knows`)
+    if (!h.on) return fail(409, "Caddy is not running on this host: use it for apps first.", "no_proxy")
+    await sleep(1_200)
+    return json(200, h)
   } },
   { method: "PUT", pattern: "/v1/apps/hosts/{host}/address", handle: ({ w, p, body, changed }) => {
     const h = w.hosts.find((x) => x.host === p.host)
@@ -1162,7 +1171,7 @@ function databases(g: Got): Database[] {
         engine: s.name.includes("redis") ? "Redis 7.4" : "PostgreSQL 17",
         ...(linked && { sync_app: `${g.a.name}-${g.e.name}-${s.name}`, schedule: "every day at 03:00" }),
         state: !linked ? "off" : bad ? "failed" : "ok",
-        ...(bad && linked && { why: "pg_dump: connection refused" }),
+        ...(bad && linked && { why: g.a.id % 4 === 0 ? "The newest backup has no tables, so there is nothing in it to restore. Look at the database before you need a backup" : "pg_dump: connection refused" }),
         ...(linked && { last: ago((bad ? 30 : 5) * hour), size: (84 + i * 20) * MB }),
         snapshots: linked ? Array.from({ length: 6 }, (_, k) => ({ tag: `snap-${g.a.id}-${k + 1}`, made: ago((k * 24 + 5) * hour), size: (84 - k * 2) * MB })) : [],
       }
@@ -1180,12 +1189,16 @@ function restoreView(r: Restore & { at: number }): Restore {
     Object.assign(u, { state: "swapped", can_go_back: true, error: undefined, progress: undefined, unknownUntil: undefined })
     return restoreView(r)
   }
-  if (out.state !== "loading") return { ...out, ...(out.state !== "thrown_away" && { tables: tables() }) }
+  if (out.state !== "loading") return { ...out, ...(out.state !== "thrown_away" && { tables: tables(), ...beside(out.service) }) }
   const p = Math.min(100, Math.round(((Date.now() - at) / (8 * sec)) * 100))
   if (p < 100) return { ...out, progress: p }
   r.state = "ready"
-  return { ...out, state: "ready", progress: 100, tables: tables() }
+  return { ...out, state: "ready", progress: 100, tables: tables(), ...beside(out.service) }
 }
+
+// What a PostgreSQL restore does not bring along, in Go's words.
+const beside = (service: string) =>
+  service.includes("redis") ? {} : { not_copied: `The settings of ${service} are not in a backup: after the swap, set them again (search_path, work_mem).` }
 
 // As Go: the rows of the database in use are the server's estimates, and
 // not known for a table never counted.

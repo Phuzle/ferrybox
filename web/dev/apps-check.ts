@@ -122,6 +122,9 @@ ok("delete: the app is gone", gone?.status === 404, gone?.body)
 
 // ---- delete while the host is away: Forget, after it says what stays
 
+const up = await appsApi.lookHost(host)
+ok("look at the host: it answers", up.host === host && up.on && !up.unreachable, up)
+
 if (down) {
   await newApp("shop", "shop.walk.test")
   await real(base + down, { method: "POST" })

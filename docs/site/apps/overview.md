@@ -36,7 +36,7 @@ Open an app from [Apps](dashboard:/apps). Its tabs:
 
 - **Overview**: the version, the domain, the services and their containers, and the last deployments. **Deploy again** fetches the newest image of the same tag.
 - **Versions**: every version, newest first. The last 5 stay on the host.
-- **Logs**: one service's log, live.
+- **Logs**: one service's log, live. ferrybox hides your secret values in it. It can't find them when the app writes them in another form, such as base64, or when a value is shorter than 4 characters.
 - **Variables**: the settings the app reads. A secret is hidden; **Show** asks for the dashboard password. A change is a new revision and runs after the next deployment. **Undo** takes a change back.
 - **Domains**: see [Domains](domains.md).
 - **Backups**: see [Backups of an app](backups.md).
@@ -45,6 +45,8 @@ Open an app from [Apps](dashboard:/apps). Its tabs:
 ## Delete an app
 
 **Delete app** under Settings removes its containers, network, Caddy site and folder on the host. Its data stays: a volume goes only if you tick it. Type the app's name to confirm.
+
+If the host doesn't answer, ferrybox can't remove anything there. It offers **Forget** instead: the app leaves ferrybox, with its settings and secrets. Its containers and data stay on the host, and may still run. Forget an app only when its host is gone for good; ferrybox lists what stays there.
 
 ## The list
 

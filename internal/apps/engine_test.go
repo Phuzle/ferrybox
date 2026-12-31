@@ -203,7 +203,7 @@ func (f *fakeHost) Run(_ context.Context, host, script string, stdin []byte) (st
 			return "ferrybox:ok\n", nil
 		}
 		return fmt.Sprintf("ferrybox:ok %d\n", n), nil
-	case strings.Contains(script, "flock -w 30 9 || ans busy"):
+	case strings.Contains(script, HostLockShell):
 		return "ferrybox:ok\n", nil
 	case strings.Contains(script, `: > "$d/stop"`):
 		f.stops++

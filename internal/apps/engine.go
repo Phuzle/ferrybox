@@ -87,7 +87,10 @@ type Engine struct {
 	// Domains checks a new app's domains in its plan. nil: a new app with
 	// domains is refused (no Caddy).
 	Domains DomainChecker
-	Events  EngineEvents
+	// Left is told which versions' folders a deployment's host has, when it
+	// ended (nil: nobody asks).
+	Left   func(ctx context.Context, d Deployment, onHost []int) error
+	Events EngineEvents
 	// OwnerName names this installation in the owner file.
 	OwnerName string
 	// Poll is how often a running deployment is read (1 s), Retry how often
@@ -673,7 +676,7 @@ func (e *Engine) Deploy(ctx context.Context, token string) (Deployment, error) {
 			}
 		}
 		for _, dm := range p.domains {
-			if _, err := e.Store.AddDomain(ctx, envID, Domain{Name: dm.Name, Service: dm.Service, RedirectTo: dm.RedirectTo, HTTP: dm.HTTP}); err != nil {
+			if _, err := e.Store.AddDomain(ctx, envID, Domain{Name: dm.Name, Service: dm.Service, RedirectTo: dm.RedirectTo, HTTP: dm.HTTP, DNS: dm.DNS}); err != nil {
 				return Deployment{}, err
 			}
 		}
@@ -986,6 +989,12 @@ func (e *Engine) follow(ctx context.Context, d Deployment) {
 		}
 		if IsEnd(o.State) {
 			e.end(ctx, d, o.State, o.Code, o.Error)
+			if e.Left != nil && ctx.Err() == nil {
+				if err := e.Left(ctx, d, rd.Versions); err != nil {
+					// The kind only: it can come from the secret store.
+					e.log().Warn("apps: record the versions that left the host", "id", d.ID, "err", fmt.Sprintf("%T", err))
+				}
+			}
 			return
 		}
 		if o.State == StateUnknown {

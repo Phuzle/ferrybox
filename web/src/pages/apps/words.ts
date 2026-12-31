@@ -1,6 +1,7 @@
 // What the Apps pages say about states, and in which order trouble comes.
 // No React in here (bun test drives this).
 
+import { timeAgo } from "@/lib/format"
 import type { Tone } from "@/lib/tone"
 import { byTone } from "@/lib/tone"
 import type { App, AppsHost, Deployment, Domain, Environment, Kind, Restore, State } from "@/pages/apps/api"
@@ -160,6 +161,13 @@ export function hostWord(h: AppsHost): [string, Tone] {
   if (h.on) return ["Used for apps", "ok"]
   if (h.blocked) return ["Cannot be used", "warn"]
   return ["Not used", "idle"]
+}
+
+// seenNote says how old the picture of an environment's containers is, once
+// it is older than the pages' own asking makes it.
+export function seenNote(e: Environment, now = Date.now()): string | undefined {
+  if (!e.seen || now - Date.parse(e.seen) < 2 * 60_000) return undefined
+  return `As ${e.hosts[0]?.host ?? "the host"} said ${timeAgo(e.seen, now)}`
 }
 
 export const appsOn = (apps: App[], host: string) => apps.filter((a) => a.environments.some((e) => e.hosts.some((h) => h.host === host)))

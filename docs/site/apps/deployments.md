@@ -31,6 +31,8 @@ A small helper on the host runs the deployment, so it goes on when this Mac slee
 
 If the helper itself stopped before the end, the page says so. Choose **Bring version N back** to start the old version again.
 
+Or choose **Take it as it is**. ferrybox looks at the host and says which version runs there. When you say yes, that version is the current one, and you can deploy again. No version is started or stopped.
+
 ## Stop
 
 While a deployment waits, checks or fetches, **Stop** ends it. The old version keeps running.

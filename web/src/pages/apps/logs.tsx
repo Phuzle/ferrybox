@@ -28,13 +28,15 @@ function useAppLog(app: string, env: string, service: string, on: boolean): LogS
 
 export function AppLogs({ a, e }: { a: App; e: Environment }) {
   const services = a.services.filter((s) => s.containers?.some((c) => c.environment === e.name))
-  const [service, setService] = React.useState(services.find((s) => s.kind === "web")?.name ?? services[0]?.name ?? "")
+  const [picked, setPicked] = React.useState<string>()
+  const service = (services.find((s) => s.name === picked) ?? services.find((s) => s.kind === "web") ?? services[0])?.name ?? ""
   const [follow, setFollow] = React.useState(true)
+  if (!e.seen) return <Nothing>ferrybox does not know yet what runs here. It asks the host.</Nothing>
   if (services.length === 0) return <Nothing>Nothing runs yet, so there is no log.</Nothing>
   return (
     <>
       <div className="flex flex-wrap items-center gap-3">
-        {services.length > 1 && <Segments label="Service" value={service} options={services.map((s) => ({ id: s.name, name: s.name }))} onPick={setService} />}
+        {services.length > 1 && <Segments label="Service" value={service} options={services.map((s) => ({ id: s.name, name: s.name }))} onPick={setPicked} />}
         <div className="flex items-center gap-2">
           <Switch id="follow" checked={follow} onCheckedChange={setFollow} />
           <Label htmlFor="follow">Follow</Label>

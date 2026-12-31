@@ -49,6 +49,10 @@ CREATE TABLE apps_backup_links (
   UNIQUE (tenant, job)
 ) STRICT;
 `,
+	}, {
+		Version: 2,
+		Name:    "what a restore does not copy",
+		SQL:     `ALTER TABLE apps_backup_restores ADD COLUMN not_copied TEXT NOT NULL DEFAULT '';`,
 	}}
 }
 

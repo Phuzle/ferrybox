@@ -18,7 +18,7 @@ If a program that ferrybox did not start holds port 80 or 443 (often nginx or Ap
 
 ## Does not answer
 
-When a host does not answer, its apps go on running. ferrybox reads their state when it answers again.
+When a host does not answer, its apps go on running. ferrybox shows what it saw last, says how long ago that was, and asks again by itself. **Try again** asks at once.
 
 ## On the host
 

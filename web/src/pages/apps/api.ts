@@ -104,6 +104,8 @@ export type Environment = {
   proxy_error?: string
   // stopped: Stop stopped it; Start brings the version back.
   stopped?: boolean
+  // seen: when its host last said which containers run; not there: not yet.
+  seen?: string
   created: string
 }
 
@@ -175,7 +177,7 @@ export type AppsHost = {
   proxy?: string
   blocked?: string
   apps: number
-  // Screens' own: the host did not answer the last look.
+  // The host did not answer the last look, as a sentence.
   unreachable?: string
   // The running or last job (switch on or off) since ferrybox started.
   job?: HostJob
@@ -250,6 +252,9 @@ export type Restore = {
   // warning: what went wrong that did not stop it ("…: if it is stopped,
   // start it" shows Start beside it).
   warning?: string
+  // not_copied: what the database in use has beside its tables that the
+  // restored one has not (its settings), as a sentence.
+  not_copied?: string
   confirm?: string
   can_go_back?: boolean
   old_removed?: boolean
@@ -404,6 +409,8 @@ export const appsApi = {
     return token ? request<unknown>("DELETE", confirmed(path, token)) : ask<{ confirm: string }>("DELETE", path)
   },
   checkHost: (host: string) => request<HostCheck>("POST", `/v1/apps/hosts/${encodeURIComponent(host)}/check`),
+  // lookHost: "Try again", waits for one look at the host.
+  lookHost: (host: string) => request<AppsHost>("POST", `/v1/apps/hosts/${encodeURIComponent(host)}/look`),
   // setAddress: the host's public address when ferrybox can't see it
   // (behind NAT or a tunnel); "" forgets it. Domain checks and records use it.
   setAddress: (host: string, address: string) => request<{ address: string }>("PUT", `/v1/apps/hosts/${encodeURIComponent(host)}/address`, { address }),

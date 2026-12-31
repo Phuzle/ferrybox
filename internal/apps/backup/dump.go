@@ -37,6 +37,9 @@ type Dump struct {
 	// Code: a PostgreSQL dump has functions, procedures or triggers of its
 	// own, which run with the rights of whoever uses the database.
 	Code bool `json:"code,omitempty"`
+	// Memory is how much memory the server used when it made a Redis dump,
+	// as the dump says; 0 if it does not say.
+	Memory int64 `json:"memory,omitempty"`
 }
 
 // Inspect reads a whole dump of kind and checks it before anything is
@@ -85,7 +88,7 @@ func Inspect(kind string, r io.Reader) (Dump, error) {
 	case MongoDB:
 		d.Server, d.Databases = mongoPrelude(h)
 	case Redis:
-		d.Server = redisVersion(h)
+		d.Server, d.Memory = redisHead(h)
 	}
 	return d, nil
 }
@@ -236,27 +239,47 @@ func bsonDoc(p []byte) (map[string]string, []byte, bool) {
 	return doc, p[size:], true
 }
 
-// redisVersion reads the "redis-ver" field at the start of an RDB file.
-func redisVersion(h []byte) string {
+// redisHead reads the fields at the start of an RDB file: the version of the
+// server that made it, and the memory it used then.
+func redisHead(h []byte) (server string, memory int64) {
 	if len(h) < 9 || !bytes.HasPrefix(h, []byte("REDIS")) {
-		return ""
+		return "", 0
 	}
 	b := h[9:]
 	for len(b) > 0 && b[0] == 0xfa {
 		var key, val string
 		var ok bool
 		if key, b, ok = rdbString(b[1:]); !ok {
-			return ""
+			break
 		}
 		if val, b, ok = rdbString(b); !ok {
-			return ""
+			break
 		}
-		if key == "redis-ver" || key == "valkey-ver" {
-			return val
+		switch key {
+		case "redis-ver", "valkey-ver":
+			server = val
+		case "used-mem":
+			n, _ := strconv.ParseInt(val, 10, 64)
+			memory = max(n, 0)
 		}
 	}
-	return ""
+	return server, memory
 }
+
+// noTables says whether a whole dump of kind holds no table (no collection)
+// at all. Redis: never asked, an empty one is not unusual.
+func noTables(kind string, dump []byte) bool {
+	switch kind {
+	case Postgres, MySQL:
+		return !tableRE.Match(dump)
+	case MongoDB:
+		server, dbs := mongoPrelude(dump)
+		return server != "" && len(dbs) == 0
+	}
+	return false
+}
+
+var tableRE = regexp.MustCompile(`(?m)^CREATE (UNLOGGED |FOREIGN )?TABLE `)
 
 func rdbString(b []byte) (string, []byte, bool) {
 	if len(b) < 1 {

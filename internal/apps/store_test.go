@@ -117,7 +117,7 @@ var agreedRoutes = []string{
 	"POST /v1/apps/{app}/environments/{env}/plan", "POST /v1/apps/{app}/environments/{env}/deployments",
 	"GET /v1/apps/deployments", "GET /v1/apps/deployments/{id}", "GET /v1/apps/deployments/{id}/log",
 	"POST /v1/apps/deployments/{id}/stop", "POST /v1/apps/deployments/{id}/take",
-	"GET /v1/apps/hosts", "POST /v1/apps/hosts/{host}/check", "POST /v1/apps/hosts/{host}", "DELETE /v1/apps/hosts/{host}",
+	"GET /v1/apps/hosts", "POST /v1/apps/hosts/{host}/check", "POST /v1/apps/hosts/{host}/look", "POST /v1/apps/hosts/{host}/on", "DELETE /v1/apps/hosts/{host}",
 	"GET /v1/apps/domains", "GET /v1/apps/templates", "GET /v1/apps/templates/{name}",
 	"GET /v1/apps/code/gh/repos", "POST /v1/apps/code/folder/check",
 	"GET /v1/apps/github", "POST /v1/apps/github/manifest", "GET /v1/apps/github/callback", "GET /v1/apps/github/repos",
@@ -710,6 +710,16 @@ func TestDomainCheckKept(t *testing.T) {
 	st.AddDomain(ctx, env, apps.Domain{Name: "shop.example.com", Service: "web"})
 	if _, once, _ := st.DomainCheck(ctx, "shop.example.com"); once {
 		t.Error("ok once outlived the domain")
+	}
+	// Added with the check of a new app's plan: kept with it.
+	for _, state := range []string{"ok", "missing"} {
+		want := apps.DomainCheck{State: state, Ports: true, Checked: at}
+		if _, err := st.AddDomain(ctx, env, apps.Domain{Name: state + ".example.com", Service: "web", DNS: want}); err != nil {
+			t.Fatal(err)
+		}
+		if c, once, err := st.DomainCheck(ctx, state+".example.com"); err != nil || !reflect.DeepEqual(c, want) || once != (state == "ok") {
+			t.Errorf("added with %s: %+v ok once %v, %v", state, c, once, err)
+		}
 	}
 	if err := st.SetDomainCheck(ctx, "nope.example.com", apps.DomainCheck{State: "ok"}); !errors.Is(err, apps.ErrNotFound) {
 		t.Errorf("missing domain: %v", err)
