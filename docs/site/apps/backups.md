@@ -11,7 +11,7 @@ The **Backups** tab of an app lists its databases. [Sync](../sync/overview.md) m
 2. Pick a backup.
 3. **Load into a new database**: ferrybox loads it beside the real one. The app keeps working and visitors see nothing.
 4. Look: the page shows the rows of each table, in the backup and now.
-5. **Swap** puts the backup in place. The app stops for a few seconds. Or **Throw away**, and nothing changes.
+5. **Swap** puts the backup in place. The app stops for a short time during a swap, and starts again by itself. Or choose **Throw away**, and nothing changes.
 
 After a swap, the database from before is kept beside it, so you can go back.
 
