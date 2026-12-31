@@ -412,6 +412,43 @@ func TestLinks(t *testing.T) {
 	}
 }
 
+// Links that would keep this Mac busy for hours: too many, too many steps
+// for all of them together, and no look at the time.
+func TestLinksThatTakeLong(t *testing.T) {
+	h := newHome(t)
+	files := map[string]string{"compose.yaml": composeText}
+	for i := range maxLinks + 1 {
+		files[fmt.Sprintf("l/%d", i)] = "-> nothing"
+	}
+	if _, err := h.source().Fetch(context.Background(), folder(h.repo("many", files))); err == nil || err.Error() != "the repo has more than 2000 links: ferrybox does not take it" {
+		t.Errorf("many links: %v", err)
+	}
+
+	// Each alone is short enough: 1 to 1,000 steps, half a million in all.
+	chain := &tree{links: map[string]string{}}
+	for i := range 1000 {
+		chain.links[fmt.Sprintf("l%d", i)] = fmt.Sprintf("l%d", i+1)
+	}
+	if err := chain.checkLinks(context.Background()); err == nil || !strings.Contains(err.Error(), "too many others") {
+		t.Errorf("a chain: %v", err)
+	}
+	if chain.steps > maxSteps+1 {
+		t.Errorf("%d steps", chain.steps)
+	}
+	// Paths that grow with each link.
+	long := &tree{links: map[string]string{"a": strings.Repeat("b", 3000) + "/" + strings.Repeat("c", 3000)}}
+	if err := long.checkLinks(context.Background()); err == nil || !strings.Contains(err.Error(), "makes no sense") {
+		t.Errorf("a long path: %v", err)
+	}
+
+	why := errors.New("the time is up")
+	ctx, cancel := context.WithCancelCause(context.Background())
+	cancel(why)
+	if err := (&tree{links: map[string]string{"a": "b"}}).checkLinks(ctx); !errors.Is(err, why) {
+		t.Errorf("after the time: %v", err)
+	}
+}
+
 // A name git itself would never write, made by hand.
 func TestTreeNames(t *testing.T) {
 	h := newHome(t)
@@ -423,7 +460,7 @@ func TestTreeNames(t *testing.T) {
 		fmt.Sscanf(blob[i:i+2], "%02x", &b)
 		raw = append(raw, b)
 	}
-	for _, name := range []string{"..", ".git", ".GIT", "a\\b", "a\nb"} {
+	for _, name := range []string{"..", ".git", ".GIT", "a\\b", "a\nb", strings.Repeat("a", maxLink+1)} {
 		tree := filepath.Join(h.dir, "tree")
 		if err := os.WriteFile(tree, append([]byte("100644 "+name+"\x00"), raw...), 0o600); err != nil {
 			t.Fatal(err)

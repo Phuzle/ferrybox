@@ -15,7 +15,7 @@ import (
 type tree struct {
 	files map[string]entry  // by path
 	links map[string]string // path to where it points
-	dirs  map[string]bool
+	steps int               // taken by resolve, for all links together
 }
 
 type entry struct {
@@ -25,8 +25,13 @@ type entry struct {
 
 const linkMode = "120000"
 
-// maxLink is the longest a link's target can be; more is no link of anyone's.
-const maxLink = 4096
+const (
+	maxLink = 4096 // the longest a link's target or a path can be; more is no one's
+	// A few links that lead over one another can take a computer hours to
+	// follow: so many links, and so many steps for all of them.
+	maxLinks = 2_000
+	maxSteps = 200_000
+)
 
 // readTree lists the commit and refuses what no folder may have: too much,
 // names that lead elsewhere, links that leave the folder.
@@ -38,7 +43,7 @@ func (f *fetched) readTree(ctx context.Context) (*tree, error) {
 	if err != nil {
 		return nil, err
 	}
-	t := &tree{files: map[string]entry{}, links: map[string]string{}, dirs: map[string]bool{".": true}}
+	t := &tree{files: map[string]entry{}, links: map[string]string{}}
 	var total int64
 	for line := range strings.SplitSeq(string(out), "\x00") {
 		if line == "" {
@@ -66,30 +71,40 @@ func (f *fetched) readTree(ctx context.Context) (*tree, error) {
 			return nil, fmt.Errorf("the files of the repo are larger than %d MB: ferrybox does not take it", maxTree>>20)
 		}
 		t.files[name] = entry{mode: x[0], sum: x[2], size: size}
-		for d := path.Dir(name); !t.dirs[d]; d = path.Dir(d) {
-			t.dirs[d] = true
-		}
 		if x[0] == linkMode {
 			if size > maxLink {
 				return nil, fmt.Errorf("the link %s makes no sense", visible(name))
 			}
-			b, err := f.blob(ctx, x[2], maxLink)
-			if err != nil {
-				return nil, err
+			if t.links[name] = ""; len(t.links) > maxLinks {
+				return nil, fmt.Errorf("the repo has more than %d links: ferrybox does not take it", maxLinks)
 			}
-			t.links[name] = string(b)
 		}
 	}
 	for name := range t.links {
-		if _, err := t.resolve(name); err != nil {
+		b, err := f.blob(ctx, t.files[name].sum, maxLink)
+		if err != nil {
 			return nil, err
 		}
+		t.links[name] = string(b)
 	}
-	return t, nil
+	return t, t.checkLinks(ctx)
+}
+
+// checkLinks refuses a link that leaves the folder.
+func (t *tree) checkLinks(ctx context.Context) error {
+	for name := range t.links {
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
+		if _, err := t.resolve(name); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func checkName(name string) error {
-	bad := name == "" || strings.ContainsFunc(name, func(r rune) bool { return unicode.IsControl(r) || r == '\\' })
+	bad := name == "" || len(name) > maxLink || strings.ContainsFunc(name, func(r rune) bool { return unicode.IsControl(r) || r == '\\' })
 	for part := range strings.SplitSeq(name, "/") {
 		bad = bad || part == "" || part == "." || part == ".." || strings.EqualFold(part, ".git")
 	}
@@ -110,6 +125,9 @@ func (t *tree) resolve(name string) (string, error) {
 		if steps > 10_000 {
 			return "", fmt.Errorf("the link %s leads in a circle", visible(name))
 		}
+		if t.steps++; t.steps > maxSteps {
+			return "", errors.New("the links of the repo lead over too many others: ferrybox does not take it")
+		}
 		part := todo[0]
 		todo = todo[1:]
 		switch part {
@@ -124,6 +142,9 @@ func (t *tree) resolve(name string) (string, error) {
 		}
 		next := path.Join(at, part)
 		to, link := t.links[next]
+		if len(next) > maxLink {
+			return "", fmt.Errorf("the link %s makes no sense", visible(name))
+		}
 		if !link {
 			at = next
 			continue
