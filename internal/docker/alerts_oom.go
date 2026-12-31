@@ -416,8 +416,10 @@ func (a *alert) outOfMemory(low bool) {
 	a.recount()
 }
 
-// pastOOM opens an alert for a container that ended for memory before
-// ferrybox was there to see it, as far as Docker can still tell.
+// pastOOM opens an alert for a container that ended for memory while ferrybox
+// did not run or was not connected, as far as Docker can still tell. What was
+// before ferrybox first saw this computer's Docker is no news. Of a server
+// that was just added, the last day is told.
 func (x *Alerts) pastOOM(at time.Time, c Container) *alert {
 	times := x.past[c.ID]
 	delete(x.past, c.ID)
@@ -433,6 +435,9 @@ func (x *Alerts) pastOOM(at time.Time, c Container) *alert {
 		return nil
 	}
 	after := at.Add(-pastFor)
+	if x.seen.After(after) {
+		after = x.seen
+	}
 	if last := x.lastOOM(c.Name).Add(oomGather); last.After(after) {
 		after = last // that was told
 	}

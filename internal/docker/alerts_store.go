@@ -121,6 +121,10 @@ func (x *Alerts) load(ctx context.Context) error {
 		}
 	}
 	x.settings.Muted = nil
+	var err error
+	if x.looked, err = lastReading(ctx, x.db); err != nil {
+		return err
+	}
 	rows, err := x.db.QueryContext(ctx, `SELECT kind, object FROM docker_alert_mutes`)
 	if err != nil {
 		return err

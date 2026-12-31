@@ -114,7 +114,7 @@ func TestProgressNeverConnects(t *testing.T) {
 	if r.Done != 0 || r.Total != testArchive.Size || r.IdleSeconds != 30 || !r.Cancellable {
 		t.Fatalf("%+v", r)
 	}
-	if got := ProgressText(r); got != "Downloading 0.0 of 10.0 MB (0%), nothing has arrived for 30 s" {
+	if got := ProgressText(r); got != "Connecting to GitHub, no answer for 30 s" {
 		t.Errorf("text %q", got)
 	}
 	// Another version than the release check found: what brew does cannot be
@@ -134,7 +134,7 @@ func TestProgressUnknownSize(t *testing.T) {
 	p.cache = t.TempDir()
 	p.start(api.UpdateStepDownload, now)
 	p.sample(now)
-	if got := ProgressText(p.report(now)); got != "Downloading" {
+	if got := ProgressText(p.report(now)); got != "Connecting to GitHub" {
 		t.Errorf("text %q", got)
 	}
 }
@@ -164,6 +164,8 @@ func TestRunBrewUpdatesTheTapAlone(t *testing.T) {
 				switch {
 				case args[0] == "--repository":
 					io.WriteString(out, tap+"\n")
+				case args[0] == "--cache":
+					return errors.New("no cache")
 				case name == "git":
 					ran = append(ran, "git")
 					if args[1] != tap || !slices.Contains(args, "--ff-only") {

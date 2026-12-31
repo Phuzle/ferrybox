@@ -9,19 +9,12 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as fb from "../dist/index.mjs";
 import { assert, deepEqual, equal, run, test } from "./harness.mjs";
+import { freePorts, serve } from "./serve.mjs";
 import { tempDir } from "./util.mjs";
 
 const repo = fileURLToPath(new URL("../../../", import.meta.url));
 const cli = fileURLToPath(new URL("../dist/cli.mjs", import.meta.url));
 const runtime = process.execPath; // node or bun, whichever runs this test
-
-async function freePort() {
-  const s = createServer();
-  await new Promise((r) => s.listen(0, "127.0.0.1", r));
-  const p = s.address().port;
-  await new Promise((r) => s.close(r));
-  return p;
-}
 
 // --- the daemon ---
 
@@ -33,11 +26,12 @@ const ws = join(root, "ws");
 const home = join(root, "home");
 mkdirSync(ws, { recursive: true });
 mkdirSync(home, { recursive: true });
-const pushPort = await freePort();
-writeFileSync(
-  join(ws, "config.json"),
-  JSON.stringify({ http_addr: `127.0.0.1:${await freePort()}`, allowed_hosts: [], log_level: "info", push_addr: `127.0.0.1:${pushPort}`, terminal: "print", hold_for: "12h" }),
-);
+const configure = ([http, push]) =>
+  writeFileSync(
+    join(ws, "config.json"),
+    JSON.stringify({ http_addr: `127.0.0.1:${http}`, allowed_hosts: [], log_level: "info", push_addr: `127.0.0.1:${push}`, terminal: "print", hold_for: "12h" }),
+  );
+configure(await freePorts(2)); // for the commands before the start, which picks new ones
 const daemonEnv = { ...process.env, HOME: home, FERRYBOX_WORKSPACE: ws, FERRYBOX_SECRET_STORE: "file" };
 const ferrybox = (...args) => execFileSync(bin, args, { env: daemonEnv, encoding: "utf8" });
 
@@ -51,22 +45,33 @@ function addTenant(name) {
 }
 const token = addTenant("acme");
 console.log("# tenant added; starting ferrybox serve");
-const url = `http://127.0.0.1:${pushPort}`;
 
-let daemon;
-async function startDaemon() {
-  daemon = spawn(bin, ["serve", "-quiet"], { env: daemonEnv, stdio: ["ignore", "inherit", "inherit"] });
-  for (let i = 0; i < 200; i++) {
-    try {
-      const r = await fetch(`${url}/v1/`);
-      if (r.ok && (await r.json()).receiptKeys?.length) return;
-    } catch {
-      // not up yet
-    }
-    if (daemon.exitCode !== null) throw new Error(`ferrybox serve exited with ${daemon.exitCode}`);
-    await new Promise((r) => setTimeout(r, 100));
+// E2E_PORT_TAKEN=1 is for trying it out: another program has the first port.
+let lose = !!process.env.E2E_PORT_TAKEN;
+async function pick() {
+  const ports = await freePorts(2);
+  if (lose) {
+    lose = false;
+    const other = createServer().listen(ports[1], "127.0.0.1").unref();
+    await new Promise((r) => other.once("listening", r));
   }
-  throw new Error("ferrybox serve did not answer in 20 s");
+  return ports;
+}
+
+let daemon, ports, url;
+async function startDaemon() {
+  const got = await serve({
+    ports, // the same ones after a stop
+    pick,
+    configure,
+    start: () => (daemon = spawn(bin, ["serve", "-quiet"], { env: daemonEnv, stdio: ["ignore", "inherit", "pipe"] })),
+    ready: async ([, push]) => {
+      const r = await fetch(`http://127.0.0.1:${push}/v1/`);
+      return r.ok && (await r.json()).receiptKeys?.length > 0;
+    },
+  });
+  ports = got.ports;
+  url = `http://127.0.0.1:${ports[1]}`;
 }
 async function stopDaemon() {
   if (!daemon || daemon.exitCode !== null) return;
@@ -213,7 +218,7 @@ test("a taken tag gets .1, .2…; committing the same tag and content again is f
 });
 
 test("offline: the snapshot waits in the outbox; send() finishes it", async () => {
-  const dead = `http://127.0.0.1:${await freePort()}`;
+  const dead = `http://127.0.0.1:${(await freePorts(1))[0]}`;
   const r = await ferry({ url: dead, retry: { baseDelayMs: 1, attempts: 1 } }).backup({
     job: "offline",
     sources: [{ kind: "stdin", name: "s", stream: stream("point in time data") }],
@@ -323,7 +328,7 @@ test("the CLI: config on stdin, usage errors, and exit 3 when the daemon is away
   r = runCLI(["ls", "web"], { env: { FERRYBOX_TOKEN: "" } });
   equal(r.code, 2);
   assert(/never on the command line/.test(r.err), r.err);
-  const dead = `http://127.0.0.1:${await freePort()}`;
+  const dead = `http://127.0.0.1:${(await freePorts(1))[0]}`;
   r = runCLI(["backup", "--job", "away", "--stdin", "s"], { input: "z", env: { FERRYBOX_URL: dead, FERRYBOX_CLIENT_RETRY_MS: "1", FERRYBOX_CLIENT_RETRIES: "1" } });
   equal(r.code, 3, r.err);
   r = runCLI(["ls"]);
