@@ -377,7 +377,7 @@ func TestFinalBadStopLostLaunchThatRan(t *testing.T) {
 type busyHost struct{ *fakeHost }
 
 func (b busyHost) Run(ctx context.Context, host, s string, in []byte) (string, error) {
-	if strings.Contains(s, "flock -w 30 9 || ans busy") {
+	if strings.Contains(s, HostLockShell) {
 		select {
 		case <-ctx.Done():
 			return "", fmt.Errorf("%w: %w", ErrLost, ctx.Err())

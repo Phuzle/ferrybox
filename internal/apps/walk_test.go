@@ -494,7 +494,7 @@ func (w *walk) answer() {
 			w.restarted = append(w.restarted, argv[5:]...) // after sh -c SCRIPT sh OWNER
 			w.mu.Unlock()
 			return []byte("ferrybox:ok\n"), nil
-		case strings.Contains(script, "flock -w 30 9 || ans busy"), strings.Contains(script, `: > "$d/stop"`):
+		case strings.Contains(script, apps.HostLockShell), strings.Contains(script, `: > "$d/stop"`):
 			return []byte("ferrybox:ok\n"), nil
 		}
 		return nil, &apps.RunError{Argv: argv[:2], Code: 127, Stderr: "no answer for this script"}
