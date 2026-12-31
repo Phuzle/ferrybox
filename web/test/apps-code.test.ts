@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 
 import { codeName, codeReady, codeRef, noCode } from "../src/pages/apps/code-source"
 import { terminals } from "../src/lib/terminals"
-import { codeApi } from "../src/pages/apps/code-api"
+import { codeApi, readReturn } from "../src/pages/apps/code-api"
 import { sourceText } from "../src/pages/apps/bits"
 
 describe("code as an app's source", () => {
@@ -29,6 +29,23 @@ describe("code as an app's source", () => {
   })
 })
 
+describe("the way back from GitHub", () => {
+  const kept = JSON.stringify({ state: "s1", key: "k1" })
+  test("goes with the word of the tab that began", () => {
+    expect(readReturn("?code=c1&state=s1", kept)).toEqual({ code: "c1", state: "s1", key: "k1" })
+  })
+  test("another tab, or another state, has no word", () => {
+    expect(readReturn("?code=c1&state=s1", null)?.key).toBe("")
+    expect(readReturn("?code=c1&state=s2", kept)?.key).toBe("")
+    expect(readReturn("?code=c1&state=s1", "{")?.key).toBe("")
+  })
+  test("no way back", () => {
+    expect(readReturn("", kept)).toBeUndefined()
+    expect(readReturn("?installation_id=5&setup_action=install", kept)).toBeUndefined()
+    expect(readReturn("?code=c1", kept)).toBeUndefined()
+  })
+})
+
 // Without the page's key the daemon asks for the password again and again.
 test("what needs an unlocked page carries the page's key", async () => {
   const real = globalThis.fetch
@@ -42,7 +59,11 @@ test("what needs an unlocked page carries the page's key", async () => {
     await terminals.unlock("made up")
     await codeApi.addLogin({ registry: "registry.example.test", username: "deploy", token: "made up" })
     await codeApi.setSource("shop", { kind: "code", via: "gh", repo: "example/shop" })
-    expect(seen.length).toBe(2)
+    await codeApi.updates("shop", "production")
+    await codeApi.updatesDeploy("shop", "production", "tok-1")
+    await codeApi.githubBegin()
+    await codeApi.githubBack({ code: "c1", state: "s1", key: "k1" })
+    expect(seen.length).toBe(6)
     for (const [call, key] of seen) expect([call, key]).toEqual([call, "page-key"])
   } finally {
     globalThis.fetch = real

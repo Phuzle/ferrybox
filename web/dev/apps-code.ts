@@ -5,7 +5,7 @@
 // by its registry; one is there already and ends soon.
 
 import type { SourceRef } from "../src/pages/apps/api"
-import type { Login, NewLogin, Repo } from "../src/pages/apps/code-api"
+import type { GitHubApp, Login, NewLogin, Repo } from "../src/pages/apps/code-api"
 import type { AppsRoute } from "./apps"
 import { iso } from "./fixtures/types"
 import { json, sleep } from "./monitor"
@@ -48,7 +48,36 @@ export function codeProblem(s: SourceRef): string | undefined {
 
 const stateFor = (expires?: string): Login["state"] => (!expires ? "ok" : Date.parse(expires) < Date.now() ? "ended" : Date.parse(expires) < Date.now() + 14 * day ? "soon" : "ok")
 
+let github: GitHubApp = { made: false, installations: [] }
+let begun: { state: string; key: string } | undefined
+
 export const codeRoutes: AppsRoute[] = [
+  { method: "GET", pattern: "/v1/apps/github", handle: () => json(200, github) },
+  { method: "GET", pattern: "/v1/apps/github/repos", handle: () => (github.made ? json(200, { repos: repos.slice(0, 4) }) : fail(409, "no_app", "ferrybox has no GitHub App: make it under Code and images.")) },
+  { method: "POST", pattern: "/v1/apps/github/manifest", handle: (c) => {
+    if (!c.unlocked()) return fail(423, "locked", "To make the GitHub App, type your dashboard password: ferrybox keeps its key.")
+    begun = { state: crypto.randomUUID(), key: crypto.randomUUID() }
+    // The mock is GitHub too: it says yes and sends the tab back.
+    return json(200, { action: `/v1/apps/github/mock?state=${begun.state}`, manifest: "{}", ...begun })
+  } },
+  { method: "POST", pattern: "/v1/apps/github/mock", handle: (c) => new Response(null, { status: 303, headers: { Location: `/apps/code?code=made-up&state=${c.url.searchParams.get("state")}` } }) },
+  { method: "POST", pattern: "/v1/apps/github/callback", handle: async (c) => {
+    if (!c.unlocked()) return fail(423, "locked", "To make the GitHub App, type your dashboard password: ferrybox keeps its key.")
+    const b = await c.body<{ code: string; state: string; key: string }>()
+    const was = begun
+    begun = undefined
+    if (!was || was.state !== b.state || was.key !== b.key) return fail(400, "state", "This way back from GitHub is not from this page, or it is used or more than an hour old. Nothing was saved: begin again, and delete the App on GitHub if one was made.")
+    await sleep(700)
+    github = { made: true, name: "ferrybox-3f9a1c", owner: "example", url: "https://github.com/settings/apps/ferrybox-3f9a1c", install_url: "https://github.com/apps/ferrybox-3f9a1c/installations/new", installations: [{ id: 1, account: "example" }] }
+    return json(200, github)
+  } },
+  { method: "DELETE", pattern: "/v1/apps/github", handle: (c) => {
+    if (!github.made) return fail(404, "not_found", "ferrybox has no GitHub App: make it under Code and images.")
+    const no = c.confirm("github", (confirm, expires) => fail(409, "confirm_needed", `Remove the GitHub App ${github.name} from ferrybox? Its key is deleted here. The App itself stays on GitHub until you delete it there: ${github.url}`, { confirm, expires }))
+    if (no) return no
+    github = { made: false, installations: [] }
+    return new Response(null, { status: 204 })
+  } },
   { method: "GET", pattern: "/v1/apps/code/gh/repos", handle: () => json(200, { repos }) },
   { method: "GET", pattern: "/v1/apps/registry-logins", handle: () => json(200, { logins }) },
   { method: "POST", pattern: "/v1/apps/registry-logins", handle: async (c) => {

@@ -1,7 +1,7 @@
 // A new app (/apps/new): what to put online (a template, an image, a
-// compose file or code), its services as the daemon reads them, their domains, then
-// the plan. Nothing is made until Deploy. The step is in the address, so
-// Back works; a reload starts over at the first step.
+// compose file or code), its services as the daemon reads them, their
+// domains, then the plan. Nothing is made until Deploy. The step is in the
+// address, so Back works; a reload starts over at the first step.
 
 import * as React from "react"
 import { BoxIcon, CircleAlertIcon, FileCodeIcon, GitBranchIcon, LayoutTemplateIcon, LockIcon, PlayIcon, PlusIcon, Trash2Icon } from "lucide-react"

@@ -3,7 +3,7 @@
 // reads it (part 12) and says what is wrong with it.
 
 import * as React from "react"
-import { FolderIcon, GitBranchIcon, LinkIcon } from "lucide-react"
+import { FolderIcon, GitBranchIcon, LinkIcon, ShieldCheckIcon } from "lucide-react"
 
 import { Failed, Reading, Section } from "@/components/page"
 import { Button } from "@/components/ui/button"
@@ -12,11 +12,12 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { errorMessage, runAction } from "@/lib/actions"
+import { Link } from "@/lib/router"
 import { useQuery } from "@/lib/use-query"
 import { cn } from "@/lib/utils"
 import { isLocked, type App, type CodeVia, type SourceRef } from "@/pages/apps/api"
 import { Choice } from "@/pages/apps/bits"
-import { codeApi, codeKeys, type Repo } from "@/pages/apps/code-api"
+import { codeApi, codeKeys, type GitHubApp, type Repo } from "@/pages/apps/code-api"
 import { UnlockRun } from "@/pages/docker/run-progress"
 
 export type CodeDraft = { via?: CodeVia; repo: string; folder: string; url: string; branch: string }
@@ -26,6 +27,7 @@ export const noCode: CodeDraft = { repo: "", folder: "", url: "", branch: "" }
 const vias: { id: CodeVia; name: string; what: string; icon: typeof LinkIcon }[] = [
   { id: "gh", name: "GitHub, with gh", what: "Uses the GitHub CLI's sign-in on this Mac. Nothing new to set up.", icon: GitBranchIcon },
   { id: "folder", name: "A folder on this Mac", what: "Any folder with git. Takes what is committed, never unsaved changes.", icon: FolderIcon },
+  { id: "app", name: "GitHub App", what: "ferrybox's own app: repos you pick, commit statuses, works without gh.", icon: ShieldCheckIcon },
   { id: "git", name: "Git address", what: "Any host: over ssh with your keys, or a public repo over https.", icon: LinkIcon },
 ]
 
@@ -55,9 +57,9 @@ export function CodePicker({ d, onChange }: { d: CodeDraft; onChange: (d: CodeDr
   return (
     <>
       <Section title="Where the code is" plain>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {vias.map((v) => (
-            <Choice key={v.id} on={d.via === v.id} onPick={() => set({ via: v.id })}>
+            <Choice key={v.id} on={d.via === v.id} onPick={() => set({ via: v.id, repo: "" })}>
               <v.icon className="mt-0.5 size-5 shrink-0 text-muted-foreground" aria-hidden />
               <span className="min-w-0">
                 <span className="block font-medium">{v.name}</span>
@@ -70,6 +72,7 @@ export function CodePicker({ d, onChange }: { d: CodeDraft; onChange: (d: CodeDr
       {d.via && (
         <FieldGroup className="max-w-xl">
           {d.via === "gh" && <Repos path={codeKeys.ghRepos} picked={d.repo} onPick={(r) => set({ repo: r.repo, branch: r.branch })} />}
+          {d.via === "app" && <AppRepos picked={d.repo} onPick={(r) => set({ repo: r.repo, branch: r.branch })} />}
           {d.via === "folder" && (
             <Field>
               <FieldLabel htmlFor="cfolder">Folder</FieldLabel>
@@ -93,6 +96,30 @@ export function CodePicker({ d, onChange }: { d: CodeDraft; onChange: (d: CodeDr
       )}
     </>
   )
+}
+
+// AppRepos are the repos the GitHub App was given; while there is none it
+// says where to make it.
+function AppRepos({ picked, onPick }: { picked: string; onPick: (r: Repo) => void }) {
+  const q = useQuery<GitHubApp>(codeKeys.github)
+  if (q.error && !q.data) return <Failed title="Could not read the GitHub App" error={q.error} onRetry={() => void q.refresh()} />
+  if (!q.data) return <Reading what="the GitHub App" rows={2} />
+  if (!q.data.made || q.data.installations.length === 0)
+    return (
+      <div className="flex flex-col items-start gap-2">
+        <p className="text-muted-foreground">{q.data.problem ?? (q.data.made ? "The GitHub App has no repos yet. Pick them on GitHub first." : "ferrybox has no GitHub App yet. It is made once, under Code and images.")}</p>
+        <Button variant="outline" asChild>
+          {q.data.made ? (
+            <a href={q.data.install_url} target="_blank" rel="noreferrer">
+              Pick repos
+            </a>
+          ) : (
+            <Link href="/apps/code">Make the app</Link>
+          )}
+        </Button>
+      </div>
+    )
+  return <Repos path={codeKeys.appRepos} picked={picked} onPick={onPick} />
 }
 
 const shown = 8

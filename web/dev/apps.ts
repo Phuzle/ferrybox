@@ -297,7 +297,7 @@ function little(w: World, down = false) {
   })
   const blog = makeApp(w, {
     name: "blog",
-    source: { kind: "image", image: "ghcr.io/example/blog:2" },
+    source: { kind: "code", via: "gh", repo: "example/blog", branch: "main" },
     services: [svc("web", "web", { port: 2368 }), svc("db", "data", { volumes: ["blog-db"] })],
     envs: [{ name: "production", host: "web-prod", current: 1, domains: [domain("blog.example.com", "web-prod", "web", "ok", { certificate: { domain: "blog.example.com", issuer: "Let's Encrypt R11", not_before: ago(80 * day), not_after: ahead(9 * day) } })] }],
   })
@@ -772,6 +772,27 @@ const routes: (Omit<AppsRoute, "handle"> & { handle: (c: C) => Response | Promis
     }
     c.changed("apps")
     return json(200, g.a)
+  } },
+  { method: "GET", pattern: `${E}/source`, handle: (c) => {
+    const g = find(c)
+    if (g instanceof Response) return g
+    const old = g.e.current > 0 && g.e.current % 2 === 0
+    return json(200, { updates: g.e.updates, live: g.e.current ? "3f9a1c7d".repeat(5) : undefined, new: old ? "b81e02d4".repeat(5) : undefined, problem: old && g.e.updates === "deploy" ? "Not deployed by itself: it adds the service miner." : undefined, at: iso(Date.now() - 40_000) })
+  } },
+  { method: "PATCH", pattern: E, handle: async (c) => {
+    const g = find(c)
+    if (g instanceof Response) return g
+    const b = await c.body<{ updates: "tell" | "deploy" }>()
+    if (b.updates === "deploy") {
+      if (!c.unlocked()) return locked()
+      if (g.a.source.kind !== "code") return fail(409, `${g.a.name} does not come from code, so there are no new commits to deploy.`, "wrong_kind")
+      const from = g.a.source.repo ?? g.a.source.folder ?? g.a.source.url
+      const no = c.confirm(`updates:${g.e.id}`, askAgain(`Deploy each new commit on ${g.a.source.branch} of ${from} to ${g.a.name} ${g.e.name} without asking? Everyone who can push there can then change which version of its images runs. A commit that changes anything else in the compose file still waits for you.`))
+      if (no) return no
+    }
+    g.e.updates = b.updates
+    c.changed("apps")
+    return json(200, g.e)
   } },
   { method: "PUT", pattern: `${A}/source`, handle: async (c) => {
     if (!c.unlocked()) return locked()

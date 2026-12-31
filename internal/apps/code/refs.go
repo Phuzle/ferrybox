@@ -24,7 +24,8 @@ var (
 	portPattern   = regexp.MustCompile(`^[0-9]{1,5}$`)
 )
 
-func checkRepo(repo string) error {
+// CheckRepo takes owner/repo as GitHub names them.
+func CheckRepo(repo string) error {
 	_, name, _ := strings.Cut(repo, "/")
 	if !repoPattern.MatchString(repo) || name == "." || name == ".." || strings.HasSuffix(strings.ToLower(name), ".git") {
 		return fmt.Errorf("%q is not a repo: write it as owner/name", repo)
@@ -32,9 +33,9 @@ func checkRepo(repo string) error {
 	return nil
 }
 
-// checkBranch takes a branch's name as git does, but for signs no branch
+// CheckBranch takes a branch's name as git does, but for signs no branch
 // needs. "" is allowed: the source's main one.
-func checkBranch(b string) error {
+func CheckBranch(b string) error {
 	bad := b != "" && (!branchPattern.MatchString(b) || strings.Contains(b, "..") || strings.Contains(b, "@{") || strings.Contains(b, "//") ||
 		strings.HasSuffix(b, "/") || strings.HasSuffix(b, "."))
 	for part := range strings.SplitSeq(b, "/") {
@@ -116,13 +117,13 @@ func checkFolder(folder string) (string, error) {
 // Via. It connects nowhere.
 func Clean(ref apps.SourceRef) (apps.SourceRef, error) {
 	out := apps.SourceRef{Kind: apps.SourceCode, Via: ref.Via, Branch: ref.Branch}
-	if err := checkBranch(ref.Branch); err != nil {
+	if err := CheckBranch(ref.Branch); err != nil {
 		return out, err
 	}
 	switch ref.Via {
 	case apps.ViaGH, apps.ViaApp:
 		out.Repo = ref.Repo
-		return out, checkRepo(ref.Repo)
+		return out, CheckRepo(ref.Repo)
 	case apps.ViaGit:
 		out.URL = ref.URL
 		_, err := checkURL(ref.URL)

@@ -280,7 +280,7 @@ func (g *git) latest(ctx context.Context, r remote, branch string) (commit, name
 		if branch == "" {
 			return "", "", errors.New("it has no main branch: pick a branch")
 		}
-		if err := checkBranch(branch); err != nil {
+		if err := CheckBranch(branch); err != nil {
 			return "", "", err
 		}
 	}
@@ -291,14 +291,15 @@ func (g *git) latest(ctx context.Context, r remote, branch string) (commit, name
 		return "", "", err
 	}
 	for l := range strings.Lines(string(out)) {
-		if sum, name, _ := strings.Cut(strings.TrimRight(l, "\n"), "\t"); name == ref && isCommit(sum) {
+		if sum, name, _ := strings.Cut(strings.TrimRight(l, "\n"), "\t"); name == ref && IsCommit(sum) {
 			return sum, branch, nil
 		}
 	}
 	return "", "", errNoBranch
 }
 
-func isCommit(s string) bool {
+// IsCommit says whether s is a commit's whole name.
+func IsCommit(s string) bool {
 	return (len(s) == 40 || len(s) == 64) && strings.Trim(s, "0123456789abcdef") == ""
 }
 
@@ -383,7 +384,7 @@ func (f *fetched) fetch(ctx context.Context, r remote) error {
 	if err != nil {
 		return err
 	}
-	if f.commit = strings.TrimSpace(string(out)); !isCommit(f.commit) {
+	if f.commit = strings.TrimSpace(string(out)); !IsCommit(f.commit) {
 		return errors.New("git gave no commit")
 	}
 	f.tree, err = f.readTree(ctx)

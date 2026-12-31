@@ -285,7 +285,7 @@ func (s *Source) notFork(ctx context.Context, repo string, fresh bool) error {
 	if err := s.gh(ctx, "repos/"+repo, &x); err != nil {
 		return err
 	}
-	if err := checkPicked(repo, x.FullName, x.Fork); err != nil {
+	if err := CheckPicked(repo, x.FullName, x.Fork); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -297,7 +297,9 @@ func (s *Source) notFork(ctx context.Context, repo string, fresh bool) error {
 	return nil
 }
 
-func checkPicked(repo, is string, fork bool) error {
+// CheckPicked refuses a fork, and a repo that has another name than the one
+// that was picked: its old name can be anyone's.
+func CheckPicked(repo, is string, fork bool) error {
 	if !strings.EqualFold(repo, is) {
 		return fmt.Errorf("%s is called %s now: pick it again", repo, visible(is))
 	}
@@ -325,7 +327,7 @@ func (s *Source) ghRepos(ctx context.Context) (repos []Repo, more bool, err erro
 		}
 		for _, x := range list {
 			// What would be refused later is not offered.
-			if x.Archived || checkRepo(x.FullName) != nil || checkBranch(x.DefaultBranch) != nil {
+			if x.Archived || CheckRepo(x.FullName) != nil || CheckBranch(x.DefaultBranch) != nil {
 				continue
 			}
 			repos = append(repos, Repo{Repo: x.FullName, Branch: x.DefaultBranch, Private: x.Private, Fork: x.Fork})

@@ -84,7 +84,12 @@ func TestWalkCode(t *testing.T) {
 	first := r.git("rev-parse", "HEAD")
 	var e apps.ErrorAnswer
 	w.call("POST", "/v1/apps/check", map[string]any{"name": "shop", "host": "app-1", "source": r.source()}, nil, 423, &e)
+	ended := make(chan apps.Deployment, 9)
+	w.d.UseEnded(func(d apps.Deployment) { ended <- d })
 	w.newCodeApp(r)
+	if d := <-ended; d.App != "shop" || d.To != 1 || d.State != apps.StateLive {
+		t.Errorf("how it ended was told as %+v", d)
+	}
 	var a apps.App
 	w.call("GET", "/v1/apps/shop", nil, nil, 200, &a)
 	if a.Source.Branch != "main" || a.Source.Folder != r.dir {

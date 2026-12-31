@@ -16,6 +16,7 @@ import { runAction } from "@/lib/actions"
 import { navigate } from "@/lib/router"
 import { appPath, appsApi, askThenGo, type App, type Environment, type FirstAnswer, type Kind, type Service } from "@/pages/apps/api"
 import { ChangeSource } from "@/pages/apps/code-source"
+import { NewCommits } from "@/pages/apps/new-commits"
 import { SaveAsTemplate } from "@/pages/apps/save-template"
 import { Ask, AskAgain, DeployState, SourceMark, sourceText, useAppsHosts } from "@/pages/apps/bits"
 import { envState, isRunning, kindWord, namePattern } from "@/pages/apps/words"
@@ -188,6 +189,7 @@ export function AppSettings({ a, e }: { a: App; e: Environment }) {
         </Field>
         <Field label="Services">{a.services.map((s) => s.name).join(", ") || "None"}</Field>
       </Section>
+      <NewCommits a={a} />
       {/* A saved change (here or elsewhere) starts the form again. */}
       <ServicesForm key={JSON.stringify(servicesOf(a))} a={a} />
       <SaveAsTemplate a={a} e={e} />

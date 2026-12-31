@@ -213,22 +213,22 @@ func TestURLs(t *testing.T) {
 
 func TestNames(t *testing.T) {
 	for _, r := range []string{"ana/shop", "Ana-1/shop.web_2", "a/.github"} {
-		if err := checkRepo(r); err != nil {
+		if err := CheckRepo(r); err != nil {
 			t.Errorf("%s: %v", r, err)
 		}
 	}
 	for _, r := range []string{"", "shop", "ana/", "/shop", "-ana/shop", "ana/-shop", "ana/..", "ana/.", "ana/shop.git", "ana/shop/x", "ana/sh op", "ana/shop?x", "ana/shop#x", "../user", "ana/shop\n", "ana@h/shop"} {
-		if checkRepo(r) == nil {
+		if CheckRepo(r) == nil {
 			t.Errorf("repo %q went through", r)
 		}
 	}
 	for _, b := range []string{"", "main", "feature/new-1", "v1.2", "release_3"} {
-		if err := checkBranch(b); err != nil {
+		if err := CheckBranch(b); err != nil {
 			t.Errorf("%s: %v", b, err)
 		}
 	}
 	for _, b := range []string{"-main", "--upload-pack=x", "a..b", "a b", "a:b", "+main", "a@{1}", "a.lock", "a/.b", "a//b", "a/", "/a", "a.", "main:refs/heads/x", "a*", "a?", "a[", "a^", "a~1", "a\\b", "a\n"} {
-		if checkBranch(b) == nil {
+		if CheckBranch(b) == nil {
 			t.Errorf("branch %q went through", b)
 		}
 	}
@@ -887,5 +887,60 @@ exec `+real+` "$@"
 	_ = os.Remove(filepath.Join(h.dir, "bin/gh"))
 	if _, _, err := s.ghRepos(ctx); !errors.Is(err, errNoGH) {
 		t.Errorf("no gh: %v", err)
+	}
+}
+
+// ---- ferrybox's own GitHub App
+
+type fakeApp struct{ err error }
+
+func (a fakeApp) Access(context.Context, string) (string, error) { return "ghs_made_up", a.err }
+func (a fakeApp) Latest(context.Context, string, string) (string, string, error) {
+	return strings.Repeat("1", 40), "main", a.err
+}
+
+// The App's token goes to github.com, in git's environment: never in its
+// arguments, and nowhere when the App says no.
+func TestApp(t *testing.T) {
+	h := newHome(t)
+	w := newWeb(t, h)
+	w.serve(h.repo("shop", map[string]string{"compose.yaml": composeText}), "ana/shop.git")
+	w.login = basic("x-access-token", "ghs_made_up")
+	real, _ := exec.LookPath("git")
+	h.program("git", `echo "$*" >> `+h.dir+`/git.log
+exec `+real+` "$@"
+`)
+	s := h.source()
+	ctx := context.Background()
+	ref := apps.SourceRef{Kind: apps.SourceCode, Via: apps.ViaApp, Repo: "ana/shop", Branch: "main"}
+	if _, err := s.Fetch(ctx, ref); !errors.Is(err, errNoApp) {
+		t.Errorf("no App: %v", err)
+	}
+	if _, err := s.Latest(ctx, ref); !errors.Is(err, errNoApp) {
+		t.Errorf("no App: %v", err)
+	}
+	s.app = fakeApp{}
+	in, err := s.Fetch(ctx, ref)
+	if err != nil || in.Compose != composeText {
+		t.Fatalf("%+v %v\n%v", in, err, w.since())
+	}
+	if b, _ := os.ReadFile(filepath.Join(h.dir, "git.log")); strings.Contains(string(b), "ghs_") || strings.Contains(string(b), w.login) || !strings.Contains(string(b), "fetch") {
+		t.Errorf("git's arguments: %s", b)
+	}
+	w.to = "https://other.example.test"
+	w.since()
+	if _, err := s.Fetch(ctx, ref); err == nil {
+		t.Error("a redirect was followed")
+	}
+	if l := w.since(); slices.ContainsFunc(l, func(l string) bool { return strings.Contains(l, "other.example.test") }) {
+		t.Errorf("git went there: %v", l)
+	}
+	w.to = ""
+	s.app = fakeApp{errFork}
+	if _, err := s.Fetch(ctx, ref); !errors.Is(err, errFork) {
+		t.Errorf("a fork: %v", err)
+	}
+	if l := w.since(); len(l) != 0 {
+		t.Errorf("a fork was fetched: %v", l)
 	}
 }
